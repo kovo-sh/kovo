@@ -1,0 +1,145 @@
+/**
+ * Opus 5.6 review guidelines (OPUS56-REVIEW-GUIDELINES: a): the rendered R3-05 kernel reviewer prompt and the non-kernel
+ * 8-Rule diff-review prompt state the approved clauses, and the host enforces the R8 path scope on parsed findings.
+ */
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { test } from 'node:test'
+import { validateCorpusCase } from '../scripts/add-parity-pin.mts'
+import { buildReviewerPrompt } from '../scripts/lib/kernel-review-prompts.mts'
+import {
+  NET_DELETION_SAFE_HARBOR_TEXT,
+  OVER_VETO_SCOPE_DIRS,
+  renderSeamReviewerRules,
+  renderSeamWorkerRules,
+} from '../scripts/lib/seam-rules-contract.mts'
+// @ts-expect-error untyped script module
+import { buildPrompt, parseReviewOutput } from '../scripts/opus-diff-review.mjs'
+
+const unwrap = (text: string) => text.replace(/\s+/g, ' ')
+const includesAll = (text: string, clauses: readonly string[]) => {
+  for (const c of clauses) assert.ok(text.includes(c), `missing clause: ${c}`)
+}
+const KERNEL = unwrap(
+  buildReviewerPrompt({
+    base: 'main',
+    bypassId: 'r305-sample-fp',
+    round: 1,
+    maxRounds: 2,
+    verdictFile: '/tmp/verdict.json',
+    reviewerModel: 'claude-opus-5-6',
+    receipt: [],
+  }),
+)
+const PMR = unwrap(
+  buildPrompt({ base: 'a', head: 'b', files: ['src/server/verify/leads/x.ts'], diff: '+x' }),
+)
+
+test('R3-05: veto-tightening diffs need both a rejecting FP pin and a confirming noisy-TP pin', () => {
+  includesAll(KERNEL, [
+    'adds or tightens a veto, refusal or exclusion',
+    '`>= 1` rejecting clean-twin FP bypass pin (`"side": "fp"`) AND',
+    '`>= 1` confirming noisy-TP pin (`"side": "tp"`',
+    '`204`/`302`/`303` PRG writes',
+    'RFC 3339 timestamps',
+    'bare `%`',
+    'small integer IDs',
+    '`charset=utf-8`',
+    'Mongo `_id`',
+    'prior `4xx` setup retries',
+    'tests/parity/corpus/r305-sample-tp.json',
+  ])
+})
+
+test('R3-05: a P0 needs an executable clean-twin sequence; speculation is P1; net deletions approve', () => {
+  includesAll(KERNEL, [
+    'a blocking P0 MUST include a concrete, reproducible clean-twin exchange sequence',
+    'is a P1 advisory, never P0',
+    'only deletes dead code or heuristics is APPROVED unless you construct a concrete clean-twin FP counterexample',
+  ])
+  assert.doesNotMatch(KERNEL, /counterexample or invariant gap \(REJECTED\)/)
+})
+
+test('R3-05: the prompt lists every field the corpus validator requires and names its real pre-submit check', () => {
+  const contract = KERNEL.slice(
+    KERNEL.indexOf('Corpus JSON contract'),
+    KERNEL.indexOf('Pre-submit check'),
+  )
+  const valid: Record<string, unknown> = {
+    id: 'x-fp',
+    side: 'fp',
+    archetype: 'a',
+    description: 'd',
+    canonicalLabel: {},
+    paths: { composite: true },
+    expected: { confirmed: false },
+    personas: [],
+    exchanges: [],
+  }
+  assert.equal(validateCorpusCase(valid, 'x').side, 'fp')
+  for (const field of Object.keys(valid)) {
+    const { [field]: _, ...without } = valid
+    assert.throws(
+      () => validateCorpusCase(without, 'x'),
+      `${field} is not required by the validator`,
+    )
+    assert.ok(contract.includes(`\`${field}`), `prompt contract omits ${field}`)
+  }
+  includesAll(KERNEL, [
+    'node scripts/add-parity-pin.mts --case tests/parity/corpus/r305-sample-fp.json --check',
+    'exactly `{ "id", "signature" }`',
+  ])
+})
+
+test('PMR: a P0 needs file:line, a rule ID and a concrete failing execution path', () => {
+  includesAll(PMR, [
+    'Every P0 MUST cite the exact file:line, the rule ID, and a concrete failing execution path',
+    'Speculative edge cases, style preferences, defensive redundancy',
+    'are P1-P3 advisory',
+    'never emit "P2" or "P3"',
+  ])
+})
+
+test('PMR: R8 states the over-veto parity rule on the reviewer and worker surfaces', () => {
+  const surfaces = [
+    renderSeamReviewerRules({ ids: ['R8'] }),
+    renderSeamWorkerRules(['R8']).join('\n'),
+  ]
+  for (const text of surfaces.map(unwrap))
+    includesAll(text, [
+      '`src/server/verify/policy-corroboration/**`, `src/server/verify/leads/**`',
+      '`src/server/boundary/{auth,custody,transport,egress}/**`',
+      'BOTH a clean-twin FP/decoy guard AND a TP-twin test',
+    ])
+  assert.ok(PMR.includes(unwrap(surfaces[0]!)))
+  for (const dir of OVER_VETO_SCOPE_DIRS)
+    assert.ok(existsSync(new URL(`../${dir}`, import.meta.url)), dir)
+})
+
+test('PMR: R1, R2 and R5 carry the net-deletion safe harbor; other rules do not', () => {
+  for (const id of ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8'])
+    assert.equal(
+      unwrap(renderSeamReviewerRules({ ids: [id] })).includes(NET_DELETION_SAFE_HARBOR_TEXT),
+      ['R1', 'R2', 'R5'].includes(id),
+      id,
+    )
+})
+
+test('PMR: the host keeps an R8 P0 only inside the over-veto scope', () => {
+  const severity = (ruleId: string, file: string): string =>
+    parseReviewOutput(
+      JSON.stringify({
+        verdict: 'BLOCK',
+        findings: [{ severity: 'P0', ruleId, file, line: 1, proof: 'p' }],
+      }),
+    ).findings[0].severity
+  for (const dir of OVER_VETO_SCOPE_DIRS) assert.equal(severity('R8', `${dir}x.ts`), 'P0', dir)
+  for (const file of [
+    'src/server/engine/x.ts',
+    'src/server/boundary/browser/x.ts',
+    'src/server/verify/leads/../x.ts',
+    'tests/x.test.ts',
+  ])
+    assert.equal(severity('R8', file), 'P1', file)
+  assert.equal(severity('R1', 'src/server/engine/x.ts'), 'P0')
+})

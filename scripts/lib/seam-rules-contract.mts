@@ -6,14 +6,15 @@
  * Rule IDs, severities, and the R3 budget-registry paths are defined here only, so a worker is never told one
  * rule and then bounced by the reviewer for another (`tests/seam-rules-parity.test.ts` pins the parity).
  */
-
+import { posix } from 'node:path'
 import { RAW_FACTS_SCOPE_DIRS } from './raw-facts-justification.mts'
 
 /** One seam rule: `worker` is the implementer summary, `reviewer` + `allowlist` the Opus gate wording. */
 export interface SeamRule {
   readonly id: string
   readonly severity: 'P0' | 'P1'
-  readonly advisory: boolean
+  /** Dirs where a finding of this rule may block; anywhere else it is a P1 advisory. `'all'` = every reviewed file. */
+  readonly p0Scope: 'all' | readonly string[]
   readonly title: string
   readonly worker: string
   readonly reviewer: string
@@ -39,11 +40,41 @@ const RAW_FACTS_PATHS_TEXT = RAW_FACTS_SCOPE_DIRS.map(d => `\`${d}**\``).join(',
 const RAW_FACTS_ALLOWLIST_TEXT =
   'pure wire/auth/CSRF/fork/sensor custody, pure 0.0%-FP confirmation kernel code, and net-deletion refactors'
 
+/** Tier-2/3 and boundary dirs where an over-veto (R8) is a blocking recall loss. */
+export const OVER_VETO_SCOPE_DIRS: readonly string[] = Object.freeze([
+  'src/server/verify/policy-corroboration/',
+  'src/server/verify/leads/',
+  'src/server/boundary/auth/',
+  'src/server/boundary/custody/',
+  'src/server/boundary/transport/',
+  'src/server/boundary/egress/',
+])
+const OVER_VETO_PATHS_TEXT =
+  '`src/server/verify/policy-corroboration/**`, `src/server/verify/leads/**`, or ' +
+  '`src/server/boundary/{auth,custody,transport,egress}/**`'
+
+/** Bitter-Lesson safe harbor carried by the R1, R2 and R5 allowlists. */
+export const NET_DELETION_SAFE_HARBOR_TEXT =
+  'Net-deletion safe harbor: a diff whose net change removes host heuristics, micro-caps, or obsolete fallbacks is ' +
+  'NOT P0 unless the deletion breaks a live caller or opens a concrete clean-twin FP or `WithheldField` blindness ' +
+  'leak; code the diff adds is still reviewed.'
+
+/** P0 bar of the Opus diff review: a blocking finding is a located, rule-bound, concretely failing path. */
+export const SEAM_SEVERITY_CONTRACT_TEXT = `SEVERITY CONTRACT:
+- Every P0 MUST cite the exact file:line, the rule ID, and a concrete failing execution path in "proof": the entry
+  point or caller, the state or input class that reaches the line, and the wrong result. Qualifying paths: a broken
+  live caller, an unregistered silent cap or truncation, a cross-persona or \`WithheldField\` blindness leak, an added
+  host heuristic or projection, a silent witness drop, or another broken fail-closed invariant of a cited rule.
+- If you cannot name that path, the finding is not P0. Speculative edge cases, style preferences, defensive
+  redundancy, refactor or test-helper preferences, and additive Wave-0 primitives with explicit unit or loopback
+  tests are P1-P3 advisory. The reply schema has one advisory level: report the evidence-backed ones as "P1" and
+  omit the rest; never emit "P2" or "P3".`
+
 /** Wrap width for rendered rule lines (R8: added lines stay <= 140 chars). */
 export const SEAM_RULE_WRAP_COLUMNS: number = 116
 
 /**
- * `{ id, severity, advisory, title, worker, reviewer, allowlist }` per rule: `worker` is the up-front
+ * `{ id, severity, p0Scope, title, worker, reviewer, allowlist }` per rule: `worker` is the up-front
  * implementer summary, `reviewer` + `allowlist` the exact gate wording the Opus reviewer applies.
  */
 export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
@@ -59,7 +90,7 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
         reviewer:
           'a new export/tool/option/return field with no live production caller in src/ or worker/, or a caller that ' +
           'silently drops a meaningful return field (e.g. redirect, SurfaceDelta, credentialFingerprint, codeLocations).',
-        allowlist: 'test helpers under tests/; CLI entry points in scripts/.',
+        allowlist: `test helpers under tests/; CLI entry points in scripts/. ${NET_DELETION_SAFE_HARBOR_TEXT}`,
       },
       {
         id: 'R2',
@@ -81,7 +112,7 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
         allowlist:
           'wire/protocol/syntax parsers (HTTP headers, URL templates, UUID/JWT format, ANSI stripping, AST tokens, ' +
           'git trailers, CLI flags). Raw facts / subtraction: ' +
-          `${RAW_FACTS_ALLOWLIST_TEXT}.`,
+          `${RAW_FACTS_ALLOWLIST_TEXT}. ${NET_DELETION_SAFE_HARBOR_TEXT}`,
       },
       {
         id: 'R3',
@@ -123,7 +154,7 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
           'a new side-channel `WeakMap` that carries state across seams.',
         allowlist:
           'operational config (KOVO_DATA_DIR, timeouts, KOVO_OFFLINE, opt-out kill switches). Duplicate helpers and ' +
-          `\`WeakMap\` side channels: ${RAW_FACTS_ALLOWLIST_TEXT}.`,
+          `\`WeakMap\` side channels: ${RAW_FACTS_ALLOWLIST_TEXT}. ${NET_DELETION_SAFE_HARBOR_TEXT}`,
       },
       {
         id: 'R6',
@@ -151,26 +182,43 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
       },
       {
         id: 'R8',
-        severity: 'P1',
-        advisory: true,
-        title: 'Layer & god-file creep',
+        severity: 'P0',
+        p0Scope: OVER_VETO_SCOPE_DIRS,
+        title: 'Tier-2/3 & boundary precision/recall parity; layer creep',
         worker:
-          'No layer or god-file creep: no leaky cross-layer imports or duplicated tool/contract tables; modified ' +
+          `Precision/recall parity: in ${OVER_VETO_PATHS_TEXT} every added or widened refusal, veto, exclusion, dedup ` +
+          'key, cap, or truncation ships BOTH a clean-twin FP/decoy guard AND a TP-twin test for realistic adjacent ' +
+          'cases, and never silently drops alternate witnesses, cross-actor board posts, or non-vetoing refusals. ' +
+          'Advisory everywhere: no layer or god-file creep: no leaky cross-layer imports or duplicated tool/contract tables; modified ' +
           'files stay <= 800 effective lines and added lines stay <= 140 chars.',
         reviewer:
-          'leaky cross-layer imports (e.g. engine/ running raw SQL), duplicated tool/contract tables, new ' +
-          'god-functions (P1 only, never blocks).',
-        allowlist: 'none.',
+          `a diff touching ${OVER_VETO_PATHS_TEXT} that adds or widens a refusal, veto, exclusion, dedup key, cap, or ` +
+          'truncation MUST ship BOTH a clean-twin FP/decoy guard AND a TP-twin test for realistic adjacent cases ' +
+          '(nested sub-resource routes, non-authz classes, multi-witness alternates, `204`/`303` writes, large cookie ' +
+          'jars or storage); read the changed tests/** files in the diff stat to verify. Silently dropping an ' +
+          'alternate witness, a cross-actor board post, or a non-vetoing refusal is P0. A missing guard or twin is P0 ' +
+          'when you name the adjacent case that now drops or falsely passes, else P1. Cite the production file:line of ' +
+          'the veto, never the test file: the host downgrades R8 outside these paths to P1. ' +
+          'P1 only, never blocks: leaky cross-layer imports (e.g. engine/ running raw SQL), duplicated tool/contract ' +
+          'tables, new god-functions.',
+        allowlist: 'a pure move or rename of an existing veto that does not widen it.',
       },
-    ] satisfies ReadonlyArray<Omit<SeamRule, 'advisory'> & { advisory?: boolean }>
-  ).map((r): SeamRule => Object.freeze({ advisory: false, ...r })),
+    ] satisfies ReadonlyArray<Omit<SeamRule, 'p0Scope'> & Partial<Pick<SeamRule, 'p0Scope'>>>
+  ).map((r): SeamRule => Object.freeze({ p0Scope: 'all', ...r })),
 )
 
 export const SEAM_RULE_IDS: readonly string[] = Object.freeze(SEAM_RULES_CONTRACT.map(r => r.id))
-/** Advisory rules never block a merge (always P1). */
-export const SEAM_ADVISORY_RULE_IDS: readonly string[] = Object.freeze(
-  SEAM_RULES_CONTRACT.filter(r => r.advisory).map(r => r.id),
-)
+/** Host-enforced severity: a P0 claim on a path-scoped rule outside its `p0Scope` is a P1 advisory. */
+export function seamFindingSeverity(
+  ruleId: string,
+  file: string,
+  claimed: 'P0' | 'P1',
+): 'P0' | 'P1' {
+  const scope = SEAM_RULES_CONTRACT.find(r => r.id === ruleId)?.p0Scope ?? 'all'
+  if (scope === 'all') return claimed
+  const path = posix.normalize(file)
+  return scope.some(dir => path.startsWith(dir)) ? claimed : 'P1'
+}
 
 /** Production modules whose regressions eject clean members, refuse recovered flakes, or tear the train ledgers. */
 export const TRAIN_PRODUCTION_RE =
@@ -224,9 +272,7 @@ export function selectSeamRules(ids: Iterable<string> = SEAM_RULE_IDS): SeamRule
 
 /** Worker-preamble bullet lines (`- R1 ...`), wrapped with a two-space continuation. */
 export function renderSeamWorkerRules(ids: Iterable<string> = SEAM_RULE_IDS): string[] {
-  return selectSeamRules(ids).flatMap(r =>
-    wrapContractLine(`- ${r.id}${r.advisory ? ' (advisory)' : ''} `, r.worker),
-  )
+  return selectSeamRules(ids).flatMap(r => wrapContractLine(`- ${r.id} `, r.worker))
 }
 
 /**

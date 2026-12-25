@@ -169,9 +169,9 @@ test('kernel-format-ast: formatter-only rewrites are AST-identical; semantic par
   assert.equal(verifyFormatEquivalentTsAst('x.js', 'a\n', 'a\n').ok, false, 'non-TS file')
 })
 
-test('AGENTS.md sets a fresh Claude Opus session (claude-opus-5-5) as default kernel reviewer and documents Kernel-cosmetic:', () => {
+test('AGENTS.md sets a fresh Claude Opus session (claude-opus-5-5 or 5-6) as default kernel reviewer and documents Kernel-cosmetic:', () => {
   const agentsMd = readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8')
-  assert.match(agentsMd, /claude-opus-5-5/)
+  assert.match(agentsMd, /claude-opus-5-[56]/)
   assert.match(agentsMd, /Kernel-cosmetic:/)
 })
 
