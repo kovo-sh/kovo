@@ -110,10 +110,11 @@ describe('span-claim prompt', () => {
     assert.ok(!sink.includes(ESTABLISHES_CHECK))
     assert.match(sink, /carries the untrusted input into the sink/)
     assert.match(sink, /or a cited line sanitizes, validates or parameterizes that input/)
-    // The scoped clause is the ONLY difference between the two prompts.
-    const [head, tail] = flat(SPAN_CLAIM_SYSTEM_PROMPT).split(ESTABLISHES_CHECK)
+    // Nothing asks a sink class for an access-control fact.
     const sealed = flat(spanClaimSystemPromptOf(SEALED, 'not_access_control'))
-    assert.ok(sealed.startsWith(head!) && sealed.endsWith(tail!))
+    assert.ok(sink.startsWith(sealed))
+    for (const authz of ['restricted_or_bypassed', 'same_entity_', 'authority flag'])
+      assert.ok(!sink.includes(authz), authz)
   })
 
   test('F-01: the source-only rules ask a sink class for the sink path, not for a guard', () => {

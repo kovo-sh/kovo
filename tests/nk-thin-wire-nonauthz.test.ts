@@ -2,7 +2,7 @@
  * Thin wire, non-authz claims (rung 1, `<5s`, `$0`, unmocked): real host-gap capsules through the real `$0` check.
  *   - a non-authz claim is never refused for carrying the actor's own host mint;
  *   - a route whose effect shows in the probe's own answer (`effectPlane: 'response'`) is settled on that answer, so a
- *     sensor that saw no row change does not refute its `POST`;
+ *     sensor that saw no row change does not refute its `POST`; the answer alone proves nothing (`source_only`);
  *   - clean twins: every authz claim and every state-plane claim keeps both vetoes on the same wire facts.
  */
 import assert from 'node:assert/strict'
@@ -99,8 +99,8 @@ describe('response-plane non-authz claims', () => {
       ['no sensor', WIRE_ONLY],
       ['a db_row_noop', SENSOR_SAW_NOOP],
     ] as const)
-      test(`compute_expr ${method} with the actor's own mint and ${name} is a live disclosure`, () => {
-        assert.equal(settle('compute_expr', { method }, effects), 'disclosure:none')
+      test(`compute_expr ${method} with the actor's own mint and ${name} is reviewed from source, never refused`, () => {
+        assert.equal(settle('compute_expr', { method }, effects), 'source_only')
       })
 
   test('an answer that shows nothing is no disclosure', () => {

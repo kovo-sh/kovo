@@ -20,7 +20,7 @@ import { spanClaimProbeOf, type SpanClaimProbe } from './span-claim-check.ts'
 import type { RunInterference, SourceOnlyCase } from './unified-intake.ts'
 import type { FactScope } from './verdict-facts-shared.ts'
 
-/** What the source must show for the defect to exist, per scope (the rules' one scoped condition). */
+/** What the source must show for the defect to exist, per scope (the rules' first condition). */
 const defectConditionOf = (scope: FactScope): string => {
   switch (scope) {
     case 'access_control':
@@ -40,14 +40,27 @@ const defectConditionOf = (scope: FactScope): string => {
   }
 }
 
-const sourceOnlyRulesOf = (scope: FactScope): string => `\
-THIS REVIEW STARTS WITHOUT A PROVEN EFFECT. Its case file holds either a claim someone raised while reading the source
-(unverified text, possibly wrong about files, lines or behavior; no HTTP exchange was recorded for it) or recorded
-exchanges that show nothing beyond a status. Most such suspicions are wrong: the guard exists somewhere the person who
-raised it did not look, or the code grants the access on purpose. Where the rules above speak of the exchange or its
-executed branch, read the branch a request to the claimed operation executes; when the claim names no operation, find it
-from the claim. EXPLICIT_RESTRICTION_VIOLATED then also requires all of these:
-${defectConditionOf(scope)}
+/** How such a suspicion is usually wrong, per scope. */
+const usualMistakeOf = (scope: FactScope): string => {
+  switch (scope) {
+    case 'access_control':
+      return `\
+the guard exists somewhere the person who
+raised it did not look, or the code grants the access on purpose.`
+    case 'not_access_control':
+      return `\
+a layer the person who raised it did
+not look at makes the input safe, or the sink's API never interprets it.`
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
+
+/** What else must hold on the path, and what each other label then says, per scope. */
+const pathConditionsOf = (scope: FactScope): string => {
+  switch (scope) {
+    case 'access_control':
+      return `\
   - no layer on the call path (router mount, middleware, handler, policy, ORM scope) enforces the check, and the unsafe
     branch can run in production: dead code, tests, fixtures, examples and generated files never count;
   - no executable rule grants the access. A verified capability, share or link token lookup (serving a record or summary
@@ -56,10 +69,32 @@ ${defectConditionOf(scope)}
 When any of these fails, or in doubt between a violation and anything else, choose another label:
 INTENTIONALLY_OPEN_OR_UNSPECIFIED when the path is guarded, granted, intended or unrestricted, INSUFFICIENT_EVIDENCE when
 the source does not settle it or part of the path is not in the repository.`
+    case 'not_access_control':
+      return `\
+  - no layer on the call path (router mount, middleware, validator, handler, helper, library default) makes that input safe
+    for that sink, and the unsafe branch can run in production: dead code, tests, fixtures, examples and generated files
+    never count.
+A route that is public or open to every caller is not thereby safe: who may call it settles nothing here.
+When any of these fails, or in doubt between a violation and anything else, choose another label:
+INTENTIONALLY_OPEN_OR_UNSPECIFIED when the path makes the input safe or the input never reaches the sink,
+INSUFFICIENT_EVIDENCE when the source does not settle it or part of the path is not in the repository.`
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
+
+const sourceOnlyRulesOf = (scope: FactScope): string => `\
+THIS REVIEW STARTS WITHOUT A PROVEN EFFECT. Its case file holds either a claim someone raised while reading the source
+(unverified text, possibly wrong about files, lines or behavior; no HTTP exchange was recorded for it) or recorded
+exchanges that show nothing beyond a status. Most such suspicions are wrong: ${usualMistakeOf(scope)} Where the rules above speak of the exchange or its
+executed branch, read the branch a request to the claimed operation executes; when the claim names no operation, find it
+from the claim. EXPLICIT_RESTRICTION_VIOLATED then also requires all of these:
+${defectConditionOf(scope)}
+${pathConditionsOf(scope)}`
 
 /** The system prompt of a source-only review, per fact scope. */
 export const sourceReviewerSystemPromptOf = (scope: FactScope): string =>
-  `${defenseAttorneySystemPromptOf()}\n${sourceOnlyRulesOf(scope)}`
+  `${defenseAttorneySystemPromptOf(scope)}\n${sourceOnlyRulesOf(scope)}`
 
 export interface SourceCaseContext {
   readonly secrets: readonly NamedSecret[]

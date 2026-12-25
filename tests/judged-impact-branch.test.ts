@@ -44,7 +44,9 @@ const CONTROL_VIOLATION = 'notes-get-note-cross-tenant'
 
 test('the attorney system prompt (the one verdict standard) require impact on the executed branch and name the abstaining shapes', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const) {
+  for (const [name, text] of [
+    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
+  ] as const) {
     for (const phrase of [
       'Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed',
       'changes state, or its response exposes records or fields the restriction withholds',

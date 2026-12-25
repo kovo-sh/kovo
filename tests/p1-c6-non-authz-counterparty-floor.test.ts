@@ -3,7 +3,7 @@
  * NON-authz claim, which never depends on another principal's data.
  *   TP twin     a `protocol_state` session-invalidation host gap: the member reads `/api/me`, changes their password, and
  *               the old session's replay of `/api/me` is still served its own profile. One persona, no counterparty:
- *               the read is a live effect for the reviewer, as at the parent commit.
+ *               the read reaches the reviewer from source (`source_only`): an ordinary body alone never proves the claim.
  *   clean twin  the old session's replay is answered 401: refused (`probe_not_served`).
  *   authz arm   the same served read under an access-control / tenancy capsule stays refused: an own-row read there is
  *               exactly what the floor exists for.
@@ -93,10 +93,10 @@ const settle = (s: KernelInputSnapshotV1): string => {
 }
 
 describe('P1-C6: counterparty-witness floor on a non-authz session-invalidation round', () => {
-  test('TP twin: the old session still served after a password change is a live disclosure', () => {
+  test('TP twin: the old session still served after a password change stays reviewable', () => {
     assert.equal(
       settle(hostGap('protocol_state', roundFacts(200))),
-      'live_effect:disclosure',
+      'source_only',
       'a protocol_state claim has no counterparty; the floor must not refuse it',
     )
   })
@@ -121,7 +121,7 @@ describe('P1-C6: the floor follows anonVetoScopeOf on a lone read', () => {
   test('a non-authz claim with a mint-less disclosure is not refused for lacking a counterparty', () => {
     const s = hostGap('protocol_state', lone)
     assert.equal(anonVetoScopeOf(s), 'non_authz')
-    assert.equal(settle(s), 'live_effect:disclosure')
+    assert.equal(settle(s), 'source_only')
   })
 
   test('clean twin: the same mint-less read under a tenancy claim keeps the counterparty floor', () => {

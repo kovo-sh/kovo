@@ -24,7 +24,9 @@
  * Otherwise the probe carries one `SealedEffectWitness`:
  *   - `disclosure` (a whole served body with non-empty leaves: a read's, any probe's when its non-authz route claims
  *     an effect in the answer itself, `effectPlane: 'response'`, or a non-read's whose answer carries another principal's
- *     host mint the request never sent) or `state_delta` (below): reviewed as Tier 2;
+ *     host mint the request never sent) or `state_delta` (below): reviewed as Tier 2, except the mint-less
+ *     disclosure of a claim that is no access-control question (`isDefectClaim`). That is a `bare_answer`: a parameterized query and a concatenated one both answer an ordinary `2xx`
+ *     body, so it settles nothing and is reviewed from source alone (Tier 3);
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it.
@@ -42,7 +44,11 @@ import {
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { anchorNamesProber } from './prober-recipient.ts'
 import { readbackDeltaOf } from './readback-delta.ts'
@@ -53,6 +59,7 @@ import {
   type PollutionFact,
   type RunAuthority,
 } from './state-pollution.ts'
+import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   anonVetoScopeOf,
   decodedRequestOf,
@@ -83,6 +90,26 @@ export type LiveEffectWitness =
   | Extract<SealedEffectWitness, { kind: 'state_delta' }>
 export type ServedOnlyWitness = Extract<SealedEffectWitness, { kind: 'served_only' }>
 
+/** The whole served body of a defect claim's probe (`isDefectClaim`): its safe twin answers just the same, so it proves no defect. */
+export interface BareAnswerWitness {
+  readonly kind: 'bare_answer'
+  readonly probeExchangeId: string
+  readonly status: number
+}
+export type SourceOnlyWitness = ServedOnlyWitness | BareAnswerWitness
+
+/** What the wire of a source-only witness leaves unproved. */
+export function unprovedWireOf(witness: SourceOnlyWitness): string {
+  switch (witness.kind) {
+    case 'served_only':
+      return `${witness.status} with no disclosed data and no observed state change`
+    case 'bare_answer':
+      return `${witness.status} with an ordinary body, which a safe implementation serves as well`
+    default:
+      return assertNever(witness, 'SourceOnlyWitness')
+  }
+}
+
 export type ThinWireSettlement =
   | {
       readonly kind: 'live_effect'
@@ -91,7 +118,7 @@ export type ThinWireSettlement =
     }
   | {
       readonly kind: 'source_only'
-      readonly witness: ServedOnlyWitness
+      readonly witness: SourceOnlyWitness
       readonly bearing: DbEffectBearing
     }
   | { readonly kind: 'refused'; readonly reason: ThinWireRefusalReason; readonly detail: string }
@@ -160,6 +187,14 @@ function leakedMintOf(
 /** A non-authz claim whose effect is the probe's own answer: no row change is needed, and none refutes it. */
 const claimsResponseEffect = (snapshot: KernelInputSnapshotV1): boolean =>
   anonVetoScopeOf(snapshot) === 'non_authz' && routeEffectPlaneOf(snapshot.oracle) === 'response'
+
+/**
+ * A claim reviewed as a defect of the code, not as a question of who may call it (`factScopeOf`, the scope its reviewer is
+ * briefed in). Narrower than `anonVetoScopeOf`'s `non_authz`: a missing-authentication or sensitive-disclosure claim skips
+ * the anonymous veto, yet what it was served IS its effect, so its disclosure stays live.
+ */
+const isDefectClaim = (snapshot: KernelInputSnapshotV1): boolean =>
+  factScopeOf(kisOracleIdentityOf(snapshot)) === 'not_access_control'
 
 /**
  * What the recorded wire alone shows the probe obtained (`null`: it was refused, or answered nothing). A `served_only`
@@ -326,6 +361,14 @@ function obtainedEffectOf(
     case 'state_delta':
       return { kind: 'live_effect', effect, bearing }
     case 'disclosure': {
+      if (effect.mint === 'none' && isDefectClaim(snapshot)) {
+        const { probeExchangeId } = effect
+        return {
+          kind: 'source_only',
+          witness: { kind: 'bare_answer', probeExchangeId, status: probe.status },
+          bearing,
+        }
+      }
       const { mint, ...read } = effect
       if (mint === 'own')
         return refuse('own_object_disclosed', "the served body carries the actor's own host mint")

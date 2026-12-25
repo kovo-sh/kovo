@@ -21,10 +21,11 @@ import {
   type ConvictionGapReason,
 } from './reviewer-reply.ts'
 import type { CitedSpan } from './span-attestor.ts'
-import type {
-  LiveEffectWitness,
-  ThinWireRefusalReason,
-  ThinWireSettlement,
+import {
+  unprovedWireOf,
+  type LiveEffectWitness,
+  type ThinWireRefusalReason,
+  type ThinWireSettlement,
 } from './thin-wire-effect.ts'
 import type { ReviewPremise, SourceReviewFacts } from './verdict-facts-shared.ts'
 
@@ -103,7 +104,7 @@ export function thinWireGapOf(
     case 'source_only':
       return {
         reason: 'effect_served_only',
-        detail: `status ${thinWire.witness.status} with no disclosed data and no observed state change`,
+        detail: `status ${unprovedWireOf(thinWire.witness)}`,
       }
     default:
       return assertNever(thinWire, 'ThinWireSettlement')

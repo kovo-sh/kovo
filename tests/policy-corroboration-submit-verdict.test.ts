@@ -190,7 +190,9 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
 
 test('the attorney system prompt states the symmetric pillar (b) standard once', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const) {
+  for (const [name, text] of [
+    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
+  ] as const) {
     for (const phrase of [
       'production',
       'never tests',
@@ -235,7 +237,7 @@ test('R4: neither verdict-standard text quotes an identifier or member expressio
   }
   assert.ok(fixtureCompound.size > 0 && fixtureMember.size > 0, 'fixture apps must be readable')
   for (const [name, text] of [
-    ['system prompt', defenseAttorneySystemPromptOf()],
+    ['system prompt', defenseAttorneySystemPromptOf('access_control')],
     ['tool description', submitVerdictTool(offerOf(OFFERED)).description],
   ] as const) {
     const leakedCompound = [...text.matchAll(compound)]
