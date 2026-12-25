@@ -217,7 +217,7 @@ describe('lab recovery volume drain', () => {
     assert.equal(daemon.containers.size, 0, 'every recorded container is removed')
     assert.equal(result.volumesRemoved, 151)
     assert.equal(result.containersRemoved, 40)
-    assert.equal(result.residual, undefined)
+    assert.equal(result.residual, null)
     const batches = volumeRmCalls(daemon)
     assert.equal(batches.length, Math.ceil(151 / LAB_DOCKER_ARGV_BATCH_SIZE))
     for (const args of batches) assert.ok(args.length - 3 <= LAB_DOCKER_ARGV_BATCH_SIZE)

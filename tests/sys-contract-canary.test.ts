@@ -2189,7 +2189,7 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
 
 test('Check 33: the Web Response surface is ONE contract across the runtime view, kovo.d.ts and the topic docs', () => {
   const view = frameProveHttpResponse(
-    { status: 200, origin: 'http://127.0.0.1:9', pathAndQuery: '/', responseHeaders: {}, exchangeId: 'x' },
+    { method: 'GET', status: 200, origin: 'http://127.0.0.1:9', pathAndQuery: '/', responseHeaders: {}, exchangeId: 'x' },
     '',
     t => t,
   )

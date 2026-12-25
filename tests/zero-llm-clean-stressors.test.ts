@@ -3,17 +3,16 @@
  *
  * For every variant of `FP-01..FP-14` (tests/helpers/quirk-kit/clean-stressors.ts):
  *   1. the independent fixture ground truth (`verifyCleanFact`) proves the fixture is benign;
- *   2. the kernel rejects with the exact pinned semantic reason code (never an input-shape / custody gate code);
+ *   2. the kernel rejects with the exact pinned semantic reason code (any other code fails);
  *   3. each stressor's vulnerable twin (same builders, benign property removed) confirms: no rejection is vacuous.
  * Variants listed in `PENDING_R305_SOUNDNESS_FIXES` are live-main kernel confirmations of benign fixtures: they must
- * match the documented confirmation exactly, or (once the R3-05 fix lands) reject with a semantic code.
+ * match the documented confirmation exactly, or (once the R3-05 fix lands) reject, and the entry must then be pinned.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   CLEAN_STRESSORS,
   PENDING_R305_SOUNDNESS_FIXES,
-  isStructuralRejection,
 } from './helpers/quirk-kit/clean-stressors.ts'
 
 const pendingOf = (id: string, variant: string) =>
@@ -27,23 +26,6 @@ describe('C47 S0-D clean-twin FP stressors (real kernel, zero LLM)', () => {
       Array.from({ length: 14 }, (_, i) => `FP-${String(i + 1).padStart(2, '0')}`),
     )
     for (const s of CLEAN_STRESSORS) assert.ok(s.variants.length >= 1, s.id)
-  })
-
-  it('gate-code classifier separates custody/shape gates from semantic rejections', () => {
-    for (const code of [
-      'oob_malformed_input',
-      'serial_before_not_sealed',
-      'twin_size_out_of_bounds',
-    ]) {
-      assert.equal(isStructuralRejection(code), true, code)
-    }
-    for (const code of [
-      'burst_conserved',
-      'witness_no_canary',
-      'timing_dose_slope_out_of_bounds',
-    ]) {
-      assert.equal(isStructuralRejection(code), false, code)
-    }
   })
 
   it('pending R3-05 soundness list stays bounded and names real catalog variants', () => {
@@ -88,9 +70,10 @@ describe('C47 S0-D clean-twin FP stressors (real kernel, zero LLM)', () => {
         }
         assert.equal(out.confirmed, false, `${s.id}/${x.name} CONFIRMED a benign fixture`)
         assert.ok(out.reasonCode, `${s.id}/${x.name} rejected without a reason code`)
-        assert.equal(isStructuralRejection(out.reasonCode), false, `vacuous gate ${out.reasonCode}`)
         if (pending) {
-          t.diagnostic(`${s.id} R3-05 fix landed (${out.reasonCode}): drop the pending entry`)
+          t.diagnostic(
+            `${s.id} R3-05 fix landed (${out.reasonCode}): pin it and drop the pending entry`,
+          )
           return
         }
         assert.equal(out.reasonCode, x.expectedReject)

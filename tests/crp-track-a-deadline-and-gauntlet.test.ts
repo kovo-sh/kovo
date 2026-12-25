@@ -40,6 +40,7 @@ import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const T0 = 1_700_000_000_000
@@ -141,7 +142,7 @@ function proofRuntime() {
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
     repo: null,
-    sandbox: { execBash: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    sandbox: { execBash: async () => inlineSandboxExecResult() },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),

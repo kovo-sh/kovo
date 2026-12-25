@@ -44,6 +44,7 @@ import { findings as findingsTable, messages as messagesTable } from '../src/ser
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 
 const exec = promisify(execFile)
 const repoRootDir = new URL('..', import.meta.url).pathname
@@ -103,7 +104,7 @@ function makeFixtureBroker(fixturePort: number, resolveHost = appOrigin): Reques
 
 /** Genuine host-/bin/jq WorkerBackend for fast deterministic unit/execution tests (zero mocked assertions). */
 function createJqBackend(onRun?: () => void): WorkerBackend {
-  return {
+  return stubWorkerBackend({
     async run(job, signal) {
       onRun?.()
       const dir = mkdtempSync(join(tmpdir(), 'kovo-jq-unit-'))
@@ -133,12 +134,8 @@ function createJqBackend(onRun?: () => void): WorkerBackend {
         rmSync(dir, { recursive: true, force: true })
       }
     },
-    async openSession() {
-      return {
-        async close() {},
-      }
-    },
-  }
+    openSession: async () => stubWorkerSession(),
+  })
 }
 
 function replayBase(origin = appOrigin) {

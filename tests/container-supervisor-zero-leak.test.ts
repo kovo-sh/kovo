@@ -285,7 +285,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const results = await supervisor(daemon, stateDir, RECOVERER_PID).recoverAll(store)
     assert.deepEqual(
       results.map(r => [r.runId, r.recoveredFromRecord, r.residual]),
-      [[runId, true, undefined]],
+      [[runId, true, null]],
     )
     assert.equal(readLabRunRecord(stateDir, runId), null)
   })
@@ -303,7 +303,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     assert.deepEqual(readLabRunRecord(stateDir, runId)?.images ?? [], [])
 
     const [result] = await supervisor(daemon, stateDir, RECOVERER_PID).recoverAll(store)
-    assert.equal(result?.residual, undefined)
+    assert.equal(result?.residual, null)
     assert.deepEqual([...daemon.containers.keys()], [])
     assert.deepEqual([...daemon.networks.keys()], [])
     assert.deepEqual([...daemon.volumes.keys()], [], 'named and anonymous volumes are both gone')
@@ -343,7 +343,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     assert.equal(record?.proxyContainerName, 'kovo-lab-proxy-1')
 
     const [result] = await supervisor(daemon, stateDir, RECOVERER_PID).recoverAll(store)
-    assert.equal(result?.residual, undefined)
+    assert.equal(result?.residual, null)
     assert.equal(result?.containersRemoved, 2)
     assert.deepEqual([...daemon.containers.keys()], [])
     assert.deepEqual([...daemon.volumes.keys()], [])
@@ -428,7 +428,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
 
     daemon.imageRmFailure = null
     const second = await recoverer.recover(runId, store)
-    assert.equal(second.residual, undefined)
+    assert.equal(second.residual, null)
     assert.equal(daemon.images.size, 0)
     assert.equal(readLabRunRecord(stateDir, runId), null)
     assert.deepEqual(

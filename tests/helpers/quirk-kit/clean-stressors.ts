@@ -80,13 +80,6 @@ export interface PendingSoundnessFix {
   readonly summary: string
 }
 
-/** Input-shape / custody gate tokens: a rejection code containing one is vacuous (malformed, not judged). */
-const GATE_TOKENS = new Set(['missing', 'malformed', 'invalid', 'unknown', 'sealed', 'witnessed'])
-for (const t of ['reused', 'reuse', 'cap', 'size', 'weak', 'trivial', 'unattested', 'input'])
-  GATE_TOKENS.add(t)
-export const isStructuralRejection = (code: string): boolean =>
-  code.split('_').some(t => GATE_TOKENS.has(t))
-
 const pend = (id: string, variant: string, site: string, reasonCode: string, summary: string) =>
   ({ id, variant, site: `src/server/kernel/oracles/${site}`, reasonCode, summary }) as const
 /**

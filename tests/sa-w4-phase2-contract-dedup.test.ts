@@ -55,6 +55,7 @@ import {
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
@@ -374,10 +375,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
     {
       storage,
       broker,
-      backend: {
-        run: async () => assert.fail('no verifier job'),
-        openSession: async () => assert.fail('no sandbox'),
-      },
+      backend: stubWorkerBackend(),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],

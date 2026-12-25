@@ -174,7 +174,7 @@ describe('docker-proxy verb allowlist vs local lab', () => {
       docker: async () => '',
     })
     const clean = await host.recover('run-proxy-b')
-    assert.equal(clean.proxyDenied, undefined)
+    assert.deepEqual(clean.proxyDenied, [])
 
     assert.equal(isDockerProxyDeniedError(forbidden(['network', 'rm'])), true)
     assert.equal(

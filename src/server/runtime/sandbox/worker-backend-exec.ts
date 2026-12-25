@@ -2,7 +2,8 @@
  * Worker backend core (Council 15 split of `worker-backend.ts`): per-backend container accounting, per-run
  * immutable `/repos` snapshot leases (bounded LRU of idle snapshots across concurrent runs), and the
  * one-shot `run` container. Host policy (env, reaping, image identity, create args) is
- * injected through `WorkerHost`; `LinuxWorkerBackend` in `worker-backend.ts` is the public entry point.
+ * injected through `WorkerHost`; `LinuxWorkerBackend` in `worker-backend.ts` composes this core and is the public entry
+ * point.
  */
 import type { ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -19,7 +20,6 @@ import {
   resultSchema,
   type DockerRunner,
   type RunRepoSnapshotLease,
-  type WorkerContainerStats,
   type WorkerHost,
   type WorkerJob,
   type WorkerResult,
@@ -96,18 +96,18 @@ function spawnAdmittedWorkerSession(name: string, env: NodeJS.ProcessEnv): Child
   return child
 }
 
-/** Container lifecycle core shared by `WorkerSessionBackend` and the public `LinuxWorkerBackend`. */
-export abstract class WorkerBackendCore {
-  protected readonly host: WorkerHost
+/** Container lifecycle core owned by one `LinuxWorkerBackend`; sessions open over it (`openWorkerSession`). */
+export class WorkerContainerCore {
+  readonly host: WorkerHost
+  /** Reap leftovers from earlier workers (the owning backend's host-policy sweep). */
+  private readonly reclaimInactive: () => Promise<void>
+  private firstOpenSweep: Promise<void> | undefined
 
-  protected readonly instanceId = randomUUID()
-  protected readonly image: string
+  private readonly instanceId = randomUUID()
+  readonly image: string
   private readonly customDockerRunner: boolean
   private readonly explicitImageId: string | null | undefined
   private readonly explicitSourceHash: string | null | undefined
-  get workerImage(): string {
-    return this.image
-  }
   get workerImageId(): string | null {
     return this.explicitImageId !== undefined
       ? this.explicitImageId
@@ -122,18 +122,22 @@ export abstract class WorkerBackendCore {
         ? null
         : this.host.inspectWorkerImageIdentity(this.image).sourceHash
   }
-  protected readonly owner?: string
+  readonly owner?: string
   private readonly runId: string | undefined
   private readonly cell: string | undefined
-  protected readonly docker: DockerRunner
-  protected readonly spawnSession: (name: string) => ChildProcess
+  readonly docker: DockerRunner
+  readonly spawnSession: (name: string) => ChildProcess
   private readonly runRepoSnapshots = new Map<string, RunRepoSnapshotLease>()
-  protected readonly activeContainers = new Set<string>()
+  readonly activeContainers = new Set<string>()
   private readonly removals = new Map<string, Promise<void>>()
-  protected sessionCreates = 0
 
-  constructor(input: LinuxWorkerBackendInput, host: WorkerHost) {
+  constructor(
+    input: LinuxWorkerBackendInput,
+    host: WorkerHost,
+    reclaimInactive: () => Promise<void>,
+  ) {
     this.host = host
+    this.reclaimInactive = reclaimInactive
     const { imageId, sourceHash, workspace, runId, dockerRunner, sessionSpawner, cell } = input
     this.image = host.resolveWorkerImage(input.image)
     this.customDockerRunner = dockerRunner !== undefined
@@ -226,7 +230,7 @@ export abstract class WorkerBackendCore {
     }
   }
 
-  protected acquireReposForCall(
+  acquireReposForCall(
     options: WorkerSessionOptions | undefined,
     fallbackSessionId: string,
   ): { mountDir: string; release: () => void } | null {
@@ -277,20 +281,14 @@ export abstract class WorkerBackendCore {
     for (const lease of [...this.runRepoSnapshots.values()]) this.retireRunRepoSnapshot(lease)
   }
 
-  /** Retire all cached per-run repo snapshots. */
-  async close(): Promise<void> {
-    await this.closeWarmPool()
+  /** One background sweep per backend covers standalone CLI runs (no 30s scheduler) without delaying the open. */
+  sweepOnFirstOpen(): void {
+    this.firstOpenSweep ??= this.reclaimInactive().catch((error: unknown) => {
+      console.warn('[worker-docker] first-open sweep failed:', error)
+    })
   }
 
-  /** Session container counter for the run's diagnostics event. */
-  containerStats(): WorkerContainerStats {
-    return { created: this.sessionCreates }
-  }
-
-  /** Reap leftovers from earlier workers (implemented by the host-policy layer, `LinuxWorkerBackend`). */
-  abstract reclaimInactive(): Promise<void>
-
-  protected removeContainer(name: string) {
+  removeContainer(name: string) {
     const existing = this.removals.get(name)
     if (existing) return existing
     // A failed/aborted create may still materialize daemon-side: the confirmed removal retries once after a delay.
@@ -301,7 +299,7 @@ export abstract class WorkerBackendCore {
     return removal
   }
 
-  protected containerCreateArgs(
+  containerCreateArgs(
     name: string,
     assignmentId: string,
     extraArgs: string[] = [],

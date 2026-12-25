@@ -39,6 +39,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const TARGET = 'http://app.test'
 const PREFIX = 'coding_swarm.worker_usage.w1.'
@@ -127,7 +128,7 @@ async function runStoppedWorker(): Promise<Run> {
       execBash: async ({ command }) => {
         executed.push(command)
         clock = 2_000
-        return { exitCode: 0, stdout: 'ok', stderr: '' }
+        return inlineSandboxExecResult({ stdout: 'ok' })
       },
     },
     transcript: { recordTurn: t => void turns.push(t), flush: async () => {} },

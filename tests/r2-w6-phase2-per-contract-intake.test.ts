@@ -40,6 +40,7 @@ import { settlesReviewOf } from '../src/server/verify/policy-corroboration/verdi
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const post = (oracle: string | null): BoardLeadPost => ({
   id: `post-${oracle}`,
@@ -156,10 +157,7 @@ test('the live run threads the class from the sink and the store into the review
     {
       storage,
       broker,
-      backend: {
-        run: async () => assert.fail('no verifier job'),
-        openSession: async () => assert.fail('no sandbox'),
-      },
+      backend: stubWorkerBackend(),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
