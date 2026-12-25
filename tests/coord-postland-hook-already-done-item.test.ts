@@ -30,19 +30,17 @@ const landing = (stream: string, sha: string) =>
 
 type Row = { id: string; status: 'open' | 'claimed' | 'done'; landedSha?: string }
 
-const item = (id: string, state: Omit<Row, 'id'>): Row => ({
+const item = (id: string, state: Omit<Row, 'id'>) => ({
   id,
   ...state,
-  ...{
-    source: 'test',
-    track: 'infra',
-    priority: 'p2',
-    urgency: 'pull',
-    files: ['scripts/x.mts'],
-    summary: `item ${id}`,
-    createdAt: AT,
-    updatedAt: AT,
-  },
+  source: 'test',
+  track: 'infra',
+  priority: 'p2',
+  urgency: 'pull',
+  files: ['scripts/x.mts'],
+  summary: `item ${id}`,
+  createdAt: AT,
+  updatedAt: AT,
 })
 
 function fixture(t: TestContext, items: readonly Row[]) {
