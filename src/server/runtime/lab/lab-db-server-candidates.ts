@@ -46,7 +46,12 @@ export async function introspectCandidate(
 
 /** Executable names of the PostgreSQL, MySQL and MariaDB servers, as the kernel reports them (`comm`). */
 type DbServerProcess = 'postgres' | 'postmaster' | 'mysqld' | 'mariadbd'
-const SERVER_PROCESSES: readonly DbServerProcess[] = ['postgres', 'postmaster', 'mysqld', 'mariadbd']
+const SERVER_PROCESSES: readonly DbServerProcess[] = [
+  'postgres',
+  'postmaster',
+  'mysqld',
+  'mariadbd',
+]
 
 /** The names of `/proc/<pid>/comm:<name>` lines; null when a line is anything else or PID 1 is not listed. */
 function processNames(out: string): ReadonlySet<string> | null {
