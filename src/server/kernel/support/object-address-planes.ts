@@ -533,7 +533,14 @@ function trimLws(s: string): string {
   return s.slice(a, b)
 }
 
-/** The strict `;`-separated `name=value` parameters of `text` (quoted without escapes, or token values), or `null`. */
+/** Visible ASCII only: any other character outside quotes is one some servers trim or split at and others keep. */
+const isVisibleAscii = (s: string): boolean => [...s].every(c => c > ' ' && c <= '~')
+
+/**
+ * The strict `;`-separated `name=value` parameters of `text`, or `null`. Outside quotes a name or value
+ * is visible ASCII once space / tab is trimmed: a no-break space or control character left on a name is a padded repeat
+ * to a server that trims Unicode whitespace. A quoted value carries no escape.
+ */
 function strictParams(text: string): ReadonlyMap<string, string> | null {
   const out = new Map<string, string>()
   const n = text.length
@@ -544,8 +551,10 @@ function strictParams(text: string): ReadonlyMap<string, string> | null {
     if (text[i] !== ';') return null
     const eq = text.indexOf('=', i)
     if (eq < 0) return null
-    const name = trimLws(text.slice(i + 1, eq)).toLowerCase()
+    const spelled = trimLws(text.slice(i + 1, eq))
+    const name = spelled.toLowerCase()
     if (name === '' || name.includes(';') || name.includes('"') || out.has(name)) return null
+    if (!isVisibleAscii(spelled)) return null
     i = eq + 1
     let value: string
     if (text[i] === '"') {
@@ -558,7 +567,7 @@ function strictParams(text: string): ReadonlyMap<string, string> | null {
       const semi = text.indexOf(';', i)
       const end = semi < 0 ? n : semi
       value = trimLws(text.slice(i, end))
-      if (value.includes('"')) return null
+      if (value.includes('"') || !isVisibleAscii(value)) return null
       i = end
     }
     out.set(name, value)
@@ -568,7 +577,8 @@ function strictParams(text: string): ReadonlyMap<string, string> | null {
 
 /**
  * One header value as its lower-cased first `item` and its parameters (names lower-cased, quotes dropped); `params` is
- * `null` on any parameter servers may read apart: repeated, empty, valueless, escaped or unterminated.
+ * `null` on any parameter servers may read apart: repeated, valueless, escaped, unterminated, or padded with anything
+ * but space / tab.
  */
 export function strictHeaderValue(value: string): {
   readonly item: string
