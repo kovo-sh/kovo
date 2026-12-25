@@ -9,6 +9,7 @@ import { Script, createContext } from 'node:vm'
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
 import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   captureScriptCall,
@@ -20,7 +21,10 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { proveReq } from './helpers/prove-render-req.ts'
 
 const exchange = (id: string): RecordedProveExchange =>
-  ({ exchangeId: id }) as Pick<RecordedProveExchange, 'exchangeId'> as RecordedProveExchange
+  withHostHop(
+    { exchangeId: id } as Pick<RecordedProveExchange, 'exchangeId'> as RecordedProveExchange,
+    new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }),
+  )
 
 describe('unsat call-site table', () => {
   it('resolves a realm call to the script line / column (wrapper line offset applied)', () => {

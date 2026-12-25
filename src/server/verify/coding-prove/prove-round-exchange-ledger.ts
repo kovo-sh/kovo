@@ -4,6 +4,7 @@
  */
 import { assertNever } from '../../run-status.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { HostHop, withHostHop, type HostHopSpan } from './prove-host-hop.ts'
 import { recordHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
@@ -14,6 +15,9 @@ interface HostStamped {
   readonly sentOrder: number
   readonly doneOrder: number
 }
+
+/** Every commit through {@link commitRoundExchange}, whatever its channel. */
+const HOST_HOP_COMMITTED = 'coding_prove.host_hop.committed'
 
 /** A hop a script persona sent: the canary handles it carried are owner-attributed once the target accepted it. */
 interface PersonaSent {
@@ -84,9 +88,15 @@ function commitIdOf(
   }
 }
 
+/** The host order ticks of one commit: Chromium's own hop has none, and is never given one. */
+const hopSpanOf = (c: RoundExchangeCommit): HostHopSpan =>
+  c.channel === 'cdp_observed'
+    ? { kind: 'unstamped', reason: 'cdp_observed' }
+    : { kind: 'stamped', sentOrder: c.sentOrder, doneOrder: c.doneOrder }
+
 /**
  * THE round exchange ledger commit of every channel that records into a round: one `seq`, one exchange id, canary
- * attribution, host order, the ledger append, then jar-rotation listeners (a round-bound page re-mirrors the round jar
+ * attribution, the hop's host plane (`HostHop`) and its host order, the ledger append, then jar-rotation listeners (a round-bound page re-mirrors the round jar
  * the hop rotated).
  */
 export function commitRoundExchange(
@@ -107,9 +117,12 @@ export function commitRoundExchange(
       ...(c.roleTag !== null ? { roleTag: c.roleTag } : {}),
     })
   }
-  const recorded = c.build({ exchangeId, seq })
-  if (c.channel !== 'cdp_observed') recordHostOrder(state, exchangeId, c.sentOrder, c.doneOrder)
+  const hop = new HostHop(hopSpanOf(c))
+  const { span } = hop
+  const recorded = withHostHop(c.build({ exchangeId, seq }), hop)
+  if (span.kind === 'stamped') recordHostOrder(state, exchangeId, span.sentOrder, span.doneOrder)
   state.exchanges.push(recorded)
+  core.onCounter?.(HOST_HOP_COMMITTED)
   if (c.channel !== 'http' && c.channel !== 'page') return recorded
   const rotated = Object.keys(recorded.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
   if (rotated) for (const listener of [...state.jarRotationListeners]) listener(recorded.origin)

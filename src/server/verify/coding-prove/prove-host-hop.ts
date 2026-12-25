@@ -1,0 +1,73 @@
+/**
+ * The host-only plane of one recorded round exchange (`layer: verify`): what the host knows about a hop beyond its wire
+ * facts. It rides the exchange record itself under an ENUMERABLE own symbol, so every `{ ...ex }` copy of the hop (a
+ * slot re-tag, a credential stamp, a handshake re-mask) keeps it, while `Object.keys`, `JSON.stringify`,
+ * `structuredClone` and the script realm membrane never see it. The facts are `#private`: the symbol is reachable
+ * through `Object.getOwnPropertySymbols`, the values behind it are not.
+ */
+import type { CrossSiteHostSpan } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { ScriptCallCapture } from './unsat-callsite-table.ts'
+
+const HOST_HOP: unique symbol = Symbol('kovo.hostHop')
+
+/**
+ * The hop's own host order ticks. Chromium's own hop (`cdp_observed`) is drained after the fact, so the host has no
+ * tick for it: it says so, never a close-time tick.
+ */
+export type HostHopSpan =
+  | { readonly kind: 'stamped'; readonly sentOrder: number; readonly doneOrder: number }
+  | { readonly kind: 'unstamped'; readonly reason: 'cdp_observed' }
+
+/** One hop's host facts. The two `kovo.*` call facts land after the commit returns, each write-once (first wins). */
+export class HostHop {
+  readonly #span: HostHopSpan
+  #callSpan: CrossSiteHostSpan | null = null
+  #callsite: ScriptCallCapture | null = null
+
+  constructor(span: HostHopSpan) {
+    this.#span = span
+  }
+
+  get span(): HostHopSpan {
+    return this.#span
+  }
+
+  /** The host-clock span of the whole `kovo.http` call that sent the hop: never narrower than the hop itself. */
+  get callSpan(): CrossSiteHostSpan | null {
+    return this.#callSpan
+  }
+
+  stampCallSpan(span: CrossSiteHostSpan): void {
+    this.#callSpan ??= Object.freeze({ sent: span.sent, done: span.done })
+  }
+
+  /** The script call site of the `kovo.*` entry that sent the hop (`null`: a host path sent it). */
+  get callsite(): ScriptCallCapture | null {
+    return this.#callsite
+  }
+
+  stampCallsite(capture: ScriptCallCapture): void {
+    this.#callsite ??= capture
+  }
+}
+
+/** A record that may carry a {@link HostHop}: every committed round exchange does, a synthetic view does not. */
+export interface HostHopCarrier {
+  readonly [HOST_HOP]?: HostHop
+}
+
+/** `record` as the exchange of `hop` (a plane `record` was copied with is replaced: a new hop has its own facts). */
+export const withHostHop = <E extends object>(record: E, hop: HostHop): E & HostHopCarrier => ({
+  ...record,
+  [HOST_HOP]: hop,
+})
+
+/** The host plane of `record`, `null` when no round commit recorded it. */
+export const hostHopOf = (record: HostHopCarrier): HostHop | null => record[HOST_HOP] ?? null
+
+/** The host plane of a hop the host is about to stamp: a stamp on an uncommitted record would be lost, so it throws. */
+export function committedHostHopOf(record: HostHopCarrier): HostHop {
+  const hop = hostHopOf(record)
+  if (hop === null) throw new Error('host hop stamp on an exchange no round commit recorded')
+  return hop
+}
