@@ -14,6 +14,7 @@ import ts from 'typescript-v6'
 import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
+import '../lib/script-beacon.mts' // [stale-watch]
 
 const HAR_DOC_FILE = '09-har-and-artifacts.md'
 

@@ -49,6 +49,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import './lib/script-beacon.mts' // [stale-watch]
 
 export const MANIFEST_SCHEMA = 'kovo.c95-heldout-falsifier/v1'
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')

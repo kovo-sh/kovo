@@ -54,6 +54,7 @@ import {
 } from './lib/proof-gt-pair-accounting.mts'
 import { isInsideRepo } from './lib/public-summary.mts'
 import { extractResolvedImports, loadResolverConfig, toPosix } from './lib/ts-imports.ts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_CASSETTES = join(homedir(), PROOF_GT_CASSETTES_REL, 'latest.jsonl.gz')

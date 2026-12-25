@@ -8,6 +8,7 @@
 #
 # Usage:
 #   scripts/install-pool-drift-sync-timer.sh [--dry-run] [--repo <path>]
+( [ -z "${NODE_TEST_CONTEXT:-}" ] || exit 0; d="${KOVO_STATE_DIR:-${HOME:-}/.config/kovo}"; { mkdir -p "$d" && printf '%s"ts":"%s","host":"%s"}\n' '{"path":"scripts/install-pool-drift-sync-timer.sh","repo":"kovo",' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(uname -n)" >>"$d/script-usage.jsonl"; } 2>/dev/null; printf '%s\n' '[stale-watch] scripts/install-pool-drift-sync-timer.sh has no caller and is due for deletion; add a caller or "# @keep-rare: <reason>" to keep it' >&2 ) || :
 set -euo pipefail
 
 DRY_RUN=0

@@ -19,6 +19,7 @@ import {
 } from './lib/post-land-pool-verifier.mts'
 import { shellQuote } from './lib/pool-remote-run.mts'
 import { PROOF_GT_REPORT_SCHEMA } from './lib/proof-gt-pair-accounting.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CASSETTE_DIR = '~/.cache/kovo/proof-gt-cassettes'

@@ -25,6 +25,7 @@ import {
   type QuirkCounterexample,
   type ShrinkResult,
 } from '../tests/helpers/quirk-kit/ratchet-and-shrink.ts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 interface CounterexampleFile extends QuirkCounterexample {
   readonly knobFloors: Readonly<Record<string, number>>

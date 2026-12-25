@@ -41,6 +41,7 @@ import { readDagRuns } from './lib/dag-run-dir-reap.mts'
 import { dagRunsDir } from './lib/kovo-dispatch-dag-inbox.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { queuePath } from './lib/merge-train-queue.mjs'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const TAG = 'strategic-meta-pulse'
 export const EXIT_ALL_CLEAR = 0

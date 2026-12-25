@@ -33,6 +33,7 @@ import {
   foldInfraVerdict,
   type InfraVerdict,
 } from './lib/merge-infra-verdict.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const REPO_CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
 /** Per-GET preflight ceiling: a warm local container answers in milliseconds; a cold one is refused, not waited on. */
