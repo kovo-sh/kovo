@@ -140,13 +140,19 @@ export function judgeableArmsOf(ctx: ProjectorSettlementContext): JudgeableArms 
   }
 }
 
-export const settle: ProjectorSettle = ctx => {
+/** The round's two judgeable arms beside the host's browser witness, or no such pair (its script pages or gap settle). */
+export type HeaderContractEvidence =
+  | { readonly kind: 'unpaired' }
+  | {
+      readonly kind: 'paired'
+      readonly arms: JudgeableArms
+      readonly witness: HeaderContractWitness
+    }
+
+export const settle: ProjectorSettle<HeaderContractEvidence> = ctx => {
   const { core, prepared } = ctx
-  const arms = judgeableArmsOf(ctx)
-  if (arms === null) return settleUnpairedRound(ctx)
-  if (prepared.kind !== 'header_contract')
-    throw new Error(`header_contract settled without its browser witness step (${prepared.kind})`)
-  const { witness } = prepared
+  if (prepared.kind === 'unpaired') return settleUnpairedRound(ctx)
+  const { arms, witness } = prepared
   const witnessGap = witness.kind === 'none' ? witness.gap : ''
   const { variant, control } = arms
   if (arms.mode === 'cors_credentialed_read') {

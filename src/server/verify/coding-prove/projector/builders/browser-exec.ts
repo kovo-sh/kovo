@@ -1,32 +1,47 @@
 /**
- * `browser_exec` settlement (`layer: verify`, synchronous, zero sends): the round the host sealed
- * (`preparations/browser-exec.ts`) -> `judgeKernelWithKis` -> `kernel.evaluateCausalProof`, relayed verbatim. A
+ * `browser_exec` settlement (`layer: verify`, synchronous, zero sends): the round the host sealed and judged
+ * once (`preparations/browser-exec.ts`: `judgeKernelWithKis` -> `kernel.evaluateCausalProof`), committed verbatim. A
  * rejected stored round adopts a sealed stored-sink re-arm only when the kernel confirms that sub-round itself.
  */
-import type { BrowserExecCausalRequest } from '../../../../kernel/index.ts'
-import { adoptStoredSink } from '../../auto-armer/families/stored-sink.ts'
+import { adoptStoredSink, type StoredSinkAttempt } from '../../auto-armer/families/stored-sink.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import {
   settleSealedBrowserExec,
   type SealedBrowserExecRound,
 } from '../../prove-causal-browser-exec-producer.ts'
-import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
+import type { RoundExecutionResult } from '../../prove-round-state.ts'
+import type { SealedRound } from '../judge-buffer.ts'
+import { judgeKernelWithKis, type JudgePort } from '../kernel-kis-judge.ts'
 
-export const settle: ProjectorSettle = ({ core, prepared }) => {
-  if (prepared.kind !== 'browser_exec')
-    throw new Error(`browser_exec settled without its sealed round (${prepared.kind})`)
-  const evaluate = (request: BrowserExecCausalRequest) =>
-    judgeKernelWithKis(core, {
-      family: 'browser_exec',
-      evaluate: () => core.kernel.evaluateCausalProof(request),
-      veto: () => null,
-      capture: ({ verdict }) => ({
-        kind: 'codec',
-        seal: port => port.onCausalProofEvaluated(request, verdict),
-      }),
-    }).verdict
-  const judge = (sealed: SealedBrowserExecRound) => settleSealedBrowserExec(sealed, evaluate)
-  return adoptStoredSink(judge(prepared.round), prepared.rearmed, judge, name =>
-    core.onCounter?.(name),
-  )
+/** The round's own evaluation, made while the host planned its re-arms, and the re-arms it sealed. */
+export interface BrowserExecEvidence {
+  readonly round: SealedRound
+  readonly rearmed: readonly StoredSinkAttempt[]
 }
+
+/** One sealed browser round on the untouched causal kernel. */
+export const judgeBrowserExec = (
+  port: JudgePort,
+  sealed: SealedBrowserExecRound,
+): RoundExecutionResult =>
+  settleSealedBrowserExec(
+    sealed,
+    request =>
+      judgeKernelWithKis(port, {
+        family: 'browser_exec',
+        evaluate: () => port.kernel.evaluateCausalProof(request),
+        veto: () => null,
+        capture: ({ verdict }) => ({
+          kind: 'codec',
+          seal: snapshots => snapshots.onCausalProofEvaluated(request, verdict),
+        }),
+      }).verdict,
+  )
+
+export const settle: ProjectorSettle<BrowserExecEvidence> = ({ core, prepared }) =>
+  adoptStoredSink(
+    prepared.round.commit(),
+    prepared.rearmed,
+    sealed => judgeBrowserExec(core, sealed),
+    name => core.onCounter?.(name),
+  )

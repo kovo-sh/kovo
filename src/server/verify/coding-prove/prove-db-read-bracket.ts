@@ -76,12 +76,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import {
-  planned,
-  sealExpected,
-  type JudgePort,
-  type SettlementPlan,
-} from './projector/sealed-settlement.ts'
+import type { HeldJudgment, JudgeBuffer } from './projector/judge-buffer.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { confirmedSettlement } from './prove-terminal-evidence.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
@@ -100,7 +95,7 @@ export interface ReadBracketState {
   readonly cursor: DbBracketQuiesceCursor
   peer: DbPeerReplay | null
   readonly reads: Map<ReadPhase, SignedBracketRead>
-  settled: DbRowReadSettleOutcome | null
+  settled: SettledReadBracket | null
 }
 
 /**
@@ -131,11 +126,17 @@ export type DbRowReadSettleOutcome =
   | { readonly kind: 'unarmed'; readonly reason: string }
   | { readonly kind: 'refuted' | 'confirmed'; readonly result: RoundExecutionResult }
 
+/** A bracket's one settlement and the kernel evaluation it rests on (`null`: a host gap, no kernel ran). */
+export interface SettledReadBracket {
+  readonly outcome: DbRowReadSettleOutcome
+  readonly held: HeldJudgment<unknown> | null
+}
+
 /** The round whose read bracket settles, its ONE bound `role: 'probe'` exchange, and the route template its result names. */
 export interface DbReadBracketSettleInput {
   readonly core: ProveHostCore
-  /** The settlement pass the kernel's verdict is sealed on. */
-  readonly plan: SettlementPlan
+  /** The settlement pass the kernel's evaluation joins. */
+  readonly buffer: JudgeBuffer
   readonly state: RoundState
   readonly pathTemplate: string | undefined
   /** The round's one `role: 'probe'` exchange (a `kovo.bind` / `kovo.diff` slot; `null`: none or several). */
@@ -440,14 +441,15 @@ function probeOf(state: RoundState, sPre: HostDbRowSnapshotFact): RecordedProveE
 async function settleOnce(
   input: DbReadBracketSettleInput,
   b: ReadBracketState,
-): Promise<DbRowReadSettleOutcome> {
-  const { core, plan, state, pathTemplate } = input
-  const unarmed = (reason: string): DbRowReadSettleOutcome => {
+): Promise<SettledReadBracket> {
+  const { core, buffer, state, pathTemplate } = input
+  const unarmed = (reason: string): SettledReadBracket => {
     core.onCounter?.(`coding_prove.db_row_read.unarmed.${reason}`)
-    return { kind: 'unarmed', reason }
+    return { outcome: { kind: 'unarmed', reason }, held: null }
   }
   const sPre = b.reads.get('sPre')?.fact
-  if (sPre === undefined || sPre.capture.kind !== 'complete') return { kind: 'not_applicable' }
+  if (sPre === undefined || sPre.capture.kind !== 'complete')
+    return { outcome: { kind: 'not_applicable' }, held: null }
   const probe = probeOf(state, sPre)
   const probeOrder = probe === null ? null : roundHostOrder(state, probe.exchangeId).sentOrder
   if (probe === null || probeOrder === null) return unarmed('db_read_probe_unbracketed')
@@ -503,33 +505,41 @@ async function settleOnce(
     dbRowDiff,
   }
   const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
-  const relay = (
-    port: JudgePort,
-    verdict: ReturnType<typeof evaluateCausalProofWithKis>,
-  ): RoundExecutionResult => {
-    if (!verdict.ok) {
-      port.onCounter?.(`coding_prove.db_row_read.vetoed.${vetoCodeOf(verdict)}`)
-      return causalMissRejection(pathTemplate, verdict)
-    }
-    port.onCounter?.('coding_prove.db_row_read.confirmed')
-    const { verdict: witness, family } = verdict
-    const receipt = {
-      ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
-      exchangeIds,
-    }
-    return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
-  }
-  const expected = planned(plan, muted => {
-    const verdict = evaluateCausalProofWithKis(muted, request)
-    return { verdict, result: relay(muted, verdict) }
-  })
-  // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
-  if (!expected.verdict.ok)
-    noteQuietWindowRace(core, state.session, sealed.raced ? vetoCodeOf(expected.verdict) : null)
-  const result = sealExpected(plan, expected.result, port =>
-    relay(port, evaluateCausalProofWithKis(port, request)),
+  const held = buffer.hold(
+    (port): { readonly miss: string | null; readonly result: RoundExecutionResult } => {
+      const verdict = evaluateCausalProofWithKis(port, request)
+      if (!verdict.ok) {
+        const miss = vetoCodeOf(verdict)
+        port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
+        return { miss, result: causalMissRejection(pathTemplate, verdict) }
+      }
+      port.onCounter?.('coding_prove.db_row_read.confirmed')
+      const { verdict: witness, family } = verdict
+      const receipt = {
+        ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
+        exchangeIds,
+      }
+      return {
+        miss: null,
+        result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
+      }
+    },
   )
-  return { kind: result.confirmed ? 'confirmed' : 'refuted', result }
+  const { miss, result } = held.value
+  // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
+  if (miss !== null) noteQuietWindowRace(core, state.session, sealed.raced ? miss : null)
+  return { outcome: { kind: result.confirmed ? 'confirmed' : 'refuted', result }, held }
+}
+
+/** The bracket's one settlement, joined to this pass: a later pass adopts the evaluation an earlier one made. */
+async function settledOf(
+  input: DbReadBracketSettleInput,
+  b: ReadBracketState,
+): Promise<DbRowReadSettleOutcome> {
+  b.settled ??= await settleOnce(input, b)
+  const { outcome, held } = b.settled
+  if (held !== null && 'result' in outcome) input.buffer.adopt(held, outcome.result)
+  return outcome
 }
 
 /** The stage's own closed reject (`db_row_diff_*`) names the veto; an obligation miss names its family code. */
@@ -640,8 +650,7 @@ export async function replayBracketedDbRowRead(
     core.onCounter?.('coding_prove.db_row_read.replay.unbracketed')
     return { kind: 'not_applicable' }
   }
-  b.settled ??= await settleOnce(args, b)
-  return b.settled
+  return settledOf(args, b)
 }
 
 /**
@@ -654,8 +663,7 @@ export async function settleOpenDbRowRead(
 ): Promise<DbRowReadSettleOutcome> {
   const b = input.state.dbRowSnapshots.read
   if (b === null) return { kind: 'not_applicable' }
-  b.settled ??= await settleOnce(input, b)
-  return b.settled
+  return settledOf(input, b)
 }
 
 /**

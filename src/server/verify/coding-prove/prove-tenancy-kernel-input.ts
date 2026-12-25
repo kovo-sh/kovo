@@ -316,24 +316,39 @@ export function sealTenancyCanary(
   return { input, bindingLedger: settled.bindingLedger }
 }
 
+type HostTenancyVerdict = ReturnType<JudgePort['kernel']['evaluateTenancyCanary']>
+
 /**
  * Every host tenancy kernel evaluation, confirmed AND rejected, hands its exact input + verdict to the run's KIS tap
  * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule;
- * the input's own sealed binding ledger rides into the capsule beside it.
+ * the input's own sealed binding ledger rides into the capsule beside it. A verdict the caller's `veto` refuses leaves no
+ * capsule (it would read as a standing confirmation): it is accounted for by its probe.
  */
-export function judgeTenancyCanary(port: JudgePort, sealed: SealedTenancyCanary) {
+export function judgeTenancyCanary<R>(
+  port: JudgePort,
+  sealed: SealedTenancyCanary,
+  veto: (verdict: HostTenancyVerdict) => R | null,
+) {
   const { input, bindingLedger } = sealed
   port.onCounter?.('coding_prove.projector.pure_settled.tenancy_canary')
   return judgeKernelWithKis(port, {
     family: 'tenancy_canary',
     evaluate: () => port.kernel.evaluateTenancyCanary(input),
-    veto: () => null,
-    capture: ({ verdict }) => ({
-      kind: 'codec',
-      seal: snapshots =>
-        snapshots.onTenancyCanaryEvaluated(input, verdict, bindingLedger, input.runGrantCustody),
-    }),
-  }).verdict
+    veto,
+    capture: ({ kind, verdict }) =>
+      kind === 'vetoed'
+        ? { kind: 'direct', probeIds: [input.probeExchange.exchangeId] }
+        : {
+            kind: 'codec',
+            seal: snapshots =>
+              snapshots.onTenancyCanaryEvaluated(
+                input,
+                verdict,
+                bindingLedger,
+                input.runGrantCustody,
+              ),
+          },
+  })
 }
 
 /**

@@ -1,22 +1,24 @@
 /**
- * Settles one resolved arm (`layer: verify`): the host's preparation step (`preparations/<name>.ts`, discovered into
- * `GENERATED_ARM_PREPARATIONS`) puts every request the arm's kernel input still needs on the wire, then its custody
- * builder (`projector/builders/<name>.ts`) reads one finished transcript, sealed after the last of those sends
- * (`prove-round-envelope.ts`), and can neither send nor wait. A preparation may
- * instead name the arm that judges the round: the terminal one ({@link settleTerminalArm}), or the tenancy read kernel.
+ * Settles one resolved arm (`layer: verify`) through its lifecycle: the host's preparation step (`preparations/<name>.ts`,
+ * discovered into `GENERATED_ARM_PREPARATIONS`) puts every request the arm's kernel input still needs on the wire and
+ * readies the arm's evidence, then its custody builder (`projector/builders/<name>.ts`) reads that evidence and one
+ * finished transcript, sealed after the last of those sends (`prove-round-envelope.ts`), and can neither send nor wait.
+ * A preparation may instead hand the round to the terminal arm ({@link settleTerminalArm}).
  */
 import type { SettlementArm } from './auto-armer/types.ts'
 import type {
-  ArmSettlementTable,
+  ArmEvidence,
+  ArmLifecycle,
   ProjectorSettlementContext,
   RouteSettlementContext,
 } from './oracle-module-contract.ts'
-import { GENERATED_ARM_PREPARATIONS } from './oracles/generated-oracle-settlements.ts'
-import { prepare as prepareTerminal } from './preparations/terminal.ts'
+import {
+  GENERATED_ARM_PREPARATIONS,
+  GENERATED_ARM_SETTLEMENTS,
+} from './oracles/generated-oracle-settlements.ts'
+import { prepareTerminalRound } from './preparations/terminal.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
-import { prepareMissingAuthenticationRead } from './prove-missing-auth-read-settlement.ts'
 import { RECORDED_ROLES, type RoleOverlay } from './prove-candidate-role-slots.ts'
-import { judgeSealedRound } from './projector/sealed-settlement.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
@@ -28,26 +30,29 @@ export async function settleTerminalArm(
   ctx: ProjectorSettlementContext,
   roles: RoleOverlay,
 ): Promise<RoundExecutionResult> {
-  const prepared = await prepareTerminal(ctx)
+  const prepared = await prepareTerminalRound(ctx)
   const sealed = sealRoundEnvelope(ctx.core, ctx.state)
   const envelope = { ...sealed, exchanges: roles(sealed.exchanges) }
   return settleTerminal({ ...ctx, prepared, envelope })
 }
 
-/** Prepare a resolved arm's round on the wire, then settle it through the arm's one settlement. */
-export async function settlePreparedArm(
-  settle: ArmSettlementTable[SettlementArm],
+/** One arm's preparation beside the builder that reads its evidence (the two generated indexes agree per arm, or tsc fails). */
+const lifecycleOf = <A extends SettlementArm>(arm: A): ArmLifecycle<ArmEvidence[A]> => ({
+  prepare: GENERATED_ARM_PREPARATIONS[arm],
+  settle: GENERATED_ARM_SETTLEMENTS[arm],
+})
+
+async function runLifecycle<E>(
+  { prepare, settle }: ArmLifecycle<E>,
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> {
-  const prepared = (await GENERATED_ARM_PREPARATIONS[ctx.plan.route.settlement]?.(ctx)) ?? {
-    kind: 'transcript',
-  }
-  switch (prepared.kind) {
-    case 'terminal':
-      return settleTerminalArm(ctx, RECORDED_ROLES)
-    case 'tenancy_read':
-      return judgeSealedRound(ctx.core, await prepareMissingAuthenticationRead(ctx))
-    default:
-      return settle({ ...ctx, prepared, envelope: sealRoundEnvelope(ctx.core, ctx.state) })
-  }
+  const { core, state } = ctx
+  const prepared = await prepare(ctx)
+  return prepared.kind === 'terminal'
+    ? settleTerminalArm(ctx, RECORDED_ROLES)
+    : settle({ ...ctx, prepared: prepared.evidence, envelope: sealRoundEnvelope(core, state) })
 }
+
+/** Prepare a resolved plan's round on the wire, then settle it through its arm's one settlement. */
+export const settlePreparedArm = (ctx: RouteSettlementContext): Promise<RoundExecutionResult> =>
+  runLifecycle(lifecycleOf(ctx.plan.route.settlement), ctx)

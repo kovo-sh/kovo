@@ -28,7 +28,6 @@ import type {
   StoredStep,
 } from '../../../../kernel/causal/effects/observational-quotient-effect.ts'
 import { settleQueryDifferentialRound } from '../../../../kernel/index.ts'
-import { assertNever } from '../../../../run-status.ts'
 import { queryDifferentialOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
 import { captureQueryDifferentialSnapshot } from '../../../replay/kis-query-differential-capsule.ts'
 import type { ProveArtifactQueryEvidence } from '../../prove-artifact.ts'
@@ -46,25 +45,32 @@ import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove
 import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
-import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
+import type { JudgeBuffer } from '../judge-buffer.ts'
+import { judgeKernelWithKis, type JudgePort } from '../kernel-kis-judge.ts'
 import {
   containmentJournalOf,
   probeInsideBracket,
-  type StatementProbeOutcome,
   type StatementProbeRecord,
 } from '../../prove-statement-probe.ts'
 
 type Refusal = Extract<HostSixArmReplay, { readonly kind: 'refused' }>
 
+/** One window's kernel verdict and the exchanges it cites. */
+export interface JudgedQueryDiffRound {
+  readonly exchangeIds: readonly string[]
+  readonly verdict: ReturnType<typeof settleQueryDifferentialRound>
+}
+
 /** One window sent after the kernel rejected the first, named in the hint as `<label> -> <code>`. */
 export type QueryDiffFallback = { readonly label: string } & (
   | Refusal
-  | { readonly kind: 'six_arm'; readonly window: HostSixArmWindow }
-  | { readonly kind: 'stored'; readonly schedule: StoredSchedule<RecordedRoundExchange> }
+  | { readonly kind: 'judged'; readonly judged: JudgedQueryDiffRound }
 )
 
-/** What the host holds of the round once every replay is recorded. */
-export type QueryDiffReplay =
+/** What the host holds of the round once every replay is recorded and every window judged on `buffer`. */
+export type QueryDiffEvidence =
+  /** The call names no kernel class: nothing was sent. */
+  | { readonly kind: 'class_unresolved' }
   /** The recorded arms never resolved to a base / true / false triple. */
   | {
       readonly kind: 'gap'
@@ -77,13 +83,21 @@ export type QueryDiffReplay =
   | {
       readonly kind: 'windows'
       readonly path: string
-      readonly first: HostSixArmWindow
+      readonly vulnClass: SettledQueryDiffClass
+      readonly buffer: Pick<JudgeBuffer, 'commit'>
+      readonly first: JudgedQueryDiffRound
       readonly fallbacks: readonly QueryDiffFallback[]
-      /** The round's statement probe (`not_probed`: no journal attached, or the arms carry no `booleanPair`). */
-      readonly containment: StatementProbeOutcome
+      /** Why the round's statement probe proved nothing (`null`: no journal attached, or no `booleanPair` arms). */
+      readonly containmentCode: string | null
     }
   /** The statement probe's containment round confirmed: no six-arm window was sent. */
-  | { readonly kind: 'contained'; readonly path: string; readonly record: StatementProbeRecord }
+  | {
+      readonly kind: 'contained'
+      readonly path: string
+      readonly vulnClass: SettledQueryDiffClass
+      readonly buffer: Pick<JudgeBuffer, 'commit'>
+      readonly judged: JudgedQueryDiffRound
+    }
 
 /** The kernel classes a boolean window can prove: the kernel never confirms `sqli_error` from a boolean quotient. */
 type SettledQueryDiffClass = Exclude<QueryDiffVulnClass, 'sqli_error'>
@@ -211,7 +225,7 @@ export function sealSixArmRound(
  * `scheduleCustody`, and pair `k`'s canary from the mint record its adjacent stores `injected[2k]` /
  * `injected[2k + 1]` carry (the true one first to `roundCanaryOf`).
  */
-function sealStoredRound(
+export function sealStoredRound(
   core: ProveHostCore,
   state: RoundState,
   vulnClass: QueryDiffVulnClass,
@@ -282,14 +296,8 @@ export function sealContainmentRound(
   }
 }
 
-const probedRecordOf = (o: StatementProbeOutcome): StatementProbeRecord | null =>
-  o.kind === 'probed' ? o.record : null
-
 /** The receipt's evidence kind: a retest without a statement journal re-settles `wire_windows` only. */
 const queryEvidence = (kind: ProveArtifactQueryEvidence) => ({ queryEvidence: kind })
-
-const CONTAINED_DRIFT_HINT =
-  'the statement probe sent no six-arm window and its sealed containment round did not confirm: re-run the round'
 
 /** Every exchange a round cites, in window order (a stored round: each store, then its trigger; a containment: the probe). */
 const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
@@ -302,79 +310,66 @@ const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
           x.trigger.exchangeId,
         ])
 
-export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
-  const vulnClass = queryDiffClassOf(input)
-  if (vulnClass === null)
+/** One sealed window on the untouched kernel, captured through the family's KIS codec. */
+export function judgeQueryDiffRound(port: JudgePort, round: QueryDiffRound): JudgedQueryDiffRound {
+  const { verdict } = judgeKernelWithKis(port, {
+    family: 'query_differential',
+    evaluate: () => settleQueryDifferentialRound(round),
+    veto: () => null,
+    capture: judged => ({
+      kind: 'codec',
+      seal: snapshots =>
+        snapshots.onProjectorSettled(captureQueryDifferentialSnapshot(round, judged.verdict)),
+    }),
+  })
+  return { exchangeIds: citedIdsOf(round), verdict }
+}
+
+export const settle: ProjectorSettle<QueryDiffEvidence> = ({
+  core,
+  state,
+  input,
+  prepared: replay,
+}) => {
+  if (replay.kind === 'class_unresolved')
     return kernelClassUnresolved(input, inferPathTemplate(input, state), QUERY_DIFF_CLASSES)
-  if (prepared.kind !== 'query_differential')
-    throw new Error(`query_differential settled without its host windows (${prepared.kind})`)
-  const { replay } = prepared
   if (replay.kind === 'gap')
     return rejectedSettlement(replay.path, replay.reasonCode, replay.hint, replay.failedStage)
   if (replay.kind === 'refused') return rejectedSettlement(replay.path, replay.reason, REFUSED_HINT)
 
-  const judge = (round: QueryDiffRound) => {
-    const { verdict } = judgeKernelWithKis(core, {
-      family: 'query_differential',
-      evaluate: () => settleQueryDifferentialRound(round),
-      veto: () => null,
-      capture: judged => ({
-        kind: 'codec',
-        seal: port =>
-          port.onProjectorSettled(captureQueryDifferentialSnapshot(round, judged.verdict)),
-      }),
-    })
-    return { exchangeIds: citedIdsOf(round), out: queryDifferentialOutcomeOf(verdict) }
+  replay.buffer.commit()
+  const { path, vulnClass } = replay
+  const relayed = (
+    { exchangeIds, verdict }: JudgedQueryDiffRound,
+    evidence: ProveArtifactQueryEvidence,
+    note: string,
+  ) => {
+    const out = queryDifferentialOutcomeOf(verdict)
+    const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds, ...queryEvidence(evidence) }
+    return relayCustodyOutcome(out, path, receipt, `${out.reason}${note}`)
   }
-  const judgeFallback = (f: Exclude<QueryDiffFallback, Refusal>) => {
-    switch (f.kind) {
-      case 'six_arm':
-        return judge(sealSixArmRound(core, state, vulnClass, f.window))
-      case 'stored':
-        return judge(sealStoredRound(core, state, vulnClass, f.schedule))
-      default:
-        return assertNever(f, 'query_differential fallback')
-    }
-  }
-  // E3: the statement probe's containment round is judged first; one request confirms, a reject rides the hint.
-  const probed = replay.kind === 'contained' ? replay.record : probedRecordOf(replay.containment)
-  const contained = probed === null ? null : sealContainmentRound(core, state, probed)
-  const containedJudged = contained?.kind === 'sealed' ? judge(contained.round) : null
-  const containedCode =
-    contained?.kind === 'unsealable' ? contained.reason : (containedJudged?.out.reasonCode ?? null)
-  if (containedCode !== null)
-    core.onCounter?.(`coding_prove.query_diff.containment.${containedCode}`)
-  if (containedJudged?.out.confirmed === true) {
-    const { exchangeIds, out } = containedJudged
-    const evidence = queryEvidence('statement_journal')
-    const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds, ...evidence }
-    return relayCustodyOutcome(out, replay.path, receipt, out.reason)
-  }
-  // The preparation's pure reading confirmed, yet the builder's own sealing did not: never a confirmation.
-  if (replay.kind === 'contained')
-    return rejectedSettlement(
-      replay.path,
-      containedCode ?? 'containment_unsealed',
-      CONTAINED_DRIFT_HINT,
-    )
-  let settled = judge(sealSixArmRound(core, state, vulnClass, replay.first))
-  const notes: string[] = []
-  if (containedCode !== null) notes.push(`sql_containment -> ${containedCode}`)
+  // E3: a confirmed containment round is the whole proof (one request); a reject rides the hint.
+  const containmentCode =
+    replay.kind === 'contained'
+      ? queryDifferentialOutcomeOf(replay.judged.verdict).reasonCode
+      : replay.containmentCode
+  if (containmentCode !== null)
+    core.onCounter?.(`coding_prove.query_diff.containment.${containmentCode}`)
+  if (replay.kind === 'contained') return relayed(replay.judged, 'statement_journal', '')
+  let settled = replay.first
+  const notes = containmentCode === null ? [] : [`sql_containment -> ${containmentCode}`]
   for (const f of replay.fallbacks) {
-    if (settled.out.confirmed) break
     if (f.kind === 'refused') {
       notes.push(`${f.label} -> ${f.reason}`)
       continue
     }
-    const judged = judgeFallback(f)
-    notes.push(`${f.label} -> ${judged.out.reasonCode}`)
-    if (judged.out.confirmed) settled = judged
+    const out = queryDifferentialOutcomeOf(f.judged.verdict)
+    notes.push(`${f.label} -> ${out.reasonCode}`)
+    if (out.confirmed) settled = f.judged
   }
-  const { exchangeIds, out } = settled
-  core.onCounter?.(`coding_prove.query_differential.observational_quotient.${out.reasonCode}`)
+  const { reasonCode } = queryDifferentialOutcomeOf(settled.verdict)
+  core.onCounter?.(`coding_prove.query_differential.observational_quotient.${reasonCode}`)
   const replayNote =
     notes.length > 0 ? `; host replayed untried boolean styles: ${notes.join(', ')}` : ''
-  const evidence = queryEvidence('wire_windows')
-  const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds, ...evidence }
-  return relayCustodyOutcome(out, replay.path, receipt, `${out.reason}${replayNote}`)
+  return relayed(settled, 'wire_windows', replayNote)
 }

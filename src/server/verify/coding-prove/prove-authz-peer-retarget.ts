@@ -33,7 +33,7 @@ import {
 } from './prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
-import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
+import type { JudgeBuffer } from './projector/judge-buffer.ts'
 import {
   inferPathTemplate,
   type PeerTenancyRetarget,
@@ -59,7 +59,7 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
 
 /** The tenant-wide RBAC round settlement (the dispatch's fallback below every named / scoped sub-oracle). */
 export async function settleTenantWideRbac(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -81,7 +81,7 @@ export async function settleTenantWideRbac(
   const pathTemplate = inferPathTemplate(input, state)
   const marker = settlementMarkerMintOf(state.canaries, state.exchanges)
   const judge = await settleProveIntraTenantRbac(
-    plan,
+    buffer,
     deps,
     state.exchanges,
     input,
@@ -91,7 +91,7 @@ export async function settleTenantWideRbac(
   )
   const canaries = [...state.canaries]
   // C93 M4: a peer pivot on bound peer owner custody retargets to a FRESH tenancy proof (never re-judged in-round).
-  return sealJudgment(plan, port =>
+  return buffer.settle(port =>
     rbacRoundResultOf(retargetPeerTenancy(judge(port), canaries, n => port.onCounter?.(n))),
   )
 }

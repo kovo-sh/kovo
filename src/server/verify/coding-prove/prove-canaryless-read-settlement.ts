@@ -63,7 +63,7 @@ import {
   sealDisclosure,
   unarmedControlGapOf,
 } from './projector/disclosure-settlement.ts'
-import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
+import type { JudgeBuffer } from './projector/judge-buffer.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
@@ -117,7 +117,7 @@ function leafPathsOf(doc: unknown, value: string): DisclosureCodecPath[] {
 
 /** Settles a canary-less read round's disclosure claim (module doc). */
 export async function settleCanarylessCausalRead(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -134,7 +134,7 @@ export async function settleCanarylessCausalRead(
   )
   const [plant] = plants
   if (plant === undefined)
-    return settlePreSeededProjection(plan, core, state, call, probe, pathTemplate)
+    return settlePreSeededProjection(buffer, core, state, call, probe, pathTemplate)
   if (plants.length > 1)
     return unarmedRead(core, state, pathTemplate, 'plant_ambiguous', {
       probe,
@@ -163,7 +163,7 @@ export async function settleCanarylessCausalRead(
     fieldPath,
     withheldPair: { kind: 'untagged' },
   }
-  return settleReadSpec(plan, core, state, spec, pathTemplate, arms)
+  return settleReadSpec(buffer, core, state, spec, pathTemplate, arms)
 }
 
 /** A `causal_disclosure_unarmed.<reason>` rejection carrying `facts`, else the `causal_read_unarmed` arms' steps. */
@@ -199,7 +199,7 @@ const unarmedRead = (
 
 /** The pre-seeded `projection_differential` arm (module doc): planned, then its exposures' anonymous replays, settled. */
 async function settlePreSeededProjection(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -213,12 +213,12 @@ async function settlePreSeededProjection(
     return unarmedRead(core, state, pathTemplate, planned.reason, arms)
   core.onCounter?.('coding_prove.causal_read.pre_seeded_projection_armed')
   for (const exposure of planned.exposures) await armPlannedAnonReplay(core, state, call, exposure)
-  return settleReadSpec(plan, core, state, planned.spec, pathTemplate, arms)
+  return settleReadSpec(buffer, core, state, planned.spec, pathTemplate, arms)
 }
 
 /** Settles a host-derived disclosure citation on the one disclosure producer; the kernel's verdict is relayed. */
 async function settleReadSpec(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
@@ -229,7 +229,7 @@ async function settleReadSpec(
   // Sealed after the producer's last send, in the turn that seals the judgment.
   const round = sealRoundEnvelope(core, state)
   const sealed = sealDisclosure(round, bound)
-  const result = sealJudgment(plan, port => {
+  const result = buffer.settle(port => {
     const settled = judgeDisclosure(port, sealed)
     if (settled.kind === 'unarmed') {
       const { reason } = settled

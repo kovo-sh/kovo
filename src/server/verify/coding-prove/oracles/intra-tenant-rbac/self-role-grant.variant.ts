@@ -64,15 +64,10 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
-import {
-  planned,
-  sealExpected,
-  type JudgePort,
-  type SettlementPlan,
-} from '../../projector/sealed-settlement.ts'
+import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
+import type { JudgePort } from '../../projector/kernel-kis-judge.ts'
 import {
   settleSelfRoleGrant,
-  type PrincipalEpochLedgerPort,
   type SelfGrantObservations,
   type SelfGrantPremiseObservation,
   type SelfGrantQuiesceObservation,
@@ -575,7 +570,7 @@ function selfGrantPremiseOf(
  * wire-served grant once the settlement is done (its prior-run veto never sees this round's own principals).
  */
 export async function settleSelfGrantRound(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -583,7 +578,7 @@ export async function settleSelfGrantRound(
   const lineage = selfGrantLineageOf(core, state)
   const { slot, gap, twin } = selfGrantSlotsOf(state, lineage)
   try {
-    return await settleSelfGrantSlots(plan, core, state, input, slot, gap, twin)
+    return await settleSelfGrantSlots(buffer, core, state, input, slot, gap, twin)
   } finally {
     const probes = grantRestoreProbesOf(slot, lineage)
     const origin = (slot.get('probe') ?? probes[0]?.gate)?.origin
@@ -599,7 +594,7 @@ export async function settleSelfGrantRound(
 }
 
 async function settleSelfGrantSlots(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -727,7 +722,13 @@ async function settleSelfGrantSlots(
     premise: premise.premise,
   }
   const exchangeIds = state.exchanges.map(e => e.exchangeId)
-  const judge = (port: JudgePort, denialLedger: PrincipalEpochLedgerPort): RoundExecutionResult => {
+  // Judged here, live and once: a confirmed grant opens the principal's epoch before this round's restore custody
+  // (`holdQuietWindowUntilRestored`, the caller's `finally`) adds to it.
+  const denialLedger = principalEpochLedgerOf(
+    roundEpochLedgerOf(core, state.fork),
+    probe.actorPersona,
+  )
+  return buffer.settle(port => {
     const settled = settleSelfRoleGrant(obs, {
       kernel: port.kernel,
       source: core.sourceRepo,
@@ -755,15 +756,5 @@ async function settleSelfGrantSlots(
       premise: obs.premise.kind,
       exchangeIds,
     })
-  }
-  // A confirmed grant opens the principal's epoch here, before this round's restore custody adds to it; the live
-  // judgment of the same sealed observations never opens it twice.
-  const planning = planned(plan, muted =>
-    judge(muted, principalEpochLedgerOf(roundEpochLedgerOf(core, state.fork), probe.actorPersona)),
-  )
-  return sealExpected(plan, planning, port => judge(port, EPOCH_ALREADY_OPENED))
+  })
 }
-
-const EPOCH_ALREADY_OPENED: PrincipalEpochLedgerPort = Object.freeze({
-  invalidatePrincipalEpoch: () => undefined,
-})

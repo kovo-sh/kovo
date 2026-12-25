@@ -9,8 +9,8 @@
  * never contend on one file.
  *
  * Every resolved settlement arm (`auto-armer/types.ts` `SettlementArm`, a route row's settlement kind) settles one way.
- * Its host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`) sends whatever the round still needs,
- * then its custody builder `projector/builders/<name>.ts` (`export const settle: ProjectorSettle`; `<name>` is
+ * Its host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare<E>`) sends whatever the round still needs,
+ * then its custody builder `projector/builders/<name>.ts` (`export const settle: ProjectorSettle<E>`; `<name>` is
  * `[a-z][a-z0-9_-]*`, its arm key is `<name>` with `-` -> `_`), pure and synchronous, judges on the kernel through
  * `projector/kernel-kis-judge.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`). Either may sit beside `oracles/<name>.variant.ts` and a
  * companion helper directory `oracles/<name>/{*.obligation.ts,*.variant.ts,owner-binding.ts,reject-notes.ts}`. No arm has an
@@ -22,25 +22,11 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './auto-armer/types.ts'
-import type { StoredSinkAttempt } from './auto-armer/families/stored-sink.ts'
-import type { ComputeExprReplay } from './projector/builders/compute-expr.ts'
-import type { DropWatch } from './projector/builders/blind-exec-sentinel.ts'
-import type { EgressDrain } from './projector/builders/egress-exfil.ts'
-import type { HeaderContractWitness } from './projector/builders/header-contract.ts'
-import type { QueryDiffReplay } from './projector/builders/query-differential.ts'
-import type { PreparedAntiAbuse } from './projector/anti-abuse-settlement.ts'
-import type { PreparedDisclosure } from './projector/disclosure-settlement.ts'
-import type { PreparedExportedArtifact } from './projector/exported-artifact-settlement.ts'
-import type { SealedRound } from './projector/sealed-settlement.ts'
-import type { VfsReadRun } from './prove-file-boundary-vfs.ts'
-import type { SealedBrowserExecRound } from './prove-causal-browser-exec-producer.ts'
+import type { GENERATED_PROJECTOR_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { PreparedAnonymousCreate } from './prove-missing-auth-settlement.ts'
-import type { ProveOobRoundAttestation } from './prove-oob-custody.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { SealedRoundFacts } from './prove-sealed-round-facts.ts'
-import type { TimingDoseCollection } from './prove-timing-dose-settlement.ts'
 
 /**
  * The round a host preparation `preparations/<name>.ts` readies: the host-owned round state
@@ -69,70 +55,62 @@ export type RouteSettlementIndex = Readonly<Partial<Record<SettlementArm, RouteS
 /** What a projector settlement reads: the finished round alone (no prior confirmations, no plaintexts to consume). */
 export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | 'state' | 'input'>
 
-/**
- * What the host's preparation step (`preparations/<name>.ts`) did for an arm before its settlement ran:
- *   - `transcript`: any control it sent is an ordinary recorded exchange of the round;
- *   - every other kind: the facts its sends or waits produced that no recorded exchange carries (the bound citation of a
- *     `sensitive_disclosure` round, the host-timed dose trials, the closed drop-tree watch of a `blind_exec_sentinel`
- *     round, the drained OOB callbacks of an `egress_exfil` round, a `browser_exec` round's sealed navigations and its
- *     stored-sink re-arms, a `compute_expr` round's replayed twins and actor boundary, a `query_differential` round's
- *     differential windows, the sensor-fenced re-run of a blind `file_boundary` read, the browser witness of a `header_contract` round, the OOB attestation of a `terminal` round, and the
- *     sealed arms of a `missing_authentication` round: its anti-abuse burst, exported artifact or anonymous create, and every
- *     sealed kernel judgment of a `tenancy` or `intra_tenant_rbac` round).
- */
-export type PreparedRound =
-  | { readonly kind: 'transcript' }
-  | { readonly kind: 'disclosure'; readonly disclosure: PreparedDisclosure }
-  | { readonly kind: 'timing_dose'; readonly collection: TimingDoseCollection }
-  | { readonly kind: 'drop_watch'; readonly watch: DropWatch }
-  | { readonly kind: 'oob_drain'; readonly drain: EgressDrain }
-  | {
-      readonly kind: 'browser_exec'
-      readonly round: SealedBrowserExecRound
-      readonly rearmed: readonly StoredSinkAttempt[]
-    }
-  | { readonly kind: 'compute_expr'; readonly replay: ComputeExprReplay }
-  | { readonly kind: 'query_differential'; readonly replay: QueryDiffReplay }
-  | { readonly kind: 'file_boundary_vfs'; readonly run: VfsReadRun }
-  | { readonly kind: 'header_contract'; readonly witness: HeaderContractWitness }
-  | { readonly kind: 'oob_attestation'; readonly attestation: ProveOobRoundAttestation }
-  | { readonly kind: 'anti_abuse'; readonly round: PreparedAntiAbuse }
-  | { readonly kind: 'exported_artifact'; readonly artifact: PreparedExportedArtifact }
-  | { readonly kind: 'anonymous_create'; readonly create: PreparedAnonymousCreate }
-  | { readonly kind: 'tenancy' | 'intra_tenant_rbac'; readonly round: SealedRound }
+/** The evidence of an arm whose whole kernel input is the round as recorded (a control its preparation sent included). */
+export interface TranscriptRound {
+  readonly kind: 'transcript'
+}
 
 /**
- * A round its arm settles, or one the arm's oracle does not judge: the terminal settlement's, or (an anonymous private
- * read claimed as `missing_authentication --mode read`) the tenancy read kernel's.
+ * What a preparation made of the round: its arm's evidence `E`, the facts its sends, waits or kernel evaluations produced
+ * that no recorded exchange carries, or a round the arm's oracle does not judge (the terminal settlement does).
  */
-export type Preparation =
-  | PreparedRound
+export type Preparation<E> =
+  | { readonly kind: 'ready'; readonly evidence: E }
   | { readonly kind: 'terminal' }
-  | { readonly kind: 'tenancy_read' }
 
-/**
- * A migrated arm's host preparation (`preparations/<name>.ts`, `export const prepare: ArmPrepare`): every request its
- * builder's kernel input still needs goes on the wire here, before the builder runs.
- */
-export type ArmPrepare = (ctx: RouteSettlementContext) => Promise<Preparation>
-
-/** The generated preparation index: an absent arm settles the round as it was recorded. */
-export type ArmPreparationIndex = Readonly<Partial<Record<SettlementArm, ArmPrepare>>>
-
-/** The finished round, what the host prepared for it, and its envelope, sealed once that preparation had ended. */
-export interface PreparedSettlementContext extends ProjectorSettlementContext {
-  readonly prepared: PreparedRound
+/** The finished round, the evidence `E` its preparation readied, and its envelope, sealed once that preparation had ended. */
+export interface PreparedSettlementContext<E> extends ProjectorSettlementContext {
+  readonly prepared: E
   readonly envelope: ProofRoundEnvelope
 }
 
-/** A migrated arm's settlement (`projector/builders/<name>.ts`): synchronous, so it can neither send nor drain. */
-export type ProjectorSettle = (ctx: PreparedSettlementContext) => RoundExecutionResult
+/**
+ * An arm's host preparation (`preparations/<name>.ts`, `export const prepare: ArmPrepare<E>`): every request its builder's
+ * kernel input still needs goes on the wire here, before the builder runs.
+ */
+export type ArmPrepare<E> = (ctx: RouteSettlementContext) => Promise<Preparation<E>>
+
+/** An arm's settlement (`projector/builders/<name>.ts`): synchronous, so it can neither send nor drain. */
+export type ProjectorSettle<E> = (ctx: PreparedSettlementContext<E>) => RoundExecutionResult
+
+/** One settlement arm over its own evidence: the builder reads exactly what its preparation readied. */
+export interface ArmLifecycle<E> {
+  readonly prepare: ArmPrepare<E>
+  readonly settle: ProjectorSettle<E>
+}
 
 /** The generated projector-settlement index: the arms whose custody builder settles through a pure projector. */
-export type ProjectorSettlementIndex = Readonly<Partial<Record<SettlementArm, ProjectorSettle>>>
+export type ProjectorSettlementIndex = Readonly<
+  Partial<Record<SettlementArm, ProjectorSettle<never>>>
+>
 
-/** Every settlement arm's one settlement: an arm with neither a route nor a projector settlement is a tsc error. */
-export type ArmSettlementTable = Readonly<Record<SettlementArm, RouteSettle | ProjectorSettle>>
+/** The evidence a builder declares it reads (one declaring none settles the recorded round). */
+type EvidenceOf<S> = S extends (ctx: infer C) => unknown
+  ? C extends { readonly prepared: infer E }
+    ? E
+    : TranscriptRound
+  : never
+
+/** Every arm's evidence, read off its generated builder: an arm no builder settles is a tsc error here. */
+export type ArmEvidence = {
+  readonly [A in SettlementArm]: EvidenceOf<(typeof GENERATED_PROJECTOR_SETTLEMENTS)[A]>
+}
+
+/** The generated preparation index: an arm without one, or one readying other evidence than its builder reads, is a tsc error. */
+export type ArmPreparationIndex = { readonly [A in SettlementArm]: ArmPrepare<ArmEvidence[A]> }
+
+/** Every settlement arm's one settlement. */
+export type ArmSettlementTable = { readonly [A in SettlementArm]: ProjectorSettle<ArmEvidence[A]> }
 
 /**
  * A route row's universal candidate predicate (`oracles/<canonical>.route.ts`, `export const canSettle`): whether a

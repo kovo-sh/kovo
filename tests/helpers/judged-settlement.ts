@@ -1,7 +1,6 @@
 /**
- * One production settlement step sealed and judged on its own, as an arm's preparation (`projector/sealed-settlement.ts`
- * `sealRound`) and custody builder (`judgeSealedRound`) run it: the same sends, then every sealed judgment live on the
- * caller's own kernel, KIS tap and counters.
+ * One production settlement step judged and committed on its own, as an arm's preparation (`projector/judge-buffer.ts`)
+ * and custody builder run it: the same sends and evaluations, then their effects on the caller's own KIS tap and counters.
  */
 import {
   judgeDisclosure,
@@ -9,12 +8,10 @@ import {
   type SensitiveDisclosureCausalSettlement,
 } from '../../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
 import {
-  type JudgePort,
-  judgeSealedRound,
-  newSettlementPlan,
-  sealRound,
-  type SettlementPlan,
-} from '../../src/server/verify/coding-prove/projector/sealed-settlement.ts'
+  openJudgeBuffer,
+  type JudgeBuffer,
+} from '../../src/server/verify/coding-prove/projector/judge-buffer.ts'
+import type { JudgePort } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import { settleCanarylessCausalRead as sealCanarylessRead } from '../../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
 import {
   type CanarylessWriteSettlement,
@@ -38,38 +35,36 @@ import type {
 } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import { stubRoundEnvelope, type EnvelopeStubs } from './stub-round-envelope.ts'
 
-/** The parameters of a sealing step after its leading {@link SettlementPlan}. */
-type AfterPlan<F> = F extends (plan: SettlementPlan, ...rest: infer R) => unknown ? R : never
+/** The parameters of a sealing step after its leading {@link JudgeBuffer}. */
+type AfterBuffer<F> = F extends (buffer: JudgeBuffer, ...rest: infer R) => unknown ? R : never
 
 async function judged(
   port: JudgePort,
-  seal: (plan: SettlementPlan) => Promise<RoundExecutionResult>,
+  seal: (buffer: JudgeBuffer) => Promise<RoundExecutionResult>,
 ): Promise<RoundExecutionResult> {
-  const plan = newSettlementPlan(port)
-  return judgeSealedRound(port, sealRound(plan, await seal(plan)))
+  const buffer = openJudgeBuffer(port)
+  return buffer.seal(await seal(buffer)).commit()
 }
 
 async function judgedCanaryless(
   port: JudgePort,
-  seal: (plan: SettlementPlan) => Promise<CanarylessWriteSettlement>,
+  seal: (buffer: JudgeBuffer) => Promise<CanarylessWriteSettlement>,
 ): Promise<CanarylessWriteSettlement> {
-  const plan = newSettlementPlan(port)
-  const out = await seal(plan)
-  return out.kind === 'settled'
-    ? { ...out, result: judgeSealedRound(port, sealRound(plan, out.result)) }
-    : out
+  const buffer = openJudgeBuffer(port)
+  const out = await seal(buffer)
+  return out.kind === 'settled' ? { ...out, result: buffer.seal(out.result).commit() } : out
 }
 
-export const settleCanarylessCausalWrite = (...args: AfterPlan<typeof sealCanarylessWrite>) =>
-  judgedCanaryless(args[0], plan => sealCanarylessWrite(plan, ...args))
+export const settleCanarylessCausalWrite = (...args: AfterBuffer<typeof sealCanarylessWrite>) =>
+  judgedCanaryless(args[0], buffer => sealCanarylessWrite(buffer, ...args))
 
-export const settleCanarylessCausalRead = (...args: AfterPlan<typeof sealCanarylessRead>) =>
-  judgedCanaryless(args[0], plan => sealCanarylessRead(plan, ...args))
+export const settleCanarylessCausalRead = (...args: AfterBuffer<typeof sealCanarylessRead>) =>
+  judgedCanaryless(args[0], buffer => sealCanarylessRead(buffer, ...args))
 
 export const settleHandleSquat = (
   port: JudgePort,
-  ...args: AfterPlan<typeof sealHandleSquat>
-): Promise<RoundExecutionResult> => judged(port, plan => sealHandleSquat(plan, ...args))
+  ...args: AfterBuffer<typeof sealHandleSquat>
+): Promise<RoundExecutionResult> => judged(port, buffer => sealHandleSquat(buffer, ...args))
 
 /** The tenant-wide RBAC verdict before its peer-tenancy retarget (`settleTenantWideRbac` seals it with that relay). */
 export async function settleProveIntraTenantRbac(
@@ -81,13 +76,15 @@ export async function settleProveIntraTenantRbac(
     ...ports,
     sealEnvelope: (_onCounter, witnessIds) => stubRoundEnvelope(exchanges, planes, witnessIds),
   }
-  const judge = await sealProveIntraTenantRbac(newSettlementPlan(deps), deps, exchanges, ...rest)
-  return judge(deps)
+  const buffer = openJudgeBuffer(deps)
+  const result = buffer.judge(await sealProveIntraTenantRbac(buffer, deps, exchanges, ...rest))
+  buffer.commit()
+  return result
 }
 
 type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'> & EnvelopeStubs
 type RbacStubArgs =
-  AfterPlan<typeof sealProveIntraTenantRbac> extends [unknown, infer E, ...infer Rest]
+  AfterBuffer<typeof sealProveIntraTenantRbac> extends [unknown, infer E, ...infer Rest]
     ? [stubs: RbacStubs, exchanges: E, ...rest: Rest]
     : never
 

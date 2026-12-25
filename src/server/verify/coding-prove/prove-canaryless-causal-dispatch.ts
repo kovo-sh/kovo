@@ -35,7 +35,7 @@ import {
   stepOf,
 } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import type { SettlementPlan } from './projector/sealed-settlement.ts'
+import type { JudgeBuffer } from './projector/judge-buffer.ts'
 import type { SettlementProbeSelection } from './support/settlement-probe.ts'
 import type { OwnerBaselineBinding } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
@@ -48,7 +48,7 @@ type TenancyMode = TenancyCanaryInput['mode']
 
 /** PGT5-K6 / R2: routes an unbound tenancy round (no owner mint, no baseline) by mode (module doc). */
 export async function dispatchCanarylessRound(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -61,7 +61,7 @@ export async function dispatchCanarylessRound(
     case 'write':
     case 'delete':
       return settleCanarylessCausalWrite(
-        plan,
+        buffer,
         core,
         state,
         call,
@@ -70,7 +70,7 @@ export async function dispatchCanarylessRound(
         mode,
       )
     case 'read':
-      return settleCanarylessCausalRead(plan, core, state, call, selected.probe, pathTemplate)
+      return settleCanarylessCausalRead(buffer, core, state, call, selected.probe, pathTemplate)
     case 'secondary_fk_write':
     case 'derived_copy':
       return { kind: 'not_applicable' }
@@ -104,12 +104,12 @@ export interface ConfirmedTenancyClaim {
  * is served (`tests/dbadopt-option-a-async202-and-cta.test.ts`, gallery clean twin); the former exported
  * `baselineCustodyVeto` was folded into this function, the sole host custody veto of a no-mint baseline.
  */
-export async function vetoConfirmedTenancy(
-  core: ProveHostCore,
+export function vetoConfirmedTenancy(
+  port: Pick<ProveHostCore, 'onCounter'>,
   state: RoundState,
   claim: ConfirmedTenancyClaim,
   pathTemplate: string | undefined,
-): Promise<RoundExecutionResult | null> {
+): RoundExecutionResult | null {
   if (!claim.result.confirmed) return null
   const { probe, noMintBaseline: baseline } = claim
   if (baseline === null) return null
@@ -122,7 +122,7 @@ export async function vetoConfirmedTenancy(
     sameOperationOutsiderDenied(exchanges, baseline.canary, baseline.ownerTenant, probe)
   )
     return null
-  core.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
+  port.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
   const deferred = custody.kind === 'deferred_unmaterialized'
   const fact = {
     baseline_custody: custody.kind,
