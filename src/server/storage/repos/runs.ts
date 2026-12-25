@@ -559,6 +559,8 @@ export class RunsRepository extends RunsScopeRepository {
     return claimAssignmentHandle({
       worker: id => this.worker(id), workerList: r => this.workerList(r), updateWorker: (id, s) => this.updateWorker(id, s),
       event: (r, k, m, d) => this.session.event(r, k, m, d), transaction: (fn, o) => this.session.transaction(fn, o), run: id => this.run(id),
+      listChainSteps: (r, g) => this.listChainSteps(r, g), updateChainStep: (id, s) => this.updateChainStep(id, s),
+      refreshReadyChainSteps: (r, g) => this.refreshReadyChainSteps(r, g),
     }, input)
   }
 

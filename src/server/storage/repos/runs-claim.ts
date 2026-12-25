@@ -25,10 +25,10 @@ export interface AssignmentClaimStore {
   updateWorker(assignmentId: string, state: Partial<Assignment>): Assignment | undefined
   event(runId: string, kind: string, message: string, detail?: Record<string, unknown>): unknown
   transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T
-  run?(runId: string): Run
-  listChainSteps?(runId: string, goalRevision: number): ChainStep[]
-  updateChainStep?(stepId: string, state: Partial<ChainStep>): unknown
-  refreshReadyChainSteps?(runId: string, goalRevision: number): unknown
+  run(runId: string): Run
+  listChainSteps(runId: string, goalRevision: number): ChainStep[]
+  updateChainStep(stepId: string, state: Partial<ChainStep>): unknown
+  refreshReadyChainSteps(runId: string, goalRevision: number): unknown
 }
 
 export interface ClaimSettleInput {
@@ -179,7 +179,6 @@ export function applyPairedStepCoTransition(
   stepStatus: ChainStep['status'],
   clearStepWorker: boolean,
 ): void {
-  if (!store.run || !store.listChainSteps || !store.updateChainStep) return
   const latestRun = store.run(runId)
   const step = store.listChainSteps(latestRun.id, latestRun.goalRevision).find(s => s.id === stepId)
   if (!step) return
@@ -192,7 +191,7 @@ export function applyPairedStepCoTransition(
     status: stepStatus,
     ...(clearStepWorker ? { assignedWorkerId: null } : {}),
   })
-  store.refreshReadyChainSteps?.(latestRun.id, latestRun.goalRevision)
+  store.refreshReadyChainSteps(latestRun.id, latestRun.goalRevision)
 }
 
 function commitClaimSettlementInTx(
