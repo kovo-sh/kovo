@@ -6,14 +6,7 @@
  * members ({@link navigationMembers}) still bound it: an auth-sink member beside other payload is never served data.
  */
 import { type AuthDenialKind, authDenialCodeKindOf, wireCodeOf } from './auth-denial-codes.ts'
-
-/** Absent / empty members carry no payload beside the directive (`null`, `''`, `[]`, `{}`). */
-function isEmptyMember(value: unknown): boolean {
-  if (value === null || value === undefined) return true
-  if (typeof value === 'string') return value.trim().length === 0
-  if (Array.isArray(value)) return value.length === 0
-  return typeof value === 'object' && Object.keys(value).length === 0
-}
+import { isBareEnvelope, isBareFailureToken, isEmptyMember } from './wire-failure-token.ts'
 
 const hasPrefixCI = (s: string, prefix: string): boolean =>
   s.slice(0, prefix.length).toLowerCase() === prefix
@@ -45,6 +38,25 @@ export function navigationMembers(row: Readonly<Record<string, unknown>>): strin
     if (isNavigationReference(target)) targets.push(target)
   }
   return targets
+}
+
+/** The slots of a row that can hold a whole status / result / code wire token. */
+const wireTokenSlots = (row: Readonly<Record<string, unknown>>): readonly unknown[] => [
+  ...[row.status, row.statusCode, row.httpStatus, row.state, row.result, row.outcome],
+  ...[row.code, row.errorCode, row.error_code],
+]
+
+/**
+ * A bare error envelope whose status / result / code slot is a failure token (`{"code":"invalid"}`). A domain record that
+ * carries the same token (`{"id":"inv_1","ownerId":"u_1","status":"failed"}`) is served data, never a failure row.
+ */
+export function isBareFailureRow(row: Readonly<Record<string, unknown>>): boolean {
+  return wireTokenSlots(row).some(isBareFailureToken) && isBareEnvelope(row)
+}
+
+/** True when a status / result / code slot names an auth denial. It types a row already read as a failure, never makes one. */
+export function namesAuthDenial(row: Readonly<Record<string, unknown>>): boolean {
+  return wireTokenSlots(row).some(v => authDenialCodeKindOf(v) !== null)
 }
 
 // @syntactic-regex: wire-grammar RFC 9110 §15.5.2 reason phrase of 401 (both spellings), not a semantic wordlist

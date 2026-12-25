@@ -7,6 +7,8 @@
 import { authWireGrammarSink } from './auth-sink-custody.ts'
 import {
   bareNavigationDirective,
+  isBareFailureRow,
+  namesAuthDenial,
   navigationMembers,
   type RowDenialKind,
   rowDenialKind,
@@ -85,8 +87,6 @@ const AUTH_SUB_SEG_RE =
   /^(?:(login|log-in|log_in|signin|sign-in|sign_in|sso|oauth|oauth2|oidc|saml|authorize|unauthorized|unauthenticated)|callback|error|session|forbidden)$/
 const AUTH_PREFIX_SEG_RE = /^(?:users?|accounts?|sessions?)$/
 const NUMERIC_ERROR_STATUS_STR_RE = /^[45]\d{2}$/
-const GENERIC_ERROR_STATUS_VAL_RE =
-  /^(?:error|err|fail|failed|failure|denied|rejected|refused|blocked|disallowed|invalid|not[_-]?found|timeout|aborted|cancelled|canceled)$/i
 /** Path-segment file extension (`login.php`), stripped before the positional auth-page check. */
 const SEGMENT_FILE_EXT_RE = /\.[a-z0-9]{1,5}$/
 /** Placeholder same origin for resolving origin-less relative `Location` / redirect references (never dereferenced). */
@@ -281,38 +281,16 @@ function classifyFlightObjectRow(
   const rawStatus = obj.status ?? obj.statusCode ?? obj.httpStatus
   const httpErrStatus = parseHttpErrorStatusValue(rawStatus)
   const isHttpAuthStatus = isHttpAuthDeniedStatus(httpErrStatus)
-  const statusStr = typeof rawStatus === 'string' ? rawStatus.trim() : ''
-  const isAuthStatusText = statusStr.length > 0 && isAuthDenialCode(statusStr)
-  const isGenericStatusErr =
-    (statusStr.length > 0 && GENERIC_ERROR_STATUS_VAL_RE.test(statusStr)) ||
-    [obj.state, obj.result, obj.outcome].some(
-      v =>
-        typeof v === 'string' &&
-        (GENERIC_ERROR_STATUS_VAL_RE.test(v.trim()) || isAuthDenialCode(v)),
-    )
 
   let hasAnyError =
-    explicitlyFailed ||
-    hasExplicitAuthFlag ||
-    httpErrStatus !== null ||
-    isAuthStatusText ||
-    isGenericStatusErr
+    explicitlyFailed || hasExplicitAuthFlag || httpErrStatus !== null || isBareFailureRow(obj)
+  // Read only once the row is a failure: a denial code on a domain record alone never makes it one.
   let hasExplicitAuthSignal =
     hasExplicitAuthFlag ||
     isHttpAuthStatus ||
-    isAuthStatusText ||
     obj.authenticated === false ||
     obj.authorized === false ||
-    [obj.state, obj.result, obj.outcome].some(v => isAuthDenialCode(v))
-
-  for (const codeVal of [obj.code, obj.errorCode, obj.error_code]) {
-    if (isAuthDenialCode(codeVal)) {
-      hasAnyError = true
-      hasExplicitAuthSignal = true
-    } else if (typeof codeVal === 'string' && GENERIC_ERROR_STATUS_VAL_RE.test(codeVal.trim())) {
-      hasAnyError = true
-    }
-  }
+    namesAuthDenial(obj)
 
   for (const errVal of [obj.error, obj.err, obj.errorMessage, obj.error_message]) {
     if (typeof errVal === 'string' && errVal.trim().length > 0) {
