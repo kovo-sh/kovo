@@ -29,11 +29,11 @@ export function inlineScriptAt(
 
 /** The round's ONE script source: the `-e` code or the non-blank stdin / heredoc script (both: a usage reason). */
 export function kovoRunScriptOf(
-  inline: string | undefined,
+  inline: string | null,
   stdin: string | undefined,
 ): { readonly script: string | undefined } | { readonly usage: string } {
   const piped = stdin?.trim() ? stdin : undefined
-  if (inline === undefined) return { script: piped }
+  if (inline === null) return { script: piped }
   if (piped !== undefined)
     return { usage: 'kovo-run: pass either -e <code> or a stdin / heredoc script, not both' }
   return { script: inline }

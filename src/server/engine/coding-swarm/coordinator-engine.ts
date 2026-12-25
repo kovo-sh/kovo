@@ -359,11 +359,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         role: { kind: 'root', orchestrator, brief: waveBrief },
         sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${workerId}`,
         scratchDir: dir,
-        ...(ws ? { workspace: ws } : { hostPlane }),
+        executionPlane: ws
+          ? { kind: 'workspace', workspace: ws }
+          : { kind: 'host_only', hostPlane },
         signal: gate.signal,
         admitTurn,
-        budgetUsd: cfg.budgetUsd,
-        deadlineMs,
+        runway: { kind: 'bounded', budgetUsd: cfg.budgetUsd, deadlineMs },
         contextWindow,
         toolOutputMaxBytes,
       })
@@ -456,9 +457,11 @@ async function runCodingSwarmCoordinator(
 ): Promise<CoordinatorEngineResult> {
   const now = hostRt.hostRuntime.wallNow
   const facts = new PassiveRunFactsLedger()
-  const roleMeter = createSwarmRoleMeter()
   const observed = facts.observeRuntime(hostRt) as MinimalSwarmRuntime
-  const llm = observed.llm ? roleMeter.wrap(observed.llm) : null
+  // The seam entry's port is already metered by the meter it threads; a standalone run meters its own.
+  const roleMeter = observed.roleMeter ?? createSwarmRoleMeter()
+  const served = observed.llm ?? null
+  const llm = served === null || observed.roleMeter ? served : roleMeter.wrap(served)
   const counter: Counter = (name, delta = 1) =>
     hostRt.telemetry.recordCounter(`coding_swarm.${name}`, delta)
   const board = new SwarmBoard(bytes => counter('board.text_truncated_bytes', bytes))

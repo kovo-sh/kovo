@@ -86,7 +86,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
   const settles = (workerId: string) => ({
     workerId,
     oracle: 'bola',
-    operationKey: 'GET /api/items/:id',
+    operationKey: LEAD.route,
   })
 
   const PRELUDE = 'frozen app prelude'

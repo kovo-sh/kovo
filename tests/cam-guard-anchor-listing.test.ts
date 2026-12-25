@@ -16,8 +16,7 @@ import type { RbacPremiseQueryResult } from '../src/server/core/ports/kovo-scan-
 import { premiseQueryOf } from '../src/server/engine/coding-swarm/kovo-run-premise.ts'
 import {
   isZeroEgressKovoRun,
-  parseKovoRunArgv,
-  type KovoRunArgs,
+  parseKovoRunCommand,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
@@ -29,6 +28,8 @@ import {
   runMinimalCodingWorker,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const ROUTES = 'src/routes/admin.ts'
 const ROUTE_LINES = [
@@ -84,20 +85,14 @@ after(() => {
 
 describe('the retired argument-less --premise CLI', () => {
   it('argument-less --premise and --guard-anchor are usage errors; the operation form is unchanged', () => {
-    const parsed = (argv: readonly string[]) => {
-      const a = parseKovoRunArgv(argv)
-      assert.equal(typeof a, 'object', String(a))
-      const args = a as KovoRunArgs
-      assert.ok(args.premise !== undefined)
-      return { ...args, premise: args.premise }
-    }
-    assert.match(String(parseKovoRunArgv(['--premise'])), /--premise needs a value/)
-    assert.equal(typeof parseKovoRunArgv(['--premise', '--json']), 'string')
-    assert.equal(typeof parseKovoRunArgv(['--premise=']), 'string')
+    const parsed = (argv: readonly string[]) => kovoRunCommandOf('premise', argv)
+    assert.match(String(parseKovoRunCommand(['--premise'])), /--premise needs a value/)
+    assert.equal(typeof parseKovoRunCommand(['--premise', '--json']), 'string')
+    assert.equal(typeof parseKovoRunCommand(['--premise=']), 'string')
     assert.equal(isZeroEgressKovoRun(['--premise']), false)
     assert.match(
       String(
-        parseKovoRunArgv(['--premise', 'DELETE /a', '--as', 'm', '--guard-anchor', 'src/a.ts:3']),
+        parseKovoRunCommand(['--premise', 'DELETE /a', '--as', 'm', '--guard-anchor', 'src/a.ts:3']),
       ),
       /unknown flag '--guard-anchor'/,
     )
@@ -184,7 +179,7 @@ describe('worker loopback: --premise over the real white-box runtime (retired gu
         area: 'repo:svc',
         target,
         sessionId: 's-w1',
-        scratchDir: join(scratch, 'w1'),
+        ...hostOnlySession(join(scratch, 'w1')),
         signal: new AbortController().signal,
         admitTurn: () => true,
         contextWindow: 32_000,

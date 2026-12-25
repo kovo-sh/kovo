@@ -39,6 +39,7 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -86,7 +87,7 @@ describe('D1–D7 lead pipeline', () => {
       workerId: 'w2',
       area: 'src/web',
       role: { kind: 'child', brief: 'verify' },
-      scratchDir: tmpdir(),
+      plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     emitter.finalReply('orders handler skips the owner check')

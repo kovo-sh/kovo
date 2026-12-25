@@ -23,7 +23,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   kovoRunRouteUsageError,
-  parseKovoRunArgv,
+  parseKovoRunCommand,
   renderProveRun,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
@@ -35,29 +35,32 @@ import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const ORIGIN = 'http://127.0.0.1:4482'
 
 test('grammar: --parent-receipt parses distinct trimmed ids; absent = []; empty entry / explore fail closed', () => {
-  const parsed = parseKovoRunArgv(['--prove', 'bola', '--parent-receipt', 'f-1, f-2,f-1'])
+  const parsed = parseKovoRunCommand(['--prove', 'bola', '--parent-receipt', 'f-1, f-2,f-1'])
   assert.equal(typeof parsed, 'object')
   assert.deepEqual((parsed as { parentReceiptIds: readonly string[] }).parentReceiptIds, [
     'f-1',
     'f-2',
   ])
-  const bare = parseKovoRunArgv(['--prove', 'bola'])
+  const bare = parseKovoRunCommand(['--prove', 'bola'])
   assert.deepEqual((bare as { parentReceiptIds: readonly string[] }).parentReceiptIds, [])
-  const empty = parseKovoRunArgv(['--prove', 'bola', '--parent-receipt', 'f-1,,f-2'])
+  const empty = parseKovoRunCommand([
+    ...['--prove', 'bola', '--json'],
+    ...['--parent-receipt', 'f-1,,f-2'],
+  ])
   assert.equal(typeof empty, 'string')
   assert.equal(JSON.parse(empty as string).error, 'usage_error')
   assert.match(String(empty), /--parent-receipt needs comma-separated receipt ids/)
   // A flagless call defers its proof-only flags to the route its script takes: an explore script refuses them.
-  const explore = parseKovoRunArgv(['--parent-receipt', 'f-1'])
-  assert.equal(typeof explore, 'object')
-  const why = kovoRunRouteUsageError(explore as Exclude<typeof explore, string>, 'explore')
+  const explore = kovoRunCommandOf('script', ['--parent-receipt', 'f-1'])
+  const why = kovoRunRouteUsageError(explore, 'explore')
   assert.match(String(why), /--parent-receipt is only valid in proof mode \(--oracle <o>/)
   assert.equal(
-    kovoRunRouteUsageError(explore as Exclude<typeof explore, string>, 'prove_inline'),
+    kovoRunRouteUsageError(explore, 'prove_inline'),
     null,
   )
 })

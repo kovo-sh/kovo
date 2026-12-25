@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
 import type { SarifBuildInput, SarifFindingInput } from '../src/server/sarif-export.ts'
 import {

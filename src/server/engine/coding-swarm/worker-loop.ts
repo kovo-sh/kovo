@@ -12,7 +12,6 @@ import { SWARM_ROOT_EMPTY_RESPONSE_RESETS } from '../../core/budgets/run-safety-
 import { settleDeadlineMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { confirmedSubjectOf, settledOracleOf } from './prove-rejection-disposition.ts'
-import { classifyUnifiedKovoRun } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
@@ -33,18 +32,22 @@ import { renderSwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import * as role from './root-session.ts'
-import { PREFIX_CACHE_HIT_TURNS_COUNTER } from './types.ts'
+import { PREFIX_CACHE_HIT_TURNS_COUNTER, type SwarmRoleMeter } from './types.ts'
 import { buildWorkerSystemPrompt, sessionKindOf } from './swarm-prompt-doctrine.ts'
 import { emptySendTally, tallyLedgerSend } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
-  kovoRunHelpOf,
+  KOVO_RUN_EXIT,
+  kovoRunRouteOf,
   kovoRunRouteUsageError,
   kovoRunTimeoutInput,
-  parseKovoRunArgv,
+  parseKovoRunCommand,
   proveScriptSourceOf,
+  renderKovoRunHelp,
   renderProveRun,
-  type KovoRunArgs,
+  type KovoRunPremiseCommand,
+  type KovoRunProveCommand,
+  type KovoRunScriptCommand,
 } from './kovo-run-render.ts'
 import { kovoRunScriptOf } from './kovo-run-inline.ts'
 import { renderExploreOutput } from './kovo-run-explore-output.ts'
@@ -100,6 +103,8 @@ export type SwarmPersonaSummary = SwarmFloorPersona
 export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runId?: string
   readonly llm?: SwarmLlmPort | null
+  /** The run's role meter when `llm` already reports to it (`runCodingSwarmOnSeam`); absent = the engine meters `llm`. */
+  readonly roleMeter?: SwarmRoleMeter
   readonly personas?: readonly SwarmPersonaSummary[]
   /** The seam send's scrubbed per-hop feed (the engine subscribes the run's route ledger). */
   readonly hopTap: RouteHopTap
@@ -144,6 +149,20 @@ export interface MinimalConfirmation {
   readonly receiptId: string
 }
 
+/** Where a session's commands run: its own container, or none (host-only scratch beside the run's one host plane). */
+export type WorkerExecutionPlane =
+  | { readonly kind: 'workspace'; readonly workspace: SwarmWorkspace }
+  | { readonly kind: 'host_only'; readonly hostPlane: RunSharedPlane }
+
+/** The run budget a session reports: the USD budget + live deadline read (epoch ms, `null` = none), or no bound at all. */
+export type WorkerRunway =
+  | {
+      readonly kind: 'bounded'
+      readonly budgetUsd: number
+      readonly deadlineMs: () => number | null
+    }
+  | { readonly kind: 'unbounded' }
+
 export interface MinimalWorkerOptions {
   readonly rt: MinimalSwarmRuntime
   readonly llm: SwarmLlmPort
@@ -157,10 +176,7 @@ export interface MinimalWorkerOptions {
   readonly sessionId: string
   /** This worker's private host scratch dir (spills + checkpoint + explore archive); the workspace's when bound. */
   readonly scratchDir: string
-  /** The worker's workspace (its scratch mounted at `mountedAt`); every command runs in it. */
-  readonly workspace?: SwarmWorkspace
-  /** The run's one host-only plane when sessions have no workspace; absent = a lone session's `<scratchDir>/shared`. */
-  readonly hostPlane?: RunSharedPlane
+  readonly executionPlane: WorkerExecutionPlane
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
@@ -170,9 +186,7 @@ export interface MinimalWorkerOptions {
   readonly toolOutputMaxBytes: number
   /** Root (control tools, non-terminal narration) or a Root-spawned child with its brief. */
   readonly role: role.SwarmSessionRole
-  /** Run USD budget + live deadline read (epoch ms): when either is bound, each turn appends a host progress line. */
-  readonly budgetUsd?: number
-  readonly deadlineMs?: () => number | null
+  readonly runway: WorkerRunway
 }
 
 /** `empty_response`: the provider kept returning empty turns (0 tool calls, 0 text) past the glitch retries. */
@@ -208,8 +222,9 @@ class MinimalCodingWorker {
   private exploreSeq = 0
   /** Last staged `--prove` execution number (`p<N>`): each is staged as `exchanges/p<N>.{js,out,json}`. */
   private proveSeq = 0
-  /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
-  private readonly progress: TurnProgress | null
+  private readonly progress: TurnProgress // host progress meter (its line reads `unbounded` / `none` without a runway)
+  private readonly workspace: SwarmWorkspace | null
+  private readonly deadlineMs: () => number | null
   private emptyResets = 0 // fresh sessions the Root's spent empty-response retries opened
   private seenResets = 0 // the checkpoint reset whose resume facts were appended
   private roleFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the role's per-session footer baseline
@@ -233,17 +248,23 @@ class MinimalCodingWorker {
   constructor(o: MinimalWorkerOptions) {
     this.o = o
     this.outputsDir = join(o.scratchDir, 'outputs')
-    this.scratch = new WorkerScratch(o.scratchDir, o.workspace, o.hostPlane)
+    const { executionPlane: plane, runway } = o
+    this.workspace = plane.kind === 'workspace' ? plane.workspace : null
+    this.scratch =
+      plane.kind === 'workspace'
+        ? new WorkerScratch(o.scratchDir, plane.workspace)
+        : new WorkerScratch(o.scratchDir, undefined, plane.hostPlane)
+    this.deadlineMs = runway.kind === 'bounded' ? runway.deadlineMs : () => null
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.rt.hostRuntime.wallNow
-    this.leads = new SourceLeadEmitter(o)
+    this.leads = new SourceLeadEmitter({ ...o, plane: this.scratch.shared })
     this.shellExec = new SessionShell({
       scratch: this.scratch,
       outputsDir: this.outputsDir,
       toolOutputMaxBytes: o.toolOutputMaxBytes,
       health: new WorkerShellHealth(o.ledger.shell, o.workerId),
       signal: o.signal,
-      deadlineMs: settleDeadlineMs(o.deadlineMs?.() ?? undefined, this.now()), // a relayed proof round may still be settling
+      deadlineMs: settleDeadlineMs(this.deadlineMs() ?? undefined, this.now()), // a relayed proof round may still be settling
       now: this.now,
       counter: name => this.counter(name),
     })
@@ -261,17 +282,14 @@ class MinimalCodingWorker {
         spills: this.shellExec.spills,
       }),
     })
-    const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
-    this.progress = !bound
-      ? null
-      : createTurnProgress({
-          spendUsd: () => o.rt.telemetry.spendUsd(),
-          elapsedSec: () => o.rt.telemetry.elapsedSec(),
-          ...(o.budgetUsd !== undefined ? { budgetUsd: o.budgetUsd } : {}),
-          ...(o.deadlineMs !== undefined ? { deadlineMs: o.deadlineMs } : {}),
-          now: this.now,
-          counter: (name, delta) => this.counter(name, delta),
-        })
+    this.progress = createTurnProgress({
+      spendUsd: () => o.rt.telemetry.spendUsd(),
+      elapsedSec: () => o.rt.telemetry.elapsedSec(),
+      ...(runway.kind === 'bounded' ? { budgetUsd: runway.budgetUsd } : {}),
+      deadlineMs: this.deadlineMs,
+      now: this.now,
+      counter: (name, delta) => this.counter(name, delta),
+    })
   }
 
   async run(): Promise<MinimalWorkerResult> {
@@ -292,13 +310,15 @@ class MinimalCodingWorker {
         stopReason = 'budget'
         break
       }
-      // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact),
-      // rendered once the engine threaded the run's budget / deadline in; a fresh session opens with its brief.
-      if (this.progress && session.sessionTurns > 0) {
+      // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact); a fresh
+      // session opens with its brief. An unbounded run has no runway to report: only its role facts carry a line.
+      if (session.sessionTurns > 0) {
         const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.roleFooter)
         this.roleFooter = roleFacts.footer
-        const content = `${this.progress.line(this.turns)}${roleFacts.text}`
-        await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
+        if (this.o.runway.kind === 'bounded' || roleFacts.text !== '') {
+          const content = `${this.progress.line(this.turns)}${roleFacts.text}`
+          await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
+        }
       }
       let res: SwarmLlmResponse
       const turnStartMs = this.now()
@@ -514,7 +534,8 @@ class MinimalCodingWorker {
     hostBuiltins: ShellHostBuiltins,
     timeout: ShellTimeoutClass,
   ): Promise<ToolOutput> {
-    const { rt, workspace } = this.o
+    const { workspace } = this
+    const { rt } = this.o
     if (hostBuiltins === 'relayed' && !workspace) {
       this.counter('tool.relay_without_workspace')
       return usageError(NO_RELAY_USAGE)
@@ -539,62 +560,54 @@ class MinimalCodingWorker {
 
   /** `kovo-run`: help, `--premise`, explore (one zero-custody round) or a proof (`kovo.prove(...)` / `--oracle`). */
   private async kovoRun(argv: string[], stdin: string | undefined, origin: KovoRunOrigin) {
-    const help = this.refuseAfterStop('kovo-run') ?? kovoRunHelpOf(argv) // zero-LLM help: no round/egress
-    if (help !== null) return help
+    const refused = this.refuseAfterStop('kovo-run')
+    if (refused !== null) return refused
+    const command = parseKovoRunCommand(argv)
+    // Zero-LLM help: no round, no request, no `kovo-run` count.
+    if (typeof command === 'object' && command.kind === 'help')
+      return { exitCode: KOVO_RUN_EXIT.ok, text: renderKovoRunHelp() }
     role.countKovoRun(this.o.role, this.swarmCounter)
-    const args = parseKovoRunArgv(argv)
-    if (typeof args === 'string') {
-      this.counter('tool.invalid_args')
-      return usageError(args)
-    }
+    if (typeof command === 'string') return this.invalidArgs(command)
     // `-e <code>` or the heredoc / stdin script: ONE script source, the same preflight + round either way.
-    const scriptInput = kovoRunScriptOf(args.inline, stdin)
-    if ('usage' in scriptInput) {
-      this.counter('tool.invalid_args')
-      return usageError(scriptInput.usage)
-    }
+    const scriptInput = kovoRunScriptOf(command.kind === 'premise' ? null : command.inline, stdin)
+    if ('usage' in scriptInput) return this.invalidArgs(scriptInput.usage)
     const { script } = scriptInput
     // One command, routed by script shape: a `kovo.prove(...)` mark settles without any `--prove` mode switch.
-    const route = classifyUnifiedKovoRun(args, script ?? '')
+    const route = kovoRunRouteOf(command, script ?? '')
     this.counter(`kovo_run.route.${route}`)
-    const routeUsage = kovoRunRouteUsageError(args, route)
-    if (routeUsage !== null) {
-      this.counter('tool.invalid_args')
-      return usageError(routeUsage)
-    }
-    if (args.premise !== undefined)
-      return this.kovoRunPremise({ ...args, premise: args.premise }, script)
-    if (route === 'explore') return this.kovoRunExplore(script, args, origin)
-    // `prove_inline` without a `--prove` token settles through the universal set settlement (bare `--prove`).
-    const prove = { ...args, prove: args.prove ?? UNIVERSAL_PROVE_ORACLE }
-    const source = proveScriptSourceOf(prove, script, this.o.ledger.replays.viewOf(this.o.workerId))
-    if ('usage' in source) {
-      this.counter(source.counter)
-      return usageError(source.usage)
-    }
-    return this.kovoRunProve(prove.prove, source, prove)
+    if (command.kind === 'premise') return this.kovoRunPremise(command, script)
+    if (command.kind === 'prove') return this.kovoRunProve(command, script)
+    const routeUsage = kovoRunRouteUsageError(command, route)
+    if (routeUsage !== null) return this.invalidArgs(routeUsage)
+    if (route === 'explore') return this.kovoRunExplore(script, command, origin)
+    // An inline `kovo.prove(...)` settles through the universal set settlement (bare `--prove`).
+    const prove = { ...command, kind: 'prove', oracle: UNIVERSAL_PROVE_ORACLE } as const
+    return this.kovoRunProve(prove, script)
+  }
+
+  private invalidArgs(usage: string): ToolOutput {
+    this.counter('tool.invalid_args')
+    return usageError(usage)
   }
 
   /** `kovo-run --premise`: the host's zero-send RBAC premise cascade answer (no round, no lease, no request). */
-  private kovoRunPremise(
-    a: KovoRunArgs & { readonly premise: string },
-    script: string | undefined,
-  ): ToolOutput {
-    const query = premiseQueryOf(a, script)
-    if ('usage' in query) {
-      this.counter('tool.invalid_args')
-      return usageError(query.usage)
-    }
+  private kovoRunPremise(c: KovoRunPremiseCommand, script: string | undefined): ToolOutput {
+    const query = premiseQueryOf(c, script)
+    if ('usage' in query) return this.invalidArgs(query.usage)
     this.counter(query.kind === 'operation' ? 'kovo_run.premise_query' : 'kovo_run.premise_listing')
     return renderPremiseQuery(this.o.rt.kernel.queryRbacPremise(query))
   }
 
-  private async kovoRunExplore(script: string | undefined, a: KovoRunArgs, origin: KovoRunOrigin) {
+  private async kovoRunExplore(
+    script: string | undefined,
+    a: KovoRunScriptCommand,
+    origin: KovoRunOrigin,
+  ) {
     const { rt, ledger, workerId } = this.o
-    if (script === undefined) {
-      this.counter('tool.invalid_args')
-      return usageError("kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF, or stdin)")
-    }
+    if (script === undefined)
+      return this.invalidArgs(
+        "kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF, or stdin)",
+      )
     const id = `r${++this.exploreSeq}`
     try {
       this.scratch.stageExploreScript(id, script, n => this.counter(n), origin, this.o.sessionId)
@@ -603,7 +616,7 @@ class MinimalCodingWorker {
       return kovoRunHostError('kovo-run: host error: ', err)
     }
     ledger.replays.begin(workerId, id, script)
-    this.progress?.noteExplore()
+    this.progress.noteExplore()
     let out: ExploreScriptOutcome
     try {
       const archive = this.scratch.exploreArchive(id)
@@ -611,7 +624,7 @@ class MinimalCodingWorker {
         script,
         archive,
         ...(a.args ? { args: a.args } : {}),
-        ...kovoRunTimeoutInput(a, this.o.deadlineMs, this.now, n => this.counter(n)),
+        ...kovoRunTimeoutInput(a, this.deadlineMs, this.now, n => this.counter(n)),
       })
     } catch (err) {
       this.counter('kovo_run.error')
@@ -648,10 +661,17 @@ class MinimalCodingWorker {
   }
 
   private async kovoRunProve(
-    oracle: string,
-    { script, state }: Exclude<ReturnType<typeof proveScriptSourceOf>, { readonly usage: string }>,
-    args: KovoRunArgs,
+    args: KovoRunProveCommand,
+    proofScript: string | undefined,
   ): Promise<ToolOutput> {
+    const { oracle } = args
+    const replays = this.o.ledger.replays.viewOf(this.o.workerId)
+    const source = proveScriptSourceOf(args, proofScript, replays)
+    if ('usage' in source) {
+      this.counter(source.counter)
+      return usageError(source.usage)
+    }
+    const { script, state } = source
     const { rt } = this.o
     // The replayed round's `kovo.state`, else the worker's own, frozen once for both rounds (unreadable state fails closed, never reset).
     let stateSnapshot: Readonly<Record<string, unknown>>
@@ -663,7 +683,7 @@ class MinimalCodingWorker {
       this.counter('prove.state_snapshot_error')
       return kovoRunHostError('kovo-run --prove: explore kovo.state unreadable: ', err)
     }
-    if (!args.dryRun) this.progress?.noteProve(this.turns)
+    if (!args.dryRun) this.progress.noteProve(this.turns)
     let outcome: ProofScriptOutcome
     try {
       outcome = await rt.kernel.runProofScript({
@@ -675,7 +695,7 @@ class MinimalCodingWorker {
         ...(args.path ? { targetPath: args.path } : {}),
         ...(args.mode ? { mode: args.mode } : {}),
         ...(args.args ? { args: args.args } : {}),
-        ...kovoRunTimeoutInput(args, this.o.deadlineMs, this.now, n => this.counter(n)),
+        ...kovoRunTimeoutInput(args, this.deadlineMs, this.now, n => this.counter(n)),
         ...(args.dryRun ? { dryRun: true } : {}),
         ...(args.parentReceiptIds.length > 0 ? { parentReceiptIds: args.parentReceiptIds } : {}),
       })
@@ -703,13 +723,13 @@ class MinimalCodingWorker {
     } else if (r.confirmed && outcome.receiptId) {
       // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
       const settled = settledOracleOf(oracle, outcome)
-      const subject = confirmedSubjectOf(outcome, args.op)
+      const subject = confirmedSubjectOf(outcome, args.op ?? undefined)
       this.boardConfirmation({ oracle: settled, subject, receiptId: outcome.receiptId }, script)
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
     const run = { script, output: r.text, exitCode: r.exitCode, outcome, confirmed: r.confirmed }
-    const at = { mode: args.mode ?? null, opKey: target ?? null, dryRun: args.dryRun }
+    const at = { mode: args.mode, opKey: target ?? null, dryRun: args.dryRun }
     try {
       this.scratch.stageProveRun(seq, { ...run, ...at }, n => this.counter(n))
     } catch (err) {
@@ -733,7 +753,6 @@ class MinimalCodingWorker {
     } else this.counter('confirmed.duplicate')
   }
 
-  /** The run signal is live and the bound deadline (if any) has not passed (the zero-prove notice's runway fact). */
   private refuseAfterStop(builtin: string): ToolOutput | null {
     if (this.o.signal.aborted) this.counter('tool.refused_after_abort') // relayed: until unbind
     return this.o.signal.aborted ? usageError(`${builtin}: refused: the run was aborted`) : null
@@ -748,7 +767,11 @@ export async function runMinimalCodingWorker(
   opts: MinimalWorkerOptions,
 ): Promise<MinimalWorkerResult> {
   const worker = new MinimalCodingWorker(opts) // its host builtins serve in-container shims while it runs
-  const unbindRelay = opts.workspace?.bindBuiltinRelayDispatcher(worker.toolHandlers)
+  const { executionPlane: plane } = opts
+  const unbindRelay =
+    plane.kind === 'workspace'
+      ? plane.workspace.bindBuiltinRelayDispatcher(worker.toolHandlers)
+      : undefined
   return worker.run().finally(() => {
     unbindRelay?.()
     // Every exit (finished, stopped, thrown) emits the session's usage once, before the engine's host summary.

@@ -3,7 +3,7 @@
  * over a scripted kernel / loopback provider):
  *
  *   1. `scriptCallsKovoProve` reads the TypeScript AST: a `kovo.prove(...)` call routes, a comment / string /
- *      template / foreign `.prove` never does; `classifyUnifiedKovoRun` over the real argv parser.
+ *      template / foreign `.prove` never does; `kovoRunRouteOf` over the real argv parser.
  *   2. Worker loop (`runMinimalCodingWorker`): a plain `kovo-run` whose script calls `kovo.prove` runs the universal
  *      proof rounds (never an explore round); a comment-only mention explores; an explore round's auto-matrix receipt
  *      boards under the method-exact `GET <path>` subject, so a later `--oracle ... --op 'GET <path>'` re-proof of the
@@ -29,7 +29,7 @@ import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { kovoRunRouteOf, parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { codingSwarmCallScheduling } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -39,7 +39,6 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import {
-  classifyUnifiedKovoRun,
   scriptCallsKovoProve,
 } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import {
@@ -49,6 +48,7 @@ import {
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = 'http://app.test'
@@ -81,11 +81,11 @@ describe('1. script-shape routing reads the AST, never text', () => {
       assert.equal(scriptCallsKovoProve(script), false, script)
   })
 
-  test('classifyUnifiedKovoRun over the real argv parser', () => {
+  test('kovoRunRouteOf over the real argv parser', () => {
     const route = (argv: string[], script: string) => {
-      const args = parseKovoRunArgv(argv)
-      assert.ok(typeof args === 'object', String(args))
-      return classifyUnifiedKovoRun(args, script)
+      const command = parseKovoRunCommand(argv)
+      assert.ok(typeof command === 'object' && command.kind !== 'help', String(command))
+      return kovoRunRouteOf(command, script)
     }
     assert.equal(route(['--premise', 'GET /a', '--as', 'a'], ''), 'premise')
     assert.equal(route(['--oracle', 'compute_expr'], 'console.log(1)'), 'prove_oracle')
@@ -205,12 +205,12 @@ async function runScriptedWorker(
     area: 'repo:svc',
     target: TARGET,
     sessionId: 's-w1',
-    scratchDir,
+    ...hostOnlySession(scratchDir),
     signal: new AbortController().signal,
     admitTurn: () => true,
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
-    budgetUsd: 50,
+    runway: { kind: 'bounded', budgetUsd: 50, deadlineMs: () => null },
   })
   return { result, board, ledger, counters, proofs, explores }
 }

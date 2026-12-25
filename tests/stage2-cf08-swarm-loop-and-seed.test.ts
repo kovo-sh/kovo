@@ -22,7 +22,7 @@ import type {
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { renderProveRunPlainText } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
@@ -356,7 +356,7 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
         lead: { route: operationKey(route), oracle },
         cancel: () => void cancelled.push(id),
       })
-    forks.onConfirmed({ workerId: 'w4', oracle: 'bola', operationKey: route })
+    forks.onConfirmed({ workerId: 'w4', oracle: 'bola', operationKey: operationKey(route) })
     assert.deepEqual(cancelled, ['w1'])
   })
 })

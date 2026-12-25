@@ -23,14 +23,10 @@
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ReplayState, ReplayView } from './run-replay-store.ts'
-import type {
-  ExploreScriptOutcome,
-  ProofScriptOutcome,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { PROVE_DRY_RUN_STAGE } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
-import { renderForeignCanaryHit } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import { KOVO_SDK_EXAMPLE_DOCS } from '../../verify/coding-prove/kovo-sdk-examples.ts'
 import {
@@ -39,10 +35,13 @@ import {
 } from '../../verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import type { KovoRunProveOutput } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import type { UnifiedKovoRunKind } from '../../verify/coding-prove/kovo-run-unified-route.ts'
+import {
+  classifyUnifiedKovoRun,
+  type UnifiedKovoRunKind,
+} from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { inlineScriptAt, KOVO_RUN_INLINE_FLAG, KOVO_RUN_INLINE_USAGE } from './kovo-run-inline.ts'
 import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
-import { parseProveHeader, renderProveRunText } from './kovo-run-prove-text.ts'
+import { isProveHeaderToken, renderProveRunText } from './kovo-run-prove-text.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { KOVO_SDK_RECIPE_LINES } from './swarm-proof-api-preamble.ts'
 import { resolveProveRoundTimeoutMs } from '../../run-safety-budgets.ts'
@@ -68,51 +67,57 @@ const KOVO_SDK_EXAMPLES_INDEX = 'examples/index.md'
 /** The per-oracle contract doc path pattern every help / discovery line names. */
 const KOVO_SDK_ORACLE_DOC = `${KOVO_SDK_DIR}/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md`
 
-/** Parsed `kovo-run` arguments. An absent `prove` selects explore mode. */
-export interface KovoRunArgs {
-  readonly prove?: string
-  readonly mode?: string
-  /** Explore round id (own `r<N>`, or any worker's `w<N>:r<M>`) whose script and `kovo.state` the proof replays. */
-  readonly from?: string
-  readonly op?: string
-  readonly path?: string
-  readonly hypothesis?: string
-  /** `--args <json>`: one plain JSON object forwarded read-only as the round's `kovo.args`. */
-  readonly args?: Readonly<Record<string, unknown>>
-  /** `--timeout-ms <ms>`: the requested round wall clock (a positive integer; clamped by {@link kovoRunTimeoutInput}). */
-  readonly timeoutMs?: number
-  /** `--dry-run`: the host's static preflight + registry contract listing only (no round, no request). */
-  readonly dryRun: boolean
-  /** `--json`: an explore round / a `--prove` verdict as one JSON document (explore table / plain-text verdict otherwise). */
-  readonly json: boolean
-  /** `--parent-receipt <id[,id]>`: distinct lineage receipt ids (`[]` when absent); the host validates them. */
-  readonly parentReceiptIds: readonly string[]
-  /** `--premise '<METHOD> <path>'` (+ `--as`): the zero-send RBAC premise query of one operation. */
-  readonly premise?: string
-  readonly as?: string
+/** The script source + round settings every script run carries, whichever path its script takes. */
+interface KovoRunScriptInput {
   /** `-e <code>`: the inline script (`kovo-run-inline.ts`), the same script input as a heredoc / stdin script. */
-  readonly inline?: string
+  readonly inline: string | null
+  /** `--args <json>`: one plain JSON object forwarded read-only as the round's `kovo.args`. */
+  readonly args: Readonly<Record<string, unknown>> | null
+  /** `--timeout-ms <ms>`: the requested round wall clock (a positive integer; clamped by {@link kovoRunTimeoutInput}). */
+  readonly timeoutMs: number | null
+  /** `--json`: the round / verdict / proof usage error as one JSON document (table or plain text otherwise). */
+  readonly json: boolean
 }
 
-/** Flags whose values map directly to string fields on `KovoRunArgs`. */
-type KovoRunValueFlag = Exclude<
-  KovoRunFlag,
-  'args' | 'timeout-ms' | 'dry-run' | 'json' | 'parent-receipt'
->
-type KovoRunStringKey = Exclude<
-  keyof KovoRunArgs,
-  'args' | 'timeoutMs' | 'dryRun' | 'json' | 'parentReceiptIds'
->
-const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
-  prove: 'prove',
-  mode: 'mode',
-  from: 'from',
-  op: 'op',
-  path: 'path',
-  hypothesis: 'hypothesis',
-  premise: 'premise',
-  as: 'as',
+/** The proof-only flags. A flagless script run carries them too: whether they are valid depends on its script. */
+interface KovoRunProofFlags {
+  readonly mode: string | null
+  /** Explore round id (own `r<N>`, or any worker's `w<N>:r<M>`) whose script and `kovo.state` the proof replays. */
+  readonly from: string | null
+  readonly op: string | null
+  readonly path: string | null
+  readonly hypothesis: string | null
+  /** `--dry-run`: the host's static preflight + registry contract listing only (no round, no request). */
+  readonly dryRun: boolean
+  /** `--parent-receipt <id[,id]>`: distinct lineage receipt ids (`[]` when absent); the host validates them. */
+  readonly parentReceiptIds: readonly string[]
 }
+
+/** `--premise '<METHOD> <path>'` (+ `--as`): the zero-send RBAC premise query of one operation. */
+export interface KovoRunPremiseCommand {
+  readonly kind: 'premise'
+  readonly operation: string
+  /** `--as <persona>`; `null` when missing (`premiseQueryOf` refuses it). */
+  readonly persona: string | null
+}
+
+/** A run naming no `--prove` / `--oracle`: it explores, or proves when its script calls `kovo.prove(...)`. */
+export interface KovoRunScriptCommand extends KovoRunScriptInput, KovoRunProofFlags {
+  readonly kind: 'script'
+}
+
+/** `--oracle <o>` / `--prove [<o>]`: a proof of `oracle` (`UNIVERSAL_PROVE_ORACLE` for a bare `--prove`). */
+export interface KovoRunProveCommand extends KovoRunScriptInput, KovoRunProofFlags {
+  readonly kind: 'prove'
+  readonly oracle: string
+}
+
+/** One parsed `kovo-run` command line. */
+export type KovoRunCommand =
+  | { readonly kind: 'help' }
+  | KovoRunPremiseCommand
+  | KovoRunScriptCommand
+  | KovoRunProveCommand
 
 /** Full `kovo-run` usage (synopsis + one help line per flag), generated from `KOVO_RUN_FLAG_SPEC`. */
 export function renderKovoRunUsage(): string {
@@ -147,8 +152,8 @@ function parseArgsJson(text: string): Readonly<Record<string, unknown>> | string
 }
 
 /** `--timeout-ms <ms>` as a positive integer of milliseconds, or a usage error (a too-large value clamps later). */
-function timeoutMsOf(text: string | undefined): number | undefined | string {
-  if (text === undefined) return undefined
+function timeoutMsOf(text: string | undefined): number | null | string {
+  if (text === undefined) return null
   const ms = Number(text)
   return Number.isSafeInteger(ms) && ms > 0
     ? ms
@@ -160,13 +165,13 @@ function timeoutMsOf(text: string | undefined): number | undefined | string {
  * `min(MAX_PROVE_ROUND_TIMEOUT_MS, the run's remaining wall clock)`; a clamp counts `kovo_run.timeout_ms_clamped.<bound>`.
  */
 export function kovoRunTimeoutInput(
-  a: KovoRunArgs,
-  deadlineMs: (() => number | null) | undefined,
+  a: Pick<KovoRunScriptInput, 'timeoutMs'>,
+  deadlineMs: () => number | null,
   now: () => number,
   counter: (name: string) => void,
 ): { readonly timeoutMs?: number } {
-  if (a.timeoutMs === undefined) return {}
-  const deadline = deadlineMs?.() ?? null
+  if (a.timeoutMs === null) return {}
+  const deadline = deadlineMs()
   const r = resolveProveRoundTimeoutMs(a.timeoutMs, deadline === null ? null : deadline - now())
   if (r.bound !== 'requested') counter(`kovo_run.timeout_ms_clamped.${r.bound}`)
   return { timeoutMs: r.timeoutMs }
@@ -189,16 +194,17 @@ const KOVO_RUN_HELP_HINT = 'Run: kovo-run --help'
 type KovoRunProveUsageCode = 'usage_error' | 'empty_proof_script'
 
 /**
- * A `--prove` CLI usage error as ONE JSON document shaped like a prove rejection (`confirmed: false`, the oracle, the
- * reason and the hint) plus the closed `{ ok: false, error }` code, so a prove command line answers in JSON on every
- * path (exit 2, never the help text), `| jq` included.
+ * A `--prove` CLI usage error (exit 2, never the help text): the one actionable text line, or with `--json` ONE JSON
+ * document shaped like a prove rejection (`confirmed: false`, the oracle, the reason and the hint) plus the closed
+ * `{ ok: false, error }` code.
  */
 function proveUsageError(
-  oracle: string | undefined,
+  { oracle, json }: Pick<KovoRunProveCommand, 'oracle' | 'json'>,
   why: string,
   error: KovoRunProveUsageCode = 'usage_error',
   hint: string = KOVO_RUN_HELP_HINT,
 ): string {
+  if (!json) return usageError(why)
   const view = { confirmed: false, oracle, usageError: why, hint, ok: false, error }
   return proveDocument(view)
 }
@@ -250,13 +256,15 @@ function flagShapedValueError(name: KovoRunFlag, value: string): string {
 
 /**
  * Strict `--flag value` / `--flag=value` grammar; unknown flags, positionals and repeats fail closed (a string): one
- * JSON document (`proveUsageError`) on a `--prove <oracle>` command line, one actionable text line otherwise.
+ * actionable text line, or one JSON document (`proveUsageError`) on a `--prove <oracle>` line that asked for `--json`.
+ * `--help` / `-h` takes precedence over every other token (never validated).
  */
-export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string {
-  const parsed = parseKovoRunArgvOrWhy(argv)
+export function parseKovoRunCommand(argv: readonly string[]): KovoRunCommand | string {
+  const parsed = parseKovoRunCommandOrWhy(argv)
   if (typeof parsed !== 'string') return parsed
   const oracle = proveOracleOf(argv)
-  return oracle === undefined ? usageError(parsed) : proveUsageError(oracle, parsed)
+  if (oracle === undefined) return usageError(parsed)
+  return proveUsageError({ oracle, json: argv.includes('--json') }, parsed)
 }
 
 /**
@@ -264,14 +272,26 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
  * contract listing) and the `--premise` query send zero requests.
  */
 export function isZeroEgressKovoRun(argv: readonly string[]): boolean {
-  if (kovoRunHelpOf(argv) !== null) return true
-  const parsed = parseKovoRunArgvOrWhy(argv)
+  const parsed = parseKovoRunCommandOrWhy(argv)
   if (typeof parsed === 'string') return false
-  return parsed.premise !== undefined || (parsed.prove !== undefined && parsed.dryRun)
+  switch (parsed.kind) {
+    case 'help':
+    case 'premise':
+      return true
+    case 'prove':
+      return parsed.dryRun
+    case 'script':
+      return false
+    default:
+      return assertNever(parsed, 'KovoRunCommand')
+  }
 }
 
-/** `parseKovoRunArgv` with a bare reason string (no prefix, hint or JSON) on a usage error. */
-function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string {
+const isHelpFlag = (a: string): boolean => a === '--help' || a === '-h'
+
+/** `parseKovoRunCommand` with a bare reason string (no prefix, hint or JSON) on a usage error. */
+function parseKovoRunCommandOrWhy(rawArgv: readonly string[]): KovoRunCommand | string {
+  if (rawArgv.some(isHelpFlag)) return { kind: 'help' }
   const argv = withOracleAlias(rawArgv)
   const out: Partial<Record<KovoRunFlag, string>> = {}
   let inline: string | undefined
@@ -313,88 +333,97 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
     f => !kovoRunFlagAllowsMode(f, mode) && !deferred(f),
   )
   if (stray !== undefined) return strayKovoRunFlagReason(stray, mode)
-  const parsedArgs = out.args === undefined ? undefined : parseArgsJson(out.args)
-  if (typeof parsedArgs === 'string') return parsedArgs
+  if (out.premise !== undefined)
+    return { kind: 'premise', operation: out.premise, persona: out.as ?? null }
+  const args = out.args === undefined ? null : parseArgsJson(out.args)
+  if (typeof args === 'string') return args
   const parentReceiptIds = parentReceiptIdsOf(out['parent-receipt'])
   if (typeof parentReceiptIds === 'string') return parentReceiptIds
   const timeoutMs = timeoutMsOf(out['timeout-ms'])
   if (typeof timeoutMs === 'string') return timeoutMs
-  if (out.prove === UNIVERSAL_PROVE_ORACLE && out.mode !== undefined)
-    return "--mode names one oracle's contract: pass it with --prove <oracle> --mode <mode>"
-  const routeWhy = out.prove === undefined ? undefined : proveRouteWhy(out.prove, out.mode)
-  if (routeWhy !== undefined) return routeWhy
-  const args: Partial<Record<KovoRunStringKey, string>> = {}
-  for (const f of Object.keys(ARG_KEY) as KovoRunValueFlag[])
-    if (out[f] !== undefined) args[ARG_KEY[f]] = out[f]
-  return {
-    ...args,
-    ...(parsedArgs !== undefined ? { args: parsedArgs } : {}),
-    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-    dryRun: out['dry-run'] !== undefined,
+  const run = {
+    inline: inline ?? null,
+    args,
+    timeoutMs,
     json: out.json !== undefined,
+    mode: out.mode ?? null,
+    from: out.from ?? null,
+    op: out.op ?? null,
+    path: out.path ?? null,
+    hypothesis: out.hypothesis ?? null,
+    dryRun: out['dry-run'] !== undefined,
     parentReceiptIds,
-    ...(inline !== undefined ? { inline } : {}),
   }
+  if (out.prove === undefined) return { kind: 'script', ...run }
+  if (out.prove === UNIVERSAL_PROVE_ORACLE && run.mode !== null)
+    return "--mode names one oracle's contract: pass it with --prove <oracle> --mode <mode>"
+  return proveRouteWhy(out.prove, run.mode) ?? { kind: 'prove', oracle: out.prove, ...run }
 }
 
-/** The proof-only flags (`KOVO_RUN_FLAG_SPEC` prove-mode, never explore) one parsed call carried, in grammar order. */
-function proofOnlyFlagsOf(a: KovoRunArgs): KovoRunFlag[] {
-  const given: Readonly<Record<KovoRunFlag, boolean>> = {
-    prove: a.prove !== undefined,
-    mode: a.mode !== undefined,
-    from: a.from !== undefined,
-    op: a.op !== undefined,
-    path: a.path !== undefined,
-    hypothesis: a.hypothesis !== undefined,
+/** The first proof-only flag (grammar order) a flagless script run carried, `undefined` when none. */
+function firstProofFlagOf(a: KovoRunProofFlags): KovoRunFlag | undefined {
+  const given: Readonly<Partial<Record<KovoRunFlag, boolean>>> = {
+    mode: a.mode !== null,
+    from: a.from !== null,
+    op: a.op !== null,
+    path: a.path !== null,
+    hypothesis: a.hypothesis !== null,
     'parent-receipt': a.parentReceiptIds.length > 0,
-    args: a.args !== undefined,
-    'timeout-ms': a.timeoutMs !== undefined,
     'dry-run': a.dryRun,
-    json: a.json,
-    premise: a.premise !== undefined,
-    as: a.as !== undefined,
   }
-  return KOVO_RUN_FLAGS.filter(
-    f =>
-      f !== 'prove' &&
-      given[f] &&
-      !kovoRunFlagAllowsMode(f, 'explore') &&
-      kovoRunFlagAllowsMode(f, 'prove'),
-  )
+  return KOVO_RUN_FLAGS.find(f => given[f])
+}
+
+/** The host path one parsed run takes (`script`: its heredoc / stdin / `-e` script, `''` when none). */
+export function kovoRunRouteOf(
+  c: Exclude<KovoRunCommand, { readonly kind: 'help' }>,
+  script: string,
+): UnifiedKovoRunKind {
+  switch (c.kind) {
+    case 'premise':
+      return classifyUnifiedKovoRun({ premise: c.operation }, script)
+    case 'prove':
+      return classifyUnifiedKovoRun({ prove: c.oracle }, script)
+    case 'script':
+      return classifyUnifiedKovoRun({}, script)
+    default:
+      return assertNever(c, 'KovoRunCommand')
+  }
 }
 
 /**
- * The usage error of a flagless script run's proof-only flags against the route its script took
- * (`classifyUnifiedKovoRun`): an explore script refuses them (exit 2, as a `--oracle`-less call always did), and an
- * inline `kovo.prove(...)` proof accepts every one but `--mode` (one oracle's contract needs `--oracle <o>`).
- * `null`: no error (a `--prove` / `--oracle` / `--premise` call was already checked by the strict grammar).
+ * The usage error of a flagless script run's proof-only flags against the route its script took (`kovoRunRouteOf`): an
+ * explore script refuses them (exit 2, as a `--oracle`-less call always did), and an inline `kovo.prove(...)` proof
+ * accepts every one but `--mode` (one oracle's contract needs `--oracle <o>`). `null`: no error.
  */
-export function kovoRunRouteUsageError(a: KovoRunArgs, route: UnifiedKovoRunKind): string | null {
-  if (a.prove !== undefined || a.premise !== undefined) return null
-  const [first] = proofOnlyFlagsOf(a)
-  if (first === undefined) return null
-  if (route === 'explore') return usageError(strayKovoRunFlagReason(first, 'explore'))
-  return a.mode === undefined
+export function kovoRunRouteUsageError(
+  c: KovoRunScriptCommand,
+  route: UnifiedKovoRunKind,
+): string | null {
+  if (route === 'explore') {
+    const first = firstProofFlagOf(c)
+    return first === undefined ? null : usageError(strayKovoRunFlagReason(first, 'explore'))
+  }
+  return c.mode === null
     ? null
     : usageError("--mode names one oracle's contract: pass it with --oracle <o> --mode <mode>")
 }
 
 /**
  * Every settled `--prove` verdict leads with the `<oracle>[/<mode>]` header token (`formatProveHeader`, which throws on a
- * route that does not round-trip). The argv route is checked against that same grammar here, so `--prove a/b` or an
+ * route that does not round-trip). The argv route is checked with that grammar's own token rule here, so `--prove a/b` or an
  * oracle / mode with whitespace fails closed as a usage error instead of crashing the verdict renderer.
  */
-function proveRouteWhy(oracle: string, mode: string | undefined): string | undefined {
-  const route = mode === undefined ? oracle : `${oracle}/${mode}`
-  const h = parseProveHeader(`CONFIRMED ${route} r1`)
-  if (h !== null && h.oracle === oracle && h.mode === (mode ?? null)) return undefined
-  if (oracle.includes('/') && mode === undefined) {
+function proveRouteWhy(oracle: string, mode: string | null): string | undefined {
+  const named = !oracle.includes('/') && isProveHeaderToken(oracle)
+  if (named && (mode === null || isProveHeaderToken(mode))) return undefined
+  if (oracle.includes('/') && mode === null) {
     const [o, m] = [oracle.slice(0, oracle.indexOf('/')), oracle.slice(oracle.indexOf('/') + 1)]
     return `--prove takes the bare oracle name (got '${oracle}'): kovo-run --prove ${o} --mode ${m}`
   }
   const why =
     "--prove <oracle> and --mode <mode> must each be one token without whitespace (the oracle without '/')"
-  return `${why} (got '${route}')`
+  return `${why} (got '${mode === null ? oracle : `${oracle}/${mode}`}')`
 }
 
 /** One proof's script and the `kovo.state` both its rounds read (`live`: the worker's own current state). */
@@ -409,102 +438,31 @@ interface ProveScriptSource {
  * state. A usage error (with the counter the caller records) when both, neither, an unknown or a running round is given.
  */
 export function proveScriptSourceOf(
-  args: KovoRunArgs,
+  prove: KovoRunProveCommand,
   script: string | undefined,
   replays: ReplayView,
 ): ProveScriptSource | { readonly usage: string; readonly counter: string } {
-  if (args.from === undefined) {
+  if (prove.from === null) {
     if (script !== undefined) return { script, state: { kind: 'live' } }
     // A script-less `--dry-run` asks for the (oracle, mode) contract alone: the host lists what a script must carry.
-    if (args.dryRun) return { script: '', state: { kind: 'live' } }
+    if (prove.dryRun) return { script: '', state: { kind: 'live' } }
     const why = "provide the proof script (<<'EOF' or stdin) or --from r<N>: stdin was empty"
-    const usage = proveUsageError(args.prove, why, 'empty_proof_script', EMPTY_PROOF_SCRIPT_HINT)
+    const usage = proveUsageError(prove, why, 'empty_proof_script', EMPTY_PROOF_SCRIPT_HINT)
     return { usage, counter: 'tool.invalid_args' }
   }
   if (script !== undefined) {
     const why = 'pass either --from r<N> or a script, not both'
-    return { usage: proveUsageError(args.prove, why), counter: 'tool.invalid_args' }
+    return { usage: proveUsageError(prove, why), counter: 'tool.invalid_args' }
   }
-  const round = replays.get(args.from)
+  const round = replays.get(prove.from)
   if (round?.state.kind === 'running') {
-    const why = `explore round '${args.from}' is still running`
-    return { usage: proveUsageError(args.prove, why), counter: 'kovo_run.from_running' }
+    const why = `explore round '${prove.from}' is still running`
+    return { usage: proveUsageError(prove, why), counter: 'kovo_run.from_running' }
   }
   if (round !== undefined) return { script: round.script, state: round.state }
   const known = replays.ids().join(' ') || 'none'
-  const why = `unknown explore script '${args.from}' (available: ${known}); resubmit the script`
-  return { usage: proveUsageError(args.prove, why), counter: 'kovo_run.from_missing' }
-}
-
-const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
-
-/** Every line break a target- or script-authored string can carry (CR / LF, VT / FF, NEL, Unicode LS / PS). */
-// @syntactic-regex: lexer ECMA-262 §12.3 LineTerminator + VT / FF / NEL — never a semantic match.
-const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
-
-/**
- * One untrusted multiline text under a host label: its first line follows `head` and EVERY continuation line carries
- * `indent`, so response or script text can never forge a column-0 host line (`[r<N>] ...`, `error:`, `ids:`).
- */
-function indentedLines(head: string, text: string, indent: string): string[] {
-  const [first = '', ...rest] = text.split(LINE_BREAK)
-  return [`${head}${first}`, ...rest.map(line => `${indent}${line}`)]
-}
-
-/** `body: <container path> <content type> <N> B [truncated]` for an archived exchange (or its write failure). */
-function archiveLineOf(ex: ProveExploreExchange): string | undefined {
-  const a = ex.archive
-  if (a) {
-    const parts = [a.artifact, a.contentType || 'unknown-type', `${a.bodyBytes} B`]
-    return `body: ${[...parts, a.bodyTruncated ? 'bodyTruncated' : ''].filter(Boolean).join(' ')}`
-  }
-  return ex.archiveError ? `body: archive failed (${ex.archiveError})` : undefined
-}
-
-/** One `[foreign-canary-hit: ...]` line per full-body hit of another persona's owned canary (past the preview clip). */
-function foreignCanaryLinesOf(ex: ProveExploreExchange): string[] {
-  return (ex.foreignCanaryHits ?? []).map(hit => `   ${renderForeignCanaryHit(hit)}`)
-}
-
-/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, console, return value. */
-export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
-  const n = out.exchanges.length
-  const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
-  // Host notes lead the evidence: a spilled result's inline head still shows them.
-  if (out.notes.length > 0) {
-    const noteText = (x: (typeof out.notes)[number]) =>
-      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
-    lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
-  }
-  out.exchanges.forEach((ex, i) => {
-    const snippet = oneLine(ex.preview)
-    const to = ex.redirectLocationTemplate
-    const location = to === undefined ? '' : ` Location: ${oneLine(to)}`
-    const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)${location}`
-    lines.push(...indentedLines(`#${i + 1} `, `${row}${snippet ? ` ${snippet}` : ''}`, '   '))
-    const canary = ex.redirectCanaryOrigin
-    if (canary)
-      lines.push(`   [redirect_canary_origin_matched] Location -> ${canary} (host-minted)`)
-    lines.push(...foreignCanaryLinesOf(ex))
-    const archived = archiveLineOf(ex)
-    if (archived) lines.push(...indentedLines('   ', archived, '     '))
-  })
-  // Host exchange ids keyed by row number (`ids: #1=<exchangeId> ...`), so a later step can cite an exact exchange.
-  const ids = out.exchanges.flatMap((ex, i) =>
-    ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],
-  )
-  if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
-  if (out.consoleLines.length > 0) {
-    lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
-  }
-  if (out.returnValue !== undefined) lines.push(`return: ${JSON.stringify(out.returnValue)}`)
-  const e = out.error
-  if (e) {
-    const where = e.line !== undefined ? ` (line ${e.line})` : ''
-    const codes = [e.errorClass, e.reasonCode].filter(Boolean).join('/')
-    lines.push(...indentedLines('error: ', `${e.name}: ${e.message}${where} [${codes}]`, '  '))
-  }
-  return lines.join('\n')
+  const why = `unknown explore script '${prove.from}' (available: ${known}); resubmit the script`
+  return { usage: proveUsageError(prove, why), counter: 'kovo_run.from_missing' }
 }
 
 /** HTTP status class (`2xx`, `5xx`, ...): the arithmetic bucket of the route ledger. */
@@ -675,23 +633,6 @@ export function renderKovoRunDiscoveryLine(): string {
     `exit ${e.ok} confirmed/help, ${e.rejected} settled rejection, ${e.refused} usage/preflight refusal ` +
     `(0 requests sent), ${e.hostError} retryable host error`
   )
-}
-
-/** Help-mode outcome: the rendered `kovo-run --help` (exit 0). */
-export interface KovoRunHelp {
-  readonly exitCode: 0
-  readonly text: string
-}
-
-const isHelpFlag = (a: string): boolean => a === '--help' || a === '-h'
-
-/**
- * `kovo-run --help` / `-h`, answered host-side from the registry before any parse, script or round; `null` when `argv`
- * asks for no help. `--help` takes precedence over every other flag (never validated): one oracle's contract is its
- * `/kovo-sdk/oracles/<oracle>.md` file, never a scoped help.
- */
-export function kovoRunHelpOf(argv: readonly string[]): KovoRunHelp | null {
-  return argv.some(isHelpFlag) ? { exitCode: 0, text: renderKovoRunHelp() } : null
 }
 
 /**

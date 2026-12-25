@@ -48,6 +48,8 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
 const TARGET = 'http://app-a.test'
 const OP_A = 'POST /graphql#gql:mutation:OpA'
@@ -97,7 +99,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
     workerId: 'w1',
     area: 'src',
     role: { kind: 'child', brief: 'read handlers' },
-    scratchDir: tmpdir(),
+    plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })
   const run = (argv: readonly string[], stdin?: string) => {
@@ -224,7 +226,7 @@ async function childSession(
     area: 'src',
     target: TARGET,
     sessionId: 's-w1',
-    scratchDir: join(dir, 'w1'),
+    ...hostOnlySession(join(dir, 'w1')),
     signal: new AbortController().signal,
     admitTurn: () => served < turns.length,
     contextWindow: 128_000,

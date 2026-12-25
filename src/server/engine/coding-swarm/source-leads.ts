@@ -33,7 +33,7 @@ import { renderWireAnomaly, ROUTE_LEDGER_FILE, type WireAnomaly } from './swarm-
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 import { runKovoBoardCommand } from './kovo-board-command.ts'
-import { hostOnlyPlaneOf } from './run-artifacts.ts'
+import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceRouteSink } from './source-route-sink.ts'
 import { isMissingFile, readFrom } from './wire-index-tail.ts'
 
@@ -84,11 +84,9 @@ function redactedAcquittal(a: LeadAcquittal): LeadAcquittal {
     : { ...a, basis: { ...basis, summary: redact(basis.summary) } }
 }
 
-/** `scratchDir` / `workspace` / `hostPlane` locate the run-shared plane exactly as the session's `WorkerScratch` does. */
-export interface SourceLeadEmitterOptions extends Pick<
-  MinimalWorkerOptions,
-  'scratchDir' | 'workspace' | 'hostPlane'
-> {
+export interface SourceLeadEmitterOptions {
+  /** The session's run-shared plane (`WorkerScratch.shared`): its route ledger is the lead host's wire. */
+  readonly plane: RunSharedPlane
   readonly rt: MinimalSwarmRuntime
   readonly board: SwarmBoard
   readonly workerId: string
@@ -107,11 +105,10 @@ export class SourceLeadEmitter {
 
   constructor(o: SourceLeadEmitterOptions) {
     this.o = o
-    const plane = o.workspace?.shared ?? o.hostPlane ?? hostOnlyPlaneOf(o.scratchDir)
     this.leadHost = {
       repoRoot: () => o.rt.repo?.rootDir ?? null,
       readWire: cursor =>
-        readLedgerRows(plane.hostDir, cursor, () =>
+        readLedgerRows(o.plane.hostDir, cursor, () =>
           o.rt.telemetry.recordCounter('coding_swarm.board.route_ledger_row_unparsable'),
         ),
       recordAcquittal: a =>
