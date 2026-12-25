@@ -3,8 +3,7 @@
  * containment chain (innermost id-bearing record, then id-bearing ancestors up to the nearest array) plus the innermost
  * record's ONE own `<noun>_id` entity FK the anchor server-minted on first sight. The probe-addressed candidate binds;
  * an ancestor needs the read anchor to address it or the anchor to have minted it; a forged (sent) / cross-record
- * (sighted before the anchor) FK never binds, two minted FKs bind none, and an array is never crossed. The
- * `probe_target_object_mismatch` facts name the kernel's innermost id as `expectedId`.
+ * (sighted before the anchor) FK never binds, two minted FKs bind none, and an array is never crossed.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -17,8 +16,6 @@ import {
   canaryEntityIds,
   innermostCanaryObjectId,
 } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { tenancyAnchorFactsNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_5c1e9a7d3b2f4e6a8c0d1b3f5a7e9c2d'
@@ -490,64 +487,5 @@ describe('tenancy_canary read: nested entity id binding', () => {
     })
     assert.equal(v.rejectedBy, null, v.reason)
     assert.equal(v.confirmed, true)
-  })
-})
-
-describe('probe_target_object_mismatch facts: expectedId is the kernel innermost id', () => {
-  const rec = (over: Partial<RecordedProveExchange> & { seq: number }): RecordedProveExchange => {
-    const path = over.path ?? '/'
-    return {
-      exchangeId: `x${over.seq}`,
-      origin: ORIGIN,
-      method: 'GET',
-      path,
-      pathAndQuery: path,
-      query: {},
-      rawRequestUrl: path,
-      rawRequestHeaders: {},
-      rawRequestBody: undefined,
-      requestHeaders: {},
-      requestBody: undefined,
-      requestJson: undefined,
-      status: 200,
-      responseHeaders: JSON_HDR,
-      responseBody: '',
-      responseJson: undefined,
-      actorRole: 'owner',
-      usedHandles: [],
-      actorPersona: 'owner_a',
-      actorTenant: 'tenant-a',
-      credentialFingerprint: 'fp-a',
-      ...over,
-    }
-  }
-  it('names the innermost id-bearing record and the nested entity candidates', () => {
-    const anchor = rec({
-      seq: 1,
-      path: '/api/items/li8c2e40',
-      roleTag: 'victimSetup',
-      responseBody: JSON.stringify(ancestorBody),
-      responseJson: ancestorBody,
-    })
-    const probe = rec({
-      seq: 2,
-      path: '/api/other/zz9',
-      roleTag: 'probe',
-      actorPersona: 'member_b',
-      actorTenant: 'tenant-b',
-      credentialFingerprint: 'fp-b',
-      responseBody: '{}',
-      responseJson: {},
-    })
-    const note = tenancyAnchorFactsNote(
-      [anchor, probe],
-      anchor,
-      probe,
-      CANARY,
-      null,
-      'probe_target_object_mismatch',
-    )
-    assert.match(note, /expectedId="bk51d0aa"/)
-    assert.match(note, /nestedEntityIds=\["li8c2e40"\]/)
   })
 })

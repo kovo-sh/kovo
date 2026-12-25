@@ -644,15 +644,7 @@ describe('raw-wire trace tags', () => {
     const all = `${trace.join('\n')}\n${out.hint ?? ''}`
     assert.doesNotMatch(all, /kovo_tc_[A-Za-z0-9_-]/, 'no minted plaintext in the trace or hint')
     assert.ok(!all.includes('sess-owner-7f3k9q'), 'no persona credential in the trace or hint')
-    assert.match(
-      out.hint ?? '',
-      /owner setup carrying victimCanary \(#2 \[victimSetup\] HTTP 422; other owner sends carrying it /,
-    )
-    assert.match(out.hint ?? '', /\(not the setup\): #1 \[baseline\] HTTP 500\)/)
-    assert.match(
-      out.hint ?? '',
-      /probe_already_denied: #3 \[probe\] HTTP 401 \(peer\) — endpoint appears access-controlled/,
-    )
+    assert.match(out.hint ?? '', /^setup_rejected_non2xx: #2 \[victimSetup\] HTTP 422$/m)
   })
 
   it('scrubs each exchange on its own: an unaligned request or a WS frame never withholds the other bodies', () => {

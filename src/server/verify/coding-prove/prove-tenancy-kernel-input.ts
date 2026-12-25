@@ -66,13 +66,6 @@ type LedgeredTenancyInput = TenancyCanaryInput & {
   readonly bindingLedger: SealedHostBindingLedger
 }
 
-/** The assembled kernel input (with its sealed binding ledger) and the anchor exchange the kernel judges the claim
- * against (read: setup; else before). */
-export interface TenancyKernelInput {
-  readonly input: LedgeredTenancyInput
-  readonly kernelAnchor: RecordedRoundExchange | undefined
-}
-
 /** The settlement's bound owner hops a round's binding claims are taken over (the ledger re-checks each one). */
 export interface TenancyBindingHops {
   readonly victimCanary: string
@@ -129,7 +122,7 @@ export function tenancyKernelInputOf(
   core: ProveHostCore,
   state: RoundState,
   facts: TenancyKernelRoundFacts,
-): TenancyKernelInput {
+): LedgeredTenancyInput {
   const {
     mode,
     probe,
@@ -170,6 +163,7 @@ export function tenancyKernelInputOf(
   ]
   // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
   // mint and the kernel's own tenant boundary relation over the anchor / probe actors (DJ6-S3: one relation module).
+  // The anchor exchange the kernel judges the claim against (read: setup; else before).
   const kernelAnchor = mode === 'read' ? victimSetup : beforeRead
   const peerIsolation =
     ownerMint !== undefined &&
@@ -196,7 +190,7 @@ export function tenancyKernelInputOf(
     beforeRead,
     afterRead,
   })
-  const input: LedgeredTenancyInput = {
+  return {
     mode,
     victimCanary: facts.victimCanary,
     ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
@@ -214,7 +208,6 @@ export function tenancyKernelInputOf(
     ...(peerIsolation ? { peerIsolation: true } : {}),
     bindingLedger,
   }
-  return { input, kernelAnchor }
 }
 
 /**

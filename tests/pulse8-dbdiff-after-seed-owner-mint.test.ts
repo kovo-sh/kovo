@@ -7,8 +7,7 @@
  * untouched `createKernel()`):
  *   - vulnerable twin: alice's bodiless `DELETE` of bob's planted row (and a canary-less `PATCH`) confirms on the
  *     kernel's DB row-diff plane;
- *   - clean twins (0 FP): a `403`, a `404`, and a no-op `204` that removes nothing never confirm;
- *   - `strictFieldAdvice('delete')` no longer asks a bodiless delete for a `mutationCanary`.
+ *   - clean twins (0 FP): a `403`, a `404`, and a no-op `204` that removes nothing never confirm.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -28,10 +27,8 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -394,25 +391,5 @@ describe('PULSE8 clean twins never confirm (0 FP)', () => {
     const r = await prove(t, { twin: 'clean_403', mode: 'write', script: WRITE_SCRIPT })
     assertSeedBound(r)
     assertDbRowDiffRefused(r, 'db_row_diff_probe_not_served')
-  })
-})
-
-describe("PULSE8 strictFieldAdvice('delete') never asks a bodiless DELETE for a mutationCanary", () => {
-  it('a formatted victimCanary that never reached the wire in delete mode is directed to the canary-less claim', () => {
-    const mints: ProveCanaryMint[] = [
-      {
-        handle: 'h-v',
-        kind: 'victimCanary',
-        plaintext: '3f9a1c7e5b2d4086a1e9c3b75d20f4e81c',
-        format: 'slug',
-      } as ProveCanaryMint,
-    ]
-    const exchanges: RecordedProveExchange[] = []
-    const out = missingOwnerCanaryDiagnostic(mints, exchanges, 'delete')
-    assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted')
-    assert.doesNotMatch(out.hint, /kovo\.mint\("mutationCanary"\)/)
-    assert.match(out.hint, /a bodiless DELETE needs no mutationCanary/)
-    assert.match(out.hint, /collection_removal/)
-    assert.match(out.hint, /DB row-diff bracket/)
   })
 })

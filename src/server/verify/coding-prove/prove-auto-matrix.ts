@@ -45,14 +45,10 @@ import { assertNever } from '../../run-status.ts'
 import { settleMatrixRepresentative } from './auto-armer/families/matrix-and-reanchor.ts'
 import { AUTO_MATRIX_ROUND_MAX_REQUESTS } from '../../run-safety-budgets.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
-import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import { declaredPersonaPrivilege, declaredPersonaRank } from './prove-persona-privilege.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
-import {
-  plantedRowCountOf,
-  runPlantedReadRow,
-  type PlantedMatrixCellStatus,
-} from './prove-planted-matrix.ts'
+import { runPlantedReadRow, type PlantedMatrixCellStatus } from './prove-planted-matrix.ts'
 import type { MissingOwnerCanaryCode } from './prove-missing-owner-diagnostic.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -554,40 +550,6 @@ const skipped = (core: ProveHostCore, reason: AutoMatrixSkipReason): AutoMatrixS
 
 /** The tenancy reject a round gets when no owner anchor bound (`missingOwnerCanaryDiagnostic`); adoption reads it too. */
 export const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingOwnerCanaryCode
-const PLANTED_ANCHOR_NOTE_LABEL = 'auto_matrix_planted'
-
-/**
- * A round rejected for a missing owner anchor that read no planted row: one structured host-fact line naming the
- * round's planted owners, how many sealed `db_plant_custody` markers each holds (`plantedRowCountOf`), the personas
- * holding none (`fresh_mint=`: they need a fresh owner mint) and the planted form that binds one,
- * so the next round reads an existing planted row instead of inventing an unsealed marker. Marker plaintext is never printed: an
- * agent that echoes an owner marker under another persona poisons it (`marker_sent_by_non_owner`) for the whole run.
- */
-function notePlantedAnchors(
-  core: ProveHostCore,
-  state: RoundState,
-  settled: RoundExecutionResult,
-  personas: readonly CodingProvePersonaInfo[],
-): void {
-  if (settled.reasonCode !== NO_VICTIM_ANCHOR) return
-  // Only sealed host custody binds an owner anchor: an `unattested_read_seed` marker never earns a planted hint.
-  const counted = personas
-    .filter(p => p.authenticated)
-    .map(p => ({ id: p.id, count: plantedRowCountOf(personas, p) }))
-  const owners = counted.flatMap(p => (p.count > 0 ? [`${p.id} markers=${p.count}`] : []))
-  if (owners.length === 0) return
-  // Personas with no sealed planted row (`kovo.personas[i].plantedRowCount === 0`) need a fresh owner mint.
-  const fresh = counted.flatMap(p => (p.count === 0 ? [p.id] : []))
-  core.onCounter?.('coding_prove.auto_matrix.planted_anchor_hint')
-  recordProveNote(
-    state.notes,
-    PLANTED_ANCHOR_NOTE_LABEL,
-    `owner_readback=absent planted_owners=${owners.join('; ')} ` +
-      `fresh_mint=${fresh.join(',') || 'none'} ` +
-      'bind=owner GET returning its planted row(s) (kovo.bind({ victimSetup: res }), marker never sent) before the probe ' +
-      'form=await owner.fetch(url) (kovo.users; the host auto-matrix probes every other persona)',
-  )
-}
 
 /**
  * The host's read-only planted-row matrix of one settled, NOT confirmed access-control round. Hops are recorded on the
@@ -612,10 +574,7 @@ export async function runAutoMatrixSweep(
     core.onCounter?.(`coding_prove.auto_matrix.readback_ineligible.${reason}`)
   // No planted readback: one planted owner per tenant re-reads the round's served safe reads (owner-first admission).
   const planted = scan.rows.length > 0 ? scan.rows : ownerReadbackRecoveryRowsOf(core, state)
-  if (planted.length === 0) {
-    notePlantedAnchors(core, state, settled, personas)
-    return skipped(core, 'no_planted_readback')
-  }
+  if (planted.length === 0) return skipped(core, 'no_planted_readback')
   if (scan.rows.length === 0)
     core.onCounter?.('coding_prove.auto_matrix.owner_readback_recovery', planted.length)
   const rows = planted.filter(r => r.probes.length > 0)
@@ -658,9 +617,6 @@ export async function runAutoMatrixSweep(
       break
     }
   }
-  // Recovery rows that probed no cell leave the round as anchorless as before: it still gets the planted-anchor hint.
-  if (scan.rows.length === 0 && cellsProbed === 0)
-    notePlantedAnchors(core, state, settled, personas)
   const all = [...groups.values()]
   core.onCounter?.('coding_prove.auto_matrix.cells_probed', cellsProbed)
   const leakGroups = all.filter(g => g.verdict.kind !== 'not_leaked').length

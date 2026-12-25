@@ -55,7 +55,7 @@ const setupOf = (status: number) =>
 describe('3xx owner setup with no readback: bare reason code, PRG binder', () => {
   it('every 3xx setup with no readback settles setup_rejected_non2xx', () => {
     for (const status of [301, 302, 303, 307, 308]) {
-      const out = missingOwnerCanaryDiagnostic(seed, [setupOf(status)], 'write')
+      const out = missingOwnerCanaryDiagnostic(seed, [setupOf(status)])
       assert.equal(out.reasonCode, 'setup_rejected_non2xx', `${status}`)
     }
   })

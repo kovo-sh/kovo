@@ -2,8 +2,6 @@
  * Rung-1 guard (<5s): host verifier guidance across server-rendered (HTML / redirect) apps.
  *   - `adoptRecordedValue` on a non-JSON response never advises re-sending with a JSON `Accept` header (SSR apps answer 406);
  *     it names the HTML text-span / created-`Location` / owner-readback reads instead.
- *   - `probe_target_object_mismatch` with the canary already in the probe response names the bound id to address, or
- *     the step whose id the probe used.
  *   - `secondary_fk_write` refuses an FK id the kernel's baseline-id gate can never accept BEFORE the kernel, under the
  *     inconclusive host code `fk_leaf_value_unanchored` (never refuting), naming the refusing rule and the masked id shape.
  */
@@ -14,11 +12,9 @@ import {
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { tenancyAnchorFactsNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
 
-const CANARY = 'kovo_tc_BBBBBBBBBBBBBBBBBBBBBBBBBBBB'
 const ORIGIN = 'http://127.0.0.1:1'
 const OWNER = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fp-a' }
 const PROBER = { actorPersona: 'org_b', actorTenant: 'tenant-b', credentialFingerprint: 'fp-b' }
@@ -79,62 +75,6 @@ describe('adoptRecordedValue on a server-rendered response', () => {
     )
     assert.doesNotMatch(message, /Accept|DOMParser|readback|omit the bind/i)
     assert.match(message, /location=none/)
-  })
-})
-
-describe('probe_target_object_mismatch: concrete repair when the probe already returned the canary', () => {
-  const anchor = exchange({
-    seq: 1,
-    method: 'POST',
-    path: '/api/items',
-    status: 201,
-    roleTag: 'victimSetup',
-    ...json({ id: 'it_9f2c41', title: CANARY }),
-  })
-  const sibling = exchange({ seq: 2, path: '/api/items/list', ...json([{ id: 'it_77ab30' }]) })
-  const probe = exchange({
-    seq: 3,
-    path: '/api/items/it_77ab30',
-    roleTag: 'probe',
-    ...PROBER,
-    ...json({ title: CANARY }),
-  })
-  const note = (exchanges: readonly RecordedProveExchange[], p: RecordedProveExchange) =>
-    tenancyAnchorFactsNote(exchanges, anchor, p, CANARY, null, 'probe_target_object_mismatch')
-
-  it('names the bound id and the owner step whose id the probe used', () => {
-    const out = note([anchor, sibling, probe], probe)
-    assert.match(
-      out,
-      /probe_target_object_mismatch_repair: probe #3 \[probe\] HTTP 200 already returned the victimCanary/,
-    )
-    assert.match(out, /address bound id "it_9f2c41" in the probe path \/ query/)
-    assert.match(
-      out,
-      /uses \("it_77ab30", returned by #2 \[-\] HTTP 200 org_a\): kovo\.bind\(\{ victimSetup: res \}\) that create \/ readback/,
-    )
-  })
-
-  it("an id from the prober's own tenant only gets the address-bound-id repair", () => {
-    const own = { ...sibling, ...PROBER }
-    const out = note([anchor, own, probe], probe)
-    assert.match(out, /address bound id "it_9f2c41"/)
-    assert.match(out, /the prober's own tenant: only the victim tenant's object id can settle/)
-    assert.doesNotMatch(out, /bind the id the probe uses/)
-  })
-
-  it('no repair line when the probe never returned the canary, or for another code', () => {
-    const blank = { ...probe, ...json({ title: 'x' }) }
-    assert.doesNotMatch(note([anchor, sibling, blank], blank), /_repair:/)
-    const other = tenancyAnchorFactsNote(
-      [anchor, probe],
-      anchor,
-      probe,
-      CANARY,
-      null,
-      'victim_anchor_unverified',
-    )
-    assert.doesNotMatch(other, /_repair:/)
   })
 })
 

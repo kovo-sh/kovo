@@ -9,8 +9,7 @@
  *      would spend the whole allowance still settles the leak it found first;
  *   b. clean twins (tenant-enforced with a shared tenant collection; a public route anonymous reads too): strict 0
  *      confirmations, every leak group a counted rejection;
- *   c. a `missing_host_victim_canary` round on a planted run names the planted owners, their marker counts (never
- *      the plaintext) and the planted form.
+ *   c. a `missing_host_victim_canary` round on a planted run skips the sweep and never prints a marker or a binding tip.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -290,33 +289,17 @@ describe('b) clean twins: strict 0 confirmations, every leak group a counted rej
   })
 })
 
-describe('c) missing_host_victim_canary on a planted run names the existing planted markers', () => {
+describe('c) missing_host_victim_canary on a planted run carries no host binding tip', () => {
   // A served probe read is a foreign-seed / owner-first recovery row: a 404 probe leaves no planted readback.
   const PROBE_ONLY = `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/records/9999' }) })`
 
-  it('the hint carries one structured planted-owner line (owners, marker counts, planted form)', async t => {
+  it('no planted readback skips the sweep; the hint has no planted line or marker plaintext', async t => {
     const { out, counter } = await prove(t, 'vulnerable', PROBE_ONLY)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
     assert.equal(counter('skipped.no_planted_readback'), 1)
-    assert.equal(counter('planted_anchor_hint'), 1)
     const hint = String(out.hint ?? '')
-    assert.ok(
-      hint.includes(
-        `auto_matrix_planted: owner_readback=absent planted_owners=alice markers=${MARKERS.length} `,
-      ),
-      hint,
-    )
+    assert.ok(!hint.includes('planted_owners='), hint)
     for (const marker of MARKERS) assert.ok(!hint.includes(marker), 'no owner marker plaintext')
-    assert.ok(hint.includes('form=await owner.fetch(url) (kovo.users;'), hint)
-    assert.ok(!hint.includes('kovo.matrix'), 'the retired member is never suggested')
-    assert.ok(!hint.includes('planted_owners=dave') && !hint.includes('; bob '), 'owners only')
-  })
-
-  it('an unplanted run gets no planted-owner line', async t => {
-    const { out, counter } = await prove(t, 'vulnerable', PROBE_ONLY, { planted: false })
-    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.equal(counter('planted_anchor_hint'), 0)
-    assert.ok(!String(out.hint ?? '').includes('auto_matrix_planted'))
   })
 })

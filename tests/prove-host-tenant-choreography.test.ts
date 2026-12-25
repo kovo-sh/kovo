@@ -8,10 +8,7 @@ import {
   attributeCanaryMints,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import {
-  bindMutationCanary,
-  taintedCanaryReuseNote,
-} from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
+import { bindMutationCanary } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 import {
   missingProbeTagHint,
   selectOwnerReadbacks,
@@ -567,69 +564,29 @@ describe('settlement probe and owner canary selectors', () => {
       },
     ]
     for (const row of rows) {
-      const out = missingOwnerCanaryDiagnostic(row.canaries, row.exchanges, 'read')
+      const out = missingOwnerCanaryDiagnostic(row.canaries, row.exchanges)
       assert.equal(out.reasonCode, row.code, row.name)
-      if (row.canaries.length > 0) {
-        assert.doesNotMatch(
-          out.hint,
-          /Mint victimCanary via/,
-          `${row.name}: never re-mint an existing mint`,
-        )
-      }
+      assert.ok(out.hint.startsWith(row.code) || row.name === 'owner setup redirected', out.hint)
     }
   })
 
-  it('victimSetup status is isolated from owner baseline sends and a denied probe is reported', () => {
+  it('victimSetup status is isolated from owner baseline sends', () => {
     const canaries: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
     const owner = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fa' }
-    const out = missingOwnerCanaryDiagnostic(
-      canaries,
-      [
-        ex({ ...owner, exchangeId: 'b', roleTag: 'baseline', status: 500, usedHandles: ['h1'] }),
-        ex({ ...owner, exchangeId: 's', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-        ex({
-          exchangeId: 'p',
-          actorPersona: 'org_b',
-          actorTenant: 'tenant-b',
-          credentialFingerprint: 'fb',
-          roleTag: 'probe',
-          status: 401,
-        }),
-      ],
-      'read',
-    )
+    const out = missingOwnerCanaryDiagnostic(canaries, [
+      ex({ ...owner, exchangeId: 'b', roleTag: 'baseline', status: 500, usedHandles: ['h1'] }),
+      ex({ ...owner, exchangeId: 's', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
+      ex({
+        exchangeId: 'p',
+        actorPersona: 'org_b',
+        actorTenant: 'tenant-b',
+        credentialFingerprint: 'fb',
+        roleTag: 'probe',
+        status: 401,
+      }),
+    ])
     assert.equal(out.reasonCode, 'setup_rejected_non2xx')
-    assert.match(
-      out.hint,
-      /\(#2 \[victimSetup\] HTTP 422; other owner sends carrying it \(not the setup\): #1 \[baseline\] HTTP 500\)/,
-    )
-    assert.match(
-      out.hint,
-      /\nprobe_already_denied: #3 \[probe\] HTTP 401 \(org_b\) — endpoint appears access-controlled/,
-    )
-
-    const allowed = missingOwnerCanaryDiagnostic(
-      canaries,
-      [
-        ex({ ...owner, roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-        ex({ roleTag: 'probe', status: 403 }),
-        ex({ ...owner, roleTag: 'probe', status: 200 }),
-      ],
-      'read',
-    )
-    assert.match(
-      allowed.hint,
-      /probe_already_denied: #2 \[probe\] HTTP 403 \(anonymous, unauthenticated\)/,
-    )
-    assert.doesNotMatch(allowed.hint, /#3 \[probe\]/, 'a 2xx probe is never reported as denied')
-    assert.doesNotMatch(
-      missingOwnerCanaryDiagnostic(
-        canaries,
-        [ex({ ...owner, status: 500, usedHandles: ['h1'] })],
-        'read',
-      ).hint,
-      /probe_already_denied/,
-    )
+    assert.equal(out.hint, 'setup_rejected_non2xx: #2 [victimSetup] HTTP 422')
   })
 
   it('a mangled victimSetup handle is surfaced, never masked by a 500 owner baseline carrying the real handle', () => {
@@ -644,38 +601,29 @@ describe('settlement probe and owner canary selectors', () => {
       usedHandles: [handle],
     })
     for (const mangled of [handle.toLowerCase(), handle.toUpperCase(), handle.slice(2, -2)]) {
-      const out = missingOwnerCanaryDiagnostic(
-        canaries,
-        [
-          baseline,
-          ex({
-            ...owner,
-            method: 'POST',
-            roleTag: 'victimSetup',
-            status: 400,
-            rawRequestBody: JSON.stringify({ slug: mangled }),
-          }),
-        ],
-        'read',
-      )
-      assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted', mangled)
-      assert.match(out.hint, /^victimSetup #2 \[victimSetup\] HTTP 400 sent a mangled mint handle/)
-      assert.doesNotMatch(out.hint, /HTTP 500/)
-    }
-    const verbatim = missingOwnerCanaryDiagnostic(
-      canaries,
-      [
+      const out = missingOwnerCanaryDiagnostic(canaries, [
         baseline,
         ex({
           ...owner,
+          method: 'POST',
           roleTag: 'victimSetup',
           status: 400,
-          rawRequestBody: `{"a":"${handle}"}`,
-          usedHandles: [handle],
+          rawRequestBody: JSON.stringify({ slug: mangled }),
         }),
-      ],
-      'read',
-    )
+      ])
+      assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted', mangled)
+      assert.equal(out.hint, 'victim_canary_handle_not_transmitted: #2 [victimSetup] HTTP 400')
+    }
+    const verbatim = missingOwnerCanaryDiagnostic(canaries, [
+      baseline,
+      ex({
+        ...owner,
+        roleTag: 'victimSetup',
+        status: 400,
+        rawRequestBody: `{"a":"${handle}"}`,
+        usedHandles: [handle],
+      }),
+    ])
     assert.equal(
       verbatim.reasonCode,
       'setup_rejected_non2xx',
@@ -684,8 +632,8 @@ describe('settlement probe and owner canary selectors', () => {
   })
 })
 
-describe('canary_provenance_tainted reuse note (facts only; verdict unchanged)', () => {
-  it('names every non-setup step that carried the minted canary (loopback, vulnerable app)', async () => {
+describe('canary_provenance_tainted', () => {
+  it('a minted canary reused across setup steps is rejected by the kernel (loopback, vulnerable app)', async () => {
     const { prove } = await harness()
     const out = await prove(`${SETUP}
       await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } });
@@ -693,49 +641,6 @@ describe('canary_provenance_tainted reuse note (facts only; verdict unchanged)',
     `)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'canary_provenance_tainted', JSON.stringify(out))
-    assert.match(
-      out.hint ?? '',
-      /canary_reused_across_steps: setup #1 \[victimSetup\] HTTP 201; also carried on #2 \[-\] HTTP 201 org_a — /,
-    )
-    assert.match(
-      out.hint ?? '',
-      /embed the minted canary in exactly one owner setup request; never reuse across setup steps/,
-    )
-    assert.doesNotMatch(out.hint ?? '', /#3 /, 'the settlement probe is never listed')
-  })
-
-  it('stays silent without a bound mint or without a second carrier', () => {
-    const base = {
-      seq: 1,
-      origin: 'http://o',
-      method: 'POST',
-      path: '/n',
-      pathAndQuery: '/n',
-      query: {},
-      rawRequestUrl: '/n',
-      rawRequestHeaders: {},
-      rawRequestBody: undefined,
-      requestHeaders: {},
-      requestBody: undefined,
-      requestJson: undefined,
-      status: 201,
-      responseHeaders: {},
-      responseBody: '',
-      responseJson: undefined,
-      actorPersona: 'org_a',
-      actorTenant: 'tenant-a',
-      actorRole: null,
-      credentialFingerprint: 'fp',
-    }
-    const setup: RecordedProveExchange = { ...base, exchangeId: 's', usedHandles: ['h'] }
-    const probe: RecordedProveExchange = { ...base, exchangeId: 'p', usedHandles: ['h'] }
-    const mint: ProveCanaryMint = {
-      handle: 'h',
-      kind: 'victimCanary',
-      plaintext: 'p',
-      mintedInExchangeId: 's',
-    }
-    assert.equal(taintedCanaryReuseNote([setup, probe], mint, probe), '')
-    assert.equal(taintedCanaryReuseNote([setup, probe], undefined, probe), '')
+    assert.doesNotMatch(out.hint ?? '', /canary_reused_across_steps/)
   })
 })

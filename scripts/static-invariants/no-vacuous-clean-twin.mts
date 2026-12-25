@@ -75,7 +75,7 @@ const REASON_ASSERTS: ReadonlySet<string> = new Set([
  */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'parked:awaiting-host-or-kernel-fix': 5,
-  'vacuous:pre-rule-reject-pin': 6,
+  'vacuous:pre-rule-reject-pin': 5,
 }
 /**
  * Shrink-only `PARKED-LOOPBACK-TP` ledger for parked cases that predate the rule, keyed by suite stem

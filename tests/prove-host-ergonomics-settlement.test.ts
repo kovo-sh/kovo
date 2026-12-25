@@ -1,8 +1,7 @@
 /**
  * Rung-1 (<5s, `$0`, no network) pins for the prove-host ergonomics + single-settlement contract:
  *   - canary-ranked `beforeRead`: an untagged write / delete readback prefers the earlier owner 2xx read echoing the
- *     bound victim canary (`coding_prove.before_read.canary_matched`), and anchor / target-mismatch facts name the
- *     anchor step, bound id, anchor id keys, probe-targeted ids and owner canary echoes;
+ *     bound victim canary (`coding_prove.before_read.canary_matched`);
  *   - frozen `kovo.state` in proving rounds (snapshot readable, writes round-local, explore file untouched);
  *   - the retired `kovo.matrix` is no sandbox member: a script calling it fails and sends nothing;
  *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement; the static AST guard verifier is
@@ -25,10 +24,6 @@ import {
 import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
-import {
-  TENANCY_ANCHOR_DIAG_COUNTERS,
-  tenancyAnchorFactsNote,
-} from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import {
   NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
@@ -72,7 +67,7 @@ const ex = (
   } as RecordedProveExchange
 }
 
-describe('tenancy: canary-ranked beforeRead and anchor facts', () => {
+describe('tenancy: canary-ranked beforeRead', () => {
   const echo = ex({
     exchangeId: 'echo',
     seq: 1,
@@ -112,35 +107,6 @@ describe('tenancy: canary-ranked beforeRead and anchor facts', () => {
       canary: CANARY,
     })
     assert.equal(t.beforeReadBasis, 'tagged')
-  })
-
-  it('target-mismatch / anchor-unverified facts name anchor, ids, probe targets and canary echoes', () => {
-    assert.equal(
-      TENANCY_ANCHOR_DIAG_COUNTERS.get('probe_target_object_mismatch'),
-      'coding_prove.diag.target_mismatch',
-    )
-    assert.equal(
-      TENANCY_ANCHOR_DIAG_COUNTERS.get('victim_anchor_unverified'),
-      'coding_prove.diag.anchor_unverified',
-    )
-    const note = tenancyAnchorFactsNote(
-      all,
-      echo,
-      probe,
-      CANARY,
-      null,
-      'probe_target_object_mismatch',
-    )
-    assert.match(
-      note,
-      /^\nprobe_target_object_mismatch_facts: anchor=#1 \[-\] HTTP 200 org_a \(tenant tenant-a\)/,
-    )
-    assert.match(note, /boundObjectId=seed canary/)
-    assert.match(note, /anchorIdKeys=\[id="n1", ownerId="u-7"\]/)
-    assert.match(note, /probe #3 \[probe\] HTTP 200 targetedIds=\["n1"\]/)
-    assert.match(note, /ownerCanaryEchoes=\[#1 \[-\] HTTP 200\]/)
-    const bound = tenancyAnchorFactsNote(all, echo, probe, 'n1', 'n1', 'victim_anchor_unverified')
-    assert.match(bound, /victim_anchor_unverified_facts: .* boundObjectId="n1"/)
   })
 })
 

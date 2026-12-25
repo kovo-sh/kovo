@@ -1,15 +1,12 @@
 /**
  * Rung-1 (<1s, `$0`, no network) pins for the host's small-int secondary-FK next moves:
- *   - `secondaryFkModeNote` fires on a refused `read` round whose prober earlier wrote a small-int id another tenant's
- *     2xx response returned, steering to `secondary_fk_write` / `derived_copy` on that write operation;
  *   - a `victim_object_binding_missing` round on a small-int owner id with no prober-denied / owner-served exact read
  *     pair carries the typed `denied_read_pair_gap` next move citing the exact `victimSetup` owner GET URL;
- *   - clean twins: no earlier prober write carrying an owner-returned id (or an observed read pair) emits nothing.
+ *   - clean twins: an observed read pair emits nothing.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { secondaryFkModeNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 
 const CANARY = 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
@@ -74,36 +71,6 @@ const proberWrite = (seq: number, projectId: number) =>
     responseJson: { id: 41 },
     responseBody: '{"id":41}',
   })
-const readProbe = (seq: number) =>
-  ex({ seq, ...prober, path: '/fixture-a/tasks/41', roleTag: 'probe', status: 404 })
-
-describe('secondaryFkModeNote: read-round small-int FK steer', () => {
-  it('a refused read round steers to secondary_fk_write / derived_copy on the earlier prober write', () => {
-    const exchanges = [ownerCreate, ownerRead, proberWrite(3, 7), readProbe(4)]
-    const note = secondaryFkModeNote(exchanges, exchanges[3]!)
-    assert.match(note, /secondary_fk_write_candidate/)
-    assert.match(note, /a small-int object id/)
-    assert.match(note, /earlier prober write #3 .* \(POST \/fixture-a\/tasks\)/)
-    assert.match(note, /--mode secondary_fk_write/)
-    assert.match(note, /--mode derived_copy/)
-    assert.match(note, /tenant tenant-a's #1/)
-  })
-
-  it('clean twin: no earlier prober write carrying an owner-returned id emits nothing', () => {
-    const noWrite = [ownerCreate, ownerRead, readProbe(3)]
-    assert.equal(secondaryFkModeNote(noWrite, noWrite[2]!), '')
-    const ownId = [ownerCreate, ownerRead, proberWrite(3, 9), readProbe(4)]
-    assert.equal(secondaryFkModeNote(ownId, ownId[3]!), '')
-    // The owner's own write (same tenant as the owner) is never the prober's write.
-    const ownerWrite = ex({
-      ...proberWrite(3, 7),
-      ...{ actorPersona: 'org_a', actorTenant: 'tenant-a' },
-    })
-    const sameTenant = [ownerCreate, ownerRead, ownerWrite, readProbe(4)]
-    assert.equal(secondaryFkModeNote(sameTenant, sameTenant[3]!), '')
-  })
-})
-
 describe('denied_read_pair_gap: missing small-int FK leg (b) next move', () => {
   const writeProbe = { ...proberWrite(3, 7), roleTag: 'probe' as const }
   const rejection = (exchanges: readonly RecordedProveExchange[], probe: RecordedProveExchange) =>

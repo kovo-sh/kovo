@@ -194,7 +194,6 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     const { vulnerable, clean } = await twins(script, 'read')
     assert.equal(vulnerable.confirmed, false, JSON.stringify(vulnerable))
     assert.equal(vulnerable.reasonCode, 'canary_provenance_tainted', JSON.stringify(vulnerable))
-    assert.match(vulnerable.hint ?? '', /canary_reused_across_steps/)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 

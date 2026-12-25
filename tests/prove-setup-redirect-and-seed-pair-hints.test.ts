@@ -1,9 +1,8 @@
 /**
- * Rung-1 guard (<5s) for two one-line tenancy settlement diagnostics (verdicts unchanged, 0 clean-twin FP):
+ * Rung-1 guard (<5s) for two tenancy settlement diagnostics (verdicts unchanged, 0 clean-twin FP):
  *   a) an owner setup answered only by 3xx (PRG / redirect) settles the bare `setup_rejected_non2xx` reason code
  *      (prove-mode `kovo.http` never follows redirects);
- *   b) write / delete mode with a `mutationCanary` but no `victimCanary` (or a GET-tagged setup) names the missing
- *      half of the seed pair.
+ *   b) a round with no `victimCanary` is the bare `missing_host_victim_canary` code, whatever else it minted.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -19,9 +18,6 @@ after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
 
-// A bodiless DELETE needs no mutationCanary: the line names the owner seed or the canary-less claim, never the pair.
-const PAIR_LINE =
-  /^Delete mode: seed the owner's entity with kovo\.mint\('victimCanary'\) in an owner 2xx write setup, or skip the canary: /m
 const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
 
 function send(res: ServerResponse, status: number, value: unknown, headers = {}): void {
@@ -116,23 +112,18 @@ describe('a) a 3xx-only owner setup settles setup_rejected_non2xx', () => {
   it('every setup 3xx or a mixed 3xx / 4xx setup -> setup_rejected_non2xx', () => {
     for (const status of [301, 302, 303, 307, 308]) {
       const setup = ex({ roleTag: 'victimSetup', status, usedHandles: ['h1'] })
-      const out = missingOwnerCanaryDiagnostic(seed, [setup], 'write')
+      const out = missingOwnerCanaryDiagnostic(seed, [setup])
       assert.equal(out.reasonCode, 'setup_rejected_non2xx', String(status))
     }
-    const mixed = missingOwnerCanaryDiagnostic(
-      seed,
-      [
-        ex({ exchangeId: 'a', roleTag: 'victimSetup', status: 302, usedHandles: ['h1'] }),
-        ex({ exchangeId: 'b', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-      ],
-      'read',
-    )
+    const mixed = missingOwnerCanaryDiagnostic(seed, [
+      ex({ exchangeId: 'a', roleTag: 'victimSetup', status: 302, usedHandles: ['h1'] }),
+      ex({ exchangeId: 'b', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
+    ])
     assert.equal(mixed.reasonCode, 'setup_rejected_non2xx')
-    assert.match(
+    assert.equal(
       mixed.hint,
-      /^The target rejected the owner setup .*\(required fields, CSRF\) until/,
+      'setup_rejected_non2xx: #1 [victimSetup] HTTP 302, #2 [victimSetup] HTTP 422',
     )
-    assert.doesNotMatch(mixed.hint, /redirects\)/, 'never advise fixing redirects in prove mode')
   })
 
   it('loopback: a 303 form POST setup settles setup_rejected_non2xx (vulnerable + clean twin both reject)', async () => {
@@ -151,33 +142,20 @@ describe('a) a 3xx-only owner setup settles setup_rejected_non2xx', () => {
   })
 })
 
-describe('b) delete without a victimCanary names the missing seed-pair half; write needs no canary', () => {
-  it('mutation-only mint and GET-tagged setup each get one line; read / write modes and victim mints stay silent', () => {
-    const del = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'delete')
-    assert.equal(del.reasonCode, 'missing_host_victim_canary')
-    assert.match(del.hint, PAIR_LINE)
-    assert.match(
-      del.hint,
-      /; mutationCanary was minted without victimCanary \(a bodiless DELETE needs no mutationCanary\)\.\n/,
-    )
-    const write = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'write')
-    assert.equal(write.reasonCode, 'missing_host_victim_canary')
-    assert.doesNotMatch(write.hint, /requires BOTH|kovo\.mint\('victimCanary'\)/)
-    assert.match(write.hint, /^Recipe \(no canary\): /m)
+describe('b) no victimCanary is the bare reason code', () => {
+  it('a mutation-only mint or a GET-tagged setup adds no advice', () => {
     const getSetup = [ex({ method: 'GET', roleTag: 'victimSetup', status: 200 })]
-    const read = missingOwnerCanaryDiagnostic([], getSetup, 'delete')
-    assert.match(read.hint, PAIR_LINE)
-    assert.match(read.hint, /; victimSetup #1 \[victimSetup\] HTTP 200 is a read, never a seed\.\n/)
-    assert.doesNotMatch(
-      missingOwnerCanaryDiagnostic(mutationOnly, getSetup, 'read').hint,
-      PAIR_LINE,
-    )
-    assert.doesNotMatch(missingOwnerCanaryDiagnostic([], [ex({})], 'delete').hint, PAIR_LINE)
-    const withVictim = missingOwnerCanaryDiagnostic([...seed, ...mutationOnly], [ex({})], 'delete')
-    assert.doesNotMatch(withVictim.hint, PAIR_LINE)
+    for (const mints of [mutationOnly, [], [...seed, ...mutationOnly]]) {
+      for (const exchanges of [[ex({ usedHandles: ['h1'] })], getSetup]) {
+        const { reasonCode, hint } = missingOwnerCanaryDiagnostic(mints, exchanges)
+        const unsent = mints.length === 2 && exchanges === getSetup
+        const code = unsent ? 'victim_canary_handle_not_transmitted' : 'missing_host_victim_canary'
+        assert.deepEqual({ reasonCode, hint }, { reasonCode: code, hint: code })
+      }
+    }
   })
 
-  it('loopback: a write minting only mutationCanary gets the canary-less recipe (both twins reject)', async () => {
+  it('loopback: a write minting only mutationCanary rejects on both twins with no recipe', async () => {
     const { app, prove } = await harness()
     const script = `
       kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'GET', url: '/api/notes/none' }) });
@@ -189,9 +167,7 @@ describe('b) delete without a victimCanary names the missing seed-pair half; wri
       const out = await prove(script, 'write')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
       assert.equal(out.reasonCode, 'missing_host_victim_canary', `${twin}: ${JSON.stringify(out)}`)
-      // A write needs no victimCanary: the hint names the canary-less recipe, never the delete seed pair.
-      assert.doesNotMatch(out.hint ?? '', PAIR_LINE, twin)
-      assert.match(out.hint ?? '', /^Recipe \(no canary\): /m, twin)
+      assert.doesNotMatch(out.hint ?? '', /Recipe/, twin)
     }
   })
 })

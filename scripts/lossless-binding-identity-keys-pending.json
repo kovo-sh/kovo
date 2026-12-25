@@ -30,7 +30,6 @@
     "src/server/verify/coding-prove/prove-protocol-wire-credentials.ts": 1,
     "src/server/verify/coding-prove/prove-readback-shape-diff.ts": 1,
     "src/server/verify/coding-prove/prove-rejection-detail.ts": 5,
-    "src/server/verify/coding-prove/prove-request-targets.ts": 2,
     "src/server/verify/coding-prove/prove-wire-diff.ts": 1,
     "src/server/verify/inline/live-dynamic-role-premises-helpers.ts": 2,
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts": 1

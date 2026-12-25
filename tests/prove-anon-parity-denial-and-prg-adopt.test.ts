@@ -274,7 +274,7 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
       [setup],
     ])
       assert.equal(
-        missingOwnerCanaryDiagnostic(seed, exchanges, 'write').reasonCode,
+        missingOwnerCanaryDiagnostic(seed, exchanges).reasonCode,
         'setup_rejected_non2xx',
       )
   })

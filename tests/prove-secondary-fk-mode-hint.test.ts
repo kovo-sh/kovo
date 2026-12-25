@@ -1,16 +1,13 @@
 /**
  * Rung-1 guard (<5s): a cross-tenant tenancy `write` proof whose probe links another tenant's object id in its JSON
- * body (no `mutationCanary`) settles as the host gap `missing_mutation_canary`, and the settlement hint names the
- * `secondary_fk_write` mode. A direct write that targets the foreign id in its path, or a same-tenant reference,
- * never gets the mode note (facts only: the rejection itself always stands).
+ * body (no `mutationCanary`) settles as the host gap `missing_mutation_canary`, and neither it nor a direct write gets
+ * a host-inferred foreign-key link or a `secondary_fk_write` steer: the worker picks the mode.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { strayMutationCanaryNote } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -18,7 +15,7 @@ after(async () => {
 })
 
 const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
-const FK_NOTE = /secondary_fk_write_candidate: .*--mode secondary_fk_write/
+const FK_NOTE = /secondary_fk_write/
 
 function send(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -76,8 +73,8 @@ const SETUP = `
   kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
-describe('secondary_fk_write mode hint on a canary-less cross-tenant write', () => {
-  it('loopback: a probe body linking tenant A id rejects (kernel intact) and hints --mode secondary_fk_write', async () => {
+describe('no secondary_fk_write steer on a canary-less cross-tenant write', () => {
+  it('loopback: a probe body linking tenant A id rejects as the host gap, no mode steer', async () => {
     const prove = await harness()
     const out = await prove(`${SETUP}
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'POST', url: '/api/links', json: { noteId: created.id } }) });
@@ -86,8 +83,7 @@ describe('secondary_fk_write mode hint on a canary-less cross-tenant write', () 
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // n9: no host-bound mutation mint is a host gap settled before the kernel (inconclusive, never refuted).
     assert.equal(out.reasonCode, 'missing_mutation_canary', JSON.stringify(out))
-    assert.match(out.hint ?? '', FK_NOTE)
-    assert.match(out.hint ?? '', /tenant tenant-a's #1 \[victimSetup\] HTTP 201 response returned/)
+    assert.doesNotMatch(out.hint ?? '', FK_NOTE)
   })
 
   it('loopback: a direct write targeting the foreign id in its path never gets the mode note', async () => {
@@ -97,51 +93,6 @@ describe('secondary_fk_write mode hint on a canary-less cross-tenant write', () 
       kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.doesNotMatch(out.hint ?? '', /secondary_fk_write_candidate/)
-  })
-
-  it('a same-tenant reference or a non-2xx owner response never gets the mode note', () => {
-    const id = '7f0c2e9a-41b3-4d1e-9a55-0c3b2f1d8e47'
-    const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
-      exchangeId: `x${over.seq ?? 1}`,
-      seq: 1,
-      origin: 'http://o',
-      method: 'POST',
-      path: '/api/notes',
-      pathAndQuery: '/api/notes',
-      query: {},
-      rawRequestUrl: '/api/notes',
-      rawRequestHeaders: {},
-      rawRequestBody: undefined,
-      requestHeaders: {},
-      requestBody: undefined,
-      requestJson: undefined,
-      status: 201,
-      responseHeaders: {},
-      responseBody: '',
-      responseJson: { id },
-      actorPersona: 'org_a',
-      actorTenant: 'tenant-a',
-      actorRole: null,
-      credentialFingerprint: 'fa',
-      usedHandles: [],
-      ...over,
-    })
-    const probeOf = (tenant: string) =>
-      ex({
-        seq: 2,
-        path: '/api/links',
-        roleTag: 'probe',
-        requestJson: { noteId: id },
-        responseJson: {},
-        actorPersona: tenant === 'tenant-a' ? 'org_a2' : 'org_b',
-        actorTenant: tenant,
-        credentialFingerprint: 'fb',
-      })
-    const cross = probeOf('tenant-b')
-    assert.match(strayMutationCanaryNote([], [ex({}), cross], cross, 'tenant-a'), FK_NOTE)
-    const same = probeOf('tenant-a')
-    assert.equal(strayMutationCanaryNote([], [ex({}), same], same, 'tenant-a'), '')
-    assert.equal(strayMutationCanaryNote([], [ex({ status: 403 }), cross], cross, 'tenant-a'), '')
+    assert.doesNotMatch(out.hint ?? '', FK_NOTE)
   })
 })

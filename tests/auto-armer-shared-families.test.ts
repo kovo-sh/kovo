@@ -119,7 +119,6 @@ const claim = (over: Partial<TenancyRejectionClaim> = {}): TenancyRejectionClaim
   mutationMint: undefined,
   victimTenant: 't-a',
   citations: undefined,
-  mintPlaintexts: [],
   ...over,
 })
 
@@ -289,7 +288,6 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
     const { ports, counters, calls } = fakePorts({ replayStatus: 200 })
     assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
       kind: 'kept',
-      note: '',
     })
     assert.equal(calls.resettle, 0)
     assert.deepEqual(counters, [
@@ -303,7 +301,6 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
     const { ports, counters, replays, calls } = fakePorts({ recorded: [served] })
     assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
       kind: 'kept',
-      note: '',
     })
     assert.deepEqual(replays, [])
     assert.equal(calls.resettle, 0)
@@ -315,7 +312,6 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
     const { ports, counters, replays } = fakePorts({ recorded: [denied] })
     assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
       kind: 'kept',
-      note: '',
     })
     assert.deepEqual(replays, [])
     assert.deepEqual(counters, [
@@ -345,7 +341,6 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
       const { ports, counters, calls } = fakePorts({})
       assert.deepEqual(await autoArmTenancyRejection(claim(over), ENABLED, ports), {
         kind: 'kept',
-        note: '',
       })
       assert.equal(calls.resettle, 0)
       assert.deepEqual(counters, [`coding_prove.tenancy.third_tenant_control.ineligible.${reason}`])
@@ -354,7 +349,6 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
     const lone = fakePorts({ personas: twoTenants })
     assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, lone.ports), {
       kind: 'kept',
-      note: '',
     })
     assert.deepEqual(lone.counters, [
       'coding_prove.tenancy.third_tenant_control.ineligible.no_foreign_tenant_persona',
@@ -362,7 +356,6 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
     const { ports, counters } = fakePorts({ replayStatus: 'throw' })
     assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
       kind: 'kept',
-      note: '',
     })
     assert.deepEqual(counters, [
       'coding_prove.tenancy.third_tenant_control.ineligible.replay_failed',
@@ -374,7 +367,7 @@ describe('tenancy family: rejection routing', () => {
   test('a sub-round settlement never arms', async () => {
     const { ports, counters, replays, calls } = fakePorts({})
     const sub = await autoArmTenancyRejection(claim(), { kind: 'sub_round' }, ports)
-    assert.deepEqual(sub, { kind: 'kept', note: '' })
+    assert.deepEqual(sub, { kind: 'kept' })
     assert.deepEqual([counters, replays, calls.reanchor, calls.resettle], [[], [], 0, 0])
   })
 
@@ -390,7 +383,6 @@ describe('tenancy family: rejection routing', () => {
     const vetoed = fakePorts({ reanchor: { kind: 'still_vetoed', result: result(false, 'v') } })
     assert.deepEqual(await autoArmTenancyRejection(grant, ENABLED, vetoed.ports), {
       kind: 'kept',
-      note: '',
     })
   })
 
@@ -399,7 +391,6 @@ describe('tenancy family: rejection routing', () => {
       const { ports, counters, replays, calls } = fakePorts({})
       assert.deepEqual(await autoArmTenancyRejection(claim({ rejectedBy }), ENABLED, ports), {
         kind: 'kept',
-        note: '',
       })
       assert.deepEqual([counters, replays, calls.reanchor, calls.witness], [[], [], 0, 0])
     }
@@ -415,7 +406,6 @@ describe('tenancy family: rejection routing', () => {
     })
     assert.deepEqual(await autoArmTenancyRejection(ineligible, ENABLED, none.ports), {
       kind: 'kept',
-      note: '',
     })
     assert.deepEqual(
       [none.counters, none.calls.resettle],
@@ -429,17 +419,14 @@ describe('tenancy family: rejection routing', () => {
       const r = result(confirmed, confirmed ? 'confirmed' : 'missing_attacker_baseline_control')
       const { ports, counters, calls } = fakePorts({ resettled: r })
       const armed = await autoArmTenancyRejection(replayed, ENABLED, ports)
-      assert.deepEqual(
-        armed,
-        confirmed ? { kind: 'settled', result: r } : { kind: 'kept', note: '' },
-      )
+      assert.deepEqual(armed, confirmed ? { kind: 'settled', result: r } : { kind: 'kept' })
       assert.deepEqual([counters, calls.resettle], [[`${prefix}.${outcome}`], 1])
     }
   })
 
   test('a missing object binding records the PRG witness once; only a confirmed re-settle replaces the verdict', async () => {
     const unbound = claim({ rejectedBy: 'victim_object_binding_missing' })
-    const kept = { kind: 'kept', note: '' }
+    const kept = { kind: 'kept' }
     const recorded = { kind: 'recorded' } as const
     const still = result(false, 'victim_object_binding_missing')
     const cases = [

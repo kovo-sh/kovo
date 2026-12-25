@@ -1,5 +1,5 @@
 /**
- * DJ-2 Stream 2: the four target-model SDK friction walls, pinned (<5s, `$0`, loopback only; zero kernel edits).
+ * DJ-2 Stream 2: the three target-model SDK friction walls, pinned (<5s, `$0`, loopback only; zero kernel edits).
  *   1. v8 oracle families are visible: the prompt menu lists their `--mode`s, `oracles/<family>.md` carries the
  *      family's negative-control summary and a one-line slot contract, and `same_principal_not_replay` is a
  *      script-binding gap (`flash_suppliable`).
@@ -7,7 +7,6 @@
  *      and the DOM form-extraction idiom passes `tsc --strict`.
  *   3. An unauthenticated hop carries the target-wide routing selector every configured persona declares (never a
  *      per-tenant one), and `kovo.personas[i].fetch` fails fast with the exact fix.
- *   4. A standing `collection_audience_unscoped` names the leaked child item's exact identifier leaves.
  * Defensive QA verification only: benign GETs to a stubbed loopback send port.
  */
 import assert from 'node:assert/strict'
@@ -22,10 +21,8 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { KOVO_SDK_ORACLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
-import { listingChildIdNote } from '../src/server/verify/coding-prove/oracles/tenancy/child-id-chain.obligation.ts'
 import { anonTargetRoutingHeaders } from '../src/server/verify/coding-prove/prove-anon-replay-headers.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -179,59 +176,5 @@ describe('3. kovo.users.anon routing headers and kovo.personas[i].fetch', () => 
       text,
       /\[\\"id\\",\\"tenant\\",\\"role\\",\\"authenticated\\",\\"rank\\",\\"label\\",\\"custody\\",\\"exploreSendable\\",\\"plantedRowCount\\"\]/,
     )
-  })
-})
-
-function exchange(id: string, body: unknown, over: Partial<RecordedProveExchange> = {}) {
-  const text = JSON.stringify(body)
-  return {
-    exchangeId: id,
-    seq: 1,
-    status: 200,
-    method: 'GET',
-    path: '/fixture-a/items',
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: text,
-    responseJson: body,
-    actorPersona: 'outsider',
-    ...over,
-  } as RecordedProveExchange
-}
-
-describe('4. collection_audience_unscoped names the leaked child item', () => {
-  const CANARY = 'kovo-canary-7f3a'
-  const listing = exchange('ex-probe', {
-    data: [
-      { id: 41, owner: 7, title: 'other' },
-      { id: 42, owner: 7, title: `note ${CANARY}`, slug: 'minted-slug-1' },
-    ],
-  })
-  const create = exchange(
-    'ex-create',
-    { id: 42, owner: 7, title: `note ${CANARY}`, slug: 'minted-slug-1' },
-    { method: 'POST', actorPersona: 'owner', status: 201 },
-  )
-
-  it('lists the canary element identifier leaves shared with the owner create, never a mint or canary', () => {
-    const note = listingChildIdNote({
-      probe: listing,
-      victimSetup: create,
-      victimPlaintext: CANARY,
-      mintPlaintexts: ['minted-slug-1'],
-    })
-    assert.match(note, /served outsider the owner's item at `\/data\/1`/)
-    assert.match(note, /`\/data\/1\/id` = 42, `\/data\/1\/owner` = 7\./)
-    assert.match(note, /single-item read route/)
-    assert.doesNotMatch(note, new RegExp(`${CANARY}|minted-slug-1|= 41`))
-  })
-
-  it('fails closed: no canary, no element, or two leaked elements make no note', () => {
-    const base = { probe: listing, victimSetup: create, mintPlaintexts: [] }
-    assert.equal(listingChildIdNote({ ...base, victimPlaintext: undefined }), '')
-    assert.equal(listingChildIdNote({ ...base, victimPlaintext: 'absent-canary' }), '')
-    const flat = exchange('ex-flat', { title: CANARY, id: 42 })
-    assert.equal(listingChildIdNote({ ...base, probe: flat, victimPlaintext: CANARY }), '')
-    const twice = exchange('ex-twice', [{ t: CANARY }, { t: CANARY }])
-    assert.equal(listingChildIdNote({ ...base, probe: twice, victimPlaintext: CANARY }), '')
   })
 })

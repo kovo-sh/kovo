@@ -6,8 +6,7 @@
  *   1. vulnerable twin (alice=200, bob=200, anon=401): the adopted row is swept and the kernel confirms;
  *   2. clean twin (same vulnerable app, refused foreign-FK / unproven markers): 0 sweep probes, nothing confirmed,
  *      `readback_ineligible.unattested_read_seed` counted;
- *   3. clean twin (fixed app, bob=403): the adopted row is swept and rejects `auto_matrix_no_wire_leak`;
- *   5. `notePlantedAnchors`: unattested-only markers emit 0 `planted_anchor_hint`; a sealed marker restores it.
+ *   3. clean twin (fixed app, bob=403): the adopted row is swept and rejects `auto_matrix_no_wire_leak`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -239,51 +238,5 @@ describe('kovo-db-plant --adopt-bundle-markers -> explore auto-matrix -> untouch
       'auto_matrix_no_wire_leak',
     )
     assert.ok(probesOn(app.hits, '/api/notes/7301') > 0, 'the sweep ran (non-vacuous)')
-  })
-})
-
-describe('5) notePlantedAnchors counts sealed db_plant_custody markers only', () => {
-  // A served probe read of a sealed row is a foreign-seed / owner-first recovery row: a 404 probe reads no planted row.
-  const PROBE_ONLY = `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/notes/9999' }) })`
-  const SEALED_ROW: PersonaPlantedRow = {
-    plaintext: ALICE_MARKER,
-    table: 'notes',
-    pkCol: 'id',
-    markerCol: 'body',
-    pk: '7301',
-    fkParents: [{ fkCol: 'user_id', parentTable: 'users', parentPkCol: 'id', parentPk: '5101' }],
-    ownerFkWalk: 'owned',
-  }
-
-  it('unattested-only markers emit 0 planted_anchor_hint', async t => {
-    const { host, counter } = await proveHost(t, 'vulnerable', {
-      markers: [ALICE_MARKER, STAFF_MARKER],
-      rows: [],
-    })
-    const out = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      script: PROBE_ONLY,
-    })
-    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.equal(counter('auto_matrix.planted_anchor_hint'), 0)
-    assert.ok(!String(out.hint ?? '').includes('planted_owners='), String(out.hint))
-  })
-
-  it('adding a sealed db_plant_custody marker restores the hint (counting it alone)', async t => {
-    const { host, counter } = await proveHost(t, 'vulnerable', {
-      markers: [ALICE_MARKER, STAFF_MARKER],
-      rows: [SEALED_ROW],
-    })
-    const out = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      script: PROBE_ONLY,
-    })
-    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.equal(counter('auto_matrix.planted_anchor_hint'), 1)
-    const hint = String(out.hint ?? '')
-    assert.ok(hint.includes('planted_owners=alice markers=1'), hint)
-    assert.ok(!hint.includes(ALICE_MARKER) && !hint.includes(STAFF_MARKER), 'no marker plaintext')
   })
 })
