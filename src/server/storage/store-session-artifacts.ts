@@ -170,9 +170,11 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     const assignmentSessions = this.client
       .prepare(`SELECT DISTINCT session_id AS sid FROM assignments WHERE run_id = ?`)
       .all(runId) as { sid: string | null }[]
-    const boardSessions = this.client
-      .prepare(`SELECT DISTINCT session_id AS sid FROM board_members WHERE run_id = ?`)
-      .all(runId) as { sid: string | null }[]
+    const boardSessions = this.tableExists('board_members')
+      ? (this.client
+          .prepare(`SELECT DISTINCT session_id AS sid FROM board_members WHERE run_id = ?`)
+          .all(runId) as { sid: string | null }[])
+      : []
     const sessionIds = [
       ...new Set(
         [...assignmentSessions, ...boardSessions]
@@ -181,7 +183,9 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
       ),
     ]
 
-    const artifactIds = collectDirectArtifactIdsForRun(this.client, runId)
+    const artifactIds = collectDirectArtifactIdsForRun(this.client, runId, table =>
+      this.tableExists(table),
+    )
     return { sessionIds, artifactIds }
   }
 

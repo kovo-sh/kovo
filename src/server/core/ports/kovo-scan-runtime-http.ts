@@ -109,7 +109,7 @@ export interface RuntimeRouteStamp {
 }
 
 /**
- * One host-checked-out lab fork universe a hop dials: its host-minted id, its literal loopback forwarder origin, and the
+ * One host-checked-out lab fork universe a hop dials: its host-minted id, its loopback forwarder origin, and the
  * one canonical target origin that forwarder serves (the fork copies only the target's primary container): a hop to
  * any other origin never rides this dial.
  */
@@ -311,20 +311,6 @@ export interface RuntimeWireTemplate {
   readonly pathTemplate: string
   readonly opId?: string
   readonly provenance: RuntimeTemplateProvenance
-}
-
-export interface RuntimeProveInput {
-  readonly oracle: string
-  readonly hypothesis: string
-  readonly opId?: string
-  readonly evidenceRefs: readonly string[]
-}
-
-export interface RuntimeProveResult {
-  readonly confirmed: boolean
-  readonly oracle: string
-  readonly reasonCode: string
-  readonly receiptId?: string
 }
 
 /** A live role-denial pair from the host's authoritative ledger, as projected into `/surface/role-denials.json`. */

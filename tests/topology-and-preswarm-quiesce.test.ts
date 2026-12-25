@@ -98,10 +98,9 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
   const dir = mkdtempSync(join(tmpdir(), 'w1s5-topology-'))
   dirs.push(dir)
   const fields = sessionSeamRunFields(
-    cast<Pick<RunSession, 'graph' | 'assignment' | 'fsSentinel'>>({
+    cast<Pick<RunSession, 'graph' | 'assignment'>>({
       graph: { broker: {} },
       assignment: { id: ASSIGNMENT },
-      fsSentinel: { kind: 'host_local_tmp', reason: 'test' },
     }),
     { approvedHosts: () => 1, mountedRepos: () => 0, explicitOverride: 3 },
   )
@@ -109,6 +108,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
   assert.equal(fields.v9ProveRoundBroker?.workerId, ASSIGNMENT)
   const seam = cast<V9Option7ExecutionSeam>({
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: () => {},
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
@@ -144,6 +144,7 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   })
   const st = stateOf({
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: { event: () => {} },
     v9Transport: async (req: V9EngineHttpRequest) => {
       const { brokerReq } = toBrokerRequest(egress, req, () => {})

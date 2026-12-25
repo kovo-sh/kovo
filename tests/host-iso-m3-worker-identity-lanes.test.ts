@@ -142,7 +142,6 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       kernel: {
         postSourceLead: () => {},
         listOracles: () => [],
-        prove: async () => ({ confirmed: false, oracle: 'none', reasonCode: 'none' }),
         runProofScript: async () => ({ confirmed: false }),
       },
       broker: {

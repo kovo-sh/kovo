@@ -4,8 +4,8 @@
  *
  * 1. A text primary key takes the shape the table's existing keys share: a `CHAR(32)` table of undashed uuids gets a
  *    fresh 32-hex uuid (never `kovo_pk_<16hex>`, which an app's uuid type decoder rejects), a hyphenated-uuid table an
- *    RFC 4122 uuid; a table of other text keys keeps the plant's own prefixed key, and an empty `CHAR(32)` table is
- *    shaped by its declared length.
+ *    RFC 4122 uuid; a table of other text keys, or an empty one (no existing key, no grammar to keep), takes the
+ *    plant's own prefixed key.
  * 2. Optional non-key columns are copied from a same-tenant sibling row (a JSON blob, a boolean, an instant, free
  *    text), so a response model that defaults them never meets NULL; UNIQUE columns stay engine-filled, a copied cell
  *    holding an earlier plant's canary takes this row's canary, and a sibling-less table leaves them NULL.
@@ -33,6 +33,8 @@ const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-key-shape-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
+const HEX32 = /^[0-9a-f]{32}$/
+const PREFIXED = /^kovo_pk_[0-9a-f]{16}$/
 const UUID36 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const GROUP_A = 'aa'.repeat(16)
 const GROUP_B = 'bb'.repeat(16)
@@ -114,7 +116,7 @@ const alice = { table: 'users', pk: ALICE }
 const groupA = { table: 'groups', pk: GROUP_A }
 const groupB = { table: 'groups', pk: GROUP_B }
 
-describe('insertOwned text primary keys are fresh prefixed keys, whatever the existing ones look like', () => {
+describe('insertOwned text primary keys take the grammar of the existing ones', () => {
   test('undashed-uuid, hyphenated-uuid, other-text and empty CHAR(32) tables', async () => {
     const { file, conn } = lab(
       `INSERT INTO recipes (id, user_id, name) VALUES ('${'d1'.repeat(16)}', '${ALICE}', 'soup');`,
@@ -129,7 +131,10 @@ describe('insertOwned text primary keys are fresh prefixed keys, whatever the ex
       signal,
     )
     const pks = out.map(o => (o.kind === 'planted' ? o.canary.cell.pk : `refused:${o.reason}`))
-    for (const pk of pks) assert.match(pk, /^kovo_pk_[0-9a-f]{16}$/)
+    assert.match(pks[0]!, HEX32, 'undashed uuid rows: a 32-hex key')
+    assert.match(pks[1]!, UUID36, 'hyphenated uuid rows: an RFC 4122 key')
+    assert.match(pks[2]!, PREFIXED, 'other text keys: the prefixed key')
+    assert.match(pks[3]!, PREFIXED, 'an empty table: never guessed from its declared length')
     const stored = rows(file, `SELECT id FROM recipes WHERE id = '${pks[0]}'`)
     assert.equal(stored.length, 1, 'the planted key is the stored key')
   })
@@ -198,7 +203,7 @@ describe('insertOwned never adds a second row to a 1:1 owner table', () => {
     )
     assert.deepEqual(held, { kind: 'refused', reason: 'unique_fk_1to1' })
     assert.equal(fresh?.kind, 'planted', JSON.stringify(fresh))
-    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, /^kovo_pk_/)
+    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, HEX32)
     const prefs = rows(file, 'SELECT group_id FROM group_preferences ORDER BY group_id')
     assert.deepEqual(
       prefs.map(r => r['group_id']),
@@ -273,7 +278,7 @@ describe('Postgres: pg_index unique keys feed the 1:1 guard and the key shape', 
       assert.ok(sql?.includes(clause), `${clause} in ${sql}`)
     assert.deepEqual(held, { kind: 'refused', reason: 'unique_fk_1to1' })
     assert.equal(fresh?.kind, 'planted', JSON.stringify(fresh))
-    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, /^kovo_pk_/)
+    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, HEX32)
     assert.equal(rows(file, 'SELECT id FROM group_preferences').length, 2)
   })
 })

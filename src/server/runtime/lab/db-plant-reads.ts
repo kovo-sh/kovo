@@ -190,6 +190,45 @@ export function tableScanSpec(
 const fitRows = (rows: SelectedRows, spec: SelectSpec): SelectedRows =>
   rows.map(r => r.slice(0, spec.columns.length))
 
+/** The smallest and largest text-form value of one table's single key column (null: no row). */
+export interface KeyBounds {
+  readonly lo: string | null
+  readonly hi: string | null
+}
+
+/** Batched key-bounds reads, one aggregate branch per table; results align with `specs`. */
+export type KeyBoundsRead = (
+  specs: readonly { readonly table: string; readonly column: string }[],
+  signal: AbortSignal,
+) => Promise<KeyBounds[]>
+
+/** `MIN` / `MAX` over every row of each table, packed like `readSelectMany` under both engine ceilings. */
+export const keyBoundsReader =
+  (d: Dialect, graph: DbSchemaGraph, query: QueryRows): KeyBoundsRead =>
+  async (specs, signal) => {
+    const out: KeyBounds[] = []
+    const shape = selectShape(d, graph, 2)
+    const chunks = branchChunks(shape, specs, ({ table, column }, q, [lo, hi]) => {
+      const key = d.asText(columnSql(d, graph, table, column))
+      const cells = `${q} AS ${d.ident('q')}, MIN(${key}) AS ${lo}, MAX(${key}) AS ${hi}`
+      return `SELECT ${cells} FROM ${readFrom(d, graph, table)}`
+    })
+    for (const chunk of chunks) {
+      const read = await query(chunk.query, 'keyBounds', signal)
+      for (const [row, ...more] of parseTagged(
+        read,
+        chunk.items,
+        shape.cellKeys,
+        'keyBounds',
+      )) {
+        if (row === undefined || more.length > 0)
+          throw new DbPlantProtocolError('keyBounds: expected one row per table')
+        out.push({ lo: row[0]!, hi: row[1]! })
+      }
+    }
+    return out
+  }
+
 const UNION = ' UNION ALL '
 const sqlBytes = (sql: string): number => Buffer.byteLength(sql, 'utf8')
 

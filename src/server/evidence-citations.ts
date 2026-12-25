@@ -233,10 +233,11 @@ export function collectProtectedEvidenceIdsForRun(
 export function collectDirectArtifactIdsForRun(
   client: DatabaseSync,
   runId: string,
+  tableExists: (table: string) => boolean,
 ): Set<string> {
   const artifactIds = new Set<string>()
   for (const entry of CITING_COLUMNS) {
-    if (!entry.directArtifactColumn) continue
+    if (!entry.directArtifactColumn || !tableExists(entry.table)) continue
     const rows = client.prepare(
       `SELECT ${entry.column} AS aid FROM ${entry.table} WHERE run_id = ? AND ${entry.column} IS NOT NULL`,
     ).all(runId) as Array<{ aid: string | null }>

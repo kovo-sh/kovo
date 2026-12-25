@@ -1286,6 +1286,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     const runtime = new AppRuntime({
       dataDir: dir,
       maintenance: {
+        ttlRetention: { kind: 'from_env' },
         walCheckpointIntervalMs: 60_000,
         maintenanceIntervalMs: 120_000,
         incrementalVacuumPages: 50,
@@ -1473,18 +1474,19 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     writeFileSync(freshSessionDb, 'fresh-session-db', 'utf8')
     setOldMtime(staleSessionDb, 2 * HOUR_MS, now)
     setOldMtime(liveSessionDb, 2 * HOUR_MS, now)
-    // Safe default (R3-H-16): without explicit ttlPolicy or KOVO_*_TTL_DAYS, TTL pruning is OFF so
+    // Safe default (R3-H-16): without an `enabled` ttlRetention or KOVO_*_TTL_DAYS, TTL pruning is OFF so
     // transcripts & evidence are never silently deleted, while operations/orphans/WAL maintenance runs.
     const defaultMaint = new StorageMaintenanceController({
       store,
       dataDir: dir,
       getActiveRunIds: () => [active.runId],
+      ttlRetention: { kind: 'from_env' },
       env: {},
       operationsRetentionMs: DEFAULT_OPERATIONS_RETENTION_MS,
       orphanGraceMs: 30 * 60_000,
       now: () => now,
     })
-    assert.equal(defaultMaint.effectiveTtlPolicy(), false, 'exchange/artifact TTL must be OFF by default')
+    assert.deepEqual(defaultMaint.effectiveTtlRetention(), { kind: 'disabled' }, 'exchange/artifact TTL must be OFF by default')
     const report = defaultMaint.runMaintenanceCycle({ now })
     assert.deepEqual(report.errors, [])
     assert.equal(report.ttl, null, 'default maintenance cycle must skip TTL pruning when retention is not configured')
@@ -1520,11 +1522,14 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
       store,
       dataDir: dir,
       getActiveRunIds: () => [active.runId],
-      ttlPolicy: {
-        exchangeTtlMs: 14 * DAY_MS,
-        artifactTtlMs: 14 * DAY_MS,
-        tempFileTtlMs: HOUR_MS,
-        preserveConfirmedEvidence: true,
+      ttlRetention: {
+        kind: 'enabled',
+        policy: {
+          exchangeTtlMs: 14 * DAY_MS,
+          artifactTtlMs: 14 * DAY_MS,
+          tempFileTtlMs: HOUR_MS,
+          preserveConfirmedEvidence: true,
+        },
       },
       operationsRetentionMs: DEFAULT_OPERATIONS_RETENTION_MS,
       orphanGraceMs: 30 * 60_000,

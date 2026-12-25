@@ -225,7 +225,7 @@ test('GC walks that hit their registered ceiling report walkTruncated and degrad
     writeFileSync(join(scratch, `f${i}`), '')
   const maint = new StorageMaintenanceController({
     store,
-    ttlPolicy: { tempFileTtlMs: DAY_MS },
+    ttlRetention: { kind: 'enabled', policy: { tempFileTtlMs: DAY_MS } },
     walCheckpointIntervalMs: 0,
     maintenanceIntervalMs: 0,
     now: () => now,

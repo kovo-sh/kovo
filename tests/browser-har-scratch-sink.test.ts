@@ -59,10 +59,7 @@ import { redact, redactExactValues } from '../src/server/redact.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import {
-  unexpectedHandleLivePage,
-  unexpectedRuntimeLivePage,
-} from './helpers/live-page-test-fakes.ts'
+import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
@@ -532,7 +529,6 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     let opened = 0
     const api = createProveBrowserApi({
       browserPort: {
-        openLivePage: unexpectedRuntimeLivePage,
         visitPage: async () => {
           opened += 1
           throw new Error('unreachable')

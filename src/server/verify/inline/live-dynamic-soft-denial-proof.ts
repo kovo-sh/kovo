@@ -25,9 +25,7 @@ import type {
   LiveDynamicDenialWitness,
   ResolveDynamicPremiseInput,
 } from './live-dynamic-role-premises.ts'
-
-const norm = (s: string | null | undefined): string =>
-  typeof s === 'string' ? s.trim().toLowerCase() : ''
+import { norm } from './live-tenancy-baseline-helpers.ts'
 
 /**
  * A recorded response as the kernel's leaf owner reads it (`responseLeaves`): raw body text plus decoded JSON, a

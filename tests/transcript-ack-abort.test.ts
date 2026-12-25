@@ -83,6 +83,7 @@ describe('durable transcript commit acknowledgments', () => {
     const turns: number[] = []
     const seam = {
       hostRuntime: liveHostRuntime,
+      v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
       storage: {
         event: (
           _r: string | null,

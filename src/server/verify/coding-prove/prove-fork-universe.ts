@@ -18,11 +18,14 @@
  *   - `kovo.prove({ twins })` (`prove-twin-race.ts`): each twin runs on its own fresh fork of `S_0`, one after the
  *     other; a twin run wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
  *
- * Fail closed: no fork universe, a failed checkout, a nested twins scope, a hop off the canonical target origin, or a plane
- * the dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs`) on a forked round is a
- * catchable script error; a chain whose hops straddle universes refuses before the kernel.
+ * Every plane of the round (`kovo.http`, `kovo.ws`, pages, cross-site pages, `user.loginAs`) takes the same dial.
+ *
+ * Fail closed: no fork universe, a failed checkout, a nested twins scope, a hop off the canonical target origin, or a
+ * page of a target no fork can carry pages of ({@link openPageDialOf}) on a forked round is a catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { CANONICAL_LOGIN, type LoginUniverse } from '../../broker-session-isolation.ts'
+import { forkServableOrigin } from '../../core/ports/universe-dial.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
@@ -62,7 +65,6 @@ import { disposeExploreFork } from './prove-explore-fork-warm.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -162,6 +164,8 @@ export function exploreRoundCustodyOf(fork: Pick<RoundForkLedger, 'explore'>): E
   }
 }
 
+const PAGE_LEFT_BEHIND =
+  'fork_scope_unsupported — the round left the copy of the target this page lives in: open a new page'
 const FORKED_ROUND_LIVE_HOP =
   'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
 /**
@@ -239,11 +243,44 @@ async function sourcedDialOf(
   }
 }
 
-/** The dial of a live page hop: always the live target, so it refuses in a forked round and commits the round `live`. */
-export function livePageDialOf(state: Pick<RoundState, 'fork'>): HopDial {
-  assertCanonicalUniverse(state, 'kovo.browser')
-  commitLiveUse(state)
-  return CANONICAL_DIAL
+type PageCore = ExploreForkCore & Pick<ProveHostCore, 'allowedOrigins'>
+
+/**
+ * Whether the round's fork can carry a whole page: a page may read every origin the run approved, while a fork's
+ * forwarder serves the target's one, on a loopback host with an explicit port.
+ */
+function forkCarriesPages({ targetOrigin, allowedOrigins }: PageCore): boolean {
+  const { origin } = new URL(targetOrigin)
+  return forkServableOrigin(origin) && [...allowedOrigins].every(o => o === origin)
+}
+
+/**
+ * The dial one page about to open lives on until it closes: the round's, exactly as a hop to the target takes it (the
+ * round's first page checks its fork out). A target whose pages no fork carries keeps them on the live target.
+ */
+export async function openPageDialOf(core: PageCore, state: ExploreForkRound): Promise<HopDial> {
+  const { origin } = new URL(core.targetOrigin)
+  if (!forkCarriesPages(core)) assertCanonicalUniverse(state, 'a browser page')
+  const dial = await sourcedDialOf(core, state, origin, ROUND_DIAL)
+  if (dial.kind === 'fork') core.onCounter?.(`${FORK_COUNTER}.browser_auto_forked`)
+  return dial
+}
+
+/**
+ * The dial of one hop to `origin` of a page living on `page`. The page never changes universe, so its hop refuses once
+ * the round is no longer in that one (a twin's page outliving its fork, a mint only the live target witnesses).
+ */
+export async function pageHopDialOf(
+  core: PageCore,
+  state: ExploreForkRound,
+  page: HopDial,
+  origin: string,
+): Promise<HopDial> {
+  // A passive asset host (never an approved origin) holds none of the target's state: no fork has a copy of it.
+  if (page.kind === 'fork' && !core.allowedOrigins.has(origin)) return CANONICAL_DIAL
+  const now = await sourcedDialOf(core, state, origin, ROUND_DIAL)
+  if (hopUniverseKeyOf(now) === hopUniverseKeyOf(page)) return page
+  throw forkMisuse('a browser page', PAGE_LEFT_BEHIND, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
 const ROUND_FORK_USAGE =
@@ -378,11 +415,15 @@ export const hopUniverseKeyOf = (dial: HopDial): string =>
 export const forkDialWireOf = (dial: HopDial): { readonly forkDial?: RuntimeForkDial } =>
   dial.kind === 'fork' ? { forkDial: dial.fork } : {}
 
+/** The copy of the target a page or sign-in on `dial` reaches. */
+export const hopLoginUniverseOf = (dial: HopDial): LoginUniverse =>
+  dial.kind === 'fork' ? { kind: 'fork', dial: dial.fork } : CANONICAL_LOGIN
+
 /** Scope one recorded exchange to the fork its prepared hop dialed. */
 export function recordForkScope(
   state: Pick<RoundState, 'fork'>,
   exchangeId: string,
-  { dial }: Pick<PreparedExchange, 'dial'>,
+  { dial }: { readonly dial: HopDial },
 ): void {
   if (dial.kind === 'canonical') return
   state.fork.scopes.push({ exchangeId, forkId: dial.fork.forkId, role: dial.role })
@@ -398,14 +439,11 @@ const exploreForkHeld = (ledger: RoundForkLedger): boolean =>
   (ledger.explore.kind === 'fork_on_first_hop' && ledger.explore.checkout !== null)
 
 /**
- * Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`, live and cross-site pages, every page
- * subrequest, `user.loginAs` handshake hops) in a round that entered a fork, or whose auto-fork is active or being
- * checked out: the round's `kovo.http` hops and that plane would otherwise observe two different universes. The other
- * order holds too: a canonical-only plane that runs FIRST pins the round to the shared target in the same tick,
- * so a later `kovo.http` hop reaches the state that sign-in or page produced (never a fresh `S_0` fork that lacks it),
- * an explore round's under shared recon custody (destructive writes and reserved personas stay refused). A proof round
- * the host forked notes the refusal, and its runner replays it once on the live target (`prove-auto-fork.ts`). An HTTP hop to another allowed
- * origin is no such plane: it commits the round `live` without pinning it.
+ * Pin the round to the live target for a plane its fork cannot carry (a page of a target {@link openPageDialOf} keeps
+ * live). Used first, it pins the round in the same tick, so a later `kovo.http` hop reaches the state the page produced
+ * (an explore round's under shared recon custody). In a round that entered a fork, or whose auto-fork is active or being
+ * checked out, it refuses: the round would observe two universes. A proof round the host forked notes the refusal, and
+ * its runner replays it once on the live target (`prove-auto-fork.ts`).
  */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
   const entered = forkScopeEntered(state.fork)
@@ -416,7 +454,8 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
     pinCanonicalRound(state.fork)
     return
   }
-  const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
+  const problem =
+    'fork_scope_unsupported — no fork of this target carries it (a page may read every approved origin)'
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 

@@ -83,7 +83,6 @@ function escalationPort() {
     responseBodyOf: () => null,
   })
   const kernel = port.observeKernel({
-    prove: async () => ({ confirmed: false, oracle: 'bola', reasonCode: 'kernel_rejected' }),
     runProofScript: async (input: ProofScriptInput) => {
       calls.push(input)
       return queue.shift()!

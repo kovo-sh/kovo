@@ -24,6 +24,7 @@ import type {
   ProveForkUniverse,
   ProveRoleWitnessPort,
 } from './prove-host-ports.ts'
+import type { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
 
 /** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
 export type TwinForkRole = 'race_parallel' | 'race_serial' | 'twin_sibling'
@@ -101,6 +102,8 @@ export type RoundUniverseState =
       readonly fork: ProveForkUniverse
       /** The denials seen on this fork alone (closed with it). */
       readonly roles: ProveForkRoleWitnesses
+      /** The grant epochs opened on this fork alone (dropped with it: its grants never touched another universe). */
+      readonly epochs: OriginStateEpochLedger
       readonly dial: ForkHopDial
     }
   | { readonly kind: 'fork_scope'; readonly dial: ForkHopDial | null }

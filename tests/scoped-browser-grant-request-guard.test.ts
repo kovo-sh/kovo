@@ -47,6 +47,7 @@ import {
 } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 
 const APP = 'http://127.0.0.1:9'
 
@@ -129,7 +130,7 @@ describe('scoped browser request guard is a required seam member', () => {
 
   test('the round quiesce wrapper preserves the caller guard', async () => {
     const { runtime, seen } = recordingGrant()
-    const round = withBrowserQuiesce(runtime, HOP_LEASE_ONLY)
+    const round = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, CANONICAL_LOGIN)
     await round.visitPage('alice', `${APP}/`, { requestGuard: GUARDED })
     await round.runSession('alice', `${APP}/`, [], { requestGuard: GUARDED })
     assert.deepEqual(

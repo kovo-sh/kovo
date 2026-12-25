@@ -44,9 +44,7 @@ import {
   type FactFilter,
   type PruneExchangesWithProtectionOptions,
 } from './findings-queries.ts'
-
-/** The run event a retired live reviewer sealed its requests under; stores written before its removal still hold it. */
-const POST_RUN_SEALED_EVENT = 'policy.tier2_judged.post_run_sealed'
+import { scanExchangesOf } from './run-coverage-reads.ts'
 
 export abstract class FindingsRetentionRepository extends FindingsQueriesRepository {
   /**
@@ -545,7 +543,6 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
     this.assertTenantRun(runId)
     this.session.flushNow()
     const x = tables.brokerExchanges
-    const postRun = this.postRunExchangeIds(runId)
     return this.session.db
       .select({
         id: x.id,
@@ -563,24 +560,9 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
         bodySha256: x.bodySha256,
       })
       .from(x)
-      .where(eq(x.runId, runId))
+      .where(scanExchangesOf(this.session.db, runId))
       .orderBy(sql`${x}.rowid`)
       .all()
-      .filter(row => !postRun.has(row.id))
-  }
-
-  /** The exchanges a retired live reviewer sent after a scan of this run ended (`POST_RUN_SEALED_EVENT`). */
-  private postRunExchangeIds(runId: string): ReadonlySet<unknown> {
-    const sealed = this.session.db
-      .select({ detail: tables.events.detail })
-      .from(tables.events)
-      .where(and(eq(tables.events.runId, runId), eq(tables.events.kind, POST_RUN_SEALED_EVENT)))
-      .all()
-    return new Set(
-      sealed.flatMap(({ detail }) =>
-        Array.isArray(detail.exchangeIds) ? (detail.exchangeIds as unknown[]) : [],
-      ),
-    )
   }
 
   listCoverageEntries(runId: string, goalRevision?: number): CoverageEntry[] {

@@ -30,7 +30,6 @@ import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 
 const PERSONAS = [
@@ -510,7 +509,6 @@ describe('prove realm membrane snapshot: kovo.browser steps are snapshotted befo
   const reached: unknown[] = []
   const api = createProveBrowserApi({
     browserPort: {
-      openLivePage: unexpectedRuntimeLivePage,
       visitPage: async () => {
         throw new Error('port reached')
       },

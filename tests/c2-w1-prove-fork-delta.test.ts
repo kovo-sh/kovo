@@ -19,6 +19,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
+import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import {
   captureDbMutationDelta,
   changedTablesOf,
@@ -378,6 +379,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     state.fork.universe = {
       ...{ kind: 'prove_auto_fork', entry: 'auto', fork, dial },
       roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
+      epochs: new OriginStateEpochLedger(() => undefined),
     }
     assert.deepEqual(roundHopDialOf(state, 'http://127.0.0.1:4201'), dial)
     enterSettlementFork(state)

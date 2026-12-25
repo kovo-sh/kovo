@@ -10,7 +10,7 @@ import {
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
-import { agentProofAttribution } from '../src/server/verify/inline/exec-verify.ts'
+import { agentProofAttribution } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 
 describe('v7-cut3b-parity', () => {
   /**

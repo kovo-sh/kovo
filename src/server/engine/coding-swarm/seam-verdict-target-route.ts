@@ -8,28 +8,21 @@
  *
  * - `decisive_exchange`: a two-round proof's decisive exchange (`probeExchangeOf`: the decisive round's
  *   `role: 'probe'` exchange, else its last host-recorded exchange when the probe never fired);
- * - `evidence_ref`: a single-hop `kernel.prove` verdict's last ordered cited exchange (the floor's differential);
  * - `unattributed`: no recorded exchange exists (preflight refusal, no wire sent) or the run has no fact log: an
  *   explicit gap, never a guessed route.
  */
-import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import { assertNever } from './seam-contracts.ts'
 
 /** The fact-log surface the route resolver reads. */
-export type TargetRouteFactLog = Pick<HostFactLog, 'getExchange' | 'orderedExchanges'>
+export type TargetRouteFactLog = Pick<HostFactLog, 'getExchange'>
 
-/** Where a verdict's exchange candidate came from (the caller's decisive-exchange knowledge). */
-export type TargetRouteCandidate =
-  | { readonly kind: 'two_round'; readonly probeExchangeId: string | null }
-  | { readonly kind: 'single_hop'; readonly evidenceRefs: readonly string[] }
-
-export type TargetRouteSource = 'decisive_exchange' | 'evidence_ref'
 export type TargetRouteGap = 'fact_log_absent' | 'no_recorded_exchange'
 
 export type VerdictTargetRoute =
   | {
       readonly kind: 'attributed'
-      readonly source: TargetRouteSource
+      readonly source: 'decisive_exchange'
       readonly method: string
       readonly path: string
       readonly exchangeId: string
@@ -43,38 +36,22 @@ export function routePathOf(pathAndQuery: string): string {
   return path === '' ? '/' : path
 }
 
-const attributed = (
-  source: TargetRouteSource,
-  fact: Readonly<HostExchangeFact>,
-): VerdictTargetRoute => ({
-  kind: 'attributed',
-  source,
-  method: fact.method.toUpperCase(),
-  path: routePathOf(fact.pathAndQuery),
-  exchangeId: fact.exchangeId,
-})
-
-/** The sealed target route of one verdict (see the module doc for the source order). */
+/** The sealed target route of one verdict (`probeExchangeId`: the decisive exchange, `null` when none fired). */
 export function verdictTargetRouteOf(
   factLog: TargetRouteFactLog | null,
-  candidate: TargetRouteCandidate,
+  probeExchangeId: string | null,
 ): VerdictTargetRoute {
   if (factLog === null) return { kind: 'unattributed', gap: 'fact_log_absent' }
-  switch (candidate.kind) {
-    case 'two_round': {
-      const id = candidate.probeExchangeId
-      const decisive = id === null ? undefined : factLog.getExchange(id)
-      if (decisive !== undefined) return attributed('decisive_exchange', decisive)
-      return { kind: 'unattributed', gap: 'no_recorded_exchange' }
-    }
-    case 'single_hop': {
-      const last = factLog.orderedExchanges(candidate.evidenceRefs).at(-1)
-      if (last !== undefined) return attributed('evidence_ref', last)
-      return { kind: 'unattributed', gap: 'no_recorded_exchange' }
-    }
-    default:
-      return assertNever(candidate, 'TargetRouteCandidate')
-  }
+  const decisive = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
+  return decisive === undefined
+    ? { kind: 'unattributed', gap: 'no_recorded_exchange' }
+    : {
+        kind: 'attributed',
+        source: 'decisive_exchange',
+        method: decisive.method.toUpperCase(),
+        path: routePathOf(decisive.pathAndQuery),
+        exchangeId: decisive.exchangeId,
+      }
 }
 
 /** The verdict-event fields of a route: `targetMethod` + `targetPath` on every attributed row, else the named gap. */

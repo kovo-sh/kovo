@@ -63,6 +63,7 @@ describe('live source modules: seeded at bind time, idempotent with the projecti
     const repo = syntheticRepo()
     const seam = {
       hostRuntime: liveHostRuntime,
+      v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
       storage: {
         event: () => {},
         listEndpoints: () => [],
@@ -167,11 +168,6 @@ async function runToTurn0(order: string[]): Promise<unknown> {
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async (input: { oracle: string }) => ({
-        confirmed: false,
-        oracle: input.oracle,
-        reasonCode: 'insufficient',
-      }),
       listOracles: () => ['cross_tenant_read'],
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

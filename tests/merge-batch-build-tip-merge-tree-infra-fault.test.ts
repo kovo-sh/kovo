@@ -6,21 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { buildTip } from '../scripts/lib/merge-batch-build-tip.mts'
 import { gitFaultRepo, type ShimFault } from './helpers/git-fault-shim.ts'
-
-const { buildTip } = (await import(
-  new URL('../scripts/merge-batch.mjs', import.meta.url).href
-)) as {
-  buildTip: (
-    repo: string,
-    base: string,
-    branches: { name: string; sha: string }[],
-  ) => {
-    included: { name: string }[]
-    conflicts: { name: string; reason: string }[]
-    faults: { name: string; fault: string; detail: string }[]
-  }
-}
 
 for (const [fault, kind] of [
   ['kill', 'crash'],

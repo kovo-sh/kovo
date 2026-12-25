@@ -10,7 +10,7 @@ import type {
   CrossSiteOriginPageSession,
   CrossSiteSessionCookie,
 } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import type { CrossSiteWireExchange } from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteWireExchange } from '../src/server/core/ports/browser-witness.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { buildCrossSiteDiffRecord } from '../src/server/verify/coding-prove/prove-cross-site-record-assembly.ts'
 import {
@@ -28,6 +28,7 @@ import {
 import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const TARGET = 'http://app-a.test'
 const CANARY = 'http://canary.test'
@@ -104,7 +105,8 @@ function page(context: string, authenticated: boolean, at: number): CrossSitePag
     routes: new Map(),
     replay: () => Promise.reject(new Error('twin replay unused')),
   }
-  return { origin: CANARY, targetOrigin: TARGET, session, actions: () => [], twinReplay }
+  const dial = CANONICAL_DIAL
+  return { origin: CANARY, targetOrigin: TARGET, dial, session, actions: () => [], twinReplay }
 }
 
 /** One cross-site diff: twin readbacks around the control page, victim readbacks around the probe page. */

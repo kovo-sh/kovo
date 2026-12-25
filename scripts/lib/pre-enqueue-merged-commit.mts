@@ -1,6 +1,6 @@
 /**
  * The pre-enqueue check's merged commit of a branch onto main. A conflict whose every path is a generated-JSON
- * registry row resolves through the SAME call merge-batch.mjs `buildTip` makes (`resolveManifestConflictDetached`,
+ * registry row resolves through the SAME call merge-batch-build-tip.mts `buildTip` makes (`resolveManifestConflictDetached`,
  * merge-train-manifest-conflict.mts, in a temporary detached worktree; never the caller's checkout), so pre-enqueue
  * never refuses a branch the train would land. Any other conflict, and a failed or no-verdict resolution, stays a
  * `conflict` failure (the resolver's reason in `firstError`).

@@ -81,6 +81,7 @@ import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -509,7 +510,7 @@ const browserExchange = (persona: string | null, extra: Partial<BrokerExchangeRe
 describe('round exchange ledger bridge', () => {
   test('ORD: browser and kovo.http hops share one seq axis and one causal host order axis', () => {
     const { core, state } = roundOf()
-    const tapRound = openPlaywrightRoundRecorder(core, state)
+    const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     const http = commitHttpHop(core, state, false)
     // The page hop is admitted after the HTTP hop landed and lands before the next HTTP hop is sent.
     const sentOrder = tapRound.tick()
@@ -554,7 +555,7 @@ describe('round exchange ledger bridge', () => {
 
   test('JAR: the tap rides the round jar and re-mirrors on a committed Set-Cookie rotation', () => {
     const { core, state } = roundOf()
-    const tapRound = openPlaywrightRoundRecorder(core, state)
+    const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     assert.equal(
       tapRound.scopeRef,
       roundSessionBrokerHandle(state.session),
@@ -572,7 +573,7 @@ describe('round exchange ledger bridge', () => {
 
   test('FP: a clean anonymous twin can never stand in for a principal; raw-bytes / repeated-query hops are never committed', () => {
     const { core, state, counters } = roundOf()
-    const tapRound = openPlaywrightRoundRecorder(core, state)
+    const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     tapRound.commit({
       url: new URL(`${APP}/api/notes/1`),
       request: {
@@ -631,7 +632,7 @@ describe('round exchange ledger bridge', () => {
 
   test('CUT: a broker-cut page body rides the reserved cut mark; its complete twin carries none', () => {
     const { core, state } = roundOf()
-    const tapRound = openPlaywrightRoundRecorder(core, state)
+    const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     const commit = (exchangeRef: string, bodyTruncated: boolean) =>
       tapRound.commit({
         url: new URL(`${APP}/api/notes/1`),
@@ -674,10 +675,12 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
     v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
     v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
   }
   const kernelState: SeamKernelState = {
     runId: 'run-round-bridge',
     seam,
+    counters: new Map(),
     bump: () => undefined,
   }
   /** The engine's real round custody: its origin quiesce port mints the round's broker assignment. */
@@ -698,7 +701,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
   ]) {
     test(`JAR-KEY (${caller.kind}): a per-hop-leased page hop keys the jar kovo.http and user.loginAs ride`, async () => {
       const { core, state } = roundOf(seamCustody().originQuiesce, caller)
-      const tapRound = openPlaywrightRoundRecorder(core, state)
+      const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
       const assignmentId = workerAssignmentIdOf(SESSION_ASSIGNMENT, caller)
       assert.deepEqual(tapRound.assignment, { kind: 'bound', assignmentId })
       // The live page's own scope; its hop enters on a per-hop lease (`HOP_LEASE_ONLY`: no worker on the hop).
@@ -723,7 +726,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
 
   test('JAR-KEY: a round tap with no round broker custody fails closed (no page on a guessed jar key)', () => {
     const { core, state } = roundOf()
-    const tapRound = openPlaywrightRoundRecorder(core, state)
+    const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     assert.deepEqual(tapRound.assignment, { kind: 'unavailable', reason: 'test_no_round_broker' })
     assert.throws(
       () => liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef, CANONICAL_LOGIN),

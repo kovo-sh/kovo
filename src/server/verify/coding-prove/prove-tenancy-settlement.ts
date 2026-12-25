@@ -100,6 +100,7 @@ import {
 import { roundHopCredentialCustody } from './prove-prior-run-grants.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import { roundFirstSightOf, settlementAdoptedBindings } from './prove-auto-infer.ts'
+import { isUnjudged } from './unjudged-reason.ts'
 
 /**
  * The read-mode seed lane. Only a baseline-id-eligible bound seed (`slug` / `uuid`) the probe addresses demotes to the
@@ -159,8 +160,7 @@ export async function settleTenancy(
   }
   const result = await settleTenancyCanary(plan, core, state, input, armPolicy, settledAfterRead)
   // A round whose disproving read never left the host is unjudged: no other plane confirms it.
-  const unjudged = result.reasonCode === 'refuter_unsent'
-  if (!read || !firstSettlement || result.confirmed || unjudged) return result
+  if (!read || !firstSettlement || result.confirmed || isUnjudged(result)) return result
   const db = await settleBracketedDbRowRead({
     core,
     plan,

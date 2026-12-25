@@ -1,6 +1,6 @@
 /**
- * Severity calibration seams (Rung-1, hermetic, <2s, zero internal mocks): the floor's single-hop `kernel.prove`
- * cross-tenant confirmation names its host-armed decisive probe, so its fact-log tenant seals the crossing (`S:C`,
+ * Severity calibration seams (Rung-1, hermetic, <2s, zero internal mocks): a kernel-confirmed
+ * cross-tenant read names its host-armed decisive probe, so its fact-log tenant seals the crossing (`S:C`,
  * High) instead of the last cited exchange; a chain-promotion merge of two confirmed findings keeps the higher
  * severity whole; an anonymous read of a private owner object scores `PR:N` / `C:H` while same-tenant non-sensitive
  * reads stay Medium; and the SSO / credentialed-CORS classes resolve to registered taxonomy + CVSS profiles. Real
@@ -23,8 +23,6 @@ import {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { Store } from '../src/server/store.ts'
-import { personaPrivilegeLookup } from '../src/server/verify/coding-prove/prove-persona-privilege.ts'
-import { settleSingleHopProve } from '../src/server/verify/coding-prove/prove-single-hop.ts'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
 import { deriveVerifiedCvss31 } from '../src/server/verify/cvss-v31.ts'
 import { attributionFromTaxonomy, lookupVulnTaxonomy } from '../src/vuln-taxonomy.ts'
@@ -73,7 +71,7 @@ async function persistThrough(
   return { finding, outcome: recorded.outcomes[0]! }
 }
 
-describe('floor single-hop cross-tenant read: the host-armed probe seals probeTenant', () => {
+describe('cross-tenant read: the host-armed probe seals probeTenant', () => {
   const victimRecord = JSON.stringify({
     id: 'inv_b_3Hw8Kp',
     type: 'invoices',
@@ -111,38 +109,42 @@ describe('floor single-hop cross-tenant read: the host-armed probe seals probeTe
 
   it('persists principal_b as resourceTenant and scores S:C High (never the last cited anonymous 401)', async t => {
     const factLog = floorLog()
-    const settled = settleSingleHopProve(
+    const exchangeIds = ['own_b', 'cross_a', 'anon']
+    const verdict = createKernel().evaluateTerminalOracle(
+      factLog,
+      {
+        kind: 'single_hop',
+        receipt: {
+          vulnClass: 'bola',
+          target: { origin: ORIGIN, method: 'GET', pathAndQuery: path },
+          exchangeIds,
+          claimedDelta: 'persona differential',
+          resourceTenant: 'tenant-b',
+        },
+        armOverrides: new Map([
+          ['own_b', 'control'],
+          ['cross_a', 'probe'],
+          ['anon', 'control'],
+        ]),
+      },
       {
         runId: 'run-floor',
-        origin: ORIGIN,
-        factLog,
-        kernel: createKernel(),
-        personaPrivilegeOf: personaPrivilegeLookup([
-          { id: 'principal_a', role: 'member', authenticated: true },
-          { id: 'principal_b', role: 'member', authenticated: true },
-        ]),
-        isRecorded: id => factLog.getExchange(id) != null,
-      },
-      {
-        oracle: 'bola',
-        hypothesis: 'persona differential',
-        evidenceRefs: ['own_b', 'cross_a', 'anon'],
+        allowedExchangeIds: new Set(exchangeIds),
+        attackerPersonas: ['principal_a'],
       },
     )
-    assert.equal(settled.kind, 'confirmed')
-    assert.ok(settled.kind === 'confirmed')
-    assert.equal(settled.probeExchangeId, 'cross_a')
-    const target = hostReceiptTargetOf(null, settled.probeExchangeId)
+    assert.equal(verdict.confirmed, true, verdict.reason)
+    const target = hostReceiptTargetOf(null, 'cross_a')
     assert.deepEqual(target, { kind: 'probe_exchange', exchangeId: 'cross_a' })
     const { finding, outcome } = await persistThrough(t, factLog, {
-      oracle: settled.result.oracle,
-      vulnClass: settled.vulnClass,
-      confirmed: true,
-      reasonCode: settled.result.reasonCode,
-      exchangeIds: settled.exchangeIds,
+      oracle: 'cross_tenant_read',
+      vulnClass: 'bola',
+      confirmed: verdict.confirmed,
+      reasonCode: 'kernel_confirmed',
+      exchangeIds,
       oobEventIds: [],
       target,
-      settlement: 'single_hop',
+      settlement: 'two_round',
     })
     assert.equal(outcome.receipt.receipt.resourceTenant, 'tenant-b')
     assert.equal(outcome.receipt.receipt.actorTier, 'low_privilege')

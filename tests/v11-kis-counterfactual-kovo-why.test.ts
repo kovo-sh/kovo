@@ -248,7 +248,7 @@ test('store S6: request bodies persist as redacted, capped artifacts linked from
     assert.equal(stored.includes(named), false)
     assert.equal(stored.includes(jwt), false)
     // Artifact lifecycle: run-deletion cleanup and TTL protection both see the request-body blob (CITING_COLUMNS registry).
-    assert.ok(collectDirectArtifactIdsForRun(store.client, run.id).has(res.artifactId!))
+    assert.ok(collectDirectArtifactIdsForRun(store.client, run.id, () => true).has(res.artifactId!))
     assert.ok(collectProtectedEvidenceIdsForRun(store.client, run.id, new Set([ex.id])).has(res.artifactId!))
     assert.equal(collectProtectedEvidenceIdsForRun(store.client, run.id, new Set()).has(res.artifactId!), false)
     assert.deepEqual(store.recordExchangeRequestBody(run.id, ex.id, ''), { artifactId: null, truncated: false })

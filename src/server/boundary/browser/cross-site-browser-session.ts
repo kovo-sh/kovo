@@ -16,7 +16,7 @@
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { registrableDomain } from '../../public-suffix.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
@@ -47,7 +47,7 @@ import {
   type CrossSiteOriginOptions,
   type CrossSiteTargetCustody,
 } from './cross-site-proxy.ts'
-import { crossSiteCookieHmac } from './cross-site-wire-recorder.ts'
+import { crossSiteCookieHmac } from './browser-witness-wire-ledger.ts'
 import {
   buildCrossSitePlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -334,6 +334,8 @@ export interface CrossOriginReadRequest {
   readonly targetUrl: string
   /** Only a bodiless no-preflight read is replayed: the probe never re-sends a mutation. */
   readonly method: 'GET' | 'HEAD'
+  /** Which copy of the target answers: the live one, or the ONE lab fork the round proves on. */
+  readonly universe: LoginUniverse
   readonly signal: AbortSignal
 }
 
@@ -462,7 +464,7 @@ export async function runCrossSiteRead(
       seeds,
       origin: {
         scheme: crossSiteVirtualScheme(target),
-        universe: CANONICAL_LOGIN,
+        universe: req.universe,
         extraUpstreams: new Map(),
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
@@ -516,6 +518,8 @@ export type CrossSiteNonceArming =
 
 export interface CrossSiteLiveOriginRequest {
   readonly targetOrigin: string
+  /** Which copy of the target every page of the origin reaches: the live one, or ONE lab fork. */
+  readonly universe: LoginUniverse
   /** Extra loopback virtual upstreams the run's browser reaches (lab aliases); empty when none. */
   readonly upstreams: VirtualUpstreamMap
   /** Judges every hop a page of this origin sends to the target, before it leaves the proxy. */
@@ -599,7 +603,7 @@ export async function openCrossSiteLiveOrigin(
           mintCrossSiteVirtualHost(),
           {
             scheme,
-            universe: CANONICAL_LOGIN,
+            universe: req.universe,
             extraUpstreams: req.upstreams,
             wsCookies: { kind: 'sealed', hmac: v => crossSiteCookieHmac(sessionKey, v) },
             custody: req.custody,

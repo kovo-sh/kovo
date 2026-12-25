@@ -445,7 +445,6 @@ describe('honest attempt-order telemetry (Rung 1)', () => {
     const counters: string[] = []
     const rt = {
       kernel: {
-        prove: async () => ({ confirmed: false, oracle: 'a', reasonCode: 'kernel_rejected' }),
         runProofScript: async (input: { oracle: string }) =>
           input.oracle === 'pre'
             ? { confirmed: false, oracle: 'pre', round: 1, reasonCode: 'oracle_not_routable' }
@@ -474,7 +473,6 @@ describe('honest attempt-order telemetry (Rung 1)', () => {
       signal: new AbortController().signal,
       settled: e => void seen.push(e),
     })(rt)
-    await tapped.kernel.prove({ oracle: 'a', hypothesis: 'h', evidenceRefs: [] })
     await tapped.kernel.runProofScript({ oracle: 'pre', script: 's' } as never)
     await tapped.kernel.runProofScript({ oracle: 'b', script: 's' } as never)
     await tapped.kernel.runExploreScript({ script: 's' } as never)
@@ -482,13 +480,6 @@ describe('honest attempt-order telemetry (Rung 1)', () => {
     tapped.telemetry.recordCounter('coding_swarm_minimal.turn')
     await tapped.kernel.runProofScript({ oracle: 'ok', script: 's' } as never)
     assert.deepEqual(seen, [
-      {
-        kind: 'prove',
-        confirmed: false,
-        oracle: 'a',
-        reasonCode: 'kernel_rejected',
-        preflightRejected: false,
-      },
       {
         kind: 'prove',
         confirmed: false,

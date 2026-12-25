@@ -340,7 +340,7 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     )
   })
 
-  it('user.newPage / waitForEvent(page) as a reserved persona stay refused: the browser plane never rides the fork', async () => {
+  it('user.newPage / waitForEvent(page) as a reserved persona clear the persona gate: a page rides the round fork', async () => {
     const lab = labOf('forkable')
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
@@ -355,11 +355,9 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const got = out.returnValue as Record<string, string>
-    assert.equal(got.reservedPage, 'persona_reserved_for_prove')
-    assert.equal(got.reservedWait, 'persona_reserved_for_prove')
-    // The recon seat clears the canonical lane, but its page would read the live target beside the forked hops.
-    assert.equal(got.reconPage, 'fork_scope_unsupported')
-    assert.ok(lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
+    // This run binds no browser: each call got past every persona and universe gate to that answer.
+    for (const answer of Object.values(got)) assert.equal(answer, 'browser_unavailable')
+    assert.ok(!lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
   })
 
   it('a bound port whose lab cannot fork turns the round shared_recon_readonly (reserved personas still refused)', async () => {

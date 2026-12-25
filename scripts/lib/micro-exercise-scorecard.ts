@@ -50,7 +50,7 @@ export type MicroProviderUsage =
   | { readonly kind: 'unreported'; readonly reason: string }
 
 /**
- * Observing decorator: every prove / proof-script / explore settlement and every `kovo-run` usage render is reported
+ * Observing decorator: every proof-script / explore settlement and every `kovo-run` usage render is reported
  * in submission order the instant it lands (confirmed or not), so rejected attempts are never hidden.
  */
 export function attemptTap(ctl: MicroTwinControl): (rt: CellRuntime) => CellRuntime {
@@ -63,11 +63,6 @@ export function attemptTap(ctl: MicroTwinControl): (rt: CellRuntime) => CellRunt
       ...rt,
       kernel: {
         ...kernel,
-        prove: async input => {
-          const v = await kernel.prove(input)
-          report({ ...proved(false, v), reasonCode: v.confirmed ? null : v.reasonCode })
-          return v
-        },
         runProofScript: async input => {
           const v = await kernel.runProofScript(input)
           const preflight = !v.confirmed && v.console === undefined

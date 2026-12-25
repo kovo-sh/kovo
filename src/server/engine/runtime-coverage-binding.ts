@@ -8,7 +8,7 @@
  *             advisory declared-spec `openapi-routes.jsonl` is never seeded: no exchange shows the target serves a spec
  *             row, so an undeployed one would stay owed forever;
  *   - C39-E3  every broker hop and attached-page navigation is mined by `extractResponseDiscoveryEdges`;
- *   - C39-E4  every `kernel.prove` / proof-script verdict is classified (`classifyProveOutcome`) and settled on the
+ *   - C39-E4  every proof-script verdict is classified (`classifyProveOutcome`) and settled on the
  *             exact attempt signature of its decisive host-recorded exchange;
  *   - C39-E5  `repo.readSlice` and successful workspace reads through `sandbox.execBash` mark source modules inspected.
  * Oracle families seeded per surface come from structural facts only (RFC 9110 method safety, guard-chain presence),
@@ -29,7 +29,6 @@ import {
 import type { SourceModule } from '../core/coverage/source-map-frontier.ts'
 import type {
   CoverageObligationSignature,
-  KovoScanRuntime,
   ProofScriptOutcome,
   RuntimeCoveragePort,
   RuntimeSandboxPort,
@@ -90,8 +89,6 @@ export interface RuntimeCoverageBinding {
   seedSourceModules(modules: readonly SourceModule[]): void
   /** C39-E3: mine one observed response for discovery edges. */
   observeExchange(exchange: ResponseExchange): void
-  /** C39-E4: settle every `kernel.prove` verdict on its last (by fact-log seq) evidence exchange. */
-  observeKernel<K extends KovoScanRuntime['kernel']>(kernel: K): K
   /** C39-E4: settle a proof-script verdict on its decisive probe exchange (`CodingProveHost` `onOutcome`). */
   observeProofScript(outcome: ProofScriptOutcome, probeExchangeId: string | null): void
   /** C39-E5: a repo-relative (or workspace-absolute) file the worker read. */
@@ -294,20 +291,6 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
       for (const e of edges) distinctEdges.add(JSON.stringify([e.species, e.source]))
       const observed = distinctEdges.size - before
       if (observed > 0) bump('coverage.blackbox.discovery_observations', observed)
-    },
-    observeKernel(kernel) {
-      return {
-        ...kernel,
-        async prove(input) {
-          const result = await kernel.prove(input)
-          const refs = Array.isArray(input?.evidenceRefs) ? input.evidenceRefs : []
-          // Minimal fact-log stubs may omit `orderedExchanges`: no ordered exchange => nothing to settle against.
-          const ordered =
-            typeof factLog?.orderedExchanges === 'function' ? factLog.orderedExchanges(refs) : []
-          settle(ordered.at(-1), canonicalFamily(result.oracle), result)
-          return result
-        },
-      }
     },
     observeProofScript(outcome, probeExchangeId) {
       const fact = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)

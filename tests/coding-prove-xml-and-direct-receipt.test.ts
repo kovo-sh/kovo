@@ -6,8 +6,8 @@
  *   (b) a 2-round kernel-confirmed prove receipt persists directly through the FindingSink for every canonical prove
  *       route, attributed to the exact settled sub-class;
  *   (c) a forged / unrecorded Round-1 or Round-2 exchange id (or decisive probe) fails closed with zero rows;
- *   (d) the single-hop settlement helper (and the shared `kernel.prove` primitive over it) confirms the vulnerable twin
- *       and rejects the clean twins (0 FP); a single-hop receipt persists with single-hop (not 2-round) copy.
+ *   (d) the kernel's single-hop terminal oracle confirms the vulnerable auth-bypass twin and rejects the clean twins
+ *       (0 FP), an owner's authorized read included.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -24,11 +24,6 @@ import {
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import {
-  evaluateSingleHopProof,
-  settleSingleHopProve,
-} from '../src/server/verify/coding-prove/prove-single-hop.ts'
-import { personaPrivilegeLookup } from '../src/server/verify/coding-prove/prove-persona-privilege.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
@@ -255,7 +250,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
   })
 })
 
-describe('(d) single-hop settlement helper', () => {
+describe('(d) kernel single-hop terminal oracle', () => {
   const adminPath = '/api/v1/admin/settings'
   const authBypassLog = (vulnerable: boolean): HostFactLog => {
     const log = new HostFactLog({ runId: 'run-sh' })
@@ -290,25 +285,36 @@ describe('(d) single-hop settlement helper', () => {
     })
     return log
   }
-  const settle = (factLog: HostFactLog, oracle: string, evidenceRefs: readonly string[]) =>
-    evaluateSingleHopProof(
+  /** The kernel's verdict over `refs`: `probe` (when one ran) is the probe arm, every other exchange a control. */
+  const settle = (
+    factLog: HostFactLog,
+    vulnClass: string,
+    refs: readonly string[],
+    probe: string | null,
+  ) =>
+    createKernel().evaluateTerminalOracle(
+      factLog,
       {
-        runId: 'run-sh',
-        origin: ORIGIN,
-        factLog,
-        kernel: createKernel(),
-        personaPrivilegeOf: personaPrivilegeLookup([]),
+        kind: 'single_hop',
+        receipt: {
+          vulnClass,
+          target: { origin: ORIGIN, method: 'GET', pathAndQuery: adminPath },
+          exchangeIds: [...refs],
+          claimedDelta: 'forged token reads admin settings',
+        },
+        armOverrides: new Map(refs.map(id => [id, id === probe ? 'probe' : 'control'] as const)),
       },
-      { oracle, hypothesis: 'forged token reads admin settings', opId: null, evidenceRefs },
-    ).verdict
+      { runId: 'run-sh', allowedExchangeIds: new Set(refs) },
+    )
 
   it('confirms the vulnerable twin through the kernel terminal oracle', () => {
-    const res = settle(authBypassLog(true), 'auth_bypass', ['ctl', 'prb'])
+    const res = settle(authBypassLog(true), 'auth_bypass', ['ctl', 'prb'], 'prb')
     assert.equal(res.confirmed, true, res.reason)
   })
 
-  it('rejects the clean twin and never promotes an authorized control on authz oracles (0 FP)', () => {
-    assert.equal(settle(authBypassLog(false), 'auth_bypass', ['ctl', 'prb']).confirmed, false)
+  it('rejects the clean twin, and an authorized owner read alone, on every authz class (0 FP)', () => {
+    const denied = settle(authBypassLog(false), 'auth_bypass', ['ctl', 'prb'], 'prb')
+    assert.equal(denied.confirmed, false)
     const owner = new HostFactLog({ runId: 'run-sh' })
     owner.recordExchange({
       seq: 1,
@@ -321,81 +327,8 @@ describe('(d) single-hop settlement helper', () => {
       actor: 'alice',
       actorTenant: 'tenant-a',
     })
-    for (const oracle of ['bola', 'cross_tenant_read', 'intra_tenant_rbac']) {
-      assert.equal(settle(owner, oracle, ['own']).confirmed, false, oracle)
+    for (const vulnClass of ['bola', 'cross_tenant_read', 'intra_tenant_rbac']) {
+      assert.equal(settle(owner, vulnClass, ['own'], null).confirmed, false, vulnClass)
     }
-  })
-
-  const prove = (factLog: HostFactLog, oracle: string, evidenceRefs: readonly string[]) =>
-    settleSingleHopProve(
-      {
-        runId: 'run-sh',
-        origin: ORIGIN,
-        factLog,
-        kernel: createKernel(),
-        personaPrivilegeOf: personaPrivilegeLookup([]),
-        isRecorded: id => factLog.getExchange(id) !== undefined,
-      },
-      { oracle, hypothesis: 'forged token reads admin settings', evidenceRefs },
-    )
-
-  it('kernel.prove primitive: relays the confirmation under the canonical oracle and sorted receipt id', () => {
-    const out = prove(authBypassLog(true), ' Auth_State_Machine ', ['prb', 'ctl', 'prb'])
-    assert.equal(out.kind, 'confirmed', JSON.stringify(out.result))
-    assert.ok(out.kind === 'confirmed')
-    assert.equal(out.result.confirmed, true)
-    assert.equal(out.result.oracle, 'auth_state_machine')
-    assert.equal(out.result.receiptId, 'run-sh:ctl+prb')
-    assert.equal(out.vulnClass, 'auth_bypass')
-    assert.deepEqual(out.exchangeIds, ['prb', 'ctl'])
-  })
-
-  it('kernel.prove primitive: clean twin, unrecorded evidence and unroutable oracles reject (0 FP)', () => {
-    const clean = prove(authBypassLog(false), 'auth_state_machine', ['ctl', 'prb'])
-    assert.equal(clean.kind, 'rejected')
-    assert.equal(clean.result.confirmed, false)
-    const forged = prove(authBypassLog(true), 'auth_state_machine', ['ctl', 'prb', 'forged'])
-    assert.deepEqual(forged, {
-      kind: 'rejected',
-      result: {
-        confirmed: false,
-        oracle: 'auth_state_machine',
-        reasonCode: 'evidence_not_in_fact_log',
-      },
-    })
-    const none = prove(authBypassLog(true), 'auth_state_machine', [])
-    assert.equal(none.result.reasonCode, 'evidence_not_in_fact_log')
-    const unroutable = prove(authBypassLog(true), 'made_up_oracle', ['ctl', 'prb'])
-    assert.equal(unroutable.kind, 'rejected')
-    assert.equal(unroutable.result.reasonCode, 'oracle_not_routable')
-    assert.ok(unroutable.kind === 'rejected' && unroutable.result.hint?.includes('made_up_oracle'))
-    assert.equal(prove(authBypassLog(true), '  ', ['ctl']).result.reasonCode, 'invalid_args')
-  })
-
-  it('a single-hop receipt persists with single-hop copy, never a 2-round claim', () => {
-    const h = sinkHarness(authBypassLog(true))
-    const receipt = {
-      oracle: 'auth_state_machine',
-      vulnClass: 'auth_bypass',
-      confirmed: true,
-      reasonCode: 'kernel_confirmed',
-      exchangeIds: ['ctl', 'prb'],
-      oobEventIds: [],
-      target: { kind: 'last_cited_exchange' },
-      settlement: 'single_hop',
-    } as const
-    const ref = h.persist(receipt)
-    assert.deepEqual(ref, {
-      findingId: 'finding-1',
-      created: true,
-      calibration: { severity: 'high', cvssScore: 8.1, primitive: 'auth_bypass' },
-    })
-    const c = h.confirms[0]!
-    assert.equal(c.path, adminPath)
-    assert.match(c.finding.reason, /single-hop settlement/)
-    assert.doesNotMatch(c.finding.reason, /2 isolated rounds/)
-    assert.doesNotMatch(c.finding.recheck ?? '', /two isolated host rounds/)
-    assert.equal(h.persist({ ...receipt, confirmed: false }), null)
-    assert.equal(h.confirms.length, 1, 'a non-confirmed single-hop receipt never reaches the sink')
   })
 })

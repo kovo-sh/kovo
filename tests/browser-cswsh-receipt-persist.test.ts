@@ -32,6 +32,7 @@ import {
   bindLiveSeamBrowser,
   bindLiveSeamCrossSiteOrigin,
 } from '../src/server/engine/live-seam-browser.ts'
+import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -203,7 +204,13 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
-        v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+        // A run without a lab: its sockets are judged on a target attested as never forkable.
+        v9ForkUniverse: {
+          kind: 'no_lab',
+          reason: 'run_no_lab_runner',
+          forkability: noLabForkPort().forkability,
+        },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {
           persistSwarmLead: () => {},
@@ -212,6 +219,7 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
           persistHostConfirmedReceipt: persist,
         },
       },
+      counters: new Map(),
       bump: name => counters.push(name),
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),

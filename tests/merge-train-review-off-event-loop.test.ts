@@ -63,8 +63,14 @@ function captureStderr(t: TestContext) {
 
 const alive = (pid: number) => {
   // A zombie awaiting its reaper is dead: signal 0 alone would call it alive.
-  const stat = `/proc/${pid}/stat`
-  return existsSync(stat) && !/\) Z /.test(readFileSync(stat, 'utf8'))
+  try {
+    return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'))
+  } catch (e) {
+    // No such entry, or the process was reaped between the open and the read: both mean it is gone.
+    const { code } = e as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ESRCH') return false
+    throw e
+  }
 }
 async function until(what: string, ok: () => boolean) {
   for (let i = 0; i < 200; i++) {
@@ -275,4 +281,25 @@ test('a tip composes in a child while this event loop runs; a child without a re
   assert.deepEqual(broken.included, [])
   assert.equal(broken.faults[0]?.fault, 'no_verdict')
   assert.match(broken.faults[0]?.detail ?? '', /tip commit dates unreadable/)
+})
+
+test('the compose child loads neither merge-batch.mjs nor the TypeScript compiler', () => {
+  // It starts once per composed tip: each of those imports more than doubles its CPU.
+  const child = new URL('../scripts/lib/merge-train-compose-child.mts', import.meta.url).href
+  const probe = `
+    import { registerHooks } from 'node:module'
+    const urls = []
+    registerHooks({ load: (url, ctx, next) => (urls.push(url), next(url, ctx)) })
+    await import(${JSON.stringify(child)})
+    console.log(JSON.stringify(urls))
+    process.exit(0)`
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const urls = JSON.parse(r.stdout) as string[]
+  assert.ok(urls.includes(child))
+  const heavy = /\/scripts\/merge-batch\.mjs$|\/node_modules\/typescript/
+  assert.deepEqual(
+    urls.filter(u => heavy.test(u)),
+    [],
+  )
 })

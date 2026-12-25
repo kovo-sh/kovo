@@ -29,6 +29,7 @@ describe('(a) seam bridge rt.vault.listConcreteGets', () => {
     dirs.push(dir)
     return {
       hostRuntime: liveHostRuntime,
+      v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
       storage: {
         event: () => undefined,
         listEndpoints: () => [],

@@ -365,3 +365,25 @@ test('secrets at depth 40 are redacted, shared references stay sanitized and a c
     /cyclic/,
   )
 })
+
+test('a canary embedded in a credential slot value survives; every other byte of the value is fingerprinted', () => {
+  const embedded = `s3cr3t-a ${CANARY}/tail-b`
+  const input = snapshot([
+    fact({
+      exchangeId: 'x1',
+      requestBody: JSON.stringify({ pass: embedded, otp: `991823${CANARY}` }),
+      responseJson: { password: embedded, pwd: 's3cr3t-a' },
+    }),
+  ])
+  const out = sanitizeKernelInputSnapshot(input)
+  const body = JSON.parse(out.facts[0]!.requestBody as string) as { pass: string; otp: string }
+  const json = out.facts[0]!.responseJson as { password: string; pwd: string }
+  const FP = 'kis-fp:[0-9a-f]{16}'
+  assert.match(body.pass, new RegExp(`^${FP} ${CANARY} ${FP}$`))
+  assert.match(body.otp, new RegExp(`^${FP}${CANARY}$`), 'a glued canary stays glued')
+  assert.equal(json.password, body.pass, 'one value, one seal on either plane')
+  assert.match(json.pwd, new RegExp(`^${FP}$`))
+  for (const secret of ['s3cr3t-a', 'tail-b', '991823'])
+    assert.equal(JSON.stringify(out.facts).includes(secret), false, secret)
+  assert.deepEqual(sanitizeKernelInputSnapshot(out), out, 'idempotent')
+})

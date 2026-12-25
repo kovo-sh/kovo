@@ -25,7 +25,6 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'https://app.fixture.test'
@@ -94,7 +93,6 @@ async function armedRecord(
   const state = newState()
   const api = createProveBrowserApi({
     browserPort: {
-      openLivePage: unexpectedRuntimeLivePage,
       visitPage: async () => result,
       runSession: async () => result,
     },

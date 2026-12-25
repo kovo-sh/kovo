@@ -630,6 +630,9 @@ function parseCliArgs(argv) {
 
 /** `LEASE_CALLER_GAP_WARNING` advisories: unleased direct callers of the brief's `must_not_exist` symbols. */
 async function leaseCallerGapWarnings(text, repoRoot, stderr) {
+  // The scan loads `typescript-v6`, most of this CLI's start-up: a brief that deletes nothing never pays for it.
+  const check = parseDeliverableCheck(text)
+  if (check.kind !== 'present' || check.manifest.must_not_exist.length === 0) return 0
   const lease = parseBriefLease(text)
   const [
     { scanLeaseCallerGaps, formatLeaseCallerGap },

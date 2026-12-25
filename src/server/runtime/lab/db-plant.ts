@@ -50,6 +50,7 @@ import {
   existingRoots,
   type QueryRows,
   readFrom,
+  keyBoundsReader,
   type ReadMany,
   readSelectMany,
   rowKey,
@@ -562,7 +563,12 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     insertOwned: async (reqs, signal) => {
       const graph = state.schema ?? (await introspect(signal))
       const ledger = () => [...planted.values()].map(c => c.plaintext)
-      return insertOwnedBatch({ d, graph, read, write, record, planted: ledger }, reqs, signal)
+      const keyBounds = keyBoundsReader(d, graph, query)
+      return insertOwnedBatch(
+        { d, graph, read, keyBounds, write, record, planted: ledger },
+        reqs,
+        signal,
+      )
     },
     readback,
     lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),

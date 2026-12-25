@@ -583,6 +583,8 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     // and no FK to runs, so it is intentionally preserved on both cascade and legacy paths.
     if (!cascade) {
       // Legacy pre-cascade DB fallback: delete in strict child-before-parent order for PRAGMA foreign_keys = ON.
+      // `run_persona_keyring` is deliberately not listed: its append-only guard refuses deletes while the run row
+      // exists, and its own AFTER DELETE ON runs trigger clears it.
       if (this.ftsTableExists) {
         this.client.prepare(`DELETE FROM broker_exchanges_fts WHERE run_id = ?`).run(runId)
       }
@@ -618,6 +620,8 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'assignments',
       ] as const
       for (const table of orderedTables) {
+        // A partial or older-schema DB may never have created this table: it then holds no rows of this run.
+        if (!this.tableExists(table)) continue
         this.client.prepare(`DELETE FROM ${table} WHERE run_id = ?`).run(runId)
       }
     }

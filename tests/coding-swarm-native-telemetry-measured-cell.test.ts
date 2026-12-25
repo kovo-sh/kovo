@@ -117,7 +117,6 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {}, // no durable run board in this harness
-        prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'unused' }),
         listOracles: () => ['cross_tenant_read'],
         runProofScript: async (input: ProofScriptInput) => ({
           confirmed: false,

@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
-import type { CrossSiteWireExchange } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   exchangeHostSpanOf,

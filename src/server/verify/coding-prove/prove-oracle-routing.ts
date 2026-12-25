@@ -1,5 +1,5 @@
 /**
- * Single canonical oracle routing table for `kovo-run --prove <oracle>` / `kernel.prove` (`layer: verify`).
+ * Single canonical oracle routing table for `kovo-run --prove <oracle>` (`layer: verify`).
  *
  * Every name `listOracles()` advertises resolves here, so an engine can never be handed an oracle the
  * host then rejects as `oracle_not_routable`. Routing only picks WHICH untouched confirmation-kernel
@@ -138,7 +138,7 @@ const terminalSpecIdOf = (name: string): string | null => terminalSpecOf(name)?.
 
 /**
  * A browser-contract spec (`browser`, `impact:markup`) can never confirm a prove receipt: its rule needs host browser
- * traces or probe nonces, and no prove receipt (terminal fallback or `kernel.prove`) carries either. Its live
+ * traces or probe nonces, and no prove receipt (terminal fallback) carries either. Its live
  * settlement is the attested `browser_exec` route.
  */
 const isTerminalUnsatisfiable = (spec: OracleSpec): boolean => spec.terminalContract === 'browser'

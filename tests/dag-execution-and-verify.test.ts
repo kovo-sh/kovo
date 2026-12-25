@@ -51,12 +51,7 @@ describe('moved modules re-export one authoritative binding', () => {
   test('exec-verify.ts extends the replay layer', () => {
     assert.equal(Object.getPrototypeOf(execVerify.ExecVerifier), ExecVerifierReplay)
     assert.equal(Object.getPrototypeOf(ExecVerifierReplay), verifyExchange.ExecServiceModule)
-    for (const m of [
-      'runRetestJob',
-      'backendSupportsVerifyScript',
-      'restoreSupersededDependents',
-      'verifyBaselineJob',
-    ]) {
+    for (const m of ['runRetestJob', 'backendSupportsVerifyScript', 'verifyBaselineJob']) {
       assert.equal(
         typeof (execVerify.ExecVerifier.prototype as unknown as Record<string, unknown>)[m],
         'function',
@@ -78,14 +73,7 @@ describe('Execution facade composes standalone helpers', () => {
         grants,
         ['authorize', 'check', 'grantAuditHook', 'grantStateChangeApprover', 'capabilityVaultFor'],
       ],
-      [
-        lanes,
-        [
-          'ensureEffectiveConfigRecorded',
-          'ensureRunPersonasAuthenticated',
-          'cancelSiblingTrialsForStep',
-        ],
-      ],
+      [lanes, ['ensureEffectiveConfigRecorded', 'ensureRunPersonasAuthenticated']],
       [
         scheduling,
         ['drainPendingOob', 'driveVerification', 'scheduleFinalReport', 'startRetestWorker'],

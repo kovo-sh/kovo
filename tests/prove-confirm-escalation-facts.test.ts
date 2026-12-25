@@ -47,12 +47,6 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
     responseBodyOf: id => BODIES[id] ?? null,
   })
   const kernel = port.observeKernel({
-    prove: async (_input: unknown) => ({
-      confirmed: true,
-      oracle: 'bola',
-      reasonCode: 'kernel_confirmed',
-      receiptId: 'finding-floor',
-    }),
     runProofScript: async (input: ProofScriptInput) => verdict(input),
     runExploreScript: async () => assert.fail('explore unused'),
   })
@@ -60,19 +54,19 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
 }
 
 test('a Medium confirm renders the escalation block: calibration, counts, runway, pointer paths only', async () => {
-  const { kernel, counters } = harness(() => ({
+  const { kernel, counters } = harness(input => ({
     confirmed: true,
     oracle: 'bola',
     round: 2,
     pathTemplate: '/v1/items/:id',
-    receiptId: 'finding-medium',
+    receiptId: input.script === 'sibling' ? 'finding-sibling' : 'finding-medium',
     calibration: { severity: 'medium', cvssScore: 5.3, primitive: 'bola' },
     receipt: {
       round1: { exchangeIds: ['ex_r1', 'ex_cut', 'ex_dup'] },
       round2: { exchangeIds: ['ex_r2', 'ex_r1'] },
     },
   }))
-  await kernel.prove({ oracle: 'bola' }) // a floor single-hop receipt of the same run: one sibling
+  await kernel.runProofScript({ oracle: 'bola', script: 'sibling' }) // an earlier receipt of the same run
   const out = await kernel.runProofScript({ oracle: 'bola', script: 's' })
   assert.equal(out.confirmed, true)
   assert.deepEqual(out.escalation, {
@@ -86,7 +80,7 @@ test('a Medium confirm renders the escalation block: calibration, counts, runway
     receiptsDir: '/kovo-shared/receipts',
     scratch: '/kovo-scratch',
   })
-  assert.equal(counters.get('coding_prove.confirm_escalation_attached'), 1)
+  assert.equal(counters.get('coding_prove.confirm_escalation_attached'), 2)
 
   const req = proveReq('bola', { output: 'json' })
   const rendered = renderProveRun(req, out, new KovoRunRecipeCards())

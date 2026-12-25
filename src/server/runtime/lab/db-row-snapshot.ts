@@ -20,6 +20,7 @@
  * `complete`, and no row or column count cuts one.
  */
 import type {
+  DbFkEdge,
   DbOmittedTable,
   DbRowObservation,
   DbSnapshotCapture,
@@ -27,7 +28,7 @@ import type {
 } from '../../host-db-snapshot-log.ts'
 import { createHash } from 'node:crypto'
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
-import { unreadableTablesOf } from './db-plant-reads.ts'
+import { unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
 import { keyedRowSelect, readRowKey } from './lab-db-row-frontier.ts'
@@ -63,6 +64,8 @@ export type DbRowRead =
       readonly links: readonly DbRowObservation[]
       /** The tables the read's claims span but it could not cover (sealed host-signed; `[]`: none). */
       readonly omittedTables: readonly DbOmittedTable[]
+      /** The captured tables' declared FK edges (`catalogFkEdgesOf`); `[]`: none, or a read that walks no frontier. */
+      readonly fkEdges: readonly DbFkEdge[]
     }
   | Exclude<DbSnapshotCapture, { readonly kind: 'complete' }>
 
@@ -199,6 +202,27 @@ function catalogDigestOf(graph: DbSchemaGraph, tables: readonly string[]): strin
   return sha256(JSON.stringify(slice))
 }
 
+/**
+ * The declared FK edges `tables` reach upward, sorted and distinct: single-column FKs naming the single primary key of
+ * a table of the graph. A composite FK is never flattened into one (its other components would go unsigned).
+ */
+function catalogFkEdgesOf(graph: DbSchemaGraph, tables: readonly string[]): DbFkEdge[] {
+  const edges = new Map<string, DbFkEdge>()
+  const reached = new Set(tables)
+  // A `Set` iterates the members added while it is walked: one pass is the whole upward closure (cycles included).
+  for (const table of reached) {
+    const schema = graph.tables.get(table)
+    if (schema === undefined) continue
+    for (const fk of walkableFksOf(graph, schema)) {
+      if (fk.companions.length !== 0) continue
+      const edge = { table, column: fk.column, refTable: fk.refTable }
+      edges.set(JSON.stringify([edge.table, edge.column, edge.refTable]), edge)
+      reached.add(fk.refTable)
+    }
+  }
+  return [...edges.entries()].sort(([a], [b]) => byText(a, b)).map(([, e]) => e)
+}
+
 type Read =
   | { readonly kind: 'located'; readonly rows: readonly Located[] }
   | { readonly kind: 'failed'; readonly capture: DbRowRead }
@@ -329,6 +353,7 @@ export async function captureDbRowSnapshot(
         rows,
         links: c.links,
         omittedTables: c.omitted,
+        fkEdges: catalogFkEdgesOf(graph, tables),
       } as const
       return outcome(catalogDigest, complete, digest, c.ownerProofs, resolution.unresolvedParties)
     } catch (err) {
@@ -394,7 +419,7 @@ export async function readTableRows(
     if (rows.some((r, i) => repeats(r, i) && graph.tables.get(r.table)!.primaryKey.length !== 0))
       return { kind: 'refused', reason: 'key_not_unique' }
     const distinct = rows.filter((r, i) => !repeats(r, i))
-    return { kind: 'complete', rows: distinct, links: [], omittedTables: [] }
+    return { kind: 'complete', rows: distinct, links: [], omittedTables: [], fkEdges: [] }
   } catch (err) {
     if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
     return { kind: 'refused', reason: `read_failed: ${errText(err)}` }

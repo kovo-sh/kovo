@@ -9,7 +9,6 @@ import type {
   DryRunResult,
   ProofScriptInput,
   ProofScriptOutcome,
-  RuntimeProveResult,
   RuntimeSandboxExecOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createConfirmedEscalation } from '../src/server/engine/coding-swarm/seam-confirmed-escalation.ts'
@@ -30,18 +29,12 @@ function escalationPort() {
   })
 }
 
-const REJECTED_PROVE: RuntimeProveResult = {
-  confirmed: false,
-  oracle: 'tenancy_canary',
-  reasonCode: 'round2_mismatch',
-}
 const proofInput = (): ProofScriptInput => ({ oracle: 'tenancy_canary', script: 'return 1' })
 
 describe('ProofConfirmEscalation.receiptsDir', () => {
   test('a confirmed proof points at the seam plane receipt capsules dir', async () => {
     const port = escalationPort()
     const kernel = port.observeKernel({
-      prove: async (): Promise<RuntimeProveResult> => REJECTED_PROVE,
       runExploreScript: async () => assert.fail('explore unused'),
       runProofScript: async (i: ProofScriptInput): Promise<ProofScriptOutcome> => ({
         confirmed: true,
@@ -60,7 +53,6 @@ describe('ProofConfirmEscalation.receiptsDir', () => {
   test('a kernel rejection carries no escalation block (no receipts pointer)', async () => {
     const port = escalationPort()
     const kernel = port.observeKernel({
-      prove: async (): Promise<RuntimeProveResult> => REJECTED_PROVE,
       runExploreScript: async () => assert.fail('explore unused'),
       runProofScript: async (i: ProofScriptInput): Promise<ProofScriptOutcome> => ({
         confirmed: false,

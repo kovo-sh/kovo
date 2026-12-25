@@ -21,7 +21,6 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
-import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { canonicalOrigin, type CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import {
@@ -533,28 +532,6 @@ export const seededContextOptions = (
   storageState.cookies.length + storageState.origins.length > 0
     ? { ...options, storageState }
     : options
-
-/**
- * Whether a page request would replay a refresh token out of its seeded web storage: a script-issued write to an
- * endpoint the persona's sign-in saw mint its credentials. Such a token is often single-use, and a disposable page that
- * spends it signs the persona out; only the host's own refresher (`refreshBrowserSession`) may. A read of the same
- * endpoint, a page navigation, and a session that keeps nothing in web storage are never refused.
- */
-export function spendsPersonaRefresh(
-  persona: Pick<ResolvedPersona, 'custodyManifest' | 'session'> | undefined,
-  request: { readonly method: string; readonly url: URL; readonly resourceType: string },
-): boolean {
-  const { method, url, resourceType } = request
-  if (isBodilessReadMethod(method) || resourceType === 'document') return false
-  const holdsWebStorage = Object.keys(persona?.session?.bundle?.storageByOrigin ?? {}).length > 0
-  return (
-    holdsWebStorage &&
-    (persona?.custodyManifest?.refreshTuples ?? []).some(
-      tuple =>
-        tuple.method === method && tuple.origin === url.origin && tuple.path === url.pathname,
-    )
-  )
-}
 
 /** Context cookie writers of a Playwright context. */
 export interface CookieMirrorContext {

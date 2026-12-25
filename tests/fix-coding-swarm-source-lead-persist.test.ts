@@ -137,11 +137,6 @@ describe('coding-swarm source leads persist at emission time', () => {
         factLogCount: () => 0,
       },
       kernel: {
-        prove: async input => ({
-          confirmed: false,
-          oracle: input.oracle,
-          reasonCode: 'insufficient',
-        }),
         listOracles: () => [],
         runProofScript: async () => assert.fail('no proof round expected'),
         runExploreScript: async () => assert.fail('this child never explores'),
@@ -220,7 +215,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         ...(swarmRuntime ? { swarmRuntime } : {}),
       })
       const port = createSeamKernelPort(
-        { runId: 'run-1', seam, bump: name => void bumps.push(name) },
+        { runId: 'run-1', seam, counters: new Map(), bump: name => void bumps.push(name) },
         async () => assert.fail('no send expected'),
         [ORIGIN],
         [],
@@ -252,7 +247,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
     })
     const kernel = createSeamKernelPort(
-      { runId, seam, bump: name => void bumps.push(name) },
+      { runId, seam, counters: new Map(), bump: name => void bumps.push(name) },
       async () => assert.fail('no send expected'),
       [ORIGIN],
       [],
@@ -393,7 +388,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
     })
     const kernel = createSeamKernelPort(
-      { runId, seam, bump: () => {} },
+      { runId, seam, counters: new Map(), bump: () => {} },
       async () => assert.fail('no send expected'),
       [ORIGIN],
       [],

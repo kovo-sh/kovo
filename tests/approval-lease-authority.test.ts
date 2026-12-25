@@ -649,7 +649,7 @@ test('R3-03 Step 5 static guard: 0 readers of approvedEndpointPatterns outside t
   const files = walkSourceFiles(srcRoot)
   const allowedFiles = new Set([
     'src/server/storage/repos/runs.ts',
-    'src/server/storage/schema.ts',
+    'src/server/storage/schema-control-plane.ts',
   ])
   const violations: string[] = []
 

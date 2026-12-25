@@ -87,6 +87,7 @@ async function harness(t: TestContext, mode: 'public_read' | 'auth_required') {
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: (kind, _message, detail) => {
           if (kind === 'v9.option7.verify_result') verdicts.push(detail)
         },
@@ -101,6 +102,7 @@ async function harness(t: TestContext, mode: 'public_read' | 'auth_required') {
           persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog, secrets: [] }),
         },
       },
+      counters,
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),

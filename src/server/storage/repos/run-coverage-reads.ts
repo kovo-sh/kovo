@@ -1,8 +1,9 @@
 /**
  * C39-W0-E read-only storage queries behind the run `coverageSummary`: per-operation black-box exchange counts (the
  * Good-Turing sample) and the latest persisted `reports.body.coverageSummary` (`--resume-run` + portable export).
+ * Also owns `scanExchangesOf`, the one predicate every run-fact reader selects a run's exchanges with.
  */
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm'
 import {
   readRunCoverageSummary,
   type RunCoverageSummary,
@@ -10,7 +11,31 @@ import {
 import * as tables from '../schema.ts'
 import type { StoreDb } from '../store-session.ts'
 
-/** Recorded exchanges of one run grouped by `METHOD origin pathAndQuery` (secret-free: no headers or bodies). */
+/** The run event a retired live reviewer sealed its requests under; stores written before its removal still hold it. */
+const POST_RUN_SEALED_EVENT = 'policy.tier2_judged.post_run_sealed'
+
+/** The exchanges a retired live reviewer sent after a scan of this run ended (`POST_RUN_SEALED_EVENT`). */
+function postRunExchangeIds(db: StoreDb, runId: string): readonly string[] {
+  return db
+    .select({ detail: tables.events.detail })
+    .from(tables.events)
+    .where(and(eq(tables.events.runId, runId), eq(tables.events.kind, POST_RUN_SEALED_EVENT)))
+    .all()
+    .flatMap(({ detail }): unknown[] =>
+      Array.isArray(detail.exchangeIds) ? detail.exchangeIds : [],
+    )
+    .filter(id => typeof id === 'string')
+}
+
+/** Selects the `broker_exchanges` rows the scan of `runId` itself sent: every row of the run but its post-run ones. */
+export function scanExchangesOf(db: StoreDb, runId: string): SQL {
+  const x = tables.brokerExchanges
+  // One JSON parameter, so no id count can reach SQLite's bound-variable limit.
+  const postRun = JSON.stringify(postRunExchangeIds(db, runId))
+  return sql`(${x.runId} = ${runId} AND ${x.id} NOT IN (SELECT value FROM json_each(${postRun})))`
+}
+
+/** Scan exchanges of one run grouped by `METHOD origin pathAndQuery` (secret-free: no headers or bodies). */
 export interface ObservedExchangeGroup {
   readonly method: string
   readonly origin: string
@@ -28,7 +53,7 @@ export function observedRunExchangeGroups(db: StoreDb, runId: string): ObservedE
       count: sql<number>`COUNT(*)`,
     })
     .from(x)
-    .where(eq(x.runId, runId))
+    .where(scanExchangesOf(db, runId))
     .groupBy(x.method, x.origin, x.pathAndQuery)
     .all()
     .map(row => ({ ...row, count: Number(row.count) }))

@@ -41,7 +41,12 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { livePageDialOf, type HopDialSource } from './prove-fork-universe.ts'
+import {
+  pageHopDialOf,
+  recordForkScope,
+  type HopDial,
+  type HopDialSource,
+} from './prove-fork-universe.ts'
 import { admitPageHop } from './prove-live-page-write-seal.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './auto-armer/csrf-surface.ts'
@@ -139,10 +144,11 @@ function maskedRequestOf(
 async function beforeProbePageHop(
   core: ProveHostCore,
   state: RoundState,
+  page: HopDial,
   hop: LiveRoundPendingHop,
 ): Promise<void> {
-  // A page always dials the live target: captured first, so a fork entry never races the hop (nor its arms below).
-  const dial = livePageDialOf(state)
+  // The page's own universe, which the hop's arms below inherit; refused once the round left it.
+  const dial = await pageHopDialOf(core, state, page, hop.url.origin)
   await admitPageHop(state, () =>
     assertNoLivePrincipalWrite(core, state, { dial, method: hop.method, url: hop.url }),
   )
@@ -204,8 +210,12 @@ async function beforeProbePageHop(
   await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP, dial)
 }
 
-/** The round tap every live page of `state` binds (`jar: 'round'`). */
-export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundState): LiveRoundTap {
+/** The round tap a live page of `state` living on `page` binds (`jar: 'round'`). */
+export function openPlaywrightRoundRecorder(
+  core: ProveHostCore,
+  state: RoundState,
+  page: HopDial,
+): LiveRoundTap {
   return Object.freeze({
     scopeRef: roundSessionBrokerHandle(state.session),
     assignment: roundJarAssignmentOf(core, state),
@@ -216,7 +226,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
     },
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
-    beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, hop),
+    beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, page, hop),
     onUnrecorded: () => {
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
       noteDiffArmUnrecordedPageHop()
@@ -283,6 +293,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
           usedHandles: [...usedHandles],
         }),
       })
+      recordForkScope(state, recorded.exchangeId, { dial: page })
       recordDiffArmPageHop(recorded, hop.redirectedFrom)
       queuePageCreateLanding(core, state, recorded)
       core.onCounter?.(LIVE_ROUND_HOP_COMMITTED)

@@ -8,11 +8,12 @@
  * target would (CSRF / CORS origin checks, host-bound cookies). An absolute `Location` naming the forwarder is mapped
  * back to the canonical origin before redirect handling reads it.
  *
- * The dial itself is the shared `createLoopbackTargetDial` (`core/ports/universe-dial.ts`): both ends are literal
- * loopback HTTP origins with an explicit port; anything else fails closed. The forwarder is
- * dial-only: a hop addressing it directly is denied.
+ * The dial itself is the shared `createLoopbackTargetDial` (`core/ports/universe-dial.ts`): both ends are loopback
+ * origins (`127.0.0.1`, `[::1]`, `localhost`) of one scheme with an explicit port; anything else fails closed. The socket
+ * goes to the address the host bound the forwarder on, never to a resolution of its name. The forwarder is dial-only: a
+ * hop addressing it directly is denied.
  */
-import { createLoopbackTargetDial } from '../../core/ports/universe-dial.ts'
+import { createLoopbackTargetDial, type ForkTargetDial } from '../../core/ports/universe-dial.ts'
 import {
   BrokerDenied,
   type BrokerHttpRequest,
@@ -22,12 +23,15 @@ import {
 import { wsRoundCustodyOf } from './broker-ws-prewire.ts'
 import type { ExchangeCtx, ExchangeHooks, ExchangeRequest, WireRequest } from './spi.ts'
 
-/** Schemes a fork-dialed hop may carry: the HTTP origin itself and its WebSocket upgrade on the same authority. */
-// @syntactic-regex: wire-grammar WHATWG URL schemes (http: | ws:) — closed fork-dialed hop set
-const FORK_HOP_SCHEMES: ReadonlySet<string> = new Set(['http:', 'ws:'])
+/** Schemes a fork-dialed hop may carry: the target's own and its WebSocket upgrade on the same authority. */
+const FORK_HOP_SCHEMES: Readonly<Record<ForkTargetDial['scheme'], readonly string[]>> = {
+  http: ['http:', 'ws:'],
+  https: ['https:', 'wss:'],
+}
 
 /** One validated fork dial: what its hops address (`canonicalHost`) and where their sockets go. */
 export interface BrokerForkDial {
+  readonly scheme: ForkTargetDial['scheme']
   /** `host:port` authority of the canonical origin. */
   readonly canonicalHost: string
   /** `host:port` authority of the fork's forwarder. */
@@ -52,11 +56,17 @@ export function brokerForkDialOf(
   const fork = createLoopbackTargetDial(forkDial)
   if (fork === null)
     throw new BrokerDenied(
-      'Fork dial refused: it needs a literal loopback http: canonical origin with an explicit port and its own forwarder.',
+      'Fork dial refused: it needs a loopback canonical origin with an explicit port and its own forwarder of the same scheme.',
     )
   const canonicalHost = new URL(fork.canonicalOrigin).host
-  const forwarderHost = `${fork.physicalHost}:${fork.physicalPort}`
-  return { canonicalHost, forwarderHost, address: { address: fork.physicalHost, family: 4 } }
+  const forwarderHost = new URL(fork.forwarderOrigin).host
+  const address = fork.physicalHost
+  return {
+    scheme: fork.scheme,
+    canonicalHost,
+    forwarderHost,
+    address: { address, family: address === '::1' ? 6 : 4 },
+  }
 }
 
 /** {@link brokerForkDialOf} for either protocol: a WebSocket's fork dial rides its host-stamped custody. */
@@ -67,9 +77,18 @@ export function requestForkDialOf(request: ExchangeRequest): BrokerForkDial | nu
   return brokerForkDialOf({ origin, ...(forkDial ? { forkDial } : {}) })
 }
 
+/** Whether `url` is a hop of `scheme`'s target on `host`. */
+const isHopOn = (url: URL, scheme: BrokerForkDial['scheme'], host: string): boolean =>
+  FORK_HOP_SCHEMES[scheme].includes(url.protocol) && url.host === host
+
 /** `url` re-addressed from host `from` to host `to`; `null` when it does not target `from`. */
-function readdressed(url: URL, from: string, to: string): URL | null {
-  if (!FORK_HOP_SCHEMES.has(url.protocol) || url.host !== from) return null
+function readdressed(
+  url: URL,
+  scheme: BrokerForkDial['scheme'],
+  from: string,
+  to: string,
+): URL | null {
+  if (!isHopOn(url, scheme, from)) return null
   const out = new URL(url.href)
   out.host = to
   return out
@@ -89,10 +108,10 @@ function canonicalHeaders(
  * untouched). A hop addressing the forwarder directly is denied (it never becomes logically addressable).
  */
 export function forkDialedWire(wire: WireRequest, dial: BrokerForkDial): WireRequest | null {
-  const { canonicalHost, forwarderHost, address } = dial
-  if (FORK_HOP_SCHEMES.has(wire.url.protocol) && wire.url.host === forwarderHost)
+  const { scheme, canonicalHost, forwarderHost, address } = dial
+  if (isHopOn(wire.url, scheme, forwarderHost))
     throw new BrokerDenied('Fork dial refused: the forwarder is not addressable by broker hops.')
-  const url = readdressed(wire.url, canonicalHost, forwarderHost)
+  const url = readdressed(wire.url, scheme, canonicalHost, forwarderHost)
   if (url === null) return null
   const headers = canonicalHeaders(wire.options.headers ?? {}, canonicalHost)
   // The WebSocket dialer owns the handshake's `Host` and drops a staged one, so the authority rides beside it.
@@ -103,15 +122,12 @@ export function forkDialedWire(wire: WireRequest, dial: BrokerForkDial): WireReq
 
 /** Response of a fork-dialed hop with an absolute `Location` naming the forwarder mapped back to the canonical origin. */
 function canonicalResponse(raw: RawHttpResponse, dial: BrokerForkDial): RawHttpResponse {
-  const { canonicalHost, forwarderHost } = dial
+  const { scheme, canonicalHost, forwarderHost } = dial
+  const canonical = `${scheme}://${canonicalHost}`
   const { location } = raw.headers
-  if (location === undefined || !URL.canParse(location, `http://${canonicalHost}`)) return raw
+  if (location === undefined || !URL.canParse(location, canonical)) return raw
   // Relative to the canonical origin, so only a `Location` that itself names the forwarder is ever rewritten.
-  const mapped = readdressed(
-    new URL(location, `http://${canonicalHost}`),
-    forwarderHost,
-    canonicalHost,
-  )
+  const mapped = readdressed(new URL(location, canonical), scheme, forwarderHost, canonicalHost)
   return mapped ? { ...raw, headers: { ...raw.headers, location: mapped.href } } : raw
 }
 

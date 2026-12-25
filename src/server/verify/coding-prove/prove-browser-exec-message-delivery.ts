@@ -21,12 +21,12 @@ import type {
   CrossSiteServedRoute,
 } from '../../boundary/browser/cross-site-origin-server.ts'
 import type { CrossSitePostMessage } from '../../boundary/browser/cross-site-cdp-witness.ts'
-import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import type {
   CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
-} from '../../boundary/browser/cross-site-wire-recorder.ts'
+} from '../../core/ports/browser-witness.ts'
 import type { FrameBoundAttestedCallback } from '../../boundary/browser/scoped-browser-types.ts'
 import type {
   BrowserNavigation,

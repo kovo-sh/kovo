@@ -181,8 +181,9 @@ function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
 /**
  * The run's board leads no Verifier ruled out, read from the durable `coding_swarm.board.lead_acquitted` events (the
  * board itself is gone by now). An acquittal retires leads of one exact `(route, oracle)` pair, and a stored post does not
- * carry its board number: the pair's posts are dropped only when the events retired as many leads as the run ever stored
- * on it (host-authored `wire_fact` leads included), so one lead still open keeps them all.
+ * carry its board number: the pair's posts are dropped only when the events retired as many stored leads as the run ever
+ * stored on it (host-authored `wire_fact` leads included), so one lead still open keeps them all. A retired lead that was
+ * never stored (a refused write's) is in no `storedSeqs`: it stands for no post here.
  */
 function openBoardLeadsOf({ graph, run }: Tier2JudgedSession): readonly BoardLeadPost[] {
   const { storage, trace } = graph
@@ -193,7 +194,7 @@ function openBoardLeadsOf({ graph, run }: Tier2JudgedSession): readonly BoardLea
     storage.client
       .prepare(
         `SELECT json_extract(detail, '$.route') AS route, json_extract(detail, '$.oracle') AS oracle,
-                SUM(json_array_length(detail, '$.retiredSeqs')) AS leads
+                SUM(json_array_length(detail, '$.storedSeqs')) AS leads
          FROM events WHERE run_id = ? AND kind = ? GROUP BY 1, 2`,
       )
       .all(run.id, LEAD_ACQUITTED_EVENT)

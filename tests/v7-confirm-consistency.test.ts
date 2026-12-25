@@ -26,6 +26,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const executionSource = readFileSync(join(repoRoot, 'src/server/execution.ts'), 'utf8')
+const execVerifySource = readFileSync(join(repoRoot, 'src/server/verify/inline/exec-verify.ts'), 'utf8')
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -250,7 +251,7 @@ test('confirm-consistency: engine wiring routes every evidence write through the
   assert.match(executionSource, /recordReplaySpecVerification\(/)
   assert.ok(!/update\(replaySpecs\)\.set\(\{\s*lastVerificationDiff/.test(executionSource))
   // The inline path reports the persisted status after the evidence write, never the stale row.
-  assert.match(executionSource, /const verdictRow = findingRow/)
+  assert.match(execVerifySource, /const refreshed = findFindingRow\([\s\S]*?status: refreshed\.finding\.status/)
 })
 
 test('confirm-consistency: the database trigger rejects a direct confirmed insert without evidence', async (t) => {

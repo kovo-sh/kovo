@@ -270,6 +270,7 @@ describe('acquit on source', () => {
           steelman: 'the query binds the session org',
         },
         retiredSeqs: [1],
+        storedSeqs: [1],
       },
     ])
   })

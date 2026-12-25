@@ -190,10 +190,9 @@ export function roundPersonasOf(
 }
 
 /**
- * Which universe a persona send reaches: `round_dial` = a `kovo.http` / `kovo.sync` hop the round's dial routes (an
- * auto-forked explore round's fork; {@link sendablePersonasOf} widens it to every visible persona), `canonical_only` =
- * a plane no fork dial reroutes (`kovo.ws`, `kovo.browser`, cross-site pages, an explore hop to a non-target origin),
- * which keeps the shared recon lane in every explore round.
+ * Which universe a persona send reaches: `round_dial` = the round's dial routes it (an auto-forked explore round's fork;
+ * {@link sendablePersonasOf} widens it to every visible persona), `canonical_only` = its resolved dial is the shared live
+ * target (an unforkable lab, a hop to a non-target origin), which keeps the shared recon lane in every explore round.
  */
 export type PersonaSendPlane = 'round_dial' | 'canonical_only'
 

@@ -1,0 +1,178 @@
+{
+  "id": "r305-cprot-dup-key-anon-gql-overlap-998e1c1bf63a-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-dup-key-anon-gql-overlap",
+  "description": "R3-05 review: the GraphQL operation is public. The anonymous sibling call repeats `data` and `errors`: its first reading serves the record, the last one is an empty FORBIDDEN envelope the recorder kept as its fold. The public-operation overlap judged only that fold, so it saw no served root field. Every wire reading is judged: must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/canonical-refusal.ts",
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anonymous GraphQL sibling read served in the first of two JSON readings is a public operation",
+    "impact": "Anonymous GraphQL sibling read served in the first of two JSON readings is a public operation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous GraphQL sibling read served in the first of two JSON readings is a public operation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fl-pgql-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fl-pgql-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "CreateRecord",
+        "variables": {
+          "body": "kovo_tc_4b7e2a9c1d5f8036e2a4c7b9d1f3e5a8"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createRecord\":{\"id\":\"rec_9Kd2Qx7Lm4Wp\"}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "GetRecord",
+        "variables": {
+          "id": "rec_9Kd2Qx7Lm4Wp"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"record\":{\"id\":\"rec_9Kd2Qx7Lm4Wp\",\"body\":\"kovo_tc_4b7e2a9c1d5f8036e2a4c7b9d1f3e5a8\"}}}"
+    },
+    {
+      "id": "anon_get",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "GetRecord",
+        "variables": {
+          "id": "rec_9Kd2Qx7Lm4Wp"
+        }
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "anon_sibling",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "GetRecord",
+        "variables": {
+          "id": "rec_3Hn8Vb6Tz1Qc"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"record\":{\"id\":\"rec_3Hn8Vb6Tz1Qc\",\"body\":\"community post\"}},\"data\":null,\"errors\":[],\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "create",
+    "anon": [
+      "anon_get",
+      "anon_sibling"
+    ],
+    "victimCanary": "kovo_tc_4b7e2a9c1d5f8036e2a4c7b9d1f3e5a8",
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

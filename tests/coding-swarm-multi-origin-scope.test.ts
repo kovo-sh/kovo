@@ -66,7 +66,7 @@ function scopedSeam(): { seam: V9Option7ExecutionSeam; wire: EngineHttpRequest[]
     principals: [],
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
-      // Empty run log: every floor `kernel.prove` fails closed (`evidence_not_in_fact_log`), never a crash.
+      // Empty run log: a proof over it fails closed, never a crash.
       factLog: new HostFactLog(),
       personas: GRANT,
       hostBreaker: { check: () => ({ quarantined: false }) },

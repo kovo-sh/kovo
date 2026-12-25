@@ -72,7 +72,8 @@ import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
 import { writeCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
 import { formatPiggybackEjectLine, leadsFirst, splitPiggybacked } from './lib/merge-batch-piggyback.mts'
 import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-review.mts'
-import { DEFAULT_GATE_CMD, announceMainLanding, fastForward, identityEnv, runLandingChecks, tipDateEnv }
+import { git } from './lib/merge-batch-git.mts'
+import { DEFAULT_GATE_CMD, announceMainLanding, fastForward, identityEnv, runLandingChecks }
   from './lib/merge-batch-landing.mts'
 import { createTipChecks, withSpecChecks } from './lib/merge-batch-spec-checks.mts'
 import { entryPriority } from './lib/merge-train-priority.mts'
@@ -102,14 +103,12 @@ import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, ceilingSoloSlots, firstTryPassRate } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
-import { regenStaleMergeDetached } from './lib/merge-train-manifest-conflict.mts'
-import { composeMergeStep, preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
+import { preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { resolvePending } from './lib/merge-batch-pin.mts'
 import { findStaleReverts, formatStaleRevert } from './lib/stale-revert-guard.mts'
-import { normalizeGeneratedTip } from './lib/merge-train-generated-reset.mts'
 import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
-import { defaultBisectHosts, defaultSoloFanoutHosts, git, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
+import { defaultBisectHosts, defaultSoloFanoutHosts, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
 // Default gate + its pool placement: lib/merge-batch-default-gate.mts (re-exported: one public surface).
 export { HEADLESS_RESCUE_MIN_RATIO, REMOTE_UNREACHABLE, defaultBisectHosts, defaultSoloFanoutHosts, makeDefaultGate,
@@ -136,36 +135,6 @@ const landingCommitOf = (repo, sha, ref) =>
     .out.split('\n').find(Boolean) || sha
 const short = (sha) => (sha ? sha.slice(0, 8) : '-')
 const slug = (s) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
-
-/** Ephemeral merge tip (merge-tree + commit-tree, no worktree touched). Blocks: the train awaits it as `buildTipInChild`. */
-export function buildTip(repo, baseSha, branches) {
-  // Pinned commit dates (merge-batch-landing.mts tipDateEnv): identical base + branch SHAs build the identical tip SHA.
-  const idEnv = { ...identityEnv(repo, process.env), ...tipDateEnv(repo, [baseSha, ...branches.map((b) => b.sha)]) }
-  let head = baseSha, tipOwner = 'branch' // 'train' once head is a merge commit composed here (re-issuable)
-  const included = [], conflicts = [], faults = [], env = { ...process.env, ...idEnv }
-  for (const b of branches) {
-    if (isAncestor(repo, b.sha, head)) { included.push(b); continue }
-    if (isAncestor(repo, head, b.sha)) { head = b.sha; tipOwner = 'branch'; included.push(b); continue }
-    // generated-JSON-only conflicts resolve, all else fails closed; a git that named no verdict is a fault, never a conflict
-    const message = `Merge ${b.name} (merge batch)`
-    const step = composeMergeStep({ repo, head, branch: b, message, env })
-    if (step.kind === 'fault') { faults.push({ ...b, fault: step.fault, detail: step.detail }); continue }
-    if (step.kind === 'conflict') { conflicts.push({ ...b, reason: step.reason }); continue }
-    if (step.kind === 'resolved') { head = step.sha; tipOwner = 'train'; included.push(b); continue }
-    // A clean merge can still leave a regen row stale (both sides changed its sources): the registry re-checks the
-    // merged tree and regenerates into the merge commit; `unrepaired` keeps the plain merge so the gate reports it.
-    const rg = regenStaleMergeDetached({ repo, head, branch: b, message, env })
-    head = rg.kind === 'regenerated' ? rg.sha
-      : git(repo, ['commit-tree', step.tree, '-p', head, '-p', b.sha, '-m', message], { env: idEnv }).out
-    tipOwner = 'train'
-    included.push(b)
-  }
-  // `generatedReset` infra_fault: tip left unnormalized; test() settles the group as a retriable infra fault (a
-  // `branch_defect` blames its culprits and re-composes the rest). A
-  // seed-only normalization of a `train` tip is folded into its merge commit (lib/merge-train-inline-timings.mts).
-  const generatedReset = normalizeGeneratedTip({ repo, base: baseSha, tip: head, branches: included, env, tipOwner })
-  return { tip: generatedReset.tip, generatedReset, included, conflicts, faults }
-}
 
 /**
  * R3-05 kernel review: the ONE entry point for every merge-batch run (merge train, CLI, --fast-lane, repair

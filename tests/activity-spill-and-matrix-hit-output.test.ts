@@ -153,11 +153,6 @@ describe('worker explore round: route-observation spill, structural facts, no sc
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
-        prove: async i => ({
-          confirmed: false,
-          oracle: i.oracle,
-          reasonCode: 'insufficient_evidence',
-        }),
         listOracles: () => ['tenancy_canary'],
         runProofScript: async i => ({ confirmed: false, oracle: i.oracle, round: 1 as const }),
         runExploreScript: async () => EXPLORE,

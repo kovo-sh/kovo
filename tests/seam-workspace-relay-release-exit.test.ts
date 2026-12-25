@@ -35,6 +35,7 @@ function hangingShutdownSeam(isClosing: () => boolean): V9Option7ExecutionSeam {
   })
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: () => undefined,
       listEndpoints: () => [],

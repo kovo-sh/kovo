@@ -50,6 +50,8 @@ import {
   type BrowserCredentialOf,
   type BrowserPrincipal,
 } from './prove-browser-principal.ts'
+import { storedTwinParityDrift } from './prove-browser-exec-twin-controls.ts'
+import type { StoredTwinParityDrift } from './prove-reject-facts-types.ts'
 
 /** One request a sweep visit issued, as the WireTap saw it (before it reached the target). */
 export type RenderSweepWireEvent = BrowserWireGuardEvent
@@ -130,11 +132,7 @@ export interface SweptRender {
   readonly priorExchangeCount: number
 }
 
-export type RenderSweepInconclusive =
-  | 'wire_unsafe_method'
-  | 'visit_failed'
-  | 'probe_before_write'
-  | 'final_url_mismatch'
+export type RenderSweepInconclusive = 'wire_unsafe_method' | 'visit_failed' | 'probe_before_write'
 
 export type RenderSweepCandidate =
   | {
@@ -148,6 +146,13 @@ export type RenderSweepCandidate =
       readonly kind: 'inconclusive'
       readonly url: string
       readonly reason: RenderSweepInconclusive
+    }
+  /** The probe loaded another document than its pre-write twin (`drift` `null`: same fingerprint, another object). */
+  | {
+      readonly kind: 'inconclusive'
+      readonly url: string
+      readonly reason: 'final_url_mismatch'
+      readonly drift: StoredTwinParityDrift | null
     }
   | { readonly kind: 'not_visited'; readonly url: string }
   /** A manual navigation of the round already loaded this URL as a non-2xx document: the sweep does not re-render it. */
@@ -463,6 +468,9 @@ export async function sweepCrossPrincipalRenders(
   return { kind: 'swept', principalB, halt, candidates }
 }
 
+const navigationOf = (r: SweptRender) =>
+  ({ persona: r.persona, navigatedUrls: r.navigatedUrls, entry: 'visit' }) as const
+
 function settleCandidate(
   url: string,
   settled: Exclude<VisitSettlement, { kind: 'halted' }>,
@@ -476,7 +484,12 @@ function settleCandidate(
   }
   if (twin === undefined) return { kind: 'probe_only', probe }
   if (twin.documentLoad.finalUrl !== probe.documentLoad.finalUrl) {
-    return { kind: 'inconclusive', url, reason: 'final_url_mismatch' }
+    const drift = storedTwinParityDrift(
+      { ...probe.attestation, ...navigationOf(probe) },
+      { ...twin.attestation, ...navigationOf(twin) },
+      probe.attestationNonce,
+    )
+    return { kind: 'inconclusive', url, reason: 'final_url_mismatch', drift }
   }
   return {
     kind: 'paired',
@@ -492,7 +505,7 @@ function settleCandidate(
  * request. The first refusal aborts the request in the WireTap (it never reaches the target) and cancels the visit; the refused event comes back as `aborted`.
  */
 export function scopedRenderSweepPort(
-  runtime: ScopedBrowserRuntime,
+  runtime: Pick<ScopedBrowserRuntime, 'visitPage'>,
   roundSignal: AbortSignal,
   emitCounter: (name: string) => void,
 ): RenderSweepBrowserPort {

@@ -222,7 +222,7 @@ export class AttachLabForks {
   }
 
   /** The run's attested sidecars; unattested, only its own relays are ever bridged. */
-  #peersOf(runId: string): ReadonlySet<string> {
+  bridgePeersOf(runId: string): ReadonlySet<string> {
     return this.#bridgePeers.get(runId) ?? new Set<string>()
   }
 
@@ -237,7 +237,7 @@ export class AttachLabForks {
     const resolved = await resolveAttachContainersByOrigin(exec, origin, signal)
     if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
     const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
-    const bridgePeerIds = this.#peersOf(runId)
+    const bridgePeerIds = this.bridgePeersOf(runId)
     const discovery = await discover(origin, signal, bridgePeerIds)
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
     const { primaryContainer: primary } = template
@@ -288,7 +288,7 @@ export class AttachLabForks {
       mounts: template.mounts,
       networkName: network,
       otherNetworks: template.networks.filter(n => n !== network),
-      externalBridgePeerIds: this.#peersOf(runId),
+      externalBridgePeerIds: this.bridgePeersOf(runId),
       resolver: { kind: 'engine_internal' }, // no run sinkhole: the fork resolves as its live primary does
       originBase: template.originBase,
       internalPort: template.internalPort,

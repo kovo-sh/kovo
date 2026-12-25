@@ -91,8 +91,10 @@ export interface LeadAcquittal {
   readonly route: CanonicalOperationKey
   readonly oracle: string | null
   readonly basis: LeadAcquittalBasis
-  /** The leads this acquittal retired: `seq` alone (a list, as the durable event's readers count it). */
+  /** The leads this acquittal retired: `seq` alone. */
   readonly retiredSeqs: readonly number[]
+  /** The retired leads that have a durable `board_messages` row (the run close counts these against the stored posts). */
+  readonly storedSeqs: readonly number[]
 }
 
 /** The run facts the lead verbs read, and the durable acquittal record. */
@@ -190,6 +192,8 @@ function liveAnchorOf(
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
   private readonly leads = new Map<number, BoardLeadRow>()
+  /** Leads handed to the durable board; a refused-write lead waits there for its worker's next board command. */
+  private readonly stored = new Set<number>()
   private readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
@@ -227,6 +231,19 @@ export class BoardLeadLifecycle {
     const row = this.leads.get(seq)
     if (row === undefined) throw new Error(`BoardLeadLifecycle.bindWireFact: #${seq} is not a lead`)
     this.leads.set(seq, { ...row, origin: { kind: 'wire_fact', anomaly } })
+  }
+
+  /** Lead `seq` was handed to the durable board. */
+  markStored(seq: number): void {
+    this.stored.add(seq)
+  }
+
+  /**
+   * Whether lead `seq` still needs its durable row. One acquitted before it was stored never gets one: its acquittal
+   * event is its record, and a late row would read as a lead nobody ruled out.
+   */
+  awaitsStore(seq: number): boolean {
+    return !this.stored.has(seq) && this.leads.get(seq)?.state.kind !== 'acquitted'
   }
 
   /** Every lead of the run with its state, board order. */
@@ -313,7 +330,9 @@ export class BoardLeadLifecycle {
     }
     const { basis } = checked
     this.move(row, { kind: 'acquitted', workerId, basis: basis.kind })
-    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, retiredSeqs: [seq] }
+    const storedSeqs = this.stored.has(seq) ? [seq] : []
+    const retired = { retiredSeqs: [seq], storedSeqs }
+    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, ...retired }
     this.count(`board.lead_acquitted_${basis.kind}`)
     host.recordAcquittal(acquittal)
     return { kind: 'acquitted', acquittal }
@@ -321,6 +340,7 @@ export class BoardLeadLifecycle {
 
   clear(): void {
     this.leads.clear()
+    this.stored.clear()
     this.confirmations.length = 0
     this.rejectedRounds.clear()
   }

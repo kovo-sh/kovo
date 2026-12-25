@@ -17,13 +17,7 @@
  * Never branches on a route, table or column name.
  */
 import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
-import {
-  computeDbSnapshotDigest,
-  signHostDbRowSnapshotFact,
-  type DbSnapshotCapture,
-  type DbSnapshotPhase,
-  type HostDbRowSnapshotFact,
-} from '../../host-db-snapshot-log.ts'
+import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
 import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
 import { hostDraw } from '../../kernel/causal/db-row-create-binding.ts'
@@ -49,7 +43,6 @@ import {
 } from '../../kernel/support/typed-outcome.ts'
 import { canaryTokenOf } from '../../runtime/lab/db-row-canary-locate.ts'
 import type {
-  DbRowRead,
   DbRowTarget,
   DbSnapshotOwnershipContext,
   DbSnapshotReadOutcome,
@@ -61,6 +54,7 @@ import type { CausalArm } from './prove-arm-plan.ts'
 import type { ArmDispatch } from './prove-arm-sandwich.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
+import { signRoundDbFact, type RoundDbReadSlot } from './prove-db-bracket-seal.ts'
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -85,26 +79,6 @@ import { recordProveNote } from './prove-sandbox-api.ts'
 export const norm = (s: string): string => s.trim().toLowerCase()
 const keyOf = (r: { readonly table: string; readonly pk: string }): string =>
   JSON.stringify([r.table, r.pk])
-
-/**
- * Seal one read as the kernel's capture: a `complete` read gains its row count and its rows + frontier digest, and its
- * uncovered tables ride host-signed (`omittedTables`, AUDIT20 PR3) whenever it names one.
- */
-export function sealedCapture(read: DbRowRead): DbSnapshotCapture {
-  if (read.kind !== 'complete') return read
-  const { rows, links, omittedTables } = read
-  const digest = computeDbSnapshotDigest(rows, links)
-  const omitted = omittedTables.length === 0 ? {} : { omittedTables }
-  return { kind: 'complete', rows, links, ...omitted, rowCount: rows.length, digest }
-}
-
-/**
- * Which slot one round DB read is signed for: a bracket `phase` (`snapshotId` `<epochId>:<phase>`, its live ownership
- * digest pinned), or an unphased whole-scope read under its own `snapshotId` (no ownership plane is read).
- */
-export type RoundDbReadSlot =
-  | { readonly kind: 'phase'; readonly phase: DbSnapshotPhase }
-  | { readonly kind: 'scope'; readonly snapshotId: string }
 
 /**
  * Which axis the signed span sits on: the round's host ticks (every bracket the kernel orders against round stamps), or
@@ -143,35 +117,6 @@ export async function timedRoundDbRead<R>(
   return span === null ? null : { value, span, ticks: { start, end } }
 }
 
-/** What a signed fact carries of one read: its scope, its live ownership digest and its rows as read. */
-export type RoundDbReadBody = Pick<
-  DbSnapshotReadOutcome,
-  'catalogDigest' | 'tables' | 'ownershipDigest' | 'capture'
->
-
-/** Seal `body`'s capture and sign it for `slot` on `span` under the round's epoch key. */
-export function signRoundDbFact(
-  state: RoundState,
-  slot: RoundDbReadSlot,
-  span: HostDbRowSnapshotFact['span'],
-  body: RoundDbReadBody,
-): HostDbRowSnapshotFact {
-  const ledger = state.dbRowSnapshots
-  const phased = slot.kind === 'phase'
-  return signHostDbRowSnapshotFact(
-    {
-      snapshotId: phased ? `${ledger.epochId}:${slot.phase}` : slot.snapshotId,
-      epochId: ledger.epochId,
-      ...(phased ? { phase: slot.phase, ownershipDigest: body.ownershipDigest } : {}),
-      span,
-      catalogDigest: body.catalogDigest,
-      tables: body.tables,
-      capture: sealedCapture(body.capture),
-    },
-    ledger.signingKey,
-  )
-}
-
 /** One signed round DB read: the fact, the live plane it was read under, and its round ticks. */
 export interface RoundDbRead {
   readonly fact: HostDbRowSnapshotFact
@@ -192,7 +137,7 @@ export async function signRoundDbRead(
 ): Promise<RoundDbRead | null> {
   const timed = await timedRoundDbRead(core, state, axis, read)
   if (timed === null) return null
-  const fact = signRoundDbFact(state, slot, timed.span, timed.value)
+  const fact = signRoundDbFact(core, state, slot, timed.span, timed.value)
   return { fact, plane: timed.value, ticks: timed.ticks }
 }
 

@@ -27,6 +27,7 @@ import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/p
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const ORIGIN = 'https://app.fork-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -91,7 +92,7 @@ function roundTap() {
     originQuiesce: { kind: 'bound', assignmentOf: () => ASSIGNMENT },
   } as unknown as ProveHostCore
   const state = { session: 'r1:7', exchanges: [], seq: 0 } as unknown as RoundState
-  const tap = openPlaywrightRoundRecorder(core, state)
+  const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
   /** The page scope a `user.newPage()` opened in the calling async context rides. */
   const pageScope = () => liveJarScopeOf(RUN, tap, tap.scopeRef, CANONICAL_LOGIN)
   return { tap, pageScope }

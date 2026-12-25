@@ -6,7 +6,6 @@
  *
  * This is also the leaf the three drivers share (`driver.ts` imports them, so they import only its types).
  */
-import { createHash } from 'node:crypto'
 import { brandAcrossModuleCopies } from '../../../core/js/module-copy-brand.ts'
 import type { DbClientAuth, DbRelation } from '../db-plant.ts'
 
@@ -99,16 +98,6 @@ export function integerOf<K extends string>(row: StreamRecord<K>, key: K, what: 
   if (!INTEGER_TEXT.test(text))
     throw new DbPlantProtocolError(`${what}.${key}: expected integer text`)
   return BigInt(text)
-}
-
-/**
- * SHA-256 of `rows` as a sorted multiset: the engine's scan order never moves it, while a repeated row always does (a
- * combination of per-row hashes such as XOR would cancel a pair).
- */
-export function digestStreamRows(rows: readonly (readonly StreamCell[])[]): string {
-  const hash = createHash('sha256').update(`${rows.length}\n`)
-  for (const line of rows.map(row => JSON.stringify(row)).sort()) hash.update(`${line}\n`)
-  return hash.digest('hex')
 }
 
 // ------------------------------------------------------------------------------------------------ driver SQL text

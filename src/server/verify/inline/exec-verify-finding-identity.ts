@@ -1,6 +1,5 @@
 /**
- * Finding-identity helpers for inline verification (split from `exec-verify.ts`, which re-exports the
- * public surface): replay outcome status, verified-receipt CWE/severity binding, and agent-proof /
+ * Finding-identity helpers for inline verification (split from `exec-verify.ts`): replay outcome status, verified-receipt CWE/severity binding, and agent-proof /
  * async-OOB attribution templates.
  */
 import type { Finding, VerificationTier } from '../../../domain.ts'
@@ -16,7 +15,7 @@ import type { ProtocolRequestInput } from '../../protocol/operation-ir.ts'
 import { evaluateProofPromotion } from '../../oracle-spec.ts'
 import type { ProofReceipt, ReceiptVerification } from '../../proof-receipt.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
-import type { verifyReplaySpec } from '../replay/replay-verifier.ts'
+import type { ReplayVerificationResult } from '../replay/replay-verifier.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { Run } from '../../store.ts'
 import { confirmedCvssOf } from '../confirmed-finding-copy.ts'
@@ -62,8 +61,6 @@ export function buildTier3VerifyGateReq(
   }
 }
 
-export type ReplayVerificationResult = Awaited<ReturnType<typeof verifyReplaySpec>>
-
 /**
  * Returns true when this run has live runtime verification available (`kovo_verify` supported by
  * the active worker backend AND the run is NOT an offline / static-repo-only Tier 0 or `prepared`
@@ -92,8 +89,7 @@ export function deriveReplayOutcomeStatus(
   spec: DeclarativeReplaySpec,
   replay: ReplayVerificationResult,
 ) {
-  const staticSpec = spec.kind === 'static_ast_proof' ? spec : null
-  const isStaticAst = staticSpec !== null
+  const isStaticAst = spec.kind === 'static_ast_proof'
   const rawVerdict = replay.verdict as Finding['status']
   const finalStatus: Finding['status'] = isStaticAst
     ? rawVerdict === 'confirmed' || rawVerdict === 'static_verified'
@@ -108,7 +104,7 @@ export function deriveReplayOutcomeStatus(
       : finalStatus === 'confirmed'
         ? 'runtime_confirmed'
         : undefined
-  return { staticSpec, isStaticAst, finalStatus, verificationTier }
+  return { isStaticAst, finalStatus, verificationTier }
 }
 
 function extractSpecEndpointAndMethod(
@@ -358,7 +354,7 @@ export function agentProofAttribution(vulnClass: string): {
   return attributionFromTaxonomy(vulnClass)
 }
 
-export function serializeProofReceiptRow(pair: {
+function serializeProofReceiptRow(pair: {
   receipt: ProofReceipt
   verification: ReceiptVerification
 }): ReplayProofReceiptRow {

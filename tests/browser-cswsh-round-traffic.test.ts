@@ -8,11 +8,13 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { CROSS_SITE_CDP_MAX_RECORDS } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
 import {
-  attachCrossSiteWireRecorder,
   mergeCrossSiteWireLogs,
   type CrossSiteRecordedWireExchange,
+} from '../src/server/core/ports/browser-witness.ts'
+import {
+  attachCrossSiteWireRecorder,
   type CrossSiteWireRecorder,
-} from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+} from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
 import type {
   PlaywrightBrowserContext,
   PlaywrightLivePage,

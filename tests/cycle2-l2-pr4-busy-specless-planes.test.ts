@@ -91,7 +91,6 @@ function runtimeOf(brain: Brain | null, runScratchDir: string | null) {
     personas: PERSONAS,
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: testKernelPort({
-      prove: async i => ({ confirmed: false, oracle: i.oracle, reasonCode: 'insufficient' }),
       listOracles: () => ['cross_tenant_read'],
       runExploreScript: input => host.runExploreScript(input),
       runProofScript: input => host.runProofScript(input),

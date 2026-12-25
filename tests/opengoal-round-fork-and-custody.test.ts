@@ -222,7 +222,7 @@ test('(2) a failed probe2 leaves no pre-probe control tagged beside the restored
       throw new Error('socket closed')
     },
   }
-  const out = await settlementBrokersOf(round.state, ports).freshRebracket()(GOAL)
+  const out = await settlementBrokersOf(round.state, ports, { spent: false }).freshRebracket()(GOAL)
   assert.equal(out.kind, 'unavailable', JSON.stringify(out))
   assert.ok(round.wire.includes('anonymous PATCH 401'), round.wire.join(', '))
   assert.deepEqual(round.tags().slice(0, 2), before)
@@ -259,7 +259,9 @@ describe('(3) the fresh bracket of a multipart write', () => {
         return req.role === 'probe' ? probe : round.ports.sendHop(who, req)
       },
     }
-    const out = await settlementBrokersOf(round.state, ports).freshRebracket()(GOAL)
+    const out = await settlementBrokersOf(round.state, ports, { spent: false }).freshRebracket()(
+      GOAL,
+    )
     return { out, hops, old: mint.value }
   }
 
@@ -296,7 +298,9 @@ describe('(3) the fresh bracket is keyed on the operation, not the declared orac
     await round.send('owner', { method: 'GET', url: TARGET, role: 'beforeRead' })
     const sent = await round.send('attacker', reqOf(round.mint()))
     round.state.exchanges[round.state.exchanges.indexOf(sent)] = { ...sent, roleTag: 'probe' }
-    const out = await settlementBrokersOf(round.state, round.ports).freshRebracket()(GOAL)
+    const out = await settlementBrokersOf(round.state, round.ports, {
+      spent: false,
+    }).freshRebracket()(GOAL)
     return { out, wire: round.wire }
   }
   const probes = (wire: readonly string[], method: string) =>
@@ -330,7 +334,7 @@ describe('(4) NeedAnonControl custody of a write probe', () => {
   }
   const anonWrites = (wire: readonly string[]) => wire.filter(w => w.startsWith('anonymous PATCH'))
   const discharge = (round: Awaited<ReturnType<typeof openRound>>) =>
-    settlementBrokersOf(round.state, round.ports).anonControl()({
+    settlementBrokersOf(round.state, round.ports, { spent: false }).anonControl()({
       ...GOAL,
       tactic: 'NeedAnonControl',
     })

@@ -21,8 +21,9 @@
  * placement / saturation / transport: no verdict on the head) is a `retry` of the SAME one landing when the branch
  * carries own commits: `land()` re-enqueues the already-pulled tip with `preflightVerified: false`, so the merge train
  * re-runs the preflight review + merged-tree gate on it (never the LLM coding session). A `--target-branch` node has no
- * train: its `land()` is the resumed job-done chain + target fast-merge (never a landing on main). `PREFLIGHT_INFRA_SALVAGE_RETRY`
- * tags it in telemetry. Every preflight VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
+ * train: its `land` IS `resumeJobDone` (the resumed job-done chain + target fast-merge + the node's own promotion), whose
+ * `{ exit, detail }` is the node's verdict exactly like the deliverable retry below. `PREFLIGHT_INFRA_SALVAGE_RETRY` tags
+ * it in telemetry. Every preflight VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
  *
  * A `deliverable-check-infra-fault` row (the host deliverable gate named no verdict: saturated pool, checker exit 75 / 2,
  * timeout) is a `retry` of the WHOLE job-done chain, never a bare landing: every gate after the deliverable check
@@ -77,10 +78,13 @@ export interface NodeFailure {
   readonly landedOnMainline: boolean
   /** Lazily classify a `merge-failed` row (git diff for kernel scope); null when the row has no merge result. */
   readonly verdict: (() => MergeVerdict) | null
-  /** ONE landing of the unchanged branch through the run's lease gate; null = nothing can land (cmd / no row). */
+  /**
+   * ONE landing of the unchanged branch through the run's lease gate; null = nothing can land (cmd / no row). A
+   * `--target-branch` node passes `resumeJobDone` itself (same reference): it only lands through the resumed chain.
+   */
   readonly land: (() => Promise<{ exit: number; detail: string | null }>) | null
   /**
-   * A deliverable-fault retry: re-run job-done from the deliverable step (every later gate included) and land its
+   * An infra-fault retry: re-run job-done from the deliverable step (every later gate included) and land its
    * row through the first-pass landing path; resolves the settled row. null = unwired (the retry fails closed).
    */
   readonly resumeJobDone: (() => Promise<{ exit: number; detail: string | null }>) | null
@@ -309,8 +313,9 @@ export async function onDagNodeFailed(
   const ledgerErr = appendEarlyFailure(resolveKovoStateDir(env), rec)
   if (ledgerErr) say(`${PRE} DAG_EARLY_FAIL_LEDGER_FAILED id=${jobId} error=${ledgerErr}`)
   if (decision.kind === 'skip' || !f.land) return unchanged
-  if (decision.kind === 'retry' && f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL)
-    return resumeDeliverableRetry(jobId, f, { sha, commitsAhead }, say)
+  const resumes = f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL || f.land === f.resumeJobDone
+  if (decision.kind === 'retry' && resumes)
+    return resumeJobDoneRetry(jobId, f, { sha, commitsAhead }, say)
   if (decision.kind === 'retry')
     say(
       `${PRE} ${PREFLIGHT_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch} sha=${sha?.slice(0, 12) ?? '-'} ` +
@@ -330,17 +335,21 @@ export async function onDagNodeFailed(
 }
 
 /**
- * The deliverable infra-fault retry: job-done resumes at the deliverable step and its row settles through the
- * first-pass landing path. Its `{ exit, detail }` is the node's verdict verbatim (a checker FAIL or a later gate's
+ * The deliverable (or target-node preflight) infra-fault retry: job-done resumes at the deliverable step and its row
+ * settles through the first-pass landing path. Its `{ exit, detail }` is the node's verdict verbatim (a checker FAIL or a later gate's
  * failure is the branch's verdict; a second fault keeps the no-verdict infra exit); exit 0 = landed.
  */
-async function resumeDeliverableRetry(
+async function resumeJobDoneRetry(
   jobId: string,
   f: NodeFailure,
   facts: { sha: string | null; commitsAhead: number | null },
   say: (line: string) => void,
 ): Promise<SalvageOutcome> {
-  const tag = `${PRE} ${DELIVERABLE_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch}`
+  const name =
+    f.detail === PREFLIGHT_INFRA_FAULT
+      ? PREFLIGHT_INFRA_SALVAGE_RETRY
+      : DELIVERABLE_INFRA_SALVAGE_RETRY
+  const tag = `${PRE} ${name} id=${jobId} branch=${f.branch}`
   if (!f.resumeJobDone) {
     say(
       `${tag} skipped=resume-unwired (fail closed: never land a tip whose job-done gates did not run)`,

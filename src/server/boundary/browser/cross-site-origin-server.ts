@@ -27,14 +27,15 @@ import {
   type CrossSiteTls,
 } from './cross-site-proxy.ts'
 import {
-  attachCrossSiteWireRecorder,
   mergeCrossSiteWireLogs,
-  crossSiteCookieHmac,
-  crossSiteHostNow,
   type CrossSiteRecordedWireExchange,
   type CrossSiteWireLog,
+} from '../../core/ports/browser-witness.ts'
+import { crossSiteCookieHmac, crossSiteHostNow } from './browser-witness-wire-ledger.ts'
+import {
+  attachCrossSiteWireRecorder,
   type CrossSiteWireRecorder,
-} from './cross-site-wire-recorder.ts'
+} from './cross-site-ws-recorder.ts'
 import type { CrossSiteWsRecord } from './cross-site-ws-recorder.ts'
 import {
   newHardenedBrowserContext,

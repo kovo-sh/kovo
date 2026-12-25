@@ -241,6 +241,7 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
       lab.exec,
       { kind: 'kovo_lab', runId: 'run-g9' },
       signal,
+      new Set(),
     )
     assert.deepEqual(gaps, [])
     assert.deepEqual(

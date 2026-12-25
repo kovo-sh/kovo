@@ -11,10 +11,8 @@
  * No port, no target or no sanitizer is the reader's typed `available: false`, never raw text or an empty success.
  */
 import { setTimeout as sleep } from 'node:timers/promises'
-import {
-  crossSiteHostNow,
-  type CrossSiteHostSpan,
-} from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteHostSpan } from '../../core/ports/browser-witness.ts'
+import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import type {
   TargetLogQuery,
   TargetLogReaderPort,

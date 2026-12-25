@@ -138,8 +138,8 @@ export function evaluateSmokeLiveness(
       'proveCallsAttempted >= 1 && sandboxErrors === 0',
       `proveCallsAttempted=${t.proveCallsAttempted} sandboxErrors=${t.sandboxErrors}`,
       t.proveCallsAttempted === 0
-        ? 'the engine never called rt.kernel.prove: the kernel proof bridge is not wired'
-        : 'rt.kernel.prove threw: the proof bridge errors inside its sandbox',
+        ? 'the engine never called rt.kernel.runProofScript: the kernel proof bridge is not wired'
+        : 'rt.kernel.runProofScript threw: the proof bridge errors inside its sandbox',
     ),
     check(
       'clean_twin_zero_fp',

@@ -16,7 +16,7 @@ import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { sourceMassAssignPremise } from './prove-mass-assign-premise.ts'
-import { priorRunGrantEpochFacts } from './prove-origin-state-epoch.ts'
+import { priorRunGrantEpochFacts, roundEpochLedgerOf } from './prove-origin-state-epoch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
@@ -65,7 +65,8 @@ export function roundFreshPeerOf(
     ...runLog.map(x => norm(x.actor)),
     ...state.exchanges.map(e => norm(e.actorPersona)),
   ])
-  const epochs = new Set(priorRunGrantEpochFacts(core, probe.origin).map(e => norm(e.principal)))
+  const ledger = roundEpochLedgerOf(core, state.fork)
+  const epochs = new Set(priorRunGrantEpochFacts(ledger, probe.origin).map(e => norm(e.principal)))
   for (const p of core.personaMap.values()) {
     if (!p.authenticated || norm(p.id) === norm(principal.id)) continue
     if (norm(p.tenant) !== norm(principal.tenant) || norm(p.role) !== norm(principal.role)) continue

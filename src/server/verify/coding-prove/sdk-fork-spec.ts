@@ -9,10 +9,12 @@ import type { SdkMemberSpec } from './sdk-surface-types.ts'
 export const FORK_MEMBER: SdkMemberSpec = {
   type: '<T>(fn: () => Promise<T> | T) => Promise<T>',
   doc: [
-    "Run `fn`'s `fetch` / `kovo.sync` hops on a fresh copy of the booted target (always disposed), URLs unchanged.",
+    'Run `fn` (`fetch`, `kovo.sync`, `kovo.ws`, pages, `loginAs`) on a fresh copy of the booted target (always',
+    'disposed), URLs unchanged.',
     'A `kovo.prove` round on a forkable lab already runs on its own copy, and this call reuses it. In an explore round',
     'wrap the whole script (no request before it, none after it).',
-    '`kovo.ws` / `kovo.browser` inside it, or a run without a lab copy, reject (`fork_unavailable`).',
+    'A second approved origin inside it (`fork_scope_unsupported`), or a run without a lab copy (`fork_unavailable`),',
+    'rejects.',
   ],
   optional: false,
 }

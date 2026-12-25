@@ -123,6 +123,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean' = 'vulnerabl
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: () => {},
         storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {
@@ -132,6 +133,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean' = 'vulnerabl
           persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog, secrets: [] }),
         },
       },
+      counters,
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),

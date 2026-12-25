@@ -46,6 +46,7 @@ import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const APP = 'https://app.example'
 type Fn = (...a: unknown[]) => unknown
@@ -107,7 +108,7 @@ function roundOf(deleteIntent = false) {
     bindings: { adopted: [] },
     fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
-  const tap = openPlaywrightRoundRecorder(core, state)
+  const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
   return { core, state, tap, counters }
 }
 

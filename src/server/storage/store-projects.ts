@@ -212,10 +212,14 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
           const files = this.session.deleteRunRowsInTx(row.id, false)
           runCleanups.push({ runId: row.id, ...files })
         }
-        this.session.client.prepare(`DELETE FROM retest_runs WHERE project_id = ?`).run(projectId)
+        if (this.session.tableExists('retest_runs')) {
+          this.session.client.prepare(`DELETE FROM retest_runs WHERE project_id = ?`).run(projectId)
+        }
         this.session.client.prepare(`DELETE FROM personas WHERE project_id = ? AND workspace_id = ?`).run(projectId, this.session.workspace.id)
-        this.session.client.prepare(`DELETE FROM project_specs WHERE project_id = ?`).run(projectId)
-        this.session.client.prepare(`DELETE FROM project_assets WHERE project_id = ?`).run(projectId)
+        for (const table of ['project_specs', 'project_assets'] as const) {
+          if (!this.session.tableExists(table)) continue
+          this.session.client.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId)
+        }
         this.session.client.prepare(`DELETE FROM projects WHERE id = ? AND workspace_id = ?`).run(projectId, this.session.workspace.id)
       }
       this.session.event(null, 'project.deleted', `Deleted project ${existing.name}.`, {

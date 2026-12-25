@@ -164,11 +164,6 @@ async function runScriptedWorker(
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async i => ({
-        confirmed: false,
-        oracle: i.oracle,
-        reasonCode: 'insufficient_evidence',
-      }),
       listOracles: () => ['tenancy_canary'],
       runProofScript: async i => {
         proofs.push(i)

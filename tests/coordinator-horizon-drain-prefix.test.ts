@@ -65,6 +65,7 @@ after(() => {
 function horizonSeam(horizon: ReturnType<typeof createStallCreditedRunTimeHorizon>) {
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: () => undefined,
       listEndpoints: () => [],
@@ -269,11 +270,6 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
       factLogCount: () => 0,
     },
     kernel: {
-      prove: async input => ({
-        confirmed: false,
-        oracle: input.oracle,
-        reasonCode: 'insufficient',
-      }),
       listOracles: () => ['cross_tenant_read'],
       runProofScript: async input => ({ confirmed: false, oracle: input.oracle, round: 1 }),
       runExploreScript: async () => ({

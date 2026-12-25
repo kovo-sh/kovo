@@ -50,10 +50,10 @@ export interface SettlementCensusInput {
 }
 
 /**
- * Reconciled settlement denominators. `host` sums every run with readable host settlements per `source`: floor
- * differentials (host-only, no agent command), agent proof scripts and pre-tag `untagged` rows. `agentProve` compares
+ * Reconciled settlement denominators. `host` sums every run with readable host settlements per `source`: agent
+ * proof scripts and `untagged` rows (written before the tag, or by a retired source such as the pre-LLM floor). `agentProve` compares
  * transcript `kovo-run --prove` commands with host `agent_prove` settlements over the reconciled runs only (readable
- * transcript + host settlements + zero untagged rows), so floor rejections never enter the agent's denominator.
+ * transcript + host settlements + zero untagged rows), so a retired source's rejections never enter the agent's denominator.
  */
 export interface SettlementCensus {
   readonly host: { readonly runs: number } & Readonly<Record<SettlementSourceKey, SettlementTally>>

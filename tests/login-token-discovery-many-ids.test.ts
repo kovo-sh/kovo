@@ -1,6 +1,6 @@
 /**
- * A JSON login body that lists many short ids after its opaque bearer: the ids must not push the longer bearer out of
- * the bounded replay set, and none of them may ever become the bearer.
+ * A JSON login body that lists many ids before or after its opaque bearer: the ids must not push the bearer, longer or
+ * shorter than they are, out of the bounded replay set, and none of them may ever become the bearer.
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -16,6 +16,8 @@ const { maxReplayCandidates } = PERSONA_TOKEN_DISCOVERY_BUDGET
 
 /** 43 base64url chars, longer than a 36-char UUID; the fixed tail keeps it letter-and-digit mixed. */
 const opaqueBearer = () => `${randomBytes(30).toString('base64url')}a1B`
+/** 32 base64url chars, shorter than a UUID. */
+const shortBearer = () => `${randomBytes(21).toString('base64url')}a1Bc`
 const uuids = (count: number) => Array.from({ length: count }, () => randomUUID())
 
 /** Logs in with `body` against a target that accepts only `valid` as a bearer. */
@@ -41,29 +43,43 @@ async function login(body: unknown, valid: string | null, setCookie: boolean) {
 
 for (const count of [maxReplayCandidates - 1, maxReplayCandidates, maxReplayCandidates * 3]) {
   for (const setCookie of [false, true]) {
-    test(`a bearer followed by ${count} shorter ids is confirmed (Set-Cookie: ${setCookie})`, async () => {
-      const bearer = opaqueBearer()
-      const { result } = await login({ session: bearer, teams: uuids(count) }, bearer, setCookie)
-      const { session, tokenPath } = await result
-      assert.equal(session.headerType, 'bearer')
-      assert.equal(session.value, bearer)
-      assert.equal(tokenPath, 'session')
-    })
+    for (const [size, mint] of [
+      ['longer', opaqueBearer],
+      ['shorter', shortBearer],
+    ] as const) {
+      for (const order of ['before', 'after'] as const) {
+        test(`a ${size} bearer ${order} ${count} ids is confirmed (Set-Cookie: ${setCookie})`, async () => {
+          const bearer = mint()
+          const teams = uuids(count)
+          const body = order === 'before' ? { session: bearer, teams } : { teams, session: bearer }
+          const { session, tokenPath } = await (await login(body, bearer, setCookie)).result
+          assert.equal(session.headerType, 'bearer')
+          assert.equal(session.value, bearer)
+          assert.equal(tokenPath, 'session')
+        })
+      }
+    }
   }
 }
 
-test('clean twin: when no value works as a bearer, the login stays cookie-only or fails closed', async () => {
-  const body = { session: opaqueBearer(), teams: uuids(maxReplayCandidates) }
-  const withCookie = await login(body, null, true)
-  const { session, tokenPath } = await withCookie.result
-  assert.equal(session.headerType, 'cookie')
-  assert.equal(session.bundle?.headers?.Authorization, undefined)
-  assert.equal(tokenPath, null)
-  const values = new Set([body.session, ...body.teams])
-  const sent = new Set(withCookie.replayed.filter(bearer => bearer !== null && values.has(bearer)))
-  assert.equal(sent.size, maxReplayCandidates, 'the replay budget still bounds the values sent')
-  await assert.rejects((await login(body, null, false)).result, /none could be confirmed/)
-})
+for (const order of ['before', 'after'] as const) {
+  test(`clean twin: an opaque value ${order} many ids that no target accepts never becomes the bearer`, async () => {
+    const value = order === 'before' ? opaqueBearer() : shortBearer()
+    const teams = uuids(maxReplayCandidates)
+    const body = order === 'before' ? { session: value, teams } : { teams, session: value }
+    const withCookie = await login(body, null, true)
+    const { session, tokenPath } = await withCookie.result
+    assert.equal(session.headerType, 'cookie')
+    assert.equal(session.bundle?.headers?.Authorization, undefined)
+    assert.equal(tokenPath, null)
+    const values = new Set([value, ...teams])
+    const sent = new Set(
+      withCookie.replayed.filter(bearer => bearer !== null && values.has(bearer)),
+    )
+    assert.equal(sent.size, maxReplayCandidates, 'the replay budget still bounds the values sent')
+    await assert.rejects((await login(body, null, false)).result, /none could be confirmed/)
+  })
+}
 
 test('within the replay budget, short values are still replayed before long inline data', async () => {
   const image = randomBytes(3_000).toString('base64')

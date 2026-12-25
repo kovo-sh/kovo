@@ -43,6 +43,7 @@ import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/p
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const ORIGIN = 'https://app.anon-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -111,7 +112,7 @@ function roundTap(): LiveRoundTap {
     ),
   })
   const state = { session: 'r1:3', exchanges: [], seq: 0 } as unknown as RoundState
-  return openPlaywrightRoundRecorder(core, state)
+  return openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
 }
 
 /** The lease custody `openIsolatedLivePage` stamps over the page jar's session handle. */

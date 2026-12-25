@@ -30,7 +30,6 @@ import {
   recordedBrowserTraces,
   unboundBrowserTraces,
 } from './helpers/prove-browser-custody.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'https://app.fixture.test'
@@ -103,7 +102,6 @@ async function armedVisit(
   const url = `${ORIGIN}/notes/7`
   const api = createProveBrowserApi({
     browserPort: {
-      openLivePage: unexpectedRuntimeLivePage,
       visitPage: async () => visitResult(url, executed),
       runSession: async () => visitResult(url, executed),
     },

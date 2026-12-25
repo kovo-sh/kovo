@@ -208,7 +208,7 @@ test('seam port: a commit-registered credential is admitted on its own origin on
     v9ProveRoundBroker: { workerId: 'w-commit', broker },
   })
   const rounds = createSeamRoundCustody(
-    { runId: 'run-a', seam, bump: () => undefined },
+    { runId: 'run-a', seam, counters: new Map(), bump: () => undefined },
     async () => {
       throw new Error('no prove send in this test')
     },

@@ -121,11 +121,6 @@ function swarmRuntime(llm: SwarmLlmPort) {
       factLogCount: () => sends,
     },
     kernel: testKernelPort({
-      prove: async i => ({
-        confirmed: false,
-        oracle: i.oracle,
-        reasonCode: 'insufficient_evidence',
-      }),
       listOracles: () => ['bola'],
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

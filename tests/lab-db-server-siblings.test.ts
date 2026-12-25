@@ -210,7 +210,7 @@ describe('a MySQL server without MYSQL_DATABASE whose catalog cannot be listed r
         },
       })
       const scope = { kind: 'kovo_lab', runId: 'run-a' } as const
-      const found = await discoverKovoLabDbConnections(exec, scope, signal)
+      const found = await discoverKovoLabDbConnections(exec, scope, signal, new Set())
       assert.deepEqual(found.conns, [])
       assert.equal(found.gaps.length, 1)
       assert.equal(found.gaps[0]!.reason, 'db_unreachable')
@@ -229,6 +229,7 @@ describe('a MySQL server without MYSQL_DATABASE whose catalog cannot be listed r
       exec,
       { kind: 'kovo_lab', runId: 'run-a' },
       signal,
+      new Set(),
     )
     assert.deepEqual(found, { conns: [], gaps: [] })
   })

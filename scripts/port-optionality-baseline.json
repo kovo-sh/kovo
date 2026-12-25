@@ -28,10 +28,6 @@
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.spawn",
     "src/server/storage/oob-relay-types.ts:OobAcmeHooks.answerHttpChallenge",
     "src/server/storage/oob-relay-types.ts:OobAcmeHooks.renew",
-    "src/server/storage/repos/runs-claim.ts:AssignmentClaimStore.listChainSteps",
-    "src/server/storage/repos/runs-claim.ts:AssignmentClaimStore.refreshReadyChainSteps",
-    "src/server/storage/repos/runs-claim.ts:AssignmentClaimStore.run",
-    "src/server/storage/repos/runs-claim.ts:AssignmentClaimStore.updateChainStep",
     "src/server/verify/adjudicator/v11-claim-adjudicator.ts:V11KisSink.onResult"
   ]
 }

@@ -140,11 +140,6 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {}, // no durable run board in this harness
-        prove: async i => ({
-          confirmed: false,
-          oracle: i.oracle,
-          reasonCode: 'insufficient_evidence',
-        }),
         listOracles: () => ['bola'],
         runProofScript: async i => {
           proofs.push(i)

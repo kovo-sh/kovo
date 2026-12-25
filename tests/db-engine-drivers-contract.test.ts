@@ -17,7 +17,6 @@ import {
   DbPlantProtocolError,
   decodeStreamQuery,
   decodeStreamRows,
-  digestStreamRows,
   type StreamQuery,
 } from '../src/server/runtime/lab/db-engine/stream.ts'
 import type { DbConnection, DbEngine } from '../src/server/runtime/lab/db-plant.ts'
@@ -72,18 +71,6 @@ describe('row stream', () => {
     const bad = ['NULL', '', '{"a":1}', '["a"]', '["a","b","c"]', '["a",true]', '["a",["b"]]']
     for (const line of [...bad, '["a",1.5]', '["a",9007199254740993]', '["a","b"] x'])
       assert.throws(() => decodeStreamRows(`${line}\n`, 2, 't'), DbPlantProtocolError, line)
-  })
-
-  test('the digest is a multiset: order never moves it, a repeated or changed row does', () => {
-    const [a, b] = [
-      ['1', null],
-      ['1', 'null'],
-    ]
-    const digest = digestStreamRows([a, b])
-    assert.equal(digestStreamRows([b, a]), digest)
-    assert.notEqual(digestStreamRows([a, b, b]), digest)
-    assert.notEqual(digestStreamRows([a, a]), digestStreamRows([b, b]))
-    assert.notEqual(digestStreamRows([]), digestStreamRows([[]]))
   })
 
   test('no engine adds a count row, a nonce or an aggregate to its statement', () => {

@@ -1,21 +1,20 @@
 /**
- * Proof-round auto-fork (`layer: verify`): every proof round of a forkable lab runs its whole HTTP wire on ONE fresh fork
- * of `S_0`, so concurrent proofs never see each other's writes. The round's first canonical-origin hop, or an explicit
+ * Proof-round auto-fork (`layer: verify`): every proof round of a forkable lab runs its whole wire (`kovo.http`, `kovo.ws`,
+ * pages, cross-site pages, `user.loginAs`) on ONE fresh fork of `S_0`, so concurrent proofs never see each other's writes. The round's first canonical-origin hop, or an explicit
  * `kovo.fork(fn)`, whichever comes first, checks the fork out; both reach the same one, so `kovo.fork` is idempotent.
- * The fork serves the round's DB brackets (`roundDbUniverseOf` = `probe_fork`), role denials (`roundRoleWitnessesOf`) and
- * settlement, and is disposed when the round drains (`releaseRoundFork`).
+ * The fork serves the round's DB brackets (`roundDbUniverseOf` = `probe_fork`), role denials (`roundRoleWitnessesOf`),
+ * grant epochs (`roundEpochLedgerOf`) and settlement, and is disposed when the round drains (`releaseRoundFork`).
  *
  * A round stays on the live target only when the fork cannot carry it:
  *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
  *     unsettled reading such as a server no container holds): the live-write seal still guards such a round;
- *   - a plane no fork dial reroutes (`kovo.browser`, `kovo.ws`, `kovo.crossSite`, `user.loginAs`) ran first, the first
- *     hop left the target origin, or an FS sentinel listing already read the live drop dir. RESIDUAL DEBT: the browser
- *     planes leave this list once the scoped browser honors a fork dial;
+ *   - its first hop left the target origin, an FS sentinel listing already read the live drop dir, or a page opened on a
+ *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`);
  *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
  *     admission knows the live target's containers alone) or a boolean pair while a live DB statement journal is
  *     attached (no tap sees a fork's cloned server). Minted, by the script or by host settlement, before the first hop
  *     it pins the round live; minted after the auto-fork, the next hop refuses.
- * Such a plane or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks the round
+ * Such a hop, page or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks the round
  * {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
  * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
  *
@@ -34,6 +33,7 @@ import {
 } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProveForkRoleWitnesses, ProveForkUniverse } from './prove-host-ports.ts'
+import { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -164,6 +164,7 @@ function installProveFork(
     fork,
     dial,
     roles: openForkRoles(core, fork.forkId),
+    epochs: new OriginStateEpochLedger(n => core.onCounter?.(n)),
   }
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
   if (entry === 'auto') core.onCounter?.(`${FORK_COUNTER}.prove_auto_checked_out`)

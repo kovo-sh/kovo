@@ -33,7 +33,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO, roundBrowserApi } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { roundBrowserQuiesceOf } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
+import { roundBrowserOf } from '../src/server/verify/coding-prove/prove-round-browser.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
@@ -169,7 +169,7 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
     browser: page.runtime,
   } as unknown as V9Option7ExecutionSeam
   const custody = createSeamRoundCustody(
-    { runId: RUN, seam, bump: () => undefined },
+    { runId: RUN, seam, counters: new Map(), bump: () => undefined },
     async (...a) => {
       httpHolds.push(a[4])
       return { status: 200, headers: {}, body: '{}' }
@@ -201,13 +201,12 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
         null,
       ],
     )
-    const browser = roundBrowserApi(core.browser, op => op(), PROOF_ROUND_IO, {
+    const browser = roundBrowserApi(roundBrowserOf(core, state), op => op(), PROOF_ROUND_IO, {
       origin,
       origins: [origin],
       personas: ['alice'],
       emitCounter: () => undefined,
       custody: testBrowserCustody(),
-      quiesceOf: roundBrowserQuiesceOf(core, state),
     })
     return { state, browser }
   }

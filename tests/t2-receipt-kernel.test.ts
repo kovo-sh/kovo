@@ -25,7 +25,7 @@ import { test } from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Finding } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { bindConfirmedFindingIdentity } from '../src/server/verify/inline/exec-verify.ts'
+import { bindConfirmedFindingIdentity } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import {
   defaultHostMintedOracle,
   verifyReceipt,

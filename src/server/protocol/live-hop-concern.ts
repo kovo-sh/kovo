@@ -26,9 +26,9 @@ export type LiveHop = DistributiveOmit<EgressHop, 'dial'>
 
 const FORK_ADVICE =
   'It was not sent. Wrap the whole script (setup, probe, revert) in kovo.fork, or aim it at an account this round created.'
-/** `kovo.crossSite` never runs on a fork, so a cross-site hop has no fork to move to. */
+/** A cross-site page rides its round's own dial: on the live target of a forkable lab, no fork carries its pages. */
 const CROSS_SITE_ADVICE =
-  'It was not sent. Aim the page at a record or account this round created: a cross-site page never runs on a fork.'
+  "It was not sent. Aim the page at a record or account this round created: no fork carries this target's pages."
 
 const REFUSED: Readonly<Record<LiveHopConcern, string>> = {
   live_principal_write:
@@ -44,7 +44,7 @@ const REFUSED: Readonly<Record<LiveHopConcern, string>> = {
     'this WebSocket goes to the live target, this target can fork, and the host cannot read its client messages.',
 }
 
-/** A cross-site page's plane: it never runs on a fork. */
+/** A cross-site page's plane: `kovo.fork` moves it nowhere its round does not already run. */
 const isCrossSitePlane = (plane: EgressPlane): boolean =>
   plane === 'cross_site_http' || plane === 'cross_site_ws' || plane === 'cross_site_tunnel'
 

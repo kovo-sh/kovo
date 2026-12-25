@@ -45,7 +45,7 @@ import { cancelOobDrainForRun } from './orchestration/assignments/oob-drain.ts'
 import { OobRelay } from './storage/oob-relay.ts'
 import { assertValidRunId, InvalidRunIdError, RunContext } from './run-context.ts'
 import type { RunContextOptions, RunDrainReport } from './run-context.ts'
-import { resolveStorageMaintenancePolicy, StorageMaintenanceController } from './storage/storage-maintenance.ts'
+import { StorageMaintenanceController } from './storage/storage-maintenance.ts'
 import type { StorageMaintenanceOptions } from './storage/storage-maintenance.ts'
 import { dataDirectory, Store, store as legacyStore, type RecoveryReport, type Run } from './store.ts'
 
@@ -180,7 +180,7 @@ export class AppRuntime {
     this.maintenanceEnabled = options.maintenance !== false
     this.autoStartMaintenance = options.autoStartMaintenance ?? true
     this.autoRecoverStore = options.autoRecoverStore ?? true
-    this.maintenanceOptions = options.maintenance && typeof options.maintenance === 'object' ? options.maintenance : {}
+    this.maintenanceOptions = options.maintenance || { ttlRetention: { kind: 'from_env' } }
     this.storeInstance = options.store ?? null
     this.oobRelayInstance = options.oobRelay ?? options.canaryBroker?.oob ?? null
     this.canaryBrokerInstance = options.canaryBroker ?? null
@@ -272,7 +272,6 @@ export class AppRuntime {
   private createMaintenanceController(storeInstance: Store): StorageMaintenanceController {
     return new StorageMaintenanceController({
       ...this.maintenanceOptions,
-      ttlPolicy: resolveStorageMaintenancePolicy(this.maintenanceOptions.ttlPolicy, this.maintenanceOptions.env),
       store: storeInstance,
       dataDir: this.dataDir,
       // The DooD run-scratch parent (`<containerScratchDir>/runs`) is off the data dir: sweep + retain it too.

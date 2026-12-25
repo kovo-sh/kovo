@@ -16,6 +16,7 @@ import type {
 import type { V9ProveRoundBroker } from '../index.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { assertNever } from '../../run-status.ts'
+import type { BrowserQuiesceOf } from '../../boundary/browser/wire-tap.ts'
 import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
@@ -75,7 +76,7 @@ function seamWebsocketPort(st: SeamKernelState, leases: RoundLeases | null): Pro
 
 /**
  * The seam's `kovo.browser` binding: each round opens the run's ONE broker-proxied `ScopedBrowser` on its own quiesce
- * admission, so a page subrequest to an origin the round holds re-enters the round's lease ({@link roundHopAdmission})
+ * admission and universe, so a page subrequest to an origin the round holds re-enters the round's lease ({@link roundHopAdmission})
  * instead of parking behind it until the visit aborts.
  */
 function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): ProveBrowserBinding {
@@ -84,8 +85,8 @@ function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): Pr
   const crossOriginRead = st.seam.v9CrossOriginRead ?? null
   return {
     kind: 'bound',
-    forRound: quiesceOf =>
-      withBrowserQuiesce(browser, async origin => {
+    forRound: (quiesceOf, universe) => {
+      const admit: BrowserQuiesceOf = async origin => {
         // Every page hop carries its round's host stamps: its custody (a shared explore page write meets the recon
         // guard) and the round itself (the page's refusals latch with the round's, whichever jar the page rides).
         const quiesce = await quiesceOf(origin)
@@ -94,7 +95,9 @@ function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): Pr
           hopCustody: quiesce.hopCustody,
           round: quiesce.round,
         }
-      }),
+      }
+      return withBrowserQuiesce(browser, admit, universe)
+    },
     // The CORS browser witness: the run browser's Mode 2 cross-site read, seeding only the read persona's own cookies.
     crossOriginRead: crossOriginRead
       ? { kind: 'bound', read: crossOriginRead }

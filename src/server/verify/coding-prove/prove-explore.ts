@@ -83,8 +83,7 @@ import {
   openExploreState,
   type KovoExploreState,
 } from './prove-explore-state.ts'
-import type { ProveBrowserBinding } from './prove-host-core.ts'
-import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
+import type { RoundBrowser } from './prove-round-browser.ts'
 import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
@@ -722,7 +721,7 @@ export type RoundCallGate = <T>(op: () => Promise<T>) => Promise<T>
  * error — never an HTTP GET passed off as a rendered visit.
  */
 export function roundBrowserApi(
-  binding: ProveBrowserBinding,
+  browser: RoundBrowser,
   gate: RoundCallGate,
   /** The round io: an explore round's `browserScratch` persists per-visit HAR JSONL + DOM snapshots. */
   io: ExploreRoundIo,
@@ -732,30 +731,28 @@ export function roundBrowserApi(
   > & {
     readonly origin: string
     readonly origins: Iterable<string>
-    /** The round's quiesce admission of every page subrequest (`roundBrowserQuiesceOf`). */
-    readonly quiesceOf: ProveRoundQuiesceOf
   },
 ): ProveBrowserApi {
-  const { origin, origins, quiesceOf, ...options } = scope
+  const { origin, origins, ...options } = scope
   const others = [...origins].filter(o => o !== origin && isCanonicalHttpOrigin(o))
   let api: ProveBrowserApi
-  switch (binding.kind) {
+  switch (browser.kind) {
     case 'bound':
       api = createProveBrowserApi({
         ...options,
-        browserPort: binding.forRound(quiesceOf),
+        browserPort: browser.port,
         allowedOrigins: [origin, ...others],
         onCapturedExchange: io.onBrowserExchange,
         ...(io.browserScratch ? { scratch: io.browserScratch } : {}),
       })
       break
     case 'unavailable': {
-      const unavailable = browserUnavailable(options.emitCounter, binding.reason)
+      const unavailable = browserUnavailable(options.emitCounter, browser.reason)
       api = { visit: unavailable, session: unavailable }
       break
     }
     default:
-      return assertNever(binding, 'ProveBrowserBinding')
+      return assertNever(browser, 'RoundBrowser')
   }
   return Object.freeze({
     visit: (...a: Parameters<ProveBrowserApi['visit']>) => gate(() => api.visit(...a)),

@@ -282,11 +282,6 @@ async function runEngine(
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
-      prove: async input => ({
-        confirmed: false,
-        oracle: input.oracle,
-        reasonCode: 'insufficient',
-      }),
       listOracles: () => [],
       runProofScript: async (input: ProofScriptInput) => {
         return confirmOracles.has(input.oracle)

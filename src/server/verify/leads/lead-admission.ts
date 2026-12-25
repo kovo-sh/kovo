@@ -13,7 +13,8 @@
  *      is kernel-refuted in the SAME oracle, nor integrity-failed or a
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
  *      oracle: a family premise refutation speaks for its family, a wire / custody failure for every family. A host
- *      setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing;
+ *      setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle also
+ *      holds the lead back, but is no refutation either (`wireVetoes`);
  *   4. on an access-control / tenancy capsule (`anonVetoScopeOf`), no sealed anonymous 2xx served substantive data
  *      on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
@@ -34,16 +35,11 @@ import {
 } from '../../../lead.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import {
-  assessWireEffectWitness,
-  type WireEffectFact,
-} from '../../kernel/causal/wire-effect-witness.ts'
 import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import {
   authDenialOf,
-  exchangeIsPostRedirectGet,
   foldOutcome,
   foldStatus,
   outcomeIsAuthDenial,
@@ -62,7 +58,6 @@ import {
   type RejectCodeWitnessContext,
 } from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import {
   anonVetoScopeOf,
   isAnonymousKisFact,
@@ -73,11 +68,12 @@ import {
   type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
+import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
 import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
 import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
 import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
-import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { stageEReadingOf, type StageEReading } from './stage-e-reading.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
@@ -164,12 +160,12 @@ export interface WireVetoedOperation extends LeadOperation {
 export interface WireLeadSelection {
   readonly leads: readonly KernelRejectLead[]
   readonly drops: ReadonlyMap<WireLeadDrop, number>
-  /** Rejected capsules whose refutation / integrity failure suppresses their operation (any family). */
+  /** Rejected capsules whose refutation, integrity failure or Stage E gap suppresses their operation (any family). */
   readonly refutingCapsules: number
   /**
    * Every object of an (operation, oracle) dropped as `operation_kernel_refuted` / `operation_anon_2xx` that left no lead of its own:
-   * the post-loop review never argues a source-only claim of that question there. A setup gap, an unserved probe or an
-   * inadmissible reject class is no veto.
+   * the post-loop review never argues a source-only claim of that question there. A setup gap (a
+   * Stage E one included, though it still drops the lead), an unserved probe or an inadmissible reject class is no veto.
    */
   readonly wireVetoes: readonly WireVetoedOperation[]
 }
@@ -251,6 +247,8 @@ interface BoundRowSummary {
   readonly cls: LeadRejectClass
   /** What this rejection refutes (`refutationKeysOf`): nothing, its own oracle, or every oracle (wire / custody). */
   readonly refutes: RowRefutation
+  /** Which oracles' leads on the object it holds back (`leadHoldOf`): at least what it refutes. */
+  readonly holdsLeads: RowRefutation
   /** The probe is a live authenticated Post-Redirect-Get `302`/`303` mutation (`isLivePrgProbe`). */
   readonly probeLivePrg: boolean
   /** The probe's exact request target (`exactTargetKey`). */
@@ -278,51 +276,6 @@ interface WireLeadRowSummary {
   readonly bound: BoundRowSummary | null
 }
 
-/**
- * A KIS fact as a Stage E capsule fact. A broker-cut body (`x-kovo-truncated`, G4) is no complete custody: its text is
- * `null`, so a truncated read never refutes nor hides a canary.
- */
-function wireEffectFactOf(f: KisFact): WireEffectFact {
-  const cut = carriesBrokerCutMark(f.responseHeaders)
-  const json = f.responseJson !== undefined ? JSON.stringify(f.responseJson) : null
-  return {
-    exchangeId: f.exchangeId,
-    method: f.method,
-    status: f.status,
-    sentOrder: typeof f.sentOrder === 'number' ? f.sentOrder : null,
-    doneOrder: typeof f.doneOrder === 'number' ? f.doneOrder : null,
-    responseText: cut ? null : typeof f.responseBody === 'string' ? f.responseBody : json,
-  }
-}
-
-/**
- * Kernel Stage E over a recorded `write`-mode capsule carrying a host `mutationCanary` and an after-read: `true` on
- * any Stage E drop (fail closed) — the canary never persisted (the clean-twin no-op write decoy), pre-existed, or the
- * capsule is unordered / unsealed / malformed. The before-read is `claims.before`, else a replay-safe read
- * `claims.anchor` (an owner-setup write never is one).
- */
-function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
-  const canary = s.claims.mutationCanary
-  if (s.claims.mode !== 'write' || canary === undefined || !s.claims.after) return false
-  const fact = (id: string | null | undefined): KisFact | undefined =>
-    id ? s.facts.find(f => f.exchangeId === id) : undefined
-  const probe = fact(s.claims.probe)
-  if (!probe || isReplaySafeReadMethod(probe.method)) return false
-  const after = fact(s.claims.after)
-  // CE-11: a markup after-read binds the canary to state only when a distinct named principal reads it; the prober's
-  // own session (a Post-Redirect-Get flash echo of its submitted input) or an anonymous read never does.
-  if (after && (rowCode(s) === MARKUP_READBACK_UNBOUND || isMarkupRead(after)))
-    if (isAnonymousKisFact(s, after) || after.actorPersona === probe.actorPersona) return true
-  const before = fact(s.claims.before) ?? fact(s.claims.anchor)
-  const stage = assessWireEffectWitness({
-    beforeRead: before && isReplaySafeReadMethod(before.method) ? wireEffectFactOf(before) : null,
-    probe: wireEffectFactOf(probe),
-    afterRead: after ? wireEffectFactOf(after) : null,
-    mutationCanary: canary,
-  })
-  return stage.kind === 'drop'
-}
-
 /** Persisted tags of the tenancy exchange family, whose kernel codes need `tenancySetupGapOf`. */
 const isTenancyCapsule = (s: KernelInputSnapshotV1): boolean =>
   s.causal === undefined && (s.oracle === 'tenancy_canary' || s.oracle === 'matrix_sweep')
@@ -345,15 +298,6 @@ function rowCode(s: KernelInputSnapshotV1): string {
   return gap ?? code
 }
 
-const MARKUP_READBACK_UNBOUND = 'markup_readback_unbound'
-
-/** A sealed read whose complete body is markup (no decoded or parseable JSON; a broker-cut body is no custody). */
-function isMarkupRead(f: KisFact): boolean {
-  if (f.responseJson !== undefined || typeof f.responseBody !== 'string') return false
-  if (carriesBrokerCutMark(f.responseHeaders) || parseJsonSafe(f.responseBody).ok) return false
-  return responseLeaves({ body: f.responseBody, json: undefined }, 'folded').kind === 'markup'
-}
-
 /**
  * A complete bodyless `204` write: no response body or decoded JSON, no broker cut, and the capsule seals no
  * before/after readback (the app exposes no HTTP-readable state delta for Tier 1 to bind).
@@ -373,15 +317,32 @@ function isBodyless204WriteNoReadback(s: KernelInputSnapshotV1, probe: KisFact):
 
 /**
  * A rejection's refutation reach: a lattice `refuted` premise speaks for its own oracle only (a public owner anchor
- * refutes a tenancy claim, never an access-control one); an integrity failure or a Stage E wire-effect drop (the write
- * never persisted) is a wire / custody fact that speaks for every oracle.
+ * refutes a tenancy claim, never an access-control one); an integrity failure or a Stage E refutation (the write never
+ * persisted) is a wire / custody fact that speaks for every oracle. A Stage E gap refutes nothing (`leadHoldOf`).
  */
 type RowRefutation = 'none' | 'own_oracle' | 'every_oracle'
-function refutationOf(s: KernelInputSnapshotV1, cls: LeadRejectClass): RowRefutation {
+function refutationOf(
+  s: KernelInputSnapshotV1,
+  cls: LeadRejectClass,
+  stageE: StageEReading,
+): RowRefutation {
   // A host gap carries no kernel verdict: it can never refute (nor poison) what a sealed attempt claims.
   if (s.outcome !== 'rejected' || s.custody !== undefined) return 'none'
-  if (cls === 'integrity' || wireEffectRefutes(s)) return 'every_oracle'
+  if (cls === 'integrity' || stageE === 'refuted') return 'every_oracle'
   return cls === 'refuted' ? 'own_oracle' : 'none'
+}
+
+/**
+ * How far a rejection holds back sealed leads (fail closed): its refutation, or every oracle when Stage E could not
+ * settle the write. Only the refutation itself is ever exported as a `wireVetoes` entry.
+ */
+function leadHoldOf(
+  s: KernelInputSnapshotV1,
+  refutes: RowRefutation,
+  stageE: StageEReading,
+): RowRefutation {
+  const isGap = s.outcome === 'rejected' && s.custody === undefined && stageE === 'unsettled'
+  return isGap ? 'every_oracle' : refutes
 }
 
 /** Every anonymous sealed fact on the row's operation: its probe, same-operation facts, or the capsule's anon arm. */
@@ -405,13 +366,13 @@ function redirectTargetOf(f: KisFact): string | null {
 }
 
 /**
- * A `302` / `303` write that committed: a Post-Redirect-Get bounce (`exchangeIsPostRedirectGet`: same-origin, neither a
- * login sink nor a canonical path move), or any other non-login `302` / `303` whose effect a sealed readback proves
+ * A `302` / `303` write that committed: a Post-Redirect-Get bounce (`redirectAcknowledgesWrite`: same-origin, neither
+ * a login sink nor a canonical path move), or any other non-login `302` / `303` whose effect a sealed readback proves
  * (`wireEffectOf`, the thin wire's own reading): an app may redirect a landed write to another origin or to a prefixed
  * path. Without that delta such a redirect proves nothing (the server may have answered before routing).
  */
 function isCommittedRedirect(s: KernelInputSnapshotV1, probe: KisFact): boolean {
-  if (exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return true
+  if (redirectAcknowledgesWrite(probe)) return true
   if (probe.status !== 302 && probe.status !== 303) return false
   return wireEffectOf(s, probe)?.kind === 'state_delta'
 }
@@ -466,7 +427,10 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       s.policyPremise !== undefined &&
       s.policyPremise.hostVerified === true,
   }
-  const cls = classifyKernelRejectCode(rowCode(s), witness)
+  const code = rowCode(s)
+  const cls = classifyKernelRejectCode(code, witness)
+  const stageE = stageEReadingOf(s, code)
+  const refutes = refutationOf(s, cls, stageE)
   const space = op.indexOf(' ')
   const target = exactTargetOf(s, probe)
   const scopedOut = [probe, ...sameOp]
@@ -486,7 +450,8 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     target,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
     cls,
-    refutes: refutationOf(s, cls),
+    refutes,
+    holdsLeads: leadHoldOf(s, refutes, stageE),
     probeLivePrg: isLivePrgProbe(s, probe, anon),
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
@@ -553,9 +518,13 @@ function isRefuted(refuted: ReadonlySet<string>, oracle: string, b: BoundRowSumm
 const witnessObjectKey = (oracle: string, b: BoundRowSummary): string =>
   JSON.stringify([oracle, b.op, b.probeActorPersona, b.target.path, b.target.object])
 
-/** The keys a refuting row poisons (`[]` when it refutes nothing). */
-function refutationKeysOf(r: WireLeadRowSummary, b: BoundRowSummary): readonly string[] {
-  switch (b.refutes) {
+/** The keys a row poisons at the given reach (`[]` at `none`). */
+function refutationKeysOf(
+  r: WireLeadRowSummary,
+  b: BoundRowSummary,
+  reach: RowRefutation,
+): readonly string[] {
+  switch (reach) {
     case 'none':
       return []
     case 'own_oracle':
@@ -563,7 +532,7 @@ function refutationKeysOf(r: WireLeadRowSummary, b: BoundRowSummary): readonly s
     case 'every_oracle':
       return poisonedObjectsOf(b).map(object => refutationKey(null, b, object))
     default:
-      return assertNever(b.refutes, 'RowRefutation')
+      return assertNever(reach, 'RowRefutation')
   }
 }
 
@@ -601,7 +570,7 @@ export interface WireLeadAccumulator {
  */
 const judgedAttempt = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
   r.kernelJudged &&
-  (r.outcome === 'confirmed' || b.refutes !== 'none' || !isHardDropRejectClass(b.cls))
+  (r.outcome === 'confirmed' || b.holdsLeads !== 'none' || !isHardDropRejectClass(b.cls))
 
 export function createWireLeadAccumulator(): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []
@@ -624,8 +593,9 @@ function selectFromSummaries(
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
-  const refuting = live.filter(({ b }) => b.refutes !== 'none')
-  const refuted = new Set(refuting.flatMap(({ r, b }) => refutationKeysOf(r, b)))
+  const holding = live.filter(({ b }) => b.holdsLeads !== 'none')
+  const held = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.holdsLeads)))
+  const refuted = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.refutes)))
   const anonPublic = new Map<string, AnonServe[]>()
   for (const serve of live.flatMap(({ b }) => b.anonServedTargets))
     anonPublic.set(serve.target, [...(anonPublic.get(serve.target) ?? []), serve])
@@ -684,6 +654,8 @@ function selectFromSummaries(
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
     else if (b.anonVeto === 'access_control_or_tenancy' && servedAnonTo(b))
       veto('operation_anon_2xx')
+    // Held by a Stage E gap alone: no lead rests on it, but the wire refuted nothing, so it is no veto.
+    else if (isRefuted(held, r.oracle, b)) count('operation_kernel_refuted')
     else if (pick !== undefined && objects.has(object)) count('duplicate_operation')
     else if (pick !== undefined) {
       objects.add(object)
@@ -720,7 +692,7 @@ function selectFromSummaries(
   )
   // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
   const wireVetoes = [...vetoed.values()].flatMap(v => (byClaim.has(v.claim) ? [] : [v.veto]))
-  return { leads, drops, refutingCapsules: refuting.length, wireVetoes }
+  return { leads, drops, refutingCapsules: holding.length, wireVetoes }
 }
 
 /** The pure pre-close selector: one open lead per (operation, oracle) (every admitted lead, uncapped). */

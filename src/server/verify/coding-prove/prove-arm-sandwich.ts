@@ -9,6 +9,10 @@
  *   per proof round, `RoundState.exchanges`), so R2 re-derives and re-dispatches its own arms and never cites an R1 arm
  *   exchange. An adopted exchange that is not on the round's own transcript fails closed (`foreign_round_exchange`).
  *
+ * A universal round hides one candidate's `control` tags from the next (`prove-candidate-role-slots.ts`): the candidate
+ * that demands such an arm itself adopts the dispatched original back into its slot, tag included, so a refuter never
+ * stops vetoing because a sibling sent it first.
+ *
  * A round may re-send its probe (`opengoal-settlement-brokers.ts` `rebracket`), which starts a new bracket: every demand
  * of the earlier one is dropped ({@link resetSandwichLedger}), and a `post_probe` arm adopts only an exchange the host
  * sequenced after the round's current `probe` (an earlier one is refused and the arm is sent anew).
@@ -31,7 +35,7 @@ export type SandwichArmOutcome<A extends AnyCausalArm = AnyCausalArm> =
 export type ArmDispatch<A extends AnyCausalArm> = (arm: A) => Promise<RecordedRoundExchange>
 
 /** A round's own transcript (`RoundState.exchanges`): the ledger key and the adopted-exchange membership set. */
-export type ArmRoundTranscript = readonly RecordedRoundExchange[]
+export type ArmRoundTranscript = RecordedRoundExchange[]
 
 /** Each round's dispatched demands (dropped with the round's transcript): the structural 1-per-demand bound. */
 const LEDGER_BY_ROUND = new WeakMap<
@@ -61,6 +65,24 @@ const precedesCurrentProbe = (
   arm.placement === 'post_probe' && round.some(e => e.roleTag === 'probe' && exchange.seq <= e.seq)
 
 const demandIdOf = (arm: AnyCausalArm): string => `${arm.code}\0${arm.demandKey}`
+
+/** Whether the round's current bracket already dispatched `arm`: demanding it again adopts that exchange. */
+export const roundHoldsArm = (round: ArmRoundTranscript, arm: AnyCausalArm): boolean =>
+  LEDGER_BY_ROUND.get(round)?.has(demandIdOf(arm)) ?? false
+
+/** The round holds `exchange`: as dispatched, or as the untagged copy of a `control` arm, put back as dispatched. */
+function heldByRound(
+  round: ArmRoundTranscript,
+  arm: AnyCausalArm,
+  exchange: RecordedRoundExchange,
+): boolean {
+  if (round.includes(exchange)) return true
+  if (arm.role !== 'control') return false
+  const at = round.findIndex(e => e.exchangeId === exchange.exchangeId && e.roleTag === undefined)
+  if (at < 0) return false
+  round[at] = exchange
+  return true
+}
 
 /**
  * Dispatch `plan`'s arms in order on the round owning `round` (its transcript) (sequential: each arm's host order precedes the next). A failed
@@ -111,7 +133,7 @@ async function adoptedOutcome<A extends AnyCausalArm>(
   } catch (error) {
     return { kind: 'failed', arm, reason: 'send_failed', error }
   }
-  if (!round.includes(exchange)) {
+  if (!heldByRound(round, arm, exchange)) {
     plan.onCounter('coding_prove.causal_arm.foreign_round_exchange')
     return { kind: 'failed', arm, reason: 'foreign_round_exchange', error: null }
   }
