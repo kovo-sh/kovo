@@ -43,6 +43,7 @@ import { armPlannedNegControls } from '../prove-neg-control-planner.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { roundBrowserOf, type RoundBrowserPort } from '../prove-round-browser.ts'
 import type { RoundState } from '../prove-round-state.ts'
+import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 
 /** A round without a sealable variant (or judged on its script pages alone) sends nothing: its builder names the gap. */
 export const prepare: ArmPrepare = async ctx => {
@@ -72,11 +73,35 @@ function browserWitnessOf(
     case 'open_redirect':
       return liveNavWitnessOf(core, state, arms)
     case 'cors_credentialed_read':
-      return corsReadWitnessOf(core, state, arms.sealed, async () =>
-        hopLoginUniverseOf(await openPageDialOf(core, state)),
-      )
+      return corsWitnessOf(core, state, arms)
     default:
       return assertNever(arms, 'header_contract mode')
+  }
+}
+
+/**
+ * The cross-origin read on the arms' own copy of the target. A copy no page can open on (`openPageDialOf` refuses a
+ * forked round whose fork carries no pages) is a gap, as for a sealed arm below: the kernel keeps its rejection and the
+ * runner replays a host-forked round live. Any other throw stays a host defect.
+ */
+async function corsWitnessOf(
+  core: ProveHostCore,
+  state: RoundState,
+  { sealed }: Extract<JudgeableArms, { readonly mode: 'cors_credentialed_read' }>,
+): Promise<HeaderContractWitness> {
+  try {
+    return await corsReadWitnessOf(core, state, sealed, async () =>
+      hopLoginUniverseOf(await openPageDialOf(core, state)),
+    )
+  } catch (err) {
+    // Round cancellation stays a cancellation.
+    effectiveRoundSignal(state.signal).throwIfAborted()
+    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
+    core.onCounter?.('coding_prove.cors_browser_witness.cors_browser_page_refused')
+    return {
+      kind: 'none',
+      gap: `host browser witness: cors_browser_page_refused (${err.message})`,
+    }
   }
 }
 
