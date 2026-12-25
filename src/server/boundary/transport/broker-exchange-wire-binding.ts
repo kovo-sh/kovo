@@ -105,18 +105,30 @@ export abstract class BrokerWireBindingBase extends BrokerExchangeStagesBase {
         },
       },
     )
-    const bodyCarriers = bound.carriers.filter(c => c !== 'header')
-    if (jar && bodyCarriers.length > 0)
+    if (jar) this.emitBodySpliced(jar.runId, s.url.origin, hop.method, bound, storage)
+    return bound
+  }
+
+  /** `broker.csrf.body_spliced`: the binder put a carrier into this hop's body (never alters the exchange). */
+  private emitBodySpliced(
+    runId: string,
+    origin: string,
+    method: string,
+    { body, carriers }: CsrfCarrierBinding,
+    storage: Grant['storage'],
+  ): void {
+    const bodyCarriers = carriers.filter(c => c !== 'header')
+    if (bodyCarriers.length === 0) return
+    try {
       storage?.event(
-        jar.runId === 'default' ? null : jar.runId,
+        runId === 'default' ? null : runId,
         'broker.csrf.body_spliced',
         'Anti-forgery carrier spliced into the request body.',
-        {
-          ...{ origin: s.url.origin, method: hop.method, carriers: bodyCarriers },
-          bodyBytes: Buffer.byteLength(bound.body ?? ''),
-        },
+        { origin, method, carriers: bodyCarriers, bodyBytes: Buffer.byteLength(body ?? '') },
       )
-    return bound
+    } catch {
+      /* telemetry is best-effort and must never alter the exchange (e.g. a run with no durable row) */
+    }
   }
 
   protected abstract applyLabTraceIdHeader(

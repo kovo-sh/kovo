@@ -37,7 +37,7 @@ interface Received {
 }
 
 /** A broker whose session jar already holds the page's token, and the bytes the origin receives from it. */
-async function loopback(t: TestContext) {
+async function loopback(t: TestContext, onEvent: (kind: string) => void = () => undefined) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const received: Received[] = []
@@ -63,7 +63,10 @@ async function loopback(t: TestContext) {
     ...{ canRead: (o: string) => o === origin, audit: () => undefined, personas: new Map() },
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     storage: {
-      event: (_run: string | null, kind: string) => void events.push(kind),
+      event: (_run: string | null, kind: string) => {
+        events.push(kind)
+        onEvent(kind)
+      },
     } as unknown as NonNullable<Grant['storage']>,
   }
   const broker = new RequestBroker({ rejectUnauthorized: false, transportConfig: { http2: false } })
@@ -115,6 +118,15 @@ describe('byte-splice CSRF binding over a real loopback', () => {
     const own = `t=a%20b&${FIELD}=${encodeURIComponent(echoed)}&z=%7e`
     for (const req of [{ body: own }, { bodyBase64: b64(own) }])
       assert.equal((await send(req, FORM)).body.toString(), `t=a%20b&${FIELD}=${TOKEN}&z=%7e`)
+  })
+
+  test('a run log that refuses the splice event never fails the write', async t => {
+    const { send, events } = await loopback(t, kind => {
+      if (kind === 'broker.csrf.body_spliced') throw new Error('FOREIGN KEY constraint failed')
+    })
+    const got = await send({ body: 'title=a%20b' }, FORM)
+    assert.equal(got.body.toString(), `title=a%20b&${FIELD}=${TOKEN}`)
+    assert.ok(events.includes('broker.csrf.body_spliced'))
   })
 
   test('JSON keeps 64-bit integers, whitespace, repeated and non-ASCII keys', async t => {
