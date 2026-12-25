@@ -204,7 +204,8 @@ function attachLeadRoute(
   if (at !== null || words.length > 0)
     return refuse('takes only --route and --oracle: the lead keeps its text and its anchor')
   if (route === null) return refuse(`missing --route: ${LEAD_ROUTE_HINT}`)
-  if (!isOneEndpoint(route)) return refuse(`--route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`)
+  if (!isOneEndpoint(route))
+    return refuse(`--route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`)
   const out = board.leads.attachRoute(seq, workerId, lead => {
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
     return board.postLead(workerId, lead.targetArea, board.uncutTextOf(lead), anchor, routePath)

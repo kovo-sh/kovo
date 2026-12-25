@@ -77,6 +77,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
     const usageVerbs = [...usage.text.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
     assert.deepEqual(usageVerbs.sort(), [
       'acquit',
+      'attach',
       'claim',
       'fact',
       'lead',

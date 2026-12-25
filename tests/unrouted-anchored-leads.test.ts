@@ -13,7 +13,10 @@ import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { verifierBoardLines } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import { ROUTE_LEDGER_FILE, RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import {
+  ROUTE_LEDGER_FILE,
+  RunSurfaceAdapter,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -170,7 +173,10 @@ describe('kovo-board attach', () => {
     assert.deepEqual(h.states(), ['routed', 'open'])
     assert.deepEqual(h.openSeqs(), [2])
     assert.equal(h.counters.get('board.lead_route_attached'), 1)
-    assert.match(h.ok('w3', 'claim', '2'), /at src\/notes\.ts:3: body is stored raw\n[^]*save\(body\)/)
+    assert.match(
+      h.ok('w3', 'claim', '2'),
+      /at src\/notes\.ts:3: body is stored raw\n[^]*save\(body\)/,
+    )
     h.refused('w3', /#1 is already settled: routed as #2/, 'claim', '1')
     assert.deepEqual(h.intake(), ['unrouted_board_lead', `${ROUTE} stored_xss`])
   })
@@ -182,7 +188,13 @@ describe('kovo-board attach', () => {
     h.ok('w2', 'claim', '1')
     h.sent('w2', 'r2')
     h.refused('w3', /#1 is claimed by w2; nothing was attached/, 'attach', '1', ...ATTACH)
-    const wire = (round: string) => ['--basis', 'wire', '--round', round, 'the other org is refused']
+    const wire = (round: string) => [
+      '--basis',
+      'wire',
+      '--round',
+      round,
+      'the other org is refused',
+    ]
     h.refused('w2', /names no route.*attach its route first/, 'acquit', '1', ...wire('r2'))
     assert.match(h.ok('w2', 'attach', '1', ...ATTACH), /\(claimed by w2\)$/)
     h.refused('w2', /recorded no exchange of your explore round r1/, 'acquit', '2', ...wire('r1'))
@@ -200,7 +212,10 @@ describe('kovo-board attach', () => {
       ...{ operationKey: parseSourceOperationKey(ROUTE)!, origin: toCanonicalOrigin(ORIGIN) },
     })
     assert.deepEqual(h.openSeqs(), [1])
-    assert.match(h.ok('w2', 'attach', '1', ...ATTACH), /\(confirmed stored_xss \(receipt rcpt-1\)\)$/)
+    assert.match(
+      h.ok('w2', 'attach', '1', ...ATTACH),
+      /\(confirmed stored_xss \(receipt rcpt-1\)\)$/,
+    )
     assert.deepEqual(h.openSeqs(), [])
   })
 
@@ -226,7 +241,11 @@ describe('kovo-board attach', () => {
   })
 
   it('#14 is a lead number in a direct bash call, never a comment', () => {
-    const parsed = parseCodingSwarmCommand(`kovo-board attach #14 --route '${ROUTE}'`, undefined, 'execute')
+    const parsed = parseCodingSwarmCommand(
+      `kovo-board attach #14 --route '${ROUTE}'`,
+      undefined,
+      'execute',
+    )
     assert.ok(JSON.stringify(parsed).includes('"#14"'), JSON.stringify(parsed))
   })
 })
