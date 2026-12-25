@@ -175,11 +175,7 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
           { ...conviction, label, executedBranchData: data, executedBranchPolicy: policy },
           offerOf(OFFERED),
         )
-        assert.equal(
-          r.kind,
-          contradicts ? 'fact_rejected' : 'parsed',
-          `${label} ${data} ${policy}`,
-        )
+        assert.equal(r.kind, contradicts ? 'fact_rejected' : 'parsed', `${label} ${data} ${policy}`)
       }
 })
 

@@ -357,7 +357,10 @@ test('TP control: same_entity_read_restricted + a consistent span-claim check st
   assert.equal(checks, 1)
   assert.equal(summary.judged, 1)
   // Offline replay (no model client): the settled verdict stays a function of the recorded reply alone.
-  assert.equal((await passOf(tp, () => truthConviction(tp), SCRIPTED_SPAN_CLAIMS)).summary.judged, 1)
+  assert.equal(
+    (await passOf(tp, () => truthConviction(tp), SCRIPTED_SPAN_CLAIMS)).summary.judged,
+    1,
+  )
 })
 
 test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the grader flags a twin conviction', async t => {

@@ -117,7 +117,10 @@ type SelfContradictionReason = keyof typeof SELF_CONTRADICTIONS
  * A `submit_verdict` call rejected on its structured facts, never a reply the host gate settles. `not_offered` and
  * `missing_role` can be corrected; `self_contradiction` admits the access is open, and that admission stands.
  */
-export type StructuredFactRejection = { readonly kind: 'fact_rejected'; readonly detail: string } & (
+export type StructuredFactRejection = {
+  readonly kind: 'fact_rejected'
+  readonly detail: string
+} & (
   | { readonly fault: 'not_offered'; readonly reason: NotOfferedReason }
   | { readonly fault: 'self_contradiction'; readonly reason: SelfContradictionReason }
   | { readonly fault: 'missing_role'; readonly reason: 'missing_citation_role' }

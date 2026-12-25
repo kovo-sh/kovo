@@ -243,7 +243,10 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   }
   const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' } as const
   const unguardedOnly = reply.citations.map(c => ({ ...c, role: 'unguarded_path' as const }))
-  assert.equal(reasonOf({ reply: { platformGlobalAuthority: 'checked_and_held' } }), 'fact_rejected')
+  assert.equal(
+    reasonOf({ reply: { platformGlobalAuthority: 'checked_and_held' } }),
+    'fact_rejected',
+  )
   assert.equal(reasonOf({ reply: writeBasis }), 'fact_rejected')
   assert.equal(reasonOf({ reply: writeBasis, operation: 'write' }), 'judged')
   assert.equal(reasonOf({ reply: { violationCase: ' ' } }), 'blank_argument')

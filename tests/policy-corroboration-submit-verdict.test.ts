@@ -159,7 +159,12 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${rejection.reason}: d\\)`))
   }
   const malformed = submitVerdictRejectionText(
-    { kind: 'fact_rejected', fault: 'not_offered', reason: 'platform_global_authority_not_offered', detail: 'd' },
+    {
+      kind: 'fact_rejected',
+      fault: 'not_offered',
+      reason: 'platform_global_authority_not_offered',
+      detail: 'd',
+    },
     offerOf(OFFERED),
   )
   assert.ok(malformed.includes('platformGlobalAuthority'))

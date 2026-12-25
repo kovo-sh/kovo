@@ -560,7 +560,12 @@ async function reviewSource(
 ): Promise<LeadJudgedOutcome> {
   const { subject, vulnClass, premise, unproved } = sourceCase
   const operation = `${subject.method.toUpperCase()} ${subject.pathTemplate}`
-  const outcome = await adjudicate(pass, { brief, probe }, { kind: 'source_only', operation }, count)
+  const outcome = await adjudicate(
+    pass,
+    { brief, probe },
+    { kind: 'source_only', operation },
+    count,
+  )
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(sourceCase),
     vulnClass,
