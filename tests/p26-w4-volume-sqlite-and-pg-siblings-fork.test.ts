@@ -29,6 +29,7 @@ import {
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { forkVolumeMountArgs } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import type { LabVolumeCloneContent } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
 import type {
@@ -299,7 +300,11 @@ async function routerHarness(
   )
   const started: LabUniverseMembers[] = []
   const drops: string[] = []
-  const clones: { readonly from: string; readonly data: LabPrimaryVolume }[] = []
+  const clones: {
+    readonly from: string
+    readonly data: LabPrimaryVolume
+    readonly content: LabVolumeCloneContent
+  }[] = []
   const handle: LabUniverseForkHandle = {
     forkId: 'kovo-fork-00112233aabbccdd',
     backend: 'sqlite_tmpfs',
@@ -321,8 +326,8 @@ async function routerHarness(
     exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },
     discover: async () => opts.discovery,
     volumes: {
-      clone: async (_runId, data, fromVolume) => {
-        clones.push({ from: fromVolume, data })
+      clone: async (_runId, data, fromVolume, _image, _signal, content) => {
+        clones.push({ from: fromVolume, data, content })
         return CLONE
       },
     },
@@ -364,26 +369,12 @@ for (const [label, env] of [
     const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
     assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
     if (outcome.kind !== 'forked') return
-    assert.deepEqual(h.clones, [{ from: VOLUME.volumeName, data: VOLUME }])
-    const helpers = h.calls.filter(argv => argv[0] === 'run' && argv[1] === '--rm')
-    for (const argv of helpers) {
-      assertSandboxRuleArgv(argv, 'lab')
-      assert.ok(
-        argv.includes(CLONE_MOUNT) && !argv.includes(LIVE_MOUNT),
-        'helpers touch only the clone',
-      )
-      assert.equal(argv[argv.indexOf('--network') + 1], 'none')
-    }
-    assert.deepEqual(
-      helpers.map(argv => argv.slice(argv.indexOf('kovo-lab-img-app-aabbccdd00:local') + 1)),
-      [
-        ['-f', '--', '/app/data/app.db-wal', '/app/data/app.db-shm', '/app/data/app.db-journal'],
-        ['-f', '--', '/app/data/kovo-fork-00112233aabbccdd.sqlite', '/app/data/app.db'],
-      ],
-    )
-    assert.deepEqual(
-      helpers.map(argv => argv[argv.indexOf('--entrypoint') + 1]),
-      ['rm', 'mv'],
+    const forkFile = '/app/data/kovo-fork-00112233aabbccdd.sqlite'
+    const content = { kind: 'sqlite_fork', liveFile: '/app/data/app.db', forkFile } as const
+    assert.deepEqual(h.clones, [{ from: VOLUME.volumeName, data: VOLUME, content }])
+    assert.ok(
+      !h.calls.some(argv => argv[0] === 'run' && argv[1] === '--rm'),
+      'the clone itself installs the snapshot: no second helper',
     )
     const run = h.calls.find(argv => argv[0] === 'run' && argv[1] === '-d')
     assert.ok(run)
@@ -392,11 +383,6 @@ for (const [label, env] of [
     assert.ok(!run.some(arg => arg.includes(VOLUME.volumeName)), 'the live volume is never mounted')
     for (const [key, value] of Object.entries(env))
       assert.ok(run.includes(`${key}=${value}`), 'env verbatim')
-    assert.ok(
-      h.calls.indexOf(run) > h.calls.indexOf(helpers.at(-1) ?? []),
-      'snapshot installed before launch',
-    )
-
     await outcome.fork.dispose()
     const removed = h.calls.findIndex(argv => argv[0] === 'volume' && argv[1] === 'rm')
     assert.deepEqual(h.calls[removed], ['volume', 'rm', '--force', '--', CLONE.volumeName])
