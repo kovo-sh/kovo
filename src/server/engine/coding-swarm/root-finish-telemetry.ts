@@ -32,6 +32,7 @@ import type {
 } from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
+import type { UnprovedTally } from './unproved-operations.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -195,7 +196,7 @@ export interface RootFooterFacts {
   readonly refusedWrites: number
   /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
   readonly anchoredDirs: AnchoredDirShare
-  /** Raw surface-ledger counts, `route_ledger` through `unvisited_graph_files` (see `rootFooterSegments` for what is elided). */
+  /** Raw surface-ledger counts, `unproved_*` and `route_ledger` through `unvisited_graph_files` (see `rootFooterSegments` for what is elided). */
   readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
@@ -238,6 +239,17 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
+/** The `unproved_*` segments, each elided (lossless) at zero. */
+function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
+  const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
+  const crossPersona = `unproved_cross_persona_2xx=${reads + writes} (reads=${reads} writes=${writes})`
+  return [
+    ...counted('unproved_source_routes', u.sourceRoutes),
+    ...spaced('unproved_cross_persona_2xx', reads + writes === 0 ? '' : crossPersona),
+    ...counted('unproved_delete_beside_collection_403', u.deleteBesideCollection403),
+  ]
+}
+
 /** `unvisited_graph_dirs=<n>/<indexed> unvisited_graph_files=<n>/<indexed>`, zeros included; elided without a graph. */
 const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
   g === null
@@ -254,7 +266,7 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
       ]
 
 /**
- * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `uncollected_reports`,
+ * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `unproved_*`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
  * `unvisited_graph_*` on a run without a code graph). `active_provers`, `proves_run`,
@@ -271,6 +283,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('active_finders', f.activeModes.finder),
     { key: 'active_provers', text: `active_provers=${f.activeModes.prover}` },
     ...openLeadSegment(f.unassignedLeads),
+    ...unprovedSegments(f.surface.unproved),
     {
       key: 'idle_worker_slots',
       text: `idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)}`,
@@ -324,9 +337,17 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** Open work the Root can act on now (`unassigned_leads` is elided at zero): repeated on every delta until zero. */
+/** Open work the Root can act on now, repeated on every delta until zero (all but `idle_worker_slots` elide at zero). */
+const STANDING_WORK: ReadonlySet<RootFooterKey> = new Set([
+  'unassigned_leads',
+  'unproved_source_routes',
+  'unproved_cross_persona_2xx',
+  'unproved_delete_beside_collection_403',
+  'idle_worker_slots',
+])
+
 const standsOpen = ({ key, text }: RootFooterSegment): boolean =>
-  key === 'unassigned_leads' || (key === 'idle_worker_slots' && text !== 'idle_worker_slots=0')
+  STANDING_WORK.has(key) && text !== 'idle_worker_slots=0'
 
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
 export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }

@@ -8,6 +8,12 @@ import type {
 import { toCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 
 export const EMPTY_TALLY: RouteLedgerTally = {
+  unproved: {
+    sourceRoutes: 0,
+    crossPersonaReads: 0,
+    crossPersonaWrites: 0,
+    deleteBesideCollection403: 0,
+  },
   discovered: 0,
   wireSent: 0,
   unsent: 0,
@@ -21,6 +27,9 @@ export const EMPTY_TALLY: RouteLedgerTally = {
 export const EMPTY_COVERAGE: RouteCoverageFacts = {
   operations: [],
   mounts: [],
+  unproved_source_routes: [],
+  unproved_cross_persona_2xx: [],
+  unproved_delete_beside_collection_403: [],
   declared_spec_ops: 0,
   unanchored_sibling_files: [],
   unvisited_graph_dirs: null,

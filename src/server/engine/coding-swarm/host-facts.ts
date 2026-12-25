@@ -11,6 +11,9 @@ export type RootFooterKey =
   | 'active_finders'
   | 'active_provers'
   | 'unassigned_leads'
+  | 'unproved_source_routes'
+  | 'unproved_cross_persona_2xx'
+  | 'unproved_delete_beside_collection_403'
   | 'idle_worker_slots'
   | 'max_children'
   | 'uncollected_reports'
@@ -42,6 +45,10 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_finders: 'running finders',
   active_provers: 'running provers',
   unassigned_leads: 'unclaimed, unsettled leads (untagged: names no oracle)',
+  unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
+  unproved_cross_persona_2xx: 'operations with no kernel prove yet that answered two or more personas 2xx',
+  unproved_delete_beside_collection_403:
+    'item DELETE operations with no kernel prove yet whose parent collection answered a persona 403',
   idle_worker_slots: 'free sub-worker slots',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'reports wait_for_workers has not delivered',
@@ -70,8 +77,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unvisited_graph_files: 'the same, by file',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
-    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs and each unanchored_sibling_files / ' +
-    'unvisited_graph_* path (jq it)',
+    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each unproved_* row and ' +
+    'each unanchored_sibling_files / unvisited_graph_* path (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
@@ -84,7 +91,7 @@ export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, non-zero ' +
-    'unassigned_leads and idle_worker_slots, and changed facts ' +
+    'unassigned_leads, unproved_* and idle_worker_slots, and changed facts ' +
     '(one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )
