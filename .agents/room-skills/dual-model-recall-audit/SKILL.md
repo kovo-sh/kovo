@@ -22,7 +22,7 @@ Raise live Critical+High recall at strict `0.0%` clean-twin FP by fixing whole c
 ## Step 2 — Fresh Neon High falsifier
 
 - Spawn a fresh ephemeral read-only Neon (`--model neon --mode research --allow-gemini-research`) with the input isolation of [council-plan](../council-plan/SKILL.md) Step 4b: pass only the hunt report and the cited code, never the hunter's commentary.
-- It reads each full enclosing function on `main` and grades every row `TAKE`, `AMEND`, `DROP` or `NEON-ADDITION` (a class it found itself), dropping any row whose fix would confirm a clean twin.
+- It reads each full enclosing function on `main` and grades every row `TAKE`, `AMEND`, `DROP` or `NEON-ADDITION` (a class it found itself), dropping any row whose fix would confirm a clean twin. A representation-bug row also names the branded type or tagged union that makes the bug a compile error ([seam-port-adts.md](../../rules/seam-port-adts.md) items 5–6); logic and budget misses need none.
 - Each taken class is consolidated whole: delete duplicate normalizers and silent drops on that path instead of adding a seam, add a `<5s` TP-twin and clean-twin guard ([test-ladder.md](../../rules/test-ladder.md) Rung 1), and split non-kernel work from kernel work, which goes only through the R3-05 lane ([r3-05-kernel-review.md](../../rules/r3-05-kernel-review.md)).
 
 ## Step 3 — Verify and close
