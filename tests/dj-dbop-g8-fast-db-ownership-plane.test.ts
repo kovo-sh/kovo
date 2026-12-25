@@ -649,11 +649,7 @@ describe('G8: identity-table read bracket peer own row (prove-db-read-bracket)',
     const r = await proveAccountRead(t, 'vulnerable', 'frontier_only')
     assert.equal(r.out.confirmed, false, dump(r))
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
-    assert.equal(
-      r.counters.get('coding_prove.db_row_bracket.peer_row_discovery.found'),
-      1,
-      dump(r),
-    )
+    assert.equal(r.counters.get('coding_prove.db_row_bracket.peer_row_discovery.found'), 1, dump(r))
     assert.equal(r.counters.get('coding_prove.db_row_read.peer_own_sent'), 1, dump(r))
     const premise = 'causal_prior_grant_unproven:fresh_tenant_unattested'
     assert.equal(r.counters.get(`coding_prove.db_row_read.vetoed.${premise}`), 1, dump(r))

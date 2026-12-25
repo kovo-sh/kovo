@@ -641,10 +641,8 @@ export async function armDbRowDiffRequest(
   // A deleted target never earns a state transition, and a window read with every bracketed row gone walks no frontier.
   // Rule E: a body-value write, a delete too, credits only on its peer twin's own move, read by the window's first read.
   const windowed =
-    scope.slot === 'body_value' ||
-    bracketTargetRowOf(state, 's3Persist', scope.target) !== null
-  if (own !== null && windowed)
-    await sendPeerTransitionWindow(core, state, own, signal)
+    scope.slot === 'body_value' || bracketTargetRowOf(state, 's3Persist', scope.target) !== null
+  if (own !== null && windowed) await sendPeerTransitionWindow(core, state, own, signal)
   const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }

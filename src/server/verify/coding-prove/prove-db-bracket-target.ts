@@ -41,7 +41,8 @@ function fkAncestorsOf(read: CompleteRead, from: DbRowTarget): ReadonlySet<strin
     const row = rows.get(key)
     if (row === undefined) continue
     for (const { table, column, refTable } of read.fkEdges) {
-      const value = table === row.table ? row.cells.find(c => c.column === column)?.value : undefined
+      const value =
+        table === row.table ? row.cells.find(c => c.column === column)?.value : undefined
       if (value?.kind !== 'text') continue
       const parent = rowKey({ table: refTable, pk: value.spelling })
       if (reached.has(parent) || !rows.has(parent)) continue
