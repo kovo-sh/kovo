@@ -23,7 +23,7 @@ function escalationPort() {
   return createConfirmedEscalation({
     bump: () => {},
     roleDenials: () => [],
-    obligations: () => [],
+    operations: () => [],
     runway: () => ({ spendUsd: 0, budgetUsd: null, elapsedSec: 0, remainingSec: null }),
     responseBodyOf: () => null,
   })

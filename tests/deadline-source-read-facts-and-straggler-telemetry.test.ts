@@ -31,6 +31,7 @@ import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -119,7 +120,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'deadline-src-reads-'))
     dirs.push(scratch)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '', coverage: null } as const,
+      role: { kind: 'subworker', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),
@@ -167,14 +168,7 @@ function rootHarness(activeChildren: () => number) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0.5,
     elapsedSec: () => 60,
     counter: name => void counters.push(name),

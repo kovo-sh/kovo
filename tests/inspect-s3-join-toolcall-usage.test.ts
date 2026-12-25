@@ -38,7 +38,7 @@ import {
 } from '../src/server/engine/live-transcript-writer.ts'
 import { readTurnUsage } from '../src/server/core/usage/turn-usage.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
@@ -112,6 +112,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       personas: [{ id: 'a', authenticated: true, tenant: 't1', role: null }],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: {
+        drainProofs: noOpenRounds,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
         listOracles: () => ['tenancy_canary'],
@@ -130,7 +131,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       surface: { read: () => null },
     }
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '', coverage: null } as const,
+      role: { kind: 'subworker', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

@@ -23,6 +23,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-settlement-clock.ts'
 import { settlementTransportRejection } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 
@@ -48,14 +49,7 @@ function harness() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),

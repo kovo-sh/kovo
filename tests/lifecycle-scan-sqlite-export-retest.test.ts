@@ -51,6 +51,7 @@ import {
 } from './helpers/universal-prove-loopback.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-lc7f3a90d2e1' },
@@ -122,6 +123,7 @@ async function proveAndPersist(t: TestContext, origin: string) {
     {
       runId: run.id,
       seam: {
+        frontierStore: NO_FRONTIER_STORE,
         hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,

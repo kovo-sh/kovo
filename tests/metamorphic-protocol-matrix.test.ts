@@ -11,6 +11,7 @@
  *   5. A logout form ahead of the edit form changes no verdict, and no form token crosses sessions.
  * Rows the kernel does not confirm yet are pinned by reason in `RECALL_FRONTIER` (shrink-only); clean twins have no pins.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,7 +24,7 @@ import {
   writeSurfaceTopologyDocs,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   bindingName,
   compileProofScript,
@@ -74,6 +75,8 @@ import {
 import { rootCaller } from './helpers/route-hops.ts'
 import type { SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { checkShardBudget, startShardCpuClock } from './helpers/shard-cpu-budget.ts'
+import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
+import type { SurfaceDiscoverySource } from '../src/server/core/coverage/surface-ledger-types.ts'
 
 /**
  * About twice the file's thread CPU at reference speed: 11.7-14.0s measured on a host 1.6-1.9x slower than the reference
@@ -189,11 +192,17 @@ describe('metamorphic protocol matrix', () => {
 
 describe('a deployment mount changes no discovery fact and no verdict', () => {
   type RouteId = ProtocolRow['route']
+  /** The collection as the surface ledger keys it: parameter names erased. */
+  const collectionOf = (route: RouteId): string => sourceSpelling(route).replaceAll(/:\w+/g, ':id')
 
-  /** The discovered operations under the origin that named each. */
-  const byOrigin = ({ discoveredRoutes }: ReturnType<SwarmRouteLedger['coverage']>) => {
-    const out: Partial<Record<(typeof discoveredRoutes)[number]['origin'], string[]>> = {}
-    for (const { op, origin } of discoveredRoutes) (out[origin] ??= []).push(op)
+  /** The discovered operations under what named each first. */
+  const byFirstSource = (at: Pick<RunSurfaceAdapter, 'coverage'>) => {
+    const out: Partial<Record<SurfaceDiscoverySource, string[]>> = {}
+    for (const {
+      op,
+      sources: [first],
+    } of discoveredRoutes(at))
+      (out[first!] ??= []).push(op)
     return out
   }
 
@@ -218,12 +227,18 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
       const counts = new Map<string, number>()
       const counter = (name: string, delta = 1): void =>
         void counts.set(name, (counts.get(name) ?? 0) + delta)
-      const ledger = new SwarmRouteLedger({
+      const ledger = new RunSurfaceAdapter({
+        ledger: new RunSurfaceLedger(),
         target: `${origin}${mount}/`,
         counter,
         personas: rt.personas,
         onAnomaly: () => {},
       })
+      /** The surface as it is now, whatever is recorded later. */
+      const surfaceNow = () => {
+        const now = ledger.coverage()
+        return { coverage: () => now }
+      }
       const unsubscribe = rt.hopTap.subscribe(hop => ledger.recordHop(hop))
       const sink = new SourceRouteSink()
       try {
@@ -234,7 +249,7 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
         const sourceRoute = `GET ${sourceSpelling(route)}/:id/export ${ROUTER_FILE}:2`
         const registered = sink.registerRoutes('root', sourceRoute)
         assert.equal(registered.kind, 'registered', JSON.stringify(registered))
-        const boot = ledger.coverage()
+        const boot = surfaceNow()
 
         // One explore round reads the served spec and sends the collection as documented, and below the mount.
         const paths = [...new Set([`${mount}/openapi.json`, served, `${mount}${served}`])]
@@ -259,15 +274,15 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
           plane: planeDir,
         })
         assert.equal(counts.get('route_ledger.served_spec_documents'), 1)
-        const explored = ledger.coverage()
+        const explored = surfaceNow()
 
         // The proof joins the source route to the base path the wire showed, never to the test's own mount constant.
-        const exemplar = explored.liveRoutes.find(r =>
+        const exemplar = liveRoutes(explored).find(r =>
           r.liveExemplar?.endsWith(served),
         )?.liveExemplar
-        assert.ok(exemplar, JSON.stringify(explored.liveRoutes))
-        const [attested = ''] = byOrigin(explored).source_attested ?? []
-        const template = `${exemplar}${attested.slice(`GET ${sourceSpelling(route)}`.length)}`
+        assert.ok(exemplar, JSON.stringify(liveRoutes(explored)))
+        const [attested = ''] = byFirstSource(explored).source_attested ?? []
+        const template = `${exemplar}${attested.slice(`GET ${collectionOf(route)}`.length)}`
         const proof = {
           oracle: 'tenancy_canary',
           mode: 'read',
@@ -279,7 +294,7 @@ kovo.bind({ beforeRead: await owner.fetch(url) })
 await kovo.diff({ probe: () => peer.fetch(url) })`,
         } as const
         const vulnerable = await rt.kernel.runProofScript(proof)
-        return { proof, vulnerable, boot, explored, proved: ledger.coverage() }
+        return { proof, vulnerable, boot, explored, proved: surfaceNow() }
       } finally {
         sink.dispose()
         unsubscribe()
@@ -295,27 +310,27 @@ await kovo.diff({ probe: () => peer.fetch(url) })`,
   type Round = Awaited<ReturnType<typeof fullRound>>
 
   const liveBelow = (round: Round, route: RouteId) =>
-    round.proved.liveRoutes.map(({ op, statuses }) => {
+    liveRoutes(round.proved).map(({ op, statuses }) => {
       const [method, path = ''] = op.split(' ')
       const { mount } = TOPOLOGY[route]
       assert.ok(path.startsWith(`${mount}/`), `${op} is live outside ${mount}/`)
       return { op: `${method} ${path.slice(mount.length)}`, statuses }
     })
 
-  /** What the documents and the source name is listed verbatim, whatever the mount answered. */
+  /** What the documents and the source name is listed on its own path, whatever the mount answered. */
   function assertDiscovered({ boot, explored, proved }: Round, route: RouteId): void {
-    const collection = sourceSpelling(route)
+    const collection = collectionOf(route)
     const known = {
       declared_spec: [`GET ${collection}/:id`, `GET ${collection}`, `POST ${collection}`],
       source_attested: [`GET ${collection}/:id/export`],
     }
-    assert.deepEqual(byOrigin(boot), known)
-    assert.deepEqual(byOrigin(explored), {
+    assert.deepEqual(byFirstSource(boot), known)
+    assert.deepEqual(byFirstSource(explored), {
       ...known,
       served_spec: [`GET ${collection}/:id/history`],
     })
-    assert.deepEqual(proved.discoveredRoutes, explored.discoveredRoutes)
-    assert.ok(proved.liveRoutes.length >= 2, JSON.stringify(proved.liveRoutes))
+    assert.deepEqual(discoveredRoutes(proved), discoveredRoutes(explored))
+    assert.ok(liveRoutes(proved).length >= 2, JSON.stringify(liveRoutes(proved)))
   }
 
   it('a source-only export confirms on app-a and is refused on app-b, alike on every topology', async t => {
@@ -332,13 +347,18 @@ await kovo.diff({ probe: () => peer.fetch(url) })`,
       assert.equal(round.clean.reasonCode, 'probe_not_ok_or_empty_data')
     }
     // Behind the mount the documented spelling only drew a 404: it is listed as sent, beside the route that answered.
-    const documented = `GET ${sourceSpelling('ctx_mount')}`
-    const sent = mounted.round.explored.sentRoutes.find(r => r.op === documented)
+    const documented = `GET ${collectionOf('ctx_mount')}`
+    const sent = sentRoutes(mounted.round.explored).find(r => r.op === documented)
     assert.deepEqual(
       sent?.sightings.map(s => s.status),
       [404],
     )
-    assert.deepEqual(liveBelow(mounted.round, 'ctx_mount'), liveBelow(root.round, 'root'))
+    // First-seen order differs: at the root the documents named the collection before any answer.
+    const byOp = (a: { op: string }, b: { op: string }) => a.op.localeCompare(b.op)
+    assert.deepEqual(
+      liveBelow(mounted.round, 'ctx_mount').sort(byOp),
+      liveBelow(root.round, 'root').sort(byOp),
+    )
   })
 })
 

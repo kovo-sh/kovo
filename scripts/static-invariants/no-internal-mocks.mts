@@ -109,7 +109,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'origin-quiesce-anti-abuse-exclusive': 1,
   'p2-2d4a1-algebraic-eval-adapter': 1,
   'p2-2d4a2-observational-quotient-adapter': 1,
-  'p26-w2-live-source-modules-and-boot-openapi': 1,
   'password-canary-isolated-persona-mint': 1,
   'persona-sign-in-defaults': 1,
   'personas-expose-role-label': 1,

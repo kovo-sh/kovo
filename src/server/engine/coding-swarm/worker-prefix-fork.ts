@@ -79,14 +79,18 @@ export interface AttemptGroupMember {
 /** A member's boarded confirmation (the board's `confirmed` event). */
 type AttemptConfirmation = Pick<
   Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>,
-  'workerId' | 'oracle' | 'operationKey'
+  'workerId' | 'oracle' | 'operationKey' | 'origin'
 >
 
-/** Whether a confirmation settles the lead `anchor` names: its exact route AND oracle (a lead naming no oracle: never). */
+/** Whether a confirmation settles the lead `anchor` names: its exact route (on its origin, when it names one) AND oracle (a lead naming no oracle: never). */
 export function confirmationSettlesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
   if (anchor.route === null || c.operationKey === null) return false
   if (anchor.oracle !== c.oracle) return false
-  return operationMatchesLeadRoute(anchor.route, c.operationKey)
+  const { origin, route } = anchor
+  return operationMatchesLeadRoute(
+    { origin, route },
+    { origin: c.origin, operationKey: c.operationKey },
+  )
 }
 
 interface AttemptGroupState {

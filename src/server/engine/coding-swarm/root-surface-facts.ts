@@ -3,7 +3,6 @@
  * and its two projections, the per-turn `[host progress]` footer facts and the summary on every `wait_for_workers`
  * result. Pure reads of live host state: no counter is merged, no list is clipped and nothing here gates a tool call.
  */
-import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
@@ -15,41 +14,10 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
-import type { RouteLedgerTally } from './swarm-route-ledger.ts'
+import type { RefusedWriteRow } from './refused-write-lead.ts'
+import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
-
-/** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
-export interface RootFrontierLead {
-  /** Ledger obligation key (`coverageObligationKey`). */
-  readonly key: string
-  /** Confirmed obligation key that minted this `variant_sweep` row (`null`: not a post-confirm sweep). */
-  readonly parentKey: string | null
-  readonly method: string
-  readonly pathTemplate: string
-  readonly oracleFamily: string
-  /** Repo-relative handler / entrypoint file (`null` for black-box surfaces). */
-  readonly handlerRef: string | null
-  /** Settled attempts on the obligation (`0`: no prove ever attempted it; a transient error still counts one). */
-  readonly attempts: number
-  /** Ledger outcome (`open` / `transient_error` on the pending frontier). */
-  readonly outcome: ObligationOutcome
-}
-
-/** The open frontier the Root's facts read (every tier, best tier first). */
-export interface RootOpenFrontier {
-  /** Every obligation still owed an attempt, whatever its tier. */
-  readonly tier0Open: readonly RootFrontierLead[]
-}
-
-/** Inspected vs seeded source modules (the white-box untouched-surface fact). */
-export interface SourceModulesProgress {
-  readonly inspected: number
-  readonly total: number
-  /** Directories holding >= 1 inspected module out of every directory holding one (`dirs_touched`). */
-  readonly dirsTouched: number
-  readonly dirsTotal: number
-}
 
 /** The raw host summary on every `wait_for_workers` result (counts and a path; the lists stay on disk). */
 export interface RootHostSummary {
@@ -57,7 +25,7 @@ export interface RootHostSummary {
   readonly maxChildren: number
   /** Board leads neither claimed nor settled. */
   readonly unassignedLeads: number
-  /** `RouteCoverageFacts.liveRoutes` rows. */
+  /** Distinct operations the wire answered `2xx` / `3xx` (`RouteLedgerTally.live`). */
   readonly liveRoutes: number
   /** Path the latest `route-coverage.json` spill is read at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
@@ -89,11 +57,13 @@ export interface RootSurfaceHost {
   authenticatedPersonaSends(): readonly PersonaSendTally[]
   /** Every configured persona's brokered sends in roster order, `0`s included (`persona_exchanges`). */
   personaExchanges(): readonly PersonaExchangeCount[]
-  /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
-  openFrontier(): RootOpenFrontier
-  /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
-  sourceModulesProgress(): SourceModulesProgress
-  /** Raw live, sent and discovered route lists and the untouched source directories (`route-coverage.json`). */
+  /** Refused shared-explore writes no isolated round has sent since, registration order. */
+  refusedWrites(): readonly RefusedWriteRow[]
+  /** Source directories a verified `file:line` anchor of the run names, sorted (`[]` on a black-box run). */
+  anchoredDirs(): readonly string[]
+  /** Raw operation and send counts of the run's surface ledger. */
+  surfaceTally(): RouteLedgerTally
+  /** Every raw operation row, mount sighting and anchored directory (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts
   spendUsd(): number
   elapsedSec(): number
@@ -116,11 +86,10 @@ export interface RootSurface {
 /** Board leads neither claimed nor settled. */
 const unassignedLeadsOf = (board: SwarmBoard): number => board.leads.openRows().length
 
-/** The footer facts over the board's `events` (`routeLedger`: `null` until the run's ledger is bound). */
+/** The footer facts over the board's `events`. */
 export function rootFooterFactsOf(
   s: RootSurface,
   events: readonly SwarmBoardEvent[],
-  routeLedger: RouteLedgerTally | null,
 ): RootFooterFacts {
   const { host, board } = s
   return {
@@ -141,10 +110,9 @@ export function rootFooterFactsOf(
     authenticatedSends: host.authenticatedPersonaSends(),
     surfaceCollapse: targetSurfaceCollapseFact(board, n => host.counter(n)),
     boardLeads: boardLeadRows(events).length,
-    tier0Open: host.openFrontier().tier0Open.length,
-    sourceModules: host.sourceModulesProgress(),
-    routeLedger,
-    liveRoutes: host.routeCoverage().liveRoutes.length,
+    refusedWrites: host.refusedWrites().length,
+    anchoredDirs: host.anchoredDirs().length,
+    surface: host.surfaceTally(),
     routeCoverageFile: s.routeCoverageFile,
   }
 }
@@ -156,7 +124,7 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
     activeChildren: host.activeChildren(),
     maxChildren: s.maxChildren,
     unassignedLeads: unassignedLeadsOf(s.board),
-    liveRoutes: host.routeCoverage().liveRoutes.length,
+    liveRoutes: host.surfaceTally().live,
     routeCoverageFile: s.routeCoverageFile,
     spendUsd: host.spendUsd(),
     budgetUsd: s.budgetUsd,

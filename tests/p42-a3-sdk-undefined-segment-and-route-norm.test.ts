@@ -4,6 +4,7 @@
  *     after an earlier non-2xx hop of the round (exact `fetch()` semantics, no pre-wire refusal);
  *   - `kovo-board route` rows spell every whole-segment route parameter `:name` and join the wire.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,7 +13,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { placeholderName } from '../src/server/core/url/route-template.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   compileProveScript,
   PROOF_ROUND_IO,
@@ -122,7 +123,8 @@ function boundSink(t: TestContext) {
   const hostDir = join(dir, 'shared')
   mkdirSync(repoRoot)
   writeFileSync(join(repoRoot, 'routes.src'), 'handler\n')
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: ORIGIN,
     counter: () => {},
     personas: [],
@@ -179,6 +181,6 @@ describe('source route parameter normalization', () => {
   it('one route in two spellings is one row', t => {
     const { ledger, register } = boundSink(t)
     assert.deepEqual(register(['/items/<int:item_id>', '/items/{item_id}']), ['/items/:item_id'])
-    assert.deepEqual(discoveredOps(ledger), ['GET /items/:item_id'])
+    assert.deepEqual(discoveredOps(ledger), ['GET /items/:id'])
   })
 })

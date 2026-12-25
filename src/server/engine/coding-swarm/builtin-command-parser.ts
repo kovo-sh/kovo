@@ -346,15 +346,6 @@ function lex(command: string, isBuiltin: (word: string) => boolean): LexedLine |
   return { segments, operators }
 }
 
-/**
- * Quote-removed words of every command segment of a shell line (quoted operators never split, heredoc bodies are not
- * commands), wrapper prefixes (`timeout 20`, `KEY=VAL`, ...) peeled; `null` when the lexer rejects the line.
- */
-export function shellSegmentWords(command: string): readonly (readonly string[])[] | null {
-  const lexed = lex(command, noBuiltin)
-  return 'error' in lexed ? null : lexed.segments.map(s => unwrapCommandPrefix(s.words))
-}
-
 /** The whole line's words, each operator between two segments as its own word. */
 function lineArgvOf({ segments, operators }: LexedLine): string[] {
   const out: string[] = []
@@ -364,8 +355,6 @@ function lineArgvOf({ segments, operators }: LexedLine): string[] {
   }
   return out
 }
-
-const noBuiltin = (_word: string): boolean => false
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
 

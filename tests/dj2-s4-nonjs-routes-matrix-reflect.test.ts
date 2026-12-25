@@ -8,6 +8,7 @@
  * Not here by design: a `kovo.matrix` SDK member (purged v1 teaching, `kovo-sdk-oracle-docs.test.ts`) and a one-shot
  * `finish_scan` reflection hold (deleted cage, `root-universal-reflection.test.ts`; re-adding it needs human sign-off).
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,10 +21,10 @@ import {
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import {
-  SwarmRouteLedger,
-  type LedgerPersona,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+  RunSurfaceAdapter,
+  type RunSurfaceAdapterOptions,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 
 const roots: string[] = []
 after(() => {
@@ -36,7 +37,7 @@ const tempDir = (): string => {
 }
 
 const TARGET = 'http://127.0.0.1:9'
-const ROSTER: readonly LedgerPersona[] = [
+const ROSTER: readonly RunSurfaceAdapterOptions['personas'][number][] = [
   { id: 'adminA', authenticated: true },
   { id: 'memberA', authenticated: true },
   { id: 'memberB', authenticated: true },
@@ -62,7 +63,8 @@ const ex = (
 
 function ledger() {
   const leads: WireAnomaly[] = []
-  const l = new SwarmRouteLedger({
+  const l = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: () => {},
     personas: ROSTER,
@@ -87,7 +89,7 @@ describe('(b) every raw split posts a lead', () => {
       ['principal_split'],
     )
     assert.deepEqual(
-      h.leads.map(l => `${l.kind} ${l.method} ${l.pathTemplate}`),
+      h.leads.map(l => `${l.kind} ${l.route}`),
       ['principal_split GET /api/admin/users'],
     )
   })
@@ -98,7 +100,7 @@ describe('(b) every raw split posts a lead', () => {
     h.fold([ex('adminA', 'GET', '/api/report', 200), ex('anonymous', 'GET', '/api/report', 401)])
     h.fold([ex('adminA', 'GET', '/api/files/1', 200), ex('memberA', 'GET', '/api/files/1', 404)])
     assert.deepEqual(
-      h.leads.map(l => `${l.kind} ${l.method} ${l.pathTemplate}`),
+      h.leads.map(l => `${l.kind} ${l.route}`),
       [
         'principal_split GET /api/items/:id',
         'authentication_split GET /api/report',
@@ -130,7 +132,7 @@ describe('(b) every raw split posts a lead', () => {
       const h = ledger()
       for (const exchanges of folds) h.fold(exchanges)
       assert.deepEqual(
-        h.leads.map(l => `${l.kind} ${l.method} ${l.pathTemplate}`),
+        h.leads.map(l => `${l.kind} ${l.route}`),
         ['principal_split GET /api/projects/:id'],
       )
     }

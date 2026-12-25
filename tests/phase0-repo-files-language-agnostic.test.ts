@@ -29,7 +29,7 @@ it('admits text sources of any stack and drops binaries, secrets and gitignored 
   put('app-a/.gitignore', 'generated/\n')
   put('app-a/generated/client.ts', 'export {}\n')
   put('app-a/src/large.sql', `-- ${'x'.repeat(300 * 1024)}\n`)
-  const port = createSeamRepoPort(root, () => {})
+  const port = createSeamRepoPort(root)
   assert.ok(port)
   const rel = await port.listFiles()
   assert.deepEqual(rel, [

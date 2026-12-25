@@ -10,7 +10,7 @@
  *     never feeds the confirmation kernel;
  *   - a confirmed proof that carried validated parents persisted its lineage with the receipt: `finding.chain_promoted`;
  *   - every confirmed proof carries ONE fixed-shape `escalation` block: the sink's calibration, counts of host-observed
- *     role denials on routes no confirmed obligation covers and of still-owed tier-0 frontier routes, the sibling
+ *     role denials on routes no confirmed proof covers and of named operations no request reached, the sibling
  *     receipt count, runway (spend / budget / elapsed / remaining), JSON-pointer PATHS (never values) of binding-token
  *     leaves in the confirming rounds' response bodies, and the run-shared confirmed-findings / receipt-capsule /
  *     scratch pointers.
@@ -18,18 +18,14 @@
  * No byte cap of its own: the pointer walk reads each cited fact-log body (already bounded by the registered capture
  * budgets) once; a body that is not one unambiguous JSON document (truncated, HTML, repeated key) adds no pointer.
  */
-import type {
-  ObligationOutcome,
-  ObligationTier,
-  ProofScriptInput,
-  ProofScriptOutcome,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
+import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   ProofConfirmEscalation,
   ProofConfirmRunway,
 } from '../../core/ports/prove-confirm-escalation.ts'
 import { posix } from 'node:path'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { bindingLeafPointersOf } from '../../verify/coding-prove/binding-leaf-pointers.ts'
 import { WORKER_SCRATCH_MOUNT_TARGET } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import {
@@ -42,21 +38,13 @@ interface EscalationKernel {
   runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
 }
 
-/** One coverage obligation as the escalation counts it (route, tier, outcome). */
-interface EscalationObligation {
-  readonly method: string
-  readonly pathTemplate: string
-  readonly tier: ObligationTier
-  readonly outcome: ObligationOutcome
-}
-
 /** Live host reads the bridge binds (every one a read of run state the host already owns). */
 interface ConfirmedEscalationDeps {
   readonly bump: (name: string) => void
   /** Host-observed role-denial pairs (method + query-stripped path). */
   readonly roleDenials: () => readonly { readonly method: string; readonly path: string }[]
-  /** The run coverage ledger's obligations. */
-  readonly obligations: () => readonly EscalationObligation[]
+  /** The run surface ledger's operations. */
+  readonly operations: () => readonly SurfaceOperationRecord[]
   readonly runway: () => ProofConfirmRunway
   /** The fact log's recorded response body of a cited exchange (`null`: none / not recorded). */
   readonly responseBodyOf: (exchangeId: string) => string | null
@@ -72,8 +60,11 @@ const INVALID_PARENT_RECEIPT = 'invalid_parent_receipt'
 /** `planePath(plane, RECEIPT_CAPSULES_SUBDIR)` of the seam plane (`seam-workspace.ts` mounts it at `KOVO_SHARED_DIR`). */
 const SHARED_RECEIPTS_DIR = posix.join(KOVO_SHARED_DIR, RECEIPT_CAPSULES_SUBDIR)
 
-const routeKey = (method: string, path: string): string =>
-  `${method.toUpperCase()} ${normalizePathTemplate(path)}`
+/** `METHOD /template` of one denied request, as the surface ledger spells its operations (`null`: it names none). */
+function routeKey(method: string, path: string): string | null {
+  const operation = surfaceOperationOf(method, path)
+  return operation === null ? null : `${operation.method} ${operation.template}`
+}
 
 /** Host exchange ids both confirming rounds cited (`receipt.round1` / `round2`), first-seen order. */
 function citedExchangeIdsOf(outcome: ProofScriptOutcome): string[] {
@@ -108,26 +99,24 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
   }
 
   const escalationOf = (outcome: ProofScriptOutcome, receiptId: string): ProofConfirmEscalation => {
+    const operations = deps.operations()
     const covered = new Set(
-      deps
-        .obligations()
-        .filter(o => o.outcome === 'confirmed')
-        .map(o => routeKey(o.method, o.pathTemplate)),
+      operations
+        .filter(o => o.proofs.some(p => p.outcome === 'confirmed'))
+        .map(({ identity: { operation } }) => `${operation.method} ${operation.template}`),
     )
-    const frontier = new Set(
-      deps
-        .obligations()
-        .filter(o => o.tier === 0 && (o.outcome === 'open' || o.outcome === 'transient_error'))
-        .map(o => routeKey(o.method, o.pathTemplate)),
-    )
-    const denials = deps.roleDenials().filter(d => !covered.has(routeKey(d.method, d.path)))
+    const unsent = operations.filter(o => o.answers.length === 0 && o.proofs.length === 0)
+    const denials = deps.roleDenials().filter(d => {
+      const route = routeKey(d.method, d.path)
+      return route === null || !covered.has(route)
+    })
     const bindingLeafPaths = citedExchangeIdsOf(outcome).flatMap(id =>
       bindingLeafPointersOf(deps.responseBodyOf(id)).map(p => `${id}#${p}`),
     )
     return {
       calibration: outcome.calibration ?? null,
       unconfirmedRoleDenials: denials.length,
-      tier0FrontierRoutes: frontier.size,
+      unsentOperations: unsent.length,
       siblingReceipts: [...confirmed].filter(id => id !== receiptId).length,
       runway: deps.runway(),
       bindingLeafPaths,

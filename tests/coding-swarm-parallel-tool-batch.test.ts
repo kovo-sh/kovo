@@ -225,7 +225,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
   const finished: string[] = []
   const started = Date.now()
   const r = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '', coverage: null } as const,
+    role: { kind: 'subworker', brief: '' } as const,
     rt: workerRuntime(delays, finished),
     llm,
     board: new SwarmBoard(() => {}),

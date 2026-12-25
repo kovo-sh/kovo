@@ -8,7 +8,7 @@
  *   - `final_reply` -> a child session's text-only final reply, persisted before its session ends (the Root's
  *                      replies never end its session, so it has none).
  *   - `wire_fact`   -> a host-authored lead (`workerId: 'host'`) for one bound wire anomaly of the run's route ledger
- *                      (`SwarmRouteLedger.onAnomaly` -> `postWireFactLead`), anchored to its exact route.
+ *                      (`RunSurfaceAdapterOptions.onAnomaly` -> `postWireFactLead`), anchored to its exact origin and route.
  *
  * It also hands the lead verbs their run facts (`BoardLeadHost`): the checkout, the host-written route ledger rows, and
  * the durable `coding_swarm.board.lead_acquitted` run event, which outlives `board.dispose()`.
@@ -28,8 +28,9 @@ import {
   type LeadAnchor,
   type SwarmBoard,
 } from './swarm-board.ts'
-import { parseCanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
-import { renderWireAnomaly, ROUTE_LEDGER_FILE, type WireAnomaly } from './swarm-route-ledger.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { ROUTE_LEDGER_FILE } from './seam-surface-adapter.ts'
+import { renderWireAnomaly, type WireAnomaly } from './seam-surface-anomaly.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 import { runKovoBoardCommand } from './kovo-board-command.ts'
@@ -40,7 +41,7 @@ import { isMissingFile, readFrom } from './wire-index-tail.ts'
 /** The run event one acquittal persists as (`detail`: a {@link LeadAcquittal} with its text redacted). */
 export const LEAD_ACQUITTED_EVENT = 'coding_swarm.board.lead_acquitted'
 
-/** One `route-ledger.jsonl` line; `null` for a cross-origin or malformed row (it is no evidence on a target route). */
+/** One `route-ledger.jsonl` line; `null` for a malformed row, one naming no origin included (it is no evidence on any route). */
 function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
   let r: Readonly<Record<string, unknown>>
   try {
@@ -50,11 +51,12 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
     return null
   }
   const { workerId, roundId, method, pathTemplate, opId, persona, status } = r
-  if (typeof workerId !== 'string' || typeof roundId !== 'string') return null
+  const origin = typeof r.origin === 'string' ? toCanonicalOrigin(r.origin) : null
+  if (origin === null || typeof workerId !== 'string' || typeof roundId !== 'string') return null
   if (typeof persona !== 'string' || typeof status !== 'number') return null
   if (typeof pathTemplate !== 'string' || !pathTemplate.startsWith('/')) return null
   const op = typeof opId === 'string' ? opId : `${String(method)} ${pathTemplate}`
-  return { workerId, roundId, op, persona, status }
+  return { workerId, roundId, origin, op, persona, status }
 }
 
 /** The host-written route ledger rows past byte `cursor` (no file yet: no round has run). */
@@ -194,14 +196,11 @@ export interface WireFactLeadSink {
 export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   const { rt, board, workerId, area, sources } = sink
   const text = renderWireAnomaly(a)
-  const anchor = {
-    route: parseCanonicalOperationKey(`${a.method} ${a.pathTemplate}`),
-    oracle: null,
-  }
-  const targetArea =
-    a.kind === 'unexplored_template'
-      ? ROOT_ONLY_LEAD_AREA
-      : (sources.areaOfRoute(anchor.route) ?? area)
+  const { origin, target } = a.servedBy
+  const anchor = { origin, route: a.route, oracle: null }
+  // The checkout registers the target's handlers only.
+  const handler = target ? sources.areaOfRoute(a.route) : null
+  const targetArea = a.kind === 'unexplored_template' ? ROOT_ONLY_LEAD_AREA : (handler ?? area)
   const post = board.postLead(workerId, targetArea, text, anchor)
   if (post.kind === 'duplicate') return
   board.leads.bindWireFact(post.event.seq, a.kind)
@@ -210,7 +209,9 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
     mode: 'host',
     area,
     targetArea,
-    ...anchor,
+    // A durable lead names a route of the target; an operation elsewhere names its origin in the text.
+    route: target ? a.route : null,
+    oracle: null,
     routePath: null,
     text,
     source: 'wire_fact',

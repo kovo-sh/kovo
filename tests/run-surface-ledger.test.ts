@@ -18,13 +18,27 @@ const keyOf = (method: string, path: string, origin = ORIGIN): string => {
   return result.kind === 'identified' ? result.identity.key : result.reason
 }
 
-const get = (path: string, exchangeId: string, status = 200, persona: string | null = 'alice') => ({
+const sighting = (exchangeId: string, persona: string, status: number) => ({
+  exchangeId,
+  persona,
+  status,
+  authenticated: persona !== 'anonymous',
+  locationTemplate: null,
+  workerId: 'w1',
+  roundId: 'r1',
+})
+
+const get = (path: string, exchangeId: string, status = 200, persona = 'alice') => ({
   origin: ORIGIN,
   method: 'GET',
   path,
-  exchangeId,
-  status,
-  persona,
+  ...sighting(exchangeId, persona, status),
+  liveExemplar: status === 200 ? path : null,
+})
+
+const answer = (exchangeId: string, persona: string, status: number) => ({
+  phase: 'live' as const,
+  ...sighting(exchangeId, persona, status),
 })
 
 export function brandContracts(raw: string, operation: CanonicalOperationKey): void {
@@ -116,7 +130,7 @@ test('re-observing is idempotent, distinct answers are kept, and a snapshot is d
   }
   ledger.recordExchange(get('/items/2', 'ex-2'))
   ledger.recordExchange(get('/items/1', 'ex-3', 403, 'bob'))
-  ledger.recordExchange(get('/items/1', 'ex-4', 200, null))
+  ledger.recordExchange(get('/items/1', 'ex-4', 200, 'anonymous'))
   const before = ledger.snapshot()
   ledger.recordExchange(get('/items/1', 'ex-5', 500))
   ledger.recordDiscovery({ source: 'wire_index', origin: ORIGIN, method: 'GET', path: '/items/1' })
@@ -124,9 +138,9 @@ test('re-observing is idempotent, distinct answers are kept, and a snapshot is d
   assert.equal(before.operations.length, 1)
   assert.deepEqual(before.operations[0]?.sources, ['served_spec'])
   assert.deepEqual(before.operations[0]?.answers, [
-    { exchangeId: 'ex-1', persona: 'alice', status: 200 },
-    { exchangeId: 'ex-3', persona: 'bob', status: 403 },
-    { exchangeId: 'ex-4', persona: null, status: 200 },
+    answer('ex-1', 'alice', 200),
+    answer('ex-3', 'bob', 403),
+    answer('ex-4', 'anonymous', 200),
   ])
 })
 
@@ -174,7 +188,7 @@ test('anomalies name each disagreement and stay silent on a consistent surface',
       kind: 'discovered_only_404',
       key: `${ORIGIN} GET /gone`,
       sources,
-      answers: [{ exchangeId: 'ex-gone', persona: 'alice', status: 404 }],
+      answers: [answer('ex-gone', 'alice', 404)],
       mounts: [
         { ...served, path: '/api' },
         { ...served, path: '/api/' },
@@ -184,7 +198,7 @@ test('anomalies name each disagreement and stay silent on a consistent surface',
     {
       kind: 'sent_undiscovered',
       key: `${ORIGIN} GET /extra`,
-      answers: [{ exchangeId: 'ex-extra', persona: 'alice', status: 200 }],
+      answers: [answer('ex-extra', 'alice', 200)],
     },
   ])
 
@@ -194,4 +208,61 @@ test('anomalies name each disagreement and stay silent on a consistent surface',
     origin: ORIGIN,
     paths: ['/api', '/api/v2'],
   })
+})
+
+const prove = (outcome: 'confirmed' | 'open', receiptId: string | null) => ({
+  origin: ORIGIN,
+  method: 'GET',
+  path: '/items/7',
+  oracle: 'cross_tenant_read',
+  persona: 'bob',
+  outcome,
+  reasonCode: null,
+  receiptId,
+})
+
+test('each distinct prove verdict keeps its own row and counts its rounds', () => {
+  const ledger = new RunSurfaceLedger()
+  ledger.recordProve(prove('open', null))
+  ledger.recordProve(prove('open', null))
+  ledger.recordProve(prove('confirmed', 'rc-1'))
+  assert.deepEqual(
+    ledger.snapshot().operations[0]?.proofs.map(p => [p.outcome, p.attempts, p.receiptId]),
+    [
+      ['open', 2, null],
+      ['confirmed', 1, 'rc-1'],
+    ],
+  )
+  assert.throws(() => ledger.recordProve(prove('confirmed', null)), /host receipt id/)
+  assert.throws(() => ledger.recordProve(prove('open', 'rc-2')), /host receipt id/)
+})
+
+test('a restored fact is marked resumed and never hides the live one', () => {
+  const prior = new RunSurfaceLedger()
+  prior.recordExchange(get('/items/1', 'ex-old'))
+  prior.recordProve(prove('open', null))
+  const ledger = new RunSurfaceLedger()
+  ledger.restore(prior.snapshot())
+  const live = ledger.recordExchange(get('/items/1', 'ex-new'))
+  assert.ok(live.kind === 'recorded' && live.fresh, 'this run had not seen the answer itself')
+  const [row] = ledger.snapshot().operations
+  assert.deepEqual(
+    row?.answers.map(a => [a.phase, a.exchangeId]),
+    [
+      ['resumed', 'ex-old'],
+      ['live', 'ex-new'],
+    ],
+  )
+  assert.deepEqual(
+    row?.proofs.map(p => p.phase),
+    ['resumed'],
+  )
+  assert.equal(row?.liveExemplar, '/items/1')
+  const untouched = new RunSurfaceLedger()
+  untouched.restore(prior.snapshot())
+  assert.equal(
+    untouched.snapshot().operations[0]?.liveExemplar,
+    null,
+    'a prior run proves no path live',
+  )
 })

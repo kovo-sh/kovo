@@ -23,10 +23,10 @@ export type RootFooterKey =
   | 'persona_401'
   | 'target_surface_collapsed'
   | 'board_leads'
-  | 'tier0_open'
-  | 'source_modules'
-  | 'dirs_touched'
+  | 'refused_writes'
+  | 'anchored_dirs'
   | 'route_ledger'
+  | 'unsent_operations'
   | 'live_routes'
   | 'verbs_sent'
   | 'route_coverage'
@@ -50,17 +50,15 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
   board_leads: 'kovo-board lead notes posted',
-  tier0_open: 'tier-0 coverage obligations owed an attempt',
-  source_modules: '<inspected>/<total>',
-  dirs_touched:
-    '<touched>/<total> source directories with a module read (0/0: no source); a closing ' +
-    'unread_dirs=<unread>/<total> names the unread ones, then only those read since',
+  refused_writes: 'refused shared-explore writes no isolated round has sent',
+  anchored_dirs: 'source directories a verified file:line names (kovo-board route, lead --at)',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
+  unsent_operations: 'discovered operations no request has reached',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
   route_coverage:
-    'path of route-coverage.json: full raw liveRoutes ({op, statuses, liveExemplar}), sentRoutes (each answer by ' +
-    'persona), discoveredRoutes ({op, origin}) and untouchedDirs lists (jq it)',
+    'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
+    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts and anchoredDirs (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */

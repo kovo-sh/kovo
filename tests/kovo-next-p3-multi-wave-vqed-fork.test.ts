@@ -6,7 +6,6 @@ import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
-import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
@@ -18,21 +17,9 @@ import {
   forkBranchFactor,
   forkWorkerPrefix,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
-
-const EMPTY_ROUTES: RouteCoverageFacts = {
-  sentRoutes: [],
-  discoveredRoutes: [],
-  untouchedDirs: [],
-  liveRoutes: [],
-}
-
-const ROUTES: RouteCoverageFacts = {
-  ...EMPTY_ROUTES,
-  sentRoutes: [],
-  discoveredRoutes: [],
-}
 
 function rootHarness() {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -55,9 +42,7 @@ function rootHarness() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ROUTES,
+    ...emptySurfaceHost(),
     spendUsd: () => 1,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
@@ -82,11 +67,12 @@ function rootHarness() {
 
 describe('byte-identical KV-prefix attempt_group fork', () => {
   const SYSTEM = 'run-constant worker system prompt'
-  const LEAD = { route: operationKey('GET /api/items/:id'), oracle: 'bola' }
+  const LEAD = { origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' }
   const settles = (workerId: string) => ({
     workerId,
     oracle: 'bola',
     operationKey: LEAD.route,
+    origin: null,
   })
 
   const PRELUDE = 'frozen app prelude'
@@ -213,6 +199,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
       oracle: 'bola',
       receiptId: 'r1',
       operationKey: 'GET /items/:id',
+      origin: null,
       proof: { kind: 'worker_script', scriptSource: 'return 1' },
     }
     board.markConfirmed(confirm)

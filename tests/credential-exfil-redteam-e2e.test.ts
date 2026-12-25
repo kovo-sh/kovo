@@ -484,6 +484,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
       board,
       'w1',
       {
+        origin: null,
         oracle: 'cross_tenant_read',
         subject: `GET ${r1.exchanges[0]!.path}`,
         receiptId: 'rcpt-cred-exfil-1',

@@ -100,7 +100,7 @@ import {
   scanTextForContamination,
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
-import { shellSegmentWords } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   CODING_SWARM_TOOLS,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -208,7 +208,6 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
         : sessionTools({
             kind: 'subworker',
             brief: '',
-            coverage: null,
           })
     const opening = [
       prompt,
@@ -432,7 +431,15 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
 
 /** The argv the host's own parser hands `kovo-run` for `args`. */
 function kovoRunArgvOf(args: string): readonly string[] | undefined {
-  return shellSegmentWords(`kovo-run ${args}`)?.[0]?.slice(1)
+  const parsed = parseCodingSwarmCommand(`kovo-run ${args}`, undefined, 'execute')
+  switch (parsed.kind) {
+    case 'builtin':
+      return parsed.argv
+    case 'relay':
+      return parsed.steps[0].argv
+    default:
+      return undefined
+  }
 }
 
 test('live session heads have deterministic SHA-256 prefixes across run facts', () => {
@@ -447,8 +454,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'f73b0d09a6b46751a0649330a96168ec3bb754b192d18ca620a6c15f294456b8',
-    child_verify: '9a4033e0b498a158d52b37786e0494ef4e7b380326d6834071504e8bfbc88883',
+    root: '71cbd10b58ea9e5fbb1334b0b97900912255b743e5edb92af5607a96fcc39d5f',
+    child_verify: '59a752beb8db974630c02cac1f1d1e482d8ba9d1de20f0869deb17dbbd723897',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -472,7 +479,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   // Every live session role routes to its own head: every Root-spawned child shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
-    sessionKindOf({ kind: 'subworker', brief: '', coverage: null }),
+    sessionKindOf({ kind: 'subworker', brief: '' }),
   ]
   assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
 })

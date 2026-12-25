@@ -1,5 +1,6 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
+import type { ObligationOutcome } from '../ports/kovo-scan-runtime.ts'
 import type {
   OperationIdentity,
   OperationSpelling,
@@ -17,13 +18,41 @@ export interface SurfaceDiscovery extends OperationSpelling {
   readonly source: SurfaceDiscoverySource
 }
 
-/** One answered request, bound to its host fact-log exchange. */
-export interface SurfaceExchange extends OperationSpelling {
+/** What one answered request showed, bound to its host fact-log exchange. */
+export interface SurfaceSighting {
   readonly exchangeId: string
-  /** `null`: sent anonymously. */
-  readonly persona: string | null
+  /** The persona id the host sent it as (the roster's own id for an anonymous send). */
+  readonly persona: string
+  /** Host-attested: the persona is an `authenticated` roster persona (`false`: anonymous or not on the roster). */
+  readonly authenticated: boolean
   readonly status: number
+  /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
+  readonly locationTemplate: string | null
+  readonly workerId: string
+  readonly roundId: string
 }
+
+/** One answered request on one operation. */
+export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
+  /** The concrete path it proves live (`null`: not a `2xx`, answered by a lab fork, or a host value was scrubbed). */
+  readonly liveExemplar: string | null
+}
+
+/** One settled kernel prove round on one operation, as the host classified its verdict. */
+export interface SurfaceProve extends OperationSpelling {
+  readonly oracle: string
+  readonly persona: string
+  readonly outcome: ObligationOutcome
+  readonly reasonCode: string | null
+  /** The host receipt; set exactly when `outcome` is `confirmed`. */
+  readonly receiptId: string | null
+}
+
+/**
+ * When a fact was observed: in this session (`live`), in an earlier session of the same run (`resumed`), or by another run
+ * whose checkpoint this one started from (`prior_run`: never one of this run's own answers or verdicts).
+ */
+export type SurfacePhase = 'live' | 'resumed' | 'prior_run'
 
 /**
  * Where a mount path was seen: the base path a served spec declares, the path the root `GET /` redirected to, or an
@@ -45,14 +74,25 @@ export interface ObservedMountFact {
   readonly path: string
 }
 
-/** One distinct `(persona, status)` answer and the first exchange that showed it. */
-export type SurfaceAnswer = Pick<SurfaceExchange, 'exchangeId' | 'persona' | 'status'>
+/** One distinct `(persona, status, redirect target)` answer and the first exchange that showed it. */
+export interface SurfaceAnswer extends SurfaceSighting {
+  readonly phase: SurfacePhase
+}
+
+/** One distinct prove verdict and how many rounds ended on it. */
+export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling> {
+  readonly phase: SurfacePhase
+  readonly attempts: number
+}
 
 /** One operation with everything recorded about it, each list in first-seen order. */
 export interface SurfaceOperationRecord {
   readonly identity: OperationIdentity
   readonly sources: readonly SurfaceDiscoverySource[]
   readonly answers: readonly SurfaceAnswer[]
+  readonly proofs: readonly SurfaceProof[]
+  /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */
+  readonly liveExemplar: string | null
 }
 
 export type SurfaceRejection =
@@ -61,13 +101,24 @@ export type SurfaceRejection =
   | 'invalid_mount_path'
   | 'unbound_exchange'
 
+type SurfaceRefusal = { readonly kind: 'rejected'; readonly reason: SurfaceRejection }
+
 export type SurfaceRecordResult =
   | { readonly kind: 'recorded'; readonly key: ScopedOperationKey }
-  | { readonly kind: 'rejected'; readonly reason: SurfaceRejection }
+  | SurfaceRefusal
+
+export type SurfaceExchangeResult =
+  | {
+      readonly kind: 'recorded'
+      readonly key: ScopedOperationKey
+      /** No earlier exchange of this run showed this answer on the operation. */
+      readonly fresh: boolean
+    }
+  | SurfaceRefusal
 
 export type MountRecordResult =
   | { readonly kind: 'recorded'; readonly fact: ObservedMountFact }
-  | { readonly kind: 'rejected'; readonly reason: SurfaceRejection }
+  | SurfaceRefusal
 
 export interface RunSurfaceSnapshot {
   readonly operations: readonly SurfaceOperationRecord[]

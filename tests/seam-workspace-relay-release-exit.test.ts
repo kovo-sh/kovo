@@ -16,6 +16,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const transcriptDir = mkdtempSync(join(tmpdir(), 'relay-release-exit-'))
@@ -41,6 +42,7 @@ function hangingShutdownSeam(isClosing: () => boolean): V9Option7ExecutionSeam {
       listEndpoints: () => [],
       run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
     },
+    frontierStore: NO_FRONTIER_STORE,
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '{}' }),
     allowedOrigins: [TARGET],
     principals: [],

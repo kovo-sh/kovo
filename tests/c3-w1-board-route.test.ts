@@ -7,6 +7,7 @@
  *   - `fact --prelude` posts the fact and freezes it into the app prelude once;
  *   - the production engine binds the sink: a scripted Root registers routes end to end.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,7 +26,7 @@ import {
   SourceLeadEmitter,
 } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -33,11 +34,13 @@ import type {
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { operationKey } from './helpers/branded-seams.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -89,7 +92,8 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
   const repoRoot = mode === 'whitebox' ? checkout(dir) : null
   const hostDir = join(dir, 'shared')
   const counters = new Map<string, number>()
-  const routeLedger = new SwarmRouteLedger({
+  const routeLedger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     personas: [],
@@ -105,7 +109,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     board,
     workerId: 'w1',
     area: 'app',
-    role: { kind: 'subworker', brief: 'read handlers', coverage: null },
+    role: { kind: 'subworker', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })
@@ -207,7 +211,7 @@ describe('registered routes in the route ledger', () => {
   const rowsOf = (ops: readonly string[]) => ops.map(op => `${op} ${at}`).join('\n')
   it('never attests a mount: the declared spec is not projected under source-read paths', t => {
     const h = harness(t)
-    const declared = ['GET /api/items', 'GET /api/users', 'DELETE /api/items/{id}']
+    const declared = ['GET /api/items', 'GET /api/users', 'DELETE /api/items/:id']
     h.routeLedger.seedDeclaredRoutes(
       declared.map(op => {
         const [method = '', pathTemplate = ''] = op.split(' ')
@@ -271,25 +275,28 @@ describe('kovo-board lead --at', () => {
       area: 'whole-target',
       sources: h.sourceRoutes,
     }
-    const post = (pathTemplate: string) =>
+    const servedBy = { origin: toCanonicalOrigin('http://app-a.test')!, target: true }
+    const post = (path: string, from = servedBy) =>
       postWireFactLead(sink, {
         kind: 'principal_split',
-        method: 'DELETE',
-        pathTemplate,
+        servedBy: from,
+        route: operationKey(`DELETE ${path}`),
         exchangeIds: ['x1'],
         origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
         detail: 'split',
       })
     post('/orders/:id')
     post('/unmapped')
+    // The registered handler serves the target only: the same path on another origin is nobody's in this checkout.
+    post('/orders/:id', { origin: toCanonicalOrigin('http://svc-b.test')!, target: false })
     const areas = h.board
       .readDeltaSince(0)
       .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e.targetArea] : []))
-    assert.deepEqual(areas, ['app/orders.py', 'whole-target'])
+    assert.deepEqual(areas, ['app/orders.py', 'whole-target', 'whole-target'])
     const seen = (id: string) =>
       h.board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
-    assert.equal(seen('w2'), 2)
-    assert.equal(seen('w3'), 1)
+    assert.equal(seen('w2'), 3)
+    assert.equal(seen('w3'), 2)
   })
 })
 
@@ -370,6 +377,7 @@ describe('production wiring', () => {
         factLogCount: () => 0,
       },
       kernel: {
+        drainProofs: noOpenRounds,
         listOracles: () => [],
         runProofScript: async () => assert.fail('no proof round expected'),
         runExploreScript: async () => assert.fail('no explore round expected'),

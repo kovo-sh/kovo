@@ -35,6 +35,7 @@ import {
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -118,14 +119,7 @@ function orchestrator() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 0,
     counter: () => {},
@@ -200,6 +194,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
     const disposition = {
       kind: 'not_applicable',
       operation: operationKey('GET /api/orders/:id'),
+      origin: null,
       oracle: 'cross_tenant_read',
       reasonCode: 'enforced_control',
       scope: { kind: 'actor', persona: 'bob' },
@@ -216,6 +211,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
       oracle: 'bola',
       receiptId: 'rcpt-1',
       operationKey: 'GET /api/docs/:id',
+      origin: null,
     })
     const lines = readFileSync(join(hostDir, CONFIRMED_FINDINGS_FILE), 'utf8')
       .split('\n')

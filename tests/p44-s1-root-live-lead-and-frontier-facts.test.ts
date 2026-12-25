@@ -27,6 +27,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const SCORING_OBJECTIVE_PIN =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
@@ -170,14 +171,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 1,
     counter: name => void counters.push(name),
@@ -214,7 +208,11 @@ describe('(b) spawned lead seqs', () => {
       uses.push(seq)
       return null
     })
-    const anchor = { route: operationKey('GET /items/:id'), oracle: 'cross_tenant_read' }
+    const anchor = {
+      origin: null,
+      route: operationKey('GET /items/:id'),
+      oracle: 'cross_tenant_read',
+    }
     h.board.postLead('w9', 'src/items', 'owner check skipped', anchor)
     h.board.postLead('w9', 'src/web', 'role read from the body')
     assert.match(h.progress(), / unassigned_leads=2 /)

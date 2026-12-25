@@ -46,7 +46,7 @@ import {
   kovoUserApi,
   type KovoUsers,
 } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
@@ -162,6 +162,7 @@ async function runScriptedWorker(
     ],
     broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
     kernel: {
+      drainProofs: noOpenRounds,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
       listOracles: () => ['tenancy_canary'],
@@ -192,7 +193,7 @@ async function runScriptedWorker(
   const scratchDir = join(mkdtempSync(join(tmpdir(), 'kovo-unified-run-')), 'w1')
   dirs.push(dirname(scratchDir))
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '', coverage: null } as const,
+    role: { kind: 'subworker', brief: '' } as const,
     rt,
     llm,
     board,
@@ -242,8 +243,13 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     assert.equal(proofs[1]!.oracle, 'tenancy_canary')
     assert.equal(proofs[1]!.opId, 'GET /api/docs/:id')
     assert.deepEqual(result.confirmed, [
-      { oracle: 'tenancy_canary', subject: 'GET /api/notes/:id', receiptId: 'rcpt-1' },
-      { oracle: 'tenancy_canary', subject: 'GET /api/docs/:id', receiptId: 'rcpt-3' },
+      {
+        oracle: 'tenancy_canary',
+        subject: 'GET /api/notes/:id',
+        origin: null,
+        receiptId: 'rcpt-1',
+      },
+      { oracle: 'tenancy_canary', subject: 'GET /api/docs/:id', origin: null, receiptId: 'rcpt-3' },
     ])
     assert.equal(board.confirmedCount, 2)
     assert.deepEqual(ledger.confirmedByOracle, { tenancy_canary: 2 })
@@ -272,10 +278,15 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
       ],
     )
     assert.deepEqual(result.confirmed, [
-      { oracle: 'tenancy_canary', subject: 'GET /api/x', receiptId: 'rcpt-get' },
-      { oracle: 'tenancy_canary', subject: 'DELETE /api/x', receiptId: 'rcpt-delete' },
-      { oracle: 'tenancy_canary', subject: null, receiptId: 'rcpt-bare-1' },
-      { oracle: 'tenancy_canary', subject: null, receiptId: 'rcpt-bare-2' },
+      { oracle: 'tenancy_canary', subject: 'GET /api/x', origin: null, receiptId: 'rcpt-get' },
+      {
+        oracle: 'tenancy_canary',
+        subject: 'DELETE /api/x',
+        origin: null,
+        receiptId: 'rcpt-delete',
+      },
+      { oracle: 'tenancy_canary', subject: null, origin: null, receiptId: 'rcpt-bare-1' },
+      { oracle: 'tenancy_canary', subject: null, origin: null, receiptId: 'rcpt-bare-2' },
     ])
     assert.equal(board.confirmedCount, 4)
     assert.equal(

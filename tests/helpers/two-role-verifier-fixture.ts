@@ -18,6 +18,7 @@
  * Everything between the listener and the store is production code (`seam-scan-runtime.ts`). The stand-ins are the outer
  * process edges only: the lab's container checkout, its in-container `sqlite3` CLI, and the reviewer model.
  */
+import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import { streamRunWireSummaries } from '../../src/server/verify/leads/run-wire-rows.ts'
 import { execFileSync } from 'node:child_process'
@@ -47,7 +48,7 @@ import {
   SourceLeadEmitter,
 } from '../../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmRouteLedger } from '../../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../../src/server/engine/live-adapters.ts'
 import {
@@ -678,7 +679,8 @@ export async function openTwoRoleRun(
         },
       } as unknown as MinimalSwarmRuntime
       const sources = new SourceRouteSink()
-      const routeLedger = new SwarmRouteLedger({
+      const routeLedger = new RunSurfaceAdapter({
+        ledger: new RunSurfaceLedger(),
         target: fx.live.origin,
         counter: () => {},
         personas: Object.keys(TWO_ROLE_PERSONAS).map(id => ({ id, authenticated: true })),
@@ -695,7 +697,7 @@ export async function openTwoRoleRun(
           emitters.get(workerId) ??
           new SourceLeadEmitter({
             ...{ rt: worker, board, workerId, area: 'src', plane: hostPlane },
-            role: { kind: 'subworker', brief: 'settle leads', coverage: null },
+            role: { kind: 'subworker', brief: 'settle leads' },
             ledger: { sourceRoutes: sources },
           })
         emitters.set(workerId, emitter)

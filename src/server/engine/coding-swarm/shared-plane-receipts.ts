@@ -20,6 +20,7 @@
  */
 import { appendFileSync, chmodSync, statSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { Finding } from '../../../domain.ts'
 import { RunKeyedFeed } from '../../boundary/transport/run-keyed-feed.ts'
 import { normalizeRunKey } from '../../boundary/transport/broker-types.ts'
@@ -106,6 +107,8 @@ export type SwarmConfirmationInput =
       readonly receiptId: string
       /** Kernel operation key of the confirmed operation; `null` when the settling path reports none. */
       readonly operationKey: string | null
+      /** The origin the host recorded the probe on (`null`: none attested). */
+      readonly origin: CanonicalOrigin | null
     }
   | {
       readonly kind: 'agentic'
@@ -113,6 +116,7 @@ export type SwarmConfirmationInput =
       readonly oracle: string
       readonly receiptId: string
       readonly operationKey: string | null
+      readonly origin: CanonicalOrigin | null
       readonly proof: AgenticConfirmationProof
     }
 
@@ -207,7 +211,12 @@ export interface SwarmBoardReceiptPlane {
 export function agenticConfirmationOf(
   board: { readonly takeHostProof: (receiptId: string) => HostConfirmedProof | null },
   workerId: string,
-  c: { readonly oracle: string; readonly subject: string | null; readonly receiptId: string },
+  c: {
+    readonly oracle: string
+    readonly subject: string | null
+    readonly origin: CanonicalOrigin | null
+    readonly receiptId: string
+  },
   script: string,
 ): SwarmConfirmationInput {
   const published = board.takeHostProof(c.receiptId)
@@ -215,8 +224,8 @@ export function agenticConfirmationOf(
     published === null
       ? { kind: 'worker_script', scriptSource: script }
       : { kind: 'host_published', proof: published }
-  const { oracle, receiptId } = c
-  return { kind: 'agentic', workerId, oracle, receiptId, operationKey: c.subject, proof }
+  const { oracle, receiptId, subject: operationKey, origin } = c
+  return { kind: 'agentic', workerId, oracle, receiptId, operationKey, origin, proof }
 }
 
 /** `[A-Za-z0-9_-]`: the characters a host canary marker run spans (`countHostMarkers`). */
@@ -461,6 +470,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       workerId: input.workerId,
       oracle: input.oracle,
       operationKey: input.operationKey,
+      origin: input.origin,
       confirmedBy: input.kind,
       severity: calibration.severity,
       cvssScore: calibration.cvssScore,

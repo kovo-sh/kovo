@@ -13,19 +13,18 @@
  *     live (`worker.mode_audit` / `worker.mode_verify`), and a Root `message_worker` note reaches its child through the
  *     child's scoped board view (`board.scoped_delivery`);
  *   - `SAAS-EARLY-STOP-REFLECTION (c)`: every Root `[host progress]` footer carries the raw coverage counts
- *     `confirmed=<n> (authz=<n> non_authz=<n>) tier0_open=<n> source_modules=<inspected>/<total>` from the host
+ *     `confirmed=<n> (authz=<n> non_authz=<n>) anchored_dirs=<n> route_ledger=<n>d/<n>s unsent_operations=<n>` from the host
  *     coverage ledger (append-only);
  *   - C87 M2 (supersedes C49 Move 6B and `SAAS-EARLY-STOP-REFLECTION (a)`): the one-shot reflection is deleted; with
  *     no sub-worker in flight the first valid `finish_scan` is accepted whatever confirmed / tier-0 / budget share.
  */
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type {
-  CoverageObligation,
   KovoEngineConfig,
   ProofScriptInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -34,7 +33,6 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { SourceModulesProgress } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { terminalDispositionOf } from '../src/server/engine/coding-swarm/types.ts'
@@ -44,6 +42,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -107,6 +106,7 @@ function runtime(llm: SwarmLlmPort) {
     ],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      drainProofs: noOpenRounds,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
       listOracles: () => ['cross_tenant_read'],
@@ -234,12 +234,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(
       appended(rootTurns, 1).includes(
         'active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
-          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 tier0_open=0 source_modules=0/0 ' +
-          'dirs_touched=0/0 route_ledger=0d/1s live_routes=1 ' +
+          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0 ' +
+          'route_ledger=0d/1s unsent_operations=0 live_routes=1 ' +
           'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) route_coverage=',
       ),
     )
-    assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), 1)
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 1)
     assert.ok((counters.get('coding_swarm.llm.prefix_cache_hit_turns') ?? 0) >= 8)
     assertRootKvPrefix(seen)
@@ -325,54 +324,37 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assertRootKvPrefix(seen)
   })
 
-  it('SAAS (c): every Root footer carries the host coverage ledger counts (append-only)', async () => {
-    const obligation = (key: string, tier: 0 | 1): CoverageObligation =>
-      ({
-        key,
-        tier,
-        outcome: 'open',
-        kind: 'blackbox_frontier',
-        handlerRef: null,
-        parentKey: null,
-        attempts: 0,
-      }) as unknown as CoverageObligation
-    let inspected = 1
-    const summary = (): CoverageSummary =>
-      ({
-        frontier: {
-          pending: [obligation('a', 0), obligation('b', 0), obligation('c', 1)],
-          blocked: [],
-        },
-        sourceModules: {
-          total: 4,
-          inspected,
-          uninspected: [],
-          dirsTouched: 0,
-          dirsTotal: 0,
-        },
-      }) as unknown as CoverageSummary
+  it('SAAS (c): every Root footer carries the surface ledger counts (append-only)', async () => {
+    const surfaceLedger = new RunSurfaceLedger()
+    const discover = (path: string) =>
+      surfaceLedger.recordDiscovery({
+        source: 'served_spec',
+        origin: ORIGIN,
+        method: 'GET',
+        path,
+      })
+    for (const path of ['/api/a', '/api/b', '/api/c']) discover(path)
     const { port, seen } = scriptedLlm(async (_id, turn) => {
       if (turn === 0)
         return reply('', [bash('kovo-run', "await kovo.http('alice', '/api/items/2')")])
-      inspected = 3
+      discover('/api/d')
       if (turn === 1) return reply('', [bash('ls /kovo-scratch')])
       return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
     })
-    const { rt, counters } = runtime(port)
-    await run(
-      { ...rt, getCoverageSummary: summary },
-      { concurrencyTopology: { explicitOverride: 1 } },
-    )
+    const { rt } = runtime(port)
+    await run({ ...rt, surfaceLedger }, { concurrencyTopology: { explicitOverride: 1 } })
     const rootTurns = seen.filter(s => s.id === ROOT)
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 tier0_open=3 source_modules=${n}/4` +
-      ' dirs_touched=0/0 route_ledger=0d/1s live_routes=1 ' +
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0 ` +
+      `route_ledger=${n}d/1s unsent_operations=${n} live_routes=1 ` +
       'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) route_coverage='
-    assert.ok(appended(rootTurns, 1).includes(footer(1)))
+    assert.ok(appended(rootTurns, 1).includes(footer(3)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
     // After a session's first footer only the runway and changed facts ride the line (DJ-BL5 delta footer).
-    assert.match(appended(rootTurns, 2), / · left=\S+ \(\d+%\) \/ \S+ source_modules=3\/4$/)
-    assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
+    assert.match(
+      appended(rootTurns, 2),
+      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4$/,
+    )
     assertRootKvPrefix(seen)
   })
 })
@@ -381,8 +363,6 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
 function orchestrator(f: {
   provesRun?: number
   confirmed?: number
-  tier0Open?: number
-  modules?: SourceModulesProgress
   spendUsd?: number
   elapsedSec?: number
   secondsLeft?: number
@@ -407,26 +387,7 @@ function orchestrator(f: {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({
-      tier0Open: Array.from({ length: f.tier0Open ?? 3 }, (_, i) => ({
-        key: `k-t${i}`,
-        parentKey: null,
-        method: 'GET',
-        pathTemplate: `/api/t${i}`,
-        oracleFamily: 'idor',
-        handlerRef: null,
-        attempts: 0,
-        outcome: 'open' as const,
-      })),
-    }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
-    sourceModulesProgress: () =>
-      f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
+    ...emptySurfaceHost(),
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
@@ -459,13 +420,13 @@ function orchestrator(f: {
 const ACCEPTED = { kind: 'finished', disposition: 'inconclusive', summary: 's' } as const
 
 describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
-  it('accepts call #1 on confirmed=0 with budget, window and 3 open tier-0 leads left', async () => {
+  it('accepts call #1 on confirmed=0 with budget and window left', async () => {
     const { root, counters, finish } = orchestrator({})
     assert.equal(
       root.hostFacts(),
       'left=$1.50 (75%) / 500s active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
-        'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4 dirs_touched=0/0 ' +
-        'route_ledger=unbound live_routes=0 verbs_sent=unbound',
+        'confirmed=0 (authz=0 non_authz=0) anchored_dirs=0 ' +
+        'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)',
     )
     assert.deepEqual(await finish(), ACCEPTED)
     assert.equal(root.disposition, 'inconclusive')
@@ -475,13 +436,9 @@ describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
     )
   })
 
-  it('accepts call #1 regardless of confirmed / surface / budget share', async () => {
+  it('accepts call #1 regardless of confirmed / budget share', async () => {
     const cases = {
       confirmed: { confirmed: 1 },
-      'surface fully touched': {
-        tier0Open: 0,
-        modules: { inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 },
-      },
       'half the budget spent': { spendUsd: 1 },
       'half the window elapsed': { elapsedSec: 500, secondsLeft: 500 },
     }

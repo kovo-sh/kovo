@@ -3,6 +3,7 @@
  * posts nothing, a template route is stored in the one spelling `source-routes.jsonl` uses, and the Tier 3 intake
  * excludes a stored lead without one instead of reviewing a `method: '*'` subject.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,7 @@ import {
 import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -32,7 +33,8 @@ function harness(t: TestContext) {
   mkdirSync(join(repoRoot, 'src'), { recursive: true })
   writeFileSync(join(repoRoot, 'src/a.ts'), 'handler()\n'.repeat(12))
   const hostDir = join(dir, 'shared')
-  const routeLedger = new SwarmRouteLedger({
+  const routeLedger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: `${ORIGIN}/`,
     counter: () => {},
     personas: [],

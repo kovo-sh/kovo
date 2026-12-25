@@ -21,6 +21,7 @@ import {
   type RootToolOutcome,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 
@@ -55,14 +56,7 @@ function harness(init: Partial<State> = {}) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 0,
     counter: name => void counters.push(name),

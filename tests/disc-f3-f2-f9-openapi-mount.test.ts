@@ -4,6 +4,7 @@
  *   F2: a spec Phase-0 fetched at the root reaches `openapi-routes.jsonl` with its param slots and guards;
  *   F9: each explicit mount is probed on its own, while plain root resources never become mounts.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -29,7 +30,7 @@ import {
   planeOpenapiRoutesOf,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { observedSurfaceLines } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { Store } from '../src/server/store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -234,7 +235,7 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
     assert.equal(row!.sourceFile, `${h.origin}/openapi.json`)
     const ledger = ledgerOf(h.origin)
     ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
-    assert.deepEqual(discoveredOps(ledger), ['PATCH /api/orders/:orderId'])
+    assert.deepEqual(discoveredOps(ledger), ['PATCH /api/orders/:id'])
   })
 
   it('keeps the serving origin on a secondary-origin row and drops an unapproved origin', async t => {
@@ -250,7 +251,8 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
 })
 
 const ledgerOf = (origin: string) =>
-  new SwarmRouteLedger({
+  new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: origin,
     counter: () => {},
     personas: [],

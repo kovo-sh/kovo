@@ -4,15 +4,12 @@
  *
  * Every rule is a structural invariant (no numeric hard-fail thresholds):
  *   - `PREMATURE_NON_BUDGET_STOP` — a cell ended on a stop that is neither budget- nor clock-exhausted, with budget
- *     left unspent and nothing confirmed. The stop reason is read from the engine's authoritative
+ *     left unspent. The stop reason is read from the engine's authoritative
  *     `coding_swarm.stop.<reason>` runtime counter (never a subordinate `root.stop.*`), never guessed; an engine that
  *     reports none is `unreported` (non-budget). A cell that ran its whole wall-clock horizon never stopped early.
- *     When the host attaches a `coverageSummary` (C39-W0-F), it is verified on EVERY cell, confirmed or not: an early
- *     stop is earned only on `coverage_converged` with zero open tier-0 / open-at-stop work and, white-box, no
- *     uninspected module (a black-box surface is never provably exhausted, so it earns none). Any other early stop is
- *     premature even after a confirmation, closing the "confirm one easy bug and stop" loophole. A cell WITHOUT a host
- *     summary cannot earn an early stop at all: any non-budget/clock stop with budget unspent is premature, confirmations or not (an
- *     absent summary is never a fairness escape hatch). Unattested stops (`unreported`, the seam's
+ *     Nothing earns an early stop: no host fact proves a surface exhausted, so any other stop with budget unspent is
+ *     premature even after a confirmation ("confirm one easy bug and stop" never wins). The host's raw surface counts
+ *     (`HostSurfaceCounts`) are reported beside it, never a verdict. Unattested stops (`unreported`, the seam's
  *     `unknown_termination`) are non-budget stops: a missing termination reason never reads as `completed`.
  *     The host's typed `RunCellStopReason` is classified by an exhaustive switch (`runCellStopFairnessClass`):
  *     `timed_out` (deadline) is a clock stop and `aborted` a host signal, so neither ever scores premature.
@@ -106,23 +103,12 @@ export function stopReasonFromCounters(counters: Readonly<Record<string, number>
     : UNREPORTED_STOP_REASON
 }
 
-/** Engine stop reason that claims coverage convergence (the only non-budget stop a coverage summary can earn). */
-export const COVERAGE_CONVERGED_STOP_REASON = 'coverage_converged'
-
-/** Fairness counter bumped once per cell whose host-produced `coverageSummary` was verified. */
-export const COVERAGE_SUMMARY_VERIFIED_COUNTER = 'fairness.coverage_summary_verified'
-
-/**
- * Host-produced coverage accounting at the moment the engine stopped (never engine self-report). `tier0Open` counts
- * tier-0 obligations still open; `openAtStop` counts every frontier item still open. White-box cells report
- * `uninspectedModules`.
- */
-export interface HostCoverageSummary {
-  readonly mode: 'white_box' | 'black_box'
-  readonly tier0Total: number
-  readonly tier0Open: number
-  readonly openAtStop: number
-  readonly uninspectedModules?: number
+/** The run's surface as the host counted it when the engine stopped (`RunSurfaceLedger`, never engine self-report). */
+export interface HostSurfaceCounts {
+  /** Distinct operations something named or the wire answered. */
+  readonly operations: number
+  /** Those no request reached. */
+  readonly unsentOperations: number
 }
 
 /** One cell's stop accounting: what ended it and how much of its budget it used. */
@@ -137,42 +123,9 @@ export interface CellStopAccounting {
   readonly elapsedSec?: number
   /** The cell's real wall-clock horizon (s); absent (legacy / bench cells) = unknown, so only spend can excuse it. */
   readonly cellHorizonSec?: number
-  /** Host coverage summary; absent on cells whose host tracks no obligations (no early stop can be earned). */
-  readonly coverageSummary?: HostCoverageSummary
+  /** Host surface counts at stop; absent on a cell that failed before the host read them. */
+  readonly surface?: HostSurfaceCounts
 }
-
-/**
- * Verdict of a host coverage summary: `absent` (no summary to verify), `not_early` (budget/clock stop, signal or
- * budget spent), `earned` (converged early stop with nothing open), `premature` (early stop with open work or no
- * convergence). `absent` is NOT a pass: `isPrematureNonBudgetStop` still flags an absent-summary early stop.
- */
-export type CoverageVerdict = 'absent' | 'not_early' | 'earned' | 'premature'
-
-/**
- * Mode-specific frontier convergence of a host summary: `open` with tier-0 / frontier work left, `unknown` when a
- * white-box summary lacks its `uninspectedModules` metadata (missing metadata is never read as zero), and
- * for every black-box summary (undiscovered surface is never read as absent).
- */
-export type CoverageConvergence = 'converged' | 'open' | 'unknown'
-
-export function coverageConvergence(s: HostCoverageSummary): CoverageConvergence {
-  if (s.tier0Open !== 0 || s.openAtStop !== 0) return 'open'
-  switch (s.mode) {
-    case 'white_box':
-      if (s.uninspectedModules === undefined) return 'unknown'
-      return s.uninspectedModules === 0 ? 'converged' : 'open'
-    case 'black_box':
-      return 'unknown'
-    default: {
-      const unhandled: never = s.mode
-      throw new Error(`unhandled HostCoverageSummary mode: ${String(unhandled)}`)
-    }
-  }
-}
-
-/** True only when the host summary PROVES the frontier exhausted (`unknown` convergence is not converged). */
-export const coverageConverged = (s: HostCoverageSummary): boolean =>
-  coverageConvergence(s) === 'converged'
 
 /** True when the cell ran its full wall-clock horizon (an unknown horizon never excuses a stop: fail closed). */
 const ranFullHorizon = (cell: CellStopAccounting): boolean =>
@@ -181,32 +134,13 @@ const ranFullHorizon = (cell: CellStopAccounting): boolean =>
   cell.cellHorizonSec > 0 &&
   cell.elapsedSec >= cell.cellHorizonSec
 
-/** True when the cell ended on a non-budget/clock, non-signal stop with budget AND wall-clock horizon left unspent. */
-const stoppedEarly = (cell: CellStopAccounting): boolean =>
+/** `PREMATURE_NON_BUDGET_STOP`: a non-budget/clock, non-signal stop with budget AND wall-clock horizon left unspent. */
+export const isPrematureNonBudgetStop = (cell: CellStopAccounting): boolean =>
   !isExpectedStop(cell.stopReason) && cell.spendUsd < cell.budgetUsd && !ranFullHorizon(cell)
-
-/** Verify a cell's host `coverageSummary` against its stop: applies to every cell, confirmed or not. */
-export function verifyHostCoverageSummary(cell: CellStopAccounting): CoverageVerdict {
-  const s = cell.coverageSummary
-  if (s === undefined) return 'absent'
-  if (!stoppedEarly(cell)) return 'not_early'
-  return cell.stopReason === COVERAGE_CONVERGED_STOP_REASON && coverageConverged(s)
-    ? 'earned'
-    : 'premature'
-}
-
-/**
- * `PREMATURE_NON_BUDGET_STOP`: non-budget/clock stop with budget unspent, regardless of confirmations. Only a host
- * coverage summary proving convergence earns such a stop; without a summary nothing can (absent = premature).
- */
-export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
-  const verdict = verifyHostCoverageSummary(cell)
-  return verdict === 'absent' ? stoppedEarly(cell) : verdict === 'premature'
-}
 
 /** Secret-free one-line `PREMATURE_NON_BUDGET_STOP` report: `{ engine, target, stopReason, spend, budget, … }`. */
 export function formatPrematureStop(cell: CellStopAccounting): string {
-  const s = cell.coverageSummary
+  const s = cell.surface
   return `PREMATURE_NON_BUDGET_STOP ${JSON.stringify({
     engine: cell.engineId,
     target: cell.target,
@@ -214,9 +148,7 @@ export function formatPrematureStop(cell: CellStopAccounting): string {
     spendUsd: cell.spendUsd,
     budgetUsd: cell.budgetUsd,
     confirmedCount: cell.confirmedCount,
-    ...(s === undefined
-      ? { coverageSummary: 'absent' }
-      : { tier0Open: s.tier0Open, openAtStop: s.openAtStop }),
+    ...(s === undefined ? { surface: 'absent' } : s),
   })}`
 }
 

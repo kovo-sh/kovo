@@ -1,37 +1,31 @@
 /**
  * C39-W0-E: build the run's plain host `RunCoverageSummary` at session close (both turn sources, via
  * `closeRunSession`). Every number is read from attested host state — Phase-0 routes, the white-box route IR, the
- * run's recorded broker exchanges, and the durable frontier's obligation rows — never from a model claim or a score.
+ * run's recorded broker exchanges, and the proof verdicts its surface checkpoint holds — never from a model claim or a
+ * score.
  */
 import {
   RUN_COVERAGE_OUTCOME_CLASSES,
   ZERO_OUTCOMES,
-  type RunCoverageOpenObligation,
   type RunCoverageOutcomeClass,
   type RunCoverageSummary,
 } from '../../shared/coverage-summary.ts'
 import { assertNever } from '../../shared/run-status.ts'
+import type { SurfaceOperationRecord, SurfaceProof } from '../core/coverage/surface-ledger-types.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import {
-  hydrateResumeRunFrontier,
-  loadResumeRunOpenFrontier,
-  type LiveRunGraph,
-} from '../engine/live-bootstrap.ts'
+  copySurfaceCheckpoint,
+  readSurfaceCheckpoint,
+} from '../engine/coding-swarm/seam-surface-checkpoint.ts'
+import type { LiveRunGraph } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
-import { redactExactValues, type NamedSecret } from '../redact.ts'
-import { FrontierStore, type FrontierItem } from '../storage/repos/frontier-store.ts'
 import {
   observedRunExchangeGroups,
   type ObservedExchangeGroup,
 } from '../storage/repos/run-coverage-reads.ts'
 
-/** The frontier lane of pullable obligations (`FrontierStore`'s default pull lane); other lanes are not obligations. */
-const OBLIGATION_LANE = 'lead'
-/** Feature a settling stage writes on a frontier row to attest its settlement tier (0 static, 1 runtime, 2 agentic). */
-const SETTLED_TIER_FEATURE = 'settledTier'
-
-/** Only terminal classes are settled; `transient_error` stays owed and `blocked_missing_prereq` waits (ledger rule). */
+/** Only terminal classes are settled: a transient, blocked or open verdict decided nothing. */
 function isSettledClass(outcome: RunCoverageOutcomeClass): boolean {
   switch (outcome) {
     case 'confirmed':
@@ -46,7 +40,26 @@ function isSettledClass(outcome: RunCoverageOutcomeClass): boolean {
       return assertNever(outcome, 'run coverage outcome class')
   }
 }
-const OUTCOME_CLASSES: ReadonlySet<string> = new Set(RUN_COVERAGE_OUTCOME_CLASSES)
+
+/** The strongest verdict first: what an oracle finally said of one persona on one operation. */
+const OUTCOME_PRECEDENCE: readonly RunCoverageOutcomeClass[] = RUN_COVERAGE_OUTCOME_CLASSES
+
+/** One outcome per distinct `(operation, oracle, persona)` a round of this run judged (a prior run reports its own). */
+function provedOutcomesOf(
+  operations: readonly Pick<SurfaceOperationRecord, 'proofs'>[],
+): RunCoverageOutcomeClass[] {
+  return operations.flatMap(({ proofs }) => {
+    const byClaim = new Map<string, SurfaceProof['outcome'][]>()
+    for (const { phase, oracle, persona, outcome } of proofs) {
+      if (phase === 'prior_run') continue
+      const claim = JSON.stringify([oracle, persona])
+      byClaim.set(claim, [...(byClaim.get(claim) ?? []), outcome])
+    }
+    return [...byClaim.values()].map(
+      seen => OUTCOME_PRECEDENCE.find(o => seen.includes(o)) ?? 'open',
+    )
+  })
+}
 
 export interface RunCoverageSummaryInput {
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
@@ -55,9 +68,9 @@ export interface RunCoverageSummaryInput {
     'method' | 'pathTemplate' | 'sourceFile'
   >[]
   readonly observed: readonly ObservedExchangeGroup[]
-  readonly obligations: Iterable<FrontierItem>
+  /** The run's surface operations (`[]`: no swarm session closed). */
+  readonly operations: readonly Pick<SurfaceOperationRecord, 'proofs'>[]
   readonly stopReason: string
-  readonly secrets: readonly NamedSecret[]
 }
 
 const opShape = (method: string, path: string): string =>
@@ -101,130 +114,86 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
   }
 
   const outcomes: Record<RunCoverageOutcomeClass, number> = { ...ZERO_OUTCOMES }
-  const settledByTier = { tier0: 0, tier1: 0, tier2: 0, unattributed: 0 }
-  const openFrontierSnapshot: RunCoverageOpenObligation[] = []
-  for (const item of input.obligations) {
-    if (item.lane !== OBLIGATION_LANE) continue
-    const outcomeClass = OUTCOME_CLASSES.has(item.status)
-      ? (item.status as RunCoverageOutcomeClass)
-      : 'open'
-    outcomes[outcomeClass] += 1
-    if (!isSettledClass(outcomeClass)) {
-      openFrontierSnapshot.push(snapshotObligation(item, input.secrets))
-      continue
-    }
-    const tier = item.features[SETTLED_TIER_FEATURE]
-    if (tier === 0) settledByTier.tier0 += 1
-    else if (tier === 1) settledByTier.tier1 += 1
-    else if (tier === 2) settledByTier.tier2 += 1
-    else settledByTier.unattributed += 1
-  }
+  for (const outcome of provedOutcomesOf(input.operations)) outcomes[outcome] += 1
+  // Every one was settled by an agent's kernel round: tier 2.
+  const tier2 = RUN_COVERAGE_OUTCOME_CLASSES.filter(isSettledClass).reduce(
+    (n, o) => n + outcomes[o],
+    0,
+  )
 
   return {
     schemaVersion: 1,
     routes: { known: routeKeys.size, inspected: inspectedRoutes },
     modules: { known: moduleFiles.size, inspected: inspectedFiles.size },
-    settledByTier,
+    settledByTier: { tier0: 0, tier1: 0, tier2, unattributed: 0 },
     outcomes,
     stopReason: input.stopReason,
     gtC: n === 0 ? null : 1 - f1 / n,
     hasUninspectedModules: inspectedFiles.size < moduleFiles.size,
-    ...(openFrontierSnapshot.length > 0 ? { openFrontierSnapshot } : {}),
   }
 }
 
-/** Open obligation row with its body secret-redacted; an un-round-trippable body is dropped to `null`. */
-function snapshotObligation(
-  item: FrontierItem,
-  secrets: readonly NamedSecret[],
-): RunCoverageOpenObligation {
-  return {
-    itemKey: item.itemKey,
-    lane: item.lane,
-    origin: item.origin,
-    classSig: item.classSig,
-    status: item.status,
-    tieKey: item.tieKey,
-    features: { ...item.features },
-    payloadJson: redactedPayloadJson(item.payload, secrets),
-    attempts: item.attempts,
-  }
-}
-
-function redactedPayloadJson(payload: unknown, secrets: readonly NamedSecret[]): string | null {
-  const redacted = redactExactValues(JSON.stringify(payload ?? null), secrets)
-  try {
-    JSON.parse(redacted)
-    return redacted
-  } catch {
-    return null // fail closed: a redaction that broke the JSON never persists the raw body
-  }
-}
-
-/** Read the session's attested inputs (routes, route IR, exchanges, durable frontier) and build its summary. */
+/** Read the session's attested inputs (routes, route IR, exchanges, surface checkpoint) and build its summary. */
 export function collectRunCoverageSummary(session: {
   readonly graph: Pick<LiveRunGraph, 'storage' | 'frontierStore'>
   readonly run: { readonly id: string }
   readonly routes: RunCoverageSummaryInput['routes']
   readonly staticSurface: { readonly routeIr: RunCoverageSummaryInput['moduleRoutes'] }
   readonly metrics: { readonly terminationReason: string }
-  readonly secrets: readonly NamedSecret[]
 }): RunCoverageSummary {
   const { graph, run } = session
-  const frontier = new FrontierStore(graph.frontierStore)
-  try {
-    return buildRunCoverageSummary({
-      routes: session.routes,
-      moduleRoutes: session.staticSurface.routeIr,
-      observed: observedRunExchangeGroups(graph.storage.db, run.id),
-      obligations: frontier.scan({ lane: OBLIGATION_LANE }),
-      stopReason: session.metrics.terminationReason,
-      secrets: session.secrets,
-    })
-  } finally {
-    frontier.close()
-  }
+  const checkpoint = readSurfaceCheckpoint(graph.frontierStore)
+  // A summary of zero verdicts must mean none was reached, never that the record of them could not be read.
+  if (checkpoint.kind === 'invalid')
+    throw new Error(`surface checkpoint is invalid (${checkpoint.reason})`)
+  return buildRunCoverageSummary({
+    routes: session.routes,
+    moduleRoutes: session.staticSurface.routeIr,
+    observed: observedRunExchangeGroups(graph.storage.db, run.id),
+    operations: checkpoint.kind === 'loaded' ? checkpoint.surface.operations : [],
+    stopReason: session.metrics.terminationReason,
+  })
 }
 
 /**
- * Session-open `--resume-run` hydration: re-seed the run's durable frontier with the OPEN obligations its prior report
- * saved (a `budget_paused` run resuming, or an explicit prior run id). Legacy / summary-less reports are a clean no-op; a
- * corrupt summary hydrates nothing and records why.
+ * Session-open resume: the surface checkpoint a prior session of the run (a `budget_paused` one re-opened), or an explicit
+ * prior run, saved. A prior run's row is copied into this run's store; the seam bridge then restores its ledger from it. No
+ * checkpoint is a clean no-op; a corrupt one resumes nothing and records why.
  */
 export function resumeRunFrontierOnOpen(
   graph: Pick<LiveRunGraph, 'storage' | 'frontierStore' | 'trace'>,
   runId: string,
   priorRunId: string = runId,
-): { readonly hydrated: number; readonly alreadyPresent: number } | null {
-  const prior = loadResumeRunOpenFrontier(graph.storage, priorRunId)
-  if (prior.kind === 'absent') return null
-  if (prior.kind === 'invalid') {
-    graph.storage.event(
-      runId,
-      'seam.frontier.resume_refused',
-      'The prior coverage summary failed its integrity check; no saved obligation was hydrated.',
-      { priorRunId, violation: prior.violation },
-    )
-    return null
-  }
-  const { snapshot } = prior
-  if (snapshot.length === 0) return null
-  const frontier = new FrontierStore(graph.frontierStore)
-  try {
-    const result = hydrateResumeRunFrontier(frontier, snapshot)
-    graph.trace.count('seam.frontier.resumed', result.hydrated)
-    graph.storage.event(
-      runId,
-      'seam.frontier.resumed',
-      'Resumed run hydrated its saved open obligations.',
-      {
-        priorRunId,
-        hydrated: result.hydrated,
-        alreadyPresent: result.alreadyPresent,
-      },
-    )
-    return result
-  } finally {
-    frontier.close()
+): { readonly operations: number } | null {
+  const own = graph.frontierStore
+  const prior =
+    priorRunId === runId
+      ? readSurfaceCheckpoint(own)
+      : copySurfaceCheckpoint({ db: own.db, runId: priorRunId }, own)
+  switch (prior.kind) {
+    case 'absent':
+    case 'kept':
+      return null
+    case 'invalid':
+      graph.storage.event(
+        runId,
+        'seam.frontier.resume_refused',
+        'The saved surface checkpoint failed its integrity check; nothing was resumed.',
+        { priorRunId, violation: prior.reason },
+      )
+      return null
+    case 'loaded': {
+      const operations = prior.surface.operations.length
+      graph.trace.count('seam.frontier.resumed', operations)
+      graph.storage.event(
+        runId,
+        'seam.frontier.resumed',
+        'Resumed run read its saved surface checkpoint.',
+        { priorRunId, operations },
+      )
+      return { operations }
+    }
+    default:
+      return assertNever(prior, 'surface checkpoint read')
   }
 }

@@ -6,6 +6,7 @@
  *   - `route_ledger=<discovered>d/<wire_sent>s` is on every full footer, `0d/0s` included.
  * The last describe block drives the REAL production engine with a scripted LLM at the provider boundary.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
@@ -18,7 +19,7 @@ import {
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -28,6 +29,7 @@ import type {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 const ORIGIN = 'http://127.0.0.1:9'
@@ -35,7 +37,8 @@ const FINISH = { disposition: 'inconclusive', summary: 'done' }
 
 function harness(spendUsd = 0.1) {
   const counters: string[] = []
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: ORIGIN,
     counter: () => {},
     personas: [],
@@ -59,9 +62,9 @@ function harness(spendUsd = 0.1) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({ ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] }),
+    ...emptySurfaceHost(),
+    surfaceTally: () => ledger.tally(),
+    routeCoverage: () => ({ ...ledger.coverage(), anchoredDirs: [] }),
     spendUsd: () => spendUsd,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
@@ -75,7 +78,6 @@ function harness(spendUsd = 0.1) {
     leadPacket: () => null,
     now: () => NOW,
   })
-  root.bindRouteLedger(() => ledger.tally())
   const dispatch = (name: string, args: object) =>
     root.dispatch({
       id: name,

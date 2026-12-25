@@ -41,6 +41,7 @@ import {
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const brokerStore = primedEventStore('llm-first-page-bundle-discovery', after)
 const { id: brokerProjectId } = brokerStore.createProject({
@@ -195,6 +196,7 @@ function seamRuntime(): RuntimeUnderTest {
       listEndpoints: () => [],
       run: (id: string) => ({ id, approvedPersonaIds: ['principal_a'], budgetUsd: 5, spentUsd: 0 }),
     },
+    frontierStore: NO_FRONTIER_STORE,
     v9Transport: (req: V9EngineHttpRequest) => {
       sent.push(req)
       return transport(req)

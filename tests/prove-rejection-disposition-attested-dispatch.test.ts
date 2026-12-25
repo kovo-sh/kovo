@@ -1,11 +1,12 @@
 /**
  * Post-merge P0 pmr-18079c0d2585 / pmr-d51408eb5093 (Rung 1, hermetic, `$0`, < 1s) over the REAL hop tap,
- * `SwarmRouteLedger` and `proveDispositionOf`: a flagless prove (no `--op`) settles the very operation the hop tap
+ * `RunSurfaceAdapter` and `proveDispositionOf`: a flagless prove (no `--op`) settles the very operation the hop tap
  * sighted. The prove side's attested facts (`dispatchIdentityOf` of the recorded exchange, as `prove-host` and the
  * rejection diagnostics stamp them) carry the front-controller dispatch query and the override verb, so a confirmed
  * `POST /index.php?action=remove` or an override `DELETE /api/items/:id` leaves `unprovedLive2xxOps` and closes its
  * exact-method family, while a sibling action stays owed.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -14,7 +15,7 @@ import {
   proveDispositionOf,
   settlesOperation,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   type DispatchRequest,
   dispatchIdentityOf,
@@ -27,7 +28,8 @@ const ORACLE = 'cross_tenant_write'
 let seq = 0
 
 function harness() {
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: () => undefined,
     personas: [

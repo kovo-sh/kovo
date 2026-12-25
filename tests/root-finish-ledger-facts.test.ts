@@ -2,11 +2,11 @@
  * Reflex #19 / Wave-5 Gate-2 + C87 M2 (< 5s, $0): finish facts are raw, unclipped and never a hold.
  *
  *   (a) a verdict no kernel round produced (a `--dry-run` contract checklist `dry_run_ready` / `dry_run_contract_gaps`,
- *       or a preflight refusal) tapped onto the REAL host coverage ledger never increments an obligation's `attempts`
- *       (`coverage.prove_outcomes_no_round` instead); a real rejection on the same probe exchange does;
+ *       or a preflight refusal) recorded by the REAL verdict recorder never adds a proof to the surface ledger
+ *       (`surface.prove_outcomes_no_round` instead); a real rejection on the same probe exchange does;
  *   (b) `ProveRejectTally` surfaces only repeated machine reject codes, most frequent first;
  *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the model's
- *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, tier-0 row and
+ *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
  *       repeated reject code (zero `(+N more)`), while call #1 is still accepted; an unbound plane is counted;
  *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
  */
@@ -29,11 +29,11 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootFrontierLead } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { tier0CoverageBinding } from './helpers/coverage-tier0-binding.ts'
+import { verdictRecorder } from './helpers/verdict-recorder.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ORACLE = 'cross_tenant_read'
@@ -47,56 +47,38 @@ const verdict = (o: Partial<ProofScriptOutcome>): ProofScriptOutcome => ({
 const ATTEMPT = { oracle: ORACLE }
 const dryRun = (reasonCode: string) => verdict({ failedStage: PROVE_DRY_RUN_STAGE, reasonCode })
 
-describe('(a) a verdict no kernel round produced is never an obligation attempt', () => {
-  it('dry-run checklists and preflight refusals leave attempts at 0; a real rejection counts one', () => {
-    const { binding, counters, attempts } = tier0CoverageBinding({
-      origin: ORIGIN,
-      oracle: ORACLE,
-      actor: 'alice',
-      n: 2,
-    })
-    binding.observeProofScript(dryRun('dry_run_contract_gaps'), 'ex-0')
-    binding.observeProofScript(dryRun('dry_run_ready'), 'ex-1')
-    binding.observeProofScript(
-      verdict({ preflightRefused: true, reasonCode: 'sandbox_api_misuse' }),
-      'ex-0',
-    )
-    assert.deepEqual(attempts(), [0, 0], 'no attempt counted for a prove the kernel never ran')
-    assert.equal(counters['coverage.prove_outcomes_no_round'], 3)
-    assert.equal(counters['coverage.prove_outcomes_classified'], undefined)
-    const tier0 = binding.port.getSummary().frontier.pending.filter(o => o.tier === 0)
-    assert.equal(tier0.filter(o => o.attempts === 0).length, 2, 'tier0_unattempted stays 2')
+describe('(a) a verdict no kernel round produced is never an attempt', () => {
+  const recorder = () => verdictRecorder({ origin: ORIGIN, actor: 'alice', n: 2 })
 
-    binding.observeProofScript(verdict({ reasonCode: 'script_error' }), 'ex-0')
+  it('dry-run checklists and preflight refusals record nothing; a real rejection records one', () => {
+    const { record, counters, attempts } = recorder()
+    record(dryRun('dry_run_contract_gaps'), 0)
+    record(dryRun('dry_run_ready'), 1)
+    record(verdict({ preflightRefused: true, reasonCode: 'sandbox_api_misuse' }), 0)
+    assert.deepEqual(attempts(), [0, 0], 'no attempt counted for a prove the kernel never ran')
+    assert.deepEqual(Object.entries(counters), [['surface.prove_outcomes_no_round', 3]])
+
+    record(verdict({ reasonCode: 'script_error' }), 0)
     assert.deepEqual(attempts(), [1, 0], 'the real (kernel-run) rejection is the one attempt')
-    assert.equal(counters['coverage.prove_outcomes_classified'], 1)
+    assert.equal(counters['surface.prove_outcome.open'], 1)
   })
 
   it('Reflex #19: a round cut short by an origin outage or socket loss is never an attempt', () => {
-    const { binding, counters, attempts } = tier0CoverageBinding({
-      origin: ORIGIN,
-      oracle: ORACLE,
-      actor: 'alice',
-      n: 2,
-    })
+    const { record, counters, attempts } = recorder()
     const outage = (reasonCode: string) =>
       verdict({ failedStage: 'http_error', errorClass: 'http_error', reasonCode })
-    binding.observeProofScript(outage('BROKER_CIRCUIT_OPEN'), 'ex-0')
-    binding.observeProofScript(outage('HOST_QUARANTINED'), 'ex-1')
-    binding.observeProofScript(outage('ws_BROKER_CIRCUIT_OPEN'), 'ex-1')
+    record(outage('BROKER_CIRCUIT_OPEN'), 0)
+    record(outage('HOST_QUARANTINED'), 1)
+    record(outage('ws_BROKER_CIRCUIT_OPEN'), 1)
     // A mid-flight socket loss during the restart is transport-indeterminate too (Wave-7).
-    binding.observeProofScript(outage('ECONNRESET'), 'ex-0')
-    binding.observeProofScript(outage('ws_EPIPE'), 'ex-1')
-    assert.deepEqual(
-      attempts(),
-      [0, 0],
-      'a transient origin restart never drains tier0_unattempted',
-    )
-    assert.equal(counters['coverage.prove_outcomes_no_round'], 5)
+    record(outage('ECONNRESET'), 0)
+    record(outage('ws_EPIPE'), 1)
+    assert.deepEqual(attempts(), [0, 0], 'a transient origin restart is no attempt')
+    assert.equal(counters['surface.prove_outcomes_no_round'], 5)
     // Clean twin: any other transport failure is a settled (transient) attempt, as before.
-    binding.observeProofScript(outage('transport_error'), 'ex-0')
+    record(outage('transport_error'), 0)
     assert.deepEqual(attempts(), [1, 0])
-    assert.equal(counters['coverage.prove_outcome.transient_error'], 1)
+    assert.equal(counters['surface.prove_outcome.transient_error'], 1)
   })
 })
 
@@ -117,19 +99,8 @@ describe('(b) ProveRejectTally', () => {
 })
 
 const NOW = 1_000_000
-const lead = (i: number, attempts: number): RootFrontierLead => ({
-  key: `k-o${i}`,
-  parentKey: null,
-  method: 'GET',
-  pathTemplate: `/api/o${i}`,
-  oracleFamily: 'idor',
-  handlerRef: null,
-  attempts,
-  outcome: 'open',
-})
-
 function harness(
-  tier0: readonly number[],
+  refused: number,
   repeated: readonly RejectClassCount[],
   share: ForbiddenShare = { forbidden: 0, sends: 0 },
 ) {
@@ -153,14 +124,9 @@ function harness(
     forbiddenShare: () => share,
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: tier0.map((attempts, i) => lead(i, attempts)) }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
+    refusedWrites: () =>
+      Array.from({ length: refused }, (_, i) => ({ method: 'POST', pathTemplate: `/api/o${i}` })),
     spendUsd: () => 4,
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
@@ -192,12 +158,11 @@ function harness(
 
 describe('(c) finish_scan spills every raw finish fact, unclipped, and is never held for them', () => {
   it('writes finish-facts.json with full lists and the advisory disposition on an accepted call #1', async () => {
-    const tier0 = Array.from({ length: 12 }, (_, i) => i % 3)
     const repeated: RejectClassCount[] = Array.from({ length: 7 }, (_, i) => ({
       code: `c${i}`,
       count: 9 - i,
     }))
-    const h = harness(tier0, repeated)
+    const h = harness(12, repeated)
     for (let i = 0; i < 12; i += 1) h.board.postLead('w1', `src/area${i}`, `lead ${i}`)
     const dir = mkdtempSync(join(tmpdir(), 'kovo-finish-facts-'))
     try {
@@ -218,10 +183,9 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
         false,
         'verified is derived from receipts alone (confirmed=0)',
       )
-      assert.equal(facts.tier0Open.length, 12)
       assert.deepEqual(
-        facts.tier0Open.map((l: RootFrontierLead) => l.attempts),
-        tier0,
+        facts.refusedWrites.map((w: { pathTemplate: string }) => w.pathTemplate),
+        Array.from({ length: 12 }, (_, i) => `/api/o${i}`),
       )
       assert.deepEqual(facts.repeatedRejectClasses, repeated)
       assert.deepEqual(
@@ -229,14 +193,14 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
         Array.from({ length: 12 }, (_, i) => i + 1),
       )
       assert.equal(facts.footer.boardLeads, 12)
-      assert.equal(facts.footer.tier0Open, 12)
+      assert.equal(facts.footer.refusedWrites, 12)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
 
   it('counts an unbound run plane and still accepts call #1', async () => {
-    const h = harness([0, 0], [])
+    const h = harness(2, [])
     assert.equal((await h.finish()).kind, 'finished')
     assert.ok(h.counters.includes('root.finish.facts_plane_unbound'))
     assert.ok(!h.counters.includes('root.finish.facts_spilled'))
@@ -246,11 +210,11 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
 describe('(d) Reflex #19: hostFacts carries the raw HTTP 403 share of the run ledger sends', () => {
   it('status_403=<n>/<sends> (<pct>%) once any send was denied; absent before', () => {
     const share = { forbidden: 0, sends: 4 }
-    const h = harness([0], [], share)
+    const h = harness(1, [], share)
     assert.doesNotMatch(h.root.hostFacts(), /status_403=/)
     share.forbidden = 3
     share.sends = 4
-    assert.match(h.root.hostFacts(), / non_authz=0\) status_403=3\/4 \(75%\) tier0_open=1 /)
+    assert.match(h.root.hostFacts(), / non_authz=0\) status_403=3\/4 \(75%\) refused_writes=1 /)
   })
 
   it('the run ledger tallies 403 answers on the shared send fold (floor and worker explore alike)', () => {

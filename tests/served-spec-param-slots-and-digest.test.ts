@@ -2,6 +2,7 @@
  * Served OpenAPI feedback over the REAL route ledger (Rung 1, hermetic, `$0`): a served spec's `paramSlots` are
  * published whoever saw the route first, and a body Phase-0 already published is never folded again.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,7 +11,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { planeOpenapiRoutesOf } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
@@ -21,7 +22,8 @@ function harness(t: TestContext) {
   const exchangesDir = join(root, 'exchanges')
   const plane = join(root, 'shared')
   mkdirSync(exchangesDir, { recursive: true })
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: () => {},
     personas: [{ id: 'alice', authenticated: true }],

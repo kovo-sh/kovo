@@ -7,7 +7,7 @@
  */
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'
-import type { SwarmRouteLedger } from './swarm-route-ledger.ts'
+import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import type { SharedReceiptCapsules } from './shared-plane-receipts.ts'
 import type { RefusedWriteFrontier } from './refused-write-lead.ts'
 import {
@@ -33,12 +33,12 @@ export interface LedgeredSwarmRuntime extends MinimalSwarmRuntime {
 export interface RunRoundLedgerDeps {
   readonly srt: MinimalSwarmRuntime
   readonly liveness: OriginLivenessMonitor
-  readonly routeLedger: SwarmRouteLedger
+  readonly routeLedger: RunSurfaceAdapter
   readonly receiptCapsules: SharedReceiptCapsules
   readonly refusedWrites: RefusedWriteFrontier
   /** Every non-dry-run kernel prove, split by oracle class. */
   readonly provesRun: { authz: number; nonAuthz: number }
-  readonly untouchedDirs: () => readonly string[]
+  readonly anchoredDirs: () => readonly string[]
   /** The run-shared wire index (`null`: no plane bound yet). */
   readonly wireIndexFile: () => string | null
   /** Rewrite `/kovo-shared/route-coverage.json` from {@link RunRoundLedger.routeCoverage}. */
@@ -55,9 +55,9 @@ export class RunRoundLedger {
     this.d = d
   }
 
-  /** The run's raw route-coverage lists and the untouched source directories. */
+  /** The run's raw surface rows and the source directories a verified anchor names. */
   routeCoverage(): RouteCoverageFacts {
-    return { ...this.d.routeLedger.coverage(), untouchedDirs: this.d.untouchedDirs() }
+    return { ...this.d.routeLedger.coverage(), anchoredDirs: this.d.anchoredDirs() }
   }
 
   /** The run's runtime with observed rounds; a round no worker identity is stamped on ran as `sessionWorkerId`. */

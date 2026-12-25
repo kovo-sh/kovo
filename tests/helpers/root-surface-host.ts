@@ -1,0 +1,40 @@
+/** The surface half of a `RootSurfaceHost` on a run that has recorded nothing, for tests of the Root's other facts. */
+import type { RootSurfaceHost } from '../../src/server/engine/coding-swarm/root-surface-facts.ts'
+import type {
+  RouteLedgerTally,
+  SurfaceOperationRow,
+} from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { toCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
+
+export const EMPTY_TALLY: RouteLedgerTally = {
+  discovered: 0,
+  wireSent: 0,
+  unsent: 0,
+  live: 0,
+  verbsSent: {},
+}
+
+export const emptySurfaceHost = (): Pick<
+  RootSurfaceHost,
+  'refusedWrites' | 'anchoredDirs' | 'surfaceTally' | 'routeCoverage'
+> => ({
+  refusedWrites: () => [],
+  anchoredDirs: () => [],
+  surfaceTally: () => EMPTY_TALLY,
+  routeCoverage: () => ({ operations: [], mounts: [], anchoredDirs: [] }),
+})
+
+/** One `route-coverage.json` operation row on a fixture target, unsent unless `facts` says otherwise. */
+export const surfaceRow = (
+  op: string,
+  facts: Partial<SurfaceOperationRow> = {},
+): SurfaceOperationRow => ({
+  op,
+  origin: toCanonicalOrigin('http://app-a.test')!,
+  state: 'unsent',
+  sources: [],
+  authEvidence: [],
+  proofs: [],
+  liveExemplar: null,
+  ...facts,
+})

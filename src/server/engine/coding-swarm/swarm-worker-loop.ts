@@ -54,9 +54,7 @@ import { errorSummary, hostOnlyPlaneOf, type SwarmWorkspace } from './run-artifa
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import { messagesPast } from './board-read-cursors.ts'
-import type { CoverageFacts } from './root-coverage-frontier.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
-import { subworkerRoleOf } from './root-session.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type { RootHostSummary } from './root-surface-facts.ts'
 import type {
@@ -287,8 +285,6 @@ export interface SwarmWorkerPoolOptions {
   readonly board: SwarmBoard
   /** The run's refused shared-explore write frontier (each worker's refusal sink registers into it). */
   readonly refusedWrites: RefusedWriteFrontier
-  /** The run's live source coverage: each Explorer reads its unread directories every turn. */
-  readonly coverage: CoverageFacts
   readonly ledger: SwarmRunLedger
   readonly target: string
   /** Durable transcript session prefix: worker `wN` records under `<prefix>:wN`. */
@@ -612,7 +608,7 @@ export class SwarmWorkerPool {
         workerId,
         area,
         target: o.target,
-        role: subworkerRoleOf(w.spec.mode, renderRootWorkerBrief(workerId, w.spec), o.coverage),
+        role: { kind: 'subworker', brief: renderRootWorkerBrief(workerId, w.spec) },
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
         executionPlane: workspace

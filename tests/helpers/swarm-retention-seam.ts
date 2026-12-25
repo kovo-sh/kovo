@@ -17,6 +17,7 @@ import {
 import { withWorkerIdentity } from '../../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
+import { NO_FRONTIER_STORE } from './seam-test-factory.ts'
 
 /** A run store every write of which fails (a full or closed disk). */
 const deadStore = (): never => {
@@ -103,6 +104,7 @@ export function whiteBoxBridge(o: {
   const seam = {
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
+    frontierStore: NO_FRONTIER_STORE,
     storage: {
       event: (_runId: string, kind: string) => o.onEvent(kind),
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),

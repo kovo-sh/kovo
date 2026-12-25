@@ -8,6 +8,7 @@
  *   (e) a browser `unexplored_template` lead is Root-only and spawnable on any area through its route anchor;
  *   (f) a child reads a lead or confirmation that landed during its last reply before it exits.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -20,7 +21,6 @@ import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
@@ -35,7 +35,7 @@ import {
   UNANCHORED_LEAD,
   WHOLE_TARGET_LEASE_AREA,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
@@ -44,6 +44,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 const dirs: string[] = []
@@ -80,10 +81,11 @@ const ex = (
 })
 
 function harness(
-  onAnomaly: ConstructorParameters<typeof SwarmRouteLedger>[0]['onAnomaly'] = () => {},
+  onAnomaly: ConstructorParameters<typeof RunSurfaceAdapter>[0]['onAnomaly'] = () => {},
   target = TARGET,
 ) {
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target,
     counter: () => {},
     personas: PERSONAS,
@@ -125,17 +127,18 @@ describe('(a) refused writes stay listed', () => {
     const spec = [declared('GET', '/a'), declared('POST', '/a')]
     ledger.seedDeclaredRoutes(spec)
     round('r1', [ex('alice', 'GET', '/ctx/a', 200), ex('alice', 'POST', '/ctx/a', 422)])
-    const { discoveredRoutes, sentRoutes, liveRoutes } = ledger.coverage()
     assert.deepEqual(
-      discoveredRoutes,
-      ['GET /a', 'POST /a'].map(op => ({ op, origin: 'declared_spec' })),
+      discoveredRoutes(ledger),
+      ['GET /a', 'POST /a'].map(op => ({ op, sources: ['declared_spec'] })),
     )
     const drew = (status: number) => [{ persona: 'alice', status, locationTemplate: null }]
-    assert.deepEqual(sentRoutes, [
+    assert.deepEqual(sentRoutes(ledger), [
       { op: 'GET /ctx/a', sightings: drew(200) },
       { op: 'POST /ctx/a', sightings: drew(422) },
     ])
-    assert.deepEqual(liveRoutes, [{ op: 'GET /ctx/a', statuses: [200], liveExemplar: null }])
+    assert.deepEqual(liveRoutes(ledger), [
+      { op: 'GET /ctx/a', statuses: [200], liveExemplar: null },
+    ])
   })
 })
 
@@ -176,7 +179,7 @@ describe('(b) round footer and host sends', () => {
         ...{ method: 'GET', url: `${target}/api/reports` },
         round: { kind: 'no_round', reason: 'test' },
       })
-    assert.deepEqual(ledger.coverage().sentRoutes, [
+    assert.deepEqual(sentRoutes(ledger), [
       {
         op: 'GET /api/reports',
         sightings: [
@@ -298,7 +301,6 @@ describe('(f) a child re-reads the board before it exits', () => {
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
-      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: `${TARGET}/`,
       sessionPrefix: 'link3',

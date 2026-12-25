@@ -21,10 +21,10 @@ import type { RootFooterKey } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import type { SourceModulesProgress } from './root-surface-facts.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { RouteLedgerCoverage, RouteLedgerTally } from './swarm-route-ledger.ts'
+import type { RefusedWriteRow } from './refused-write-lead.ts'
+import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
@@ -166,12 +166,12 @@ export interface RootFooterFacts {
   readonly surfaceCollapse: string
   /** `kovo-board lead` notes posted on the run board so far, whatever their `BoardLeadLifecycle` state. */
   readonly boardLeads: number
-  readonly tier0Open: number
-  readonly sourceModules: SourceModulesProgress
-  /** Raw route-ledger operation counts, shown even at zero (`route_ledger`; `null`: no ledger bound). */
-  readonly routeLedger: RouteLedgerTally | null
-  /** `RouteCoverageFacts.liveRoutes` rows (`live_routes`). */
-  readonly liveRoutes: number
+  /** Refused shared-explore writes still open (`refused_writes`). */
+  readonly refusedWrites: number
+  /** Source directories a verified anchor names (`anchored_dirs`). */
+  readonly anchoredDirs: number
+  /** Raw surface-ledger counts, shown even at zero (`route_ledger`, `unsent_operations`, `live_routes`, `verbs_sent`). */
+  readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
 }
@@ -185,15 +185,14 @@ function renderRunway(f: RootFooterFacts): string {
 }
 
 /** `route_ledger=<discovered>d/<wire_sent>s`, never elided: `0d/0s` (nothing known yet) is not a covered surface. */
-const renderRouteLedger = (t: RouteLedgerTally | null): string =>
-  t === null ? 'route_ledger=unbound' : `route_ledger=${t.discovered}d/${t.wireSent}s`
+const renderRouteLedger = (t: RouteLedgerTally): string =>
+  `route_ledger=${t.discovered}d/${t.wireSent}s`
 
 /** The standard request methods `verbs_sent` always lists: a `DELETE=0` is the fact, never an omission. */
 const STANDARD_VERBS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
 /** `verbs_sent(GET=<n> POST=<n> ...)`: every standard method, zeros included, then any other method sent. */
-function renderVerbsSent(t: RouteLedgerTally | null): string {
-  if (t === null) return 'verbs_sent=unbound'
+function renderVerbsSent(t: RouteLedgerTally): string {
   const standard = new Set<string>(STANDARD_VERBS)
   const others = Object.keys(t.verbsSent).filter(m => !standard.has(m))
   const verbs = [...STANDARD_VERBS, ...others.sort()]
@@ -217,14 +216,13 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 /**
  * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `active_provers`, `proves_run`,
- * `dirs_touched` (`0/0` on a black-box run), `live_routes` and `verbs_sent` always render, zeros included.
+ * `board_leads`, `refused_writes`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `active_provers`, `proves_run`,
+ * `anchored_dirs` (`0` on a black-box run), `unsent_operations`, `live_routes` and `verbs_sent` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
   const rejects = r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
-  const { inspected, total, dirsTouched, dirsTotal } = f.sourceModules
   return [
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
@@ -257,12 +255,12 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...spaced('persona_401', renderPersonaAuth401Counts(f.authenticatedSends)),
     ...spaced('target_surface_collapsed', f.surfaceCollapse),
     ...counted('board_leads', f.boardLeads),
-    { key: 'tier0_open', text: `tier0_open=${f.tier0Open}` },
-    { key: 'source_modules', text: `source_modules=${inspected}/${total}` },
-    { key: 'dirs_touched', text: `dirs_touched=${dirsTouched}/${dirsTotal}` },
-    { key: 'route_ledger', text: renderRouteLedger(f.routeLedger) },
-    { key: 'live_routes', text: `live_routes=${f.liveRoutes}` },
-    { key: 'verbs_sent', text: renderVerbsSent(f.routeLedger) },
+    ...counted('refused_writes', f.refusedWrites),
+    { key: 'anchored_dirs', text: `anchored_dirs=${f.anchoredDirs}` },
+    { key: 'route_ledger', text: renderRouteLedger(f.surface) },
+    { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
+    { key: 'live_routes', text: `live_routes=${f.surface.live}` },
+    { key: 'verbs_sent', text: renderVerbsSent(f.surface) },
     ...(f.routeCoverageFile === null
       ? []
       : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
@@ -335,7 +333,7 @@ export function boardLeadRows(events: readonly SwarmBoardEvent[]): OpenBoardLead
 export const FINISH_FACTS_FILE = 'finish-facts.json'
 
 /** One `finish_scan` call's raw facts: the model's advisory disposition beside every host list, unclipped. */
-export interface FinishFacts<Lead> {
+export interface FinishFacts {
   readonly disposition: TerminalDisposition
   readonly status: 'accepted' | 'held_children_in_flight'
   /** Host-derived from kernel receipts alone: `confirmed > 0`. */
@@ -345,12 +343,12 @@ export interface FinishFacts<Lead> {
   readonly repeatedRejectClasses: readonly RejectClassCount[]
   /** Every `kovo-board lead` note on the run board (board order). */
   readonly boardLeads: readonly OpenBoardLead[]
-  /** The open frontier, every row of every tier (ledger frontier order). */
-  readonly tier0Open: readonly Lead[]
+  /** Every refused shared-explore write still open. */
+  readonly refusedWrites: readonly RefusedWriteRow[]
 }
 
 /** Atomically (re)write the spill; returns the path commands read it at. */
-export function writeFinishFacts<Lead>(plane: RunSharedPlane, facts: FinishFacts<Lead>): string {
+export function writeFinishFacts(plane: RunSharedPlane, facts: FinishFacts): string {
   mkdirShared(plane.hostDir)
   const json = `${JSON.stringify(facts, null, 2)}\n`
   writeFileAtomic(join(plane.hostDir, FINISH_FACTS_FILE), json, SHARED_FILE_MODE)
@@ -360,9 +358,9 @@ export function writeFinishFacts<Lead>(plane: RunSharedPlane, facts: FinishFacts
 /** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */
 export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
 
-/** The run's raw route lists and the source directories no session read a module in, unclipped. */
-export interface RouteCoverageFacts extends RouteLedgerCoverage {
-  readonly untouchedDirs: readonly string[]
+/** The run's raw operation rows and mounts, and the source directories a verified anchor names, unclipped. */
+export interface RouteCoverageFacts extends SurfaceCoverage {
+  readonly anchoredDirs: readonly string[]
 }
 
 /** Atomically (re)write `route-coverage.json` (every field of `facts`); returns the path commands read it at. */

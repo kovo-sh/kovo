@@ -1,18 +1,17 @@
 /**
  * C39-W0-A — pure, fail-closed classifier from a host prove verdict (`kernel.runProofScript`)
- * to the earned-completion obligation outcome, plus the exact-signature obligation key.
+ * to the outcome the run's surface ledger records on the proved operation.
  *
  * Classification is an exact lookup over host-minted reason codes and the typed `errorClass` union — never
  * substring / prefix / regex matching (the one namespace read, the host `guard_anchor_` stage, only demotes to
  * `open`). Anything not in the closed table, or reason codes that disagree, stays
- * `open`: an unrecognised rejection can never retire an obligation. `confirmed` additionally requires a
+ * `open`: an unrecognised rejection can never settle an operation. `confirmed` additionally requires a
  * host-minted `receiptId` (a bare `confirmed: true` is not trusted).
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state.
  */
 import {
   PROVE_DRY_RUN_STAGE,
-  type CoverageObligationSignature,
   type ObligationOutcome,
   type ProofDecisiveProbe,
   type ProofScriptErrorClass,
@@ -116,8 +115,7 @@ export function socketLossOf(err: unknown): SocketLossPhase | null {
  * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an origin outage, a socket loss (a
  * transient target restart the seam's recovery wait did not outlast: transport-indeterminate) or a host store fault on
  * a brokered send (host-indeterminate) — is never an
- * obligation attempt: settling one would count an `attempts` the kernel never ran and retire the obligation from the
- * unattempted tier-0 frontier.
+ * attempt: recording one would count a round the kernel never ran on the operation.
  */
 export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
   if (evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE)
@@ -451,27 +449,4 @@ export function classifyProveSettlement(evidence: ProveOutcomeEvidence): ProveSe
     reasonCode: evidence.reasonCode ?? evidence.failedStage ?? evidence.errorClass ?? null,
     receiptId: outcome === 'confirmed' ? (evidence.receiptId ?? null) : null,
   }
-}
-
-/**
- * Exact-signature obligation key over `(origin, method, pathTemplate, actorRole, oracleFamily,
- * paramOrBodyShapeHash)`. Only the origin (URL-canonical) and method (upper-case) are normalised; every other
- * component is kept verbatim so distinct attempts never collapse. Returns `null` (no key, so no short-circuit)
- * when a component is empty or the origin does not parse.
- */
-export function coverageObligationKey(sig: CoverageObligationSignature): string | null {
-  const parts = [
-    sig.origin,
-    sig.method,
-    sig.pathTemplate,
-    sig.actorRole,
-    sig.oracleFamily,
-    sig.paramOrBodyShapeHash,
-  ]
-  if (parts.some(p => typeof p !== 'string' || p.trim().length === 0)) return null
-  if (!URL.canParse(sig.origin)) return null
-  const origin = new URL(sig.origin).origin
-  if (origin === 'null') return null
-  const method = sig.method.trim().toUpperCase()
-  return `cov1:${JSON.stringify([origin, method, sig.pathTemplate, sig.actorRole, sig.oracleFamily, sig.paramOrBodyShapeHash])}`
 }

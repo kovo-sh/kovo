@@ -13,7 +13,7 @@
  * The cell's deadline and abort signal are threaded into `engine.run` (`ArenaCellStop.engineStop`) so adaptive lane
  * ramping and the workers' `[host progress]` line see the real wall clock, and the engine aborts its lanes on a stop.
  * The stop is still enforced host-side: the engine run is raced against the cell signal; on a stop the cell result is read from the HOST runtime (counters, metered spend, elapsed time, the
- * coverage summary via `hostCellStop`), never engine self-report, and the normal cell teardown then disposes the
+ * surface counts via `hostCellStop`), never engine self-report, and the normal cell teardown then disposes the
  * runtime so the engine's in-flight calls fail fast. On a stop the engine first gets the registered physical flush grace
  * (`SWARM_DRAIN_FLUSH_GRACE_MS`) to run its own `finally` (attested `coding_swarm.stop.<reason>`, `workersSpawned`)
  * before the host counters are read; only a run that misses the grace is abandoned and tracked (its late settlement is
@@ -25,7 +25,6 @@
  */
 import { readFileSync } from 'node:fs'
 import type { LiveCellCounters } from '../../src/server/app/run-cell.ts'
-import type { CoverageSummary } from '../../src/server/core/coverage/coverage-summary.ts'
 import type {
   KovoEngineResult,
   KovoScanRuntime,
@@ -225,13 +224,15 @@ const TIMEOUT_FLAG = '--timeout-sec'
 const REJECTED_PREFIX = 'kernel.rejected.'
 
 /** Host runtime surface a stopped cell is read from (the in-process `runCell` seam runtime). */
-export interface ArenaStopRuntime extends Pick<KovoScanRuntime, 'broker' | 'kernel'> {
+export interface ArenaStopRuntime extends Pick<
+  KovoScanRuntime,
+  'broker' | 'kernel' | 'surfaceLedger'
+> {
   readonly allowedOrigins: readonly string[]
   counters(): Readonly<Record<string, number>>
   /** The seam's live run metrics: `confirmedPersisted` counts distinct FindingSink-created confirmed findings. */
   runMetrics(): LiveCellCounters['metrics']
   readonly telemetry: { spendUsd(): number; elapsedSec(): number }
-  getCoverageSummary?: (() => CoverageSummary) | undefined
 }
 
 /** Observe the engine's completed broker sends and explore exchanges on their way back from the host. */

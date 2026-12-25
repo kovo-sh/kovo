@@ -95,7 +95,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'acquitted or confirmed); openLeads lists only the open leads posted, or given back by a stopped worker, ' +
     'since your previous call that no board update has shown you yet. hostSummary ' +
     'is {activeChildren, maxChildren, unassignedLeads, liveRoutes (a count), routeCoverageFile (route-coverage.json: ' +
-    'the raw live, sent and discovered route lists), spendUsd, budgetUsd, secondsLeft}. ' +
+    'one raw row per operation, sent or not), spendUsd, budgetUsd, secondsLeft}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',
@@ -167,8 +167,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the open surface in [host progress] (unassigned_leads, dirs_touched, unread_dirs, tier0_open, live_routes; ' +
-          'route_coverage is the jq-able file of the raw route lists).',
+          'the open surface in [host progress] (unassigned_leads, unsent_operations, refused_writes, anchored_dirs, live_routes; ' +
+          'route_coverage is the jq-able file with one raw row per operation).',
       },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },

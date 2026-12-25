@@ -17,7 +17,6 @@ import {
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   SwarmLlmPort,
@@ -75,7 +74,6 @@ function parkedPool(deadline: number | null) {
     llm,
     board,
     refusedWrites: new RefusedWriteFrontier(),
-    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: 'http://127.0.0.1:9/',
     sessionPrefix: 'c87-test',
@@ -200,6 +198,7 @@ describe('wait_for_workers openLeads (c90 M4-A)', () => {
             seq: 2,
             workerId: 'w9',
             targetArea: 'area/sub',
+            origin: null,
             route: null,
             oracle: null,
             text: 'covered by the running verify w1',
@@ -208,6 +207,7 @@ describe('wait_for_workers openLeads (c90 M4-A)', () => {
             seq: 3,
             workerId: 'w9',
             targetArea: 'billing',
+            origin: null,
             route: null,
             oracle: null,
             text: 'no verify worker on billing',

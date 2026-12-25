@@ -9,7 +9,6 @@ import type { SeamCodingSwarmRuntime } from './seam-runtime-bridge.ts'
 
 export function createSeamRepoPort(
   repoDir: string | null | undefined,
-  onRead: (relPath: string) => void,
 ): SeamCodingSwarmRuntime['repo'] {
   const rootDir = typeof repoDir === 'string' && repoDir.trim().length > 0 ? repoDir.trim() : null
   if (!rootDir) return null
@@ -28,7 +27,6 @@ export function createSeamRepoPort(
       }
       const loaded = loadJailedSourceLines(rootDir, relPath)
       if (!loaded.ok) throw new Error(`${loaded.errorCode}: ${loaded.message}`)
-      onRead(relPath)
       return loaded.lines.slice(startLine - 1, endLine).join('\n')
     },
     async listFiles(prefix) {

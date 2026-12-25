@@ -1,0 +1,631 @@
+/**
+ * The engine side of the run's one surface ledger (`RunSurfaceLedger`, `rt.surfaceLedger`). It feeds the ledger every
+ * operation the run learns of (declared specs, served specs, browser frames, source-attested routes) and every answer
+ * its hops drew, and appends one raw JSONL line per explored exchange to `/kovo-shared/route-ledger.jsonl` (`O_APPEND`,
+ * never rewritten: workers slice it with `jq` / `rg`). It holds no second copy of the surface: `route-coverage.json`,
+ * the footer counts and every differential below are reads of the ledger.
+ *
+ * A fold returns the arithmetic differentials the new exchanges opened, within one round or across rounds and workers:
+ * a status-bucket split (unauthenticated against the rest, and among authenticated principals), and a state-changing
+ * method answered 2xx for two or more personas. Raw wire facts only (Harness Law 3): no verdict, no coaching, no gate.
+ *
+ * Each wire anomaly (`WireAnomalyKind`: those differentials, a full-body foreign canary, a `3xx` to the minted redirect
+ * canary, a browser template no round sent) must rest on host fact-log exchange ids (browser: the capture's
+ * `visit#L<line>` ref) or it fails closed (`wire_lead.unbound`). Each bound anomaly no settled verdict retired is handed
+ * ONCE to `onAnomaly` (a host-authored board lead). Settlements come solely from `proveDispositionOf`, keyed by origin,
+ * operation AND oracle, and retire an anomaly only within its `AnomalyRetirement` scope.
+ */
+import { join } from 'node:path'
+import {
+  operationIdentityOf,
+  type OperationIdentity,
+  type OperationSpelling,
+  type ScopedOperationKey,
+} from '../../core/coverage/operation-identity.ts'
+import {
+  classifyProveSettlement,
+  reachedNoProveRound,
+} from '../../core/coverage/prove-outcome-classifier.ts'
+import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
+import type {
+  ObservedMountFact,
+  SurfaceAnswer,
+  SurfaceDiscoverySource,
+  SurfaceOperationRecord,
+  SurfaceProof,
+} from '../../core/coverage/surface-ledger-types.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type {
+  ExplorePriorRow,
+  ExploreScriptExchange,
+  ProofScriptOutcome,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
+import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
+import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
+import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
+import { attestedOperationOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
+import {
+  ANY_ORACLE,
+  CANARY_WITNESS,
+  differentialsOf,
+  renderSighting,
+  RouteLedgerSettlement,
+  type AnomalyRetirement,
+  type RouteLedgerFactKind,
+  type WireAnomaly,
+} from './seam-surface-anomaly.ts'
+import {
+  servedDocumentKey,
+  servedSpecOpsOf,
+  type ServedSpecFold,
+  type ServedSpecScan,
+} from './served-openapi-ops.ts'
+import { hopFactsOf, RoutePriorIndex, type RouteHop, type RouteUniverse } from './swarm-hop-tap.ts'
+import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
+
+/** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
+export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
+
+/** One route named by its method and path template (a declared-spec row or a source-read route). */
+interface NamedRoute {
+  readonly method: string
+  /** A rooted template, or an absolute one for an operation off the run's target. */
+  readonly pathTemplate: string
+}
+
+/** One operation of the run's surface as `route-coverage.json` lists it: every raw fact the ledger holds on it. */
+export interface SurfaceOperationRow {
+  /** `METHOD /template[?dispatch][#protocol-op]`, parameters and ids as `:id`. */
+  readonly op: string
+  readonly origin: CanonicalOrigin
+  /** `unsent`: something named it and no request reached it yet. */
+  readonly state: 'unsent' | 'sent'
+  /** What named it (`[]`: only the wire did). */
+  readonly sources: readonly SurfaceDiscoverySource[]
+  /** Each distinct answer: who asked, whether authenticated, and the exchange that shows it. */
+  readonly authEvidence: readonly SurfaceAnswer[]
+  readonly proofs: readonly SurfaceProof[]
+  readonly liveExemplar: string | null
+}
+
+/** Every operation and mount sighting of the run, first-seen order: complete, unclipped, never a gate. */
+export interface SurfaceCoverage {
+  readonly operations: readonly SurfaceOperationRow[]
+  readonly mounts: readonly ObservedMountFact[]
+}
+
+/** Raw operation and send counts (the footer's `route_ledger`, `unsent_operations`, `live_routes` and `verbs_sent`). */
+export interface RouteLedgerTally {
+  /** Distinct operations something named. */
+  readonly discovered: number
+  /** Distinct operations a request reached. */
+  readonly wireSent: number
+  /** Distinct operations something named and no request reached. */
+  readonly unsent: number
+  /** Distinct operations the wire answered `2xx` / `3xx`. */
+  readonly live: number
+  /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
+  readonly verbsSent: Readonly<Record<string, number>>
+}
+
+/** One cross-round differential on one exact operation; `sightings` in first-seen order. */
+export interface RouteLedgerFact {
+  readonly kind: RouteLedgerFactKind
+  /** `METHOD /template`, the template absolute off the run's target. */
+  readonly route: string
+  readonly sightings: readonly SurfaceAnswer[]
+}
+
+/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
+export interface RouteLedgerDelta {
+  readonly roundId: string
+  readonly facts: readonly RouteLedgerFact[]
+  /** What the run had drawn on the round's operations before it, from every tapped hop (floor and proofs included). */
+  readonly prior: readonly ExplorePriorRow[]
+  /** The universes the round's sends reached (`RoundHops.universes`). */
+  readonly universes: readonly RouteUniverse[]
+}
+
+/** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */
+export interface RouteLedgerFold {
+  readonly workerId: string
+  readonly roundId: string
+  readonly exchanges: readonly ExploreScriptExchange[]
+  readonly personaCount: number
+  /** Host directory of the run-shared plane (`/kovo-shared`) the JSONL line lands in. */
+  readonly plane: string
+}
+
+export interface RunSurfaceAdapterOptions {
+  readonly target: string
+  /** The run's one surface ledger: the adapter records into it and never keeps a copy. */
+  readonly ledger: RunSurfaceLedger
+  readonly counter: (name: string, delta?: number) => void
+  /** The run's attested persona roster (`SwarmFloorPersona`): tags each sighting `authenticated`. */
+  readonly personas: readonly { readonly id: string; readonly authenticated: boolean }[]
+  /** Receives each bound, unretired anomaly exactly once (the host-authored `wire_fact` board lead). */
+  readonly onAnomaly: (anomaly: WireAnomaly) => void
+}
+
+/** The live answers of one operation: any other cites an exchange this session cannot replay. */
+const liveAnswersOf = (o: SurfaceOperationRecord): SurfaceAnswer[] =>
+  o.answers.filter(a => a.phase === 'live')
+
+const wasSent = (o: SurfaceOperationRecord): boolean => o.answers.length > 0 || o.proofs.length > 0
+
+/** `route` without its dispatch query and protocol op: the transport several operations may share. */
+const transportOf = (key: string): string => splitOperationSuffix(key).path.split('?', 1)[0]!
+
+/** One named route on its own origin (`target` for a rooted template); its placeholders stay as spelled. */
+function spellingOf({ method, pathTemplate }: NamedRoute, target: string): OperationSpelling {
+  const scheme = pathTemplate.startsWith('/') ? -1 : pathTemplate.indexOf('://')
+  if (scheme < 0) return { origin: target, method, path: pathTemplate }
+  // Sliced, never parsed: a URL parse would percent-encode `{id}`.
+  const slash = pathTemplate.indexOf('/', scheme + 3)
+  return slash < 0
+    ? { origin: pathTemplate, method, path: '/' }
+    : { origin: pathTemplate.slice(0, slash), method, path: pathTemplate.slice(slash) }
+}
+
+/** The operation a tapped hop was stamped with, on the origin it reached. */
+const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
+  origin: hop.origin,
+  method: hop.method,
+  path: hop.opId.slice(hop.opId.indexOf(' ') + 1),
+})
+
+/**
+ * The concrete path a tapped hop proves live (`null`: not a `2xx`, answered by a lab fork, or a host-owned value was
+ * scrubbed out of it, so the path is no longer sendable).
+ */
+function liveExemplarOf(hop: RouteHop): string | null {
+  if (hop.status < 200 || hop.status >= 300 || hop.fork.kind !== 'canonical') return null
+  return hop.wireRoute.split('/').includes(':id') ? null : hop.wireRoute
+}
+
+/** Run-scoped: one per run, shared by every worker. */
+export class RunSurfaceAdapter {
+  private readonly ledger: RunSurfaceLedger
+  private readonly target: CanonicalOrigin
+  /** Answered sends per effective method: each tapped hop once, plus each folded exchange no tap saw. */
+  private readonly verbsSent = new Map<string, number>()
+  /** Last rendered fact per operation and kind: a fact resurfaces only when its sightings change. */
+  private readonly surfaced = new Map<string, string>()
+  private readonly settlement: RouteLedgerSettlement
+  /** Operations whose spec row this run's `openapi-routes.jsonl` already holds. */
+  private readonly publishedSpecOps = new Set<ScopedOperationKey>()
+  private readonly servedSpecs: ServedSpecScan
+  /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
+  private wireIndexOffset = 0
+  /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
+  private readonly priors: RoutePriorIndex
+  private readonly counter: (name: string, delta?: number) => void
+  private readonly authenticated: ReadonlySet<string>
+  private readonly onAnomaly: (anomaly: WireAnomaly) => void
+
+  constructor(o: RunSurfaceAdapterOptions) {
+    const target = toCanonicalOrigin(o.target)
+    if (target === null) throw new Error(`run surface: '${o.target}' is not an http(s) target`)
+    this.target = target
+    this.ledger = o.ledger
+    this.priors = new RoutePriorIndex(target)
+    this.servedSpecs = {
+      target,
+      wireOrigins: new Set<string>([target]),
+      digests: new Set(),
+      recordMount: path => this.recordServedMount(path),
+      counter: o.counter,
+    }
+    this.counter = o.counter
+    this.settlement = new RouteLedgerSettlement(target, o.counter)
+    this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
+    this.onAnomaly = o.onAnomaly
+  }
+
+  /**
+   * One settled prove's disposition: a `confirmed` / operation-scoped `not_applicable` verdict closes its method-exact
+   * operation under its oracle and retires the handed-off anomalies in that verdict's scope (`RouteLedgerSettlement`). A
+   * prove that settled nothing (a refused actor, a setup gap, a transient failure), a read's included, closes nothing.
+   */
+  settleProve(d: ProveDisposition): void {
+    this.settlement.settle(d)
+  }
+
+  /** Record the plane's `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`) as `declared_spec` operations. */
+  seedDeclaredRoutes(rows: readonly NamedRoute[]): void {
+    for (const r of rows) {
+      const key = this.discover(spellingOf(r, this.target), 'declared_spec')
+      if (key !== null) this.publishedSpecOps.add(key)
+    }
+    this.counter('route_ledger.declared_routes_seeded', rows.length)
+  }
+
+  /** Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix). */
+  declareSource(rows: readonly NamedRoute[]): void {
+    for (const r of rows) this.discover(spellingOf(r, this.target), 'source_attested')
+    this.counter('route_ledger.source_routes_registered', rows.length)
+  }
+
+  /**
+   * Live wire OpenAPI feedback: every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x
+   * document records its operations (`servers[0].url` pathname / `basePath` mounted) as `served_spec` and appends their
+   * rows to the plane's `openapi-routes.jsonl` (created when not yet published). Any other body is ignored, an unarchived
+   * or clipped body is never parsed (`route_ledger.served_body_*`, fail closed).
+   */
+  foldServedSpecs(f: ServedSpecFold): void {
+    const rows: OpenapiRouteRow[] = []
+    for (const { row } of servedSpecOpsOf(f, this.servedSpecs)) {
+      const key = this.discover(spellingOf(row, this.target), 'served_spec')
+      if (key === null || this.publishedSpecOps.has(key)) continue
+      this.publishedSpecOps.add(key)
+      rows.push(row)
+    }
+    if (rows.length === 0) return
+    this.counter('route_ledger.served_spec_ops', rows.length)
+    mkdirShared(f.plane) // a live-captured spec always persists, published or not
+    appendLineShared(join(f.plane, OPENAPI_ROUTES_DOC), rows.map(r => JSON.stringify(r)).join('\n'))
+  }
+
+  /** Mark the documents Phase-0 already published as folded (a worker re-reading one adds no rows) and keep their mounts. */
+  seedServedSpecDocuments(documents: readonly Phase0ServedDocument[]): void {
+    for (const { bodyDigest, mount } of documents) {
+      this.servedSpecs.digests.add(servedDocumentKey(this.target, bodyDigest))
+      if (mount !== null) this.recordServedMount(mount)
+    }
+  }
+
+  /**
+   * Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet): each
+   * template no explore round has sent opens an `unexplored_template` anomaly bound to its capture line.
+   */
+  foldWireIndex(file: string): void {
+    let bytes: Buffer
+    try {
+      bytes = readFrom(file, this.wireIndexOffset)
+    } catch (err) {
+      if (isMissingFile(err)) return
+      this.counter('wire_lead.wire_index_read_error')
+      return
+    }
+    const end = bytes.lastIndexOf(0x0a) // a line still being appended waits for the next fold
+    if (end < 0) return
+    this.wireIndexOffset += end + 1
+    for (const line of bytes.subarray(0, end).toString('utf8').split('\n'))
+      if (line.trim() !== '') this.foldWireIndexLine(line)
+  }
+
+  private foldWireIndexLine(line: string): void {
+    let rec: unknown
+    try {
+      rec = JSON.parse(line)
+    } catch {
+      this.counter('wire_lead.wire_index_unparsable')
+      return
+    }
+    const f = wireIndexFrameOf(rec)
+    const url = f === null ? null : URL.parse(f.url, this.target)
+    if (f === null || url === null) {
+      this.counter('wire_lead.wire_index_unparsable')
+      return
+    }
+    // The frame's own decoded operation; one carrying a host marker is dropped, as the hop tap drops it.
+    const { opId } = splitOperationSuffix(f.operationKey)
+    const path = withOperationSuffix(`${url.pathname}${url.search}`, opId)
+    const spelling = { origin: url.origin, method: f.method, path }
+    const key = this.discover(spelling, 'wire_index')
+    const known = key === null ? null : this.ledger.operation(key)
+    if (known === null || wasSent(known)) return
+    const { origin, operation } = known.identity
+    // Handed off already: the per-line transport scan below is only worth it once.
+    if (this.settlement.holds('unexplored_template', { origin, route: operation.key })) return
+    if (this.transportSent(known.identity)) return
+    const bound = f.visit !== null && f.line !== null
+    this.open(
+      known.identity,
+      {
+        kind: 'unexplored_template',
+        exchangeIds: bound ? [`${f.visit}#L${f.line}`] : [],
+        origin: { kind: 'browser', visit: f.visit ?? '', line: f.line ?? 0 },
+        detail: `browser persona=${f.persona ?? 'none'}${this.authTag(f.persona)} status=${f.status}`,
+      },
+      ANY_ORACLE,
+    )
+  }
+
+  /** Whether `at` names a bare transport (a browser frame without a protocol op) some sent operation rides on. */
+  private transportSent({ key, operation }: OperationIdentity): boolean {
+    if (operation.dispatch !== '' || operation.opId !== '') return false
+    return this.ledger
+      .snapshot()
+      .operations.some(o => transportOf(o.identity.key) === key && wasSent(o))
+  }
+
+  private discover(
+    spelling: OperationSpelling,
+    source: SurfaceDiscoverySource,
+  ): ScopedOperationKey | null {
+    const out = this.ledger.recordDiscovery({ ...spelling, source })
+    if (out.kind === 'recorded') return out.key
+    this.counter(`route_ledger.discovery_${out.reason}`)
+    return null
+  }
+
+  private recordServedMount(path: string): void {
+    // `''`: the document declares its operations at the root.
+    this.ledger.recordMount({ kind: 'served_spec', origin: this.target, path: path || '/' })
+  }
+
+  private authTag(persona: string | null): string {
+    return persona !== null && this.authenticated.has(persona) ? ':auth' : ':unauth'
+  }
+
+  /**
+   * Hand one anomaly to the sink once per kind and operation: an empty / blank exchange id fails closed
+   * (`wire_lead.unbound`, retried by a later bound sighting), an operation a settled oracle in `retirement` scope
+   * answered is never handed off.
+   */
+  private open(
+    { origin, operation }: OperationIdentity,
+    a: Omit<WireAnomaly, 'servedBy' | 'route'>,
+    retirement: AnomalyRetirement,
+  ): void {
+    if (a.exchangeIds.length === 0 || a.exchangeIds.some(id => id.trim() === '')) {
+      this.counter('wire_lead.unbound')
+      return
+    }
+    const route = operation.key
+    if (!this.settlement.admit(a.kind, { origin, route }, retirement)) return
+    this.counter('wire_lead.posted')
+    if (a.kind === 'unexplored_template') this.counter('wire_lead.browser_unexplored')
+    this.onAnomaly({ ...a, servedBy: { origin, target: origin === this.target }, route })
+  }
+
+  private countVerb(method: string): void {
+    this.verbsSent.set(method, (this.verbsSent.get(method) ?? 0) + 1)
+  }
+
+  /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
+  tally(): RouteLedgerTally {
+    const { operations } = this.ledger.snapshot()
+    const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
+      operations.filter(is).length
+    return {
+      discovered: count(o => o.sources.length > 0),
+      wireSent: count(wasSent),
+      unsent: count(o => !wasSent(o)),
+      live: count(o => o.answers.some(a => a.status >= 200 && a.status < 400)),
+      verbsSent: Object.fromEntries(this.verbsSent),
+    }
+  }
+
+  /** Every raw operation row and mount sighting in one read (the `route-coverage.json` spill). */
+  coverage(): SurfaceCoverage {
+    const { operations, mounts } = this.ledger.snapshot()
+    return {
+      operations: operations.map(o => ({
+        op: o.identity.operation.key,
+        origin: o.identity.origin,
+        state: wasSent(o) ? 'sent' : 'unsent',
+        sources: o.sources,
+        authEvidence: o.answers,
+        proofs: o.proofs,
+        liveExemplar: o.liveExemplar,
+      })),
+      mounts,
+    }
+  }
+
+  foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {
+    const lines: string[] = []
+    const touched = new Set<ScopedOperationKey>()
+    const { workerId, roundId } = fold
+    const ids = fold.exchanges.map(ex => ex.exchangeId)
+    const { byExchange, prior, universes } = this.priors.claimRound(workerId, roundId, ids)
+    for (const ex of fold.exchanges) {
+      const hop = byExchange.get(ex.exchangeId)
+      // The tapped hop's scrubbed route: `ex.path` is the resolved wire path and may spell a round mint.
+      const url = URL.parse(
+        hop === undefined ? ex.path : `${hop.origin}${hop.wireRoute}`,
+        this.target,
+      )
+      // The tapped hop's effective method (an override carrier applied); the JSONL line keeps the raw wire one.
+      const method = hop?.method ?? canonicalMethod(ex.method)
+      const identified =
+        url === null
+          ? null
+          : operationIdentityOf(
+              hop === undefined
+                ? { origin: url.origin, method, path: url.pathname }
+                : hopSpellingOf(hop),
+            )
+      if (url === null || identified?.kind !== 'identified') {
+        this.counter('route_ledger.unparsable_exchange_path')
+        continue
+      }
+      if (hop === undefined) this.countVerb(method) // a tapped hop was counted when it landed (`recordHop`)
+      const { persona, status, bodyDigest, bytes, exchangeId } = ex
+      const locationTemplate =
+        hop === undefined ? (ex.redirectLocationTemplate ?? null) : hop.redirectLocationTemplate
+      lines.push(
+        JSON.stringify({
+          workerId,
+          roundId,
+          method: canonicalMethod(ex.method),
+          pathTemplate: normalizePathTemplate(url.pathname),
+          persona,
+          status,
+          bytes,
+          bodyDigest,
+          redirectLocationTemplate: locationTemplate,
+          ...hopFactsOf(hop),
+          origin: url.origin,
+        }),
+      )
+      const { identity } = identified
+      this.openExchangeAnomalies(ex, identity, fold)
+      const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
+      const exemplar = hop === undefined ? null : liveExemplarOf(hop)
+      if (this.sight(identity, by, exemplar)) touched.add(identity.key)
+    }
+    if (lines.length > 0) {
+      mkdirShared(fold.plane) // a workspace-less worker's host-only plane may not exist before its first round
+      appendLineShared(join(fold.plane, ROUTE_LEDGER_FILE), lines.join('\n'))
+    }
+    const facts: RouteLedgerFact[] = []
+    const origin = { kind: 'round', workerId, roundId } as const
+    for (const key of touched) {
+      const record = this.ledger.operation(key)
+      if (record === null) continue
+      const { identity } = record
+      const answers = liveAnswersOf(record)
+      for (const { kind, sightings } of differentialsOf(identity, answers, fold.personaCount)) {
+        if (this.changed(key, kind, sightings))
+          facts.push({ kind, route: this.shownRoute(identity), sightings })
+        // A lead is decided on the operation's FULL sightings at every new one, never on the deduped delta fact.
+        const exchangeIds = sightings.map(s => s.exchangeId)
+        const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
+        this.open(identity, { kind, exchangeIds, origin, detail }, ANY_ORACLE)
+      }
+    }
+    if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
+    return { roundId, facts, prior, universes }
+  }
+
+  /**
+   * One tapped, already scrubbed hop (`routeHopOf`). A proof-round hop is a plain sighting at once: it surfaces in the
+   * coverage like an explored route and never settles an operation (only `settleProve` does). An explore hop waits for
+   * `foldExplore`, which sights its round's exchanges.
+   */
+  recordHop(hop: RouteHop): void {
+    const { lane, method, persona, status, exchangeId } = hop
+    this.countVerb(method)
+    if (lane.kind === 'explore_round') return this.priors.hold(hop)
+    const { workerId, roundId } = lane
+    this.priors.add(hop, workerId, roundId)
+    const identified = operationIdentityOf(hopSpellingOf(hop))
+    if (identified.kind === 'rejected') return this.counter('route_ledger.unparsable_exchange_path')
+    const locationTemplate = hop.redirectLocationTemplate
+    const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
+    this.sight(identified.identity, by, liveExemplarOf(hop))
+  }
+
+  /** Record one answer of an operation: `true` when this run had not seen it. */
+  private sight(
+    { origin, operation }: OperationIdentity,
+    s: Omit<SurfaceAnswer, 'authenticated' | 'phase'>,
+    liveExemplar: string | null,
+  ): boolean {
+    const { method, path } = spelledOperation(operation.key)
+    const authenticated = this.authenticated.has(s.persona)
+    const out = this.ledger.recordExchange({
+      origin,
+      method,
+      path,
+      ...s,
+      authenticated,
+      liveExemplar,
+    })
+    if (out.kind === 'recorded') return out.fresh
+    this.counter(`route_ledger.${out.reason}`)
+    return false
+  }
+
+  /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
+  private openExchangeAnomalies(
+    ex: ExploreScriptExchange,
+    identity: OperationIdentity,
+    { workerId, roundId }: RouteLedgerFold,
+  ): void {
+    const origin = { kind: 'round', workerId, roundId } as const
+    const actor = `actor=${ex.persona}${this.authTag(ex.persona)} status=${ex.status}`
+    const exchangeIds = [ex.exchangeId]
+    const vertical = verticalCanaryHitsOf(ex.foreignCanaryHits)
+    const tiers = [...new Set(vertical.map(h => h.actorPrivilege))].sort().join(',')
+    for (const kind of ['foreign_canary', 'vertical_canary'] as const) {
+      const hits =
+        kind === 'vertical_canary'
+          ? vertical
+          : ex.foreignCanaryHits.filter(h => h.relation === kind)
+      if (hits.length === 0) continue
+      const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
+      const tier = kind === 'vertical_canary' ? ` actor_privilege=${tiers}` : ''
+      const detail = `${actor} ${kind}_owners=${owners.join(',')}${tier}`
+      this.open(identity, { kind, exchangeIds, origin, detail }, CANARY_WITNESS)
+    }
+    if (ex.redirectCanaryOrigin !== undefined) {
+      const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`
+      this.open(identity, { kind: 'redirect_canary', exchangeIds, origin, detail }, CANARY_WITNESS)
+    }
+  }
+
+  /** Whether a differential's sightings differ from the ones last surfaced on the operation. */
+  private changed(
+    key: ScopedOperationKey,
+    kind: RouteLedgerFactKind,
+    sightings: readonly SurfaceAnswer[],
+  ): boolean {
+    const slot = `${kind} ${key}`
+    const rendered = JSON.stringify(sightings)
+    if (this.surfaced.get(slot) === rendered) return false
+    this.surfaced.set(slot, rendered)
+    return true
+  }
+
+  /** `METHOD /template` on the target, `METHOD https://other/template` elsewhere. */
+  private shownRoute({ origin, operation }: OperationIdentity): string {
+    if (origin === this.target) return operation.key
+    const { method, path } = spelledOperation(operation.key)
+    return `${method} ${origin}${path}`
+  }
+}
+
+/** One canonical `METHOD /path` key split into the method and path that spell it. */
+function spelledOperation(key: CanonicalOperationKey): Omit<OperationSpelling, 'origin'> {
+  const at = key.indexOf(' ')
+  return { method: key.slice(0, at), path: key.slice(at + 1) }
+}
+
+/**
+ * Record one final prove verdict on the operation its decisive exchange attests, as the persona that sent it. A verdict no
+ * kernel round produced (dry run, preflight refusal, origin outage) is counted apart, never an attempt; one attesting no
+ * method-exact operation is counted and never keyed by the model's `--op`.
+ */
+export function recordProveVerdict(
+  {
+    ledger,
+    factLog,
+    bump,
+  }: {
+    readonly ledger: RunSurfaceLedger
+    readonly factLog: Pick<HostFactLog, 'getExchange'>
+    readonly bump: (name: string) => void
+  },
+  outcome: ProofScriptOutcome,
+  probeExchangeId: string | null,
+): void {
+  if (reachedNoProveRound(outcome)) return bump('surface.prove_outcomes_no_round')
+  const fact = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
+  const operation = attestedOperationOf(outcome)
+  if (fact === undefined || operation === null) return bump('surface.prove_outcomes_unkeyed')
+  const settlement = classifyProveSettlement(outcome)
+  const recorded = ledger.recordProve({
+    ...spelledOperation(operation),
+    origin: fact.origin,
+    oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
+    persona: fact.actor ?? ANONYMOUS_PERSONA,
+    ...settlement,
+  })
+  bump(
+    recorded.kind === 'recorded'
+      ? `surface.prove_outcome.${settlement.outcome}`
+      : 'surface.prove_outcomes_unkeyed',
+  )
+}

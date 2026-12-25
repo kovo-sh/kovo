@@ -24,7 +24,7 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -77,6 +77,7 @@ describe('surviving attempt groups', () => {
       oracle: 'bola',
       receiptId: 'r1',
       operationKey: 'GET /items/:id',
+      origin: null,
     })
     const facts = (id: string) =>
       board
@@ -146,6 +147,7 @@ describe('one ok2xxOps writer', () => {
       personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
       broker: { send: async () => assert.fail('no direct send'), factLogCount: () => 0 },
       kernel: {
+        drainProofs: noOpenRounds,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
         listOracles: () => ['bola'],
@@ -191,7 +193,7 @@ describe('one ok2xxOps writer', () => {
       admitTurn: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
-      role: { kind: 'subworker', brief: 'b', coverage: null },
+      role: { kind: 'subworker', brief: 'b' },
     })
     assert.deepEqual([ledger.sends, ledger.sends2xx, ledger.sends403], [4, 3, 1])
     assert.deepEqual([...ledger.ok2xxOps], ['GET /items/1', 'POST http://127.0.0.1:10/peer'])

@@ -22,7 +22,7 @@ import {
   OPENAPI_ROUTES_DOC,
   renderSharedPlaneReadme,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import { ROUTE_LEDGER_FILE } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { ROUTE_LEDGER_FILE } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 
 const dirs: string[] = []
 after(() => {

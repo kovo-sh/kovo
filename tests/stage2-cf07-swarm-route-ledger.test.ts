@@ -1,5 +1,5 @@
 /**
- * Stage-2 CF-07 (Rung 1, hermetic, `$0`, < 5s) over the REAL `SwarmRouteLedger`, hop tap and browser wire-index sink:
+ * Stage-2 CF-07 (Rung 1, hermetic, `$0`, < 5s) over the REAL `RunSurfaceAdapter`, hop tap and browser wire-index sink:
  *
  *   (a) one oracle's `not_applicable` never retires a raw differential, a later confirmation by that oracle still does;
  *   (b) a GET prove that settled nothing, and a GET that drew no live answer, leave the route owed;
@@ -8,6 +8,7 @@
  *   (e) a `POST` method override is recorded under its effective verb;
  *   (f) two corroborating routes activate a mount prefix, one does not.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,10 +18,10 @@ import { after, describe, test } from 'node:test'
 import { openBrowserScratchVisit } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import type { WireAnomaly } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { type HopSpec, tappedHop } from './helpers/route-hops.ts'
-import { answered2xxOps, discoveredOps } from './helpers/route-coverage.ts'
+import { answered2xxOps, discoveredOps, liveRoutes } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 const dirs: string[] = []
@@ -37,7 +38,8 @@ function harness() {
   mkdirSync(shared)
   const counters: Record<string, number> = {}
   const posted: WireAnomaly[] = []
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
@@ -101,7 +103,7 @@ function harness() {
       ),
     )
   const answered = () => answered2xxOps(ledger)
-  const postedOps = () => posted.map(a => `${a.kind} ${a.method} ${a.pathTemplate}`)
+  const postedOps = () => posted.map(a => `${a.kind} ${a.route}`)
   return { ledger, counters, send, explore, browse, settle, answered, postedOps }
 }
 
@@ -278,7 +280,7 @@ describe('(f) live mounted traffic never rewrites the declared spec', () => {
     send('GET', '/ctx/api/users')
     assert.deepEqual(discoveredOps(ledger), ['GET /api/items', 'GET /api/users', 'POST /api/users'])
     assert.deepEqual(
-      ledger.coverage().liveRoutes.map(r => r.liveExemplar),
+      liveRoutes(ledger).map(r => r.liveExemplar),
       ['/ctx/api/items', '/ctx/api/users'],
     )
   })

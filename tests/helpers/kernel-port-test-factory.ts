@@ -39,6 +39,9 @@ const UNWIRED_EXPLORE_ROUND: ExploreScriptOutcome = {
 export const unwiredPremiseQuery: KernelPort['queryRbacPremise'] = () =>
   unwired('queryRbacPremise')()
 
+/** The `drainProofs` member of a hand-rolled fake kernel port whose rounds never outlive their caller. */
+export const noOpenRounds: KernelPort['drainProofs'] = async () => {}
+
 export function testKernelPort(overrides: Partial<KernelPort> = {}): KernelPort {
   return {
     listOracles: () => [],
@@ -47,6 +50,7 @@ export function testKernelPort(overrides: Partial<KernelPort> = {}): KernelPort 
     // An explicit no-op sink: any worker final reply posts a source lead, and these fakes have no durable board.
     postSourceLead: () => {},
     queryRbacPremise: unwiredPremiseQuery,
+    drainProofs: noOpenRounds,
     ...overrides,
   }
 }

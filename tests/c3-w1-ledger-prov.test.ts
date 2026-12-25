@@ -1,20 +1,19 @@
 /**
- * C3 W1 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: each discovered route carries one
- * origin, every discovered route stays spelled as its origin spells it whatever the wire answers, and every origin has a live production producer (pmr-32273f09af78; the producer of
+ * C3 W1 (Rung 1, hermetic, `$0`, < 5s), over the REAL `RunSurfaceAdapter` and hop tap: one row
+ * per discovered operation lists everything that named it, a mount never re-keys one, and every source has a live production producer (pmr-32273f09af78; the producer of
  * `source_attested` is `kovo-board route`).
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import { admitRoute } from '../src/server/engine/coding-swarm/route-provenance.ts'
-import {
-  type DiscoveredRouteOrigin,
-  SwarmRouteLedger,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import type { SurfaceDiscoverySource } from '../src/server/core/coverage/surface-ledger-types.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 const dir = mkdtempSync(join(tmpdir(), 'kovo-ledger-prov-'))
@@ -29,7 +28,8 @@ const rowsOf = (ops: readonly string[]) =>
 let files = 0
 function ledgerOf(declared: readonly string[]) {
   const counters = new Map<string, number>()
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     personas: [
@@ -63,38 +63,22 @@ function ledgerOf(declared: readonly string[]) {
   return { ledger, counters, send, browse }
 }
 
-const ORDER: readonly DiscoveredRouteOrigin[] = [
+const SOURCES: readonly SurfaceDiscoverySource[] = [
   'declared_spec',
   'served_spec',
-  'wire_index',
   'source_attested',
+  'wire_index',
 ]
-const ORIGINS: ReadonlySet<DiscoveredRouteOrigin> = new Set(ORDER)
 
-describe('origin precedence', () => {
-  test('the stronger origin wins in either arrival order and keeps the first-seen position', () => {
-    for (const [i, strong] of ORDER.entries())
-      for (const weak of ORDER.slice(i + 1))
-        for (const arrival of [
-          [strong, weak],
-          [weak, strong],
-        ] as const) {
-          const map = new Map<string, DiscoveredRouteOrigin>()
-          assert.equal(admitRoute(map, 'GET /a', arrival[0]), null)
-          admitRoute(map, 'GET /b', 'wire_index')
-          assert.equal(admitRoute(map, 'GET /a', arrival[1]), arrival[0])
-          assert.equal(map.get('GET /a'), strong, arrival.join(' then '))
-          assert.deepEqual([...map.keys()], ['GET /a', 'GET /b'])
-        }
-  })
-
-  test('a route named twice is one discovered operation', () => {
-    const { ledger, browse } = ledgerOf(['GET /items'])
-    browse(['GET /items', 'POST /items'])
+describe('everything that named an operation', () => {
+  test('is listed on its one row, first-seen order', () => {
+    const { ledger, browse } = ledgerOf(['GET /items/{itemId}'])
+    browse(['GET /items/7', 'POST /items'])
+    ledger.declareSource(rowsOf(['GET /items/:id']))
     assert.equal(ledger.tally().discovered, 2)
-    assert.deepEqual(ledger.coverage().discoveredRoutes, [
-      { op: 'GET /items', origin: 'declared_spec' },
-      { op: 'POST /items', origin: 'wire_index' },
+    assert.deepEqual(discoveredRoutes(ledger), [
+      { op: 'GET /items/:id', sources: ['declared_spec', 'wire_index', 'source_attested'] },
+      { op: 'POST /items', sources: ['wire_index'] },
     ])
   })
 })
@@ -102,34 +86,37 @@ describe('origin precedence', () => {
 describe('spec and source spellings beside a live mount', () => {
   const API = ['GET /items', 'PATCH /items/:id']
 
-  for (const origin of ['declared_spec', 'source_attested'] as const)
-    test(`${origin} routes stay verbatim through live mounted traffic and a bare 404`, () => {
-      const h = ledgerOf(origin === 'declared_spec' ? API : [])
-      if (origin === 'source_attested') h.ledger.declareSource(rowsOf(API))
+  for (const source of ['declared_spec', 'source_attested'] as const)
+    test(`${source} routes stay verbatim through live mounted traffic and a bare 404`, () => {
+      const h = ledgerOf(source === 'declared_spec' ? API : [])
+      if (source === 'source_attested') h.ledger.declareSource(rowsOf(API))
       h.browse(['GET /app-ctx/v2/items', 'GET /app-ctx/v2/users'])
       h.send('GET', '/app-ctx/v2/items', 200)
       h.send('GET', '/app-ctx/v2/items/7', 200)
       h.send('GET', '/items', 404)
       h.send('PATCH', '/items/7', 404)
-      const cov = h.ledger.coverage()
       assert.deepEqual(
-        cov.discoveredRoutes.filter(r => r.origin === origin).map(r => r.op),
+        discoveredRoutes(h.ledger)
+          .filter(r => r.sources.includes(source))
+          .map(r => r.op),
         API,
       )
       assert.deepEqual(
-        cov.sentRoutes.filter(r => API.includes(r.op)).map(r => [r.op, r.sightings[0]?.status]),
+        sentRoutes(h.ledger)
+          .filter(r => API.includes(r.op))
+          .map(r => [r.op, r.sightings[0]?.status]),
         API.map(op => [op, 404]),
       )
       assert.deepEqual(
-        cov.liveRoutes.map(r => r.liveExemplar),
+        liveRoutes(h.ledger).map(r => r.liveExemplar),
         ['/app-ctx/v2/items', '/app-ctx/v2/items/7'],
       )
     })
 })
 
-describe('every discovered-route origin has a live production producer', () => {
+describe('every discovery source has a live production producer', () => {
   const SRC_ROOT = new URL('../src/', import.meta.url)
-  const LEDGER = new URL('server/engine/coding-swarm/swarm-route-ledger.ts', SRC_ROOT)
+  const LEDGER = new URL('server/engine/coding-swarm/seam-surface-adapter.ts', SRC_ROOT)
   const ledgerSrc = readFileSync(LEDGER, 'utf8')
   /** Every other production source file under `src/`. */
   const otherProd = readdirSync(SRC_ROOT, { recursive: true, encoding: 'utf8' })
@@ -162,15 +149,15 @@ describe('every discovered-route origin has a live production producer', () => {
     assert.ok(reached('declareSource'))
   })
 
-  test('each origin is admitted only inside members production code reaches', () => {
+  test('each source is recorded only inside members production code reaches', () => {
     const admitted = new Set<string>()
     for (const [owner, m] of members)
       for (const line of m.body) {
-        const site = /admitRoute\(.*'(\w+)'\)/.exec(line)
+        const site = /this\.discover\(.*'(\w+)'\)/.exec(line)
         if (site === null) continue
         admitted.add(site[1]!)
         assert.ok(reached(owner), `${site[1]}: ${owner} has no production caller`)
       }
-    assert.deepEqual([...admitted].sort(), [...ORIGINS].sort())
+    assert.deepEqual([...admitted].sort(), [...SOURCES])
   })
 })

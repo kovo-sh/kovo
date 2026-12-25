@@ -4,13 +4,15 @@
  * the same route as the explored wire path of that operation (`/api/items/:id`), never a per-round phantom route that
  * names a template which never crossed the wire, and the plaintext the host substituted never leaves either.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { tapHop, tappedHop } from './helpers/route-hops.ts'
 import { wireRouteOf } from '../src/server/verify/coding-prove/prove-wire-diff.ts'
+import { liveRoutes } from './helpers/route-coverage.ts'
 
 const HANDLE_A = '__KOVO_MINT_0123456789abcdef01__'
 const HANDLE_B = '__KOVO_MINT_fedcba9876543210fe__'
@@ -21,7 +23,8 @@ const recorded = (rawRequestUrl: string, path: string) =>
 
 function ledgerOf() {
   const counters = new Map<string, number>()
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: 'http://app-a.test',
     counter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     personas: [
@@ -72,7 +75,7 @@ describe('recordHop keys on the wire route', () => {
     // A literal numeric id of the same operation (the explore spelling) normalizes onto the same route.
     const literal = recorded('/api/items/7', '/api/items/7')
     ledger.recordHop(tappedHop(hopOf('x3', 'alice', literal, 'w1', 1)))
-    const live = ledger.coverage().liveRoutes
+    const live = liveRoutes(ledger)
     const rendered = JSON.stringify(live)
     assert.equal(rendered.includes('__KOVO_MINT_'), false, 'no handle names a route')
     assert.equal(rendered.includes('owner-slug'), false, 'no substituted plaintext names a route')

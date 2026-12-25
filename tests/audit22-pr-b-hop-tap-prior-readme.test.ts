@@ -10,6 +10,7 @@
  *   (d) 1x / 2x / 4x workers over the one shared ledger reach strictly more distinct routes with no route sent twice;
  *   (e) `foldProveSightings` / `floorSightings` are gone, and the plane README row states facts, not advice.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -28,8 +29,8 @@ import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/share
 import { type RouteHop, scrubWireRoute } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 import {
   ROUTE_LEDGER_FILE,
-  SwarmRouteLedger,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+  RunSurfaceAdapter,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   createSwarmRunLedger,
   type SwarmLlmPort,
@@ -41,6 +42,7 @@ import {
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { sentRoutes } from './helpers/route-coverage.ts'
 
 const MARKER = `kovo_tc_${'a1b2'.repeat(6)}`
 const SLUG = 'note-7f3a9c21d4e8'
@@ -83,7 +85,8 @@ const seamRuntime = () =>
   )
 
 const ledgerOn = (origin: string) =>
-  new SwarmRouteLedger({
+  new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: origin,
     counter: () => {},
     personas: Object.entries(PERSONAS).map(([id, p]) => ({
@@ -122,7 +125,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
     })
   })
 
-  test('a hop names the very template the ledger keys it under', () => {
+  test('a hop names the operation the ledger keys it under, its opaque ids folded', () => {
     const ledger = ledgerOn(APP)
     const paths = ['/api/items/7', '/api/users/usr_1a2b3c4d5e6f7a8b', '/api/oauth2callback']
     const hops = paths.map((path, i) =>
@@ -130,8 +133,12 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
     )
     for (const hop of hops) ledger.recordHop(hop)
     assert.deepEqual(
-      ledger.coverage().sentRoutes.map(r => r.op),
+      sentRoutes(ledger).map(r => r.op),
+      ['GET /api/items/:id', 'GET /api/users/:id', 'GET /api/oauth2callback'],
+    )
+    assert.deepEqual(
       hops.map(h => h.opId),
+      ['GET /api/items/:id', 'GET /api/users/usr_1a2b3c4d5e6f7a8b', 'GET /api/oauth2callback'],
     )
   })
 
@@ -269,7 +276,7 @@ describe('(b) + (c) engine E2E over the live seam', () => {
     )
 
     const plane = `${outputOf(4)}\n${outputOf(5)}`
-    assert.match(plane, /discoveredRoutes/)
+    assert.match(plane, /"state": ?\\?"(?:un)?sent/)
     assert.match(plane, /"fork":"canonical","opId":"GET \/api\/notes\/:id"/)
     const minted = received
       .slice(from)
@@ -341,9 +348,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
       const priors: number[] = []
       for (let r = 1; r <= ROUNDS; r += 1)
         for (let w = 1; w <= workers; w += 1) {
-          const { discoveredRoutes, sentRoutes } = ledger.coverage()
-          const sentOps = new Set(sentRoutes.map(s => s.op))
-          const next = discoveredRoutes.find(d => !sentOps.has(d.op))?.op
+          const next = ledger.coverage().operations.find(o => o.state === 'unsent')?.op
           assert.ok(next, 'the catalog outlasts the workers')
           const out = await run(`w${w}`, `r${r}`, next.slice('GET '.length))
           priors.push(out.prior?.length ?? 0)
@@ -378,7 +383,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
 
 describe('(e) deletions', () => {
   test('the post-hoc fold and its floor buffer are gone', () => {
-    assert.ok(!('foldProveSightings' in SwarmRouteLedger.prototype))
+    assert.ok(!('foldProveSightings' in RunSurfaceAdapter.prototype))
     assert.ok(!('floorSightings' in createSwarmRunLedger()))
   })
 

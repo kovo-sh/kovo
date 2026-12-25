@@ -2,13 +2,9 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   classifyProveOutcome,
-  coverageObligationKey,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import type {
-  CoverageObligationSignature,
-  ProofScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 
 const rejected = (
   reasonCode: string,
@@ -167,72 +163,5 @@ describe('classifyProveOutcome — fail-closed', () => {
       'open',
     )
     assert.equal(classifyProveOutcome(untyped({ confirmed: false, reasonCode: 42 })), 'open')
-  })
-})
-
-describe('coverageObligationKey — exact-signature separation', () => {
-  const base: CoverageObligationSignature = {
-    origin: 'https://app.example.test',
-    method: 'GET',
-    pathTemplate: '/api/items/{id}',
-    actorRole: 'persona-a',
-    oracleFamily: 'tenancy_canary',
-    paramOrBodyShapeHash: 'shape-empty',
-  }
-  const key = (over: Partial<CoverageObligationSignature>): string | null =>
-    coverageObligationKey({ ...base, ...over })
-
-  test('an enforced GET never shares a key with a PUT body-field attempt on the same route', () => {
-    const getKey = key({})
-    const putKey = key({ method: 'PUT', paramOrBodyShapeHash: 'shape-body-owner-field' })
-    assert.ok(getKey !== null && putKey !== null)
-    assert.notEqual(getKey, putKey)
-    assert.notEqual(key({ method: 'PUT' }), getKey)
-    assert.notEqual(key({ paramOrBodyShapeHash: 'shape-body-owner-field' }), getKey)
-  })
-
-  test('a different actor role or oracle family is a different obligation', () => {
-    assert.notEqual(key({ actorRole: 'persona-b' }), key({}))
-    assert.notEqual(key({ oracleFamily: 'intra_tenant_rbac' }), key({}))
-    assert.notEqual(key({ pathTemplate: '/api/items' }), key({}))
-    assert.notEqual(key({ origin: 'https://other.example.test' }), key({}))
-  })
-
-  test('only origin and method are canonicalised; identical signatures collide', () => {
-    assert.equal(key({}), coverageObligationKey({ ...base }))
-    assert.equal(key({ method: 'get' }), key({}))
-    assert.equal(key({ origin: 'HTTPS://APP.EXAMPLE.TEST:443/' }), key({}))
-    assert.notEqual(key({ pathTemplate: '/API/items/{id}' }), key({}))
-    assert.notEqual(key({ actorRole: 'Persona-A' }), key({}))
-  })
-
-  test('component boundaries cannot be forged by embedded separators', () => {
-    const a = key({ pathTemplate: '/a","persona-a', actorRole: 'x' })
-    const b = key({ pathTemplate: '/a', actorRole: 'persona-a","x' })
-    assert.ok(a !== null && b !== null)
-    assert.notEqual(a, b)
-  })
-
-  test('fails closed (no key) on empty components or an unparseable origin', () => {
-    for (const field of [
-      'origin',
-      'method',
-      'pathTemplate',
-      'actorRole',
-      'oracleFamily',
-      'paramOrBodyShapeHash',
-    ] as const) {
-      assert.equal(key({ [field]: '' }), null, field)
-      assert.equal(key({ [field]: '   ' }), null, field)
-    }
-    assert.equal(key({ origin: 'not a url' }), null)
-    assert.equal(key({ origin: 'data:text/plain,x' }), null)
-    assert.equal(
-      coverageObligationKey({
-        ...base,
-        method: undefined,
-      } as unknown as CoverageObligationSignature),
-      null,
-    )
   })
 })

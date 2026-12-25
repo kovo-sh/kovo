@@ -7,6 +7,7 @@
  *   - `foldServedSpecs` persists a live-captured spec's rows to `openapi-routes.jsonl` even when it was never published;
  *   - `liveRoutes` lists only a route the wire answered live.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,8 +19,9 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { resolveOpenApiServerMount } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { liveRoutes } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://127.0.0.1:41207'
 const dirs: string[] = []
@@ -109,9 +111,10 @@ describe('resolveOpenApiServerMount redaction placeholders', () => {
   })
 })
 
-describe('SwarmRouteLedger', () => {
+describe('RunSurfaceAdapter', () => {
   const ledgerOf = () =>
-    new SwarmRouteLedger({
+    new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: () => {},
       personas: [{ id: 'owner', authenticated: true }],
@@ -177,7 +180,7 @@ describe('SwarmRouteLedger', () => {
       plane: tmp(),
     })
     assert.deepEqual(
-      ledger.coverage().liveRoutes.map(r => r.op),
+      liveRoutes(ledger).map(r => r.op),
       ['GET /api/invoices'],
     )
   })

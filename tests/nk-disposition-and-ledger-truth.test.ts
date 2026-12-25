@@ -20,11 +20,15 @@ import {
 import {
   ANY_ORACLE,
   RouteLedgerSettlement,
-} from '../src/server/engine/coding-swarm/route-ledger-settlement.ts'
+} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { operationKey } from './helpers/branded-seams.ts'
 
 const RBAC = 'intra_tenant_rbac'
 const TENANCY = 'cross_tenant_read'
 const OP = 'GET /api/projects/:id'
+const TARGET = toCanonicalOrigin('http://app-a.test')!
+const OTHER = toCanonicalOrigin('http://svc-b.test')!
 
 const inapplicable = (oracle: string) =>
   proveDispositionOf({ oracle, opId: OP }, { confirmed: false, reasonCode: 'not_applicable' })
@@ -34,14 +38,29 @@ const confirmed = (oracle: string) =>
 describe('(a) a single-oracle not_applicable leaves the other oracles open', () => {
   test('a not_applicable retires nothing; a confirmation retires the raw differential', () => {
     const counters: string[] = []
-    const s = new RouteLedgerSettlement(name => void counters.push(name))
-    assert.equal(s.admit('principal_split', OP, ANY_ORACLE), true)
+    const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
+    assert.equal(
+      s.admit('principal_split', { origin: TARGET, route: operationKey(OP) }, ANY_ORACLE),
+      true,
+    )
 
     s.settle(inapplicable(RBAC))
     assert.equal(counters.length, 0, 'a single-oracle not_applicable retires nothing')
 
     s.settle(confirmed(RBAC))
     assert.ok(counters.includes('wire_lead.retired.principal_split'))
+  })
+
+  test('a confirmation retires only the anomaly on the origin its probe was recorded on', () => {
+    const counters: string[] = []
+    const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
+    const route = operationKey(OP)
+    s.admit('principal_split', { origin: OTHER, route }, ANY_ORACLE)
+    s.settle(confirmed(RBAC)) // attests no origin: the bare --op names the target
+    s.settle({ ...confirmed(RBAC), origin: TARGET })
+    assert.deepEqual(counters, [])
+    s.settle({ ...confirmed(RBAC), origin: OTHER })
+    assert.deepEqual(counters, ['wire_lead.retired.principal_split'])
   })
 })
 

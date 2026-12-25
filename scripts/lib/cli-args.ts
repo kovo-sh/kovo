@@ -68,7 +68,7 @@ export interface CliOptions {
    * workerConcurrencyOverride` -> `explicitOverride`; pins the width, no burn-rate re-sizing). `null`: budget-scaled.
    */
   workerConcurrencyOverride: number | null
-  /** `--resume-run <runId>`: re-owe the OPEN coverage obligations that prior run (same `--output-dir`) saved. */
+  /** `--resume-run <runId>`: start from the surface checkpoint that prior run (same `--output-dir`) saved. */
   resumeRunId?: string
   /** `--advisory-out <dir>`: Gate-6 auto-certify + local human-review advisory bundle per confirmed CVSS >= 7.0 finding. */
   advisoryOut?: string
@@ -142,7 +142,7 @@ export function formatCliHelp(): string {
     '  --focus-endpoint <spec>    DEV/DIAGNOSTIC ONLY (excluded from graded sweeps): focus the Root on an endpoint',
     '                             such as "GET /api/records/:id" and its authz / controller / service / policy code',
     '                             first (repeatable or comma-separated); the run is stamped scoredBenchmarkEligible=false',
-    '  --resume-run <runId>       Resume the open coverage frontier a prior run in this --output-dir saved',
+    '  --resume-run <runId>       Start from the attack surface a prior run in this --output-dir recorded',
     ...AUDITOR_BACKEND_HELP,
     '  -h, --help                 Show this help message',
     '',

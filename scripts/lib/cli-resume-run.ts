@@ -1,63 +1,54 @@
 /**
- * C39-W2-A1 `kovo scan --resume-run <runId>`: the OPEN obligations a prior run (same `--output-dir` data dir) saved in
- * its latest `reports.body.coverageSummary.openFrontierSnapshot` are loaded fail-fast BEFORE anything boots, then
- * hydrated into the NEW run's durable frontier before `Execution` opens its session — the coding-swarm seam bridge
- * re-owes them on its `rt.coverage` ledger, and settled work is never re-probed.
+ * C39-W2-A1 `kovo scan --resume-run <runId>`: the surface checkpoint a prior run (same `--output-dir` data dir) saved is
+ * loaded fail-fast BEFORE anything boots, then copied from that run's `FrontierStore` into the NEW run's before
+ * `Execution` opens its session: the coding-swarm seam bridge restores its `rt.surfaceLedger` from it.
  */
 import {
-  hydrateResumeRunFrontier,
-  loadResumeRunOpenFrontier,
-} from '../../src/server/engine/live-bootstrap.ts'
+  copySurfaceCheckpoint,
+  readSurfaceCheckpoint,
+} from '../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { Store } from '../../src/server/store.ts'
-import { FrontierStore } from '../../src/server/storage/repos/frontier-store.ts'
-import type { RunCoverageOpenObligation } from '../../src/shared/coverage-summary.ts'
 
 export interface CliResumeRun {
   readonly priorRunId: string
-  readonly snapshot: readonly RunCoverageOpenObligation[]
+  /** Operations the prior run's checkpoint holds. */
+  readonly operations: number
 }
 
-/** Load the prior run's saved open frontier; throws on an unknown run or a run without a persisted summary. */
+/** Check the prior run's saved checkpoint; throws on an unknown run, or one without a readable checkpoint. */
 export function loadCliResumeRun(
-  storage: Pick<Store, 'db' | 'run'>,
+  storage: Pick<Store, 'client' | 'run'>,
   priorRunId: string,
 ): CliResumeRun {
   storage.run(priorRunId) // unknown run id -> throws (wrong --output-dir / typo), never a silent fresh scan
-  const prior = loadResumeRunOpenFrontier(storage, priorRunId)
-  if (prior.kind === 'invalid') {
+  const prior = readSurfaceCheckpoint({ db: storage.client, runId: priorRunId })
+  if (prior.kind === 'invalid')
     throw new Error(
-      `--resume-run ${priorRunId}: the run's persisted coverage summary is corrupt (${prior.violation}).`,
+      `--resume-run ${priorRunId}: the run's saved surface checkpoint is corrupt (${prior.reason}).`,
     )
-  }
-  if (prior.kind === 'absent') {
+  if (prior.kind === 'absent')
     throw new Error(
-      `--resume-run ${priorRunId}: the run has no persisted coverage summary (no report yet, or a pre-C39 report).`,
+      `--resume-run ${priorRunId}: the run saved no surface checkpoint (it never closed a scan session, or it predates them).`,
     )
-  }
-  return { priorRunId, snapshot: prior.snapshot }
+  return { priorRunId, operations: prior.surface.operations.length }
 }
 
-/** Hydrate the loaded snapshot into `runId`'s durable frontier (rows already present are never overwritten). */
+/** Copy the prior run's checkpoint into `runId`'s store (one already there is kept: `copied: false`). */
 export function hydrateCliResumeRun(
   storage: Pick<Store, 'client' | 'event'>,
   runId: string,
-  resume: CliResumeRun,
-): { readonly hydrated: number; readonly alreadyPresent: number } {
-  const frontier = new FrontierStore({ db: storage.client, runId })
-  let result: { readonly hydrated: number; readonly alreadyPresent: number }
-  try {
-    result = hydrateResumeRunFrontier(frontier, resume.snapshot)
-  } finally {
-    frontier.close()
-  }
+  { priorRunId, operations }: CliResumeRun,
+): { readonly operations: number; readonly copied: boolean } {
+  const db = storage.client
+  const out = copySurfaceCheckpoint({ db, runId: priorRunId }, { db, runId })
+  if (out.kind === 'absent' || out.kind === 'invalid')
+    throw new Error(`--resume-run ${priorRunId}: its surface checkpoint is gone (${out.kind}).`)
+  const result = { operations, copied: out.kind === 'loaded' }
   storage.event(
     runId,
     'seam.frontier.resumed',
-    "Resumed run hydrated a prior run's saved open obligations.",
-    {
-      priorRunId: resume.priorRunId,
-      ...result,
-    },
+    "Resumed run copied a prior run's surface checkpoint.",
+    { priorRunId, ...result },
   )
   return result
 }

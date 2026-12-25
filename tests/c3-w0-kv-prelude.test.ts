@@ -11,7 +11,6 @@ import { after, describe, it } from 'node:test'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
@@ -76,7 +75,6 @@ function poolHarness(scratchRoot: string) {
     llm,
     board,
     refusedWrites: new RefusedWriteFrontier(),
-    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: 'http://127.0.0.1:9/',
     sessionPrefix: 'c3-w0',

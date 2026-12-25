@@ -173,6 +173,8 @@ export interface ProofScriptOutcome {
   readonly probeDispatch?: string | null
   /** Confirmed only: the decisive receipt probe's decoded protocol operation (`null`: none cited, or plain REST). */
   readonly probeProtocolOp?: string | null
+  /** Origin the decisive probe exchange was recorded on (attached by the seam; absent: the host attests none). */
+  readonly probeOrigin?: string
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
   readonly failedStage?: string

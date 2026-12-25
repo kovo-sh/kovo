@@ -43,6 +43,7 @@ import {
   type WorkerShellSession,
 } from '../src/server/engine/worker-shell-pool.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -126,6 +127,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
   const seam = {
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
+    frontierStore: NO_FRONTIER_STORE,
     storage: {
       event: (_runId: string | null, kind: string) => void events.push(kind),
       listEndpoints: () => [],
@@ -216,7 +218,7 @@ describe('wired workspace over the production seam bridge', () => {
       transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
     }
     const result = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '', coverage: null } as const,
+      role: { kind: 'subworker', brief: '' } as const,
       rt: runtime,
       llm: scriptedLlm([
         call(explore),

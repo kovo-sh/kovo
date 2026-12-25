@@ -2,8 +2,8 @@
  * A solo run reads and settles like a swarm does (Rung 1, `$0`): the real `scripts/cli.ts scan --worker-concurrency 1`
  * against a loopback app whose source is the mounted `--repo`; only the model is stood in for, by a scripted loopback
  * `/v1/responses` server, and the worker containers are host processes behind a `docker` on `PATH` (a CI runner has no
- * locally built worker image). With no sub-worker to delegate to, the Root's own turns carry the unread source
- * directories, its `kovo-board claim #<n>` takes the lead under the number the host printed, and its history stays
+ * locally built worker image). With no sub-worker to delegate to, the Root's own turns carry the raw surface facts
+ * (the directory its lead anchors, the route it named), its `kovo-board claim #<n>` takes the lead under the number the host printed, and its history stays
  * append-only.
  */
 import assert from 'node:assert/strict'
@@ -17,6 +17,7 @@ import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { readSurfaceCheckpoint } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { bashReply, finishReply, lastResult } from './helpers/engine-chaos-harness.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { startProcessContainerEngine } from './helpers/process-container-engine.ts'
@@ -41,7 +42,7 @@ function soloRoot(view: SynthRequestView): PlannedSynthReply {
     case 0:
       return bashReply(
         'lead',
-        "kovo-board lead src/billing --route 'GET /api/bills/:id' --oracle cross_tenant_read owner check looks thin",
+        "kovo-board lead src/billing --route 'GET /api/bills/:id' --oracle cross_tenant_read --at src/billing/pay.js:1 owner check looks thin",
       )
     case 1: {
       const seq = /posted (?:lead )?(#\d+)|lead (#\d+)/.exec(lastResult(view))
@@ -61,7 +62,7 @@ function soloRoot(view: SynthRequestView): PlannedSynthReply {
   }
 }
 
-it('a solo Root claims #<n>, reads its unread directories and never drifts the KV prefix', async t => {
+it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV prefix', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-solo-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'app-a')
@@ -159,48 +160,62 @@ it('a solo Root claims #<n>, reads its unread directories and never drifts the K
   }))
   writeFileSync(personas, JSON.stringify({ version: 1, personas: entries }), { mode: 0o600 })
 
-  const cli = await spawnAsync(
-    t,
-    process.execPath,
-    [
-      '--disable-proto=delete',
-      '--enable-experimental-regexp-engine-on-excessive-backtracks',
-      '--regexp-backtracks-before-fallback=10000',
-      'scripts/cli.ts',
-      ...['scan', '--local-lab', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
-      ...['--output-dir', out, '--timeout-sec', '60', '--worker-concurrency', '1'],
-    ],
-    { cwd: REPO_ROOT, env, signal: t.signal },
-  )
+  const scan = (...extra: string[]) =>
+    spawnAsync(
+      t,
+      process.execPath,
+      [
+        '--disable-proto=delete',
+        '--enable-experimental-regexp-engine-on-excessive-backtracks',
+        '--regexp-backtracks-before-fallback=10000',
+        'scripts/cli.ts',
+        ...['scan', '--local-lab', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
+        ...['--output-dir', out, '--timeout-sec', '60', '--worker-concurrency', '1'],
+        ...extra,
+      ],
+      { cwd: REPO_ROOT, env, signal: t.signal },
+    )
+  const cli = await scan()
   const report = [cli.stderr, ...engine.refusals, ...outputs, ...progress].join('\n')
 
   assert.match(outputs[1] ?? '', /claimed #\d+ target_mode=whitebox /, report)
   assert.match(outputs[3] ?? '', /acquitted #\d+ for \[GET \/api\/bills\/:id /, report)
-  const facts = progress.flatMap(line => /unread_dirs=[^"]*/.exec(line)?.[0] ?? [])
-  assert.deepEqual(
-    facts,
-    [
-      'unread_dirs=3/3: src/billing/, src/exports/, src/web/',
-      'unread_dirs=2/3 (read since: src/billing/)',
-    ],
-    report,
-  )
-  assert.match(progress[0] ?? '', / max_children=0 .* dirs_touched=0\/3 /, report)
+  const facts = progress.flatMap(line => /anchored_dirs=\d+/.exec(line)?.[0] ?? [])
+  assert.deepEqual([...new Set(facts)], ['anchored_dirs=1'], report)
+  assert.match(progress[0] ?? '', / max_children=0 .* unsent_operations=[1-9]/, report)
   assert.match(progress[0] ?? '', / active_provers=0 /, report)
   assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
 
   const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }
   const store = new Store(join(out, 'data'), { autoRecover: false })
-  t.after(() => store.close())
   const done = store.eventsAfter(runId, 0).findLast(e => e.kind === 'v9.option7.completed')
+  store.close() // the next scan needs the data directory
   const counters = done?.detail['engineCounters'] as Record<string, number>
   assert.deepEqual(
     [
       counters['coding_swarm.board.lead_claimed'],
       counters['coding_swarm.board.lead_acquitted_source'],
-      counters['coding_swarm.root.unread_dirs_injected'],
     ],
-    [1, 1, 2],
+    [1, 1],
     report,
   )
+  // The surface the first scan checkpointed opens the second one, as the prior run's facts.
+  const resumed = await scan('--resume-run', runId)
+  const summary = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }
+  assert.notEqual(summary.runId, runId, resumed.stderr)
+  const unknown = await scan('--resume-run', 'no-such-run')
+  assert.notEqual(unknown.status, 0, 'an unknown prior run never becomes a silent fresh scan')
+  const second = new Store(join(out, 'data'), { autoRecover: false })
+  t.after(() => second.close())
+  const events = second.eventsAfter(summary.runId, 0)
+  const copied = events.find(
+    e => e.kind === 'seam.frontier.resumed' && e.detail['priorRunId'] === runId,
+  )
+  assert.equal(copied?.detail['copied'], true, resumed.stderr)
+  const ledger = readSurfaceCheckpoint({ db: second.client, runId: summary.runId })
+  assert.ok(ledger.kind === 'loaded')
+  const bills = ledger.surface.operations.find(
+    o => o.identity.operation.key === 'GET /api/bills/:id',
+  )
+  assert.deepEqual(bills?.sources, ['source_attested'])
 })

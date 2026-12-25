@@ -109,7 +109,7 @@ export const SHARED_SPINE_RULE_TEXT = `R5 scope extension: engine-local surface 
   classifier instead of importing it: hand-rolled static-asset regexes or suffix checks (.js/.css/font/image
   extensions, _next/static, /static/ dirs), hand-rolled protocol checks (next-action: prefixes, graphql/gql:, trpc,
   jsonrpc path or opId tests), local route-family/namespace keys, or local prove choreography.
-  The single owners are core/discovery/harvest-route-class.ts (hasStaticAssetExtension), core/coverage/obligation-priority.ts
+  The single owners are core/coverage/run-surface-ledger.ts (the run's surface facts), core/coverage/obligation-priority.ts
   (detectOperationProtocol, extractRouteFamily, wireTemplateIdentity),
   verify/coding-prove/**, and engine/coding-swarm/seam-runtime-bridge.ts; engines differ ONLY in coordination
   topology. Allowlist: mapping the shared OperationProtocol onto an engine enum, comparing an already-classified

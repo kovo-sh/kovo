@@ -404,7 +404,7 @@ export function buildV9LiveSeam(
     routes,
     allowedOrigins: [...approvedOrigins],
     wireCatalog,
-    frontierStore: host.frontierStore,
+    frontierStore: { kind: 'bound', options: host.frontierStore },
     swarmRuntime: {
       factLog,
       workerShellPool,

@@ -7,7 +7,7 @@
  *   - `workersSpawned`  — `lifecycle/spawned` events, and `confirmedCount` — `confirmed` events, both drained from the
  *                         run's append-only board by cursor (`observeBoard`; the board already dedups by kernel receipt);
  *   - `distinct2xxOps`, `stopReason`, `terminal` — handed over by the engine at stop (its own raw ledger values:
- *                         proves by oracle class, open frontier counts, actively degraded persona sessions);
+ *                         proves by oracle class, unsent operations, actively degraded persona sessions);
  *   - `spendUsd`, `elapsedMs` — read from the host telemetry port (the host meters, never an engine claim).
  *
  * `emitHostSummary` verifies the summary's internal consistency (finite non-negative counts, a recorded stop reason,
@@ -52,7 +52,10 @@ export interface HostRunFactsSummary {
 export interface HostRunTerminalFacts {
   readonly provesAuthz: number
   readonly provesNonAuthz: number
-  readonly tier0Open: number
+  /** Refused shared-explore writes no isolated round has sent since. */
+  readonly refusedWritesOpen: number
+  /** Operations something named and no request reached (`RouteLedgerTally.unsent`). */
+  readonly unsentOperations: number
   readonly personaAuthDegradedActive: number
   /** Frames in the run-shared wire index at settlement (after every scout round; never a Turn-0 count). */
   readonly wireIndexFrames: number
@@ -67,7 +70,8 @@ export interface HostRunStopFacts {
 const TERMINAL_COUNTERS = [
   ['provesAuthz', 'proves.authz'],
   ['provesNonAuthz', 'proves.non_authz'],
-  ['tier0Open', 'frontier.tier0_open'],
+  ['refusedWritesOpen', 'refused_writes_open'],
+  ['unsentOperations', 'surface.unsent_operations'],
   ['personaAuthDegradedActive', 'persona_auth.degraded_active'],
   ['wireIndexFrames', 'wire_index_frames'],
 ] as const

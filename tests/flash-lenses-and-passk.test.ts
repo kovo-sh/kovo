@@ -24,6 +24,7 @@ import {
   SESSION_OPENING_TAIL,
   WORKER_WORKFLOW_LINE,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 
@@ -55,14 +56,7 @@ function harness() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
@@ -93,6 +87,7 @@ const confirm = (workerId: string, receiptId: string): SwarmConfirmationInput =>
   oracle: 'bola',
   receiptId,
   operationKey: 'GET /items/:id',
+  origin: null,
   proof: { kind: 'worker_script', scriptSource: 'return 1' },
 })
 
@@ -150,6 +145,7 @@ describe('pass@k attempt slots', () => {
     const { spawn, board, launched } = harness()
     board.postNote('w9', 'plain note')
     board.postLead('w9', 'src/items', 'owner check skipped', {
+      origin: null,
       route: operationKey('GET /items/1'),
       oracle: 'bola',
     })

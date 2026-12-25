@@ -44,7 +44,7 @@ import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-back
 import { spawnDisposable } from './helpers/disposable.ts'
 
 const ROOT: SwarmSessionRole = { kind: 'root', orchestrator: {} as never, brief: '' }
-const CHILD: SwarmSessionRole = { kind: 'subworker', brief: '', coverage: null }
+const CHILD: SwarmSessionRole = { kind: 'subworker', brief: '' }
 const call = (name: string, i: number): SwarmLlmToolCall => ({
   id: `c${i}`,
   type: 'function',

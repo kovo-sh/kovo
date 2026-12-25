@@ -1,0 +1,158 @@
+/** The durable surface checkpoint: a lossless round trip, a fail-closed read, and a copy that never overwrites. */
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, test, type TestContext } from 'node:test'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import {
+  copySurfaceCheckpoint,
+  parseSurfaceCheckpoint,
+  readSurfaceCheckpoint,
+  surfaceCheckpointOf,
+  writeSurfaceCheckpoint,
+} from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
+import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
+
+const TARGET = 'http://app-a.test'
+const OTHER = 'http://svc-b.test:8080'
+
+function recorded(): RunSurfaceLedger {
+  const ledger = new RunSurfaceLedger()
+  const discover = (origin: string, method: string, path: string) =>
+    ledger.recordDiscovery({ source: 'served_spec', origin, method, path })
+  discover(TARGET, 'GET', '/orgs/{orgId}/members')
+  discover(OTHER, 'POST', '/graphql#gql:mutation:renameItem')
+  discover(TARGET, 'POST', '/index.php?action=approve')
+  ledger.recordExchange({
+    origin: TARGET,
+    method: 'GET',
+    path: '/orgs/42/members',
+    exchangeId: 'ex-1',
+    persona: 'bob',
+    authenticated: true,
+    status: 403,
+    locationTemplate: null,
+    workerId: 'w1',
+    roundId: 'r1',
+    liveExemplar: null,
+  })
+  const prove = {
+    origin: TARGET,
+    method: 'GET',
+    path: '/orgs/42/members',
+    oracle: 'cross_tenant_read',
+    reasonCode: null,
+    receiptId: null,
+  }
+  ledger.recordProve({ ...prove, persona: 'bob', outcome: 'open' })
+  ledger.recordProve({ ...prove, persona: 'bob', outcome: 'enforced_control' })
+  ledger.recordProve({ ...prove, persona: 'eve', outcome: 'transient_error' })
+  ledger.recordMount({ kind: 'served_spec', origin: TARGET, path: '/api' })
+  return ledger
+}
+
+function store(t: TestContext) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  return (runId: string) => ({ db, runId })
+}
+
+/** A checkpoint body as it comes back from disk, with `edit` applied. */
+const tampered = (edit: (body: any) => void): unknown => {
+  const body = JSON.parse(JSON.stringify(surfaceCheckpointOf(recorded().snapshot())))
+  edit(body)
+  return body
+}
+
+describe('surface checkpoint', () => {
+  test('every fact survives the round trip, marked resumed', t => {
+    const run = store(t)
+    const before = recorded().snapshot()
+    writeSurfaceCheckpoint(run('run-1'), before)
+    const read = readSurfaceCheckpoint(run('run-1'))
+    assert.ok(read.kind === 'loaded')
+    const resumed = new RunSurfaceLedger()
+    resumed.restore(read.surface)
+    const after = resumed.snapshot()
+    assert.deepEqual(after.mounts, before.mounts)
+    assert.deepEqual(
+      after.operations,
+      before.operations.map(o => ({
+        ...o,
+        answers: o.answers.map(a => ({ ...a, phase: 'resumed' })),
+        proofs: o.proofs.map(p => ({ ...p, phase: 'resumed' })),
+      })),
+    )
+  })
+
+  test('one meta row, never an obligation lead', t => {
+    const run = store(t)
+    writeSurfaceCheckpoint(run('run-1'), recorded().snapshot())
+    writeSurfaceCheckpoint(run('run-1'), recorded().snapshot())
+    const frontier = new FrontierStore(run('run-1'))
+    assert.equal(frontier.count({ lane: 'meta' }), 1)
+    assert.equal(frontier.count({ lane: 'lead' }), 0)
+  })
+
+  test('a run without one is absent; any tampered body is refused whole', t => {
+    assert.deepEqual(readSurfaceCheckpoint(store(t)('run-1')), { kind: 'absent' })
+    const refused: [string, unknown][] = [
+      ['not a record', null],
+      ['another version', tampered(b => (b.version = 1))],
+      ['an unknown field', tampered(b => (b.operations[0].verdict = 'confirmed'))],
+      ['a respelled key', tampered(b => (b.operations[0].op = 'GET /orgs/42/members'))],
+      ['a non-canonical origin', tampered(b => (b.operations[0].origin = `${TARGET}/`))],
+      ['a repeated operation', tampered(b => b.operations.push(b.operations[0]))],
+      [
+        'a receipt-less confirmation',
+        tampered(b => (b.operations[0].proofs[0].outcome = 'confirmed')),
+      ],
+      ['a mount off its origin', tampered(b => (b.mounts[0].origin = 'nowhere'))],
+    ]
+    for (const [name, body] of refused)
+      assert.equal(parseSurfaceCheckpoint(body).kind, 'invalid', name)
+    assert.equal(parseSurfaceCheckpoint(tampered(() => {})).kind, 'loaded', 'clean twin')
+  })
+
+  test("a copied fact is the prior run's: never counted as this run's verdict, however often it reopens", t => {
+    const run = store(t)
+    writeSurfaceCheckpoint(run('run-1'), recorded().snapshot())
+    copySurfaceCheckpoint(run('run-1'), run('run-2'))
+    const reopened = new RunSurfaceLedger()
+    const copied = readSurfaceCheckpoint(run('run-2'))
+    assert.ok(copied.kind === 'loaded')
+    reopened.restore(copied.surface)
+    const { operations } = reopened.snapshot()
+    const phases = operations.flatMap(o => [...o.answers, ...o.proofs].map(f => f.phase))
+    assert.deepEqual([...new Set(phases)], ['prior_run'])
+    const facts = { routes: [], moduleRoutes: [], observed: [], stopReason: 'completed' }
+    const { outcomes } = buildRunCoverageSummary({ ...facts, operations })
+    assert.equal(outcomes.enforced_control + outcomes.transient_error + outcomes.open, 0)
+  })
+
+  test('a copy seeds a new run and never replaces what that run already holds', t => {
+    const run = store(t)
+    assert.equal(copySurfaceCheckpoint(run('run-1'), run('run-2')).kind, 'absent')
+    writeSurfaceCheckpoint(run('run-1'), recorded().snapshot())
+    assert.equal(copySurfaceCheckpoint(run('run-1'), run('run-2')).kind, 'loaded')
+    writeSurfaceCheckpoint(run('run-2'), new RunSurfaceLedger().snapshot())
+    assert.equal(copySurfaceCheckpoint(run('run-1'), run('run-2')).kind, 'kept')
+    const own = readSurfaceCheckpoint(run('run-2'))
+    assert.ok(own.kind === 'loaded' && own.surface.operations.length === 0)
+  })
+
+  test('the run report counts one outcome per judged (operation, oracle, persona): the strongest', () => {
+    const { operations } = recorded().snapshot()
+    const summary = buildRunCoverageSummary({
+      routes: [],
+      moduleRoutes: [],
+      observed: [],
+      operations,
+      stopReason: 'completed',
+    })
+    assert.equal(summary.outcomes.enforced_control, 1, 'bob: open, then enforced')
+    assert.equal(summary.outcomes.transient_error, 1)
+    assert.equal(summary.outcomes.open, 0)
+    assert.deepEqual(summary.settledByTier, { tier0: 0, tier1: 0, tier2: 1, unattributed: 0 })
+  })
+})

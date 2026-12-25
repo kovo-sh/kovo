@@ -76,7 +76,11 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { createTestCodingSwarmSeam, seamFieldsFor } from './helpers/seam-test-factory.ts'
+import {
+  NO_FRONTIER_STORE,
+  createTestCodingSwarmSeam,
+  seamFieldsFor,
+} from './helpers/seam-test-factory.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -664,6 +668,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     rmSync(storeDir, { recursive: true, force: true })
   })
   const seam: V9Option7ExecutionSeam = {
+    frontierStore: NO_FRONTIER_STORE,
     hostRuntime: liveHostRuntime,
     ...seamFieldsFor(createTestCodingSwarmSeam()),
     storage,

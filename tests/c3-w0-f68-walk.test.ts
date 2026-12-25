@@ -2,8 +2,7 @@
  * Discovery cut / skip honesty (`$0`, unmocked, < 5s):
  *   - `*Test.java` / `*Test.php` files stay excluded while `Latest.java` / `Contest.php` are indexed;
  *   - the code-graph overview states how many directories its bounded line leaves out;
- *   - directories skipped by name are listed in `repo-tree.md` and never become `coverage_gaps` rows;
- *   - a quoted `|` in a search pattern does not hide the file a shell read inspected.
+ *   - directories skipped by name are listed in `repo-tree.md` and never become `coverage_gaps` rows.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,16 +11,9 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
 import { REPO_TOPOLOGY_TREE_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
-import type { RuntimeSandboxPort } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodeGraph } from '../src/server/discovery/code-graph/index.ts'
 import { renderOverview } from '../src/server/discovery/code-graph/overview.ts'
 import { buildRepoTopologyDigest, renderRepoTree } from '../src/server/discovery/repo-topology.ts'
-import {
-  createRuntimeCoverageBinding,
-  shellReadPaths,
-} from '../src/server/engine/runtime-coverage-binding.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -108,47 +100,5 @@ describe('repo-tree.md name-pruned directories', () => {
     const shown = tree.split('\n').filter(l => l.endsWith('node_modules/`')).length
     assert.ok(shown > 0)
     assert.ok(tree.includes(`_${6000 - shown} skipped directory row(s) omitted`))
-  })
-})
-
-describe('shell read credit', () => {
-  test('operators split only outside quotes', () => {
-    const last = (command: string) => shellReadPaths(command, '/repos').at(-1)
-    assert.deepEqual(shellReadPaths('rg "a|b" /repos/app/views'), ['a|b', '/repos/app/views'])
-    assert.equal(last(`rg 'a;b && c' x.ts | head -5`), '/repos/x.ts')
-    assert.equal(last(String.raw`grep -E "say \"a|b\"" x.ts 2>/dev/null`), '/repos/x.ts')
-    assert.equal(last('LC_ALL=C timeout 20 cat x.ts'), '/repos/x.ts')
-    assert.equal(last('bash -lc "cd /repos && cat x.ts | head"'), '/repos/x.ts')
-    assert.deepEqual(shellReadPaths('cat a.ts; echo "cat b.ts" && sed -n 1,5p c.ts'), [
-      'a.ts',
-      '1,5p',
-      'c.ts',
-    ])
-    assert.deepEqual(shellReadPaths(`python3 - <<'EOF'\ncat x.ts # don't\nEOF\ncat y.ts`), ['y.ts'])
-  })
-
-  test('a successful rg "a|b" credits dirs_touched through the production binding; a failed one does not', async () => {
-    const binding = createRuntimeCoverageBinding({
-      personas: [{ id: 'alice', authenticated: true }],
-      whiteBox: true,
-      factLog: new HostFactLog(),
-      bump: () => undefined,
-    })
-    after(() => binding.dispose())
-    binding.seedSourceModules([
-      { rel: 'app/x.ts', ext: '.ts' },
-      { rel: 'lib/y.ts', ext: '.ts' },
-    ])
-    let exitCode = 2
-    const inner: RuntimeSandboxPort = {
-      execBash: async () => inlineSandboxExecResult({ exitCode }),
-    }
-    const sandbox = binding.observeSandbox(inner)
-    const touched = () => binding.port.getSummary().sourceModules.dirsTouched
-    await sandbox.execBash({ command: 'rg "a|b" /repos/app/x.ts' })
-    assert.equal(touched(), 0)
-    exitCode = 0
-    await sandbox.execBash({ command: 'rg "a|b" /repos/app/x.ts' })
-    assert.equal(touched(), 1)
   })
 })

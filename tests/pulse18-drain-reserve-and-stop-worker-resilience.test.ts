@@ -25,7 +25,6 @@ import {
   hardStopCappedDeadlineMs,
 } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   SwarmWorkerPool,
@@ -46,7 +45,7 @@ import { MAX_PROVIDER_STALL_CREDIT_MS } from '../src/server/run-safety-budgets.t
 import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
 import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
@@ -254,6 +253,7 @@ function settlementPool(deadlineMs: () => number | null) {
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      drainProofs: noOpenRounds,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
       listOracles: () => ['cross_tenant_read'],
@@ -288,7 +288,6 @@ function settlementPool(deadlineMs: () => number | null) {
     llm,
     board,
     refusedWrites: new RefusedWriteFrontier(),
-    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: `${ORIGIN}/`,
     sessionPrefix: 'run-pulse18-e2',

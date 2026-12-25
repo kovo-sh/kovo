@@ -117,7 +117,7 @@ function postBoardLead(
   const named = rest[0]!.startsWith('--') ? null : rest[0]!.trim()
   const parsed = leadFlagsOf(named === null ? rest : rest.slice(1))
   if (typeof parsed === 'string') return boardUsageError(`kovo-board lead: ${parsed}`)
-  const { route, routePath, oracle, at } = parsed
+  const { origin, route, routePath, oracle, at } = parsed
   if (route === null) return boardUsageError(`kovo-board lead: missing --route: ${LEAD_ROUTE_HINT}`)
   const { method, path } = splitLeadOperationKey(route)
   if (!isExactOperation(method, path))
@@ -141,7 +141,7 @@ function postBoardLead(
     workerId,
     targetArea,
     text,
-    { route, oracle },
+    { origin, route, oracle },
     routePath,
   )
   if (packet !== null) sources.followLead(e.seq, packet)
@@ -308,7 +308,8 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
       at = value
     } else break
   }
-  return { route, routePath, oracle, at, words: tail.slice(i) }
+  // `--route` takes a bare `METHOD /path`: the poster names no origin.
+  return { origin: null, route, routePath, oracle, at, words: tail.slice(i) }
 }
 
 /** `kovo-board route`: the whole batch, or exit 2 naming every refused row. */
@@ -357,7 +358,11 @@ function postBoardFact(
     )
   const text = boardTextOf(parsed.words, stdin)
   if (!text.trim()) return boardUsageError('kovo-board fact: empty text')
-  const e = board.postFact(workerId, text, { route: parsed.route, oracle: parsed.oracle })
+  const e = board.postFact(workerId, text, {
+    origin: parsed.origin,
+    route: parsed.route,
+    oracle: parsed.oracle,
+  })
   if (e === null)
     return { exitCode: 0, text: 'fact already on the board (exact-text duplicate; not re-posted)' }
   const scope = [parsed.route, parsed.oracle].filter(v => v !== null).join(' ')

@@ -1,9 +1,8 @@
 /**
- * Post-merge P0s pmr-932f7d87dd48 + pmr-9678f5d42a78: one contract (`GridRoute.provenance`) decides which session
- * routes are owed coverage. Stored Phase-0 rows take provenance from their `EndpointSource` (`endpointSourceProvenance`)
- * so an uploaded-spec / repo-SDL / JS-AST row stays `declared`. Only wire-observed
- * rows (`surface_probe`, `spa_crawl`) are owed, so a declared-but-undeployed operation never holds
- * `coverage_converged` open. Runs the real Store -> bootstrapV9Routes -> owedTemplates path.
+ * Post-merge P0s pmr-932f7d87dd48 + pmr-9678f5d42a78: one contract (`GridRoute.provenance`) tells wire-observed
+ * session routes from declared ones. Stored Phase-0 rows take provenance from their `EndpointSource` (`endpointSourceProvenance`)
+ * so an uploaded-spec / repo-SDL / JS-AST row stays `declared`. Runs the real Store -> bootstrapV9Routes
+ * path.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -12,14 +11,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { endpointSources, newRun } from '../src/domain.ts'
-import { owedTemplates } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { bootstrapV9Routes } from '../src/server/engine/live-bootstrap.ts'
 import { endpointSourceProvenance } from '../src/server/engine/proxy-grid.ts'
 import { Store } from '../src/server/store.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 
-test('stored declared-source endpoints are never owed; wire-observed rows are', t => {
+test('stored declared-source endpoints stay declared; only wire-observed rows are captured', t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-route-provenance-'))
   const storage = new Store(dir)
   t.after(() => {
@@ -52,8 +50,6 @@ test('stored declared-source endpoints are never owed; wire-observed rows are', 
   assert.equal(byPath.get('/api/openapi'), 'declared')
   assert.equal(byPath.get('/api/repo_ast'), 'declared')
 
-  const owed = owedTemplates({ routes, wireCatalog: null }, [ORIGIN])
-    .map(o => `${o.method} ${o.pathTemplate}`)
-    .sort()
-  assert.deepEqual(owed, ['GET /api/spa_crawl', 'GET /api/surface_probe'])
+  const captured = routes.filter(r => r.provenance === 'captured').map(r => r.pathTemplate)
+  assert.deepEqual(captured.sort(), ['/api/spa_crawl', '/api/surface_probe'])
 })

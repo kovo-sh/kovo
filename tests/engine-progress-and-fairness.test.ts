@@ -7,7 +7,7 @@
  *   (c) the seam bridge threads the run deadline into the engine config and commits pending transcript turns before
  *       a (possibly hanging) sandbox shutdown.
  */
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -38,6 +38,7 @@ import { WorkerSandboxStartupError } from '../src/server/runtime/sandbox/worker-
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -164,6 +165,7 @@ function workerRuntime(
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      drainProofs: noOpenRounds,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
       listOracles: () => ['bola'],
@@ -222,7 +224,7 @@ describe('minimal worker progress + sandbox resilience', () => {
     }
     const { rt, counters } = workerRuntime(llm)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '', coverage: null } as const,
+      role: { kind: 'subworker', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),
@@ -282,7 +284,7 @@ describe('worker sandbox that never starts', () => {
     const { rt, counters } = workerRuntime(llm, refusal)
     await assert.rejects(
       runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '', coverage: null } as const,
+        role: { kind: 'subworker', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),
@@ -312,6 +314,7 @@ function bridgeSeam(pool: unknown, turns: number[]) {
   const seam = {
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
+    frontierStore: NO_FRONTIER_STORE,
     storage: {
       event: () => undefined,
       listEndpoints: () => [],

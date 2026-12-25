@@ -11,8 +11,8 @@
  *     `openapi-routes.jsonl` into it (`writeSurfaceTopologyDocs`, the SAME writer the app projector uses), so the
  *     docs ride the ONE host-written plane beside the wire index and page bundles; it also starts the fail-open
  *     `code-graph.sqlite` + `code-graph.md` build (`code-graph-plane.ts`) over the same repo root. Declared-spec
- *     routes are advisory leads only: they never seed coverage obligations (a spec row carries no live parameter
- *     shape, so it could never settle against a probe). Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
+ *     routes are advisory leads: the surface ledger lists them as `declared_spec` operations, unsent until a request
+ *     reaches one. Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Each template
@@ -67,7 +67,7 @@ export { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 /** Every doc `writeSurfaceTopologyDocs` writes. */
 export const SURFACE_TOPOLOGY_DOCS: readonly string[] = [...REPO_TOPOLOGY_DOCS, OPENAPI_ROUTES_DOC]
 
-/** One `openapi-routes.jsonl` row (advisory location + declared shape; never a coverage obligation). */
+/** One `openapi-routes.jsonl` row (advisory location + declared shape). */
 export interface OpenapiRouteRow {
   readonly opKey: string
   readonly method: string

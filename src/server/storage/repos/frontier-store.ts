@@ -3,7 +3,7 @@
  * `storage/schema-control-plane.ts`).
  *
  * Every upsert commits before the call returns, so a reopened store resumes where the run stopped. Callers persist
- * obligations (`put` inside `transaction`), hydrate resumed runs (`get` / `put`), and summarize the run (`scan` /
+ * their rows (`put`), read them back on resume (`get`), and summarize the run (`scan` /
  * `count`). Rows are never evicted: reads page through SQLite by keyset.
  */
 import { DatabaseSync } from 'node:sqlite'

@@ -8,6 +8,7 @@
  * container exec boundary. Leads enter the way a scan writes them
  * (`bindSwarmLeadPersistence`, sealed kernel-input snapshots, recorded broker exchanges), never as hand-built rows.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,7 +23,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
@@ -366,7 +367,8 @@ async function closeScan(
   sourceRoutes.bind({
     repoRoot: repo,
     plane: hostPlane,
-    routeLedger: new SwarmRouteLedger({
+    routeLedger: new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: ORIGIN,
       counter: () => {},
       personas: [],
@@ -388,7 +390,7 @@ async function closeScan(
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers', coverage: null },
+    role: { kind: 'subworker', brief: 'read handlers' },
     ledger: { sourceRoutes },
   })
   input.leads({

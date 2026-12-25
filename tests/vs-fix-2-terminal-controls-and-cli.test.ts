@@ -9,7 +9,7 @@
  * 4. ex10 / ex11 repeat Round 1 -> Round 2 deterministically, and ex11 echoes a non-numeric divisor verbatim (200)
  *    where formulas are evaluated while the clean twin rejects it.
  */
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -138,6 +138,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
       personas: [{ id: 'a', authenticated: true, tenant: null, role: null }],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: {
+        drainProofs: noOpenRounds,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {}, // no durable run board in this harness
         listOracles: () => ['bola'],
@@ -161,7 +162,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-vs-fix-2-'))
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '', coverage: null } as const,
+        role: { kind: 'subworker', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),
