@@ -19,10 +19,13 @@ test('citations nested 12 and 5000 levels deep stay protected from TTL pruning',
   const columns = new Map<string, Set<string>>()
   for (const { table, column } of CITING_COLUMNS)
     columns.set(table, (columns.get(table) ?? new Set(['id', 'run_id'])).add(column))
-  for (const [table, names] of columns)
-    db.exec(`CREATE TABLE ${table} (${[...names].join(', ')})`)
+  for (const [table, names] of columns) db.exec(`CREATE TABLE ${table} (${[...names].join(', ')})`)
   const insert = db.prepare('INSERT INTO findings (id, run_id, finding) VALUES (?, ?, ?)')
-  insert.run('f1', 'r1', JSON.stringify(nest({ evidence_ids: ['ev-12'], artifact_id: 'art-12' }, 12)))
+  insert.run(
+    'f1',
+    'r1',
+    JSON.stringify(nest({ evidence_ids: ['ev-12'], artifact_id: 'art-12' }, 12)),
+  )
   // Built as text: `JSON.stringify` itself recurses.
   insert.run('f2', 'r1', `${'['.repeat(5_000)}{"artifactId":"art-deep"}${']'.repeat(5_000)}`)
   insert.run('f3', 'other-run', JSON.stringify({ artifact_id: 'art-other' }))

@@ -647,7 +647,14 @@ async function main(): Promise<void> {
     const result = finalizeCellResult(await runCell(args, app, seed, line => process.stdout.write(`${line}\n`)))
     const c = result.scorecard
     const precText = c.precision === null ? 'n/a' : `${(c.precision * 100).toFixed(1)}%`
-    process.stdout.write(`[realistic-bench] finished ${app} seed=${seed}: ${c.confirmed}/${c.targets} confirmed, precision ${precText}, ${result.meta.durationMs}ms${result.meta.inert ? ' [INERT]' : ''}${result.meta.reconCache.requested ? ` recon=${result.meta.reconCache.hit ? 'hit' : 'miss'} saved=${result.meta.reconCache.reconTimeSavedMs}ms` : ''}\n`)
+    const { durationMs, inert, reconCache } = result.meta
+    const reconText = reconCache.requested
+      ? ` recon=${reconCache.hit ? 'hit' : 'miss'} saved=${reconCache.reconTimeSavedMs}ms`
+      : ''
+    process.stdout.write(
+      `[realistic-bench] finished ${app} seed=${seed}: ${c.confirmed}/${c.targets} confirmed, precision ${precText}, `
+      + `${durationMs}ms${inert ? ' [INERT]' : ''}${reconText}\n`,
+    )
     return result
   })
 

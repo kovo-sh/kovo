@@ -12,7 +12,15 @@ test('Tier 0 dismisses every archetype in a real process', t => {
   t.after(() => rmSync(outDir, { recursive: true, force: true }))
   const run = spawnSync(
     process.execPath,
-    ['scripts/smoke-agentic.ts', '--tier', '0', '--skip-worker-gate', '--json', '--out-dir', outDir],
+    [
+      'scripts/smoke-agentic.ts',
+      '--tier',
+      '0',
+      '--skip-worker-gate',
+      '--json',
+      '--out-dir',
+      outDir,
+    ],
     { encoding: 'utf8', timeout: 60_000 },
   )
   assert.equal(run.status, 0, run.stderr)

@@ -63,15 +63,7 @@ export function prepareCellDataDir(input: {
   sourceDataDir: string | undefined
   isolate: boolean
 }): CellDataDirPlan {
-  const {
-    args,
-    app,
-    seed,
-    slug,
-    cellCount,
-    sourceDataDir,
-    isolate,
-  } = input
+  const { args, app, seed, slug, cellCount, sourceDataDir, isolate } = input
   let dataDir = join(args.outDir, 'data', slug)
   let isolated: IsolatedDataDirResult | undefined
   let releaseCredentialsDir: (() => void) | undefined

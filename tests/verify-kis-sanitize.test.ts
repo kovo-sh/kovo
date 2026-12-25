@@ -361,8 +361,7 @@ test('secrets at depth 40 are redacted, shared references stay sanitized and a c
   const cyclic: Record<string, unknown> = { password: 'hunter2-cycle' }
   cyclic.self = cyclic
   assert.throws(
-    () =>
-      sanitizeKernelInputSnapshot(snapshot([fact({ exchangeId: 'x1', requestBody: cyclic })])),
+    () => sanitizeKernelInputSnapshot(snapshot([fact({ exchangeId: 'x1', requestBody: cyclic })])),
     /cyclic/,
   )
 })

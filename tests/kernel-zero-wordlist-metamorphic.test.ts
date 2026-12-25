@@ -68,7 +68,6 @@ const ROLE_RANK_IMPORTERS = [
   'src/server/composite-terminal.ts',
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',
-  'src/server/verify/replay/composite-grant-helpers.ts',
 ]
 /** Detector vocabulary (test-only): role words a structural kernel must never name. */
 const ROLE_VOCAB = new Set(
