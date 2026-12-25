@@ -45,7 +45,7 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { WORKER_UID } from '../src/server/runtime/sandbox/mount-manifest.ts'
-import { parseCliArgs } from '../scripts/cli.ts'
+import { parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { createApp, HARDENED_NODE_FLAGS } from './app.ts'
 import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
 import {

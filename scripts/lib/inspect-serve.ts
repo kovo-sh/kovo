@@ -25,7 +25,6 @@ import { readdirSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
-import { initializeInspect } from '../../src/server.ts'
 import { parseSessionId } from '../../src/server/core/ids/custody-ids.ts'
 import {
   createSessionQuery,
@@ -373,6 +372,8 @@ function overlayInfo(overlay: InspectOverlay) {
 /** Start the read-only inspect server on `127.0.0.1:<port>` (`0` = ephemeral). */
 export async function startInspectServer(options: InspectServeOptions): Promise<InspectServer> {
   assertInspectLoopbackHost(options.host)
+  // Only `serve` runs the app: a query subcommand shares this route table and must not load the engine.
+  const { initializeInspect } = await import('../../src/server.ts')
   const runtime = initializeInspect(options.dataDir)
   const sq = createSessionQuery(options.dataDir)
   const runPicker = (): string => {

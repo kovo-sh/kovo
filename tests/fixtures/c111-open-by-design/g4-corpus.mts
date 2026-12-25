@@ -415,9 +415,9 @@ export async function stageAppRepo(
 ): Promise<PinnedRepo> {
   const dir = mkdtempSync(join(scratch, `${app}-`))
   cpSync(join(root, 'apps', app), dir, { recursive: true })
-  gitIn(dir, 'init', '-q')
-  gitIn(dir, 'add', '.')
-  gitIn(dir, 'commit', '-qm', 'intake')
+  // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
+  const stage = 'git "$@" init -q && git "$@" add . && git "$@" commit -qm intake'
+  execFileSync('sh', ['-c', stage, 'sh', '-C', dir, ...GIT_ID], { stdio: 'ignore' })
   const pin = await pinRepoIntake(
     dir,
     scratch,
