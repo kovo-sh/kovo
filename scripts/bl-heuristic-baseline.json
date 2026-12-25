@@ -1,7 +1,7 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2822, "wordlistSets": 116 },
+  "total": { "regexHits": 2821, "wordlistSets": 116 },
   "debt": {
     "rejectedSyntacticTags": 52,
     "V2_map_entries": 28,
@@ -26,7 +26,7 @@
     "runtime": { "regexHits": 181, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
     "storage": { "regexHits": 26, "wordlistSets": 0 },
-    "verify": { "regexHits": 77, "wordlistSets": 6 }
+    "verify": { "regexHits": 76, "wordlistSets": 6 }
   },
   "files": {
     "regexHits": {
@@ -249,7 +249,7 @@
       "verify/coding-prove/prove-byte-parity.ts": 1, "verify/coding-prove/prove-explore.ts": 4,
       "verify/coding-prove/prove-field-restriction-premises.ts": 3, "verify/coding-prove/prove-host-core.ts": 1,
       "verify/coding-prove/prove-host-mints.ts": 1, "verify/coding-prove/prove-http-body.ts": 4,
-      "verify/coding-prove/prove-lossless-wire-body.ts": 1, "verify/coding-prove/prove-mass-assign-premise.ts": 1,
+      "verify/coding-prove/prove-mass-assign-premise.ts": 1,
       "verify/coding-prove/prove-oracle-routing.ts": 2, "verify/coding-prove/prove-pre-probe-arms.ts": 1,
       "verify/coding-prove/prove-protocol-wire-credentials.ts": 5, "verify/coding-prove/prove-request-targets.ts": 1,
       "verify/coding-prove/prove-sandbox-api.ts": 3, "verify/coding-prove/prove-secondary-fk-int-control.ts": 1,
