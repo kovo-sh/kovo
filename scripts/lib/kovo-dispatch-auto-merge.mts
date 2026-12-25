@@ -23,7 +23,8 @@
  * post-job-capacity-wait.mts (budget = the retry's own FLAKE_RECHECK_TIMEOUT_MS) and runs once placed; only a retry
  * that ran and failed is `still-failing`. A spent wait is `capacity-timeout` (still no enqueue, fail closed), ledgered
  * as a `flake_recheck_capacity_timeout` row in `<state>/dispatch-rejections.jsonl`, unless every failing file was a
- * pure wall-cap timeout with zero assertion failures (`gateTimeoutFiles`): that spent wait under a measured saturated
+ * pure timing miss with zero assertion failures (merge-train-head-refusal `preEnqueueTimingOnly`, the one owner of that
+ * pre-enqueue timing predicate): that spent wait under a measured saturated
  * pool is a `load-flake` (DEVEX-FRICTION-FIX b), re-gated by the merge train instead of an AUTO_REPAIR session.
  */
 
@@ -41,7 +42,7 @@ import { TICKET_PRIORITIES, type TicketPriority } from './merge-train-priority.m
 import { resolveTicketDrum } from './merge-train-drum.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { mergedCommit, type PreEnqueueResult } from './pre-enqueue-check.mts'
-import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
+import { preEnqueueTimingOnly } from './merge-train-head-refusal.mts'
 import { recordFlakeRecheckOutcome } from './pre-enqueue-deferral.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
@@ -161,7 +162,7 @@ export type FlakeRecheckVerdict =
     }
   /**
    * DEVEX-FRICTION-FIX b: every failing file was a pure wall-cap timeout (zero assertion failures, kovo-dispatch-
-   * unrelated-flake `gateTimeoutFiles`) and the isolated retry found the pool saturated (measured headroom / PSI):
+   * unrelated-flake `gateTimeoutFiles` via `preEnqueueTimingOnly`) and the isolated retry found the pool saturated (measured headroom / PSI):
    * an inconclusive load flake. The head's FAIL row became an inconclusive deferral (the merge gate re-gates it);
    * no AUTO_REPAIR session is spent.
    */
@@ -224,7 +225,7 @@ export function preEnqueueFlakeRecheck(
       deps.say(`${tag} result=still-failing files=${files.join(',')} detail=${oneLine(r.detail)}`)
       return { kind: 'still-failing', files, detail: r.detail }
     case 'no_capacity': {
-      const load = wallCapTimeoutsOnly(pre.detail, files)
+      const load = preEnqueueTimingOnly(pre) !== null
       const result = load ? 'load-flake' : 'capacity-timeout'
       deps.say(`${tag} result=${result} files=${files.join(',')} detail=${oneLine(r.detail)}`)
       return { kind: result, files, detail: r.detail }
@@ -236,12 +237,6 @@ export function preEnqueueFlakeRecheck(
 
 function assertNever(x: never): never {
   throw new Error(`flake recheck: unhandled variant ${JSON.stringify(x)}`)
-}
-
-/** Every failing file of the first-try log is a wall-cap / case timeout with no assertion evidence anywhere. */
-function wallCapTimeoutsOnly(detail: string, files: readonly string[]): boolean {
-  const timeouts = gateTimeoutFiles(detail)
-  return files.length > 0 && files.every(f => timeouts.has(f))
 }
 
 type Env = Record<string, string | undefined>

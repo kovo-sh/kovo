@@ -60,8 +60,9 @@ export interface PreEnqueueFailureView {
  * The same classifier the gate-log paths use (`gateTimeoutFiles`, built on the `isGateTimingLine` signals: a wall-cap
  * or case timeout, a shard CPU-budget overrun): every failing file must be a timeout file of the failure's output.
  * Any assertion / non-timing line (`gateTimeoutFiles` is empty then), a failing file it does not name, or no failing
- * file at all (a build failure) keeps the failure a verdict. A timing-only failure is no branch verdict: the loaded
- * node missed a calibrated budget, so the caller defers it to the merge gate.
+ * file at all (a build failure) keeps the failure a verdict. Its one caller is the dispatch flake recheck
+ * (kovo-dispatch-auto-merge.mts `preEnqueueFlakeRecheck`): only after the touched-test guard and an isolated retry that
+ * found the pool saturated does a timing-only failure become a `load-flake` deferral; pre-enqueue itself never defers it.
  */
 export function preEnqueueTimingOnly(failure: PreEnqueueFailureView): readonly string[] | null {
   if (failure.reason !== 'fast-test' || failure.failedFiles.length === 0) return null

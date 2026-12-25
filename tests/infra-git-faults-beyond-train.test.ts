@@ -9,7 +9,8 @@
  *   3. kernel-review-repro-gate `gateRepros`: a `worktree add` that registered the tree and then faulted leaves no registered
  *      worktree behind (shared temp-worktree helper); the finding stays P0 verified with the base unavailable.
  *   4. pre-enqueue-check `runPlacedPreEnqueueCheck`: a remote tree exit 0 with no PRE_ENQUEUE_RESULT line defers (no
- *      verdict), never throws; a timing-only fast-test receipt (CPU-budget overrun) defers, a mixed one refuses.
+ *      verdict), never throws; a timing-only fast-test receipt (CPU-budget overrun) stays a refusal that only the dispatch
+ *      flake recheck may defer (one owner: touched-test guard + saturated isolated retry), a mixed one refuses.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
@@ -21,6 +22,10 @@ import { fileURLToPath } from 'node:url'
 
 import { p0BranchProgress } from '../scripts/lib/post-merge-p0-stall.mts'
 import { runPlacedPreEnqueueCheck } from '../scripts/lib/pre-enqueue-check.mts'
+import {
+  type FlakeRerunResult,
+  preEnqueueFlakeRecheck,
+} from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { enforceBaseRatchet } from '../scripts/lib/ratchet-base-compare.ts'
 import { gateRepros } from '../scripts/lib/kernel-review-repro-gate.mts'
@@ -320,9 +325,10 @@ test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT lin
 })
 
 /**
- * Pre-enqueue timing failure class (2026-12-25): a loaded node's shard CPU-budget overrun is timing evidence, never a
- * branch verdict. The node's real-format receipt (exit 1) whose only failing line is the CPU-budget miss defers to the
- * merge gate (inconclusive `timeout`); the same miss beside an assertion failure still refuses.
+ * Pre-enqueue timing failure class (2026-12-25, post-merge P0 pmr-f5cf71735228): a loaded node's shard CPU-budget
+ * overrun is timing evidence, but pre-enqueue itself never defers it. The receipt stays an `ok:false` fast-test result so
+ * the single owner, kovo-dispatch-auto-merge `preEnqueueFlakeRecheck`, decides: a branch-touched test goes to
+ * AUTO_REPAIR, an untouched one gets an isolated retry, and only a saturated retry is a `load-flake` deferral.
  */
 const QUIRK = 'tests/quirk-matrix-shard-authz.test.ts'
 const CPU_FAIL =
@@ -348,14 +354,23 @@ const fastTestReceipt = (detail: string, failedFiles: string[]) => {
   return reply('', 1, `PRE_ENQUEUE_RESULT ${JSON.stringify(receipt)}\n`)
 }
 
-test('runPlacedPreEnqueueCheck: a CPU-budget-only fast-test failure defers to the merge gate (timing)', t => {
+test('runPlacedPreEnqueueCheck: a CPU-budget-only failure refuses; only the flake recheck may defer it', t => {
   const detail = `${CPU_FAIL}\nFLAKE_RETRY_FAIL: ${QUIRK} — failed again in isolation (hard FAIL)`
   const result = placedCheck(t, () => fastTestReceipt(detail, [QUIRK]))
-  assert.equal(result.ok, true, JSON.stringify(result))
-  assert.match(
-    preEnqueueDeferral(result) ?? '',
-    /^timeout timing: tests\/quirk-matrix-shard-authz\.test\.ts /,
-  )
+  assert.equal(result.ok, false, JSON.stringify(result))
+  assert.equal(result.ok === false && result.reason, 'fast-test')
+  assert.equal(preEnqueueDeferral(result), null)
+  const saturated: FlakeRerunResult = { kind: 'no_capacity', detail: 'pick: pool_saturated' }
+  const recheck = (touched: readonly string[]) =>
+    preEnqueueFlakeRecheck('feat', result, {
+      touched: () => touched,
+      rerun: () => saturated,
+      say: () => {},
+    })
+  // The branch's own test overrunning its budget is a branch defect: AUTO_REPAIR, never an unverified enqueue.
+  assert.deepEqual(recheck([QUIRK]), { kind: 'ineligible', why: `touched-test files=${QUIRK}` })
+  // An untouched test whose isolated retry found the pool saturated is the load-flake deferral.
+  assert.equal(recheck(['src/server/app-a.ts']).kind, 'load-flake')
 })
 
 test('runPlacedPreEnqueueCheck: a CPU-budget miss beside an assertion failure still refuses', t => {
