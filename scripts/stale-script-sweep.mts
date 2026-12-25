@@ -42,19 +42,6 @@ const { activeLeases } = (await import(
   new URL('./bug-hunt-gate.mjs', import.meta.url).href
 )) as LeaseLib
 
-export interface SweepPorts {
-  readonly env: NodeJS.ProcessEnv
-  readonly now: () => number
-  readonly out: (text: string) => void
-  readonly err: (text: string) => void
-}
-const PROCESS_PORTS: SweepPorts = {
-  env: process.env,
-  now: Date.now,
-  out: text => void process.stdout.write(text),
-  err: text => void process.stderr.write(text),
-}
-
 interface RepoReport {
   readonly repo: string
   readonly head: string
@@ -101,10 +88,7 @@ function render(reports: readonly RepoReport[], ledgers: readonly HostLedger[]):
   return `${lines.join('\n')}\n`
 }
 
-export function main(
-  argv: readonly string[] = process.argv.slice(2),
-  ports: SweepPorts = PROCESS_PORTS,
-): number {
+export function main(argv: readonly string[] = process.argv.slice(2)): number {
   let values
   try {
     values = parseArgs({
@@ -118,22 +102,22 @@ export function main(
     }).values
     if (values.apply && !values.repo) throw new Error('--apply needs an explicit --repo <path>')
   } catch (err) {
-    ports.err(`stale-script-sweep: ${(err as Error).message}\n`)
+    process.stderr.write(`stale-script-sweep: ${(err as Error).message}\n`)
     return 2
   }
   try {
-    const now = ports.now()
+    const now = Date.now()
     const repos = (values.repo ?? [resolve(import.meta.dirname, '..')]).map(readRepo)
     const names = new Set(repos.map(r => r.name))
     if (names.size !== repos.length) throw new Error('two --repo checkouts share one repo name')
-    const system = readSystem(values['system-dir'] ?? [], ports.env)
-    const ledgers = readLedgers(ports.env)
+    const system = readSystem(values['system-dir'] ?? [], process.env)
+    const ledgers = readLedgers(process.env)
     const callers = findCallers(repos, system.texts)
 
     const plans = repos.map(repo => {
       const facts = callers.get(repo.name)!
       const beaconed = [...facts.keys()].filter(path => hasBeacon(repo.files.get(path)!))
-      const leases = activeLeases(repo.root, ports.env)
+      const leases = activeLeases(repo.root, process.env)
       const verdicts = planRepo({
         repo: repo.name,
         sweptRepos: names,
@@ -158,11 +142,11 @@ export function main(
         ...rest,
         ...Object.fromEntries(STATES.map(state => [state, inState(verdicts, state)])),
       }))
-      ports.out(`${JSON.stringify({ ledgers, repos: json }, null, 2)}\n`)
-    } else ports.out(render(reports, ledgers))
+      process.stdout.write(`${JSON.stringify({ ledgers, repos: json }, null, 2)}\n`)
+    } else process.stdout.write(render(reports, ledgers))
     return 0
   } catch (err) {
-    ports.err(`stale-script-sweep: ${(err as Error).message}\n`)
+    process.stderr.write(`stale-script-sweep: ${(err as Error).message}\n`)
     return 1
   }
 }
