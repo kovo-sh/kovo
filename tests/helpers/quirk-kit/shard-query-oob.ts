@@ -110,6 +110,13 @@ const DEFECTS: readonly MatrixDefect[] = [
     id: 'sqli-boolean',
     defect: { oracle: 'query_differential', method: 'GET', transport: 'http', concurrent: false },
     app: catalogApp,
+    cleanGuard: {
+      kind: 'denies',
+      decided: ({ req, res }) =>
+        pathOf(req) === '/api/items' &&
+        res.status === 200 &&
+        minPriceMatches('clean', queryOf(req).get('minPrice') ?? '0') === null,
+    },
     inapplicable: {
       Q14: ['204-gzip'],
     },
@@ -128,6 +135,11 @@ const DEFECTS: readonly MatrixDefect[] = [
     id: 'ssti-greeting',
     defect: { oracle: 'compute_expr', method: 'GET', transport: 'http', concurrent: false },
     app: catalogApp,
+    cleanGuard: {
+      kind: 'denies',
+      // The template expression came back as inert text.
+      decided: ({ req, res }) => pathOf(req) === '/api/greeting' && res.body.includes('{{'),
+    },
     inapplicable: {
       Q14: ['204-gzip'],
       Q19: ['429-retry-after'],
@@ -146,6 +158,11 @@ const DEFECTS: readonly MatrixDefect[] = [
     isolation: 'ephemeral_origin',
     defect: { oracle: 'oob_custody', method: 'POST', transport: 'http', concurrent: false },
     app: catalogApp,
+    cleanGuard: {
+      kind: 'denies',
+      decided: ({ req, res }) =>
+        pathOf(req) === '/api/webhooks/test' && res.body.includes('"queued":false'),
+    },
     inapplicable: {
       Q14: ['204-gzip'],
     },
