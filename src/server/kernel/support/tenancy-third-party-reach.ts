@@ -20,6 +20,7 @@ import {
   frameResponseWireBody,
 } from '../evidence-view/wire-completeness.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
+import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
 import {
   detectShareOrGrantSignals,
   hasShareOrGrantInput,
@@ -318,6 +319,20 @@ function unattestedTargetCapability(g: OracleExchangeLike, ctx: ScopeCtx): boole
   return caps.some(c => !attested.has(c))
 }
 
+/**
+ * The request text of `f` as its sender chose it. In a multipart envelope framed by one declared boundary the
+ * `Content-Disposition` field name is RFC 7578 grammar every upload sends, never an identity run; the boundary, field
+ * names, every other part header value and every body still count. Any other or ambiguous text is read whole.
+ */
+function senderTexts(f: FactExchange, text: string): readonly string[] {
+  const { values, malformed } = wireHeaderValues(f.requestHeaders),
+    ct = values.get('content-type') ?? []
+  const env = malformed || ct.length !== 1 ? null : decodeMultipartEnvelope(ct[0], text)
+  if (env?.boundarySource !== 'header') return [text]
+  const parts = env.parts.flatMap(p => [p.name ?? '', ...p.headerValues, p.rawBody])
+  return [env.boundary, env.preamble, ...parts, env.epilogue]
+}
+
 /** One hop as `unrelatedThirdPersonas` reads it: request identity runs and response identity runs (`null` = blind). */
 function relHopOf(y: OracleExchangeLike, ctx: ScopeCtx, who: string | null) {
   const f = ctx.cv.fact(y),
@@ -331,7 +346,10 @@ function relHopOf(y: OracleExchangeLike, ctx: ScopeCtx, who: string | null) {
     who,
     planes: blindReq
       ? null
-      : { t: [...identityRuns([y.path, f.pathAndQuery, reqText, ...sent])], k: [] },
+      : {
+          t: [...identityRuns([y.path, f.pathAndQuery, ...senderTexts(f, reqText), ...sent])],
+          k: [],
+        },
     got: got === null || response === null ? null : identityRuns([response, ...got]),
   }
 }

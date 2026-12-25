@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-foreign-fork.ts"
+      "src/server/kernel/support/tenancy-foreign-fork.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts"
     ],
     "classes": [
       "bola",

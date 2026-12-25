@@ -32,6 +32,7 @@ const LIVE: EgressUniverse = { kind: 'canonical' }
 const WHO = {
   owner_b: { tenant: 'tenant-b', role: 'owner' },
   member_a: { tenant: 'tenant-a', role: 'member' },
+  member_c: { tenant: 'tenant-c', role: 'member' },
 } as const
 const BOUNDARY = 'kovoP48Boundary'
 const MULTIPART = { 'content-type': `multipart/form-data; boundary=${BOUNDARY}` }
@@ -263,6 +264,34 @@ describe('P48 text-only multipart on the redeemer plane', () => {
     vetoes('escape', verdict([listing(), dropped(text('{"c":"\\u0069nv8"}'))]), 'blind_redeemer')
     vetoes('cut', verdict([listing(), dropped(text('quarterly').slice(0, -8))]), 'blind_redeemer')
     vetoes('hashed part', verdict([listing(), dropped(opaqueBody())]), 'blind_redeemer')
+  })
+})
+
+describe('P48 multipart framing in third-tenant relatedness', () => {
+  const MULTIPART_C = { 'content-type': 'multipart/form-data; boundary=tenantCform' }
+  const form = (head: string, v: string) =>
+    `--tenantCform\r\nContent-Disposition: form-data; ${head}\r\n\r\n${v}\r\n--tenantCform--\r\n`
+  /** principal_a and another tenant each upload a form; that tenant then reads one of its own roles. */
+  const run = (theirs: string) => [
+    upload(undefined, { requestBody: recorded({ name: 'note', value: 'ref Tk93Qx71Lm' }) }),
+    hop(
+      6,
+      'member_c',
+      '/api/uploads',
+      { error: 'forbidden' },
+      { method: 'POST', status: 403, requestHeaders: MULTIPART_C, requestBody: theirs },
+    ),
+    hop(7, 'member_c', '/api/roles/853/permissions', { permissions: ['read'] }),
+  ]
+  it('TP: two tenants that both upload a form are not related by the part header name', () => {
+    confirms('framing only', verdict(run(form('name="note"', 'monthly'))))
+  })
+  it('FP: a shared value in a field, a field name, a filename or a cut body still relates them', () => {
+    const shared = 'Tk93Qx71Lm'
+    vetoes('field', verdict(run(form('name="note"', shared))))
+    vetoes('field name', verdict(run(form(`name="${shared}"`, 'monthly'))))
+    vetoes('filename', verdict(run(form(`name="f"; filename="${shared}"`, 'monthly'))))
+    vetoes('cut body', verdict(run(form('name="note"', shared).slice(0, -18))))
   })
 })
 
