@@ -339,19 +339,15 @@ export const NON_TENANT_RE =
 const PROTO_KEY_RE = /^(?:__proto__|constructor|prototype)$/i
 export const TOK_KEY_RE =
   /^(?:token|access_?token|share_?token|invite_?token|auth_?token|ticket|grant|invite|code|key|api_?key|secret|sig|signature)$/i
-const SETTLE_TAIL =
-  ", or settle with record_coverage(status='ruled_out', proofGapReason='invariant_enforced_hardened') if blocked"
 export const UNPROVEN_HINT =
-  'terminal_impact_unproven: obtaining a job/export handle, signed URL, or cache ack is an intermediate capability (seal with ctx.seal_capability), ' +
+  'terminal_impact_unproven: obtaining a job/export handle, signed URL, or cache ack is an intermediate capability, ' +
   'NOT terminal impact — fetch the target resource with the derived URL/handle to prove unauthorized foreign-tenant data exposure or privileged ' +
-  'state mutation' +
-  SETTLE_TAIL
+  'state mutation'
 export const MA_PROOF_REQUIRED =
   'missing_authentication_kernel_proof_required: settle CWE-306 via ctx.prove_access_boundary (1-hop kernel proofReceipt).'
 export const MUT_CTRL_HINT =
   'terminal_control_missing: for a state-mutation / approval / auth-logic terminal, record a clean pre-mutation denied control (401/403/404, ' +
-  "role: 'control') on the SAME terminal route with the SAME credential against an untouched entity BEFORE the enabling upstream mutation" +
-  SETTLE_TAIL
+  "role: 'control') on the SAME terminal route with the SAME credential against an untouched entity BEFORE the enabling upstream mutation"
 
 export const OK = { ok: true as const },
   lc = (s: StrMaybe): string => (s ?? '').trim().toLowerCase()

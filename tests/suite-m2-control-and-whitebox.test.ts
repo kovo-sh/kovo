@@ -19,7 +19,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
-import { inferV8OracleFamilyFromInput } from '../src/server/composite-terminal.ts'
+import { resolveV8OracleFamilyOrDiagnostic } from '../src/server/v8-oracle-hydrate.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type {
   CompositeProofReceipt,
@@ -784,10 +784,14 @@ describe('host-side causal proof compiler and grey-box precision/recall', () => 
   })
 
   test('Req 1(d): never silently drops terminalImpact.oracleInput when oracleFamily is omitted', () => {
-    assert.equal(inferV8OracleFamilyFromInput({ tamperedSignatureControl: 'c1', replayedAcceptance: 'r1' }), 'cryptographic_scope_replay')
-    assert.equal(inferV8OracleFamilyFromInput({ mode: 'dual_org_cache_bleed', bledAccess: 'b1' }), 'dual_tenant_abac')
-    assert.equal(inferV8OracleFamilyFromInput({ equation: 'over_refund', beforeBalance: 100 }), 'economic_conservation')
-    assert.equal(inferV8OracleFamilyFromInput({ unknownArbitraryKey: 'foo' }), null)
+    const infer = (input: Record<string, unknown>) => {
+      const r = resolveV8OracleFamilyOrDiagnostic(undefined, '', input)
+      return r.ok ? r.family : r.rejectedBy
+    }
+    assert.equal(infer({ tamperedSignatureControl: 'c1', replayedAcceptance: 'r1' }), 'cryptographic_scope_replay')
+    assert.equal(infer({ mode: 'dual_org_cache_bleed', bledAccess: 'b1' }), 'dual_tenant_abac')
+    assert.equal(infer({ equation: 'over_refund', beforeBalance: 100 }), 'economic_conservation')
+    assert.equal(infer({ unknownArbitraryKey: 'foo' }), 'v8_oracle_family_missing')
 
     const cap = 'cap:hop_1:tok_1d'
     const h1 = signedEntry('ex-1d-h1', makeStep({

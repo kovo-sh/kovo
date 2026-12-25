@@ -11,14 +11,12 @@ import {
   type RoleName,
 } from '../../oracle-invariants.ts'
 import {
-  DUAL_TENANT_ABAC_MODES,
   DUAL_TENANT_CACHE_BLEED_MODE,
   deriveRecordAuthzDimension,
   extractTenantMarkers,
   isJobOrHandleStub,
   normalizeGuardPath,
   originsAgree,
-  type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
 import {
   buildCapOriginIndex,
@@ -179,7 +177,6 @@ export function normalizeCompositeTerminalEndpoint(
       .join('/'),
   )
 }
-const DUAL_ABAC_MODES: ReadonlySet<string> = new Set(DUAL_TENANT_ABAC_MODES)
 const PROTO_KEYS = ws('__proto__ constructor prototype')
 function findOwnerTenantField(val: unknown, d = 0): string {
   if (d > 4 || !val || typeof val !== 'object') return ''
@@ -342,54 +339,6 @@ export function deriveHostDualTenantRawInput(
     }
   }
   return null
-}
-const ORACLE_FAMILY_KEYS: ReadonlyArray<readonly [V8OracleFamily, readonly string[]]> = [
-  [
-    'dual_tenant_abac',
-    (
-      'transferRecord transferExchangeId postTransferReadback bledAccess primeAction baselineDeniedControl ' +
-      'baselineControlExchangeId batchRequest singleForeignControlDenied singleForeignControlExchangeId'
-    ).split(' '),
-  ],
-  [
-    'temporal_revocation',
-    'revocationEvent preRevocationBaseline primaryDeniedCheck secondarySuccess credentialKind'.split(
-      ' ',
-    ),
-  ],
-  [
-    'economic_conservation',
-    'equation beforeBalance afterBalance initialBalance finalReadback finalBalance raceRequests authorizedCap deltaObserved'.split(
-      ' ',
-    ),
-  ],
-  [
-    'cryptographic_scope_replay',
-    (
-      'tamperedSignatureControl tamperedControlExchangeId sourceValidIssuance sourceIssuanceExchangeId ' +
-      'replayedAcceptance replayedExchangeId'
-    ).split(' '),
-  ],
-  [
-    'parser_cache_differential',
-    'canonicalRequest variantRequest cachePrimeRequest victimReadback smuggledRequest parserDiff cacheBleed'.split(
-      ' ',
-    ),
-  ],
-]
-/** Deterministically infer a v8 oracle family from `oracleInput` when `oracleFamily` was omitted. */
-export function inferV8OracleFamilyFromInput(
-  rawInput: Record<string, unknown>,
-): V8OracleFamily | null {
-  if (typeof rawInput.mode === 'string' && DUAL_ABAC_MODES.has(tl(rawInput.mode)))
-    return 'dual_tenant_abac'
-  for (const [fam, keys] of ORACLE_FAMILY_KEYS)
-    if (keys.some(k => Object.hasOwn(rawInput, k) && rawInput[k] !== undefined)) return fam
-  return Object.hasOwn(rawInput, 'preChainControlDenied') &&
-    rawInput.preChainControlDenied !== undefined &&
-    Array.isArray(rawInput.hops)
-    ? 'cross_surface_pivot'
-    : null
 }
 export function isHighEntropyBindingToken(raw: string): boolean {
   const t = raw.trim()
