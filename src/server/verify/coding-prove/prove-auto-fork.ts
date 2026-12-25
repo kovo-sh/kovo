@@ -10,8 +10,12 @@
  *     unsettled reading such as a server no container holds): the live-write seal still guards such a round;
  *   - a plane no fork dial reroutes (`kovo.browser`, `kovo.ws`, `kovo.crossSite`, `user.loginAs`) ran first, the first
  *     hop left the target origin, or an FS sentinel listing already read the live drop dir. RESIDUAL DEBT: the browser
- *     planes leave this list once the scoped browser honors a fork dial.
- * Such a plane used AFTER the auto-fork refuses (one round never observes two universes) and marks the round
+ *     planes leave this list once the scoped browser honors a fork dial;
+ *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
+ *     admission knows the live target's containers alone) or a boolean pair while a live DB statement journal is
+ *     attached (no tap sees a fork's cloned server). Minted, by the script or by host settlement, before the first hop
+ *     it pins the round live; minted after the auto-fork, the next hop refuses.
+ * Such a plane or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks the round
  * {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
  * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
  *
@@ -42,6 +46,8 @@ const PROVE_FORK_USAGE =
 
 export const FORK_OFF_TARGET_HOP =
   'fork_scope_unsupported — a fork universe serves only the canonical target origin: no hop to another origin inside it'
+const LIVE_SENSOR_HOP =
+  'fork_scope_unsupported — only the live target feeds the sensor that witnesses this round'
 const FORK_AFTER_FIRST_HOP =
   'fork_scope_unsupported — enter the fork before the round sends its first request'
 const FORK_RELEASED = 'fork_unavailable — the round already released its fork universe'
@@ -58,6 +64,25 @@ type AutoForkCore = Pick<
   'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'
 >
 type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock'>
+type LiveSensorCore = Pick<ProveHostCore, 'statementJournal'>
+type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs'>
+
+/** The live-bound sensor a mint of the round needs (`null`: none): it reads a fork's genuine witness as foreign or absent. */
+function liveSensorOf(
+  { statementJournal }: LiveSensorCore,
+  { oobMints, booleanPairs }: LiveSensorRound,
+): 'oob_peer' | 'statement_journal' | null {
+  if (oobMints.length > 0) return 'oob_peer'
+  if (booleanPairs.length === 0) return null
+  switch (statementJournal.kind) {
+    case 'bound':
+      return statementJournal.journals().length > 0 ? 'statement_journal' : null
+    case 'unavailable':
+      return null
+    default:
+      return assertNever(statementJournal, 'ProveStatementJournalPort')
+  }
+}
 
 /** Whether the round's auto-fork checkout started and no universe was installed from it yet. */
 export const autoForkPending = ({ explore, universe }: RoundForkLedger): boolean =>
@@ -70,19 +95,31 @@ export function pinCanonicalRound(ledger: RoundForkLedger): void {
   if (ledger.explore.kind === 'fork_on_first_hop') ledger.explore = CANONICAL_FORK_PLAN
 }
 
-/** Note that a plane only the live target serves was refused because the host (not the script) forked the round. */
-export function demandCanonical(ledger: RoundForkLedger): void {
+/** Whether the host (not the script) forked the round, or its auto-fork checkout is on its way. */
+function hostForked(ledger: RoundForkLedger): boolean {
   const { universe } = ledger
-  const hostForked =
+  return (
     autoForkPending(ledger) ||
     ((universe.kind === 'prove_auto_fork' || universe.kind === 'fork_settling') &&
       universe.entry === 'auto')
-  if (hostForked) ledger.canonicalDemanded = true
+  )
+}
+
+/** Note that a plane only the live target serves was refused because the host (not the script) forked the round. */
+export function demandCanonical(ledger: RoundForkLedger): void {
+  if (hostForked(ledger)) ledger.canonicalDemanded = true
 }
 
 function refuseOffTarget(ledger: RoundForkLedger): never {
   demandCanonical(ledger)
   throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+}
+
+/** Refuse a hop whose witness an auto-forked round cannot read; the runner replays the round on the live target. */
+function refuseLiveSensor(core: Pick<ProveHostCore, 'onCounter'>, ledger: RoundForkLedger): never {
+  demandCanonical(ledger)
+  core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_sensor_refused`)
+  throw forkMisuse('user.fetch', LIVE_SENSOR_HOP, PROVE_FORK_USAGE, 'fork_scope_unsupported')
 }
 
 const unavailable = (entry: string, problem: string, usage: string) =>
@@ -157,12 +194,13 @@ function committedDialOf(ledger: RoundForkLedger, onTarget: boolean): ForkHopDia
  * (module doc). `null`: the round has no auto-fork for this hop, so `roundHopDialOf` resolves it off the ledger.
  */
 export async function proveAutoForkDialOf(
-  core: AutoForkCore,
-  state: AutoForkRound,
+  core: AutoForkCore & LiveSensorCore,
+  state: AutoForkRound & LiveSensorRound,
   origin: string,
 ): Promise<ForkHopDial | null> {
   const ledger = state.fork
   const onTarget = origin === new URL(core.targetOrigin).origin
+  if (hostForked(ledger) && liveSensorOf(core, state) !== null) refuseLiveSensor(core, ledger)
   if (ledger.universe.kind !== 'uncommitted') return committedDialOf(ledger, onTarget)
   switch (ledger.explore.kind) {
     case 'shared_recon_readonly':
@@ -177,7 +215,9 @@ export async function proveAutoForkDialOf(
   if (!autoForkPending(ledger)) {
     // The round already observed the live universe, or its first hop goes where no fork is served.
     const listedLive = ledger.sentinels.planted.some(tree => tree.snapshots.length > 0)
-    if (!onTarget || listedLive) {
+    const sensor = liveSensorOf(core, state)
+    if (sensor !== null) core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_sensor.${sensor}`)
+    if (!onTarget || listedLive || sensor !== null) {
       pinCanonicalRound(ledger)
       return null
     }

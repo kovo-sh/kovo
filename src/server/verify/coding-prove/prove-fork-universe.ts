@@ -216,11 +216,16 @@ export async function hopDialOf(
 
 type ExploreForkCore = Pick<
   ProveHostCore,
-  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'warmExploreForks' | 'forkRoleWitnesses'
+  | 'forkUniverse'
+  | 'onCounter'
+  | 'targetOrigin'
+  | 'warmExploreForks'
+  | 'forkRoleWitnesses'
+  | 'statementJournal'
 >
 type ExploreForkRound = Pick<
   RoundState,
-  'fork' | 'signal' | 'clock' | 'explore' | 'caller' | 'mints'
+  'fork' | 'signal' | 'clock' | 'explore' | 'caller' | 'mints' | 'oobMints' | 'booleanPairs'
 >
 
 async function sourcedDialOf(
