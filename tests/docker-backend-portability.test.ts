@@ -184,7 +184,7 @@ describe('3. create-abort orphan cleanup', () => {
       `kovo-${c.repeat(8)}-${c.repeat(4)}-${c.repeat(4)}-${c.repeat(4)}-${c.repeat(12)}`
     const old = String(Date.now() - 10 * 60_000)
     const fresh = String(Date.now())
-    // removeStaleCreated columns: id, name, created label, CreatedAt, owner pid, pool, pid ns, start time, session, state.
+    // Sweep columns: id, name, created label, CreatedAt, owner pid, pool, pid ns, start time, session, state.
     const row = (c: string, created: string, state: string) =>
       [id(c), name(c), created, '', '', '', '', '', session, state].join('\t')
     const rows = [
@@ -200,7 +200,7 @@ describe('3. create-abort orphan cleanup', () => {
           assert.ok(args.some(a => a.includes(`{{.Label "${sessionNamespace}"}}\t{{.State}}`)))
           return rows
         }
-        if (args[1] === 'rm') removed.push(...args.slice(args.indexOf('--force') + 1))
+        if (args[1] === 'rm') removed.push(...args.slice(2).filter(a => !a.startsWith('--')))
         return ''
       },
     })

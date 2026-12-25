@@ -321,27 +321,6 @@ export interface RunRepoSnapshotLease {
   retired: boolean
 }
 
-/** Process-exit hook seams for `installLiveExitHooks` (signal target, cleanup, terminal exit). */
-export interface LiveExitHookTarget {
-  once(event: 'exit', listener: () => void): unknown
-  prependOnceListener(event: 'SIGTERM' | 'SIGINT', listener: () => void): unknown
-  listenerCount(event: 'SIGTERM' | 'SIGINT'): number
-  removeListener(event: 'exit' | 'SIGTERM' | 'SIGINT', listener: () => void): unknown
-}
-
-export interface LiveExitHookOptions {
-  /** Container/tempdir cleanup callback (defaults to `removeLiveContainers`). */
-  cleanup?: (budgetMs: number) => void
-  /** Terminal exit callback used ONLY when no sibling signal listener remains (defaults to `process.exit`). */
-  exit?: (code: number) => void
-  /** Signal emitter target (defaults to `process`). */
-  target?: LiveExitHookTarget
-}
-
-export interface InstalledLiveExitHooks {
-  dispose(): void
-}
-
 /**
  * Process-scoped host services the `worker-backend.ts` facade injects into the sandbox mechanism modules.
  * The facade is the single owner of `process.env` reads, the process-exit live-resource ledger, and the

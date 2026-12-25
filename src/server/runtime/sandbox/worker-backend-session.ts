@@ -170,14 +170,10 @@ class WorkerSessionChannel {
     if (signal.aborted) void this.close()
   }
 
-  /** Child exit/error: settle every waiter, then remove the container and release its host dirs. */
+  /** Child exit/error: fail every waiter with its cause, then the one teardown (unless that is what ended the child). */
   private onChildGone(err: Error): void {
-    const { name, activeContainers, host } = this.s
-    this.closed = true
     this.failAll(err)
-    activeContainers.delete(name)
-    host.liveContainers.delete(name)
-    void this.s.removeContainer(name).finally(() => this.s.releaseHostDirs())
+    if (!this.closed) void this.close()
   }
 
   private failAll(err: Error): void {
@@ -205,33 +201,30 @@ class WorkerSessionChannel {
     }
   }
 
-  /** Oversized body: read the /kovo-ipc spill from the host mount, validate size + sha256, then settle. */
+  /**
+   * Oversized body: read the /kovo-ipc spill from the host mount, validate size + sha256, then settle. Synchronous, so
+   * no teardown (a later frame, the child's exit) can reject the waiter or remove the dir before the body is read.
+   */
   private settleSpill(
     reply: Extract<SessionReply, { kind: 'spill' }>,
     waiter: SessionWaiter,
   ): void {
-    const ipcDir = this.s.ipcDir()
-    void Promise.resolve()
-      .then(() => readMountedIpcRef(ipcDir, reply.resultRef))
-      .then(
-        hydrated => {
-          this.pending.delete(reply.id)
-          const spilled = decodeSpilledReply(hydrated, reply.id)
-          if (spilled.kind === 'result') return waiter.resolve(spilled.payload)
-          if (spilled.kind === 'failure') return waiter.reject(new Error(spilled.error))
-          // Audit 16 D1: a spill naming another request, or with no explicit `ok`, is a forged reply: end the session.
-          const forged = `Worker result spill rejected (${spilled.reason}).`
-          waiter.reject(new Error(forged))
-          this.rejectFrame(forged)
-        },
-        error => {
-          this.pending.delete(reply.id)
-          waiter.reject(error instanceof Error ? error : new Error(String(error)))
-          // A broken pointer indicates a tampered/truncated worker response: end the session.
-          this.failAll(new Error('Worker result pointer could not be verified.'))
-          void this.close()
-        },
-      )
+    this.pending.delete(reply.id)
+    let hydrated: Record<string, unknown>
+    try {
+      hydrated = readMountedIpcRef(this.s.ipcDir(), reply.resultRef)
+    } catch (error) {
+      waiter.reject(error instanceof Error ? error : new Error(String(error)))
+      // A broken pointer indicates a tampered/truncated worker response: end the session.
+      return this.rejectFrame('Worker result pointer could not be verified.')
+    }
+    const spilled = decodeSpilledReply(hydrated, reply.id)
+    if (spilled.kind === 'result') return waiter.resolve(spilled.payload)
+    if (spilled.kind === 'failure') return waiter.reject(new Error(spilled.error))
+    // Audit 16 D1: a spill naming another request, or with no explicit `ok`, is a forged reply: end the session.
+    const forged = `Worker result spill rejected (${spilled.reason}).`
+    waiter.reject(new Error(forged))
+    this.rejectFrame(forged)
   }
 
   private handleLine(line: string): void {
@@ -285,9 +278,11 @@ class WorkerSessionChannel {
     cli.stdout?.removeAllListeners('data')
   }
 
+  /** The container goes first: it may still write to its mounts, and it stays in the exit ledger until it is gone. */
   private async closeOnce(): Promise<void> {
-    const { name, activeContainers, host } = this.s
+    const { name, activeContainers, host, signal } = this.s
     this.closed = true
+    signal.removeEventListener('abort', this.onAbort)
     this.terminateChild()
     await this.s.removeContainer(name)
     this.s.releaseHostDirs()
@@ -343,8 +338,6 @@ class WorkerSessionChannel {
 
   /** The public `WorkerSession` surface over this channel. */
   session(): WorkerSession {
-    const { signal } = this.s
-    const onAbort = this.onAbort
     const close = () => this.close()
     const request = (payload: Record<string, unknown>, opSignal: AbortSignal, timeoutMs?: number) =>
       this.request(payload, opSignal, timeoutMs)
@@ -363,14 +356,8 @@ class WorkerSessionChannel {
       },
       // `RunScope.use` / `await using` reaping: `[Symbol.asyncDispose]` is the same idempotent teardown as
       // `close()` (the inner `close` is memoized), so a leased session is reaped LIFO with the rest of the run.
-      async close() {
-        signal.removeEventListener('abort', onAbort)
-        await close()
-      },
-      async [Symbol.asyncDispose]() {
-        signal.removeEventListener('abort', onAbort)
-        await close()
-      },
+      close,
+      [Symbol.asyncDispose]: close,
     }
   }
 }
