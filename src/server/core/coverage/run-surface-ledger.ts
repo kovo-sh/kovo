@@ -61,7 +61,8 @@ export class RunSurfaceLedger {
     const origin = toCanonicalOrigin(rawOrigin)
     if (origin === null) return this.reject('invalid_origin')
     // `//host` and `/\host` resolve to another origin.
-    const url = rawPath.startsWith('/') && URL.canParse(rawPath, origin) ? new URL(rawPath, origin) : null
+    const url =
+      rawPath.startsWith('/') && URL.canParse(rawPath, origin) ? new URL(rawPath, origin) : null
     if (url === null || url.origin !== origin) return this.reject('invalid_mount_path')
     const fact: ObservedMountFact = { kind, origin, path: url.pathname }
     this.mounts.set(JSON.stringify([kind, origin, fact.path]), fact)
@@ -89,7 +90,10 @@ export class RunSurfaceLedger {
     return entry
   }
 
-  private reject(reason: SurfaceRejection): { readonly kind: 'rejected'; readonly reason: SurfaceRejection } {
+  private reject(reason: SurfaceRejection): {
+    readonly kind: 'rejected'
+    readonly reason: SurfaceRejection
+  } {
     this.rejected[reason] += 1
     return { kind: 'rejected', reason }
   }

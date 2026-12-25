@@ -1,6 +1,10 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
-import type { OperationIdentity, OperationSpelling, ScopedOperationKey } from './operation-identity.ts'
+import type {
+  OperationIdentity,
+  OperationSpelling,
+  ScopedOperationKey,
+} from './operation-identity.ts'
 
 /** How the run learned of an operation: the repo's spec, a spec served live, a browser frame, or a source reading. */
 export type SurfaceDiscoverySource =

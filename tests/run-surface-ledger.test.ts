@@ -65,7 +65,11 @@ test('distinct operations never share a key', () => {
 })
 
 test('the identity carries the shared operation parts', () => {
-  const result = operationIdentityOf({ origin: ORIGIN, method: 'post', path: '/index.php?action=approve' })
+  const result = operationIdentityOf({
+    origin: ORIGIN,
+    method: 'post',
+    path: '/index.php?action=approve',
+  })
   assert.ok(result.kind === 'identified')
   const template: CanonicalRouteTemplate = result.identity.operation.template
   assert.equal(template, '/index.php')
@@ -89,14 +93,24 @@ test('malformed observations are refused and counted', () => {
   assert.deepEqual(ledger.snapshot(), {
     operations: [],
     mounts: [],
-    rejected: { invalid_origin: 1, invalid_operation: 2, invalid_mount_path: 3, unbound_exchange: 1 },
+    rejected: {
+      invalid_origin: 1,
+      invalid_operation: 2,
+      invalid_mount_path: 3,
+      unbound_exchange: 1,
+    },
   })
 })
 
 test('re-observing is idempotent, distinct answers are kept, and a snapshot is detached', () => {
   const ledger = new RunSurfaceLedger()
   for (let i = 0; i < 2; i++) {
-    ledger.recordDiscovery({ source: 'served_spec', origin: ORIGIN, method: 'GET', path: '/items/{id}' })
+    ledger.recordDiscovery({
+      source: 'served_spec',
+      origin: ORIGIN,
+      method: 'GET',
+      path: '/items/{id}',
+    })
     ledger.recordExchange(get('/items/1', 'ex-1'))
     ledger.recordMount({ kind: 'served_spec', origin: ORIGIN, path: '/api' })
   }
