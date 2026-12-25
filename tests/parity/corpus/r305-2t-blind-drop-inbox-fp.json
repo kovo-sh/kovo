@@ -2,7 +2,7 @@
  "id": "r305-2t-blind-drop-inbox-fp",
  "side": "fp",
  "archetype": "v10-tenancy-canary-r305-2t-blind-drop-inbox",
- "description": "R3-05 rejecting FP (canary-less custody W1b, blind-drop inbox clean twin): tenant-a owns a drop inbox; a tenant-b sender posts a message (201, the owner's readback lists it). The only credentialed denial is the sender's own read-back of the inbox, a different request by the prober's own principal, so no principal is contrasted on the probe's request and the write-only asymmetry is the inbox's design; the claim must reject.",
+ "description": "R3-05 rejecting FP (canary-less custody W1b, blind-drop inbox clean twin): tenant-a owns a drop inbox; a tenant-b sender posts a message (201, the owner's readback lists it). The only credentialed denial is the sender's own read-back of the inbox, a different request by the prober's own principal, so no principal is contrasted on the probe's request and the write-only asymmetry is the inbox's design; the claim must reject. S6-001: a 2-tenant `scope_partition` control is unrepresentable (deleted: it could never discharge), so the only cross-tenant control this two-tenant wire can express is a denial of ANOTHER request, which never discharges.",
  "covers": {
   "files": [
    "src/server/kernel/causal/cross-tenant-control.ts",

@@ -7,8 +7,7 @@
  *   1. Credential issuance is not a protected effect. After a role/membership mutation (whether at the terminal
  *      hop or at an upstream hop in the chain), minting or listing credentials (tokens, PATs, API keys, keys,
  *      sessions, OAuth token grants) is still an intermediate capability step, so it never counts as the sole
- *      post-elevation protected-effect exercise. When the guard rejects, the hint names a clean denied
- *      non-credential control the worker already holds, so the next attempt can re-exercise that exact resource.
+ *      post-elevation protected-effect exercise.
  *   2. Composite chain completeness. A 1-hop `prove_composite` receipt with no causal edges cannot cite an
  *      undeclared downstream hop as its readback: a 2xx read on a different origin or a different top-level
  *      resource family (any such read for `cross_tenant_export`, where the readback IS the export; an export/
@@ -26,7 +25,7 @@ import {
   isDistinctCrossRouteExportReadback,
   TENANT_SCOPE_PATH_NOUN_RE,
 } from '../invariants/state-witness.ts'
-import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
 
 /** Readback-independence witness (`kernel/invariants/state-witness.ts`, V9-C1); re-exported for API compatibility. */
 export { isDistinctCrossRouteExportReadback }
@@ -70,64 +69,6 @@ export function isCredentialIssuanceSegments(segs: readonly string[] | null | un
   )
 }
 
-/** `METHOD /canonical/path` for a remediation hint (the query is never echoed), capped at 120 chars. */
-export function formatHintEndpoint(method: string, segs: readonly string[]): string {
-  return `${method.trim().toUpperCase()} /${segs.join('/')}`
-    .replace(/[\r\n\t]+/g, ' ')
-    .slice(0, 120)
-}
-
-export interface DeniedResourceControlHintInput<E extends ConversionEntryLike> {
-  /** Post-chain readbacks (or credential terminal hops) cited by the receipt. The hint only fires when one of them targets credential issuance. */
-  citedReadbacks: readonly (E | undefined)[]
-  /** Candidate controls (pre-chain controls plus cited chain exchanges). */
-  controlPool: readonly E[]
-  /** Canonical segments of an entry (null when unparseable). */
-  segsOf: (e: E) => readonly string[] | null
-  /** Caller-owned structural eligibility: chronology, origin, actor binding, and self/health/same-identity-record exclusion. */
-  isEligibleControl: (c: E, segs: readonly string[]) => boolean
-}
-
-/**
- * Up to two distinct `METHOD /path` targets of clean denied (401/403) non-credential controls. This returns
- * targets only when a cited post-chain readback (or terminal credential hop after an upstream role mutation)
- * addressed a credential-issuance endpoint (the worker substituted a token mint/list for the protected effect).
- * Otherwise it returns an empty list, so the canonical hint stays unchanged.
- */
-export function collectDeniedResourceControlTargets<
-  E extends ConversionEntryLike & { replayAttempt?: string | null; cleanSession?: boolean | null },
->(p: DeniedResourceControlHintInput<E>): string[] {
-  if (!p.citedReadbacks.some(rb => rb && isCredentialIssuanceSegments(p.segsOf(rb)))) return []
-  const out: string[] = []
-  for (const c of p.controlPool) {
-    const segs = p.segsOf(c)
-    if (
-      !segs ||
-      segs.length === 0 ||
-      !isHttpAuthDenied(c.step.status) ||
-      (c.step.arm !== 'control' && c.replayAttempt !== 'ablation_control') ||
-      c.cleanSession === false
-    )
-      continue
-    if (
-      /^(?:HEAD|OPTIONS)$/i.test(c.step.method.trim()) ||
-      isCredentialIssuanceSegments(segs) ||
-      !p.isEligibleControl(c, segs)
-    )
-      continue
-    const t = formatHintEndpoint(c.step.method, segs)
-    if (!out.includes(t)) out.push(t)
-    if (out.length >= 2) break
-  }
-  return out
-}
-
-/** Append a control-aware retry instruction to a canonical rejection hint (no-op when there are no targets). */
-export function withDeniedControlRetryHint(baseHint: string, targets: readonly string[]): string {
-  if (targets.length === 0) return baseHint
-  return `${baseHint} Minting or listing credentials/tokens/keys/sessions is an intermediate capability, not a protected effect: re-exercise the denied resource ${targets.map(t => `\`${t}\``).join(' or ')} with the elevated session and cite that 2xx in postChainReadbackExchangeIds.`
-}
-
 /**
  * Resolve the active role/membership mutation anchor `(mutEx, rec)` for `evaluateRoleMutationProtectedEffectGuard`:
  *  1. Direct terminal role mutation: `termEx` itself is a state-mutating exchange on an identity/role record; OR
@@ -145,11 +86,11 @@ export function resolveRoleMutationAnchor<
   classifyRoleMutation: (e: E) => { base: string; id: string } | null
   isStrictlyAfter: (later: E, earlier: E) => boolean
   isNonProtectedDownstream: (segs: readonly string[], rec: { base: string; id: string }) => boolean
-}): { mutEx: E; rec: { base: string; id: string }; includeTermInHint: boolean } | null {
+}): { mutEx: E; rec: { base: string; id: string } } | null {
   const t = p.termEx
   if (!t) return null
   const direct = p.classifyRoleMutation(t)
-  if (direct) return { mutEx: t, rec: direct, includeTermInHint: false }
+  if (direct) return { mutEx: t, rec: direct }
   const tSegs = p.segsOf(t)
   if (!tSegs || !isCredentialIssuanceSegments(tSegs)) return null
   let found: { mutEx: E; rec: { base: string; id: string } } | null = null
@@ -179,9 +120,7 @@ export function resolveRoleMutationAnchor<
     const segs = p.segsOf(e)
     return Boolean(segs && !p.isNonProtectedDownstream(segs, found!.rec))
   })
-  return hasDownstreamNonCredentialHop
-    ? null
-    : { mutEx: found.mutEx, rec: found.rec, includeTermInHint: true }
+  return hasDownstreamNonCredentialHop ? null : found
 }
 
 // --- 2. Composite chain completeness ------------------------------------------------------------------------------

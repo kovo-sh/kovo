@@ -115,7 +115,7 @@ describe('DbPlant.lookupKeys (the startup plant attribution primitive)', () => {
         assertSandboxRuleArgv(argv, 'lab')
         argvLog.push([...argv])
         const sql = argv.at(-1)!
-        if (sql.includes('pg_policies') || sql.includes("contype = 'f'")) return '[]'
+        if (sql.includes("contype = 'f'")) return '[]'
         if (sql.includes('pg_index')) return '[]'
         if (sql.includes("contype = 'p'")) return JSON.stringify(catalog.primaryKeys)
         if (sql.includes('information_schema.columns')) return JSON.stringify(catalog.columns)

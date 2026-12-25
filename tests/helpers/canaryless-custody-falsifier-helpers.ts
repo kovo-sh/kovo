@@ -122,7 +122,7 @@ export function sealRaws(
   return { p, arms: facts.map(f => p.arm(f)!) }
 }
 type Sealed = ReturnType<typeof sealRaws>
-/** Discharges `control(s)` for the probe at `probe`: `confirmed` or the typed reject (`reason[/tier]`). */
+/** Discharges `control(s)` for the probe at `probe`: `confirmed` or the typed reject reason. */
 export function controlVerdict(
   raws: Parameters<typeof sealRaws>[0],
   probe: number,
@@ -135,9 +135,7 @@ export function controlVerdict(
       { dimension: 'cross_tenant', probe: s.arms[probe]! },
       control(s),
     )
-    if (r.ok) return CONFIRMED
-    const tier = 'tier' in r.reject ? `/${String(r.reject.tier)}` : ''
-    return `${r.reject.reason}${tier}`
+    return r.ok ? CONFIRMED : r.reject.reason
   }
 }
 export const peer =
@@ -147,37 +145,6 @@ export const peer =
     ctrl: s.arms[ctrl]!,
     tenancy: 'cross_tenant',
   })
-export const swap =
-  (sw: number, own: number) =>
-  (s: Sealed): CrossTenantControl => ({
-    kind: 'scope_partition',
-    partition: {
-      tier: '2T-1',
-      kind: 'scope_swap_denied',
-      swap: s.arms[sw]!,
-      proberOwn: s.arms[own]!,
-      ownerTenancy: 'cross_tenant',
-      isolation: { kind: 'readable' },
-      ownerSlot: { kind: 'flat' },
-    },
-  })
-export const base =
-  (owner: number, prober: number, cal: number) =>
-  (s: Sealed): CrossTenantControl => ({
-    kind: 'scope_partition',
-    partition: {
-      tier: '2T-2',
-      kind: 'sym_base_read_isolated',
-      ownerBase: s.arms[owner]!,
-      proberBase: s.arms[prober]!,
-      proberCal: s.arms[cal]!,
-      ownerTenancy: 'cross_tenant',
-      isolation: { kind: 'readable' },
-      ownerSlot: { kind: 'flat' },
-    },
-  })
-export const HOLD_2T1 = '2t_shared_workspace_ambiguous/2T-1'
-export const HOLD_2T2 = '2t_shared_workspace_ambiguous/2T-2'
 
 // ------------------------------------------------- host: the rehome producer over recorded corpus wire
 /** One recorded corpus exchange (`tests/parity/corpus/r305-rehome-*.json`). */

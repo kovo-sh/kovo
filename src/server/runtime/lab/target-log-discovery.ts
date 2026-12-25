@@ -10,25 +10,12 @@
  * warm-farm arena target attached by its loopback origin), `sessionTargetLogs`.
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { inspectContainerMeta, serverConnection, type ContainerMeta } from './lab-db-anchor.ts'
+import { declaredServerEngine, inspectContainerMeta, serverConnection } from './lab-db-anchor.ts'
 import {
   discoverTargetLogFacts,
   type TargetLogFacts,
   type TargetLogTarget,
 } from './target-log-reader.ts'
-
-/** The official-image server engine a container's env namespace declares (`POSTGRES_*` / `MARIADB_*` / `MYSQL_*`). */
-function imageEngine(meta: ContainerMeta): 'postgres' | 'mysql' | 'mariadb' | null {
-  const keys = [...meta.env.keys()]
-  const has = (prefix: string): boolean => keys.some(k => k.startsWith(prefix))
-  return has('POSTGRES_')
-    ? 'postgres'
-    : has('MARIADB_')
-      ? 'mariadb'
-      : has('MYSQL_')
-        ? 'mysql'
-        : null
-}
 
 /** The server-engine logins a booted lab's own containers declare (a `_FILE` refusal or no login names no DB). */
 async function labContainerDbConnections(
@@ -39,7 +26,7 @@ async function labContainerDbConnections(
   const conns: DbConnection[] = []
   for (const container of new Set(containers)) {
     const meta = await inspectContainerMeta(exec, container, signal)
-    const engine = meta === null ? null : imageEngine(meta)
+    const engine = meta === null ? null : declaredServerEngine(meta.env)
     if (meta === null || engine === null) continue
     const server = await serverConnection(meta, engine, exec, signal)
     if (server.kind === 'connection') conns.push(server.conn)
