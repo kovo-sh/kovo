@@ -127,6 +127,7 @@ test('declared-spec provider does not re-project SDL operations (single SDL path
   const delta = extractCodeRoutesDelta(
     { root: writeRepo(t) },
     ['http://127.0.0.1:3000'],
+    { canRead: () => true },
     new AbortController().signal,
   )
   assert.ok(delta)

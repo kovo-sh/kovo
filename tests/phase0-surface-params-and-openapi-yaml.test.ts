@@ -7,7 +7,8 @@
  *      keep their declared `security` requirements and every sibling `paths` entry.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
+import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import {
   declaredSpecDocumentOperations,
   isOpenApiDocument,
@@ -15,7 +16,18 @@ import {
 import type { ParamLocation } from '../src/domain.ts'
 import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
+import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
+import { parseJsonOrYamlInWorker } from '../src/server/discovery/providers/phase0/untrusted-tasks.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
+import {
+  closeSharedUntrustedComputePool,
+  DEFAULT_WORKER_RESOURCE_LIMITS,
+  UntrustedComputePool,
+  UntrustedComputeTimeoutError,
+} from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import type { Store } from '../src/server/store.ts'
+
+after(closeSharedUntrustedComputePool)
 
 /** Wire-safety verdict of the ONE Phase-0 param write (a recording store; `true` = the row was persisted). */
 function isUseful(name: string, location: ParamLocation): boolean {
@@ -166,4 +178,79 @@ describe('OpenAPI YAML: declared security and bracket params preserved', () => {
     assert.equal(ir.diagnostics.parseFailures, 1)
     assert.equal(ir.records.length, 0)
   })
+})
+
+describe('declared document worker ceiling', () => {
+  const specOf = (bytes: number) =>
+    JSON.stringify({
+      openapi: '3.0.0',
+      info: { description: 'x'.repeat(bytes) },
+      paths: { '/a': { get: {} } },
+    })
+
+  test('a 5 MiB document parses in the isolate', async () => {
+    const doc = await parseJsonOrYamlInWorker(specOf(5 * 1024 * 1024))
+    assert.ok(isOpenApiDocument(doc))
+    assert.equal(declaredSpecDocumentOperations(doc).length, 1)
+  })
+
+  test('clean twin: a document over the registered ceiling is refused by the worker', async () => {
+    await assert.rejects(
+      parseJsonOrYamlInWorker(specOf(DECLARED_SPEC_MAX_FILE_BYTES)),
+      new RegExp(`exceeds maximum size of ${DECLARED_SPEC_MAX_FILE_BYTES} bytes`),
+    )
+  })
+
+  test('clean twin: the isolate keeps its resource limits and its wall-clock kill', async () => {
+    const pool = new UntrustedComputePool({
+      workerEntry: new URL(
+        '../src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts',
+        import.meta.url,
+      ),
+    })
+    try {
+      assert.deepEqual(pool.resourceLimits, DEFAULT_WORKER_RESOURCE_LIMITS)
+      const text = `[${'{"a":{}},'.repeat(1_600_000)}{}]`
+      assert.ok(Buffer.byteLength(text) < DECLARED_SPEC_MAX_FILE_BYTES)
+      const opts = { maxPayloadBytes: DECLARED_SPEC_MAX_FILE_BYTES, timeoutMs: 20 }
+      await assert.rejects(
+        pool.run('parse_json_or_yaml', { text }, opts),
+        UntrustedComputeTimeoutError,
+      )
+    } finally {
+      await pool.close()
+    }
+  })
+})
+
+test('Phase-0 references: operation servers attach only to origins the grant can read', async () => {
+  const [APP, API, OUTSIDE] = ['http://app.test', 'http://api.test', 'http://outside.test']
+  const content = JSON.stringify({
+    openapi: '3.0.0',
+    servers: [{ url: `${APP}/v1` }],
+    paths: {
+      '/a': { get: {}, put: { servers: [{ url: `${API}/v2` }, { url: `${OUTSIDE}/v3` }] } },
+    },
+  })
+  const rows: string[] = []
+  const storage = {
+    run: () => ({ projectId: 'p' }),
+    listProjectSpecsFull: () => [{ kind: 'openapi', origin: null, content }],
+    upsertEndpoint: (e: { method: string; origin: string; pathTemplate: string }) => {
+      rows.push(`${e.method} ${e.origin}${e.pathTemplate}`)
+      return { id: 'e' }
+    },
+  } as unknown as Store
+  const summary = await ingestDeclaredSurface({
+    storage,
+    runId: 'r',
+    scopeRevision: 1,
+    origins: [APP, API],
+    grant: { canRead: o => o === APP || o === API },
+    reposDir: undefined,
+    staticSnapshot: undefined,
+    signal: new AbortController().signal,
+  })
+  assert.deepEqual(rows, [`GET ${APP}/v1/a`, `PUT ${API}/v2/a`])
+  assert.deepEqual(summary.endpointsByOrigin, { [APP]: 1, [API]: 1 })
 })

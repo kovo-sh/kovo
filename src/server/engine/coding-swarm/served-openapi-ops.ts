@@ -5,7 +5,7 @@
  * `DECLARED_SPEC_ROUTE_IR_BUDGET` admission + record ceiling with its truncation rows, `routeTemplateOf` templates and
  * the full `slotsOf` param slots (request-body keys included). Rows are the `openapiRouteRow` projection the repo walk
  * writes to `openapi-routes.jsonl`; only `sourceFile` points at the archived exchange body. Operations belong to the
- * origin that served the document unless `servers[0].url` names another in-scope origin; an out-of-scope (placeholder)
+ * origin that served the document unless their effective `servers` name another in-scope origin; an out-of-scope (placeholder)
  * origin rebinds to the serving origin while its mounted pathname stays. Any origin but the target's stays on the template.
  */
 import { readFileSync } from 'node:fs'
@@ -13,15 +13,26 @@ import { join, posix } from 'node:path'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { resolveOpenApiServerMount } from '../../discovery/graph/world-graph-openapi.ts'
+import {
+  placeDeclaredRoute,
+  placeServerMounts,
+  resolveOpenApiServerMounts,
+} from '../../discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
-import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
-import { declaredReferenceOrigins } from '../../discovery/providers/phase0/declared-surface.ts'
-import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
+import { extractDeclaredRouteIR, routeTemplateOf } from '../../discovery/route-ir/declared-spec-routes.ts'
+import { declaredReferenceScope } from '../../discovery/providers/phase0/declared-surface.ts'
+import type { RouteGuardIRRecord, RouteIRTruncation } from '../../discovery/route-ir/types.ts'
 import type { ProjectSpec } from '../../storage/store-session-types.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { openapiRouteRow, type OpenapiRouteRow } from './seam-surface.ts'
+
+/** The `openapi-routes.jsonl` row of `r` deployed at `pathTemplate` (origin-qualified off the primary origin). */
+const routeRowAt = (r: RouteGuardIRRecord, pathTemplate: string): OpenapiRouteRow => ({
+  ...openapiRouteRow(r),
+  opKey: `http:${r.method} ${pathTemplate}`,
+  pathTemplate,
+})
 
 /** One archived body's declared rows plus the codec's truncation / parse telemetry (never silent). */
 export interface ServedSpecRoutes {
@@ -31,7 +42,7 @@ export interface ServedSpecRoutes {
   readonly parseFailures: number
   /** `$ref`s of the body that resolve to nothing (a served document never reads another file). */
   readonly unresolvedPathRefs: number
-  /** The default server's origin was out of scope and rebound to the serving origin (`served_spec_server_origin_rebound`). */
+  /** Some operation named only out-of-scope server origins and rebound to the serving origin (`served_spec_server_origin_rebound`). */
   readonly rebound: boolean
   /** Path the document's operations are mounted under on the target (`''`: its root; `null`: no routes, or another origin). */
   readonly mount: string | null
@@ -41,7 +52,7 @@ export interface ServedSpecRoutes {
  * The route rows archived `body` declares (`artifact`: its `/kovo-scratch/exchanges/<stem>.body` path). The walker
  * admits declared specs by extension, so the in-memory source is named `<stem>.json`; the codec parses JSON or YAML.
  * `at.served` is the origin that answered with the document, `at.target` the run's primary one (rows on it are bare paths).
- * `allowedOrigins` (absent: every origin is kept): a cross-origin `servers[0].url` outside it rebinds to `at.served`.
+ * `allowedOrigins` (absent: every origin is kept): a cross-origin `servers[].url` outside it rebinds to `at.served`.
  */
 export function servedSpecRoutesOf(
   body: string,
@@ -57,30 +68,27 @@ export function servedSpecRoutesOf(
   const { truncated, diagnostics } = ir
   if (ir.records.length === 0)
     return { rows: [], truncated, ...diagnostics, rebound: false, mount: null }
-  // The codec admitted a structural spec document: read its default server's origin (the shared mount resolver). The
-  // codec already mounted the server pathname on every record, so a rebind only drops the origin.
-  const doc = parseJsonOrYaml(body)
-  const server = isOpenApiDocument(doc) ? resolveOpenApiServerMount(doc) : null
   const [served, target] = [new URL(at.served).origin, new URL(at.target).origin]
-  const declared = server?.origin ?? served
-  const inScope = declared === served || declared === target
-  const rebound = !inScope && allowedOrigins !== undefined && !allowedOrigins.has(declared)
-  const origin = rebound ? served : declared
-  const where = origin === target ? '' : origin
-  const rows = ir.records.map(r => {
-    const row = openapiRouteRow(r)
-    const pathTemplate = `${where}${row.pathTemplate}`
-    return {
-      op: `${canonicalMethod(row.method)} ${where}${normalizePathTemplate(row.pathTemplate)}`,
-      row: {
-        ...row,
-        opKey: `http:${row.method} ${pathTemplate}`,
-        pathTemplate,
-        sourceFile: artifact,
-      },
-    }
+  const inScope = (origin: string): boolean =>
+    origin === served || origin === target || (allowedOrigins?.has(origin) ?? true)
+  let rebound = false
+  const rows = ir.records.flatMap(r => {
+    const placed = placeDeclaredRoute(r, [served], inScope)
+    rebound ||= placed.rebound
+    return placed.routes.map(({ origin, routePath }) => {
+      const where = origin === target ? '' : origin
+      const path = routeTemplateOf(routePath)
+      return {
+        op: `${canonicalMethod(r.method)} ${where}${normalizePathTemplate(path)}`,
+        row: { ...routeRowAt(r, `${where}${path}`), sourceFile: artifact },
+      }
+    })
   })
-  const mount = where === '' && server !== null ? server.basePrefix : null
+  // The codec admitted a structural spec document: its document-level mount on the target feeds the mount evidence.
+  const doc = parseJsonOrYaml(body)
+  const mounts = isOpenApiDocument(doc) ? resolveOpenApiServerMounts(doc) : []
+  const onTarget = placeServerMounts(mounts, [served], inScope).placed.find(m => m.origin === target)
+  const mount = onTarget?.basePrefix ?? null
   return { rows, truncated, ...diagnostics, rebound, mount }
 }
 
@@ -96,7 +104,7 @@ export interface ServedSpecFold {
 /** The run-scoped state `servedSpecOpsOf` reads and grows (owned by the run's `RunSurfaceAdapter`). */
 export interface ServedSpecScan {
   readonly target: string
-  /** Origins in scope for `servers[0].url`: the target plus every archived exchange's origin (scope-checked egress). */
+  /** Origins in scope for `servers[].url`: the target plus every archived exchange's origin (scope-checked egress). */
   readonly wireOrigins: Set<string>
   /** `servedDocumentKey`s already folded (one read per distinct document and serving origin). */
   readonly digests: Set<string>
@@ -112,7 +120,7 @@ export const servedDocumentKey = (origin: string, bodyDigest: string): string =>
 /**
  * Every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x document yields its
  * operations (document order). An unarchived, clipped or unreadable body is never parsed (`route_ledger.served_body_*`,
- * fail closed); an out-of-scope default server origin is rebound (`route_ledger.served_spec_server_origin_rebound`).
+ * fail closed); an out-of-scope server origin is rebound (`route_ledger.served_spec_server_origin_rebound`).
  */
 export function servedSpecOpsOf(
   f: ServedSpecFold,
@@ -185,7 +193,7 @@ interface ProjectSpecOpenapiStore {
  * before turn 1, black-box included). Each document reads through the ONE declared-spec codec (`extractDeclaredRouteIR`
  * + `openapiRouteRow`, as the repo walk and `servedSpecRoutesOf`), so a reference that repeats a repo spec yields the
  * repo walk's exact `opKey` (declared param names kept) and dedupes against it. It attaches to the origins Phase-0
- * persists it on (`declaredReferenceOrigins`); a row on another origin than `origins[0]` keeps that origin on its
+ * persists it on (`declaredReferenceScope`); a row on another origin than `origins[0]` keeps that origin on its
  * template (the served-spec convention). Truncation and unparseable references are logged, never silent.
  */
 export function projectSpecOpenapiRowsOf(
@@ -202,10 +210,10 @@ export function projectSpecOpenapiRowsOf(
   for (const spec of storage.listProjectSpecsFull(run.projectId)) {
     if (spec.kind !== 'openapi') continue
     const doc = parseJsonOrYaml(spec.content)
-    const targets = isOpenApiDocument(doc)
-      ? declaredReferenceOrigins(spec.origin, doc, origins)
+    const scope = isOpenApiDocument(doc)
+      ? declaredReferenceScope(spec.origin, { targets: origins, inScope: o => origins.includes(o) })
       : null
-    if (targets === null) {
+    if (scope === null) {
       parseFailures += 1
       continue
     }
@@ -219,12 +227,10 @@ export function projectSpecOpenapiRowsOf(
     truncated.push(...ir.truncated)
     parseFailures += ir.diagnostics.parseFailures
     unresolvedPathRefs += ir.diagnostics.unresolvedPathRefs
-    for (const origin of targets) {
-      const where = origin.toLowerCase() === primary.toLowerCase() ? '' : origin.toLowerCase()
-      for (const r of ir.records) {
-        const row = openapiRouteRow(r)
-        const pathTemplate = `${where}${row.pathTemplate}`
-        rows.push({ ...row, opKey: `http:${row.method} ${pathTemplate}`, pathTemplate })
+    for (const r of ir.records) {
+      for (const { origin, routePath } of placeDeclaredRoute(r, scope.targets, scope.inScope).routes) {
+        const where = origin.toLowerCase() === primary.toLowerCase() ? '' : origin.toLowerCase()
+        rows.push(routeRowAt(r, `${where}${routeTemplateOf(routePath)}`))
       }
     }
   }

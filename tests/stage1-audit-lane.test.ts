@@ -123,6 +123,8 @@ describe('stage-1 structural index', () => {
       framework: 'openapi',
       method,
       pathTemplate: path,
+      rawPath: path,
+      mounts: [{ origin: null, basePrefix: '' }],
       sourceFile: 'spec.json',
       line,
       mountChain: [],

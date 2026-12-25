@@ -5,7 +5,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import {
+  declaredSpecDocumentOperations,
+  placeDeclaredRoute,
+} from '../src/server/discovery/graph/world-graph-openapi.ts'
 
 const paths = { '/items/{id}': { get: { parameters: [{ name: 'id', in: 'path' }] } } }
 
@@ -36,5 +39,58 @@ describe('declared OpenAPI server-variable base prefix', () => {
     const doc = { openapi: '3.0.3', servers: [{ url: 'https://prod.example.com/api/v1' }], paths }
     const [op] = declaredSpecDocumentOperations(doc)
     assert.equal(op?.routePath, '/api/v1/items/{id}')
+  })
+})
+
+describe('path, operation and secondary servers', () => {
+  const APP = 'https://app.example.com'
+  const FILES = 'https://files.example.com'
+  const routesOf = (doc: Record<string, unknown>, readable: readonly string[]) =>
+    Object.fromEntries(
+      declaredSpecDocumentOperations(doc).map(op => [
+        `${op.method} ${op.rawPath}`,
+        placeDeclaredRoute(op, [APP], o => readable.includes(o)).routes.map(
+          r => `${r.origin}${r.routePath}`,
+        ),
+      ]),
+    )
+  const doc = {
+    openapi: '3.0.3',
+    servers: [{ url: `${APP}/api` }, { url: '/beta' }],
+    paths: {
+      '/items': { get: {} },
+      '/files': {
+        servers: [{ url: `${FILES}/v1` }],
+        get: {},
+        put: {
+          servers: [
+            { url: 'https://{h}.example.com/v2', variables: { h: { default: 'files' } } },
+          ],
+        },
+      },
+    },
+  }
+
+  test('the innermost servers win and every in-scope server mounts the route', () => {
+    assert.deepEqual(routesOf(doc, [APP, FILES]), {
+      'GET /items': [`${APP}/api/items`, `${APP}/beta/items`],
+      'GET /files': [`${FILES}/v1/files`],
+      'PUT /files': [`${FILES}/v2/files`],
+    })
+  })
+
+  test('clean twin: an out-of-scope origin gets no row; its default prefix rebinds to the target', () => {
+    assert.deepEqual(routesOf(doc, [APP]), {
+      'GET /items': [`${APP}/api/items`, `${APP}/beta/items`],
+      'GET /files': [`${APP}/v1/files`],
+      'PUT /files': [`${APP}/v2/files`],
+    })
+  })
+
+  test('clean twin: an out-of-scope secondary server adds nothing beside an in-scope one', () => {
+    const servers = [{ url: `${APP}/api` }, { url: 'https://outside.example.net/x' }]
+    assert.deepEqual(routesOf({ openapi: '3.0.3', servers, paths: { '/items': { get: {} } } }, [APP]), {
+      'GET /items': [`${APP}/api/items`],
+    })
   })
 })

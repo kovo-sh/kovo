@@ -92,7 +92,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     truncations: [],
   }
   const declared: DeclaredSurfaceSummary = await ingestDeclaredSurface({
-    storage, runId, scopeRevision: params.scopeRevision, origins, reposDir: params.reposDir, staticSnapshot, signal,
+    storage, runId, scopeRevision: params.scopeRevision, origins, grant: params.grant, reposDir: params.reposDir, staticSnapshot, signal,
   })
   const counts = (): Phase0Counts => ({
     origins: origins.length, requestsUsed: ledger.requestsUsed,

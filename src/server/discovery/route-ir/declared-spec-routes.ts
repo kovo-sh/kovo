@@ -46,7 +46,7 @@ export interface ExtractDeclaredRouteIROptions {
 }
 
 /** `/users/{id}` -> `/users/:id` (query / fragment suffixes of multiplexed keys are dropped). */
-const routeTemplateOf = (routePath: string): string =>
+export const routeTemplateOf = (routePath: string): string =>
   (routePath.split(/[?#]/)[0] ?? routePath).replace(/\{([^}/]+)\}/g, ':$1')
 
 /** 1-based line of the first quoted or bare `rawPath:` key in `content` (1 when the key is not found verbatim). */
@@ -147,6 +147,8 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
         framework: 'openapi',
         method: op.method,
         pathTemplate,
+        rawPath: op.rawPath,
+        mounts: op.mounts,
         sourceFile: file.path,
         line,
         mountChain: [],

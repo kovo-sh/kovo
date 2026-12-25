@@ -182,32 +182,94 @@ function substituteServerVariables(server: Record<string, unknown>, rawUrl: stri
   return unresolved ? null : url
 }
 
-/** Where a document's operations are deployed: the absolute server URL's http(s) origin (if any) and path prefix. */
+/** Where one declared server deploys operations: its absolute URL's http(s) origin (if any) and path prefix. */
 export interface OpenApiServerMount {
-  /** http(s) origin of an absolute `servers[0].url` (variables substituted), `null` for relative / Swagger 2 docs. */
+  /** http(s) origin of an absolute `servers[].url` (variables substituted), `null` for relative / Swagger 2 docs. */
   readonly origin: string | null
   /** Path prefix every documented path is mounted under (`''` when none). */
   readonly basePrefix: string
 }
 
+/** Mount of a node whose servers resolve to nothing: the server root, on whatever origin the document attaches to. */
+const ROOT_MOUNT: OpenApiServerMount = { origin: null, basePrefix: '' }
+
 /**
- * Deployment mount of the document's default server: the first OpenAPI 3 `servers[].url` (relative or absolute,
- * server variables substituted with their required `default`), else the Swagger 2 `basePath`. A server URL
- * with a variable lacking a default, or an unparseable URL, yields no mount (`''` prefix, `null` origin).
+ * Mount of one `servers[]` entry (relative or absolute, variables substituted with their required `default`). `null` when
+ * it names no http(s) mount: a variable without a default, an unparseable URL, another scheme, a placeholder in the host.
  */
-export function resolveOpenApiServerMount(doc: Record<string, unknown>): OpenApiServerMount {
-  if (Array.isArray(doc.servers) && doc.servers.length > 0) {
-    const server = asRecord(doc.servers[0])
-    const rawUrl = server?.url
-    const url = server && typeof rawUrl === 'string' ? substituteServerVariables(server, rawUrl) : null
-    if (url !== null && REDACTED_PLACEHOLDER_OPENERS.some(o => url.includes(o))) return redactedServerMount(url)
-    if (url === null || !URL.canParse(url, ORIGINLESS_SERVER_BASE)) return { origin: null, basePrefix: '' }
-    const parsed = new URL(url, ORIGINLESS_SERVER_BASE)
-    const absolute = URL.canParse(url) && (parsed.protocol === 'http:' || parsed.protocol === 'https:')
-    return { origin: absolute ? parsed.origin : null, basePrefix: trimBasePrefix(parsed.pathname) }
+function serverMount(value: unknown): OpenApiServerMount | null {
+  const server = asRecord(value)
+  const rawUrl = server?.url
+  const url = server && typeof rawUrl === 'string' ? substituteServerVariables(server, rawUrl) : null
+  if (url === null) return null
+  if (REDACTED_PLACEHOLDER_OPENERS.some(o => url.includes(o))) return redactedServerMount(url)
+  if (!URL.canParse(url, ORIGINLESS_SERVER_BASE)) return null
+  const parsed = new URL(url, ORIGINLESS_SERVER_BASE)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+  return { origin: URL.canParse(url) ? parsed.origin : null, basePrefix: trimBasePrefix(parsed.pathname) }
+}
+
+/** Every distinct mount a node's own `servers` declares, in declared order (`null`: it declares none that resolves). */
+function declaredServerMounts(node: Record<string, unknown>): readonly OpenApiServerMount[] | null {
+  const mounts = new Map<string, OpenApiServerMount>()
+  for (const server of Array.isArray(node.servers) ? node.servers : []) {
+    const mount = serverMount(server)
+    const key = mount && `${mount.origin ?? ''} ${mount.basePrefix}`
+    if (mount && key !== null && !mounts.has(key)) mounts.set(key, mount)
   }
-  const basePrefix = typeof doc.basePath === 'string' && doc.basePath.startsWith('/') ? trimBasePrefix(doc.basePath) : ''
-  return { origin: null, basePrefix }
+  return mounts.size > 0 ? [...mounts.values()] : null
+}
+
+/**
+ * Deployment mounts of the document, default server first and never empty: every OpenAPI 3 `servers[]` entry that
+ * resolves, else the Swagger 2 `basePath`, else the server root.
+ */
+export function resolveOpenApiServerMounts(doc: Record<string, unknown>): readonly OpenApiServerMount[] {
+  const declared = declaredServerMounts(doc)
+  if (declared) return declared
+  if (Array.isArray(doc.servers) && doc.servers.length > 0) return [ROOT_MOUNT]
+  const { basePath } = doc
+  return [typeof basePath === 'string' && basePath.startsWith('/') ? { origin: null, basePrefix: trimBasePrefix(basePath) } : ROOT_MOUNT]
+}
+
+/** Mounts attached to concrete origins; `rebound`: every server named an out-of-scope origin, so the default one moved. */
+export interface PlacedServerMounts {
+  readonly placed: readonly { readonly origin: string; readonly basePrefix: string }[]
+  readonly rebound: boolean
+}
+
+/**
+ * The ONE server-to-origin rule of every declared-spec ingest path. A server naming an origin `inScope` admits attaches
+ * there; a relative one attaches to every target. An out-of-scope origin never receives a row: when no server attaches,
+ * the default server's path prefix alone is kept, on every target (a spec's placeholder / production host).
+ */
+export function placeServerMounts(
+  mounts: readonly OpenApiServerMount[],
+  targets: readonly string[],
+  inScope: (origin: string) => boolean,
+): PlacedServerMounts {
+  const onTargets = (basePrefix: string) => targets.map(origin => ({ origin, basePrefix }))
+  const placed = mounts.flatMap(({ origin, basePrefix }) => {
+    if (origin === null) return onTargets(basePrefix)
+    return inScope(origin) ? [{ origin, basePrefix }] : []
+  })
+  const fallback = mounts[0]
+  if (placed.length > 0 || fallback === undefined) return { placed, rebound: false }
+  return { placed: onTargets(fallback.basePrefix), rebound: fallback.origin !== null }
+}
+
+/** Distinct deployed routes of one declared operation under {@link placeServerMounts}. */
+export function placeDeclaredRoute(
+  op: { readonly rawPath: string; readonly mounts: readonly OpenApiServerMount[] },
+  targets: readonly string[],
+  inScope: (origin: string) => boolean,
+): { readonly routes: readonly { readonly origin: string; readonly routePath: string }[]; readonly rebound: boolean } {
+  const { placed, rebound } = placeServerMounts(op.mounts, targets, inScope)
+  const routes = new Map(placed.map(({ origin, basePrefix }) => {
+    const routePath = joinOpenApiBasePrefix(basePrefix, op.rawPath)
+    return [`${origin} ${routePath}`, { origin, routePath }]
+  }))
+  return { routes: [...routes.values()], rebound }
 }
 
 /** Openers of the host's redaction placeholders (`[persona:<handle>:secret]`, `[redacted]`) a scrubbed spec may carry. */
@@ -218,15 +280,14 @@ const REDACTED_PLACEHOLDER_OPENERS = ['[persona:', '[redacted'] as const
  * placeholder stands in for the whole origin (`[persona:u1:secret]/api/v2`, `https://[redacted]/api/v2`) followed by a
  * clean `/path`; any other shape fails closed to no mount (a placeholder never becomes a path segment).
  */
-function redactedServerMount(url: string): OpenApiServerMount {
-  const none: OpenApiServerMount = { origin: null, basePrefix: '' }
+function redactedServerMount(url: string): OpenApiServerMount | null {
   const open = url.indexOf('[')
   const close = url.indexOf(']', open)
-  if (open !== url.lastIndexOf('[') || close < 0 || url.indexOf(']', close + 1) >= 0) return none
+  if (open !== url.lastIndexOf('[') || close < 0 || url.indexOf(']', close + 1) >= 0) return null
   const before = url.slice(0, open).toLowerCase()
-  if (before !== '' && before !== 'http://' && before !== 'https://') return none
+  if (before !== '' && before !== 'http://' && before !== 'https://') return null
   const suffix = url.slice(close + 1)
-  if (!suffix.startsWith('/') || suffix.startsWith('//') || !URL.canParse(suffix, ORIGINLESS_SERVER_BASE)) return none
+  if (!suffix.startsWith('/') || suffix.startsWith('//') || !URL.canParse(suffix, ORIGINLESS_SERVER_BASE)) return null
   return { origin: null, basePrefix: trimBasePrefix(new URL(suffix, ORIGINLESS_SERVER_BASE).pathname) }
 }
 
@@ -258,8 +319,10 @@ export interface DeclaredSpecParam {
 /** One operation a repo-declared OpenAPI / Swagger document declares (origin-free; raw `paths` key kept). */
 export interface DeclaredSpecDocumentOperation {
   readonly rawPath: string
-  /** `rawPath` mounted under the document's `servers[].url` path / `basePath` prefix (the deployed route path). */
+  /** `rawPath` under the default (first) mount's path prefix. */
   readonly routePath: string
+  /** Effective servers, default first, never empty: the operation's own, else its path item's, else the document's. */
+  readonly mounts: readonly OpenApiServerMount[]
   readonly method: string
   /** Declared non-body parameters (`path` / `query` / `header` / `cookie` / Swagger 2 `formData` as `form`). */
   readonly params: readonly DeclaredSpecParam[]
@@ -305,7 +368,7 @@ export function readDeclaredSpecDocument(
 ): DeclaredSpecDocumentRead {
   const out: DeclaredSpecDocumentOperation[] = []
   const refs = new RefResolver()
-  const { basePrefix } = resolveOpenApiServerMount(root)
+  const documentMounts = resolveOpenApiServerMounts(root)
   // `paths` itself may be split out (`paths: { $ref: ./paths.yaml }`).
   const paths = refs.resolve({ root, source }, root.paths)
   for (const [rawPath, rawItem] of Object.entries(paths?.node ?? {})) {
@@ -314,7 +377,7 @@ export function readDeclaredSpecDocument(
     const item = refs.resolve(paths.doc, rawItem)
     if (!item) continue
     const { doc, node: pathItem } = item
-    const routePath = joinOpenApiBasePrefix(basePrefix, rawPath)
+    const pathMounts = declaredServerMounts(pathItem) ?? documentMounts
     for (const [rawMethod, rawOp] of Object.entries(pathItem)) {
       const method = rawMethod.toUpperCase()
       if (!isHttpOperationMethodKey(rawMethod.toLowerCase())) continue
@@ -322,6 +385,8 @@ export function readDeclaredSpecDocument(
       const at = refs.resolve(doc, rawOp)
       if (!at) continue
       const op = at.node
+      const mounts = declaredServerMounts(op) ?? pathMounts
+      const routePath = joinOpenApiBasePrefix(mounts[0]?.basePrefix ?? '', rawPath)
       const params: DeclaredSpecParam[] = []
       for (const scope of [item, at]) {
         const list = scope.node.parameters
@@ -337,7 +402,7 @@ export function readDeclaredSpecDocument(
       const securitySchemes = [...new Set((Array.isArray(security) ? security : []).flatMap(s => Object.keys(asRecord(s) ?? {})))]
       const body = extractOperationBody(refs, root, at.doc, op)
       const bodyFields = { bodyKeys: body.keys, bodyLocation: body.location }
-      out.push({ rawPath, routePath, method, params, ...bodyFields, securitySchemes })
+      out.push({ rawPath, routePath, mounts, method, params, ...bodyFields, securitySchemes })
     }
   }
   return { operations: out, unresolvedPathRefs: refs.unresolved.size }

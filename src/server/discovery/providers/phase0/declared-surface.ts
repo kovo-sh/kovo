@@ -5,6 +5,7 @@
  * body-only POST included). Untrusted spec bytes are parsed inside the bounded untrusted-compute worker pool.
  */
 import type { ParamLocation } from '../../../../domain.ts'
+import type { Grant } from '../../../boundary/transport/broker.ts'
 import { UntrustedComputeAbortedError } from '../../../core/ports/runtime-discovery.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
 import { splitOperationSuffix } from '../../../protocol/operation-key.ts'
@@ -13,7 +14,7 @@ import type { Store } from '../../../store.ts'
 import {
   declaredSpecDocumentOperations,
   isOpenApiDocument,
-  resolveOpenApiServerMount,
+  placeDeclaredRoute,
 } from '../../graph/world-graph-openapi.ts'
 import { phase0MountedRepos } from './repo-files.ts'
 import { upsertSurfaceParam } from './surface-classifier.ts'
@@ -26,8 +27,10 @@ export interface DeclaredSurfaceInput {
   readonly storage: Store
   readonly runId: string
   readonly scopeRevision: number
-  /** Normalized target origins; the first is the primary origin repo SDL routes attach to. */
+  /** Normalized target origins. */
   readonly origins: readonly string[]
+  /** Origin scope: a declared server's origin receives rows only when the grant can read it. */
+  readonly grant: Pick<Grant, 'canRead'>
   readonly reposDir: string | undefined
   readonly staticSnapshot: StaticWorkspaceSnapshot | undefined
   readonly signal: AbortSignal
@@ -41,30 +44,29 @@ function isAbort(err: unknown, signal: AbortSignal): boolean {
   return signal.aborted || err instanceof UntrustedComputeAbortedError
 }
 
-/** Persist one parsed OpenAPI / Swagger document's operations on `origins`; returns (endpoints, params) upserted. */
+/** Persist one parsed OpenAPI / Swagger document's operations within `scope`; returns (endpoints, params) upserted. */
 function persistDeclaredDocument(
   input: DeclaredSurfaceInput,
   doc: Record<string, unknown>,
-  origins: readonly string[],
+  scope: DeclaredReferenceScope,
   endpointsByOrigin: Record<string, number>,
 ): { endpoints: number; params: number } {
   const { storage, runId, scopeRevision } = input
   let endpoints = 0
   let params = 0
   for (const op of declaredSpecDocumentOperations(doc)) {
-    const pathTemplate = normalizeRouteTemplate(op.routePath)
     const authRequirement = op.securitySchemes.length > 0 ? op.securitySchemes.join('|') : null
     const slots: Array<{ name: string; location: ParamLocation }> = [
       ...op.params,
       ...op.bodyKeys.map(name => ({ name, location: op.bodyLocation })),
     ]
-    for (const origin of origins) {
+    for (const { origin, routePath } of placeDeclaredRoute(op, scope.targets, scope.inScope).routes) {
       const ep = storage.upsertEndpoint({
         runId,
         scopeRevision,
         origin,
         method: op.method,
-        pathTemplate,
+        pathTemplate: normalizeRouteTemplate(routePath),
         source: 'openapi',
         authRequirement,
       })
@@ -79,78 +81,71 @@ function persistDeclaredDocument(
   return { endpoints, params }
 }
 
-/** Repo GraphQL SDL operation routes on the primary origin: shared transport row + one canonical row per operation. */
-function persistRepoSdlRoutes(input: DeclaredSurfaceInput, origin: string): number {
+/** Repo GraphQL SDL operation routes on every readable target origin: shared transport row + one canonical row per operation. */
+function persistRepoSdlRoutes(input: DeclaredSurfaceInput): number {
   const { storage, runId, scopeRevision, reposDir, staticSnapshot } = input
   const { routes } = withRepoRelativeCodeLocations(
     extractStaticSdlRoutes(reposDir ?? '', staticSnapshot),
     phase0MountedRepos(reposDir, staticSnapshot),
   )
-  for (const route of routes) {
-    const base = {
-      runId,
-      scopeRevision,
-      origin,
-      method: route.method,
-      source: 'repo_ast' as const,
-      framework: route.framework,
-      sinkKinds: route.sinkKinds,
-      codeLocation: route.codeLocation,
-    }
-    const { path: transportPath, opId: operation } = splitOperationSuffix(route.pathTemplate)
-    // per-operation guards never relabel the shared transport row (black-box probes target the transport)
-    storage.upsertEndpoint({
-      ...base,
-      pathTemplate: operation ? transportPath : route.pathTemplate,
-      authRequirement: operation ? null : route.authRequirement,
-      ownershipGuard: operation ? null : route.ownershipGuard,
-    })
-    if (operation) {
-      const { pathTemplate, authRequirement, ownershipGuard } = route
-      storage.upsertEndpoint({ ...base, pathTemplate, authRequirement, ownershipGuard })
+  const origins = input.origins.filter(origin => input.grant.canRead(origin))
+  for (const origin of origins) {
+    for (const route of routes) {
+      const base = {
+        runId,
+        scopeRevision,
+        origin,
+        method: route.method,
+        source: 'repo_ast' as const,
+        framework: route.framework,
+        sinkKinds: route.sinkKinds,
+        codeLocation: route.codeLocation,
+      }
+      const { path: transportPath, opId: operation } = splitOperationSuffix(route.pathTemplate)
+      // per-operation guards never relabel the shared transport row (black-box probes target the transport)
+      storage.upsertEndpoint({
+        ...base,
+        pathTemplate: operation ? transportPath : route.pathTemplate,
+        authRequirement: operation ? null : route.authRequirement,
+        ownershipGuard: operation ? null : route.ownershipGuard,
+      })
+      if (operation) {
+        const { pathTemplate, authRequirement, ownershipGuard } = route
+        storage.upsertEndpoint({ ...base, pathTemplate, authRequirement, ownershipGuard })
+      }
     }
   }
-  return routes.length
+  return routes.length * origins.length
+}
+
+/** Where one project reference's operations attach: the inputs of `placeDeclaredRoute`. */
+export interface DeclaredReferenceScope {
+  readonly targets: readonly string[]
+  readonly inScope: (origin: string) => boolean
 }
 
 /**
- * Origins one parsed project reference attaches to (`null`: its declared `origin` is unparseable). A reference declared
- * for an origin attaches to that origin; an origin-less one to the target origin its default server names, else every
- * target origin. The ONE attachment rule shared by Phase-0 persistence and the run plane's `openapi-routes.jsonl` seed.
+ * Attachment scope of one project reference (`null`: its declared `origin` is unparseable). An operator-declared origin
+ * overrides every server origin in the document; an origin-less reference follows its servers within `inScope`, else
+ * attaches to every target. Shared by Phase-0 persistence and the run plane's `openapi-routes.jsonl` seed.
  */
-export function declaredReferenceOrigins(
-  declaredOrigin: string | null,
-  doc: Record<string, unknown>,
-  origins: readonly string[],
-): readonly string[] | null {
+export function declaredReferenceScope(declaredOrigin: string | null, scope: DeclaredReferenceScope): DeclaredReferenceScope | null {
+  if (!declaredOrigin) return scope
   const specOrigin = originOf(declaredOrigin)
-  if (declaredOrigin && !specOrigin) return null
-  return specOrigin ? [specOrigin] : originlessReferenceOrigins(doc, origins)
-}
-
-/**
- * Origins an origin-less reference attaches to: the target origin its absolute default server URL names, else every
- * target origin (a server URL naming a non-target host never moves rows outside the targets).
- */
-function originlessReferenceOrigins(
-  doc: Record<string, unknown>,
-  origins: readonly string[],
-): readonly string[] {
-  const serverOrigin = resolveOpenApiServerMount(doc).origin
-  return serverOrigin !== null && origins.includes(serverOrigin) ? [serverOrigin] : origins
+  return specOrigin ? { targets: [specOrigin], inScope: origin => origin === specOrigin } : null
 }
 
 /**
  * Ingest every declared surface source for the run's target `origins`. Project references declared for an origin
  * attach to that origin (it may be an IdP / API origin outside the live targets); origin-less references attach to
- * the target origin their default server names, else every target origin. Unparseable `openapi` references are
+ * the readable origins their servers name, else every target origin. Unparseable `openapi` references are
  * counted (`unparsedSpecs`), never silently dropped. `endpointsByOrigin` keys every declared-document row by the origin
  * it attached to (repo SDL routes are counted in `sdlRoutes` only).
  */
 export async function ingestDeclaredSurface(
   input: DeclaredSurfaceInput,
 ): Promise<DeclaredSurfaceSummary> {
-  const { storage, runId, origins, signal } = input
+  const { storage, runId, origins, grant, signal } = input
   const summary: DeclaredSurfaceSummary = {
     specs: 0,
     unparsedSpecs: 0,
@@ -163,7 +158,8 @@ export async function ingestDeclaredSurface(
   for (const spec of storage.listProjectSpecsFull(storage.run(runId).projectId)) {
     if (spec.kind !== 'openapi') continue
     summary.specs += 1
-    if (spec.origin && !originOf(spec.origin)) {
+    const scope = declaredReferenceScope(spec.origin, { targets: origins, inScope: origin => grant.canRead(origin) })
+    if (scope === null) {
       summary.unparsedSpecs += 1
       continue
     }
@@ -179,15 +175,14 @@ export async function ingestDeclaredSurface(
       summary.unparsedSpecs += 1
       continue
     }
-    const targets = declaredReferenceOrigins(spec.origin, doc, origins) ?? []
-    const persisted = persistDeclaredDocument(input, doc, targets, summary.endpointsByOrigin)
+    const persisted = persistDeclaredDocument(input, doc, scope, summary.endpointsByOrigin)
     summary.endpoints += persisted.endpoints
     summary.params += persisted.params
   }
-  // SDL rows describe the GraphQL transport, never a REST surface: counted in `sdlRoutes` only, so they never gate the
-  // primary origin's runtime OpenAPI / Swagger probe (`endpointsByOrigin` feeds `staticRowsByOrigin`).
+  // SDL rows describe the GraphQL transport, never a REST surface: counted in `sdlRoutes` only, so they never gate an
+  // origin's runtime OpenAPI / Swagger probe (`endpointsByOrigin` feeds `staticRowsByOrigin`).
   if (input.reposDir || input.staticSnapshot) {
-    summary.sdlRoutes = persistRepoSdlRoutes(input, origins[0]!)
+    summary.sdlRoutes = persistRepoSdlRoutes(input)
   }
   return summary
 }
