@@ -135,7 +135,7 @@ async function harness(t: TestContext) {
     },
     sendWebsocket: {
       kind: 'bound',
-      send: (persona, req, quiesce, exchangeId, round, forkDial) =>
+      send: (persona, req, quiesce, exchangeId, round, forkDial, caller) =>
         send(
           persona,
           req,
@@ -145,6 +145,7 @@ async function harness(t: TestContext) {
           exchangeId,
           round,
           forkDial,
+          caller,
         ),
     },
   })

@@ -13,6 +13,7 @@
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
+import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -726,9 +727,9 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
       ]),
       sendWebsocket: {
         kind: 'bound',
-        send: (persona, req, quiesce, exchangeId, round) => {
+        send: (persona, req, quiesce, exchangeId, round, _forkDial, caller) => {
           assert.equal(quiesce.kind, 'hop_lease', 'an explore kovo.ws hop holds no round lease')
-          return sendWebsocket(persona, req, { kind: 'hop_lease' }, exchangeId, round, null)
+          return sendWebsocket(persona, req, { kind: 'hop_lease' }, exchangeId, round, null, caller)
         },
       },
     })
@@ -803,6 +804,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
         'run-seam-ws:aborted:ws1',
         'explore:2',
         null,
+        RUN_SESSION_CALLER,
       ),
     )
     assert.equal(lb.dials.length, 1)

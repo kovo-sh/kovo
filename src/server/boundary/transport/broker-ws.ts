@@ -5,7 +5,7 @@
  */
 import { defaultMaxRpsPerOrigin, type HttpMethod } from '../../../domain.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
-import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
+import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
@@ -19,8 +19,6 @@ import type { ExchangeHooks, WebsocketWireResult } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
 import { quiesceLaneOf } from './broker-origin-quiesce.ts'
-import { BrokerHttpBase } from './broker-http.ts'
-import { parseCookieHeaderPairs } from './broker-jar-cookies.ts'
 import { openPersonaChannel } from './broker-jar-incarnation.ts'
 import type {
   WsConversationCustody,
@@ -36,6 +34,11 @@ import {
   wsRoundCustodyOf,
 } from './broker-ws-prewire.ts'
 import { brokerDialOf } from './live-egress-judge.ts'
+import {
+  BrokerWsCredentialBase,
+  hostCredentialHeadersOf,
+  type WsUpgradeCredentials,
+} from './broker-ws-upgrade-credentials.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -404,27 +407,8 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
   }
 }
 
-/**
- * Host-owned credential headers (vault persona frames) are not caller headers: they may carry
- * Authorization/Cookie, so they skip the forbidden-caller-header check, but they are still
- * canonicalized and wire-syntax validated (RFC 7230 token names, no CR/LF/NUL, no case dupes).
- */
-function canonicalizeHostCredentialHeaders(
-  headers: Record<string, string>,
-): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(headers)) {
-    const name = k.toLowerCase()
-    if (!isHttpToken(k) || hasFieldValueCtl(v) || Object.prototype.hasOwnProperty.call(out, name)) {
-      throw new BrokerDenied('Invalid persona credential header.')
-    }
-    out[name] = v
-  }
-  return out
-}
-
 /** WebSocket layer of `RequestBroker`. */
-export abstract class BrokerWsBase extends BrokerHttpBase {
+export abstract class BrokerWsBase extends BrokerWsCredentialBase {
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signature derived from it.
   protected abstract acquireSlot(
     ...args: Parameters<RequestBroker['acquireSlot']>
@@ -464,7 +448,8 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
       initialOrigin!: string,
       url!: URL,
       localLab!: boolean
-    let resolvedPersonaHeaders: Record<string, string> | undefined,
+    let vaultHeaders: Record<string, string> | undefined,
+      credentials!: WsUpgradeCredentials,
       cleanHeaders!: Record<string, string>
     let effectiveOriginHeader!: string,
       maxFrames!: number,
@@ -523,21 +508,20 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           ...(decision.normalizedHeaders ??
             canonicalizeCallerHeaders(req.headers, { allowSelfMintedBearer: false })),
         }
-        resolvedPersonaHeaders = personaHandle
-          ? canonicalizeHostCredentialHeaders(
-              this.resolvePersonaHeadersForRequest(
-                {
-                  method: 'WS' as HttpMethod,
-                  pathAndQuery: req.pathAndQuery,
-                  ...(req.personaHeaders != null ? { personaHeaders: req.personaHeaders } : {}),
-                  ...(req.secrets !== undefined ? { secrets: req.secrets } : {}),
-                },
-                grant,
-                initialOrigin,
-                personaHandle,
-              ),
+        vaultHeaders = personaHandle
+          ? this.resolvePersonaHeadersForRequest(
+              {
+                method: 'WS' as HttpMethod,
+                pathAndQuery: req.pathAndQuery,
+                ...(req.personaHeaders != null ? { personaHeaders: req.personaHeaders } : {}),
+                ...(req.secrets !== undefined ? { secrets: req.secrets } : {}),
+              },
+              grant,
+              initialOrigin,
+              personaHandle,
             )
           : undefined
+        if (vaultHeaders) hostCredentialHeadersOf(vaultHeaders) // malformed: refused before any scope opens
         effectiveOriginHeader = req.originHeader ?? cleanHeaders.origin ?? initialOrigin
         if (hasFieldValueCtl(effectiveOriginHeader))
           deny(initialOrigin, 'Invalid WebSocket Origin header.')
@@ -589,8 +573,16 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         )
         chosen = preferredPinnedAddress(addresses)
       },
-      'credential-injection': () => {
-        wsHeaders = { ...cleanHeaders, ...(resolvedPersonaHeaders ?? {}) }
+      'credential-injection': async () => {
+        credentials = await this.bindWsUpgradeCredentials(
+          req,
+          grant,
+          url,
+          personaHandle,
+          vaultHeaders,
+        )
+        secrets.push(...credentials.secrets)
+        wsHeaders = { ...cleanHeaders, ...Object.fromEntries(credentials.headers) }
       },
       'rate-limit-lease': async ctx => {
         const custody = wsRoundCustodyOf(req.custody)
@@ -606,6 +598,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           judge,
           {
             ...{ runKey: wsScopeRunKey, personaHandle: personaHandle ?? null, custody },
+            isolated: credentials.isolated,
             ...{ url, dial, planned, offeredSubprotocols: subprotocols, now: this.now() },
           },
           deadline,
@@ -682,13 +675,11 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
             runKey: wsScopeRunKey,
             url,
             outboundHeaders: wsHeaders,
-            hostAddedHeaderNames: Object.keys(resolvedPersonaHeaders ?? {}),
-            vaultCookieNames: [
-              ...parseCookieHeaderPairs(resolvedPersonaHeaders?.cookie ?? '').keys(),
-            ],
-            jarCookieNames: [],
+            hostAddedHeaderNames: [...credentials.headers.keys()],
+            vaultCookieNames: credentials.vaultCookieNames,
+            jarCookieNames: credentials.jarCookieNames,
             personaHandle: personaHandle ?? null,
-            session: null,
+            session: credentials.session,
             authMutated: false,
             secrets,
           },
@@ -739,7 +730,8 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
       'redaction-projection': ctx => {
         // Frames are bounded by the wire's frame log (`STREAM_CAPTURE_BUDGETS.ws`), never re-clipped here.
         // Re-snapshot: secrets registered for the run while the socket was open are redacted too (HTTP parity).
-        secrets = wsRedactionSecrets(grant, req.secrets, this.getRegisteredSecrets(wsScopeRunKey))
+        const registered = [...this.getRegisteredSecrets(wsScopeRunKey), ...credentials.secrets]
+        secrets = wsRedactionSecrets(grant, req.secrets, registered)
         const safeFrames: BrokerWebsocketFrame[] = raw.frames.map(frame => ({
           direction: frame.direction,
           opcode: frame.opcode,

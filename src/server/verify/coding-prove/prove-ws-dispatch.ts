@@ -121,6 +121,7 @@ export async function runProveWebsocket(
       exchangeId,
       state.session,
       wsForkDialOf(dial),
+      state.caller,
     )
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
@@ -320,7 +321,15 @@ export async function sendWsAnonReplay(
     const dial = await wsHopDialOf(core, state, origin, { kind: 'inherit', dial: planned.dial })
     const quiesce = await wsQuiesceOf(core, state, origin, dial)
     const sentOrder = nextHostTick(state)
-    const res = await wsSend(null, req, quiesce, exchangeId, state.session, wsForkDialOf(dial))
+    const res = await wsSend(
+      null,
+      req,
+      quiesce,
+      exchangeId,
+      state.session,
+      wsForkDialOf(dial),
+      state.caller,
+    )
     recordWebsocketExchange(
       core,
       state,

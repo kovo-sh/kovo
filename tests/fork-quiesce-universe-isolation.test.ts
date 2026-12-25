@@ -293,7 +293,7 @@ describe('fork hops under an active canonical exclusive hold', () => {
         ...{ sendMessages: [], maxFrames: 1, maxBytes: 1_024, timeoutMs: 300, secrets: [] },
         custody: {
           ...{ kind: 'run', runId: h.runId, roundId: null, lane: null },
-          ...{ allowSessionDestructive: false, forkDial: h.forkA },
+          ...{ assignmentId: null, allowSessionDestructive: false, forkDial: h.forkA },
         },
       },
       h.grant,
