@@ -9,7 +9,8 @@
  *   1. ZERO-TOLERANCE FORBIDDEN TEST SEAMS (`forbidden_test_seam`):
  *      Rejects any parameter/property matching `allowUnscoped*`, `*ForTest` safety switches,
  *      `bypass(Scope|Approval|Egress|Auth|Guard|Security)*`, `skip(Scope|Approval|Egress|Auth|Guard|Security)*`,
- *      `disable(Scope|Approval|Egress|Auth|Guard|Security)*`, or `unsafeSkip*`/`insecureSkip*`.
+ *      `disable(Scope|Approval|Egress|Auth|Guard|Security)*`, or `unsafeSkip*`/`insecureSkip*`, and the caller-asserted
+ *      booleans `requireScopePolicy` / `verifyPathModifiedByRun` that `AdmittedRefreshTarget` replaced.
  *   2. ZERO-TOLERANCE FAIL-OPEN EARLY RETURNS (`fail_open_early_return`):
  *      Rejects `if (!x) return false` / `if (!x) return true` / `if (!x) return { allowed: true }` /
  *      `if (x == null) return false` where `x` is a registered security guard input.
@@ -70,8 +71,6 @@ export const SECURITY_OPTION_REGISTRY: ReadonlySet<string> = new Set([
   // Browser-session & scope guards
   'scopePolicy',
   'modifiedPaths',
-  'verifyPathModifiedByRun',
-  'requireScopePolicy',
   // Egress, sandbox & kill-switch guards
   'egressGuard',
   'egressPolicy',
@@ -106,8 +105,8 @@ export interface SecurityGuardEntrySpec {
 export const SECURITY_GUARD_ENTRY_REGISTRY: readonly SecurityGuardEntrySpec[] = Object.freeze([
   {
     id: 'browser-session-refresher',
-    symbol: 'refreshBrowserSession',
-    file: 'src/server/boundary/auth/browser-session-auth.ts',
+    symbol: 'admitRefreshTarget',
+    file: 'src/server/boundary/auth/browser-session-auth-refresh.ts',
     entryPoint: 'PersonaAuthManager.authenticatePersona',
   },
   {
@@ -146,7 +145,7 @@ export const SECURITY_GUARD_ENTRY_REGISTRY: readonly SecurityGuardEntrySpec[] = 
  * Zero-tolerance test-seam / safety-circumvention flag names that may NEVER exist in `src/server/**`.
  */
 export const FORBIDDEN_TEST_SEAM_RE =
-  /^(?:allowUnscoped\w*|bypass(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|skip(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|disable(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|unsafeSkip\w*|insecureSkip\w*|\w+(?:Refresh|Scope|Guard|Check|Policy|Auth)ForTest)$/i
+  /^(?:allowUnscoped\w*|bypass(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|skip(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|disable(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|unsafeSkip\w*|insecureSkip\w*|requireScopePolicy|verifyPathModifiedByRun|\w+(?:Refresh|Scope|Guard|Check|Policy|Auth)ForTest)$/i
 
 /**
  * General permissive skip/circumvent parameter/property names tracked under the removal-only baseline.

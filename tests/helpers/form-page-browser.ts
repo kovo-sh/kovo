@@ -2,13 +2,13 @@
  * A browser for one-form pages over real HTTP (no Chromium, no script): it follows redirects hop by hop, keeps the cookies
  * and posts the page's form when Enter is pressed in its field.
  */
-import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
 
 /** The attribute in a selector of the driver that says which field it looks for. */
 const FIELDS = ['autocomplete="one-time-code"', 'type="password"', 'type="email"']
 
-export async function formPageBrowser(): Promise<PlaywrightFormBrowserLike> {
+export async function formPageBrowser(): Promise<AuthBrowserDriver> {
   const listeners = new Map<string, ((value: unknown) => void)[]>()
   const emit = (event: string, value: unknown) => {
     for (const listener of listeners.get(event) ?? []) listener(value)
@@ -91,5 +91,5 @@ export async function formPageBrowser(): Promise<PlaywrightFormBrowserLike> {
   return {
     newContext: async () => context,
     close: async () => {},
-  } as unknown as PlaywrightFormBrowserLike
+  } as unknown as AuthBrowserDriver
 }

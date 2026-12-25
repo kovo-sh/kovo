@@ -5,16 +5,16 @@
  *   - roles given to an account that can only use Google are reported, because Google never sends them;
  *   - each boot check of Google's `tokeninfo` says which parameter it tried.
  */
+import type {
+  AuthBrowserLocator,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { LabVendorRoutes } from '../src/domain.ts'
 import { signInThrough } from '../src/server/boundary/auth/lab-idp-sign-in.ts'
-import type {
-  PlaywrightFormLocator,
-  PlaywrightFormPage,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
 import { reachSignInProvider } from '../src/server/boundary/auth/provider-control.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { PersonaSignIn } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
@@ -113,7 +113,7 @@ function buttonPage(targets: readonly string[]) {
   const listeners = new Map<string, (raw: unknown) => void>()
   const frame = {}
   const clicked: string[] = []
-  const locator = (selector: string): PlaywrightFormLocator => {
+  const locator = (selector: string): AuthBrowserLocator => {
     const isButtons = selector.startsWith('button:enabled')
     const nth = Number(selector.split(' >> nth=')[1] ?? 0)
     const self = {
@@ -129,7 +129,7 @@ function buttonPage(targets: readonly string[]) {
         listeners.get('requestfinished')?.(request)
       },
     }
-    return self as unknown as PlaywrightFormLocator
+    return self as unknown as AuthBrowserLocator
   }
   const page = {
     goto: async (url: string) => void (at = url),
@@ -139,11 +139,11 @@ function buttonPage(targets: readonly string[]) {
     locator,
     mainFrame: () => frame,
     on: (event: string, listener: (raw: unknown) => void) => void listeners.set(event, listener),
-  } as unknown as PlaywrightFormPage
+  } as unknown as AuthBrowserPage
   return { page, clicked, at: () => new URL(at).origin }
 }
 
-const reach = (page: PlaywrightFormPage, signIn: PersonaSignIn) =>
+const reach = (page: AuthBrowserPage, signIn: PersonaSignIn) =>
   reachSignInProvider(
     page,
     {

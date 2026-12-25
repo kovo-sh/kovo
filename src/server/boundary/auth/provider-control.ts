@@ -7,12 +7,12 @@
  * redirects in between) asks a provider origin of the persona's lab for a page. Links the page already points elsewhere are
  * not followed, and the password form's own submit button never is.
  */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { signInProviderNames, signInProviderOrigin } from './lab-idp-sign-in.ts'
 import { LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { PlaywrightFormPage } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { firstReached, SSO_HANDOFF_LINK } from './sign-in-fields.ts'
 
@@ -74,7 +74,7 @@ interface PageRequest {
 }
 
 /** What the page asks for from now on: the provider its main frame was sent to, and whether it is still busy. */
-function watchPage(page: PlaywrightFormPage, signIn: PersonaSignIn) {
+function watchPage(page: AuthBrowserPage, signIn: PersonaSignIn) {
   const open = new Set<unknown>()
   let provider: string | null = null
   let lastMs = Date.now()
@@ -103,11 +103,7 @@ function watchPage(page: PlaywrightFormPage, signIn: PersonaSignIn) {
   }
 }
 
-async function until(
-  page: PlaywrightFormPage,
-  done: () => boolean,
-  timeoutMs: number,
-): Promise<void> {
+async function until(page: AuthBrowserPage, done: () => boolean, timeoutMs: number): Promise<void> {
   const deadlineMs = Date.now() + timeoutMs
   while (!done() && Date.now() < deadlineMs) await page.waitForTimeout(POLL_MS)
 }
@@ -119,7 +115,7 @@ const pathOf = (raw: string): string | null => {
 
 /** Follow the controls of the sign-in page `page` shows until one leads to a provider; it is then on its way there. */
 async function followProviderControl(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   search: ProviderSearch,
 ): Promise<ProviderControl> {
   const { loginUrl, signIn, timeoutMs, blocks, assertLive } = search
@@ -173,7 +169,7 @@ async function followProviderControl(
  * else through the page's control that leads there. Any other end is a typed failure, never a fall back to a password form.
  */
 export async function reachSignInProvider(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   search: ProviderSearch,
   providerInputs: Parameters<typeof firstReached>[1],
 ): Promise<void> {
@@ -206,7 +202,7 @@ export async function reachSignInProvider(
 
 /** The provider origin another control of a sign-in page leads to, after its password form refused the account. */
 export async function otherWayIn(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   search: ProviderSearch,
 ): Promise<string | null> {
   if (signInProviderNames(search.signIn).length === 0) return null

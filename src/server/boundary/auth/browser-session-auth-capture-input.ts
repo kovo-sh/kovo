@@ -23,7 +23,7 @@ export interface CaptureKeyInput {
   modifiers?: number
 }
 
-export interface PlaywrightCdpSessionLike {
+export interface CaptureCdpSession {
   send(method: string, params?: Record<string, unknown>): Promise<unknown>
   on(event: string, listener: (payload: Record<string, unknown>) => void): void
   detach?(): Promise<void>
@@ -31,7 +31,7 @@ export interface PlaywrightCdpSessionLike {
 
 /** Forwards one clamped operator mouse event (viewport-bounded coordinates) to the capture page. */
 export async function dispatchCaptureMouseInput(
-  cdp: PlaywrightCdpSessionLike,
+  cdp: CaptureCdpSession,
   viewport: { width: number; height: number },
   input: CaptureMouseInput,
 ): Promise<void> {
@@ -64,7 +64,7 @@ export async function dispatchCaptureMouseInput(
 
 /** Forwards one operator keyboard event (or bounded `insertText`) to the capture page. */
 export async function dispatchCaptureKeyInput(
-  cdp: PlaywrightCdpSessionLike,
+  cdp: CaptureCdpSession,
   input: CaptureKeyInput,
 ): Promise<void> {
   if (input.type === 'insertText') {

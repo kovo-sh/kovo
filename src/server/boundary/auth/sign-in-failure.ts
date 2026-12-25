@@ -2,13 +2,13 @@
  * What a failed browser sign-in (`persona-auth-login.ts`) reports: the error the caller sees, carrying what the
  * browser saw on the page it failed on, with every secret the sign-in handled kept out of its text.
  */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import type { SignInPass } from './issued-session-custody.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import { signInErrorResponses, withoutSecrets, type SignInResponder } from './login-observation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
-import type { PlaywrightFormPage } from './persona-auth-types.ts'
 import { otherWayIn, type ProviderSearch } from './provider-control.ts'
 import {
   candidateHeaders,
@@ -23,7 +23,7 @@ import { signInRateLimit } from './sign-in-rate-limit.ts'
 /** The sign-in as it stood when it failed. */
 interface FailedSignIn {
   readonly error: unknown
-  readonly page: PlaywrightFormPage
+  readonly page: AuthBrowserPage
   readonly step: SignInStep
   readonly navStatus: number | null
   readonly observer: AuthWireObserver

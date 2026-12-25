@@ -6,6 +6,7 @@
  * module is re-exported here unchanged.
  */
 
+import type { AuthBrowserDriver } from './auth-browser-driver.ts'
 import type { AuthAdapterContext, AuthAdapterRegistry, AuthStrategyHost, CredentialAuthRequest, ImportedAuthRequest } from './spi.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CLOSE_AFTER_SIGN_IN, PersonaAuthError } from './persona-auth-types.ts'
@@ -15,9 +16,8 @@ import type {
   CredentialPlaintextGrant,
   PersonaAuthStrategyDeps,
   PersonaSessionPoolOptions,
-  PlaywrightFormBrowserLike,
 } from './persona-auth-types.ts'
-import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
+import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth.ts'
 import { isBrowserSessionConfig } from '../custody/vault.ts'
 import { peerHeaderCredentials } from '../custody/vault-peer-credentials.ts'
 import { personaSignIn, type PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
@@ -56,7 +56,6 @@ export {
   type PersonaSessionRefreshOptions,
   type PersonaSessionRefreshOutcome,
   type PersonaSessionRegistration,
-  type PlaywrightFormBrowserLike,
 } from './persona-auth-types.ts'
 export { isHostInScope, isOriginInScope } from './persona-auth-cookies.ts'
 export { PersonaSessionCloneImpl, PersonaSessionPool, personaPoolKey } from './persona-auth-pool.ts'
@@ -81,9 +80,9 @@ export interface PersonaAuthManagerOptions {
    * (default fetch) always resolves and connects to the validated address.
    */
   fetchImpl?: typeof fetch
-  launchBrowser?: (pinnedHosts?: ReadonlyMap<string, readonly string[]>) => Promise<PlaywrightFormBrowserLike>
+  launchBrowser?: (pinnedHosts?: ReadonlyMap<string, readonly string[]>) => Promise<AuthBrowserDriver>
   /** Injectable Chromium launcher for universal `browser_session` refresh (deterministic contract tests). */
-  launchBrowserSession?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>
+  launchBrowserSession?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<AuthBrowserDriver>
   timeoutMs?: number
   /** Injectable DNS resolver for deterministic SSRF/rebinding checks in tests. */
   resolveHost?: (hostname: string) => Promise<string[]>

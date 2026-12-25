@@ -8,6 +8,8 @@
  *   with exact, profile-specific reasons; the observer drops CR/LF/NUL header values and, in exact-origin mode,
  *   refuses headers of any non-persona origin.
  */
+import { type AuthBrowserPageFake } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -20,7 +22,6 @@ import type {
   AuthOriginPolicy,
 } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
-import type { PlaywrightPageLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 const APP = 'https://app-a.example'
@@ -90,11 +91,11 @@ test('AuthOriginPolicy exposes no hollow cookie predicate beside filterStorageSt
 
 /** A minimal Playwright page whose `request` listeners the test drives directly. */
 function fakePage(): {
-  page: PlaywrightPageLike
+  page: AuthBrowserPageFake
   request(url: string, headers: Record<string, string>): void
 } {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
-  const page: PlaywrightPageLike = {
+  const page: AuthBrowserPageFake = {
     goto: async () => null,
     waitForTimeout: async () => {},
     url: () => APP,

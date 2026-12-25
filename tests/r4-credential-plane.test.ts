@@ -11,6 +11,12 @@
  *            target origins in the unattended refresher, and project-scope validation on
  *            `browser_session` `originAllowlist`.
  */
+import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserDriver,
+  AuthBrowserRoute,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { egressVerdict, refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { randomUUID } from 'node:crypto'
@@ -21,15 +27,12 @@ import { describe, test } from 'node:test'
 import { newRun } from '../src/domain.ts'
 import {
   BrowserSessionRefreshBlockedError,
-  refreshBrowserSession,
+  admitRefreshTarget,
   registerBrowserSessionPersonaFromAction,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
-  PlaywrightBrowserLike,
-  PlaywrightRouteLike,
   PlaywrightStorageState,
-  RefreshBrowserSessionOptions,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
@@ -88,12 +91,12 @@ function parseSseFrames(wire: string): Array<{ eventLine?: string; data?: Record
 
 function makeStubBrowserLauncher(capture: {
   launchCount: number
-  routeHandler?: (route: PlaywrightRouteLike) => Promise<void> | void
+  routeHandler?: (route: AuthBrowserRoute) => Promise<void> | void
   visitedUrls: string[]
 }) {
-  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => {
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<AuthBrowserDriver> => {
     capture.launchCount += 1
-    return {
+    return asAuthBrowserDriver({
       async newContext(ctxOpts) {
         const seeded = (ctxOpts?.storageState as PlaywrightStorageState | undefined) ?? { cookies: [], origins: [] }
         let currentUrl = ''
@@ -112,7 +115,7 @@ function makeStubBrowserLauncher(capture: {
         return {
           async newPage() { return page },
           async addInitScript() {},
-          async route(_pattern: string, handler: (route: PlaywrightRouteLike) => Promise<void> | void) {
+          async route(_pattern: string, handler: (route: AuthBrowserRoute) => Promise<void> | void) {
             capture.routeHandler = handler
           },
           async routeWebSocket() {},
@@ -121,7 +124,7 @@ function makeStubBrowserLauncher(capture: {
         }
       },
       async close() {},
-    }
+    })
   }
 }
 
@@ -466,27 +469,20 @@ describe('R4-H-17: Inbound provider stream sanitizer preserves protocol structur
 // ============================================================================
 
 describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modifiedPaths and blocks mutations', () => {
-  test('refreshBrowserSession fails closed when ScopePolicy is missing in production', async () => {
-    await assert.rejects(
-      () => refreshBrowserSession({
-        storageState: { cookies: [], origins: [] },
-        targetOrigin: 'https://app.northstar.example',
-        verifyPath: '/dashboard',
-      } as unknown as RefreshBrowserSessionOptions),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'SCOPE_POLICY_REQUIRED',
-    )
-
-    // Even with a stub launcher or allowLocalLab, missing scopePolicy fails closed unconditionally
-    await assert.rejects(
-      () => refreshBrowserSession({
-        storageState: { cookies: [], origins: [] },
-        targetOrigin: 'https://app.northstar.example',
-        verifyPath: '/dashboard',
-        requireScopePolicy: true,
-        launchBrowser: makeStubBrowserLauncher({ launchCount: 0, visitedUrls: [] }),
-      } as unknown as RefreshBrowserSessionOptions),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'SCOPE_POLICY_REQUIRED',
-    )
+  test('no refresh target is admitted when ScopePolicy is missing, with or without a local lab', () => {
+    for (const allowLocalLab of [false, true]) {
+      assert.throws(
+        () => admitRefreshTarget({
+          targetOrigin: 'https://app.northstar.example',
+          verifyPath: '/dashboard',
+          modifiedPaths: [],
+          livenessCalibration: undefined,
+          allowLocalLab,
+          scopePolicy: undefined as unknown as ScopePolicy,
+        }),
+        err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'SCOPE_POLICY_REQUIRED',
+      )
+    }
   })
 
   test('evaluateBrowserSessionProxyOrigin blocks non-GET/HEAD mutations to target and approved IdP origins without a custody manifest', () => {
@@ -649,7 +645,11 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       ['/admin/delete-all'],
     )
 
-    const stubCapture = { launchCount: 0, visitedUrls: [] as string[], routeHandler: undefined as ((route: PlaywrightRouteLike) => Promise<void> | void) | undefined }
+    const stubCapture = {
+      launchCount: 0,
+      visitedUrls: [] as string[],
+      routeHandler: undefined as ((route: AuthBrowserRoute) => Promise<void> | void) | undefined,
+    }
     const authManager = new PersonaAuthManager({
       launchBrowserSession: makeStubBrowserLauncher(stubCapture),
       resolveHost: async () => ['93.184.216.34'],

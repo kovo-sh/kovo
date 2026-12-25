@@ -1,3 +1,4 @@
+import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -5,17 +6,16 @@ import {
   blockedSignInReason,
   createSignInBlockRecorder,
 } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
-import type { PlaywrightPageLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
 
 function pageAnnouncing(
   requests: ReadonlyArray<{ url: string; resourceType: string }>,
-): PlaywrightPageLike {
+): AuthBrowserPage {
   return {
     on(event: string, listener: (raw: unknown) => void) {
       if (event !== 'request') return
       for (const r of requests) listener({ url: () => r.url, resourceType: () => r.resourceType })
     },
-  } as unknown as PlaywrightPageLike
+  } as unknown as AuthBrowserPage
 }
 
 test('a refused HTTPS tunnel to a font host is presentational, never a Kovo-caused sign-in failure', () => {

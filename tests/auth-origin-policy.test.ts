@@ -1,4 +1,8 @@
 /** Which auth policy holds its browser's writes to a sign-in, and what a sign-in page is still doing (`sign-in-page-activity.ts`). */
+import type {
+  AuthBrowserContext,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -11,10 +15,6 @@ import {
   type SignInResponse,
 } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import type {
-  PlaywrightFormContext,
-  PlaywrightFormPage,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
 
 const APP = 'https://app-a.example'
 
@@ -45,11 +45,11 @@ describe('what the sign-in page is still doing', () => {
     const onPage = new Map<string, () => void>()
     const page = {
       on: (event: string, listener: () => void) => void onPage.set(event, listener),
-    } as unknown as PlaywrightFormPage
+    } as unknown as AuthBrowserPage
     const activity = new SignInPageActivity(liveHostRuntime)
     activity.attach({
       on: (event: string, listener: (value: never) => void) => void listeners.set(event, listener),
-    } as unknown as PlaywrightFormContext)
+    } as unknown as AuthBrowserContext)
     activity.attachPage(page)
     activity.begin(null)
     return {

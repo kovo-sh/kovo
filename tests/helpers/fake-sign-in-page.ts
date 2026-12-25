@@ -3,13 +3,13 @@
  * element: the driver intersects a submit selector with it (`locator.and`, `chooseSubmitControl`) and a fake's `and`
  * keeps its own locator, so this one is never read and matches nothing itself.
  */
-import type { PlaywrightFormLocator } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import type { AuthBrowserLocator } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 
-export function fakeRoleButtons(): PlaywrightFormLocator {
+export function fakeRoleButtons(): AuthBrowserLocator {
   const unread = async (): Promise<never> => {
     throw new Error('fake getByRole locator is only an and() operand')
   }
-  const locator: PlaywrightFormLocator = {
+  const locator: AuthBrowserLocator = {
     count: async () => 0,
     first: () => locator,
     and: () => locator,

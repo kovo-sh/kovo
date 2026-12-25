@@ -2,10 +2,10 @@
  * What the sign-in browser sends while its driver performs one step (`layer: boundary`): how the driver knows that a step
  * went out, or that nothing more is coming. It admits and refuses nothing (`form-login-write-guard.ts` does).
  */
+import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import type { PlaywrightFormContext, PlaywrightFormPage } from './persona-auth-types.ts'
 
 /** The Playwright `Request` surface this follows. */
 export interface RoutedSignInRequest {
@@ -50,7 +50,7 @@ export type SignInTimers = Pick<HostRuntime, 'schedule'>
 export class SignInPageActivity {
   readonly #timers: SignInTimers
   readonly #inFlight = new Set<object>()
-  #page: PlaywrightFormPage | null = null
+  #page: AuthBrowserPage | null = null
   /** The page's own navigation, until its document has loaded: a script yet to run may still send something. */
   #loading: object | null = null
   #typed: string | null = null
@@ -61,7 +61,7 @@ export class SignInPageActivity {
     this.#timers = timers
   }
 
-  attach(context: PlaywrightFormContext): void {
+  attach(context: AuthBrowserContext): void {
     context.on?.('request', request => this.#started(request))
     for (const event of ['requestfinished', 'requestfailed'] as const)
       context.on?.(event, request => {
@@ -87,7 +87,7 @@ export class SignInPageActivity {
   }
 
   /** The sign-in's own page: a popup's navigations say nothing about its steps. */
-  attachPage(page: PlaywrightFormPage): void {
+  attachPage(page: AuthBrowserPage): void {
     this.#page = page
     for (const event of ['load', 'download'] as const) page.on?.(event, () => this.#loaded())
   }
