@@ -5,7 +5,6 @@
  * Every case uses its own short root (<= 24 bytes, so `prepareHermeticTestDir` keeps it): no case sweeps `/tmp`.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -17,7 +16,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -29,16 +27,15 @@ import {
   TEST_SANDBOX_PREFIXES,
 } from '../scripts/lib/test-run-dir.mts'
 import { prepareHermeticTestDir } from '../scripts/runtime-profile.ts'
+import { createLabSocketDir } from '../src/server/runtime/lab/lab-socket-dir.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const RUNNER = join(REPO_ROOT, 'scripts/run-fast-tests.sh')
-/** Linux `sun_path` holds 108 bytes including the terminating NUL. */
-const SUN_PATH_MAX_BYTES = 107
 const ISOLATED_HEADER = `// ${['@', 'isolated'].join('')}: pinned to its own process\n`
 
 function shortRoot(t: Pick<TestContext, 'after'>): string {
-  const root = mkdtempSync('/tmp/kl-')
+  const root = mkdtempSync('/tmp/kz-')
   t.after(() => rmSync(root, { recursive: true, force: true }))
   return root
 }
@@ -65,7 +62,7 @@ const hangingTest = (seen: string): string =>
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 test('hangs', async () => {
-  writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ pid: process.pid, tmp: tmpdir() }))
+  writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ pid: process.pid, ppid: process.ppid, tmp: tmpdir() }))
   await new Promise(() => setInterval(() => {}, 1000))
 })
 `
@@ -79,46 +76,46 @@ const runnerEnv = (root: string): NodeJS.ProcessEnv => ({
   KOVO_FAST_TEST_COMPILE_CACHE: '0',
 })
 
-function killIfAlive(pid: number): void {
-  try {
-    process.kill(pid, 'SIGKILL')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-  }
+interface Seen {
+  readonly pid: number
+  readonly ppid: number
+  readonly tmp: string
 }
 
-/** Start a runner over hanging tests, wait until each runs, send `signal` to the runner's group, await its end. */
+/**
+ * Start a runner over hanging tests, wait until each runs, send `signal` to the runner process (the parent of the
+ * last test's process) and await its end. Returns the tests' sandboxes.
+ */
 async function killMidTest(
   t: TestContext,
-  o: { cwd: string; args: string[]; env: NodeJS.ProcessEnv; seen: string[]; signal: 'SIGKILL' | 'SIGTERM' },
+  o: { cwd: string; args: string[]; env: NodeJS.ProcessEnv; seen: string[] },
+  signal: 'SIGKILL' | 'SIGTERM',
 ): Promise<string[]> {
-  const child = spawn('bash', [RUNNER, ...o.args], {
+  let ended = false
+  const run = spawnAsync(t, 'bash', [RUNNER, ...o.args], {
     cwd: o.cwd,
     env: o.env,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  assert.ok(child.pid !== undefined)
-  const group = -child.pid
-  t.after(() => killIfAlive(group))
-  let output = ''
-  child.stdout.on('data', c => (output += String(c)))
-  child.stderr.on('data', c => (output += String(c)))
-  // `close`, not `exit`: a group signal ends bash at once, while its node child still tears down on the same pipes.
-  const closed = new Promise<void>(res => child.on('close', () => res()))
-  const report = (path: string): { pid: number; tmp: string } | null => {
+    signal: t.signal,
+  }).finally(() => (ended = true))
+  const report = (path: string): Seen | null => {
     const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
-    return text === '' ? null : (JSON.parse(text) as { pid: number; tmp: string })
+    return text === '' ? null : (JSON.parse(text) as Seen)
   }
-  while (o.seen.some(s => report(s) === null)) {
-    assert.equal(child.exitCode, null, output)
-    await delay(20, undefined, { signal: t.signal })
-  }
+  while (!ended && o.seen.some(s => report(s) === null)) await delay(20)
+  if (ended) assert.fail(`runner ended before its tests ran: ${JSON.stringify(await run)}`)
   const running = o.seen.map(s => report(s)!)
   // The detached test children outlive a SIGKILLed runner.
-  t.after(() => running.forEach(r => killIfAlive(r.pid)))
-  process.kill(group, o.signal)
-  await closed
+  t.after(() => {
+    for (const { pid } of running) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
+      }
+    }
+  })
+  process.kill(running.at(-1)!.ppid, signal)
+  await run
   return running.map(r => dirname(r.tmp))
 }
 
@@ -129,13 +126,16 @@ describe('killed runners', () => {
     const [hang, seen] = [join(root, 'hang.test.mjs'), join(root, 'seen.json')]
     writeFileSync(hang, hangingTest(seen))
     const args = ['--files', hang]
-    const [sandbox] = await killMidTest(t, {
-      cwd: REPO_ROOT,
-      args,
-      env,
-      seen: [seen],
-      signal: 'SIGKILL',
-    })
+    const [sandbox] = await killMidTest(
+      t,
+      {
+        cwd: REPO_ROOT,
+        args,
+        env,
+        seen: [seen],
+      },
+      'SIGKILL',
+    )
     const dead = dirname(sandbox!)
     assert.deepEqual(runDirs(root), [dead])
     assert.ok(existsSync(sandbox!), 'nothing removed the killed runner sandbox yet')
@@ -164,7 +164,7 @@ test('swept', async () => { while (existsSync(${JSON.stringify(dead)})) await de
     const [hang, seen] = [join(root, 'hang.test.mjs'), join(root, 'seen.json')]
     writeFileSync(hang, hangingTest(seen))
     const o = { cwd: REPO_ROOT, args: ['--files', hang], env: runnerEnv(root), seen: [seen] }
-    await killMidTest(t, { ...o, signal: 'SIGTERM' })
+    await killMidTest(t, o, 'SIGTERM')
     assert.deepEqual(runDirs(root), [])
   })
 
@@ -179,13 +179,24 @@ test('swept', async () => { while (existsSync(${JSON.stringify(dead)})) await de
     writeFileSync(join(repo, 'tests/warm.test.ts'), hangingTest(seen[1]!))
     const quarantine = join(root, 'QUARANTINE.json')
     writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
-    const sandboxes = await killMidTest(t, {
-      cwd: repo,
-      args: ['--suites-only', '--jobs', '2', '--tests-dir', join(repo, 'tests'), '--quarantine', quarantine],
-      env: runnerEnv(root),
-      seen,
-      signal: 'SIGTERM',
-    })
+    const sandboxes = await killMidTest(
+      t,
+      {
+        cwd: repo,
+        args: [
+          '--suites-only',
+          '--jobs',
+          '2',
+          '--tests-dir',
+          join(repo, 'tests'),
+          '--quarantine',
+          quarantine,
+        ],
+        env: runnerEnv(root),
+        seen,
+      },
+      'SIGTERM',
+    )
     assert.match(sandboxes[0]!, /\/kf-\w+$/)
     assert.match(sandboxes[1]!, /\/kw-\w+$/)
     assert.equal(dirname(sandboxes[0]!), dirname(sandboxes[1]!), 'one run dir per runner')
@@ -285,7 +296,11 @@ test('the orphan reaper matches every sandbox kind the creator makes and keeps i
     assert.equal(await reaped(`node --test-reporter-destination=${tap}`), true, tap)
   }
   const path = join(prepareHermeticTestDir(root, 'kw-'), 't')
-  assert.equal(await reaped('node /home/u/.cache/kovo/tmp/kf-abc123/t/x.mjs'), true, 'older branches')
+  assert.equal(
+    await reaped('node /home/u/.cache/kovo/tmp/kf-abc123/t/x.mjs'),
+    true,
+    'older branches',
+  )
   for (const args of [
     `/usr/bin/claude --add-dir ${path}`,
     `codex exec ${path}`,
@@ -297,19 +312,16 @@ test('the orphan reaper matches every sandbox kind the creator makes and keeps i
     assert.equal(await reaped(args), false, args)
 })
 
-test('a lab proxy socket nested under a sandbox TMPDIR binds within sun_path', async t => {
-  const sandbox = prepareHermeticTestDir('/a/root/too/long/to/be/used/for/sockets', 'kw-')
-  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
-  assert.match(sandbox, /^\/tmp\/kr-\w{6}\/kw-\w+$/)
-  const lab = join(mkdtempSync(join(sandbox, 't', 'kovo-multirun-lab-')), 'tmp')
-  mkdirSync(lab)
-  const socket = join(mkdtempSync(join(lab, 'kovo-lab-proxy-')), 'sink.sock')
-  // A run's thousands-th sandbox has a three-digit base-36 counter: two bytes more than the first.
-  assert.ok(Buffer.byteLength(socket) + 2 <= SUN_PATH_MAX_BYTES, socket)
-  const server = createServer()
-  await new Promise<void>((res, rej) => {
-    server.once('error', rej)
-    server.listen(socket, res)
-  })
-  await new Promise(res => server.close(res))
+test('a lab socket nested under a sandbox TMPDIR stays within sun_path', t => {
+  const first = prepareHermeticTestDir('/a/root/too/long/to/be/used/for/sockets', 'kw-')
+  t.after(() => rmSync(first, { recursive: true, force: true }))
+  assert.match(first, /^\/tmp\/kr-\w{6}\/kw-\w+$/)
+  // The first sandbox, and the length a run's counter reaches after 1,296 files.
+  for (const sandbox of [first, join(dirname(first), 'kw-zzz')]) {
+    const lab = join(sandbox, 't', 'kovo-multirun-lab-XXXXXX', 'tmp')
+    // The product's own builder: it throws when the dir or the socket path exceeds its AF_UNIX budget.
+    const sockets = createLabSocketDir({ baseDir: lab, access: { kind: 'owner_only' } })
+    t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+    assert.ok(sockets.socketPath('sink.sock').startsWith(lab))
+  }
 })
