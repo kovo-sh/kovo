@@ -25,6 +25,9 @@ import type { ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
+import type { EgressPolicy } from '../egress/gateway.ts'
+import { forkDialContextOf, forkVirtualUpstreamsOf } from '../egress/wire-target.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -40,7 +43,6 @@ import { runSignInPair } from './sign-in-pair.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
 import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
 import { PersonaAuthManagerBase } from './persona-auth-manager-base.ts'
-import { forkLoginEgress } from './fork-login-egress.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
 import { importedLoginStrategy } from './persona-auth-imported.ts'
@@ -461,5 +463,54 @@ class ForkPersonaAuthManager extends PersonaAuthManager {
   protected override authenticateBrowserSession(): Promise<AuthenticateResult> {
     const reason = 'A captured browser session cannot be refreshed inside a lab fork.'
     return Promise.reject(new PersonaAuthError('UNSUPPORTED_ADAPTER', reason))
+  }
+}
+
+const notServed = (origin: string): string =>
+  `${origin} is not served by the lab fork this login runs in; no request was sent.`
+
+/**
+ * Credential egress of a persona login inside ONE lab fork (`LoginUniverse` `fork`): the login keeps the canonical
+ * target URL and `Host` bytes, and only the socket dials the fork's host loopback forwarder (as the broker's
+ * `preserve_logical` fork remap does for the hop itself). Fail closed: any other origin, the live target's sibling
+ * ports and third-party sign-in hosts included, is refused before a byte is sent, since no fork serves it.
+ */
+export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): EgressBoundary {
+  const fork = forkDialContextOf(dial)
+  if (fork === null)
+    throw new PersonaAuthError('ORIGIN_REFUSED', 'The lab fork has no loopback forwarder to dial.')
+  return createEgressBoundary({
+    fetch: async (urlInput, init = {}, policy = {}) => {
+      const url = new URL(urlInput)
+      if (url.origin !== fork.canonical.origin)
+        throw new PersonaAuthError('ORIGIN_REFUSED', notServed(url.origin))
+      const physical = new URL(url.href)
+      physical.protocol = 'http:'
+      physical.host = `${fork.physicalHost}:${fork.physicalPort}`
+      const headers = new Headers(init.headers)
+      headers.set('host', url.host)
+      const sent = { ...init, headers, redirect: 'manual' } as const
+      return base.fetch(physical.href, sent, forwarderPolicy(policy, fork.physicalHost))
+    },
+    // The sign-in browser's proxy: the gateway serves the fork's canonical origin and refuses all else.
+    createLoopbackProxy: policy =>
+      base.createLoopbackProxy({ ...policy, virtualUpstreams: forkVirtualUpstreamsOf(fork) }),
+  })
+}
+
+/** The login's own limits and audit hooks on the ONE forwarder address (its scope was judged on the canonical URL). */
+function forwarderPolicy(policy: EgressPolicy, forwarderHost: string): EgressPolicy {
+  const { timeoutMs, maxResponseBytes, tenantId, killSwitch, onDenied, onAllow } = policy
+  return {
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
+    ...(tenantId !== undefined ? { tenantId } : {}),
+    ...(killSwitch !== undefined ? { killSwitch } : {}),
+    ...(onDenied !== undefined ? { onDenied } : {}),
+    ...(onAllow !== undefined ? { onAllow } : {}),
+    pinnedAddresses: [forwarderHost],
+    allowedLoopbackOnlyHosts: [forwarderHost],
+    allowHttp: true,
+    followRedirects: false,
   }
 }

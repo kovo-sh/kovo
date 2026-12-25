@@ -9,7 +9,7 @@ import http from 'node:http'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import { describe, test } from 'node:test'
 import { createCrossSiteWsRecorder } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
-import { createCrossSiteLoopbackProxy } from '../src/server/boundary/egress/exact-origin-proxy.ts'
+import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
 import {
   createWsHandshakeWireObserver,
   type ObservedWsHandshake,

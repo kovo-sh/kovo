@@ -12,8 +12,8 @@
  * redirect re-validation all stay in `./gateway.ts`). This module adds no transport logic.
  *
  * Confinement: the WS-20 lint (`tests/boundaries.test.ts`) confines direct `EgressGateway.egress*`
- * use; `tests/arch-w1a-boundary-auth.test.ts` confines value imports of this SPI's runtime
- * exports to `src/server/boundary/{egress,auth}/**` so the seam cannot become a side door.
+ * use. Beside auth, only the exact-origin browser proxies (`browser/cross-site-proxy.ts`,
+ * `app/cli/seed-browser-port.ts`) open one here, on `exactOriginProxyPolicy`.
  */
 import { createLoopbackProxy, egressFetch } from './gateway.ts'
 

@@ -23,7 +23,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '..
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
-import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { HopCustody, RuntimeForkDial, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
@@ -179,6 +179,8 @@ export interface WireTapBrokerScope {
   readonly runId?: string | undefined
   readonly assignmentId?: string | undefined
   readonly traceId?: string | undefined
+  /** The one lab fork every hop dials and keys its jar under; the broker refuses any origin that fork does not serve. */
+  readonly forkDial?: RuntimeForkDial | undefined
   /** `isolated`: the hop keeps off the persona's run-scoped baseline jar (absent = that shared baseline jar). */
   readonly jarIsolation?: 'isolated'
 }
@@ -337,11 +339,11 @@ async function mirrorJarCookies(
   context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string, exchange: BrokerExchangeResult,
   lease: { readonly assignmentId?: string },
 ): Promise<void> {
-  const { session, runId, sessionGroupRole, forkFromRound } = site.brokerScope
+  const { session, runId, sessionGroupRole, forkFromRound, forkDial } = site.brokerScope
   // The jar the hop actually rode: a round lease's hop is keyed under the lease's worker (`brokerLeaseOf`).
   const assignmentId = lease.assignmentId ?? site.brokerScope.assignmentId
   try {
-    const scope = { ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole, forkFromRound }
+    const scope = { ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole, forkFromRound, forkDial }
     const cookies = site.broker.sessionCookiesForBrowser(scope, origin)
     if (context.clearCookies) {
       for (const name of jarDeletedMirrorCookieNames(exchange.setCookies ?? [], cookies)) await context.clearCookies({ name })
@@ -425,7 +427,7 @@ function emitJsChunk(site: WireTapSite, req: TappedRequest, exchange: Pick<Broke
  */
 interface CachedStaticChunk {
   readonly status: number
-  readonly mediaType: string
+  readonly contentType: string
   readonly headers: Record<string, string>
   readonly body: string
   readonly pageBody: string | Buffer
@@ -476,7 +478,7 @@ function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: Broker
   cache.chars += chars
   const headers = safeFulfillHeaders(page.headers)
   cache.entries.set(key.entry, {
-    status: exchange.status, mediaType: exchange.mediaType, headers, body: exchange.body, pageBody: page.body,
+    status: exchange.status, contentType: page.contentType, headers, body: exchange.body, pageBody: page.body,
     pageSecrets: page.secrets,
   })
 }
@@ -489,7 +491,7 @@ async function serveCachedStaticChunk(
   if (!hit) return false
   emitJsChunk(site, req, hit)
   admitVisitSecrets(site.secrets, hit.pageSecrets)
-  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.mediaType, body: hit.pageBody }).catch(() => undefined)
+  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.contentType, body: hit.pageBody }).catch(() => undefined)
   return true
 }
 
@@ -569,12 +571,13 @@ function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
     case 'admitted':
       return defined
     case 'guarded': {
-      const { runId, assignmentId, traceId, sessionGroupRole } = defined
+      const { runId, assignmentId, traceId, sessionGroupRole, forkDial } = defined
       return {
         ...(runId !== undefined ? { runId } : {}),
         ...(assignmentId !== undefined ? { assignmentId } : {}),
         ...(traceId !== undefined ? { traceId } : {}),
         ...(sessionGroupRole !== undefined ? { sessionGroupRole } : {}),
+        ...(forkDial !== undefined ? { forkDial } : {}),
         jarIsolation: 'isolated',
       }
     }
@@ -672,7 +675,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     await route.fulfill({
       status: exchange.status,
       headers: safeFulfillHeaders(page.headers, redirectTarget),
-      contentType: exchange.mediaType === 'unknown' ? 'application/octet-stream' : exchange.mediaType,
+      contentType: page.contentType,
       body: page.body,
     }).catch(() => undefined)
   } catch (err) {

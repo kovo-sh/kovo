@@ -665,6 +665,7 @@ describe('sendBrokerProveHop projects the live-seam exact wire view', () => {
     })
   const capture: BrokerRawCapture = {
     body: page,
+    rawBytes: Buffer.from(page),
     bodyTruncated: false,
     headers: wireHeaders,
     redactionSecrets: [],
