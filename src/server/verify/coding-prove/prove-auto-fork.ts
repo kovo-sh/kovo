@@ -2,8 +2,8 @@
  * Proof-round auto-fork (`layer: verify`): every proof round of a forkable lab runs its whole HTTP wire on ONE fresh fork
  * of `S_0`, so concurrent proofs never see each other's writes. The round's first canonical-origin hop, or an explicit
  * `kovo.fork(fn)`, whichever comes first, checks the fork out; both reach the same one, so `kovo.fork` is idempotent.
- * The fork serves the round's DB brackets (`roundDbUniverseOf` = `probe_fork`), role denials (`roundRoleWitnessesOf`) and
- * settlement, and is disposed when the round drains (`releaseRoundFork`).
+ * The fork serves the round's DB brackets (`roundDbUniverseOf` = `probe_fork`), role denials (`roundRoleWitnessesOf`),
+ * grant epochs (`roundEpochLedgerOf`) and settlement, and is disposed when the round drains (`releaseRoundFork`).
  *
  * A round stays on the live target only when the fork cannot carry it:
  *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
@@ -34,6 +34,7 @@ import {
 } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProveForkRoleWitnesses, ProveForkUniverse } from './prove-host-ports.ts'
+import { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -164,6 +165,7 @@ function installProveFork(
     fork,
     dial,
     roles: openForkRoles(core, fork.forkId),
+    epochs: new OriginStateEpochLedger(n => core.onCounter?.(n)),
   }
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
   if (entry === 'auto') core.onCounter?.(`${FORK_COUNTER}.prove_auto_checked_out`)
