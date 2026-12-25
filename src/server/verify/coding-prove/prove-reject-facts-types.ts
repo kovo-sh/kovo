@@ -56,6 +56,8 @@ export type RbacAliveProbeFact =
 export interface RolePremiseGapFacts {
   readonly kind: 'role_premise_gap'
   readonly probeMethod: string
+  /** The shared protocol decoder's read / write class of the probe (a `POST`-carried GraphQL `query` is a read). */
+  readonly probeIsReadOperation: boolean
   /** The probe's normalized path template (a target leaf, clipped at the rejection boundary). */
   readonly probePath: string
   /** The probe's acting persona id (the `--premise ... --as <id>` actor). */

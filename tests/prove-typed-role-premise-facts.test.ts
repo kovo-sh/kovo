@@ -22,6 +22,7 @@ const CODE = 'missing_role_restriction_premise'
 const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
   kind: 'role_premise_gap',
   probeMethod: 'PATCH',
+  probeIsReadOperation: false,
   probePath: '/api/boards/:id',
   probePersona: 'staff',
   denialWitnessCount: 1,
