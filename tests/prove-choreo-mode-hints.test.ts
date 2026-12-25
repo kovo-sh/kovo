@@ -165,7 +165,6 @@ describe('c) a read with no private-read custody carries its typed witness', () 
 })
 
 describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
-  // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('loopback: mutationCanary on attackerBaseline is a host gap (vulnerable + clean twin both reject)', async () => {
     const { app, prove } = await harness()
     const script = `
@@ -181,12 +180,10 @@ describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'write')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-      if (twin === 'vulnerable')
-        assert.equal(out.reasonCode, 'missing_mutation_canary', JSON.stringify(out))
+      assert.equal(out.reasonCode, 'missing_mutation_canary', `${twin}: ${JSON.stringify(out)}`)
       assert.doesNotMatch(out.hint ?? '', /mutation_canary_exchange_mismatch/, twin)
     }
   })
-
 })
 
 describe('d) a reflected canary is rejected by the kernel', () => {

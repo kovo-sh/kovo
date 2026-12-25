@@ -226,10 +226,7 @@ describe('missing-owner diagnostic with several victimCanary mints', () => {
 
   it('a sent formatted baseline id never stands in for an untransmitted seed', () => {
     const below: ProveCanaryMint = { ...mint('below'), plaintext: 'below', format: 'slug' }
-    const out = missingOwnerCanaryDiagnostic(
-      [mint('spare'), below],
-      [setup(['below'], 201)],
-    )
+    const out = missingOwnerCanaryDiagnostic([mint('spare'), below], [setup(['below'], 201)])
     assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted')
   })
 })

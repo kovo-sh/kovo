@@ -419,10 +419,7 @@ describe('tenancy family: rejection routing', () => {
       const r = result(confirmed, confirmed ? 'confirmed' : 'missing_attacker_baseline_control')
       const { ports, counters, calls } = fakePorts({ resettled: r })
       const armed = await autoArmTenancyRejection(replayed, ENABLED, ports)
-      assert.deepEqual(
-        armed,
-        confirmed ? { kind: 'settled', result: r } : { kind: 'kept' },
-      )
+      assert.deepEqual(armed, confirmed ? { kind: 'settled', result: r } : { kind: 'kept' })
       assert.deepEqual([counters, calls.resettle], [[`${prefix}.${outcome}`], 1])
     }
   })

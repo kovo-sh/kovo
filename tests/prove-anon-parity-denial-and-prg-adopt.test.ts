@@ -273,10 +273,10 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
       flash.hint,
       /^org_a setup #1 \[victimSetup\] HTTP 303 \(PRG\) has an echoing owner readback #2 \[-\] HTTP 200 that did not bind the victimCanary: it is the first request on that credential after the redirect/,
     )
-    const reflected = missingOwnerCanaryDiagnostic(
-      seed,
-      [setup, read(2, { pathAndQuery: '/projects/p-41?q=kovo_tc_1' })],
-    )
+    const reflected = missingOwnerCanaryDiagnostic(seed, [
+      setup,
+      read(2, { pathAndQuery: '/projects/p-41?q=kovo_tc_1' }),
+    ])
     assert.match(reflected.hint, /its own request carries the canary/)
     // No echo at all keeps the pinned redirect line.
     const none = missingOwnerCanaryDiagnostic(seed, [setup])

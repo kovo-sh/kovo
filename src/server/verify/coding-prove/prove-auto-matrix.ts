@@ -48,10 +48,7 @@ import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { declaredPersonaPrivilege, declaredPersonaRank } from './prove-persona-privilege.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
-import {
-  runPlantedReadRow,
-  type PlantedMatrixCellStatus,
-} from './prove-planted-matrix.ts'
+import { runPlantedReadRow, type PlantedMatrixCellStatus } from './prove-planted-matrix.ts'
 import type { MissingOwnerCanaryCode } from './prove-missing-owner-diagnostic.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'

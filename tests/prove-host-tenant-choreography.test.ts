@@ -611,21 +611,18 @@ describe('settlement probe and owner canary selectors', () => {
   it('victimSetup status is isolated from owner baseline sends', () => {
     const canaries: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
     const owner = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fa' }
-    const out = missingOwnerCanaryDiagnostic(
-      canaries,
-      [
-        ex({ ...owner, exchangeId: 'b', roleTag: 'baseline', status: 500, usedHandles: ['h1'] }),
-        ex({ ...owner, exchangeId: 's', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-        ex({
-          exchangeId: 'p',
-          actorPersona: 'org_b',
-          actorTenant: 'tenant-b',
-          credentialFingerprint: 'fb',
-          roleTag: 'probe',
-          status: 401,
-        }),
-      ],
-    )
+    const out = missingOwnerCanaryDiagnostic(canaries, [
+      ex({ ...owner, exchangeId: 'b', roleTag: 'baseline', status: 500, usedHandles: ['h1'] }),
+      ex({ ...owner, exchangeId: 's', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
+      ex({
+        exchangeId: 'p',
+        actorPersona: 'org_b',
+        actorTenant: 'tenant-b',
+        credentialFingerprint: 'fb',
+        roleTag: 'probe',
+        status: 401,
+      }),
+    ])
     assert.equal(out.reasonCode, 'setup_rejected_non2xx')
     assert.equal(out.hint, 'setup_rejected_non2xx: #2 [victimSetup] HTTP 422')
   })
@@ -642,38 +639,29 @@ describe('settlement probe and owner canary selectors', () => {
       usedHandles: [handle],
     })
     for (const mangled of [handle.toLowerCase(), handle.toUpperCase(), handle.slice(2, -2)]) {
-      const out = missingOwnerCanaryDiagnostic(
-        canaries,
-        [
-          baseline,
-          ex({
-            ...owner,
-            method: 'POST',
-            roleTag: 'victimSetup',
-            status: 400,
-            rawRequestBody: JSON.stringify({ slug: mangled }),
-          }),
-        ],
-      )
-      assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted', mangled)
-      assert.equal(
-        out.hint,
-        'victim_canary_handle_not_transmitted: #2 [victimSetup] HTTP 400',
-      )
-    }
-    const verbatim = missingOwnerCanaryDiagnostic(
-      canaries,
-      [
+      const out = missingOwnerCanaryDiagnostic(canaries, [
         baseline,
         ex({
           ...owner,
+          method: 'POST',
           roleTag: 'victimSetup',
           status: 400,
-          rawRequestBody: `{"a":"${handle}"}`,
-          usedHandles: [handle],
+          rawRequestBody: JSON.stringify({ slug: mangled }),
         }),
-      ],
-    )
+      ])
+      assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted', mangled)
+      assert.equal(out.hint, 'victim_canary_handle_not_transmitted: #2 [victimSetup] HTTP 400')
+    }
+    const verbatim = missingOwnerCanaryDiagnostic(canaries, [
+      baseline,
+      ex({
+        ...owner,
+        roleTag: 'victimSetup',
+        status: 400,
+        rawRequestBody: `{"a":"${handle}"}`,
+        usedHandles: [handle],
+      }),
+    ])
     assert.equal(
       verbatim.reasonCode,
       'setup_rejected_non2xx',

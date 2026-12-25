@@ -119,13 +119,10 @@ describe('a) a 3xx-only owner setup gets the PRG / redirect line', () => {
       assert.match(out.hint, new RegExp(`^org_a setup returned HTTP ${status} \\(PRG/redirect`))
       assert.equal(out.hint.split('\n').length, 1, 'one line')
     }
-    const mixed = missingOwnerCanaryDiagnostic(
-      seed,
-      [
-        ex({ exchangeId: 'a', roleTag: 'victimSetup', status: 302, usedHandles: ['h1'] }),
-        ex({ exchangeId: 'b', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-      ],
-    )
+    const mixed = missingOwnerCanaryDiagnostic(seed, [
+      ex({ exchangeId: 'a', roleTag: 'victimSetup', status: 302, usedHandles: ['h1'] }),
+      ex({ exchangeId: 'b', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
+    ])
     assert.equal(mixed.reasonCode, 'setup_rejected_non2xx')
     assert.equal(
       mixed.hint,

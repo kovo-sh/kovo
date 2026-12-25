@@ -85,10 +85,10 @@ describe('PRG fallback hint names the PRG recipe', () => {
   })
 
   it('a 307 then a 303 setup gets the PRG recipe for the 303', () => {
-    const out = missingOwnerCanaryDiagnostic(
-      seed,
-      [ex({ ...setupOf(307), seq: 0, exchangeId: 'r0' }), setupOf(303)],
-    )
+    const out = missingOwnerCanaryDiagnostic(seed, [
+      ex({ ...setupOf(307), seq: 0, exchangeId: 'r0' }),
+      setupOf(303),
+    ])
     assert.match(out.hint, /^org_a setup returned HTTP 303 .*complete the PRG as org_a/)
   })
 

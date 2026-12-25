@@ -4,9 +4,9 @@
  * answer; the host never refuses it as `sandbox_api_misuse`.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
+import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const TENANTS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
@@ -15,7 +15,7 @@ const TENANTS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b'
 async function harness(t: TestContext) {
   const notes = new Map<string, { id: string; body: string }>()
   const wire: string[] = []
-  const srv = createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
     const path = req.url ?? '/'
@@ -32,19 +32,16 @@ async function harness(t: TestContext) {
     }
     const note = notes.get(path.split('/').at(-1) ?? '')
     return note ? reply(200, note) : reply(404, { error: 'not_found' })
-  })
-  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  }
+  const app = await listenDisposable(t, (req, res) => void handle(req, res))
   const rt = await createSeamScanRuntime({
-    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    target: app.origin,
     personas: {
       org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
       org_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
     },
   })
-  t.after(async () => {
-    await rt.dispose()
-    await new Promise<void>(resolve => srv.close(() => resolve()))
-  })
+  t.after(() => rt.dispose())
   const prove = (idExpression: string) =>
     rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
