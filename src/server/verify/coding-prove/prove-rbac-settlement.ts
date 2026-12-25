@@ -16,8 +16,6 @@ import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projecto
 import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
 import { planned, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
-import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
-import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
   ProofScriptGuardAnchor,
   ProofScriptInput,
@@ -32,14 +30,14 @@ import type {
   IntraTenantRbacInput,
   IntraTenantRolePremise,
 } from '../../kernel/index.ts'
-import { toRbacExchange } from './prove-exchange-views.ts'
+import { kernelOrderOf, toRbacExchange } from './prove-exchange-views.ts'
 import {
   MISSING_ROLE_PREMISE_CODE,
   probeServedFactOf,
   rbacRejectHintHead,
 } from './prove-rbac-hints.ts'
 import { recordIntentReviewCell, type IntentReviewOutcome } from './prove-rbac-intent-sink.ts'
-import { afterPreRound, preRoundShift, type HostOrderFields } from './prove-host-order.ts'
+import { preRoundShift } from './prove-host-order.ts'
 import { tenancyRouteForOperation } from './prove-oracle-routing.ts'
 import { formattedDrawOf } from './prove-mint-formats.ts'
 import { decodedRequestOf, isTenantAttributedActor } from './prove-request-targets.ts'
@@ -59,6 +57,12 @@ import type { ProveKernelSnapshotPort } from './prove-host-core.ts'
 import { RETIRED_GUARD_ANCHOR, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import {
+  sealedFactReader,
+  sealedWitnessPlanesOf,
+  type ProofRoundEnvelope,
+  type SealedHopPlanes,
+} from './prove-round-envelope.ts'
 import {
   judgeRbacSmallDomainK6,
   type CausalDeltaClaim,
@@ -109,28 +113,16 @@ export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
     window: readonly RecordedProveExchange[],
     mode: 'read' | 'write',
   ) => ProveQuiesceWindow
-  /** The round as one refused-then-done judgment reads it, sealed on that judgment's own counters. */
-  readonly sealEnvelope: RbacRefusedThenDoneDeps['sealEnvelope']
-  /** BH83: the round's host event-order stamps of an exchange (kernel readback windows / chronology compare them). */
-  readonly hostOrder: (exchangeId: string) => HostOrderFields
   /**
-   * The run fact log's broker wire-auth custody plane of an exchange (`wireAuthCustodyPlane`): the kernel's principal /
-   * persona axes read it over the scrubbed header plane (slot-delta readback, `D_cal`, principal parity).
+   * The round as one judgment (tenant-wide or refused-then-done) reads it, sealed on that judgment's own counters: every
+   * hop's host order, broker wire-auth custody and egress arm identity.
    */
-  readonly wireAuthCustodyOf: (exchangeId: string) => WireAuthCustodyPlane
-  /** systemic-e448186a86: the run fact log's sealed broker arm identity of an exchange (`factLogArmIdentity`). */
-  readonly armIdentityOf: (exchangeId: string) => Readonly<HostArmIdentity>
+  readonly sealEnvelope: RbacRefusedThenDoneDeps['sealEnvelope']
   /**
    * Gap 2A W2 (M4c): the round's K6 `small_domain_transition` of a served write, armed for the causal kernel on its
    * outranked-peer `bound_denial` role-differential custody (`armRbacSmallDomainK6`).
    */
   readonly smallDomainK6: (claim: CausalDeltaClaim) => Promise<RbacSmallDomainK6>
-}
-
-/** One RBAC arm's sealed fact-log planes (`toKernel`): broker wire-auth custody and egress arm identity. */
-interface SealedRbacPlanes {
-  readonly wireAuthCustody: WireAuthCustodyPlane
-  readonly armIdentity: Readonly<HostArmIdentity>
 }
 
 /** One settled `intra_tenant_rbac` verdict (`retargetPeerTenancy` closes it into the outcome ADT). */
@@ -537,48 +529,53 @@ export async function settleProveIntraTenantRbac(
   const advisory = !premise && namedAnchor ? RETIRED_GUARD_ANCHOR : null
   if (advisory) deps.onCounter(`coding_prove.rbac.guard_anchor_fallthrough.${advisory.failedStage}`)
   else if (premise && namedAnchor) deps.onCounter('coding_prove.rbac.guard_anchor_superseded')
-  // Every live arm carries its sealed fact-log planes (wire-auth custody, egress arm identity), as its replay does.
-  const sealed = (id: string): SealedRbacPlanes => ({
-    wireAuthCustody: deps.wireAuthCustodyOf(id),
-    armIdentity: deps.armIdentityOf(id),
-  })
-  const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange & SealedRbacPlanes => ({
-    ...toRbacExchange(ex),
-    ...(merged ? { seq: merged.seqOf.get(ex.exchangeId) ?? ex.seq } : {}),
-    ...afterPreRound(deps.hostOrder(ex.exchangeId), merged?.roundShift ?? preRoundShift([])),
-    ...sealed(ex.exchangeId),
-  })
-  // Injected ledger witnesses are fact-log hops too: the same sealed planes, so no round pair mixes planes.
-  const injected = (merged?.injected ?? []).map(w => ({ ...w, ...sealed(w.exchangeId) }))
   // The JSON field / DOM leaf the host-recorded afterRead carries the minted marker in (never script-supplied).
   const readbackField =
     mutationMarker && afterRead
       ? markerReadbackFieldOf(afterRead, beforeRead, mutationMarker)
       : null
-  const { intra_tenant_rbac: projector } = GENERATED_ORACLE_PROJECTORS
-  const placed = {
-    probeExchange: toKernel(probe),
-    privilegedControlExchange: privControl && toKernel(privControl),
-    beforeReadExchange: beforeRead && toKernel(beforeRead),
-    afterReadExchange: afterRead && toKernel(afterRead),
-    controlExchanges: controlExchangesFor(premise, controlExchanges).map(toKernel),
-    anonExchanges: anonExchanges.map(toKernel),
+  const recorded = [...exchanges]
+  const witnessHops = merged?.injected ?? []
+  /** The kernel input over the round as `round` seals it: every arm carries its sealed planes, as its replay does. */
+  const rbacInputOf = (round: ProofRoundEnvelope): IntraTenantRbacInput => {
+    const factOf = sealedFactReader(round)
+    const shift = merged?.roundShift ?? preRoundShift([])
+    const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange & SealedHopPlanes => {
+      const order = factOf(ex.exchangeId)
+      return {
+        ...toRbacExchange(ex),
+        ...(merged ? { seq: merged.seqOf.get(ex.exchangeId) ?? ex.seq } : {}),
+        ...kernelOrderOf({ kind: 'shifted_witness', order, shift }, ex.exchangeId),
+        wireAuthCustody: order.wireAuthCustody,
+        armIdentity: order.armIdentity,
+      }
+    }
+    // Injected ledger witnesses are fact-log hops too: the same sealed planes, so no round pair mixes planes.
+    const injected = witnessHops.map(w => ({ ...w, ...sealedWitnessPlanesOf(round, w.exchangeId) }))
+    const { intra_tenant_rbac: projector } = GENERATED_ORACLE_PROJECTORS
+    const placed = {
+      probeExchange: toKernel(probe),
+      privilegedControlExchange: privControl && toKernel(privControl),
+      beforeReadExchange: beforeRead && toKernel(beforeRead),
+      afterReadExchange: afterRead && toKernel(afterRead),
+      controlExchanges: controlExchangesFor(premise, controlExchanges).map(toKernel),
+      anonExchanges: anonExchanges.map(toKernel),
+    }
+    const assembled = projector.assemble({
+      facts: slotFactsOf(projector.intentKeys, placed, [...injected, ...recorded.map(toKernel)]),
+      custody: {
+        premiseLedger: premise ? [premise] : [],
+        ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
+        ...(readbackField ? { readbackField } : {}),
+        hostMintLedger: [
+          ...rbacMarkerLedgerOf(markerMint, probe),
+          ...plantedOwnerLedgerOf(canaries, probe),
+        ],
+      },
+      anonControls: { kind: 'explicit' },
+    })
+    return liveInputOf(projector.family, assembled)
   }
-  const transcript = [...injected, ...exchanges.map(toKernel)]
-  const assembled = projector.assemble({
-    facts: slotFactsOf(projector.intentKeys, placed, transcript),
-    custody: {
-      premiseLedger: premise ? [premise] : [],
-      ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
-      ...(readbackField ? { readbackField } : {}),
-      hostMintLedger: [
-        ...rbacMarkerLedgerOf(markerMint, probe),
-        ...plantedOwnerLedgerOf(canaries, probe),
-      ],
-    },
-    anonControls: { kind: 'explicit' },
-  })
-  const rbacInput: IntraTenantRbacInput = liveInputOf(projector.family, assembled)
   // C93 M4: read vs write by the shared decoder's decoded operation (a POST-carried read is a read), never the verb.
   const probeOp = { ...probe, isReadOperation: decodedRequestOf(probe).isReadOperation }
   const quiesceMode = probeOp.isReadOperation ? 'read' : 'write'
@@ -586,13 +583,12 @@ export async function settleProveIntraTenantRbac(
     (e): e is RecordedProveExchange => e !== undefined,
   )
   const quiesceReject = quiesceWindowReject(deps.originQuiesce(window, quiesceMode), quiesceMode)
-  const recorded = [...exchanges]
   const denied =
     premise === null &&
     refused &&
     isTenantWideDenial({ probe, privControl, exchanges: recorded, mutationMarker })
   return besideProbeRtd((port, probeRtd) => {
-    const { kernel, kernelSnapshots, onCounter } = depsOn(deps, port)
+    const { kernel, kernelSnapshots, onCounter, sealEnvelope } = depsOn(deps, port)
     onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
     if (quiesceReject) {
       const code = machineCode('intra_tenant_rbac_rejected', quiesceReject)
@@ -612,6 +608,9 @@ export async function settleProveIntraTenantRbac(
       const note = probeRtd ? refusedThenDoneNote(probeRtd) : ''
       return rejectedSettlement(template, RBAC_PROBE_DENIED, hint + note)
     }
+    // Sealed in the kernel call's own turn: a guest cookie the run promoted since the last send is no guest credential.
+    const witnessIds = witnessHops.map(w => w.exchangeId)
+    const rbacInput = rbacInputOf(sealEnvelope(onCounter, witnessIds))
     const verdict = kernel.evaluateIntraTenantRbac(rbacInput)
     if (kernelSnapshots.kind === 'bound') kernelSnapshots.onRbacKernel(rbacInput, verdict)
     else onCounter(`coding_prove.kis_unavailable.${kernelSnapshots.reason}`)

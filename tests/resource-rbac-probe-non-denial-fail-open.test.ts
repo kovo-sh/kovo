@@ -5,6 +5,7 @@
  * denial: it stays an `open` coverage obligation (a flaky endpoint never reads as a verified denial).
  */
 import assert from 'node:assert/strict'
+import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { describe, test } from 'node:test'
 import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -122,7 +123,7 @@ function settle(xs: RecordedProveExchange[]) {
       },
     }),
     priorRunGrantEpochs: [],
-    hostOrder: () => ({ sentOrder: null, doneOrder: null }),
+    envelope: stubRoundEnvelope(xs),
     onCounter: n => void counters.push(n),
   })
   assert.equal(out.kind, 'settled')

@@ -334,14 +334,14 @@ function ledgerOf(r: Round, span: DbOwnerCreateSpan | null): SealedHostBindingLe
     routingHeaders: {},
     seedRows: [],
   }))
-  const order = new Map(r.exchanges.map(e => [e.id, e.order]))
-  const hostOrder = (id: string) => {
-    const o = order.get(id)
-    return { sentOrder: o?.[0] ?? null, doneOrder: o?.[1] ?? null }
-  }
+  const factExchanges = r.exchanges.map(({ id, order }) => ({
+    exchangeId: id,
+    sentOrder: order?.[0] ?? null,
+    doneOrder: order?.[1] ?? null,
+  }))
   return sealHostBindingLedger({
     kind: 'live',
-    source: { exchanges, hostOrder, personas },
+    source: { round: { exchanges, factExchanges }, personas },
     claims: [
       { kind: 'owner_create', create: r.create },
       ...(span ? [{ kind: 'db_create_span' as const, span }] : []),

@@ -5,6 +5,7 @@
  * seen at two distinct path levels still fails closed as `resource_scope_ambiguous`.
  */
 import assert from 'node:assert/strict'
+import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { describe, test } from 'node:test'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -164,7 +165,7 @@ function settle(k: Knobs = {}) {
       },
     }),
     priorRunGrantEpochs: [],
-    hostOrder: () => ({ sentOrder: null, doneOrder: null }),
+    envelope: stubRoundEnvelope(xs),
     onCounter: n => void counters.push(n),
   })
   if (out.kind !== 'settled') throw new Error(out.reason)

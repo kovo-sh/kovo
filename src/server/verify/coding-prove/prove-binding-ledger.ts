@@ -40,10 +40,12 @@ import {
 import { plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
+import { proveWireBodyScanText } from './prove-recorded-wire-body.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { pathSegmentsOf } from './prove-request-targets.ts'
 import { credentialStamp } from './prove-round-credential-custody.ts'
+import type { ProofRoundEnvelope, SealedRoundFact } from './prove-round-envelope.ts'
 import { isWireOk, mayHaveLandedWrite } from './support/wire-reading.ts'
 
 export type {
@@ -90,10 +92,14 @@ export interface BindingLedger {
   readonly refusals: readonly BindingLedgerRefusal[]
 }
 
-/** The host custody a ledger is opened over: the round's recorded exchanges, their host stamps, and the personas. */
+/** What a ledger reads of a sealed round envelope: its exchanges and each one's sealed host order. */
+export interface BindingLedgerRound extends Pick<ProofRoundEnvelope, 'exchanges'> {
+  readonly factExchanges: readonly Pick<SealedRoundFact, 'exchangeId' | keyof HostOrderFields>[]
+}
+
+/** The host custody a ledger is opened over: the sealed round and the personas. */
 export interface BindingLedgerSource {
-  readonly exchanges: readonly RecordedProveExchange[]
-  readonly hostOrder: (exchangeId: string) => HostOrderFields
+  readonly round: BindingLedgerRound
   readonly personas: readonly CodingProvePersonaInfo[]
 }
 
@@ -109,7 +115,8 @@ export type BindingLedgerStep =
       readonly refusal: BindingLedgerRefusal
     }
 
-function slotOf(e: RecordedProveExchange, o: HostOrderFields): ExchangeSlot {
+function slotOf(e: RecordedProveExchange, o: HostOrderFields | undefined): ExchangeSlot {
+  if (o === undefined) return { kind: 'unstamped' }
   const { sentOrder, doneOrder } = o
   if (sentOrder === null || doneOrder === null || !(sentOrder < doneOrder))
     return { kind: 'unstamped' }
@@ -118,15 +125,17 @@ function slotOf(e: RecordedProveExchange, o: HostOrderFields): ExchangeSlot {
 
 /** Open an empty ledger over host custody. A repeated exchange id is ambiguous custody and never resolves. */
 export function openBindingLedger(source: BindingLedgerSource): BindingLedger {
+  const { exchanges, factExchanges } = source.round
+  const orderOf = new Map(factExchanges.map(f => [f.exchangeId, f]))
   const slots = new Map<string, ExchangeSlot>()
-  for (const e of source.exchanges)
+  for (const e of exchanges)
     slots.set(
       e.exchangeId,
-      slots.has(e.exchangeId) ? { kind: 'ambiguous' } : slotOf(e, source.hostOrder(e.exchangeId)),
+      slots.has(e.exchangeId) ? { kind: 'ambiguous' } : slotOf(e, orderOf.get(e.exchangeId)),
     )
   return {
     slots,
-    exchanges: source.exchanges,
+    exchanges,
     personas: source.personas,
     entries: [],
     refusals: [],
@@ -210,11 +219,17 @@ function recordedCreate(l: BindingLedger, create: string, owner: PrincipalCustod
     : no('create_unrecorded', `exchange ${create} is no recorded owner_create of this owner`)
 }
 
+/** The body `e` put on the wire carries `value`: its recorded text, or any leaf of its sealed byte body (a file part). */
+const bodyCarries = (e: RecordedProveExchange, value: string): boolean =>
+  carriesCanaryBytes(e.rawRequestBody ?? e.requestBody ?? '', value) ||
+  (e.wireRequestBody !== undefined &&
+    carriesCanaryBytes(proveWireBodyScanText(e.wireRequestBody), value))
+
 /** The request planes of `e` that carry `value` in any recognised encoding. */
 function requestPlanes(e: RecordedProveExchange, value: string): LineagePlane[] {
   const planes: LineagePlane[] = []
   if (carriesCanaryBytes(e.pathAndQuery, value)) planes.push('target')
-  if (carriesCanaryBytes(e.rawRequestBody ?? e.requestBody ?? '', value)) planes.push('body')
+  if (bodyCarries(e, value)) planes.push('body')
   if (Object.values(e.rawRequestHeaders).some(v => carriesCanaryBytes(v, value)))
     planes.push('header')
   return planes

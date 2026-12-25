@@ -72,16 +72,16 @@ function sealChain(hops: readonly Hop[], childId: string) {
     { kind: 'owner_create', create: childId },
     ...containmentChainClaims(exchanges, child),
   ]
-  const order = new Map(exchanges.map((e, i) => [e.exchangeId, i]))
   const ledger = sealHostBindingLedger({
     kind: 'live',
     source: {
-      exchanges,
-      hostOrder: id => {
-        const i = order.get(id)
-        return i === undefined
-          ? { sentOrder: null, doneOrder: null }
-          : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
+      round: {
+        exchanges,
+        factExchanges: exchanges.map(({ exchangeId }, i) => ({
+          exchangeId,
+          sentOrder: 2 * i + 1,
+          doneOrder: 2 * i + 2,
+        })),
       },
       personas: [persona('alice'), persona('bob')],
     },
