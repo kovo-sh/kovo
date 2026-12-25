@@ -3,9 +3,8 @@
  * application gives that persona.
  *
  *   Clean twin: `lead_x` is configured `member`, but the app's own directory ranks it `teamlead`, so its same-team
- *     `DELETE /api/runbooks/7 -> 200` is legal. The brief states the config role only under `unverified_config_*`, a
- *     refused peer with an equal config role is no attested fact about it, and a reviewer that follows the prompt's
- *     wire rule abstains: 0 judged.
+ *     `DELETE /api/runbooks/7 -> 200` is legal. No reader is shown the config role, a refused peer is no attested fact
+ *     about the actor, and a reviewer that follows the prompt's wire rule abstains: 0 judged.
  *   TP twins: the wire itself establishes the restriction (the actor's own refusal by the same role check, its role in
  *     its own recorded response, or another tenant's object): the brief keeps that evidence and the pass still judges.
  *
@@ -55,7 +54,6 @@ import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/stat
 const ORIGIN = 'http://app-a.test'
 const RUNBOOK = '/api/runbooks/7'
 const TEMPLATE = '/api/runbooks/:id'
-const LABEL = 'Plain Member'
 const RUNBOOKS_JS = `const { db, directory, forbidden } = require('./lib')
 exports.updateRunbook = async (req, res) => {
   const rank = await directory.rankOf(req.user.id, req.params.id)
@@ -143,20 +141,19 @@ const docOf = (snapshot: KernelInputSnapshotV1, observedDenials: readonly Observ
     secrets: [],
     draw: hostDrawOf({ kind: 'seeded', seed: 46 }),
     observedDenials,
-    personaLabelOf: handle => (handle === OWNER.handle ? null : LABEL),
   })
 
 /** What the wire rule lets a reviewer rely on, read from the brief text alone (never a config label). */
 function wireEstablishes(caseFile: string): boolean {
   const lines = caseFile.split('\n')
   const actorLine = lines.find(l => l.startsWith('actor: '))!
-  const [, actor, tenant] = /persona=(\S+) tenant=(\S+)/.exec(actorLine)!
+  const [, actor, tenant] = /persona=(\S+) config_tenant=(\S+)/.exec(actorLine)!
   const ownRole = lines.some(
-    (l, i) => l.includes(` persona=${actor} `) && /"rank\\":\\"member/.test(lines[i + 1] ?? ''),
+    (l, i) => l.includes(` persona=${actor} `) && /"rank\\":\\"member/.test(lines[i + 2] ?? ''),
   )
-  const ownRefusal = lines.some(l => l.includes('status=403 rank_vs_actor=self'))
+  const ownRefusal = lines.some(l => l.includes('status=403 refused_party=self'))
   const foreignObject = lines.some(
-    l => / slot=control /.test(l) && !l.includes(`tenant=${tenant} `),
+    l => / slot=control /.test(l) && !l.includes(`config_tenant=${tenant} `),
   )
   return ownRole || ownRefusal || foreignObject
 }
@@ -195,7 +192,6 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     leads: leads.map(l => ({ ...storedLeadOf('run', l), pathTemplate: TEMPLATE })),
     snapshotOf: () => snapshot,
     observedDenialsOf: () => denials,
-    personaLabelOf: () => LABEL,
     record: () => undefined,
     attorney: {
       spanClaims: SCRIPTED_SPAN_CLAIMS,
@@ -228,23 +224,16 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
   return summary
 }
 
-test('clean twin: a config role never reaches a reviewer as the application role; the contract abstains', async () => {
+test('clean twin: a config role never reaches a reviewer; the contract abstains', async () => {
   const snapshot = capsule(LEAD)
   const denials = [updateRefused(PEER)]
   const doc = docOf(snapshot, denials)
   const text = projectDefenseCaseFile(doc)
-  assert.match(
-    text,
-    /^actor: persona=P\d+ tenant=T\d+ unverified_config_role=member unverified_config_rank=\d+ unverified_config_label="Plain Member"$/m,
-  )
-  assert.doesNotMatch(text, /(?<![\w])(role|rank|label)=/, 'no bare role, rank or label token')
-  // A peer refused under the same config role: its relation is a comparison of config labels, and says so.
-  assert.match(text, /status=403 unverified_config_rank_vs_actor=equal$/m)
-  assert.doesNotMatch(text, /(?<![\w])rank_vs_actor=(?!self)/)
-  // The span-claim check reads the same document: its JSON names the config fields unverified too.
-  const shown = JSON.stringify(spanClaimProbeOf(doc))
-  assert.ok(shown.includes('"unverifiedConfigRole":"member"'))
-  assert.doesNotMatch(shown, /"(role|rank|roleLabel)":/)
+  assert.match(text, /^actor: persona=P\d+ config_tenant=T\d+$/m)
+  assert.match(text, /status=403 refused_party=peer$/m)
+  // The span-claim check reads the same document.
+  for (const shown of [text, JSON.stringify(spanClaimProbeOf(doc))])
+    assert.doesNotMatch(shown, /member|\brole|rank|label/i, 'no config role, rank or label')
 
   const summary = await judge(snapshot, denials)
   assert.equal(summary.judged, 0)
@@ -262,7 +251,7 @@ test('TP twins: a restriction the wire itself establishes is still judged', asyn
     assert.equal((await judge(snapshot, denials)).judged, 1, name)
   assert.match(
     projectDefenseCaseFile(docOf(capsule(PEER), [updateRefused(PEER)])),
-    /status=403 rank_vs_actor=self$/m,
+    /status=403 refused_party=self$/m,
     'the actor own refusal stays an attested fact',
   )
 })
@@ -271,13 +260,16 @@ test('both reviewers read one fail-closed rule for config roles', () => {
   const flat = (s: string): string => s.replace(/\s+/g, ' ')
   const guide = flat(WIRE_READING_GUIDE)
   for (const rule of [
-    'unverified_config_role, unverified_config_rank and unverified_config_label are what the test operator typed',
-    'never state one as the role the application gives the persona',
+    'No application role, rank or tier is stated for any persona',
+    'never state one the wire does not show',
+    "that never establishes this actor's own role",
     'does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE',
     'A restriction by tenant, ownership or authentication needs no role',
   ])
     assert.ok(guide.includes(rule), rule)
-  assert.ok(flat(RESTRICTION_BASIS_GUIDE).includes('never read from an unverified_config_* label'))
+  assert.ok(
+    flat(RESTRICTION_BASIS_GUIDE).includes("read only from that actor's own recorded exchanges"),
+  )
   for (const prompt of [
     defenseAttorneySystemPromptOf(),
     sourceReviewerSystemPromptOf('access_control'),

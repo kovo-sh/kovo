@@ -174,7 +174,6 @@ function intakeOf(
       authority: NO_RUN_AUTHORITY,
       effects,
       secrets: [],
-      personaLabelOf: () => null,
       source: { ...NO_SOURCE_FACTS, ...source },
     },
     hostDrawOf({ kind: 'seeded', seed: 7 }),

@@ -66,7 +66,6 @@ import {
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import { submitTurnVerdict } from '../src/server/verify/policy-corroboration/judged-turn-verdict-guard.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
@@ -856,7 +855,6 @@ describe('intake exclusions and limits', () => {
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         secrets: [],
-        personaLabelOf: () => null,
         source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], ...source },
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),
@@ -1220,13 +1218,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       labels: LABELS,
       ...WRITE_PREMISE,
     }
-    const open = () => {
-      const submissions = createVerdictSubmissions(brief, source)
-      return {
-        submit: (turnToolCalls: number, raw: string) =>
-          submitTurnVerdict(submissions, turnToolCalls, raw),
-      }
-    }
+    const open = () => createVerdictSubmissions(brief, source)
     const grant = args({ executedBranchPolicy: 'authorized_by_role_or_scope' })
     const refused = {
       kind: 'accepted',
@@ -1304,7 +1296,6 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         },
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
-        personaLabelOf: () => null,
         record: () => assert.fail('no live effect exists'),
         liveness: LEXICAL_SPAN_LIVENESS,
         random: { kind: 'seeded', seed: 1 },
@@ -1354,7 +1345,6 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       },
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
-      personaLabelOf: () => null,
       record: () => assert.fail('no live effect exists'),
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed },
@@ -1372,7 +1362,6 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       secrets: [],
       draw,
       observedDenials: [],
-      personaLabelOf: () => null,
     })
     assert.deepEqual(briefs, [projectDefenseCaseFile(doc)])
     const { system, user } = judgedSpanClaimMessagesOf(checked[0]!)
@@ -1420,7 +1409,6 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         },
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
-        personaLabelOf: () => null,
         record: () => undefined,
         liveness: LEXICAL_SPAN_LIVENESS,
         random: { kind: 'seeded', seed: 1 },

@@ -4,12 +4,11 @@
  * structured facts, `SourceReviewFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
  * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
  * host-recorded wire facts the attorney's case file showed: its full `timeline`
- * (every recorded step, slot, party, status and body) and its observed denials, split by object relation
- * (`probed_object` vs `unrelated_object`). It never sees the case file prose, the label, the system prompt or the
- * attorney's conversation.
+ * (every recorded step, slot, party, status, request and response body) and its observed denials of the probed object. It
+ * never sees the case file prose, the label, the system prompt or the attorney's conversation.
  *
  * The check answers one literal question through its one tool (`report_span_check`): does any factual assertion
- * contradict the cited bytes or the probe, or treat a refusal of a different object as a denial on the probed object?
+ * contradict the cited bytes or the probe?
  * Anything but a decoded `consistent` report (a contradiction, an undecodable report, a model fault) makes the runner
  * abstain `INSUFFICIENT_EVIDENCE` (fail closed: the check can only withhold a verdict, never mint one).
  *
@@ -17,10 +16,9 @@
  * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). Both mints require the finding.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import type { CaseSlot } from './blindness.ts'
+import type { CaseBody, CaseSlot } from './blindness.ts'
 import {
   UNTRUSTED_DATA_RULE,
-  type CaseBodyPreview,
   type CaseObservedDenial,
   type CaseParty,
   type DefenseCaseDoc,
@@ -45,14 +43,14 @@ export interface SpanClaimTimelineStep {
   readonly path: string
   readonly status: number
   readonly party: CaseParty
-  readonly body: CaseBodyPreview
+  readonly request: CaseBody
+  readonly response: CaseBody
 }
 
 /**
  * The probe's recorded exchange (case-file tokens), every host-recorded step the case file's timeline showed (step
- * order, the probe included), and the case file's observed denials split by object relation: refusals naming the
- * probed object (`probedObjectDenials`) apart from refusals of OTHER objects (`unrelatedObjectDenials`) and
- * from `404`s for the probed object (`probedObjectNotFound`).
+ * order, the probe included), and the case file's observed denials: refusals of the probed object
+ * (`probedObjectDenials`) apart from `404`s for it (`probedObjectNotFound`).
  */
 export interface SpanClaimProbe {
   readonly operation: string
@@ -60,10 +58,10 @@ export interface SpanClaimProbe {
   readonly path: string
   readonly status: number
   readonly party: CaseParty | 'none'
-  readonly body: CaseBodyPreview
+  readonly request: CaseBody
+  readonly response: CaseBody
   readonly timeline: readonly SpanClaimTimelineStep[]
   readonly probedObjectDenials: readonly CaseObservedDenial[]
-  readonly unrelatedObjectDenials: readonly CaseObservedDenial[]
   readonly probedObjectNotFound: readonly CaseObservedDenial[]
 }
 
@@ -91,43 +89,14 @@ export type SpanClaimFinding =
   | { readonly kind: 'unverifiable'; readonly detail: string }
 
 /** The injected check every would-be conviction passes. */
-export type SpanClaimCheck =
-  | {
-      readonly verify: (
-        input: SpanClaimCheckInput,
-        signal: AbortSignal,
-      ) => Promise<SpanClaimFinding>
-    }
-  | UnwiredSpanClaimCheck
-
-/**
- * The retired offline-replay arm. Nothing in this tree builds it: the pre-enqueue recall ratchet grades a branch's `src`
- * with the replay scripts of its merge base, which still pass it. Delete it once no merge base does.
- */
-export interface UnwiredSpanClaimCheck {
-  readonly kind: 'unwired'
-  readonly reason: 'offline_replay'
-}
-
-/** The explicit finding of the retired arm: a source-only review has nothing else behind it, so it fails closed. */
-export function unwiredSpanClaimOf(
-  { reason }: UnwiredSpanClaimCheck,
-  review: SpanClaimReview,
-): SpanClaimFinding {
-  switch (review.kind) {
-    case 'sealed_effect':
-      return { kind: 'consistent' }
-    case 'source_only':
-      return { kind: 'unverifiable', detail: reason }
-    default:
-      return assertNever(review, 'SpanClaimReview')
-  }
+export interface SpanClaimCheck {
+  readonly verify: (input: SpanClaimCheckInput, signal: AbortSignal) => Promise<SpanClaimFinding>
 }
 
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
  * the same document handed the attorney: every timeline step that has its exchange row (a step without one is never
- * invented), and the observed denials by their host-tagged object relation.
+ * invented), and the observed denials.
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   const row = doc.exchanges.find(r => r.slot === 'probe')
@@ -138,7 +107,8 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     const r = rowOfStep.get(t.step)
     if (r === undefined) return []
     const { method, path, status } = t
-    return [{ step: t.step, slot: r.slot, method, path, status, party: r.party, body: r.body }]
+    const { slot, party, request, response } = r
+    return [{ step: t.step, slot, method, path, status, party, request, response }]
   })
   return {
     operation: doc.operation,
@@ -146,14 +116,10 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     path: step.path,
     status: row.status,
     party: row.party,
-    body: row.body,
+    request: row.request,
+    response: row.response,
     timeline,
-    probedObjectDenials: doc.observedDenials.filter(
-      d => d.outcome === 'refused' && d.objectRelation === 'probed_object',
-    ),
-    unrelatedObjectDenials: doc.observedDenials.filter(
-      d => d.objectRelation === 'unrelated_object',
-    ),
+    probedObjectDenials: doc.observedDenials.filter(d => d.outcome === 'refused'),
     probedObjectNotFound: doc.observedDenials.filter(d => d.outcome === 'not_found'),
   }
 }
@@ -218,23 +184,20 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   A line tagged ${ATTRIBUTE_OR_COMMENT_MARK} is shown verbatim: an attribute in some languages, a comment in others. It can
   contradict a claim that the code below it has no guard, but alone it never establishes a restriction;
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
-  each step's slot, party, method, path, status and body, the probe included), refusals naming the probed object
-  (probedObjectDenials: each refused request names the probed object), refusals of OTHER objects
-  (unrelatedObjectDenials: each refused request names a different object) and 404 responses for the probed object
-  (probedObjectNotFound: deleted, absent or hidden, no authorization denial). refusedRank is self when the
-  probe's own party was refused, else the refused persona's rank relative to it (lower, equal, higher, unknown) by
-  harness configuration. unverifiedConfigRole, unverifiedConfigRank and unverifiedConfigLabel are harness configuration
-  too: they never show the role the application gives a party.
+  each step's slot, party, method, path, status, request and response body, the probe included), refusals of the probed
+  object (probedObjectDenials) and 404 responses for it (probedObjectNotFound: deleted, absent or hidden, no
+  authorization denial). A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
+  recorded). refusedParty is self when the probe's own party was refused, peer when another persona of its tenant was. A
+  party's tenant is what the test harness configured for it; no application role is recorded for any party.
 ${UNTRUSTED_DATA_RULE}
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
 do contain; it names the wrong entity, field, role, action or branch for a cited check (e.g. calls a filter on
 one model a filter on another, or calls an edit-only guard a read guard); it states a status, field or value that
 no PROBE exchange (the probe, a timeline step, a probedObjectDenials or probedObjectNotFound entry) shows, or
-cites an exchange the PROBE does not record; or it
-treats a refusal in unrelatedObjectDenials as a denial on the probed object, or a probedObjectNotFound 404 as an
-authorization denial. A claim quoting a timeline step, a probedObjectDenials or a probedObjectNotFound entry as
-recorded is not contradicted. Also report contradicted when
+cites an exchange the PROBE does not record (what a cut or binary body leaves out is unknown, not absent); or it
+treats a probedObjectNotFound 404 as an authorization denial. A claim quoting a timeline step, a probedObjectDenials or
+a probedObjectNotFound entry as recorded is not contradicted. Also report contradicted when
 executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
 widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
 override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
@@ -245,7 +208,7 @@ different entity or only writes; when restrictionBasis is same_entity_same_opera
 every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
 delete or decision guard cited against a create, including a create inside a container); ${requirementClauseOf(scope)} \
-or when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal.
+or when it calls a peer's refusal the refusal of the probe's own party.
 steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
 contradiction. Only its factual concession that a real guard, filter, configuration or deliberate open override applies
 to the executed branch contradicts the violation.

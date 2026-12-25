@@ -37,7 +37,6 @@ import type { GridRoute } from '../engine/proxy-grid.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { LEAD_ACQUITTED_EVENT } from '../engine/coding-swarm/source-leads.ts'
-import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -51,7 +50,6 @@ import {
   type SourceAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
-import { submitTurnVerdict } from '../verify/policy-corroboration/judged-turn-verdict-guard.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
 import type { DefenseAttorneyReply } from '../verify/policy-corroboration/reviewer-reply.ts'
 import type { SettledSourceEvidence } from '../verify/policy-corroboration/tier3-verdict-mint.ts'
@@ -498,12 +496,6 @@ export async function startTier2JudgedPass(
         snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, session.personas),
         authority: evidence.authority,
         observedDenialsOf: observedDenialsIn(routes),
-        personaLabelOf: handle => {
-          const persona = session.personas.get(handle)
-          return persona === undefined
-            ? null
-            : personaLabelOf(persona.roleLabel, [persona.secret, ...(persona.secretHistory ?? [])])
-        },
         record,
         onAbstain,
         attorney,
@@ -606,7 +598,7 @@ export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBi
       brief,
       {
         submit: (turnToolCalls, raw) => {
-          const checked = submitTurnVerdict(submissions, turnToolCalls, raw)
+          const checked = submissions.submit(turnToolCalls, raw)
           return checked.kind === 'accepted'
             ? { kind: 'accepted', end: checked.invocation }
             : { kind: 'rejected', toolResult: checked.toolResult }

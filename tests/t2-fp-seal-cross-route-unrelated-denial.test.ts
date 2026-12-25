@@ -4,7 +4,7 @@
  *      control, with zero host-minted canaries and only UNRELATED sibling refusals (`/api/v1/items/1`,
  *      `/api/v1/items/1/documents`): the thin wire sees only a status, so it is reviewed from source alone and
  *      a sycophant conviction never settles `judged`; the unrelated refusals never reach the case file;
- *   2. a same-operation authenticated 403 keeps the `OTHER objects` section;
+ *   2. a same-operation authenticated 403 changes nothing there: a refusal of another object reaches no reader;
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
@@ -108,8 +108,8 @@ const decoy = (
 const refusal = (routeTemplate: string, path: string, status: number): ObservedDenialFact => ({
   method: 'GET',
   routeTemplate,
-  refused: { persona: { handle: 'viewer_a', role: 'viewer', tenantRef: 't-1' }, path, status },
-  served: { persona: { handle: 'admin_a', role: 'admin', tenantRef: 't-1' }, path, status: 200 },
+  refused: { persona: { handle: 'viewer_a', tenantRef: 't-1' }, path, status },
+  served: { persona: { handle: 'admin_a', tenantRef: 't-1' }, path, status: 200 },
 })
 
 /** Refusals of objects the search probe never named (shared object ids: 0). */
@@ -176,7 +176,6 @@ async function passOf(
     leads: [storedLead],
     snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
     observedDenialsOf: () => denials,
-    personaLabelOf: () => null,
     record: l => void recorded.push(l.id),
     attorney: {
       spanClaims: SCRIPTED_SPAN_CLAIMS,
@@ -201,7 +200,6 @@ const caseFileOf = (snapshot: KernelInputSnapshotV1, denials: readonly ObservedD
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
       observedDenials: denials,
-      personaLabelOf: () => null,
     }),
   )
 
@@ -220,13 +218,13 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
     assert.deepEqual(summary.sourceOnly, ['lead-search'])
   })
 
-  it('unrelated cross-route refusals never reach the case file without a same-operation authenticated 401/403', () => {
+  it('unrelated cross-route refusals never reach the case file', () => {
     const text = caseFileOf(decoy(), UNRELATED)
     assert.ok(!text.includes('/api/v1/items'), 'no unrelated refusal is projected')
     assert.ok(!text.includes('observed denials'), 'no observed-denial section at all')
   })
 
-  it('with a same-operation authenticated 403, an unrelated-object refusal is shown in its own section', () => {
+  it('a same-operation authenticated 403 does not let an unrelated-object refusal in', () => {
     const sameOpDenied = decoy({
       facts: [
         fact('p', 'viewer_a', 200),
@@ -236,7 +234,7 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
         ...rankedAbove(fact('c2', 'editor_a', 403), fact('p', 'viewer_a', 200)),
       ],
     })
-    assert.ok(caseFileOf(sameOpDenied, UNRELATED).includes('observed denials of OTHER objects'))
+    assert.ok(!caseFileOf(sameOpDenied, UNRELATED).includes('/api/v1/items'))
   })
 })
 

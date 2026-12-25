@@ -5,6 +5,7 @@
  * Every close is the real `closeRunSession` over a composed run session, the real `Store`, sealed capsules and a git
  * intake; only the attorney (the external model edge) is scripted.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -157,7 +158,7 @@ async function scan(t: TestContext) {
               kind: 'bound',
               model: 'scripted',
               port: {
-                spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+                spanClaims: SCRIPTED_SPAN_CLAIMS,
                 argue: (brief, signal) => {
                   argued.push(brief.leadId)
                   return argue(brief, signal)

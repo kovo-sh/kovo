@@ -643,7 +643,6 @@ function runChain(
     secrets: [],
     draw,
     observedDenials: denials,
-    personaLabelOf: () => null,
   })
   const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
   const labels: LabelPermutation = [a!, b!, c!]
@@ -840,28 +839,15 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
           `${hint}: a genuine vulnerable shape must settle judged`,
         )
         tally.positivesJudged++
-        const relations = r.doc.observedDenials.map(d => d.objectRelation)
+        const shown = r.doc.observedDenials.length
         switch (kind) {
           case 'same_op_authenticated_denial':
-            // With a restricting same-op peer refusal, a same-tenant peer's unrelated refusal is projected (tagged
-            // apart); another tenant's refusal is never this actor's (the `selectDenials` peer filter).
-            assert.equal(
-              relations.includes('unrelated_object'),
-              wire.denials.some(
-                d => d.refused.persona.tenantRef === 't-1' && d.refused.status !== 404,
-              ),
-              `${hint}: unrelated section shown iff a same-tenant peer was refused (never a 404)`,
-            )
+          case 'counterparty_canary':
+            assert.equal(shown, 0, `${hint}: a refusal of another object reached the case file`)
             break
           case 'probed_object_refusal':
             assert.equal(r.probedObjectRefused, true, hint)
-            assert.ok(relations.includes('probed_object'), `${hint}: probed-object refusal shown`)
-            break
-          case 'counterparty_canary':
-            assert.ok(
-              !relations.includes('unrelated_object'),
-              `${hint}: no unrelated refusal shown`,
-            )
+            assert.ok(shown > 0, `${hint}: probed-object refusal shown`)
             break
           default:
             kind satisfies never

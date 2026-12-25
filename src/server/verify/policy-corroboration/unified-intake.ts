@@ -125,6 +125,9 @@ export type SourceOnlyOrigin =
   | {
       readonly kind: 'kernel_reject'
       readonly lead: StoredVerificationLead
+      /** The lead under the declared route its probe names, and the sibling denials recorded on its origin. */
+      readonly caseLead: CaseLead
+      readonly observedDenials: readonly ObservedDenialFact[]
       readonly snapshot: KernelInputSnapshotV1
       readonly witness: SourceEvidenceWireWitness
       readonly interference: RunInterference
@@ -232,7 +235,6 @@ export interface UnifiedIntakeInput {
   /** What the run did to its principals' authority; every witness is settled under it, once. */
   readonly authority: RunAuthority
   readonly secrets: readonly NamedSecret[]
-  readonly personaLabelOf: (handle: string) => string | null
   readonly source: SourceReviewFactsOfRun
 }
 
@@ -329,7 +331,8 @@ function refutesOnWire(reason: ThinWireRefusalReason): boolean {
 interface UnprovedLead {
   readonly kind: 'unproved'
   readonly lead: StoredVerificationLead
-  readonly witness: LeadWitness
+  readonly witness: SettledWitness
+  readonly observedDenials: readonly ObservedDenialFact[]
   readonly complete: boolean
   readonly unproved: string
   readonly interference: RunInterference
@@ -384,7 +387,15 @@ function decideLead(
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
   const unproved = (why: string, interference: RunInterference = { kind: 'none' }): LeadDecision =>
     veto === undefined
-      ? { kind: 'unproved', lead, witness, complete, unproved: why, interference }
+      ? {
+          kind: 'unproved',
+          lead,
+          witness,
+          observedDenials,
+          complete,
+          unproved: why,
+          interference,
+        }
       : refused(veto)
   // One polluted witness keeps the lead out of Tier 2: a cleaner attempt on the same operation never argues around it.
   const [pollution] = settled.flatMap(w => w.pollution ?? [])
@@ -422,7 +433,6 @@ function decideLead(
             secrets: input.secrets,
             draw,
             observedDenials,
-            personaLabelOf: input.personaLabelOf,
           }),
           effect: thinWire.effect,
           bearing: thinWire.bearing,
@@ -499,7 +509,7 @@ function settledExclusionOf(
 
 function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): SourceDecision {
   const { id, vulnClass } = u.lead
-  const { ref, snapshot } = u.witness
+  const { ref, snapshot, caseLead } = u.witness
   if (!u.complete) return excluded(id, 'snapshot_unresolved')
   // The argued capsule's own provenance: an alternate never borrows the reject code of the lead's first attempt.
   if (ref.kind !== 'sealed' || ref.admitClass === null || ref.rejectCode === null)
@@ -520,6 +530,8 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
       origin: {
         kind: 'kernel_reject',
         lead: u.lead,
+        caseLead,
+        observedDenials: u.observedDenials,
         snapshot,
         witness: { leadId: id, kisSnapshotId, admitClass, rejectCode },
         interference: u.interference,

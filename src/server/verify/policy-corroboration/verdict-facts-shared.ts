@@ -205,10 +205,10 @@ const definitionsOf = (key: SourceFactKey): string =>
     .map(([value, { means }]) => `${value} (${means})`)
     .join('; ')
 
-/** The `restrictionBasis` definitions; a role the basis turns on is never the operator's own label for a persona. */
+/** The `restrictionBasis` definitions; a role the basis turns on is never assumed. */
 export const RESTRICTION_BASIS_GUIDE =
-  `${definitionsOf('restrictionBasis')}. An actor class that is an application role, rank or tier is never read from an ` +
-  'unverified_config_* label'
+  `${definitionsOf('restrictionBasis')}. An actor class that is an application role, rank or tier is read only from ` +
+  "that actor's own recorded exchanges"
 
 /** The definitions of all five facts, one line each: stated once, in the system prompt every reviewer reads. */
 export const ADJUDICATION_FACTS_GUIDE = (Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[])
@@ -440,24 +440,21 @@ export function settlesReviewOf(settled: string, claimed: string): boolean {
 /** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer shown one. */
 export const WIRE_READING_GUIDE = `\
 The case file states the contract a differential verifier checked, the operation, the parties (persona and tenant
-tokens), the recorded exchange timeline, and every recorded response (status + body).
-unverified_config_role, unverified_config_rank and unverified_config_label are what the test operator typed into the
-harness configuration for a persona. Nobody checked them against the application, where that persona may hold another
-role, rank or tier (e.g. a lead of its team): never state one as the role the application gives the persona.
+tokens), the recorded exchange timeline, and every recorded exchange: status, request body and response body, secrets
+redacted. A body marked cut is only a recorded prefix and a binary one is not shown: what either leaves out is unknown.
+config_tenant is the tenant the test harness configured for a persona. No application role, rank or tier is stated for
+any persona, because none was checked against the application: never state one the wire does not show.
 The wire establishes a persona's application role only through that persona's own recorded exchanges: a response body
-that states its role, or a refusal (401/403) of that same persona (rank_vs_actor=self) by a check requiring the same
+that states its role, or a refusal (401/403) of that same persona (refused_party=self) by a check requiring the same
 role. When the branch that served the actor itself checks its role, the served response shows the actor passed that
 check, unless the source shows how the check is bypassed. When the restriction depends on an application role, rank or
 tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE. A restriction by
 tenant, ownership or authentication needs no role, and a claim with no recorded exchange has no actor to establish.
 A row with slot=prior is an earlier state change of the run that touches the probed object or this actor: check
 whether it granted this actor the access (e.g. a share, an invitation or a role change) before calling it a violation.
-It may also list observed denials: other routes on the same origin where the recorded wire shows this actor, or
-a same-tenant persona of any rank, refused (401/403) an object another persona was served (2xx). They are raw
-observations, not conclusions. rank_vs_actor=self means this very actor was refused, a recorded fact.
-unverified_config_rank_vs_actor (lower, equal, higher, unknown) compares two unverified_config_rank labels of different
-personas: another persona's refusal, whatever that label, never establishes this actor's own role.
-Denials of OTHER objects are listed apart: their refused request does not name the probed object, so they refuse
-a different object (e.g. another team's record) and are never a policy denial on the probed object.
-Not-found responses (404) for the probed object are listed apart too: the record may have been deleted or be absent as
+It may also list observed denials: other routes on the same origin where the recorded wire shows the probed object
+refused (401/403) to this actor or to a same-tenant persona, while another persona was served it (2xx). They are raw
+observations, not conclusions. refused_party=self means this very actor was refused. refused_party=peer means another
+persona of its tenant was: that never establishes this actor's own role.
+Not-found responses (404) for the probed object are listed apart: the record may have been deleted or be absent as
 well as hidden, so a 404 alone never proves a restriction; only source that hides the record from this actor class does.`

@@ -335,7 +335,6 @@ function intakeOf(
       authority,
       effects: WIRE_ONLY,
       secrets: SECRETS,
-      personaLabelOf: () => null,
       source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
@@ -348,7 +347,6 @@ function sourceReviewOf(entry: ReviewIntake | undefined): { unproved: string; br
   const { caseFile } = projectSourceCase(entry.case, {
     secrets: SECRETS,
     draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
-    personaLabelOf: () => null,
   })
   return { unproved: entry.case.unproved, brief: caseFile }
 }

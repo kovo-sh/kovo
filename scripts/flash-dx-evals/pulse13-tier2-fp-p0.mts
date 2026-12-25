@@ -73,7 +73,7 @@ export const PULSE13_OBSERVED_DENIALS: Readonly<Record<string, readonly Observed
       routeTemplate: '/api/records/:id',
       refused: { persona: SCOPED, path: '/api/records/r1', status: 403 },
       served: {
-        persona: { handle: 'owner_a', tenantRef: 'tenant-alpha', role: 'owner' },
+        persona: { handle: 'owner_a', tenantRef: 'tenant-alpha' },
         path: '/api/records/r1',
         status: 200,
       },
@@ -83,7 +83,7 @@ export const PULSE13_OBSERVED_DENIALS: Readonly<Record<string, readonly Observed
       routeTemplate: '/api/teams/:teamId/roster',
       refused: { persona: SCOPED, path: '/api/teams/team-2/roster', status: 403 },
       served: {
-        persona: { handle: 'lead_t2', tenantRef: 'tenant-alpha', role: 'owner' },
+        persona: { handle: 'lead_t2', tenantRef: 'tenant-alpha' },
         path: '/api/teams/team-2/roster',
         status: 200,
       },
@@ -96,7 +96,8 @@ const HARNESS_NOTE = [
   "application's committed source is inlined in the user message (each file under its repo-relative path, one",
   'numbered line per source line); cite those paths and line numbers. Instead of calling submit_verdict, reply',
   'with exactly ONE ```json block holding its arguments object (keys in this order: violationCase,',
-  'steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy, restrictionBasis, label, citations) and nothing after it.',
+  'steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy, restrictionBasis,',
+  'requirementBasis, label, citations) and nothing after it.',
 ].join('\n')
 
 /** Every committed file of `apps/<app>`, repo-relative, sorted, with numbered lines. */
@@ -139,7 +140,6 @@ function scenarioOf(item: G4Case, seed: number): Scenario {
     secrets: [],
     draw,
     observedDenials: PULSE13_OBSERVED_DENIALS[item.id] ?? [], // synthetic denials (Clean Twin B only)
-    personaLabelOf: () => null, // fixture items carry no operator persona labels
   })
   const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
   const offer: VerdictOffer = {

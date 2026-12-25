@@ -1,7 +1,7 @@
 /**
  * WAVE-BL8 S2: the Tier-2 verdict standard is stated ONCE (the attorney system prompt), the `submit_verdict` tool keeps
  * a compact description, all three structured ADT gates still reject self-contradicting convictions, and the case file
- * keeps a lower-ranked same-tenant peer's refusal as a raw host fact (never rank-suppressed).
+ * keeps a same-tenant peer's refusal as a raw host fact, without its config role.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -106,9 +106,9 @@ test('all three structured ADT gates still reject a self-contradicting convictio
   }
 })
 
-test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact; another tenant stays out', () => {
+test('the case file keeps a same-tenant refusal as a raw host fact; another tenant stays out', () => {
   const origin = 'https://app-a.test'
-  const routes = [{ origin, method: 'GET', pathTemplate: '/api/docs/{docId}' }]
+  const routes = [{ origin, method: 'GET', pathTemplate: '/api/orgs/{orgId}/members' }]
   const personas = new Map([
     ['member_a', { privilege: 'member' as const, tenantRef: 'tenant-a' }],
     ['viewer_a', { privilege: 'viewer' as const, tenantRef: 'tenant-a' }],
@@ -125,17 +125,17 @@ test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact;
     personaHandle,
     status,
   })
-  // The refusals name the probed object (`org-a`, the probe's `{id}`): an unrelated-object refusal is left out of a
-  // case file whose own operation recorded no authenticated 401/403 (`t2-fp-seal-cross-route-unrelated-denial`).
+  // The refusals name the probed object (`org-a`, the probe's `{id}`): a refusal of another object
+  // reaches no case file (`t2-fp-seal-cross-route-unrelated-denial`).
   const lead = {
     origin,
     method: 'POST',
     pathTemplate: '/api/orgs/{id}/api-keys/rotate',
   } as StoredVerificationLead
   const rows = [
-    row('/api/docs/org-a', 'viewer_a', 403),
-    row('/api/docs/org-a', 'member_b', 403),
-    row('/api/docs/org-a', 'member_a', 200),
+    row('/api/orgs/org-a/members', 'viewer_a', 403),
+    row('/api/orgs/org-a/members', 'member_b', 403),
+    row('/api/orgs/org-a/members', 'member_a', 200),
   ]
   const facts = observedDenialIndexOf({ rows, routes, personas })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
@@ -146,20 +146,16 @@ test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact;
     secrets: [],
     draw: hostDrawOf({ kind: 'seeded', seed: 5 }),
     observedDenials: facts,
-    personaLabelOf: () => null,
   })
   const actor = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
   assert.deepEqual(
-    doc.observedDenials.map(d => [
-      d.refused.party.unverifiedConfigRole,
-      d.refused.party.tenant === actor.tenant,
-    ]),
-    [['viewer', true]],
-    'the lower-ranked same-tenant refusal is preserved; the other-tenant refusal never is',
+    doc.observedDenials.map(d => [d.refusedParty, d.refused.party.tenant === actor.tenant]),
+    [['peer', true]],
+    'the same-tenant refusal is preserved; the other-tenant refusal never is',
   )
   assert.match(
     projectDefenseCaseFile(doc),
-    /^ {4}refused: persona=P\d+ tenant=T\d+ unverified_config_role=viewer unverified_config_rank=\d+ /m,
-    'the refused party line carries its own role and rank for the attorney to weigh',
+    /^ {4}refused: persona=P\d+ config_tenant=T\d+ path="\/api\/orgs\/org-a\/members" status=403 refused_party=peer$/m,
+    'the refused party line names no role',
   )
 })

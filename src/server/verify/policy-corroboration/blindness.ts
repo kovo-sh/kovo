@@ -6,6 +6,8 @@
  *     projection: {@link reviewerFactsOf} names every field it copies, so a field added to the capsule stays out until it
  *     is listed here, and the raw claims, verdict, reject code and failed stage have no place in it.
  *
+ * No config role is projected: a persona is its handle and its configured tenant.
+ *
  * Pure over recorded host facts. It imports no tier verdict, mint or store module
  * (`scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
@@ -16,8 +18,10 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { sealShortCredentials } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
-import { isAnonymousKisFact, priorRunExchangesOf, wirePeerDenialsOf } from './wire-facts.ts'
+import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
 type WithheldField =
@@ -53,6 +57,19 @@ export type CaseSlot =
   | 'prior'
   | 'other'
 
+/**
+ * One recorded body as a reader is shown it: whole, `cut` (the broker kept only this prefix), `binary` (never text), or not
+ * recorded. A case file and the span-claim check read the same four states, so a cut body is never argued as a whole one.
+ */
+export type CaseBody =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'full'; readonly text: string }
+  | { readonly kind: 'cut'; readonly text: string }
+  | { readonly kind: 'binary' }
+
+/** A persona without its config role. */
+export type ReviewerPersona = Pick<KisPersona, 'handle' | 'tenantRef'>
+
 /** One recorded exchange as the renderer reads it. */
 export interface ReviewerFact {
   readonly exchangeId: string
@@ -62,11 +79,11 @@ export interface ReviewerFact {
   readonly query: KisFact['query']
   readonly queryPairs: KisFact['queryPairs']
   readonly status: number
-  readonly responseBody: KisFact['responseBody']
-  readonly responseJson: unknown
+  /** Short-named credential fields sealed; every other secret is the renderer's to redact, once, with the run's own. */
+  readonly request: CaseBody
+  readonly response: CaseBody
   readonly actorPersona: string | null
   readonly actorTenant: string | null
-  readonly actorRole: string | null
   /** Decided once for every reader (`isAnonymousKisFact`), the capsule's sealed anonymous controls included. */
   readonly isAnonymous: boolean
 }
@@ -82,7 +99,7 @@ export interface ReviewerSlots {
 export type ReviewerFacts = {
   /** The claim's exchanges, without the run-wide siblings nothing ties to the probe. */
   readonly facts: readonly ReviewerFact[]
-  readonly personas: readonly KisPersona[]
+  readonly personas: readonly ReviewerPersona[]
   /** Host-minted values, kept verbatim through redaction. */
   readonly canaries: readonly string[]
   readonly slots: ReviewerSlots
@@ -91,8 +108,6 @@ export type ReviewerFacts = {
   readonly mode: string | null
   /** The run-wide state changes that touch the probed object or its actor: possible grants, by exchange id. */
   readonly priorRunGrants: readonly string[]
-  /** Whether the probe's own operation recorded a refusal that restricts its actor (`wirePeerDenialsOf`). */
-  readonly peerRestricted: boolean
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -117,12 +132,35 @@ function slotNamesOf(claims: KisClaims): Map<string, CaseSlot> {
   return out
 }
 
+/** A recorded text, or its decoded JSON when no raw text was kept (`''` never hides a recorded JSON body). */
+function recordedTextOf(raw: unknown, json: unknown): string | null {
+  if (typeof raw === 'string' && raw !== '') return raw
+  const value = raw === undefined || raw === null || raw === '' ? json : raw
+  return value === undefined ? null : JSON.stringify(value)
+}
+
+/** The request plane: explore capsules are raw broker rows, so its credentials are sealed here, not at persistence. */
+function requestBodyOf(f: KisFact, canaries: readonly string[]): CaseBody {
+  const text = recordedTextOf(f.requestBody, undefined)
+  return text === null
+    ? { kind: 'none' }
+    : { kind: 'full', text: sealShortCredentials(text, f.requestHeaders, canaries) }
+}
+
+function responseBodyOf(f: KisFact, canaries: readonly string[]): CaseBody {
+  if (f.responseBinary !== undefined) return { kind: 'binary' }
+  const recorded = recordedTextOf(f.responseBody, f.responseJson)
+  const text = recorded === null ? '' : sealShortCredentials(recorded, f.responseHeaders, canaries)
+  if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'cut', text }
+  return text === '' ? { kind: 'none' } : { kind: 'full', text }
+}
+
 /** Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). */
 export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
   const left = new Set(unrelated)
-  const probe = snapshot.facts.find(f => f.exchangeId === claims.probe)
+  const canaries = capsuleShieldedCanariesOf(snapshot)
   return {
     facts: snapshot.facts
       .filter(f => !left.has(f))
@@ -134,20 +172,18 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
         query: f.query,
         queryPairs: f.queryPairs,
         status: f.status,
-        responseBody: f.responseBody,
-        responseJson: f.responseJson,
+        request: requestBodyOf(f, canaries),
+        response: responseBodyOf(f, canaries),
         actorPersona: f.actorPersona,
         actorTenant: f.actorTenant,
-        actorRole: f.actorRole ?? null,
         isAnonymous: isAnonymousKisFact(snapshot, f),
       })),
-    personas: snapshot.personas.map(({ handle, tenantRef, role }) => ({ handle, tenantRef, role })),
-    canaries: capsuleShieldedCanariesOf(snapshot),
+    personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
+    canaries,
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },
     oracle: kisOracleIdentityOf(snapshot),
     opId: snapshot.opId,
     mode: claims.mode ?? null,
     priorRunGrants: touching.map(f => f.exchangeId),
-    peerRestricted: probe !== undefined && wirePeerDenialsOf(snapshot, probe).length > 0,
   }
 }

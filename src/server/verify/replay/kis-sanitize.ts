@@ -310,19 +310,24 @@ function isFormBody(h: WireHeadersLike | null | undefined, text: string): boolea
   return /^[\w*.+%&=~!'()[\]$,:;@/-]+$/.test(text)
 }
 
-/** One recorded text body: short credential fields -> fingerprints in place, then canary-shielded `redact()`. */
-function sanitizeBodyText(
+/** One recorded text body with its short credential fields as fingerprints, every other byte verbatim (no `redact()`). */
+export const sealShortCredentials = (
   text: string,
   headers: WireHeadersLike | null | undefined,
   canaries: readonly string[],
-): string {
-  const sealed = sealBodyTextFields(text, isFormBody(headers, text), (name, value) =>
+): string =>
+  sealBodyTextFields(text, isFormBody(headers, text), (name, value) =>
     value !== '' && isShortCredentialKey(name) && !canaries.includes(value)
       ? fingerprint(value)
       : null,
   )
-  return redactKeepingCanaries(sealed, canaries)
-}
+
+/** One recorded text body: short credential fields -> fingerprints in place, then canary-shielded `redact()`. */
+const sanitizeBodyText = (
+  text: string,
+  headers: WireHeadersLike | null | undefined,
+  canaries: readonly string[],
+): string => redactKeepingCanaries(sealShortCredentials(text, headers, canaries), canaries)
 
 /**
  * The ONE exchange sanitizer, for every arm shape of every capsule family: bodies, paths and queries through
