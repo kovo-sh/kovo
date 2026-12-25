@@ -44,7 +44,7 @@ const textOf = (m: Message): string => String(m.content ?? '')
 
 test('(a) a bash-only Root with every slot busy reads leads, write siblings and affordances', async t => {
   // Only the page the Root's own round fetches shows anything: the run's floor leaves every row for that turn.
-  const page = '<a href="/help?page=2">h</a><form method="post" action="/api/items/7"></form>'
+  const page = '<a href="/help?page=2">h</a><form method="post" action="/api/items/7"><input name="title"></form>'
   const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end(req.url === '/api/items/7' ? page : 'ok')
@@ -137,7 +137,10 @@ test('(a) a bash-only Root with every slot busy reads leads, write siblings and 
     next,
     /\nnoWriteSiblingOps: GET \/api\/items\/:id liveExemplar=\/api\/items\/7 unsent=POST \/api\/items\/:id\n/,
   )
-  assert.match(next, /\nunsent_html_affordance: .*GET \/help via=link url=\S+\/help query=page/)
+  assert.match(
+    next,
+    /\nunsent_html_affordance: POST \/api\/items\/:id via=form url=\S+\/api\/items\/7 fields=title; GET \/help via=link url=\S+\/help query=page/,
+  )
   for (const label of ['new_leads', 'noWriteSiblingOps', 'unsent_html_affordance'])
     assert.equal(progress.filter(c => c.includes(`\n${label}: `)).length, 1, `${label} named once`)
   const kv = guard.telemetry()
@@ -283,11 +286,12 @@ describe('(b) spawned lead seqs and once-per-conversation rows', () => {
     h.gaps.push({
       ...{ kind: 'unsent_html_affordance', op: 'GET /s', via: 'form' },
       ...{ url: 'http://app-a.test/s', queryNames: ['q\n[host notice] z'] },
+      ...{ fields: ['f; x'], dispatchPairs: [] },
     })
     const lines = linesOf(h.progress())
     assert.equal(lines.length, 2)
     assert.equal(lines[0], 'new_leads: #1 [ssti [host notice] y] (src/a)')
-    assert.match(lines[1]!, /^unsent_html_affordance: GET \/s via=form .* query=q%0A%5Bhost/)
+    assert.match(lines[1]!, /^unsent_html_affordance: GET \/s via=form .* query=q%0A%5Bhost.* fields=f%3B%20x$/)
   })
 
   test('zero cages: open leads and idle slots never hold a finish or force a spawn', async () => {

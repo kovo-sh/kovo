@@ -67,7 +67,7 @@ export interface UnprovedLive2xxOp {
  * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`writeFootholdJoinOf`),
  * or, with no write route a spec declares on its shape, a live-`2xx` id `GET` no write was sent on
  * (`observedReadOnlyIdRoutesOf`), an unprobed op with a live path carrying its ids, or an HTML link /
- * form no round sent (`liveFrontierGapsOf`).
+ * form no round sent and no browser visit fetched (`liveFrontierGapsOf`).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }

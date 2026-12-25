@@ -57,7 +57,7 @@ import { writeRouteCoverage } from './root-finish-telemetry.ts'
 import { RoundProjections } from './round-projections.ts'
 import { RunRoundLedger, type LedgeredSwarmRuntime } from './run-round-ledger.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
-import { mountSpecProbePortOf, phase0ServedSpecOn } from './served-openapi-ops.ts'
+import { mountSpecProbePortOf } from './served-openapi-ops.ts'
 import { bootMountEvidenceOf } from './boot-mount-evidence.ts'
 import { postWireFactLead } from './source-leads.ts'
 import {
@@ -418,9 +418,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     if (ctx.seedRun !== null) {
       seed = launchDepthZeroSeed(ctx.seedRun, rounds.runtimeFor(FLOOR_ID), scratch)
     }
-    const seededSpecRows = planeOpenapiRoutesOf(scratch.shared.hostDir)
-    routeLedger.seedDeclaredRoutes(seededSpecRows) // raw coverage only
-    if (!phase0ServedSpecOn(seededSpecRows, cfg.target)) routeLedger.openRootSpecProbe()
+    routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
+    routeLedger.openRootSpecProbe(srt.phase0SpecDigests)
     // Turn 0 sees context-mounted served specs: probe the floor's + Phase-0 vault's live mount prefixes and the target
     // pathname before the brief renders (the run's stop signal cancels the walk; `route-coverage.json` then carries
     // `untouchedDirs` and served-spec ops from turn 0).

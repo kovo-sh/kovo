@@ -92,19 +92,27 @@ describe('(a) unsent HTML affordances', () => {
     assert.deepEqual(idle().unsentHtmlAffordances, {
       total: 4,
       added: [
-        { op: 'GET /search', via: 'form', url: `${TARGET}/search`, queryNames: [] },
+        {
+          ...{ op: 'GET /search', via: 'form', url: `${TARGET}/search`, queryNames: [] },
+          ...{ fields: ['q'], dispatchPairs: [] },
+        },
         {
           op: 'POST /items/:id/share',
           via: 'form',
           url: `${TARGET}/items/7/share`,
           queryNames: [],
+          ...{ fields: ['to'], dispatchPairs: [] },
         },
-        { op: 'GET /items', via: 'link', url: `${TARGET}/items`, queryNames: ['page', 'sort'] },
+        {
+          ...{ op: 'GET /items', via: 'link', url: `${TARGET}/items`, queryNames: ['page', 'sort'] },
+          ...{ fields: [], dispatchPairs: [] },
+        },
         {
           op: 'GET /items/:id/export',
           via: 'link',
           url: `${TARGET}/items/7/export`,
           queryNames: [],
+          ...{ fields: [], dispatchPairs: [] },
         },
       ],
     })

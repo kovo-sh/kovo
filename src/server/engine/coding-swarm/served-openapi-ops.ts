@@ -226,14 +226,8 @@ type SpecLocationAnswer =
 
 const probeKeyOf = (persona: string, path: string): string => JSON.stringify([persona, path])
 
-/** Whether Phase-0 already read a served spec off `target`'s origin (its plane rows cite the served document's URL). */
-export function phase0ServedSpecOn(rows: readonly OpenapiRouteRow[], target: string): boolean {
-  const { origin } = new URL(target)
-  return rows.some(r => URL.canParse(r.sourceFile) && new URL(r.sourceFile).origin === origin)
-}
-
 /**
- * Served-spec probing of `prefixes` (`''`: the origin root, only when Phase-0 read no spec there): GET the conventional
+ * Served-spec probing of `prefixes` (`''`: the origin root): GET the conventional
  * spec locations under each (`mountedOnlySpecProbePlan`) through the run broker, walked by the ONE mounted spec-probe
  * loop Phase-0 uses (`walkMountedSpecPlan`: direct locations, each body's same-origin linked locations followed). The
  * walk ends on its first new spec, so it repeats until `absent`: one document never hides another of the batch.

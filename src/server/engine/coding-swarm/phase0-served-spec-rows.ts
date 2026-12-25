@@ -19,6 +19,16 @@ const servedSpecHitSchema = z.object({
   exchangeId: z.string(),
 })
 
+/** The document identity of a hit; a run recorded before it was stamped has none (its operations still dedupe). */
+const servedSpecDigestSchema = z.object({ bodyDigest: z.string() })
+
+/** What Phase-0 already read: every served document's rows, and the digests of the primary origin's documents. */
+export interface Phase0ServedSpecs {
+  readonly rows: readonly OpenapiRouteRow[]
+  /** Only documents whose rows are in `rows`: one that seeded nothing stays the route ledger's to read. */
+  readonly primaryDigests: readonly string[]
+}
+
 /** Why a served document Phase-0 found yields no rows (logged, never silent). */
 type UnseededReason = 'exchange_unnamed' | 'exchange_missing' | 'body_incomplete' | 'no_routes'
 
@@ -27,19 +37,20 @@ type UnseededReason = 'exchange_unnamed' | 'exchange_missing' | 'body_incomplete
  * `origins[0]` keeps that origin on its template (the served-spec convention). A document that cannot be re-read whole
  * is never partially parsed; it and any codec truncation land in one `surface.phase0_spec_routes` event.
  */
-export function phase0ServedSpecRowsOf(
+export function phase0ServedSpecsOf(
   storage: Pick<Store, 'client' | 'getExchange' | 'event'>,
   runId: string,
   origins: readonly string[],
-): OpenapiRouteRow[] {
+): Phase0ServedSpecs {
   const primary = origins[0]
-  if (primary === undefined) return []
+  if (primary === undefined) return { rows: [], primaryDigests: [] }
   const approved = new Set(origins.map(o => new URL(o).origin))
   const primaryOrigin = new URL(primary).origin
   const events = storage.client
     .prepare(`SELECT detail FROM events WHERE run_id = ? AND kind = ? ORDER BY id`)
     .all(runId, STATIC_COVERAGE_EVENT) as { detail: string }[]
   const rows: OpenapiRouteRow[] = []
+  const primaryDigests: string[] = []
   const truncated: RouteIRTruncation[] = []
   const unseeded: { readonly reason: UnseededReason; readonly path: string | null }[] = []
   for (const event of events) {
@@ -61,6 +72,9 @@ export function phase0ServedSpecRowsOf(
       const ir = servedSpecRoutesOf(body.text, new URL(path, served).href, served, approved)
       truncated.push(...ir.truncated)
       if (ir.rows.length === 0) unseeded.push({ reason: 'no_routes', path })
+      const stamped = servedSpecDigestSchema.safeParse(spec)
+      if (ir.rows.length > 0 && served === primaryOrigin && stamped.success)
+        primaryDigests.push(stamped.data.bodyDigest)
       for (const { row } of ir.rows) {
         const absolute = row.pathTemplate.startsWith('/')
           ? `${served}${row.pathTemplate}`
@@ -79,7 +93,7 @@ export function phase0ServedSpecRowsOf(
       'Phase-0 served spec route seeding was partial.',
       { truncated, unseeded },
     )
-  return rows
+  return { rows, primaryDigests }
 }
 
 type StoredSpecBody =

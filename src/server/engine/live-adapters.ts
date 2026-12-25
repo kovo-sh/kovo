@@ -26,7 +26,7 @@ import { runHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
 import { projectSpecOpenapiRowsOf } from './coding-swarm/served-openapi-ops.ts'
-import { phase0ServedSpecRowsOf } from './coding-swarm/phase0-served-spec-rows.ts'
+import { phase0ServedSpecsOf } from './coding-swarm/phase0-served-spec-rows.ts'
 import { readFocusEndpointsIntake } from '../discovery/focus-endpoints-intake.ts'
 import {
   resolveProfilePoolForRole,
@@ -408,6 +408,7 @@ export function buildV9LiveSeam(
     })
   }
 
+  const phase0Specs = phase0ServedSpecsOf(host.storage, run.id, [...approvedOrigins])
   return {
     storage: host.storage,
     hostRuntime: host.runtime,
@@ -448,8 +449,9 @@ export function buildV9LiveSeam(
       // project spec + Phase-0 served spec ops: /kovo-shared/openapi-routes.jsonl before turn 1
       runtimeSpecRows: [
         ...projectSpecOpenapiRowsOf(host.storage, run, [...approvedOrigins]),
-        ...phase0ServedSpecRowsOf(host.storage, run.id, [...approvedOrigins]),
+        ...phase0Specs.rows,
       ],
+      phase0SpecDigests: phase0Specs.primaryDigests,
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
