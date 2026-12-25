@@ -74,6 +74,7 @@ import {
   type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
+import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
 import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
@@ -398,16 +399,32 @@ function redirectTargetOf(f: KisFact): string | null {
 }
 
 /**
- * A live authenticated Post-Redirect-Get mutation: a same-origin `302`/`303` that is neither a login sink nor a
- * canonical path move (`exchangeIsPostRedirectGet`) answering an authenticated non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and the probe's
- * redirect target differs from every anonymous redirect target (an auth bounce sends both to the same place). Without
- * a refused anonymous control, or with an anonymous redirect whose target is unreadable, there is no wire evidence the
- * redirect is not an auth bounce: fail closed.
+ * A `302` / `303` write that committed: a Post-Redirect-Get bounce (`exchangeIsPostRedirectGet`: same-origin, neither a
+ * login sink nor a canonical path move), or any other non-login `302` / `303` whose effect a sealed readback proves
+ * (`wireEffectOf`, the thin wire's own reading): an app may redirect a landed write to another origin or to a prefixed
+ * path. Without that delta such a redirect proves nothing (the server may have answered before routing).
  */
-function isLivePrgProbe(probe: KisFact, anon: readonly KisFact[]): boolean {
+function isCommittedRedirect(s: KernelInputSnapshotV1, probe: KisFact): boolean {
+  if (exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return true
+  if (probe.status !== 302 && probe.status !== 303) return false
+  return wireEffectOf(s, probe)?.kind === 'state_delta'
+}
+
+/**
+ * A live authenticated Post-Redirect-Get mutation: a committed `302`/`303` (`isCommittedRedirect`) answering an
+ * authenticated non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and
+ * the probe's redirect target differs from every anonymous redirect target (an auth bounce sends both to the same
+ * place). Without a refused anonymous control, or with an anonymous redirect whose target is unreadable, there is no
+ * wire evidence the redirect is not an auth bounce: fail closed.
+ */
+function isLivePrgProbe(
+  s: KernelInputSnapshotV1,
+  probe: KisFact,
+  anon: readonly KisFact[],
+): boolean {
   // `anon` carries the probe itself when it was sent without a host credential.
   if (anon.includes(probe) || isReplaySafeReadMethod(probe.method)) return false
-  if (!exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return false
+  if (!isCommittedRedirect(s, probe)) return false
   const target = redirectTargetOf(probe)
   if (target === null) return false
   const denied = anon.filter(f => outcomeIsAuthDenial(foldStatus(f.status)))
@@ -465,7 +482,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
     cls,
     refutes: refutationOf(s, cls),
-    probeLivePrg: isLivePrgProbe(probe, anon),
+    probeLivePrg: isLivePrgProbe(s, probe, anon),
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
     anonServedTargets: s.facts.flatMap(f => {
