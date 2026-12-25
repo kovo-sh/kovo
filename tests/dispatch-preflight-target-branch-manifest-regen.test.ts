@@ -20,6 +20,7 @@ import {
   autofixOwnedLeaseRefusal,
   withAutofixRegenerated,
 } from '../scripts/lib/dispatch-lease-rules.mts'
+import { salvageDecision } from '../scripts/lib/dag-runner.mts'
 import { regenTargetManifests } from '../scripts/lib/dispatch-target-manifest-regen.mts'
 import { preflightAutoRepair } from '../scripts/lib/kovo-dispatch-preflight-repair.mts'
 
@@ -142,6 +143,36 @@ test('non-main target: the host regenerates the stale kernel manifest before the
     say: () => {},
   })
   assert.equal(again.kind, 'fresh')
+})
+
+test('a generator that names no verdict is an infra fault the DAG retries; one that exits 1 fails the gate', t => {
+  const run = (t: TestContext, stream: string, regenCmd: readonly string[]) => {
+    const f = fixture(t)
+    const j = f.job(stream, TARGET, TARGET)
+    const before = f.git(f.repo, 'rev-parse', j.branch)
+    const env = { ...f.env, KOVO_MANIFEST_REGEN_CMD: JSON.stringify(regenCmd) }
+    const out = runPreMergeChain(j.ctx, { ...f.deps, env })
+    assert.equal(out.kind, 'failed')
+    assert.equal(f.git(f.repo, 'rev-parse', j.branch), before, 'nothing is committed')
+    assert.equal(f.git(j.wt, 'status', '--porcelain'), '', 'the worktree is restored')
+    const land = async () => ({ exit: 0, detail: null })
+    return { detail: out.detail, reason: out.reason, salvage: salvageDecision({ ...out, land }, 1) }
+  }
+  const absent = run(t, 'absent', [join(tmpdir(), 'no-such-generator')])
+  const kill = "process.kill(process.pid, 'SIGKILL')"
+  const killed = run(t, 'killed', [process.execPath, '-e', kill])
+  for (const r of [absent, killed]) {
+    assert.equal(r.detail, 'preflight-infra-fault', r.reason)
+    assert.equal(r.salvage.kind, 'retry')
+  }
+  const red = run(t, 'red', [
+    process.execPath,
+    '-e',
+    "console.error('bad source'); process.exit(1)",
+  ])
+  assert.equal(red.detail, PREFLIGHT_GATE_FAILED)
+  assert.match(String(red.reason), /generator failed: .*bad source/)
+  assert.equal(red.salvage.kind, 'skip')
 })
 
 test('main target stays strict: no regen, a stale manifest fails the gate closed; a matching one passes', t => {

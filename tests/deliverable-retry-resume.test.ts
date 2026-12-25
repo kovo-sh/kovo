@@ -14,6 +14,7 @@ import {
   type ResumeBatchJob,
   type ResumeSettledRow,
 } from '../scripts/lib/deliverable-retry-resume.mts'
+import { PREFLIGHT_INFRA_FAULT } from '../scripts/lib/dag-runner.mts'
 import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL } from '../scripts/lib/host-deliverable-gate.mts'
 
 const root = mkdtempSync(join(tmpdir(), 'deliv-resume-'))
@@ -67,7 +68,15 @@ const bjs: ResumeBatchJob[] = [
   { name: 's2', node: 'node-b', logPath: null },
 ]
 
-test('only a deliverable-fault row is armed; the real job-done hook re-runs, then the first-pass settle', async () => {
+test('a preflight-fault row is armed too (a target node lands through it); a preflight verdict never is', () => {
+  const fx = fixture('armed', {})
+  const armed = (detail: string) =>
+    'resumeJobDone' in attachDeliverableResume([{ ...faulted, detail }], bjs, fx.deps)[0]!
+  assert.equal(armed(PREFLIGHT_INFRA_FAULT), true)
+  assert.equal(armed('preflight-gate-failed'), false)
+})
+
+test('only an infra-fault row is armed; the real job-done hook re-runs, then the first-pass settle', async () => {
   const job = { stream: 's1', mode: 'research', branch: null, autoMerge: false, out: null }
   const fx = fixture('pass', { s1: job })
   const [a, b] = attachDeliverableResume([faulted, green], bjs, fx.deps) as Array<
