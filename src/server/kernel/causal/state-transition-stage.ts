@@ -50,12 +50,16 @@ import {
   sameCodecPath,
   type CodecDocument,
   type CodecPath,
+  type EntityBinding,
   type EntityBindResult,
 } from './entity-binding.ts'
 import { sameLeaf } from './delta-witness.ts'
 import { restActionReadbackUnbound } from './rest-action-binding.ts'
 import { readFormBodyField } from './form-request-body.ts'
 import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
+import { responseShows } from './effects/read-disclosure-effect.ts'
+import { isDecimalIntKey } from '../support/carries-token.ts'
+import { namesHandle as textNamesHandle } from '../support/first-sight.ts'
 import { basePath, exactResourceKey, queryValues } from '../support/resource-identity.ts'
 import { decodeComponentOrNull } from '../wire-leaves.ts'
 import {
@@ -614,16 +618,17 @@ function earlyAfterRead(
       return at(arm => {
         const read = ownerRead(p, arm)
         const document = read.kind === 'served' ? read.document : serverErrorDocument(p, arm)
-        if (document.kind === 'no_document') return false
-        // `recall-ef2aa2939f`: a whole `5xx` HTML page (undecidable form plane) has no JSON leaf; an HTML readback's may.
-        if (document.kind === 'html_document' && jsonAfter) return false
+        if (document.kind === 'no_document' && !jsonAfter) return false
         // `c60-172660d814`: a read that may be served on the readback's exact request with no decidable document
-        // (truncated, duplicate key) may already show the after leaf (fail closed, as `html_dom_text`).
-        if (document.kind !== 'json' && document.kind !== 'html_form')
+        // (truncated, duplicate key) may already show the after leaf (fail closed, as `html_dom_text`). So may a whole
+        // non-JSON `5xx` body before a JSON readback, whatever its markup, unless it never names the entity.
+        const errorPage = jsonAfter && read.kind !== 'served' && document.kind !== 'unobserved'
+        if (document.kind !== 'json' && (errorPage || document.kind !== 'html_form'))
           return (
             read.kind === 'unsettled' &&
             mayServe(p, arm) &&
-            mayRelate(relates(p, 'same_round', e.ownerAfter, arm))
+            mayRelate(relates(p, 'same_round', e.ownerAfter, arm)) &&
+            (!errorPage || errorPageMayName(p, arm, binding))
           )
         if (!entityBoundAt(binding, document).ok) return false
         const leaf = readCodecPath(document, t.fieldPath)
@@ -701,6 +706,27 @@ function serverErrorDocument(
   const decodable =
     essence === 'text/html' || essence === 'application/json' || essence.endsWith('+json')
   return decodable ? document : { kind: 'no_document' }
+}
+
+/**
+ * R3-05 P0 (`kernel-r305-recall-ef2aa2939`): a whole `5xx` body that is no JSON document may still spell the entity at
+ * its after leaf (a JSON document followed by error markup, a page embedding it). Only a body that never names the
+ * bound handle, raw or under its HTML, percent or JSON escapes, is ruled out (a bare gateway page).
+ */
+function errorPageMayName(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  { handle }: EntityBinding,
+): boolean {
+  const body = p.view.rawBodyText(arm.ref, 'response')
+  if ('kind' in body) return true
+  const text = p.view.read(body)
+  const id = String(handle.value)
+  // No escape character: the raw text is the one reading, so a decimal id is a whole numeral (`5` is not in `502`).
+  const escapes = text.includes('&') || text.includes('%') || text.includes('\\')
+  if (isDecimalIntKey(id) && !escapes) return textNamesHandle(text.toLowerCase(), id)
+  const json = JSON.stringify(id).slice(1, -1)
+  return [id, json, json.replaceAll('/', '\\/')].some(x => responseShows(p, arm, x))
 }
 
 /** A base path percent-decoded once with a trailing slash folded (`null`: a malformed escape). */

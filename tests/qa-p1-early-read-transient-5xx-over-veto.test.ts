@@ -327,9 +327,11 @@ describe('recall-80c9cfb651: stage early-read veto over a transient 5xx (@kernel
 })
 
 describe('R3-05 4ca798d63c clean-twin family r305_au_5xx_early_after_leaf (@kernel)', () => {
-  test('every field seed with a 5xx early read serving its after document (whole, cut) rejects', () => {
+  test('every field seed with a 5xx early read serving its after document (whole, cut, under error markup) rejects', () => {
     const family = CLEAN_TWIN_MUTATORS.filter(m => m.name === 'serveAfterInEarly5xx')
     assert.deepEqual(family.map(m => m.variant).sort(), [
+      'after_document_then_markup',
+      'after_document_then_svg',
       'cut_after_document',
       'whole_after_document',
     ])
@@ -346,10 +348,10 @@ describe('R3-05 4ca798d63c clean-twin family r305_au_5xx_early_after_leaf (@kern
         )
       }
     // The family reaches the same-tenant field flip this P0 names (never a vacuous pass).
-    assert.ok(
-      applied.some(a =>
-        a.includes('#recall-80c9cfb65-same-tenant-field-flip-tp whole_after_document'),
-      ),
-    )
+    for (const v of ['whole_after_document', 'after_document_then_svg'])
+      assert.ok(
+        applied.some(a => a.includes(`#recall-80c9cfb65-same-tenant-field-flip-tp ${v}`)),
+        v,
+      )
   })
 })

@@ -9,6 +9,9 @@
  * answered with a `5xx` status:
  *   - `whole_after_document`: a `500` carrying the readback's whole JSON body (the after leaf, bound to the entity);
  *   - `cut_after_document`: a `503` carrying that body cut short (undecidable: it may show the leaf, fail closed).
+ *   - `after_document_then_markup` / `after_document_then_svg` (P0 kernel-r305-recall-ef2aa2939, `c57b8ff3334a`): a `502`
+ *     `text/html` page carrying that whole body followed by error markup, without and with foreign content: no JSON
+ *     document, but it names the entity at its after leaf (the HTML form plane never decides that).
  * Every mutant must reject (`effect_precedes_probe`): the after state was on the wire before the probe.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -23,13 +26,34 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_AU_VARIANTS = {
-  serveAfterInEarly5xx: ['whole_after_document', 'cut_after_document'],
+  serveAfterInEarly5xx: [
+    'whole_after_document',
+    'cut_after_document',
+    'after_document_then_markup',
+    'after_document_then_svg',
+  ],
 } as const
 export type R305AUMutatorName = keyof typeof R305_AU_VARIANTS
 type V = (typeof R305_AU_VARIANTS)['serveAfterInEarly5xx'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const R305_AU_EARLY_ID = 'kovo-au-early-5xx'
+
+const HTML_TYPE = { 'content-type': 'text/html; charset=utf-8' }
+const answerOf: { readonly [K in V]: (body: string) => Rec } = {
+  whole_after_document: body => ({ status: 500, responseBody: body }),
+  cut_after_document: body => ({ status: 503, responseBody: body.slice(0, -1) }),
+  after_document_then_markup: body => ({
+    status: 502,
+    responseHeaders: HTML_TYPE,
+    responseBody: `${body}<h1>Bad Gateway</h1>`,
+  }),
+  after_document_then_svg: body => ({
+    status: 502,
+    responseHeaders: HTML_TYPE,
+    responseBody: `${body}<svg><path d="M0 0h8v8z"/></svg><h1>Bad Gateway</h1>`,
+  }),
+}
 
 const isJsonText = (text: string): boolean => {
   try {
@@ -61,8 +85,7 @@ const serveAfterInEarly5xx =
     const early: Rec = {
       ...after,
       exchangeId: R305_AU_EARLY_ID,
-      status: v === 'whole_after_document' ? 500 : 503,
-      responseBody: v === 'whole_after_document' ? body : body.slice(0, -1),
+      ...answerOf[v](body),
     }
     const rows = [...ledger.slice(0, at), early, ...ledger.slice(at)]
     const next: Rec[] = rows.map((x, i) => ({ ...x, seq: i + 1 }))

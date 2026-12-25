@@ -112,6 +112,50 @@ describe('recall-ef2aa2939f: an early 5xx HTML page before a JSON owner readback
   })
 })
 
+/** `req` with its entity handle respelled as `id` in every address and body. */
+function withHandle(req: Transition, id: string | number): Transition {
+  const text = JSON.stringify(req)
+    .replaceAll(
+      '\\"id\\":\\"it-1\\"',
+      `\\"id\\":${JSON.stringify(JSON.stringify(id)).slice(1, -1)}`,
+    )
+    .replaceAll('/items/it-1', `/items/${encodeURIComponent(id)}`)
+  return JSON.parse(text) as Transition
+}
+
+describe('R3-05 c57b8ff3334a: an early 5xx page that names the entity may show its after leaf (@kernel)', () => {
+  const AFTER = '{"id":"it-1","title":"quarterly","archived":true}'
+  const escaped = AFTER.replaceAll('"', '&quot;')
+  for (const [name, body] of [
+    ['the after document, then svg markup', `${AFTER}${SVG}<h1>Bad Gateway</h1>`],
+    ['the after document, then markup', `${AFTER}<h1>Bad Gateway</h1>`],
+    ['an svg page embedding it', page(`${SVG}<script>var s=${AFTER}</script>`)],
+    ['an svg page embedding it escaped', page(`${SVG}<pre>${escaped}</pre>`)],
+    ['its id under a character reference', page(`${SVG}${AFTER.replace('it-1', 'it&#45;1')}`)],
+    ['its id under a JSON escape', page(`${SVG}${AFTER.replace('it-1', 'it\\u002d1')}`)],
+  ] as const)
+    test(`clean twin: ${name} rejects`, () => {
+      assert.equal(verdictOf(withEarly(JSON_FLIP, gateway(body))), EARLY)
+    })
+  test('clean twin: the after document then text under text/plain rejects', () => {
+    const plain = { 'content-type': 'text/plain' }
+    assert.equal(verdictOf(withEarly(JSON_FLIP, gateway(`${AFTER}\nBad Gateway`, plain))), EARLY)
+  })
+  test('a decimal id is a whole numeral: the 5 of a 502 never names entity 5', () => {
+    const flip = withHandle(JSON_FLIP, 5)
+    assert.equal(verdictOf(flip), 'confirmed')
+    assert.equal(verdictOf(withEarly(flip, gateway(page(SVG)))), 'confirmed')
+    const shown = withEarly(flip, after => gateway(`${after.responseBody}${SVG}`)())
+    assert.equal(verdictOf(shown), EARLY)
+  })
+  test('clean twin: an id with a quote under its JSON escape rejects', () => {
+    const flip = withHandle(JSON_FLIP, 'a"b')
+    assert.equal(verdictOf(flip), 'confirmed')
+    const shown = withEarly(flip, after => gateway(`${after.responseBody}${SVG}`)())
+    assert.equal(verdictOf(shown), EARLY)
+  })
+})
+
 describe('recall-ef2aa2939f: an early 5xx HTML page before an HTML owner readback (@kernel)', () => {
   test('TP: the HTML form flip with no early read confirms', () => {
     assert.equal(verdictOf(HTML_FLIP), 'confirmed')
