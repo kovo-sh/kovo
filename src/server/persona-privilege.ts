@@ -2,11 +2,10 @@
  * Single authoritative typed persona privilege & tenant metadata classifier
  * (`src/server/persona-privilege.ts`).
  *
- * Privilege tier comes strictly from explicit typed persona config (`privilege`, structured `memberships`,
- * typed `tenants`). Free-text `roleLabel` / `role` words and `handle` spelling never confer or lower a tier:
- * an untyped persona classifies `typed: false` and fails closed (never a default low-privilege actor, so
- * never one side of a privilege premise). Label annotations only ever remove eligibility (revoked/stale,
- * `memberships=`) or add declared tenants (`tenantRef` first), which same-tenant vetoes rely on.
+ * Privilege tier, tenants and revocation come strictly from explicit typed persona config (`privilege`, `tenantRef`,
+ * `tenants`, `memberships`, `authState`). Free-text `roleLabel` / `role` words and `handle` spelling are display text and
+ * are never parsed: an untyped persona classifies `typed: false` and fails closed (never a default low-privilege actor,
+ * so never one side of a privilege premise), and one without a typed tenant is `unscoped`.
  */
 
 import type { PersonaPrivilege, PersonaTenancyScope } from '../domain/persona.ts'
@@ -52,40 +51,8 @@ export interface PersonaPrivilegeClassification {
   typed: boolean
 }
 
-/**
- * Declared non-active persona lifecycle states. A label / handle / privilege token equal to one (exact, case-insensitive,
- * tokens split at every non-alphanumeric char) only ever removes eligibility, never confers a tier.
- */
-type RevokedLifecycleState = 'revoked' | 'demoted' | 'stale' | 'disabled' | 'suspended' | 'former' | 'expired'
-const REVOKED_LIFECYCLE_STATE: Readonly<Record<RevokedLifecycleState, true>> = {
-  revoked: true,
-  demoted: true,
-  stale: true,
-  disabled: true,
-  suspended: true,
-  former: true,
-  expired: true,
-}
-
-const isAsciiAlnum = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
 /** `\s` membership without a regex: `String.prototype.trim` strips exactly the ECMAScript WhiteSpace + LineTerminator set. */
 const isSpace = (ch: string): boolean => ch.length > 0 && ch.trim() === ''
-
-/** Maximal ASCII-alphanumeric runs of `text` (every other char is a delimiter). */
-function alnumTokens(text: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  for (const ch of text) {
-    if (isAsciiAlnum(ch)) cur += ch
-    else if (cur) out.push(cur), (cur = '')
-  }
-  if (cur) out.push(cur)
-  return out
-}
-
-/** True when any alphanumeric token of `text` is exactly a declared non-active lifecycle state. */
-const carriesRevokedLifecycle = (text: string): boolean =>
-  alnumTokens(text).some(token => Object.hasOwn(REVOKED_LIFECYCLE_STATE, token.toLowerCase()))
 
 /** A declared typed privilege: the `PersonaPrivilege` enum, plus the classifier's own `elevated` tier name. */
 type DeclaredPrivilege = PersonaPrivilege | 'elevated'
@@ -116,66 +83,6 @@ function declaredPrivilegeOf(raw: string): DeclaredPrivilege | null {
 }
 const isPairSeparator = (ch: string | undefined): boolean => ch === ':' || ch === '@'
 
-/** First `[content]` (non-empty, no `]`) of `text`, or `null`. */
-function firstBracketContent(text: string): string | null {
-  for (let open = text.indexOf('['); open >= 0; open = text.indexOf('[', open + 1)) {
-    const close = text.indexOf(']', open + 1)
-    if (close < 0) return null
-    if (close > open + 1) return text.slice(open + 1, close)
-  }
-  return null
-}
-
-/** A membership-shaped part: a `[tenant]` bracket, or a whitespace-free `left:right` / `left@right` word. */
-function isMembershipPairShaped(part: string): boolean {
-  if (firstBracketContent(part) !== null) return true
-  return part
-    .split(',')
-    .flatMap(chunk => chunk.split(';'))
-    .flatMap(chunk => [...chunk].reduce<string[]>((words, ch) => {
-      if (isSpace(ch)) words.push('')
-      else words[words.length - 1] += ch
-      return words
-    }, ['']))
-    .some(word => [...word].some((ch, i) => i > 0 && i < word.length - 1 && isPairSeparator(ch)))
-}
-
-/** A `key=value` label annotation (`[slug=acme]`, `id=7`, `email=a@b`) is display/lookup metadata, whatever the key. */
-const isKeyValueAnnotation = (token: string): boolean => token.includes('=')
-const isAnnotationBoundary = (ch: string): boolean => isSpace(ch) || ch === '[' || ch === ';' || ch === ','
-const isAnnotationKeyChar = (ch: string): boolean => !isAnnotationBoundary(ch) && ch !== '=' && ch !== ']'
-const isAnnotationValueChar = (ch: string): boolean => !isSpace(ch) && ch !== ';' && ch !== ',' && ch !== ']'
-
-/** End index of a `key = value` annotation starting at `start`, or `-1`. */
-function keyValueAnnotationEnd(label: string, start: number): number {
-  let i = start
-  while (i < label.length && isAnnotationKeyChar(label[i]!)) i += 1
-  if (i === start) return -1
-  while (i < label.length && isSpace(label[i]!)) i += 1
-  if (label[i] !== '=') return -1
-  i += 1
-  while (i < label.length && isSpace(label[i]!)) i += 1
-  while (i < label.length && isAnnotationValueChar(label[i]!)) i += 1
-  return i
-}
-
-/** Replace every boundary-led `key=value` annotation with one space (the leading boundary char is kept). */
-function stripKeyValueAnnotations(label: string): string {
-  let out = ''
-  let i = 0
-  while (i < label.length) {
-    const end = i === 0 || isAnnotationBoundary(label[i - 1]!) ? keyValueAnnotationEnd(label, i) : -1
-    if (end > i) {
-      out += ' '
-      i = end
-    } else {
-      out += label[i]
-      i += 1
-    }
-  }
-  return out
-}
-
 /** Collapse every run of whitespace / `-` into one `_`. */
 function underscoreSeparators(raw: string): string {
   let out = ''
@@ -191,12 +98,12 @@ function underscoreSeparators(raw: string): string {
 
 /**
  * A tenant token is structural: never a declared privilege enum value (that names a role), never a `key=value`
- * annotation, and never the host's shared "no tenant" sentinel ({@link isRealTenant}).
+ * pair, and never the host's shared "no tenant" sentinel ({@link isRealTenant}).
  */
 function normalizeTenantToken(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const norm = underscoreSeparators(raw.trim().toLowerCase())
-  if (norm.length < 2 || isKeyValueAnnotation(norm) || declaredPrivilegeOf(norm) !== null || !isRealTenant(norm)) {
+  if (norm.length < 2 || norm.includes('=') || declaredPrivilegeOf(norm) !== null || !isRealTenant(norm)) {
     return undefined
   }
   return norm
@@ -205,14 +112,6 @@ function normalizeTenantToken(raw: unknown): string | undefined {
 function addTenant(target: Set<string>, raw: unknown): void {
   const norm = normalizeTenantToken(raw)
   if (norm) target.add(norm)
-}
-
-interface ParsedMembership {
-  tenant?: string
-}
-
-function membership(tenant: string | undefined): ParsedMembership {
-  return tenant === undefined ? {} : { tenant }
 }
 
 type MembershipPair = readonly [left: string, right: string]
@@ -227,61 +126,6 @@ function colonPair(part: string): MembershipPair | null {
   const right = chars.slice(seps[0]! + 1).join('').trim()
   const solid = (side: string): boolean => side.length > 0 && ![...side].some(isSpace)
   return solid(left) && solid(right) ? [left, right] : null
-}
-
-const isWordChar = (ch: string | undefined): boolean => ch !== undefined && (isAsciiAlnum(ch) || ch === '_')
-const MEMBERSHIPS_KEY = 'membership'
-
-/**
- * `label` after its first word-bounded `membership[s] [:=]` prefix (case-insensitive, first line only), or `null`
- * when the label carries no such prefix.
- */
-function afterMembershipsPrefix(label: string): string | null {
-  const lineEnd = [...label].findIndex(ch => ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029')
-  const line = lineEnd < 0 ? label : label.slice(0, lineEnd)
-  for (let at = 0; at + MEMBERSHIPS_KEY.length <= line.length; at += 1) {
-    if (isWordChar(line[at - 1]) || line.slice(at, at + MEMBERSHIPS_KEY.length).toLowerCase() !== MEMBERSHIPS_KEY) continue
-    let i = at + MEMBERSHIPS_KEY.length
-    for (const optionalS of [true, false]) {
-      let j = i
-      if (optionalS) {
-        if (line[j] !== 's' && line[j] !== 'S') continue
-        j += 1
-      }
-      while (j < line.length && isSpace(line[j]!)) j += 1
-      if (line[j] !== ':' && line[j] !== '=') continue
-      j += 1
-      while (j < label.length && isSpace(label[j]!)) j += 1
-      return label.slice(j)
-    }
-    i = at
-  }
-  return null
-}
-
-/** Drop a trailing `(<tenantId>)` suffix (no nested parens) and the whitespace around it. */
-function stripTrailingParenGroup(text: string): string {
-  const trimmed = text.trimEnd()
-  if (!trimmed.endsWith(')')) return text
-  const open = trimmed.lastIndexOf('(', trimmed.length - 2)
-  if (open < 0 || trimmed.slice(open + 1, -1).includes(')')) return text
-  return trimmed.slice(0, open).trimEnd()
-}
-
-/** `(token)` / `[token]` annotations: 2-41 chars, alphanumeric first, then alphanumeric / `.` / `_` / `-`. */
-function delimitedTenantTokens(label: string, open: string, close: string): string[] {
-  const isTokenChar = (ch: string): boolean => isAsciiAlnum(ch) || ch === '.' || ch === '_' || ch === '-'
-  const out: string[] = []
-  for (let at = label.indexOf(open); at >= 0; at = label.indexOf(open, at + 1)) {
-    let end = at + 1
-    while (end < label.length && isTokenChar(label[end]!)) end += 1
-    const len = end - at - 1
-    if (label[end] === close && len >= 2 && len <= 41 && isAsciiAlnum(label[at + 1]!)) {
-      out.push(label.slice(at + 1, end))
-      at = end
-    }
-  }
-  return out
 }
 
 /** A pair whose exactly one side is a declared privilege fixes its own orientation; otherwise `null`. */
@@ -304,100 +148,30 @@ function listOrientation(pairs: readonly MembershipPair[]): PairOrientation {
   return 'role_first'
 }
 
-function orientedMembership(pair: MembershipPair, column: PairOrientation): ParsedMembership {
-  const orientation = declaredOrientation(pair) ?? column
-  return membership(normalizeTenantToken(orientation === 'tenant_first' ? pair[0] : pair[1]))
+function pairTenant(pair: MembershipPair, column: PairOrientation): string {
+  return (declaredOrientation(pair) ?? column) === 'tenant_first' ? pair[0] : pair[1]
 }
 
-function parseRoleLabelMemberships(roleLabel: string): ParsedMembership[] {
-  const raw = roleLabel.trim()
-  if (!raw) return []
-  const afterPrefix = afterMembershipsPrefix(raw)
-  const unprefixed = afterPrefix ?? raw
-  const hadPrefix = afterPrefix !== null && afterPrefix !== raw
-  let stripped = stripKeyValueAnnotations(unprefixed)
-  // `memberships=...` embedded in a bracket annotation ends at the closing `]` (drop the `(<tenantId>)` suffix).
-  if (hadPrefix) {
-    const close = stripped.indexOf(']')
-    stripped = stripTrailingParenGroup(close < 0 ? stripped : stripped.slice(0, close))
+/** Adds every typed membership's tenant to `tenants`; returns how many memberships the persona declares. */
+function collectTypedMemberships(raw: PersonaMetadataInput['memberships'], tenants: Set<string>): number {
+  if (!raw) return 0
+  if (!Array.isArray(raw)) {
+    const keys = Object.keys(raw)
+    for (const key of keys) addTenant(tenants, key)
+    return keys.length
   }
-  const parts = stripped
-    .split(',')
-    .flatMap(chunk => chunk.split(';'))
-    .map(s => s.trim())
-    .filter(Boolean)
-  if (parts.length < 2) return []
-  const pairCount = parts.filter(isMembershipPairShaped).length
-  if (!hadPrefix && pairCount < 2) return []
-  const column = listOrientation(parts.map(colonPair).filter((p): p is MembershipPair => p !== null))
-  return parts.map(part => {
-    const bracket = firstBracketContent(part)
-    if (bracket !== null) return membership(normalizeTenantToken(bracket))
-    const pair = colonPair(part)
-    return pair ? orientedMembership(pair, column) : membership(undefined)
+  const items: readonly (string | PersonaMembershipInput)[] = raw
+  const pairs = items.map(item => (typeof item === 'string' ? colonPair(item) : null))
+  const column = listOrientation(pairs.filter((p): p is MembershipPair => p !== null))
+  let count = 0
+  items.forEach((item, i) => {
+    const pair = pairs[i]
+    if (typeof item !== 'string') addTenant(tenants, item.tenant)
+    else if (pair) addTenant(tenants, pairTenant(pair, column))
+    else return addTenant(tenants, item)
+    count += 1
   })
-}
-
-function collectStructuredMemberships(input: PersonaMetadataInput, tenants: Set<string>): ParsedMembership[] {
-  const out: ParsedMembership[] = []
-  const raw = input.memberships
-  if (Array.isArray(raw)) {
-    const items: readonly (string | PersonaMembershipInput)[] = raw
-    const column = listOrientation(
-      items.flatMap(item => (typeof item === 'string' ? [colonPair(item)].filter((p): p is MembershipPair => p !== null) : [])),
-    )
-    for (const item of items) {
-      if (typeof item === 'string') {
-        const parsed = parseRoleLabelMemberships(`memberships=${item}`)
-        if (parsed.length) out.push(...parsed)
-        else {
-          const pair = colonPair(item)
-          if (pair) {
-            const m = orientedMembership(pair, column)
-            if (m.tenant) tenants.add(m.tenant)
-            out.push(m)
-          } else {
-            addTenant(tenants, item)
-          }
-        }
-      } else if (item && typeof item === 'object') {
-        const tenant = normalizeTenantToken(item.tenant)
-        if (tenant) tenants.add(tenant)
-        out.push(membership(tenant))
-      }
-    }
-  } else if (raw && typeof raw === 'object') {
-    for (const k of Object.keys(raw)) {
-      const tenant = normalizeTenantToken(k)
-      if (tenant) tenants.add(tenant)
-      out.push(membership(tenant))
-    }
-  }
-  // An explicit `memberships=...` annotation is structured config; it can only demote to `multi_tenant`.
-  const roleLabel = (input.roleLabel ?? input.role ?? '').trim()
-  if (out.length === 0 && roleLabel) {
-    for (const m of parseRoleLabelMemberships(roleLabel)) {
-      if (m.tenant) tenants.add(m.tenant)
-      out.push(m)
-    }
-  }
-  return out
-}
-
-/**
- * Typed tenant fields, plus the structural tenant annotations an operator label carries: a bare `(tenant)` or
- * `[tenant]` token. Same-tenant vetoes (0 FP) need every membership a persona declares; none confers a privilege tier.
- */
-function extractStructuredTenants(input: PersonaMetadataInput, tenants: Set<string>): void {
-  addTenant(tenants, input.tenant)
-  addTenant(tenants, input.tenantRef)
-  if (Array.isArray(input.tenants)) {
-    for (const t of input.tenants) addTenant(tenants, t)
-  }
-  const roleLabel = stripKeyValueAnnotations(input.roleLabel ?? input.role ?? '').trim()
-  if (!roleLabel) return
-  for (const token of delimitedTenantTokens(roleLabel, '(', ')')) addTenant(tenants, token)
-  for (const token of delimitedTenantTokens(roleLabel, '[', ']')) addTenant(tenants, token)
+  return count
 }
 
 function makeClassification(
@@ -423,52 +197,45 @@ function makeClassification(
 /**
  * Authoritative typed persona metadata classifier.
  * Precedence:
- *   1. Revoked/stale status (explicit `privilege`, else a revoked marker in `roleLabel` / `handle`; only ever
- *      removes eligibility, never confers a tier)
- *   2. Two or more `memberships` (array/map or a `memberships=` label annotation) => `multi_tenant`, whatever the
- *      membership role words say (even when the primary `privilege` is `admin`: a single-tenant privilege field
- *      cannot describe a persona's other memberships, and label text only ever demotes)
+ *   1. Revoked status: typed `authState` or `privilege` exactly `revoked` (removes eligibility, never confers a tier)
+ *   2. Two or more typed `memberships` (array/map) => `multi_tenant`, whatever the membership role words say (even when
+ *      the primary `privilege` is `admin`: a single-tenant privilege field cannot describe other memberships)
  *   3. Explicit single-tenant typed `privilege` config field, matched exactly against the declared enum
  *   4. Explicit typed `tenants: [a, b]` => `multi_tenant`
  *   5. Otherwise untyped (`typed: false`): free-text `roleLabel` and `handle` spelling never confer a tier, so an
  *      untyped persona is never a default low-privilege actor nor an elevated one (fail closed).
  */
 export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPrivilegeClassification {
-  const handle = (input.handle ?? '').trim()
-  const roleLabel = (input.roleLabel ?? input.role ?? '').trim()
   const explicitPriv = (input.privilege ?? '').trim().toLowerCase()
   const declared = declaredPrivilegeOf(explicitPriv)
   const rung = declared === null ? null : DECLARED_PRIVILEGE_RUNG[declared]
 
   const tenantSet = new Set<string>()
-  const memberships = collectStructuredMemberships(input, tenantSet)
-  const explicitTenantsCount = new Set((input.tenants ?? []).map(normalizeTenantToken).filter((t): t is string => Boolean(t))).size
-  extractStructuredTenants(input, tenantSet)
-  const tenants = [...tenantSet]
-  const hasExplicitMultiTenants = memberships.length >= 2 || explicitTenantsCount >= 2
+  const membershipCount = collectTypedMemberships(input.memberships, tenantSet)
+  const explicitTenants = new Set<string>()
+  for (const tenant of input.tenants ?? []) addTenant(explicitTenants, tenant)
+  addTenant(tenantSet, input.tenant)
+  addTenant(tenantSet, input.tenantRef)
+  const tenants = [...new Set([...tenantSet, ...explicitTenants])]
 
-  // 1. Revoked/stale status: privilege field first, then roleLabel or handle whenever not elevated
-  //    (a non-elevated privilege enum like `viewer`/`member` cannot itself express revocation).
-  const nonElevatedRevokedMeta = carriesRevokedLifecycle(roleLabel) || carriesRevokedLifecycle(handle)
-  const declaredElevated = rung?.privilege === 'elevated'
-  const attestedRevoked = (input.authState ?? '').trim().toLowerCase() === 'revoked'
-  if (attestedRevoked || carriesRevokedLifecycle(explicitPriv) || (nonElevatedRevokedMeta && !declaredElevated)) {
+  // 1. Typed revocation.
+  if (explicitPriv === 'revoked' || (input.authState ?? '').trim().toLowerCase() === 'revoked') {
     return makeClassification('revoked', 'revoked_stale', 3, tenants, false)
   }
 
   // 2. Multi-tenant memberships win over a single-tenant `privilege` field.
-  if (memberships.length >= 2) return makeClassification('low', 'multi_tenant', 2, tenants, true)
+  if (membershipCount >= 2) return makeClassification('low', 'multi_tenant', 2, tenants, true)
 
   // 3. Explicit single-tenant declared `privilege` (never overridden by label or handle text). Without structured
   //    memberships an elevated privilege over bare `tenants: [a, b]` stays elevated. The declared mid tier `editor`
   //    keeps its own rung (never collapsed into `member`), yet stays non-elevated.
   if (rung !== null) {
-    if (!declaredElevated && hasExplicitMultiTenants) return makeClassification('low', 'multi_tenant', 2, tenants, true)
+    if (rung.privilege !== 'elevated' && explicitTenants.size >= 2) return makeClassification('low', 'multi_tenant', 2, tenants, true)
     return makeClassification(rung.privilege, rung.tier, rung.rank, tenants, false)
   }
 
   // 4. Typed multi-tenant `tenants` list without a privilege: multi-tenant personas are never default actors.
-  if (explicitTenantsCount >= 2) {
+  if (explicitTenants.size >= 2) {
     return makeClassification('low', 'multi_tenant', 2, tenants, true)
   }
 
@@ -477,20 +244,15 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
 }
 
 /**
- * A persona's typed tenancy scope: the operator's `tenantRef` (`declared`) wins; otherwise the first tenant parsed out
- * of the free-text role label (declared privilege names filtered) is a `label_fallback`, reported to `onLabelFallback`
- * so every caller counts how many tenants still rest on label text; else `unscoped`.
+ * A persona's typed tenancy scope: the operator's `tenantRef` (`declared`), else `unscoped` (fail closed). Label text is
+ * never parsed, so `_onLabelFallback` never fires; it stays only for the callers' existing signature.
  */
 export function personaTenancyScopeOf(
   input: PersonaMetadataInput,
-  onLabelFallback: (handle: string) => void,
+  _onLabelFallback: (handle: string) => void,
 ): PersonaTenancyScope {
   const declared = (input.tenantRef ?? '').trim().toLowerCase()
-  if (declared) return { kind: 'declared', tenant: declared }
-  const parsed = classifyPersonaMetadata(input).tenants[0]
-  if (parsed === undefined) return { kind: 'unscoped' }
-  onLabelFallback(input.handle)
-  return { kind: 'label_fallback', tenant: parsed }
+  return declared ? { kind: 'declared', tenant: declared } : { kind: 'unscoped' }
 }
 
 /** Backwards-compatible wrapper accepting either `(handle, roleLabel?, extras?)` or a structured `PersonaMetadataInput`. */
