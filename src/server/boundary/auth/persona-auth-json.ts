@@ -1,6 +1,6 @@
 /**
  * Persona-auth JSON API login strategy: optional CSRF prefetch, credential POST and session minting
- * with an optional single-flight bearer refresh. Hosted by `PersonaAuthManager`.
+ * with an optional single-flight session refresh. Hosted by `PersonaAuthManager`.
  */
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
@@ -8,6 +8,7 @@ import type {
   CredentialPlaintextGrant,
   CredentialTargetScope,
   PersonaAuthStrategyDeps,
+  PersonaSessionRenewer,
 } from './persona-auth-types.ts'
 import {
   cookieCodec,
@@ -15,7 +16,7 @@ import {
   getJsonPath,
   sanitizeErrorText,
 } from './auth-credential-codec.ts'
-import { assembleJsonLoginSession, buildJsonBearerSession } from './persona-auth-json-bundle.ts'
+import { assembleJsonLoginSession, rotateJsonSession } from './persona-auth-json-bundle.ts'
 import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { loginInterstitialOf, normalizeVerifyPath } from './session-liveness.ts'
@@ -27,7 +28,7 @@ import {
   extractCsrfFromBody,
 } from '../../core/http/csrf-extract.ts'
 import type { JsonLoginReplayProbe } from './persona-auth-json-bundle.ts'
-import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
+import { cookiePathMatches, recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import { defaultUserAgent } from '../transport/transport-config.ts'
 import {
   frameForSessionOrigin,
@@ -70,8 +71,8 @@ function rejectUnexpectedRedirect(res: Response, label: string): void {
   }
 }
 
-/** Login-scoped inputs a JSON bearer session needs to persist itself and drive its refresh-token loop. */
-interface JsonBearerContext {
+/** Login-scoped inputs a JSON login session needs to persist itself and drive its refresh loop. */
+interface JsonRefreshContext {
   readonly deps: PersonaAuthStrategyDeps
   readonly persona: ResolvedPersona
   readonly credentialScope: CredentialTargetScope
@@ -80,10 +81,8 @@ interface JsonBearerContext {
   readonly tenantId: string | null | undefined
   readonly runId: string | undefined
   readonly refreshToken: string | null
-  readonly refreshUrl: string | null
   readonly tokenPath: string
   readonly refreshTokenPath: string
-  readonly refreshIntervalSec: number
 }
 
 /**
@@ -106,111 +105,176 @@ function setHeader(headers: Record<string, string>, name: string, value: string)
   headers[name] = value
 }
 
-function jsonBearerRefresh(
-  ctx: JsonBearerContext,
+/** The one refresh request a persona's declared `refreshGrantKind` sends; a refused grant is never re-sent in another format. */
+type RefreshGrantSpec =
+  | {
+      readonly kind: 'rfc6749_form'
+      readonly refreshToken: string
+      readonly client: ReadonlyArray<readonly [string, string]>
+    }
+  | { readonly kind: 'json_body'; readonly refreshToken: string }
+  | { readonly kind: 'cookie_only' }
+
+/** RFC 6749 §2.3.1 client identification parameters, which a client declares on the refresh as it does on the login. */
+const OAUTH_CLIENT_PARAMETERS = ['client_id', 'client_secret'] as const
+
+/** The refresh grant this login can send, or null when there is none (the refresher then re-runs the login). */
+function refreshGrantOf(
+  config: PersonaLoginConfig,
+  refreshToken: string | null,
+): RefreshGrantSpec | null {
+  const kind = config.refreshGrantKind ?? 'json_body'
+  switch (kind) {
+    case 'cookie_only':
+      return { kind }
+    case 'json_body':
+      return refreshToken ? { kind, refreshToken } : null
+    case 'rfc6749_form': {
+      if (!refreshToken) return null
+      const client = OAUTH_CLIENT_PARAMETERS.flatMap(name => {
+        const value = config.extraBodyFields?.[name]
+        return typeof value === 'string' ? [[name, value] as const] : []
+      })
+      return { kind, refreshToken, client }
+    }
+    default:
+      return assertNever(kind)
+  }
+}
+
+/** The grant's own headers and body. A cookie grant sends the jar cookies scoped to the refresh URL, and no body. */
+function refreshGrantWire(
+  grant: RefreshGrantSpec,
   session: MintedPersonaSession,
-): Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> {
-  const {
-    deps,
-    persona,
-    credentialScope,
-    config,
-    password,
-    tenantId,
-    runId,
-    refreshToken,
-    refreshUrl,
-  } = ctx
-  const { tokenPath, refreshTokenPath, refreshIntervalSec } = ctx
+  url: URL,
+): { readonly headers: Record<string, string>; readonly body?: string } {
+  switch (grant.kind) {
+    case 'rfc6749_form':
+      return {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams([
+          ['grant_type', 'refresh_token'],
+          ['refresh_token', grant.refreshToken],
+          ...grant.client.map(([name, value]) => [name, value]),
+        ]).toString(),
+      }
+    case 'json_body':
+      return {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: grant.refreshToken }),
+      }
+    case 'cookie_only': {
+      const cookies = (
+        frameForSessionOrigin(session, [url.origin], url.origin)?.cookies ?? []
+      ).filter(cookie => cookiePathMatches(url.pathname, cookie.path))
+      if (!cookies.length)
+        throw new PersonaAuthError(
+          'AUTH_FAILED',
+          'JSON refresh by cookie has no session cookie scoped to the refresh URL.',
+        )
+      const csrf = detectCsrfDelivery(new Headers(), '', cookies)
+      return {
+        headers: {
+          ...Object.fromEntries(csrf.headers),
+          Cookie: cookieCodec.serializeCookieHeader(cookies),
+        },
+      }
+    }
+    default:
+      return assertNever(grant)
+  }
+}
+
+function jsonSessionRefresh(
+  ctx: JsonRefreshContext,
+  session: MintedPersonaSession,
+): PersonaSessionRenewer | null {
+  const { deps, persona, credentialScope, config, password, tenantId, runId, refreshToken } = ctx
+  const { tokenPath, refreshTokenPath } = ctx
+  const { refreshUrl } = config
+  if (!refreshUrl || !refreshGrantOf(config, refreshToken)) return null
   const flightKey = personaRefreshFlightKey('json', persona)
   recordPersonaRefreshToken(flightKey, refreshToken, runId)
   let currentRefreshToken = refreshToken
-  const doRefresh =
-    refreshUrl && refreshToken
-      ? (refreshSignal?: AbortSignal): Promise<void> => {
-          deps.killSwitch.assertAllowed(tenantId ?? null)
-          if (refreshSignal?.aborted) {
-            return Promise.reject(
-              refreshSignal.reason instanceof Error
-                ? refreshSignal.reason
-                : new PersonaAuthError('AUTH_FAILED', 'JSON token refresh aborted.'),
-            )
-          }
-          return joinRunRefreshFlight(
-            flightKey,
-            async flight => {
-              currentRefreshToken = latestPersonaRefreshToken(flightKey, currentRefreshToken)
-              const refreshTarget = await deps.assertCredentialTarget(
-                refreshUrl,
-                credentialScope,
-                'JSON refresh URL',
-              )
-              // Past this point the single-use refresh token is on the wire: the exchange runs to completion and
-              // records the rotated token even when every waiter detached.
-              flight.commitSend()
-              const rr = await deps.credentialFetch(
-                refreshUrl,
-                {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    ...credentialOriginHeaders(refreshUrl, config.headers),
-                    ...credentialUserAgent(config.headers),
-                  },
-                  body: JSON.stringify({ refresh_token: currentRefreshToken }),
-                },
-                refreshTarget,
-                flight.signal,
-                deps.timeoutMs,
-                tenantId,
-              )
-              const rt = await rr.text()
-              rejectUnexpectedRedirect(rr, 'JSON refresh')
-              if (!rr.ok) {
-                // kovo-cap: render:refresh-failure-detail-excerpt
-                throw new PersonaAuthError(
-                  'AUTH_FAILED',
-                  `JSON refresh failed (${rr.status}): ${sanitizeErrorText(rt.slice(0, 160), [currentRefreshToken ?? '', password])}`,
-                )
-              }
-              let rb: unknown = null
-              try {
-                rb = rt ? JSON.parse(rt) : null
-              } catch {
-                rb = null
-              }
-              const nextToken = rb ? getJsonPath(rb, tokenPath) : null
-              if (!nextToken)
-                throw new PersonaAuthError(
-                  'AUTH_FAILED',
-                  'JSON refresh response missing access token.',
-                )
-              const nextRefresh = rb ? getJsonPath(rb, refreshTokenPath) : null
-              currentRefreshToken = nextRefresh ?? currentRefreshToken
-              recordPersonaRefreshToken(flightKey, currentRefreshToken, runId)
-              const currentSession = refreshPersonaSession(persona) ?? session
-              commitPersonaSessionSnapshot(
-                persona.sessionPath!,
-                buildJsonBearerSession(
-                  nextToken,
-                  currentRefreshToken,
-                  currentSession.scrubTokens ?? [],
-                  currentSession.bundle,
-                ),
-              )
+  const doRefresh = (refreshSignal?: AbortSignal): Promise<void> => {
+    deps.killSwitch.assertAllowed(tenantId ?? null)
+    if (refreshSignal?.aborted) {
+      return Promise.reject(
+        refreshSignal.reason instanceof Error
+          ? refreshSignal.reason
+          : new PersonaAuthError('AUTH_FAILED', 'JSON token refresh aborted.'),
+      )
+    }
+    return joinRunRefreshFlight(
+      flightKey,
+      async flight => {
+        currentRefreshToken = latestPersonaRefreshToken(flightKey, currentRefreshToken)
+        const refreshTarget = await deps.assertCredentialTarget(
+          refreshUrl,
+          credentialScope,
+          'JSON refresh URL',
+        )
+        const grant = refreshGrantOf(config, currentRefreshToken)
+        if (!grant)
+          throw new PersonaAuthError('AUTH_FAILED', 'JSON refresh has no refresh token to send.')
+        const wire = refreshGrantWire(
+          grant,
+          refreshPersonaSession(persona) ?? session,
+          refreshTarget.url,
+        )
+        // Past this point the single-use refresh credential is on the wire: the exchange runs to completion and
+        // records the rotated one even when every waiter detached.
+        flight.commitSend()
+        const rr = await deps.credentialFetch(
+          refreshUrl,
+          {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              ...credentialOriginHeaders(refreshUrl, config.headers),
+              ...credentialUserAgent(config.headers),
+              ...wire.headers,
             },
-            { persist: true, runId, signal: refreshSignal },
+            ...(wire.body === undefined ? {} : { body: wire.body }),
+          },
+          refreshTarget,
+          flight.signal,
+          deps.timeoutMs,
+          tenantId,
+        )
+        const rt = await rr.text()
+        rejectUnexpectedRedirect(rr, 'JSON refresh')
+        if (!rr.ok) {
+          const secrets = [currentRefreshToken ?? '', password]
+          rejectRateLimitedResponse(rr, sanitizeErrorText(rt, secrets), 'POST', refreshUrl)
+          // kovo-cap: render:refresh-failure-detail-excerpt
+          throw new PersonaAuthError(
+            'AUTH_FAILED',
+            `JSON refresh failed (${rr.status}): ${sanitizeErrorText(rt.slice(0, 160), secrets)}`,
           )
         }
-      : undefined
-  // A rejected refresh-token grant is recoverable: the run refresher re-runs the credential login.
-  return doRefresh
-    ? {
-        refresh: Object.assign(doRefresh, { recovery: 'credential_login' as const }),
-        refreshIntervalSec,
-      }
-    : {}
+        let rb: unknown = null
+        try {
+          rb = rt ? JSON.parse(rt) : null
+        } catch {
+          rb = null
+        }
+        currentRefreshToken = getJsonPath(rb, refreshTokenPath) ?? currentRefreshToken
+        // Recorded before the session is judged: the token just sent may already be spent.
+        recordPersonaRefreshToken(flightKey, currentRefreshToken, runId)
+        const rotated = rotateJsonSession(refreshPersonaSession(persona) ?? session, {
+          headers: rr.headers,
+          url: refreshTarget.url,
+          accessToken: getJsonPath(rb, tokenPath),
+          refreshToken: currentRefreshToken,
+        })
+        commitPersonaSessionSnapshot(persona.sessionPath!, rotated)
+      },
+      { persist: true, runId, signal: refreshSignal },
+    )
+  }
+  // A rejected refresh grant is recoverable: the run refresher re-runs the credential login.
+  return Object.assign(doRefresh, { recovery: 'credential_login' as const })
 }
 
 /** Login-request CSRF carriers: lowercased request header -> token, plus the JSON body key echoed back (if any). */
@@ -335,7 +399,7 @@ export async function jsonLoginStrategy(
   setHeader(loginHeaders, 'User-Agent', credentialUserAgent(config.headers)['User-Agent'])
   const loginTarget = await deps.assertCredentialTarget(loginUrl, credentialScope, 'JSON login URL')
   let csrfCookies: PersonaCookieRecord[] = []
-  let csrfBody: Record<string, string | true> | undefined
+  let csrfBody: Record<string, string> | undefined
 
   // Optional CSRF pre-fetch: cookie + token seeding for JSON logins behind CSRF middleware.
   if (config.csrfPrefetchUrl) {
@@ -359,8 +423,7 @@ export async function jsonLoginStrategy(
       Math.min(deps.timeoutMs, 8_000),
       tenantId,
     )
-    // kovo-cap: physical:CSRF_PREFETCH_BODY_OOM_GUARD — bytes of the CSRF pre-fetch body scanned for a token.
-    const csrfText = (await csrfRes.text()).slice(0, 100_000)
+    const csrfText = await csrfRes.text()
     rejectRateLimitedResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl)
     rejectBlockedCredentialResponse(
       csrfRes.status,
@@ -386,7 +449,7 @@ export async function jsonLoginStrategy(
 
     const csrf = detectCsrfDelivery(csrfRes.headers, csrfText, csrfCookies)
     for (const [header, token] of csrf.headers) setHeader(loginHeaders, header, token)
-    if (csrf.bodyField) csrfBody = { [csrf.bodyField.name]: csrf.bodyField.token, json: true }
+    if (csrf.bodyField) csrfBody = { [csrf.bodyField.name]: csrf.bodyField.token }
   }
 
   const fields = {
@@ -495,39 +558,42 @@ export async function jsonLoginStrategy(
   )
   const session = deps.finishSession(persona.sessionPath, minted, persist)
   const { headerType, expiresAt } = session
-  let refresh: Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> = {}
-  // The minted bearer's own `exp` drives the cadence (wherever it came from: body path or `Authorization` header).
-  const refreshIntervalSec =
-    persist && headerType === 'bearer'
-      ? refreshIntervalSecOf(
-          'json',
-          resolveRefreshCadence('json', {
-            credentials: [session.value],
-            configuredSec: config.refreshIntervalSec,
-            nowMs: Date.now(),
-          }),
-        )
-      : undefined
-  if (refreshIntervalSec !== undefined) {
-    const tokenPath = config.tokenJsonPath || discoveredTokenPath || 'access_token'
-    refresh = jsonBearerRefresh(
-      {
-        deps,
-        persona,
-        credentialScope,
-        config,
-        password,
-        tenantId,
-        runId,
-        refreshToken,
-        refreshUrl: config.refreshUrl ?? null,
-        tokenPath,
-        refreshTokenPath,
-        refreshIntervalSec,
-      },
-      session,
-    )
-  }
+  // A cookie session has a refresh of its own only when the operator declared the cookie grant.
+  const refreshable =
+    persist &&
+    (headerType === 'bearer' ||
+      (config.refreshGrantKind === 'cookie_only' && config.refreshUrl !== undefined))
+  const renewer = refreshable
+    ? jsonSessionRefresh(
+        {
+          deps,
+          persona,
+          credentialScope,
+          config,
+          password,
+          tenantId,
+          runId,
+          refreshToken,
+          tokenPath: config.tokenJsonPath || discoveredTokenPath || 'access_token',
+          refreshTokenPath,
+        },
+        session,
+      )
+    : null
+  // The minted credential's own `exp` drives the cadence (a bearer from the body or `Authorization` header, or a cookie).
+  const refreshIntervalSec = renewer
+    ? refreshIntervalSecOf(
+        'json',
+        resolveRefreshCadence('json', {
+          credentials:
+            headerType === 'bearer'
+              ? [session.value]
+              : (session.bundle?.cookies ?? []).map(({ value }) => value),
+          configuredSec: config.refreshIntervalSec,
+          nowMs: Date.now(),
+        }),
+      )
+    : undefined
   return {
     personaId: persona.id,
     handle: persona.handle,
@@ -536,6 +602,6 @@ export async function jsonLoginStrategy(
     pageGets: [],
     session,
     ...(headerType === 'bearer' ? { expiresAt } : {}),
-    ...refresh,
+    ...(renewer ? { refresh: renewer, refreshIntervalSec } : {}),
   }
 }
