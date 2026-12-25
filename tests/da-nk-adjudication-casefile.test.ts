@@ -27,6 +27,10 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import {
+  encodeKisPlantedRow,
+  type KisPlantedRowFields,
+} from '../src/server/verify/replay/kis-planted-row-codec.ts'
 
 const ORIGIN = 'http://app-a.test'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -51,6 +55,7 @@ const gapOf = (
   facts: readonly KisFact[],
   claims: Partial<KisClaims> = {},
   mint?: string,
+  planted: KisPlantedRowFields = {},
 ): KernelInputSnapshotV1 =>
   captureHostGapSnapshot(
     {
@@ -77,6 +82,7 @@ const gapOf = (
                 ownerTenant: 'tenant-a',
                 mintedInExchangeId: null,
                 mintedSeq: null,
+                ...planted,
               },
             ],
     },
@@ -224,9 +230,14 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
     responseBody: JSON.stringify({ data: answer }),
   })
   /** The thin wire's public-object veto, and the lead selector's `operation_anon_2xx` drop, of one capsule. */
-  const vetoesOf = (mine: Partial<KisFact>, anon: Partial<KisFact>, mint?: string) => {
+  const vetoesOf = (
+    mine: Partial<KisFact>,
+    anon: Partial<KisFact>,
+    mint?: string,
+    planted?: KisPlantedRowFields,
+  ) => {
     const own = fact('probe', 'member_a', mine)
-    const gap = gapOf('tenancy_canary', [own, fact('anon', 'anonymous', anon)], {}, mint)
+    const gap = gapOf('tenancy_canary', [own, fact('anon', 'anonymous', anon)], {}, mint, planted)
     // The same exchanges under a kernel rejection the selector admits (a host gap never reaches its public-object drop).
     const reasonCode = 'missing_role_restriction_premise'
     const { custody: _hostGap, ...sealed } = gap
@@ -251,15 +262,56 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
     }
   }
   const VETOED = { thinWire: true, leads: 0, leadDrop: 1 }
+  const ADMITTED = { thinWire: false, leads: 1, leadDrop: 0 }
+  /** The host planted the minted row under primary key `pk`. */
+  const custodyOf = (pk: string) =>
+    encodeKisPlantedRow({ kind: 'custody', row: { table: 'docs', pk } })
+  /** One document, its id and view in variables: the answer echoes both, like any selected field. */
+  const viewed = (id: string, locale: string, body: string): Partial<KisFact> => ({
+    ...call('', { doc: { id, locale, body } }),
+    requestBody: JSON.stringify({
+      query:
+        'query D($id: ID!, $locale: String) { doc(id: $id, locale: $locale) { id locale body } }',
+      variables: { id, locale },
+    }),
+  })
+
+  test('TP: a public sibling read under the identical view argument leaves the planted record under review', () => {
+    const [mine, anon] = [viewed('d-7', 'fr', MINT), viewed('d-1', 'fr', 'text')]
+    assert.deepEqual(vetoesOf(mine, anon, MINT, custodyOf('d-7')), ADMITTED)
+    const paged = (id: number, body: string) =>
+      call(`{ doc(id: ${id}, first: 20) { id body } }`, { doc: { id, body } })
+    assert.deepEqual(vetoesOf(paged(7, MINT), paged(1, 'text'), MINT, custodyOf('7')), ADMITTED)
+  })
+
+  test('clean twins: the planted record itself, asked for or shown under any view, is public', () => {
+    const mine = viewed('d-7', 'fr', MINT)
+    for (const locale of ['fr', 'en'])
+      assert.deepEqual(
+        vetoesOf(mine, viewed('d-7', locale, 'text'), MINT, custodyOf('d-7')),
+        VETOED,
+        locale,
+      )
+    const shown = {
+      ...viewed('d-1', 'fr', ''),
+      responseBody: viewed('d-7', 'fr', 'x').responseBody,
+    }
+    assert.deepEqual(vetoesOf(mine, shown, MINT, custodyOf('d-7')), VETOED, 'answer names it')
+  })
+
+  test('clean twins: a shared argument the host cannot tell from the id keeps the veto', () => {
+    // Without the planted key, `{ id: X, locale }` on one record and `{ id, locale: X }` on two are the same wire shape.
+    const [mine, anon] = [viewed('d-7', 'fr', MINT), viewed('d-1', 'fr', 'text')]
+    assert.deepEqual(vetoesOf(mine, anon, MINT), VETOED)
+    const pkOnly = { plantedRow: { table: 'docs', pk: 'd-7' } }
+    assert.deepEqual(vetoesOf(mine, anon, MINT, pkOnly), VETOED, 'a row with no host custody')
+    assert.deepEqual(vetoesOf(mine, anon, MINT, custodyOf('d-9')), VETOED, 'another planted row')
+  })
 
   test('TP: a numeric id, or a view argument that differs too, still names another record', () => {
     const read = (id: number, locale: string, body: string) =>
       call(`{ doc(id: ${id}, locale: "${locale}") { id body } }`, { doc: { id, body } })
-    assert.deepEqual(vetoesOf(read(7, 'fr', MINT), read(1, 'en', 'text'), MINT), {
-      thinWire: false,
-      leads: 1,
-      leadDrop: 0,
-    })
+    assert.deepEqual(vetoesOf(read(7, 'fr', MINT), read(1, 'en', 'text'), MINT), ADMITTED)
   })
 
   test('clean twins: an anonymous write on the same object under another input is public', () => {

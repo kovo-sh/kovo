@@ -34,6 +34,7 @@ import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import {
   jsonPathLeaves,
   responseLeaves,
+  selfIdNorm,
   type ResponseLeaves,
 } from '../../kernel/support/response-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
@@ -58,6 +59,7 @@ import {
 import type { WireTarget } from '../leads/run-wire-rows.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisPayloadOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
+import { decodeKisPlantedRow } from '../replay/kis-planted-row-codec.ts'
 import { sharesConfigRole } from '../replay/kis-config-roles.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {
@@ -355,12 +357,63 @@ export function servesProbeAnonymously(
 }
 
 /**
- * The anonymous protocol read `f` was served another record than `probe`. Two argument lists that differ prove nothing
- * alone: an argument may be a view (locale, page size), a filter or a written value. So the host asks all of:
- *   - both calls spell the same argument slots and share no value (a shared one may be the object's id);
- *   - an argument of the probe names the record it was served: the probe's answer holds that value on the very object
- *     that carries a host mint, outside any array (`mintedRecordNames`);
- *   - the whole anonymous JSON answer shows neither that name nor a mint.
+ * How the capsule names the record `probe` was served, by the probe's own argument values:
+ *   - `attested`: the primary key of a host-custody planted row, held by the object that carries that row's mint. The
+ *     host knows this argument is the identity, so every other one is a view, a parent or a filter;
+ *   - `echoed`: the minted object merely holds these arguments. A view (locale) is echoed exactly like an id;
+ *   - `unnamed`: no argument is tied to a minted object.
+ */
+type RecordNaming =
+  | { readonly kind: 'attested' | 'echoed'; readonly names: readonly string[] }
+  | { readonly kind: 'unnamed' }
+
+function recordNamingOf(
+  snapshot: KernelInputSnapshotV1,
+  args: readonly string[],
+  record: ReadonlyMap<string, string>,
+): RecordNaming {
+  const minted = mintedValuesOf(snapshot)
+  const attested = snapshot.canaries.flatMap(canary => {
+    const row = decodeKisPlantedRow(canary)
+    if (!row.ok || row.slot.kind !== 'custody' || !minted.includes(canary.value)) return []
+    const pk = selfIdNorm(row.slot.row.pk)
+    return args.includes(pk) && mintedRecordNames(record, [canary.value]).has(pk) ? [pk] : []
+  })
+  if (attested.length > 0) return { kind: 'attested', names: attested }
+  const held = mintedRecordNames(record, minted)
+  const echoed = args.filter(value => held.has(value))
+  return echoed.length > 0 ? { kind: 'echoed', names: echoed } : { kind: 'unnamed' }
+}
+
+/**
+ * Whether a call sending `sent` and shown `shown` provably read another record than the one `naming` names among the
+ * probe's `args`.
+ */
+function readsAnotherRecord(
+  naming: RecordNaming,
+  args: readonly string[],
+  sent: ReadonlySet<string>,
+  shown: ReadonlySet<string>,
+): boolean {
+  switch (naming.kind) {
+    case 'attested':
+      return !naming.names.some(name => sent.has(name) || shown.has(name))
+    case 'echoed':
+      // Any shared argument may be the real id beside an echoed view, so none may be shared.
+      return !args.some(value => sent.has(value)) && !naming.names.some(name => shown.has(name))
+    case 'unnamed':
+      return false
+    default:
+      return assertNever(naming, 'RecordNaming')
+  }
+}
+
+/**
+ * The anonymous protocol read `f` was served another record than `probe`. Two argument lists that differ, or share a
+ * value, prove nothing alone: an argument may be an id, a view (locale, page size) or a filter. So the host asks all of:
+ *   - both calls spell the same argument slots;
+ *   - the whole anonymous JSON answer shows no mint;
+ *   - neither `f` nor its answer names the record the probe was served (`recordNamingOf`, `readsAnotherRecord`).
  * A write, a capsule with no mint, a REST query argument or an answer the host cannot read whole keeps the veto.
  */
 function servedAnotherObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
@@ -368,16 +421,17 @@ function servedAnotherObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe:
   if ([f, probe].some(x => carriesBrokerCutMark(x.responseHeaders))) return false
   const [mine, theirs] = [argumentSlotsOf(snapshot, f), argumentSlotsOf(snapshot, probe)]
   if (mine === null || theirs === null || mine.size !== theirs.size) return false
-  const sent = new Set(mine.values())
-  if ([...theirs].some(([slot, value]) => !mine.has(slot) || sent.has(value))) return false
+  if ([...theirs.keys()].some(slot => !mine.has(slot))) return false
   const [answer, record] = [responseLeavesOf(f), responseLeavesOf(probe)]
   if (answer.kind !== 'json' || record.kind !== 'json') return false
-  const minted = mintedValuesOf(snapshot)
-  if (minted.some(mint => leafCarries(answer.leaves, mint))) return false
-  const names = mintedRecordNames(record.leaves, minted)
-  const shown = new Set(answer.leaves.values())
-  const naming = [...theirs.values()].filter(value => names.has(value))
-  return naming.length > 0 && !naming.some(value => shown.has(value))
+  if (mintedValuesOf(snapshot).some(mint => leafCarries(answer.leaves, mint))) return false
+  const args = [...theirs.values()]
+  return readsAnotherRecord(
+    recordNamingOf(snapshot, args, record.leaves),
+    args,
+    new Set(mine.values()),
+    new Set(answer.leaves.values()),
+  )
 }
 
 /** The decoded protocol arguments of `f` by slot path, case-folded; `null`: a path-named or unreadable object. */
