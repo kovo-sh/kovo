@@ -150,7 +150,8 @@ async function harness(t: TestContext) {
   const io = { args: {} }
   const { state } = openRoundSandbox(core, 1, 1, io, new Set(), new Map(), [], PROOF_ROUND_IO, null)
   const ws = () => runProveWebsocket(core, ['ada', { url: '/socket' }], state)
-  const holdLive = () => broker.acquireQuiesceHold({ runId, assignmentId: 'holder', origin }, null, 'exclusive_prove')
+  const holdLive = () =>
+    broker.acquireQuiesceHold({ runId, assignmentId: 'holder', origin }, null, 'exclusive_prove')
   const universes = () => {
     const seen = originDispatchLedgerOf(factLog).universesOf(factLog.orderedExchanges())
     return seen.kind === 'only' ? [...seen.ids] : seen.kind

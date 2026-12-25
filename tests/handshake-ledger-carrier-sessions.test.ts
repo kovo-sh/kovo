@@ -100,10 +100,16 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
   it('minted ONLY after a liveness read denied to the anonymous control succeeds', async () => {
     const reads: string[] = []
     const vault = vaultOf(vaultPersona(VERIFY_ME), MINTED, [])
-    const out = await vault.loginPersona('alice', 'k', CALLER, async url => {
-      reads.push(url)
-      return pair(401, 200)
-    }, null)
+    const out = await vault.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async url => {
+        reads.push(url)
+        return pair(401, 200)
+      },
+      null,
+    )
     assert.equal(out.kind, 'minted')
     assert.deepEqual(reads, [`${ORIGIN}/me`])
     assert.ok(out.kind === 'minted' && out.livenessExchange.minted.exchangeId === 'x-own')
@@ -119,10 +125,16 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
     )
     let called = false
     const bare = vaultOf(vaultPersona(null), MINTED, [])
-    const none = await bare.loginPersona('alice', 'k', CALLER, async () => {
-      called = true
-      return pair(401, 200)
-    }, null)
+    const none = await bare.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async () => {
+        called = true
+        return pair(401, 200)
+      },
+      null,
+    )
     assert.ok(none.kind === 'mint_unconfirmed' && none.exchange.kind === 'no_liveness_read')
     assert.equal(called, false, 'no guessed liveness path is ever read')
     assert.ok(none.kind === 'mint_unconfirmed' && none.headers?.['cookie'] === MINTED_SID)

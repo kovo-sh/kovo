@@ -257,7 +257,14 @@ export function openRoundAuthHandshake(
     // The hop rides its round's custody: an explore round's handshake is shared recon (never silently `isolated_prove`).
     const hopCustody = hopCustodyOf(core, state.explore, dial)
     const round = { kind: 'round', session: state.session } as const
-    const hop = { ...req, round, caller: state.caller, ...lease, hopCustody, ...forkDialWireOf(dial) }
+    const hop = {
+      ...req,
+      round,
+      caller: state.caller,
+      ...lease,
+      hopCustody,
+      ...forkDialWireOf(dial),
+    }
     const sentOrder = handshakeHopTick(state)
     const res = await core.sendFn(sendAs, hop, state.signal)
     const secrets = new Set([...handshakeSecrets(), ...extraSecrets])
