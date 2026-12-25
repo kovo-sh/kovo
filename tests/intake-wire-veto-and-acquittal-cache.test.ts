@@ -6,6 +6,7 @@
  *      host draw, while new evidence, a new commit or an operator re-verify earns a fresh review.
  * Store, selector, intake, runner and git intake are the real ones; only the model behind `AttorneyPort` is scripted.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -201,7 +202,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
           packets.push(brief)
           return { kind: 'submitted', args: verdictArgs(opts.label ?? OPEN) }
         },
-        spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+        spanClaims: SCRIPTED_SPAN_CLAIMS,
       },
       effects: WIRE_ONLY,
       personaLabelOf: () => null,
@@ -295,7 +296,7 @@ async function liveRun(t: TestContext) {
         startTier2JudgedPass(s, plan, intake, wall, () => ({
           kind: 'bound',
           model: 'scripted',
-          port: { argue, spanClaims: { kind: 'unwired', reason: 'offline_replay' } },
+          port: { argue, spanClaims: SCRIPTED_SPAN_CLAIMS },
           close: async () => undefined,
           spendUsd: () => 0,
         })),

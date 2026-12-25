@@ -21,6 +21,7 @@ import { cswshRoundTraffic } from '../src/server/verify/coding-prove/prove-cross
 import type { CrossSitePageRecord } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
 import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import {
+  newRoundOrderClock,
   nextHostTick,
   recordHostOrder,
   roundHostClockSpan,
@@ -50,7 +51,11 @@ const page = (hops: readonly CrossSiteRecordedWireExchange[]) =>
 
 describe('browser_cswsh round traffic (P0 78ab731fb5c4)', () => {
   it('places a ledger hop on the host clock of its round ticks', () => {
-    const state = { exchanges: [], seq: 0 } as unknown as RoundState
+    const state = {
+      hostClock: newRoundOrderClock(),
+      exchanges: [],
+      seq: 0,
+    } as unknown as RoundState
     const sent = nextHostTick(state)
     const done = nextHostTick(state)
     recordHostOrder(state, 'x1', sent, done)

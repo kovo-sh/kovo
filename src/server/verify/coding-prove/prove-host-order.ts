@@ -21,7 +21,8 @@ export interface HostOrderFields {
   readonly doneOrder: number | null
 }
 
-interface RoundOrder {
+/** A round's one causal clock (`RoundState.hostClock`): a sub-round holds its parent's by reference, never a copy. */
+export interface RoundOrderClock {
   tick: number
   readonly byId: Map<string, HostOrderFields>
   /** The host clock (`crossSiteHostNow()`, the browser recorders' axis) at each tick: `clockAt[tick - 1]`. */
@@ -31,25 +32,18 @@ interface RoundOrder {
 }
 
 const UNSTAMPED: HostOrderFields = Object.freeze({ sentOrder: null, doneOrder: null })
-/** Round-scoped: entries die with their `RoundState`. */
-const ORDER_OF_ROUND = new WeakMap<RoundState, RoundOrder>()
 
-function roundOrder(state: RoundState): RoundOrder {
-  const known = ORDER_OF_ROUND.get(state)
-  if (known) return known
-  const fresh: RoundOrder = { tick: 0, byId: new Map(), clockAt: [], nsAt: [] }
-  ORDER_OF_ROUND.set(state, fresh)
-  return fresh
-}
-
-/** Bind `child` (a sub-round of `parent`) to the parent's one host order ledger: one monotonic causal axis. */
-export function shareRoundHostOrder(child: RoundState, parent: RoundState): void {
-  ORDER_OF_ROUND.set(child, roundOrder(parent))
-}
+/** The clock of a new round (its ticks start at 1). */
+export const newRoundOrderClock = (): RoundOrderClock => ({
+  tick: 0,
+  byId: new Map(),
+  clockAt: [],
+  nsAt: [],
+})
 
 /** Next host event stamp of the round (synchronous, so concurrent hops interleave in true host order). */
 export function nextHostTick(state: RoundState): number {
-  const o = roundOrder(state)
+  const o = state.hostClock
   o.tick += 1
   o.clockAt.push(crossSiteHostNow())
   o.nsAt.push(processHostOrderClock().stamp())
@@ -63,21 +57,21 @@ export function recordHostOrder(
   sentOrder: number,
   doneOrder: number,
 ): void {
-  roundOrder(state).byId.set(exchangeId, Object.freeze({ sentOrder, doneOrder }))
+  state.hostClock.byId.set(exchangeId, Object.freeze({ sentOrder, doneOrder }))
 }
 
 /** The round's stamps for `exchangeId` (unstamped when this round's host never dispatched it). */
 export const roundHostOrder = (state: RoundState, exchangeId: string): HostOrderFields =>
-  ORDER_OF_ROUND.get(state)?.byId.get(exchangeId) ?? UNSTAMPED
+  state.hostClock.byId.get(exchangeId) ?? UNSTAMPED
 
 /** The host-clock span of a stamped exchange (its send / completion ticks' clock), `null` when unstamped. */
 export function roundHostClockSpan(
   state: RoundState,
   exchangeId: string,
 ): { readonly sent: number; readonly done: number } | null {
-  const o = ORDER_OF_ROUND.get(state)
-  const stamps = o?.byId.get(exchangeId)
-  if (o === undefined || stamps === undefined) return null
+  const o = state.hostClock
+  const stamps = o.byId.get(exchangeId)
+  if (stamps === undefined) return null
   const at = (tick: number | null) => (tick === null ? undefined : o.clockAt[tick - 1])
   const [sent, done] = [at(stamps.sentOrder), at(stamps.doneOrder)]
   return sent === undefined || done === undefined ? null : { sent, done }
@@ -93,9 +87,9 @@ export interface RoundHostNsSpan {
 
 /** The process-clock span of a stamped exchange (`null`: unstamped, or its two stamps straddle epochs). */
 export function roundHostNsSpan(state: RoundState, exchangeId: string): RoundHostNsSpan | null {
-  const o = ORDER_OF_ROUND.get(state)
-  const stamps = o?.byId.get(exchangeId)
-  if (o === undefined || stamps === undefined) return null
+  const o = state.hostClock
+  const stamps = o.byId.get(exchangeId)
+  if (stamps === undefined) return null
   const at = (tick: number | null) => (tick === null ? undefined : o.nsAt[tick - 1])
   const [sent, done] = [at(stamps.sentOrder), at(stamps.doneOrder)]
   if (sent === undefined || done === undefined || sent.orderEpochId !== done.orderEpochId)

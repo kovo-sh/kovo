@@ -97,14 +97,16 @@ function fakeComposeDocker(): {
       if (name.includes('-proxy-')) {
         const bind = args.find(a => a.startsWith('type=bind,source=')) ?? ''
         const dir = bind.slice('type=bind,source='.length, bind.indexOf(',target='))
-        const server = createServer(socket => {
-          socket.once('data', () =>
-            socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'),
-          )
-          socket.on('error', () => undefined)
-        })
-        await new Promise<void>(done => server.listen(join(dir, 'proxy.sock'), done))
-        servers.push(server)
+        for (const file of ['proxy.sock', 'fork.sock']) {
+          const server = createServer(socket => {
+            socket.once('data', () =>
+              socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'),
+            )
+            socket.on('error', () => undefined)
+          })
+          await new Promise<void>(done => server.listen(join(dir, file), done))
+          servers.push(server)
+        }
       }
       return ''
     }

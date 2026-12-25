@@ -4,9 +4,12 @@
  *
  * - TP recovery: a violation verdict citing one valid span plus one span past EOF gets the exact `path:start-end`
  *   and the committed file's line count back, drops the bad span on its single resubmission, and settles `judged`.
- * - Clean-twin fail-closed: a fabricated span that still fails on the resubmission settles `abstain.span_unverified`
+ * - Clean-twin fail-closed: a fabricated span that still fails on the resubmission settles `abstain.no_restriction_span`
  *   (0 FP, nothing persisted), and the resubmission ends the conversation (never a second span retry).
+ * - Uncited conviction: `citations: []` is answered with the missing roles; citing both then judges, a model that never
+ *   cites settles `abstain.no_citation`, and an uncited acquittal ends the conversation at once.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -135,7 +138,7 @@ const scripted = (
 ): Tier2AttorneyBinder => {
   return input => {
     const port: AttorneyPort = {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         const submissions = createVerdictSubmissions(brief, {
           repo: input.repo,
@@ -202,7 +205,7 @@ test('clean-twin: a fabricated span that still fails on the one resubmission abs
     log.toolResults[0]!.includes('src/admin-guard.js:1-3: not_a_committed_file'),
     log.toolResults[0],
   )
-  assert.deepEqual(outcomesOf(events), { 'abstain.span_unverified': 1 })
+  assert.deepEqual(outcomesOf(events), { 'abstain.no_restriction_span': 1 })
   const abstained = events.find(e => e.kind === 'policy.tier2_judged.lead_abstained')!
   assert.match(JSON.stringify(abstained.detail), /src\/keys\.js:9-9: line_range/)
   assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
@@ -226,4 +229,32 @@ test('no span retry when the host gate abstains for another reason, nor when the
     assert.deepEqual(outcomesOf(events), { 'abstain.span_unverified': 1 })
     assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
   }
+})
+
+test('an uncited conviction is asked for both roles: cited it judges, never cited it abstains (0 FP)', async t => {
+  const run = async (script: readonly string[]) => {
+    const { storage, runId, session, events } = await fixture(t)
+    const log = { toolResults: [] as string[], consumed: 0 }
+    await runJudgedPass(session, scripted(script, log))
+    const persisted = storage.listPolicyCorroboratedAssessmentsForRun(runId).length
+    return { log, outcomes: outcomesOf(events), persisted }
+  }
+  const cited = await run([verdict([]), verdict([GUARD])])
+  assert.equal(cited.log.toolResults.length, 1)
+  assert.match(
+    cited.log.toolResults[0]!,
+    /^submit_verdict rejected \(missing_citation_role: unguarded_path\)/,
+  )
+  assert.deepEqual([cited.outcomes, cited.persisted], [{ judged: 1 }, 1])
+
+  // Asking again never spends the one span retry, and dropping every citation after it is no way out either.
+  const both = await run([verdict([]), verdict([PAST_EOF]), verdict([]), verdict([GUARD])])
+  assert.deepEqual([both.log.consumed, both.outcomes], [4, { judged: 1 }])
+
+  const never = await run([verdict([]), verdict([])])
+  assert.deepEqual([never.outcomes, never.persisted], [{ 'abstain.no_citation': 1 }, 0])
+
+  const acquitted = await run([verdict([], 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'), verdict([GUARD])])
+  assert.deepEqual([acquitted.log.consumed, acquitted.log.toolResults.length], [1, 0])
+  assert.deepEqual(acquitted.outcomes, { 'abstain.label_intentionally_open': 1 })
 })

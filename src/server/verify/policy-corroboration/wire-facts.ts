@@ -53,6 +53,7 @@ import {
   type OutcomeExchange,
 } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { kisLosslessPathOf, kisPayloadOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {
   NonAuthzLeafDepthExceededError,
@@ -77,7 +78,7 @@ export function isAnonymousKisFact(snapshot: KernelInputSnapshotV1, f: KisFact):
 const protocolInputOf = (f: KisFact): ProtocolRequestInput => ({
   origin: f.origin,
   method: f.method,
-  path: f.path,
+  path: kisLosslessPathOf(f),
   ...(f.query ? { query: f.query } : {}),
   ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
   ...(f.requestBody !== undefined ? { body: f.requestBody } : {}),
@@ -114,8 +115,9 @@ export const sameOperationFactsOf = (snapshot: KernelInputSnapshotV1, probe: Kis
   snapshot.facts.filter(f => isSameOperation(f, probe, snapshot.opId))
 
 /** The request target with its recorded query: the plane a redirect `Location` is compared on. */
-export function pathAndQueryOf({ path, query }: KisFact): string {
-  const search = new URLSearchParams(query).toString()
+export function pathAndQueryOf(f: KisFact): string {
+  const path = kisLosslessPathOf(f)
+  const search = new URLSearchParams(f.query).toString()
   return search === '' || path.includes('?') ? path : `${path}?${search}`
 }
 
@@ -294,11 +296,21 @@ function hostGapAnonVetoOf(oracle: string): AnonVetoScope {
 }
 /** The capsule family's discriminant: an exchange-fact capsule (flow / tenancy / RBAC) is an authz claim. */
 export function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
-  if (s.custody !== undefined) return hostGapAnonVetoOf(s.oracle)
-  if (s.headerContract !== undefined) return 'non_authz'
-  if (s.causal !== undefined) return CAUSAL_ANON_VETO[s.causal.family]
-  if (s.scenario !== undefined) return scenarioAnonVetoOf(s.scenario.family)
-  return 'access_control_or_tenancy'
+  const payload = kisPayloadOf(s)
+  switch (payload.kind) {
+    case 'host_gap':
+      return hostGapAnonVetoOf(payload.capsule.oracle)
+    case 'header_contract':
+      return 'non_authz'
+    case 'causal':
+      return CAUSAL_ANON_VETO[payload.capsule.causal.family]
+    case 'scenario':
+      return scenarioAnonVetoOf(payload.capsule.scenario.family)
+    case 'exchange_facts':
+      return 'access_control_or_tenancy'
+    default:
+      return assertNever(payload, 'KisPayload')
+  }
 }
 
 /**
@@ -425,6 +437,15 @@ export function namesProbedObject(
   const [args, probeArgs] = [objectArgsOf(f, mine), objectArgsOf(probe, theirs)]
   if (args === null || probeArgs === null) return false
   const minted = mintedValuesOf(snapshot)
+  // A decoded argument keeps one copy of a repeated query name, so a repeated-name query is compared pair by pair.
+  if (
+    (f.queryPairs !== undefined || probe.queryPairs !== undefined) &&
+    !isDeepStrictEqual(
+      maskMinted(kisQueryPairsOf(f), minted),
+      maskMinted(kisQueryPairsOf(probe), minted),
+    )
+  )
+    return false
   const equalArg = (key: string): boolean =>
     Object.hasOwn(probeArgs, key) &&
     isDeepStrictEqual(maskMinted(args[key], minted), maskMinted(probeArgs[key], minted))
@@ -568,7 +589,7 @@ export function requestTextOf(f: KisFact): string {
   const { requestBody: body } = f
   const parts = [
     f.path,
-    ...Object.entries(f.query ?? {}).flat(),
+    ...kisQueryPairsOf(f).flat(),
     ...Object.values(f.requestHeaders ?? {}).map(String),
     typeof body === 'string' ? body : (JSON.stringify(body) ?? ''),
     JSON.stringify(decodedRequestOf(f).args),

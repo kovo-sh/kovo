@@ -6,6 +6,7 @@ import type { WireTapDeps } from './wire-tap.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
   detectMethodOverride,
   evaluateBrowserScopeRequest,
@@ -15,6 +16,7 @@ import {
 import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
+import { NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import {
   decodeHtmlWireCharRefs,
   htmlAttributeOf,
@@ -623,6 +625,18 @@ export function passiveSubresourceGrant(grant: Grant, assetOrigin: string): Gran
   if (!grant.scopePolicy) return grant
   const assetOrigins = [...(grant.scopePolicy.assetOrigins ?? []), assetOrigin]
   return { ...grant, scopePolicy: { ...grant.scopePolicy, assetOrigins } }
+}
+
+/**
+ * `grant` as one lab fork serves it: its canonical origin alone, without the lab's vendor hosts (the live lab's own, whose
+ * state a fork never shares). A fresh object per visit, so no grant-keyed page cache crosses universes.
+ */
+export function forkConfinedGrant(grant: Grant, dial: RuntimeForkDial): Grant {
+  return {
+    ...grant,
+    canRead: origin => origin === dial.canonicalOrigin && grant.canRead(origin),
+    labVendorRoutes: NO_LAB_VENDOR_ROUTES,
+  }
 }
 
 /** Passive asset scope widened by exactly one admitted document-referenced origin. */

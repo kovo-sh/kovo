@@ -1,6 +1,7 @@
 // G4 fail-closed on a silent attorney: a transport failure settles the Judged pass as `abstain` with no decoded
 // reply, and must surface as `unanswered` (gated at 0), never as an acquittal that passes every 0-conviction gate.
 // The CLI audits disjoint app shards in child processes; the aggregate gates run once, on the merged exact tallies.
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -81,7 +82,7 @@ async function passWith(attorney: G4Attorney) {
 
 test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, never acquitted', async () => {
   const enoent: G4Attorney = () => ({
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => {
       throw Object.assign(new Error('spawn attorney ENOENT'), { code: 'ENOENT' })
     },
@@ -98,7 +99,7 @@ test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, ne
 
 test('a failed invocation is unanswered; the truth stub splits judged / acquitted with no unanswered', async () => {
   const failed: G4Attorney = () => ({
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => ({ kind: 'failed', detail: 'HTTP 502' }),
   })
   const down = await passWith(failed)

@@ -18,8 +18,8 @@
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
  *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
- *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. An `unwired` check
- *      (offline replay) is skipped for a sealed effect; a source-only case has nothing else behind it and abstains.
+ *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. Both mints
+ *      require its finding, so no conviction of either tier settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
  * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Sealed effects are
  * queued first, and a source-only case waits for the sealed ones on its own operation AND question (contract and
@@ -44,6 +44,7 @@ import type { CitedSpan, PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
 import {
   spanClaimProbeOf,
+  unwiredSpanClaimOf,
   type SpanClaimCheck,
   type SpanClaimFinding,
   type SpanClaimProbe,
@@ -59,7 +60,8 @@ import {
 } from './submit-verdict.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
-  replyGapOf,
+  convictionBeforeSpanClaimOf,
+  type AdjudicatedOutcome,
   type AttorneyOutcome,
   type DefenseAttorneyReply,
   type LabelPermutation,
@@ -160,7 +162,7 @@ export function checkSubmitVerdictCall(
 
 /**
  * The injected attorney: every `argue` call is one fresh, isolated conversation; `spanClaims` is the fresh-context
- * check a would-be conviction passes (`unwired` only where no model client exists: offline replay, scripts).
+ * check every would-be conviction passes (an offline replay injects its own explicit one).
  */
 export interface AttorneyPort {
   readonly argue: (brief: AttorneyBrief, signal: AbortSignal) => Promise<AttorneyInvocation>
@@ -434,9 +436,8 @@ async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<At
   switch (parse.kind) {
     case 'malformed':
       return { kind: 'malformed', parse }
-    case 'authority_rejected':
-    case 'branch_fact_rejected':
-      // The last call contradicted its own platform-global authority or executed-branch fact: no verdict was submitted.
+    case 'fact_rejected':
+      // The last call left out or contradicted one of its own structured facts: no verdict was submitted.
       return { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
     case 'parsed': {
       const checks = verifyCitedSpans(pass.liveness, pass.repo, parse.reply.citations)
@@ -450,15 +451,16 @@ async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<At
 /** The fresh-context check of one would-be conviction's claims against its verified spans (fail closed on a fault). */
 async function checkSpanClaims(
   pass: Tier2JudgedPass,
-  check: Extract<SpanClaimCheck, { kind: 'model' }>,
   review: SpanClaimReview,
   scope: FactScope,
   reply: DefenseAttorneyReply,
   verified: readonly CitedSpan[],
   probe: SpanClaimProbe | null,
 ): Promise<SpanClaimFinding> {
+  const { spanClaims } = pass.attorney
+  if (!('verify' in spanClaims)) return unwiredSpanClaimOf(spanClaims, review)
   try {
-    return await check.verify(
+    return await spanClaims.verify(
       {
         review,
         scope,
@@ -488,45 +490,41 @@ async function checkSpanClaims(
 
 type CountSpanClaim = (finding: SpanClaimFinding) => void
 
-/** Settle one sealed effect: `judged` through the Tier 2 gate, then only on a `consistent` span-claim report. */
+/** One conversation plus the check its mint requires; the check is asked only about a conviction nothing else refuses. */
+async function adjudicate(
+  pass: Tier2JudgedPass,
+  { brief, probe }: Pick<BriefedCase, 'brief' | 'probe'>,
+  review: SpanClaimReview,
+  count: CountSpanClaim,
+): Promise<AdjudicatedOutcome> {
+  const outcome = await converse(pass, brief)
+  if (outcome.kind !== 'replied') return outcome
+  const { reply, checks } = outcome
+  const intakeCommitSha = pass.repo.intakeHeadSha
+  const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
+  // The mint reports this same gap first; nothing is left to check.
+  if (argued.kind === 'gap')
+    return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
+  const spanClaim = await checkSpanClaims(pass, review, brief.scope, reply, argued.spans, probe)
+  count(spanClaim)
+  return { ...outcome, spanClaim }
+}
+
+/** Settle one sealed effect, through the Tier 2 mint alone. */
 async function judge(
   pass: Tier2JudgedPass,
   { lead, question, brief, probe, effect, bearing }: SealedBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
-  const outcome = await converse(pass, brief)
-  const settled = settleTier2Assessment({
+  const outcome = await adjudicate(pass, { brief, probe }, { kind: 'sealed_effect' }, count)
+  const verdict = settleTier2Assessment({
     operation: operationOf(lead),
     packetSha256: sha256Of(brief),
     outcome,
+    premise: brief,
+    intakeCommitSha: pass.repo.intakeHeadSha,
     thinWire: { kind: 'live_effect', effect, bearing },
   })
-  const { spanClaims } = pass.attorney
-  let verdict = settled
-  if (settled.tier === 'judged' && outcome.kind === 'replied' && spanClaims.kind === 'model') {
-    const review: SpanClaimReview = { kind: 'sealed_effect' }
-    const { reply } = outcome
-    const spans = settled.citedSpans
-    const finding = await checkSpanClaims(
-      pass,
-      spanClaims,
-      review,
-      brief.scope,
-      reply,
-      spans,
-      probe,
-    )
-    count(finding)
-    if (finding.kind !== 'consistent')
-      verdict = {
-        tier: 'abstain',
-        ciExitPolicy: 0,
-        operation: settled.operation,
-        reason: finding.kind === 'contradicted' ? 'span_claim_mismatch' : 'span_claim_check_failed',
-        detail: finding.detail,
-        packetSha256: settled.packetSha256,
-      }
-  }
   // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.
   if (pass.signal.aborted) return WALL_EXHAUSTED
   switch (verdict.tier) {
@@ -564,31 +562,13 @@ async function reviewSource(
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
   const { subject, vulnClass, premise, unproved } = sourceCase
-  const outcome = await converse(pass, brief)
-  const spanClaimOf = async (
-    replied: Extract<AttorneyOutcome, { kind: 'replied' }>,
-  ): Promise<SpanClaimFinding> => {
-    const gap = replyGapOf(replied.reply, replied.checks)
-    // The mint reports the reply's own gap; nothing is left to check.
-    if ('reason' in gap) return { kind: 'unverifiable', detail: gap.reason }
-    const { spanClaims } = pass.attorney
-    if (spanClaims.kind === 'unwired') return { kind: 'unverifiable', detail: spanClaims.reason }
-    const operation = `${subject.method.toUpperCase()} ${subject.pathTemplate}`
-    const review: SpanClaimReview = { kind: 'source_only', operation }
-    const { reply } = replied
-    const { verified } = gap
-    const finding = await checkSpanClaims(
-      pass,
-      spanClaims,
-      review,
-      brief.scope,
-      reply,
-      verified,
-      probe,
-    )
-    count(finding)
-    return finding
-  }
+  const operation = `${subject.method.toUpperCase()} ${subject.pathTemplate}`
+  const outcome = await adjudicate(
+    pass,
+    { brief, probe },
+    { kind: 'source_only', operation },
+    count,
+  )
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(sourceCase),
     vulnClass,
@@ -596,8 +576,7 @@ async function reviewSource(
     unproved,
     intakeCommitSha: pass.repo.intakeHeadSha,
     packetSha256: sha256Of(brief),
-    outcome:
-      outcome.kind === 'replied' ? { ...outcome, spanClaim: await spanClaimOf(outcome) } : outcome,
+    outcome,
   })
   // Already reported unfinished at the abort: a late verdict is never persisted behind the summary.
   if (pass.signal.aborted) return WALL_EXHAUSTED

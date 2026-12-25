@@ -49,7 +49,7 @@ import type {
   PlaywrightPageLike,
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
-import { fingerprintLoginShell, storageStateTokenCandidates } from './session-liveness.ts'
+import { fingerprintLoginShell } from './session-liveness.ts'
 import { attestIssuedSameSite } from './issued-same-site.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
@@ -207,9 +207,7 @@ function buildCapturedBrowserBundle(
     headersByOrigin,
     appHeaderOrder,
     meta.verifyOrigin,
-    () =>
-      storageStateTokenCandidates(storageState, new Set<string>(meta.capturedAppOrigins))[0]
-        ?.value ?? null,
+    storageState,
   )
   return normalizeBrowserStorageBundle(
     {

@@ -3,7 +3,7 @@
  *
  * Each recipe `browser` step runs in its own throwaway sandboxed Chromium (the shared `boundary/browser/launch.ts`
  * launcher: `chromiumSandbox: true` unless the operator sets `KOVO_INSECURE_NO_SANDBOX=1`, never a silent no-sandbox
- * retry) behind a fresh exact-origin loopback proxy (`createExactOriginLoopbackProxy`) admitting ONLY the lab stack's
+ * retry) behind a fresh exact-origin loopback proxy (`exactOriginProxyPolicy`) admitting ONLY the lab stack's
  * host-reachable base origin (the one origin a seed lab port exposes to the host); the hardened context
  * (`newHardenedBrowserContext`) and the shared egress guards refuse every other origin, socket, and service worker.
  * The persona's jar cookies are seeded onto the lab origin first, and its cookies are handed back once the actions
@@ -24,8 +24,9 @@ import {
   type PlaywrightChromiumLaunchOptions,
 } from '../../boundary/browser/launch.ts'
 import { UNRECORDED_WS_TAP } from '../../boundary/browser/scoped-browser-ws-tap.ts'
-import { createExactOriginLoopbackProxy } from '../../boundary/egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../../boundary/egress/gateway-types.ts'
+import { defaultEgressBoundary } from '../../boundary/egress/spi.ts'
+import { exactOriginProxyPolicy } from '../../boundary/egress/wire-target.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
   SeedBrowserAction,
@@ -68,10 +69,12 @@ export const SEED_BROWSER_HOST: SeedBrowserHost = {
   loadChromium: () => loadPlaywrightChromium<SeedBrowser>(),
   // A seed step writes by design, and only to its own lab stack.
   createProxy: lab =>
-    createExactOriginLoopbackProxy(lab, async hop => {
-      if (hop.kind === 'request' && hop.url.origin !== lab.origin)
-        throw new Error(`seed browser admits only ${lab.origin}`)
-    }),
+    defaultEgressBoundary.createLoopbackProxy(
+      exactOriginProxyPolicy(lab, async hop => {
+        if (hop.kind === 'request' && hop.url.origin !== lab.origin)
+          throw new Error(`seed browser admits only ${lab.origin}`)
+      }),
+    ),
 }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))

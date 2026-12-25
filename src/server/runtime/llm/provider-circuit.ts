@@ -1,7 +1,7 @@
 /**
  * V9-A5: Sticky-session adaptive provider circuit-breaker router.
  *
- * Pure routing primitive layered over `ModelPool` candidate ordering in `providerPool` (`runtime/llm/provider.ts`):
+ * Pure routing primitive layered over `orderProfiles` candidate ordering in `providerPool` (`runtime/llm/provider.ts`):
  *   - Sticky session affinity: a persistent investigator/session (`investigatorId ?? sessionId`) stays
  *     pinned to the provider that last served it successfully for as long as that provider is routable, even
  *     after a strictly higher-priority candidate recovers. Failing back mid-session would re-send the whole
@@ -617,7 +617,7 @@ export class ProviderCircuitBreakerRouter {
   }
 
   /**
-   * Order `ModelPool` candidates: sticky pin first when routable, `OPEN` / probe-busy `HALF_OPEN`
+   * Order `orderProfiles` candidates: sticky pin first when routable, `OPEN` / probe-busy `HALF_OPEN`
    * candidates shed (counted as avoided retries), and a fail-available earliest-cooldown fallback
    * when nothing is routable. Claims the `HALF_OPEN` probe slot if the first candidate needs one.
    */

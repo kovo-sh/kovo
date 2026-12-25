@@ -825,7 +825,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
   // 2. R2-H-23: Linear JWT scanner defeats quadratic ReDoS on 250KB+ inputs
   // ---------------------------------------------------------------------------
 
-  test('R2-H-23: linear JWT scanner stays sub-second on 250KB+ adversarial payloads and honors its scan cap', () => {
+  test('R2-H-23: linear JWT scanner stays sub-second on 250KB+ adversarial payloads and finds every JWT', () => {
     const hyphenEyjPayload = '-eyJ'.repeat(70_000) // 280 KB: previously caused ~40s quadratic backtracking
     const dottedPayload = 'eyJaaaaaaaaaa.eyJbbbbbbbbbb.'.repeat(10_000) // 280 KB dotted repeats
     const longRunPayload = 'eyJ' + 'a'.repeat(300_000) + '.eyJ' + 'b'.repeat(300_000)
@@ -838,13 +838,14 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
 
     checkPerfBudget({ file: import.meta.filename, name: 'jwt-linear-scan', ms: elapsedMs, budgetMs: 500 })
 
-    // Legitimate JWT within cap IS found; JWT placed beyond the 256 KiB scan cap is skipped cleanly.
+    // A legitimate JWT is found at any offset and any size (the broker bounds and reports the text it hands over).
     const validJwt = makeFakeJwt({ iss: 'issuer', sub: 'linear_user', role: 'anon' }, 'linear_sig_123456')
-    const withinCap = `const prefix = "${'x'.repeat(20_000)}"; const tok = "${validJwt}";`
-    assert.deepEqual(scanJwtCandidatesLinear(withinCap), [validJwt])
+    const early = `const prefix = "${'x'.repeat(20_000)}"; const tok = "${validJwt}";`
+    assert.deepEqual(scanJwtCandidatesLinear(early), [validJwt])
 
-    const beyondCap = `${'x'.repeat(300_000)} "${validJwt}"`
-    assert.deepEqual(scanJwtCandidatesLinear(beyondCap), [])
+    const largeJwt = makeFakeJwt({ sub: 'large_user', roles: 'r'.repeat(10_000) }, 'linear_sig_123456')
+    const late = `${'x'.repeat(300_000)} "${validJwt}" "${largeJwt}"`
+    assert.deepEqual(scanJwtCandidatesLinear(late), [validJwt, largeJwt])
   })
 
   // ---------------------------------------------------------------------------

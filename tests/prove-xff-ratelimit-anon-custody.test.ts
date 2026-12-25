@@ -21,7 +21,10 @@ import type {
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   armJarCustodyOf,
@@ -150,7 +153,14 @@ function settleAnonRound(opts: RoundOpts) {
     onCounter: undefined,
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({})
-  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  const state = {
+    hostClock: newRoundOrderClock(),
+    round: 1,
+    exchanges,
+    canaries: [],
+    bindings,
+    seq: 100,
+  } as unknown as RoundState
   exchanges.forEach((e, i) => recordHostOrder(state, e.exchangeId, 2 * i + 1, 2 * i + 2))
   return settleXffRateLimitRound(core, state, {
     oracle: 'xff_ratelimit_bypass',

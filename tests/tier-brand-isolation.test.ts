@@ -13,6 +13,7 @@
  * it under its CHECK constraints and a read-only pre-upgrade snapshot lists it as empty; and the real-process
  * `check-adt-boundary-bans` run counts a `SourceEvidencedVerdict` named inside the Judged or confirmation seam.
  */
+import type { AdjudicatedOutcome } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -46,7 +47,6 @@ import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
   type SourceEvidenceIntakeRef,
-  type SourceEvidenceOutcome,
   type SourceEvidenceSettleInput,
 } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import type { PolicyCorroboratedAssessmentsRepository } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
@@ -361,7 +361,7 @@ const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply =
 })
 const BOARD: SourceEvidenceIntakeRef = { intakeSource: 'board_lead', wireWitness: null }
 const settle = (
-  outcome: SourceEvidenceOutcome,
+  outcome: AdjudicatedOutcome,
   intake: SourceEvidenceIntakeRef = BOARD,
 ): ReturnType<typeof settleSourceEvidencedVerdict> => {
   const input: SourceEvidenceSettleInput = {
@@ -381,12 +381,12 @@ const replied = (
     verified(span('src/routes/hook.ts')),
     verified(span('src/routes/accounts.ts')),
   ],
-  spanClaim: Extract<SourceEvidenceOutcome, { kind: 'replied' }>['spanClaim'] = {
+  spanClaim: Extract<AdjudicatedOutcome, { kind: 'replied' }>['spanClaim'] = {
     kind: 'consistent',
   },
-): SourceEvidenceOutcome => ({ kind: 'replied', reply: reply(over), checks, spanClaim })
+): AdjudicatedOutcome => ({ kind: 'replied', reply: reply(over), checks, spanClaim })
 const minted = (
-  outcome: SourceEvidenceOutcome,
+  outcome: AdjudicatedOutcome,
   intake?: SourceEvidenceIntakeRef,
 ): SettledSourceEvidence => {
   const r = settle(outcome, intake)
@@ -422,7 +422,7 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
   })
 
   it('abstains fail closed on every missing conjunct (no partial credit)', () => {
-    const reason = (outcome: SourceEvidenceOutcome) => {
+    const reason = (outcome: AdjudicatedOutcome) => {
       const r = settle(outcome)
       return r.kind === 'abstain' ? r.reason : r.kind
     }

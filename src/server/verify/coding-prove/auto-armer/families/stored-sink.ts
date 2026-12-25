@@ -327,7 +327,7 @@ export async function armStoredSink(
       `host re-armed the stored write: ${step.kind} ${step.persona}`,
     )
     attempts.push(
-      await withSubRound(state, state.exchanges, async sub => ({
+      await withSubRound(state, state.exchanges, port.onCounter, async sub => ({
         sealed: await armStep(state, sub, step, port),
         write,
         exchanges: sub.exchanges,

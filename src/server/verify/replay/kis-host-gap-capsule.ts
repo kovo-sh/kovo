@@ -8,6 +8,7 @@
  * row in any other shape (a confirmation, a kernel body beside the tag, an uncited probe) is refused, never coerced.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { isRec, isStr } from './kis-capsule-arms.ts'
 import type {
   KisCanary,
   KisCaptureMeta,
@@ -64,10 +65,8 @@ export function captureHostGapSnapshot(
   }
 }
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const isText = (v: unknown): v is string => typeof v === 'string' && v !== ''
-const isNullableText = (v: unknown): v is string | null => v === null || typeof v === 'string'
+const isText = (v: unknown): v is string => isStr(v) && v !== ''
+const isNullableText = (v: unknown): v is string | null => v === null || isStr(v)
 
 const isClaims = (v: unknown): v is KisClaims =>
   isRec(v) &&
