@@ -27,7 +27,7 @@
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { randomBytes } from 'node:crypto'
-import type { AnonControlPlan } from './prove-arm-plan.ts'
+import type { AnonControlPlan } from './choreography/control-arm-builders.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { causalRoleReceipts } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'

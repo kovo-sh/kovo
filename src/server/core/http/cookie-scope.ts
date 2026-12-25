@@ -49,7 +49,10 @@ export function cookieSlotDomain(domain: string): string {
   return shared ? `.${bare}` : bare
 }
 
-/** Whether a recorded cookie `domain` ({@link recordedCookieDomain}) admits `host`: a dotless one is host-only. */
+/**
+ * Whether a recorded cookie `domain` ({@link recordedCookieDomain}) admits `host`: a dotless one is host-only. Cookies
+ * provide no isolation by port (RFC 6265 §8.5), so the host alone decides.
+ */
 export function recordedCookieAdmitsHost(domain: string, host: string): boolean {
   if (domain.startsWith('.')) return cookieDomainMatchesHost(domain, host)
   const bare = (raw: string) => stripBracketsAndZone(normalizeHostname(raw))
@@ -63,23 +66,6 @@ export function cookiePathMatches(requestPath: string, cookiePath: string): bool
   if (requestPath === cookiePath) return true
   const prefix = cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`
   return requestPath.startsWith(prefix)
-}
-
-/**
- * Host scope of a stored (jar) cookie: a host-only cookie rides only to its exact issuing origin (port included); a
- * `Domain` cookie domain-matches.
- */
-export interface StoredCookieHostScope {
-  readonly hostOnly: boolean
-  readonly origin: string
-  readonly domain: string
-}
-
-/** Whether a stored cookie's host scope admits `url` (see {@link StoredCookieHostScope}). */
-export function storedCookieHostAdmits(scope: StoredCookieHostScope, url: URL): boolean {
-  return scope.hostOnly
-    ? scope.origin === url.origin
-    : cookieDomainMatchesHost(scope.domain, url.hostname)
 }
 
 /**

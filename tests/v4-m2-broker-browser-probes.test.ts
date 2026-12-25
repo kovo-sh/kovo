@@ -36,6 +36,7 @@ const appOrigin = 'https://app.m2test.example'
 async function httpFixture(
   handler: (req: IncomingMessage, body: string, res: ServerResponse) => void | Promise<void>,
   host = '127.0.0.1',
+  originHost = host,
 ) {
   const requests: Array<{ method: string; url: string; headers: Record<string, string | string[] | undefined>; body: string }> = []
   const server = createServer((req, res) => {
@@ -58,7 +59,7 @@ async function httpFixture(
   await once(server, 'listening')
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Fixture has no address.')
-  const origin = `http://${host}:${address.port}`
+  const origin = `http://${originHost}:${address.port}`
   return {
     port: address.port,
     origin,
@@ -195,7 +196,7 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
       hasExtra: rawCookie.includes('EXTRA_VAL'),
       cookie: rawCookie,
     }))
-  })
+  }, '127.0.0.1', 'localhost') // a distinct host: cookies are not isolated by port (RFC 6265 §8.5)
   t.after(() => fx2.close())
 
   const tmp = makeTempStore()
@@ -262,7 +263,7 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
       origin: fx1.origin, method: 'GET', pathAndQuery: '/public/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(pubEcho.hasAdmin, false)
 
-    // Origin2 must never receive jar-1 cookies
+    // A second host must never receive jar-1's host-only cookies
     const fx2Echo = JSON.parse((await broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },

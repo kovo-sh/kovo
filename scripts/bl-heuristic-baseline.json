@@ -1,7 +1,7 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2777, "wordlistSets": 115 },
+  "total": { "regexHits": 2772, "wordlistSets": 115 },
   "debt": {
     "rejectedSyntacticTags": 52,
     "V2_map_entries": 28,
@@ -14,7 +14,7 @@
     "<root>": { "regexHits": 162, "wordlistSets": 10 },
     "app": { "regexHits": 26, "wordlistSets": 0 },
     "boundary": { "regexHits": 169, "wordlistSets": 0 },
-    "core": { "regexHits": 259, "wordlistSets": 8 },
+    "core": { "regexHits": 255, "wordlistSets": 8 },
     "discovery": { "regexHits": 31, "wordlistSets": 0 },
     "engine": { "regexHits": 51, "wordlistSets": 0 },
     "experiments": { "regexHits": 2, "wordlistSets": 0 },
@@ -26,7 +26,7 @@
     "runtime": { "regexHits": 180, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
     "storage": { "regexHits": 26, "wordlistSets": 0 },
-    "verify": { "regexHits": 69, "wordlistSets": 6 }
+    "verify": { "regexHits": 68, "wordlistSets": 6 }
   },
   "files": {
     "regexHits": {
@@ -76,7 +76,7 @@
       "core/http/auth-denial-codes.ts": 2, "core/http/cookie-scope.ts": 1,
       "core/http/credential-headers.ts": 7, "core/http/csrf-extract.ts": 3,
       "core/http/field-syntax.ts": 3, "core/http/flight-framing.ts": 10,
-      "core/http/header-planes.ts": 3, "core/http/next-flight.ts": 28,
+      "core/http/header-planes.ts": 3, "core/http/next-flight.ts": 24,
       "core/http/wire-failure-token.ts": 2, "core/http/xml-wire-codec.ts": 12,
       "core/ids/custody-ids.ts": 6, "core/ports/floor-and-load.ts": 3,
       "core/ports/kernel-host-ports.ts": 2, "core/ports/run-graph.ts": 1,
@@ -245,9 +245,8 @@
       "verify/coding-prove/prove-explore.ts": 3, "verify/coding-prove/prove-field-restriction-premises.ts": 3,
       "verify/coding-prove/prove-host-core.ts": 1, "verify/coding-prove/prove-host-mints.ts": 1,
       "verify/coding-prove/prove-http-body.ts": 3, "verify/coding-prove/prove-mass-assign-premise.ts": 1,
-      "verify/coding-prove/prove-oracle-routing.ts": 2, "verify/coding-prove/prove-pre-probe-arms.ts": 1,
-      "verify/coding-prove/prove-protocol-wire-credentials.ts": 5, "verify/coding-prove/prove-sandbox-api.ts": 3,
-      "verify/coding-prove/prove-secondary-fk-int-control.ts": 1,
+      "verify/coding-prove/prove-oracle-routing.ts": 2, "verify/coding-prove/prove-protocol-wire-credentials.ts": 5,
+      "verify/coding-prove/prove-sandbox-api.ts": 3, "verify/coding-prove/prove-secondary-fk-int-control.ts": 1,
       "verify/coding-prove/prove-stored-created-id-remap.ts": 1, "verify/coding-prove/prove-terminal-evidence.ts": 2,
       "verify/coding-prove/prove-wire-diff.ts": 1, "verify/coding-prove/support/binary-upload-attestation.ts": 1,
       "verify/coding-prove/support/host-tenancy-helpers.ts": 1, "verify/coding-prove/support/json-leaves.ts": 1,

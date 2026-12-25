@@ -69,7 +69,7 @@ const isAnonReplay = (e: RecordedProveExchange, probe: RecordedProveExchange): b
   e.actorPersona === ANONYMOUS_PERSONA && sameRoute(e, probe)
 
 /**
- * The probe's anonymous control: the host's CONTROL_FIRST one (`prove-control-first-arms.ts`: the latest host
+ * The probe's anonymous control: the host's CONTROL_FIRST one (`choreography/pre-probe-spine.ts`: the latest host
  * `role: 'anon'` replay of the probe's route after the anchor and before the probe; a script's own anonymous call never
  * stands in), else the first after the probe (`undefined`: none).
  */

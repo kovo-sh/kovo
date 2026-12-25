@@ -154,7 +154,7 @@ export async function settleCanarylessCausalWrite(
     const db = await dbRowDiff()
     if (db?.kind === 'settled' && db.result.confirmed) return db
   }
-  // CONTROL_FIRST (`prove-control-first-arms.ts`): a pre-probe anonymous control is the cited one, never re-sent after.
+  // CONTROL_FIRST (`choreography/pre-probe-spine.ts`): a pre-probe anonymous control is the cited one, never re-sent after.
   // Gap 2A Blocker 2: this claim confirms alone, so an unsafe probe's post-probe anonymous replay (one that may itself
   // commit) controls nothing (`control_after_probe`): no pre-probe one is a named miss, never a post-probe send.
   const cited = anonControlOf(state, probe, create.seq)

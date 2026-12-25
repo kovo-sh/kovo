@@ -61,7 +61,7 @@ import {
   buildCrossSiteMessageDelivery,
   sealCrossSiteMessageDelivery,
 } from './prove-browser-exec-message-delivery.ts'
-import type { PreProbeHop } from './prove-pre-probe-arms.ts'
+import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'

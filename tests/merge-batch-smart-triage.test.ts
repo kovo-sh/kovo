@@ -120,7 +120,13 @@ after(() => {
   process.stderr.write = realWrite
 })
 
-async function run(env: Env, model: TriageModel, branches: string[], gate: unknown) {
+async function run(
+  env: Env,
+  model: TriageModel,
+  branches: string[],
+  gate: unknown,
+  lanes: { priorities?: Record<string, string>; drumLeads?: string[] } = {},
+) {
   const prompts: string[] = []
   const errFrom = errLines.length
   const s = await mb.runMergeBatch(
@@ -131,6 +137,7 @@ async function run(env: Env, model: TriageModel, branches: string[], gate: unkno
       remoteGate: 'off',
       stateDir: env.stateDir,
       opusReview: false,
+      ...lanes,
     },
     {
       gate,
@@ -210,6 +217,36 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     const [rest, culprit] = ledger.slice(-2)
     assert.deepEqual(rest, { ...rest, branches: ['b1', 'b3'], outcome: 'pass' })
     assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
+  })
+
+  test('a red drum batch asks the model before it splits by priority; a critical batch splits at once', async t => {
+    const names = ['b1', 'b2', 'b3']
+    const model: TriageModel = async () => ({ ok: true, text: reply([['b3', 'culprit']]) })
+    const drum = setup(t, names)
+    const d = gateOf(drum, 'b3')
+    const r = await run(drum, model, names, d.gate, { drumLeads: ['b1'] })
+    assert.deepEqual(
+      d.gated,
+      [names, ['b1', 'b2'], ['b3']],
+      'one re-gate lands both innocent members',
+    )
+    assert.deepEqual(r.s.merged, ['b1', 'b2'])
+    assert.equal(r.row('b3').status, 'GATE_FAILED')
+    assert.doesNotMatch(r.stderr, /PIGGYBACK_EJECT/)
+    // No culprit named: the priority split runs exactly as before.
+    const unsure = setup(t, names)
+    const u = gateOf(unsure, 'b3')
+    const none: TriageModel = async () => ({ ok: true, text: reply([['b3', 'unsure']]) })
+    const n = await run(unsure, none, names, u.gate, { drumLeads: ['b1'] })
+    assert.match(n.stderr, /SMART_TRIAGE .*fallback="no culprit named"/)
+    assert.match(n.stderr, /PIGGYBACK_EJECT drum=b1 piggybacked=b2,b3 /)
+    assert.deepEqual([...n.s.merged].sort(), ['b1', 'b2'])
+    const critical = setup(t, names)
+    const c = gateOf(critical, 'b3')
+    const k = await run(critical, model, names, c.gate, { priorities: { b1: 'critical' } })
+    assert.match(k.stderr, /PIGGYBACK_EJECT critical=b1 /)
+    assert.doesNotMatch(k.stderr, /SMART_TRIAGE/)
+    assert.deepEqual([...k.s.merged].sort(), ['b1', 'b2'])
   })
 
   test('a model-named culprit whose own gate passes lands: a claim alone never fails a ticket', async t => {

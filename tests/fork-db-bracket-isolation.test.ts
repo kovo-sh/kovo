@@ -52,12 +52,20 @@ const PLANTED: PersonaPlantedRow = {
   fkParents: [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USER.bob! }],
   ownerFkWalk: 'owned',
 }
+/** carol's own planted record: the third-tenant peer row a write bracket opens for. */
+const CAROL_PLANTED: PersonaPlantedRow = {
+  ...PLANTED,
+  plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`,
+  pk: '7b1c9d42-e6f5-4a80-b3d1-2c4e6a8f0b13',
+  fkParents: [{ ...PLANTED.fkParents[0]!, parentPk: USER.carol! }],
+}
 const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob', 'carol'].map(handle => ({
   handle,
   tenant: `tenant-${handle}`,
   role: 'member',
   token: `sess-${handle}-5c1e93b07a`,
   ...(handle === 'bob' ? { seedRows: [PLANTED] } : {}),
+  ...(handle === 'carol' ? { seedRows: [CAROL_PLANTED] } : {}),
 }))
 
 const dir = mkdtempSync(join(tmpdir(), 'fork-db-bracket-'))
@@ -81,6 +89,7 @@ async function serveUniverse(t: TestContext) {
     record.run(randomUUID(), id, `plan of ${handle}`)
   }
   record.run(PLANTED.pk, USER.bob!, PLANTED.plaintext)
+  record.run(CAROL_PLANTED.pk, USER.carol!, CAROL_PLANTED.plaintext)
   seed.close()
   const hops: string[] = []
   const serve = (db: DatabaseSync, { actor, method, url, json }: FixtureRequest): FixtureReply => {

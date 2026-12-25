@@ -14,7 +14,7 @@ import { isSmallIntKey } from '../src/server/kernel/support/object-binding-scope
 import {
   ANY_ANON_CONTROL as ANY,
   type AnonControlPlan,
-} from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+} from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import {
   armNegControls,
   planNegControls,

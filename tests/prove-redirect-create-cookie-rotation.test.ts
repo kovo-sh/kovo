@@ -151,7 +151,7 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // FL-ANCHOR-ID: org_b's reads never bind the setup; the host's own org_a `Location` readback
-    // (`prove-prg-owner-readback.ts`) does, so the round reaches the kernel, whose handle veto names org_b's reads.
+    // (`choreography/pre-probe-spine.ts`) does, so the round reaches the kernel, whose handle veto names org_b's reads.
     assert.equal(out.reasonCode, 'intervening_share_or_grant', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', /2xx API\/REST\/AJAX/)
   })

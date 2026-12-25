@@ -82,7 +82,7 @@ const sameRequest = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolea
   a.rawRequestBody === b.rawRequestBody
 
 /**
- * Gap 2A W0a2: the host's CONTROL_FIRST control of an unsafe `probe` (`prove-control-first-arms.ts`): a host
+ * Gap 2A W0a2: the host's CONTROL_FIRST control of an unsafe `probe` (`choreography/pre-probe-spine.ts`): a host
  * `role: 'control'` send of the probe's exact method + origin + path + query strictly before it. Its body may differ
  * from the probe's only by the peer's own re-armed anti-forgery carriers (`ForgeryPlaneCustody`), so raw body equality
  * never gates it. A safe-read probe has none (its controls are verbatim replays).

@@ -19,11 +19,13 @@ import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import type {
+  CausalArm,
+  PreProbeHop,
+} from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
+import { runPreProbeSpine } from '../src/server/verify/coding-prove/choreography/pre-probe-spine.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
-import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -336,7 +338,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
     persona('anonymous', null),
   ]
 
-  async function broker(pre: readonly Step[]) {
+  async function broker(pre: readonly Step[], mode: 'write' | 'delete' = 'write') {
     const exchanges = pre.map((s, i) => exchange(s, i + 1, PERSONAS))
     const state = {
       exchanges,
@@ -344,7 +346,9 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
       mints: new Map(),
       canaries: [],
       explore: false,
-      settlementIntent: { kind: 'tenancy', mode: 'write' },
+      // An adopted-value binding: the typed custody premise of a delete's anonymous control.
+      bindings: { adopted: [{}] },
+      settlementIntent: { kind: 'tenancy', mode },
     } as unknown as RoundState
     const counters: string[] = []
     const core = testProveHostCore({
@@ -375,7 +379,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
     const hop: PreProbeHop = {
       persona: 'attacker',
       role: 'probe',
-      method: 'PATCH',
+      method: mode === 'delete' ? 'DELETE' : 'PATCH',
       resolvedHref: url.href,
       resolvedUrl: url,
       query: {},
@@ -384,7 +388,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
       resolvedWireBody: undefined,
       usedHandles: new Set(),
     }
-    await brokerControlFirstWriteArms(core, state, hop, { round: dispatch, control: dispatch })
+    await runPreProbeSpine(core, state, hop, { hop: dispatch, round: dispatch })
     return { codes: sent.map(a => a.code), sent, counters }
   }
 
@@ -409,6 +413,31 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
     assert.equal(baseline.role, null, 'an untagged owner replay')
     assert.equal(baseline.placement, 'pre_probe')
     assert.ok(counters.includes('coding_prove.causal_arm.owner_baseline_reread.sent'))
+  })
+
+  test('D3: an adopted delete re-reads its baseline before its ONE anonymous control', async () => {
+    const peerOwn: Step = {
+      id: 'peer-own',
+      who: 'peer',
+      method: 'DELETE',
+      path: '/api/records/11111111-2222-4333-8444-555555555555',
+      status: 200,
+      response: {},
+    }
+    const { codes } = await broker([peerOwn, ownerRead('anchor', 'beforeRead')], 'delete')
+    assert.deepEqual(
+      codes.filter(c => c !== 'forgery_plane_render'),
+      ['owner_baseline_reread', 'delete_anon_control', 'control_first_peer', 'post_control_reread'],
+    )
+  })
+
+  test('a delete with no armed third tenant keeps its custody-premised anonymous control alone', async () => {
+    const { codes, counters } = await broker([ownerRead('anchor', 'beforeRead')], 'delete')
+    assert.deepEqual(
+      codes.filter(c => c !== 'forgery_plane_render'),
+      ['delete_anon_control'],
+    )
+    assert.ok(counters.includes('coding_prove.control_first.unarmed.delete_peer_unarmed'))
   })
 
   test('an in-round owner create, or an owner who already re-read, gets no extra read', async () => {

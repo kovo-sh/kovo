@@ -36,11 +36,17 @@ import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
-import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
-import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
+import {
+  peerControlArm,
+  preProbeAnonArm,
+  runArmSandwich,
+  type ArmDispatch,
+  type CausalArm,
+  type CounterSink,
+  type PreProbeHop,
+} from './choreography/control-arm-builders.ts'
 import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
-import { peerControlArm } from './prove-control-first-arms.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   buildLiveDbBracketScope,
@@ -69,7 +75,6 @@ import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.t
 import { ROUND_DIAL, type HopDial } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import { noteQuietWindowRace, type HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
@@ -344,10 +349,7 @@ export async function bracketDbRowReadPreWindow(
     headers: hop.resolvedHeaders,
     body: hop.resolvedBody,
   })
-  const anon: CausalArm = {
-    ...anonDeleteControlArm(core, state, hop, decoded, onCounter),
-    code: 'control_first_anon',
-  }
+  const anon = preProbeAnonArm(core, state, hop, decoded.operationKey, 'bracket_anon', onCounter)
   const peer = readPeerOf(core, b, hop.persona)
   const peerArm =
     peer === null

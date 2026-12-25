@@ -125,9 +125,9 @@ type RoundWireAuthCustodyOf = (exchangeId: string) => WireAuthCustodyPlane
 
 /**
  * The sealed entry exchange (the response held whole) under the round ledger's commit of the hop (`seq`, principal,
- * credential, host order) and the broker wire-auth custody its run fact holds (the plane every lease hop seals with, so
- * the kernel reads one credential plane per arm); `null` when its body was cut at the broker ceiling or the round never
- * committed or stamped it.
+ * credential, response headers and body, host order) and the broker wire-auth custody its run fact holds (the plane
+ * every lease hop seals with, so the kernel reads one credential plane per arm); `null` when its body was cut at the
+ * broker ceiling or the round never committed or stamped it.
  */
 function sealEntry(
   state: RoundState,
@@ -135,11 +135,10 @@ function sealEntry(
   custodyOf: RoundWireAuthCustodyOf,
 ): WitnessedWireExchange | null {
   const ex = page.entry.exchange
-  const body = readCompleteBrokerBody(ex)
   const committed = state.exchanges.find(e => e.exchangeId === page.entry.exchangeRef)
   const { sentOrder, doneOrder } = roundHostOrder(state, page.entry.exchangeRef)
   if (
-    body.kind === 'truncated' ||
+    readCompleteBrokerBody(ex).kind === 'truncated' ||
     committed === undefined ||
     sentOrder === null ||
     doneOrder === null
@@ -157,8 +156,8 @@ function sealEntry(
     wireAuthCustody: custodyOf(page.entry.exchangeRef),
     requestHeaders: { ...ex.reqHeaders },
     requestBody: '',
-    responseHeaders: { ...ex.respHeaders },
-    responseBody: body.text,
+    responseHeaders: { ...committed.responseHeaders },
+    responseBody: committed.responseBody,
     ...(ex.rawResponseBodyBase64 !== undefined
       ? { responseBodyBase64: ex.rawResponseBodyBase64, responseBodyTruncated: false }
       : {}),

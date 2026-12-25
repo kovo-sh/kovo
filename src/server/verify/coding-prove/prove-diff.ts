@@ -38,7 +38,7 @@
  * Binding: each attributed exchange is bound through the round's `kovo.bind` path (`victimSetup`, `control`,
  * `beforeRead`, `probe`, `afterRead`, the one authoritative slot assignment settlement reads). The slots resolved
  * before the probe are staged and bound on the probe phase's claimed hop, so its pre-probe host arms
- * (`prove-pre-probe-arms.ts`, `prove-control-first-arms.ts`) read the owner's bound `victimSetup` / `beforeRead` before
+ * (`choreography/pre-probe-spine.ts`) read the owner's bound `victimSetup` / `beforeRead` before
  * the probe reaches the wire; a probe arm that never claims a hop binds them with its own slot once it resolves. A
  * refused arm's own slot never binds, and an arm refused before the probe's claimed hop binds nothing. A preparation
  * request inside an arm never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched

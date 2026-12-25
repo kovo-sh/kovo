@@ -120,6 +120,7 @@ interface V4StoreContract {
 
 async function startLoopbackServer(
   handler: (req: IncomingMessage, res: ServerResponse, body: string) => void | Promise<void>,
+  host = '127.0.0.1',
 ) {
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -135,7 +136,7 @@ async function startLoopbackServer(
   const addr = server.address()
   if (!addr || typeof addr === 'string') throw new Error('Failed to bind loopback server')
   return {
-    origin: `http://127.0.0.1:${addr.port}`,
+    origin: `http://${host}:${addr.port}`,
     port: addr.port,
     close: () => new Promise<void>(resolveClose => {
       server.closeAllConnections()
@@ -261,7 +262,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
       hasSid: (req.headers.cookie ?? '').includes(secretCookie),
     }))
-  })
+  }, 'localhost') // a distinct host: cookies are not isolated by port (RFC 6265 §8.5)
   t.after(() => server2.close())
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -411,7 +412,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
       runId,
       assignmentId,
     }), grant, sig)
-    assert.equal(origin2SeenCookies[0]?.cookie?.includes(secretCookie) ?? false, false, 'jar-a cookies must not cross origins')
+    assert.equal(origin2SeenCookies[0]?.cookie?.includes(secretCookie) ?? false, false, 'jar-a cookies must not cross hosts')
 
     // 3b. Path=/admin, Secure over http://, and 0600 Persona Vault cookie precedence
     await broker.executeHttp(asBrokerRequest({
@@ -437,7 +438,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
       }), grant, sig)).body,
     ) as { hasAdmin: boolean; hasSec: boolean }
     assert.equal(adminEcho.hasAdmin, true, 'Path=/admin cookie must be sent to /admin/echo')
-    assert.equal(adminEcho.hasSec, false, 'Secure cookie must NOT be sent over plain http://127.0.0.1')
+    assert.equal(adminEcho.hasSec, true, 'loopback is potentially trustworthy: a Secure cookie rides plain http://127.0.0.1')
 
     const publicEcho = JSON.parse(
       (await broker.executeHttp(asBrokerRequest({
@@ -452,7 +453,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
       }), grant, sig)).body,
     ) as { hasAdmin: boolean; hasSec: boolean }
     assert.equal(publicEcho.hasAdmin, false, 'Path=/admin cookie must NOT be sent to /public/echo')
-    assert.equal(publicEcho.hasSec, false, 'Secure cookie must NOT be sent over plain http://127.0.0.1 to /public/echo')
+    assert.equal(publicEcho.hasSec, true, 'a Secure cookie rides plain http://127.0.0.1 to /public/echo too')
 
     await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
@@ -481,8 +482,8 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
       hasVaultOverwrite: boolean
       hasCsrf: boolean
     }
-    assert.equal(echoVaultBody.hasVaultAuth, true, '0600 Persona Vault cookie must take precedence over session jar')
-    assert.equal(echoVaultBody.hasVaultOverwrite, false, 'Session jar Set-Cookie must never overwrite 0600 Persona Vault cookie')
+    assert.equal(echoVaultBody.hasVaultAuth, false, 'a stale Vault cookie must not clobber the server-issued rotation of it')
+    assert.equal(echoVaultBody.hasVaultOverwrite, true, 'the rotation the server issued to this persona rides its next request')
     assert.equal(echoVaultBody.hasCsrf, true, 'Non-colliding session jar cookies (csrf_jar) must still merge alongside Persona Vault cookie')
     assert.ok(!JSON.stringify(echoVaultEx).includes('VAULT_AUTH_SECRET_999'), 'BrokerExchangeResult must scrub Persona Vault cookie secret')
 

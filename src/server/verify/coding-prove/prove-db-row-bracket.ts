@@ -45,10 +45,17 @@ import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
-import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
+import {
+  controlDemandKeyOf,
+  peerControlArm,
+  preProbeAnonArm,
+  runArmSandwich,
+  type ArmDispatch,
+  type CausalArm,
+  type CounterSink,
+  type PreProbeHop,
+} from './choreography/control-arm-builders.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
-import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   actorUnresolved,
@@ -87,11 +94,6 @@ import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import {
-  anonDeleteControlArm,
-  controlDemandKeyOf,
-  type PreProbeHop,
-} from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -355,7 +357,8 @@ function supersededScopeOf(
  * script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
- * planted, located or pre-seeded (`preSeededTargetOf`) row only runs `arms`.
+ * planted, located or pre-seeded (`preSeededTargetOf`) row, or one whose table gives no third-tenant peer a row
+ * (`bracketPeerOf`: the kernel's required outsider), only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
   core: ProveHostCore,
@@ -413,11 +416,19 @@ export async function bracketDbRowPreWindow(
       : await discoverPeerRow(core, state, address, planted, hop.persona, signal)
   // Re-read after the awaits (locate, pre-seeded target and peer row discovery): a concurrent hop may have opened or replaced the bracket.
   const now = opener === null || address === null ? 'blocked' : supersededScopeOf(state, opener)
+  const targets =
+    planted === null ? [] : peerRow === null ? planted.targets : [...planted.targets, peerRow]
+  // No third-tenant peer owns a row here: the bracket could never cite its required outsider, and its open window would
+  // only lock the round's own owner baseline read out. The hop keeps its ordinary arms.
+  const peerless = address !== null && bracketPeerOf(core, address, targets, hop.persona) === null
+  if (peerless && now !== 'blocked')
+    core.onCounter?.('coding_prove.db_row_bracket.not_opened.peerless')
   if (
     planted === null ||
     address === null ||
     opener === null ||
     now === 'blocked' ||
+    peerless ||
     intent.kind !== 'tenancy'
   ) {
     await arms()
@@ -435,7 +446,6 @@ export async function bracketDbRowPreWindow(
   core.onCounter?.('coding_prove.db_row_bracket.opened')
   if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
   // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
-  const targets = peerRow === null ? planted.targets : [...planted.targets, peerRow]
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
   state.dbRowSnapshots.scope = { ...planted, ...address, targets, cursor, opener, generation }
   const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
@@ -451,8 +461,8 @@ export async function bracketDbRowPreWindow(
     headers: hop.resolvedHeaders,
     body: hop.resolvedBody,
   })
-  const anon = anonDeleteControlArm(core, state, hop, decoded, onCounter)
-  const arm: CausalArm = intent.mode === 'delete' ? anon : { ...anon, code: 'control_first_anon' }
+  const anonMode = intent.mode === 'delete' ? 'delete_anon_control' : 'bracket_anon'
+  const arm = preProbeAnonArm(core, state, hop, decoded.operationKey, anonMode, onCounter)
   const peer = bracketPeerOf(core, address, liveOwnedIn(state, ['s0PreControl']), hop.persona)
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)

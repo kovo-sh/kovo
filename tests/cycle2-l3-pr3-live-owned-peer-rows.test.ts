@@ -336,7 +336,7 @@ describe('a seeded, never planted peer row binds the DB write bracket', () => {
     })
   }
 
-  it("a stranger's seeded row is no peer row: the bracket stays unarmed", async t => {
+  it("a stranger's seeded row is no peer row: no bracket opens", async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       keys: UUID_KEYS,
@@ -345,7 +345,8 @@ describe('a seeded, never planted peer row binds the DB write bracket', () => {
     })
     assert.equal(r.out.confirmed, false, r.dump)
     assert.ok(r.count('db_row_bracket.peer_row_discovery.no_live_owned_row') >= 1, r.dump)
-    assert.match(r.out.hint ?? '', /db_bracket_outsider_control_missing/, r.dump)
+    assert.ok(r.count('db_row_bracket.not_opened.peerless') >= 1, r.dump)
+    assert.equal(r.count('db_row_bracket.opened'), 0, r.dump)
     assert.equal(r.ownRuns.length, 0, r.dump)
   })
 

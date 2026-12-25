@@ -16,7 +16,7 @@
 import { sameEntryOperation } from '../../kernel/support/observed-operation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { anonControlPlacedFor, type AnonControlPlan } from './prove-arm-plan.ts'
+import { anonControlPlacedFor, type AnonControlPlan } from './choreography/control-arm-builders.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'

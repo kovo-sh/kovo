@@ -602,16 +602,24 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     // An unreachable gate host is nobody's fault (no split); a transient landing fault still isolates per member.
     if ((unavailable && !res.landingFault) || res.group.length === 1) return fail(res, red?.tests ?? [])
     ledger.batchFail(res, red?.tests ?? [])
-    const mix = splitPiggybacked(res.group, rawOpts) // eject piggybacked riders: critical / drum leads re-gate alone now
+    const mix = splitPiggybacked(res.group, rawOpts) // piggybacked riders leave: critical / drum leads re-gate alone
     if (mix.kind === 'none') return split === soloFanout ? ejectOrFanout(res, red, retries) : split(res.group, retries)
-    say(formatPiggybackEjectLine(mix))
-    await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
+    const eject = async () => {
+      say(formatPiggybackEjectLine(mix))
+      await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
+    }
+    // The model names the culprit before a drum batch splits by priority (one gate round less); a critical lead never waits.
+    if (mix.lane === 'critical' || res.triaged || split !== soloFanout) return eject()
+    return triage(res, red, retries, eject)
   }
+  const gateLogOf = (res) => (res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '')
+  /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */
+  const triage = (res, red, retries, fallback) => smartTriage(res, { gateLog: gateLogOf(res), baseRed: red?.tests ?? [], fallback,
+    regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries), record: (d) => ledger.triage(d, res.baseSha),
+    regateFailed: (r) => settleFail({ ...r, triaged: true }, retries) })
   async function ejectOrFanout(res, red, retries) { // SMART-TRIAGE first, then SPLIT-COST b / typecheck+static findings blame
-    const gateLog = res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '', baseRed = red?.tests ?? []
-    if (!res.triaged) return smartTriage(res, { gateLog, baseRed, regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries),
-      regateFailed: (r) => settleFail({ ...r, triaged: true }, retries), record: (d) => ledger.triage(d, res.baseSha),
-      fallback: () => ejectOrFanout({ ...res, triaged: true }, red, retries) })
+    if (!res.triaged) return triage(res, red, retries, () => ejectOrFanout({ ...res, triaged: true }, red, retries))
+    const gateLog = gateLogOf(res), baseRed = red?.tests ?? []
     const first = await statics.first({ ...res, gateLog }, baseRed, { reach: testReachIn(repo) })
     return runBlameEjection(first, res.group, { record: (o) => ledger.blame(o, res.baseSha), gated: (r) => r.group,
       regate: (rest) => test(rest, 'any'), attribute: (r, round) => statics.round(redGateOf(r), round), alone: (g) => soloGates(g, retries),

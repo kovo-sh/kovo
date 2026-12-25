@@ -39,7 +39,7 @@ import {
 import { foldRequestHeaders } from '../../kernel/support/object-address-planes.ts'
 import { assertNever } from '../../run-status.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
-import type { RoundSettlementIntent } from './prove-arm-plan.ts'
+import type { RoundSettlementIntent } from './choreography/control-arm-builders.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'

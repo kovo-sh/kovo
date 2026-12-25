@@ -39,6 +39,8 @@ import {
   normalizeHeaders,
   normalizeRunKey,
 } from './broker-types.ts'
+import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
@@ -93,7 +95,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
         text: capturedBodyText(readCompleteBrokerBody(s.response)),
       }
       const host = this.jarCaptureHost()
-      captureJarCookiesAndCsrf(host, s.jar, s.url, s.response, captured, s.vaultCookies, opts)
+      const { jar, url, response, vaultCookies } = s
+      const vaultAt = personaVaultCookiesAtPath(s, grant)
+      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, vaultAt, opts)
       s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
     }
   }
@@ -328,6 +332,23 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     if (prov.callerAuthHeaderNames.length > 0) return gap('caller_credential')
     return s.lineage.mint(this.lineageRegistry, runKey, s.personaHandle, s.jar)
   }
+}
+
+/**
+ * The vault cookies the exchange's persona presents to a path of the current origin; none once a redirect left the
+ * initial origin (the vault credential never rides there, so no write there rotates it).
+ */
+function personaVaultCookiesAtPath(
+  s: ExchangeHopState,
+  grant: Grant,
+): (cookiePath: string) => ReadonlyMap<string, string> {
+  if (!s.includePersona || s.url.origin !== s.initialOrigin) return () => new Map()
+  const credential = {
+    personaCookieRaw: headerCI(s.personaHeaders ?? {}, 'cookie'),
+    persona: s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined,
+    login: s.effectivePersona,
+  }
+  return cookiePath => vaultCookiesAt(credential, cookiePath).cookies
 }
 
 /** DJ-AFL S3b: the `onRawResponse` raw `Cookie` field, captured before `scrubOutboundRequestPlane` (`{}`: none). */

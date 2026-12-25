@@ -20,7 +20,7 @@ export const principalLineage: PrincipalLineageRegistry = createPrincipalLineage
 
 export interface JarCookieEntry {
   key: string
-  /** Origin that issued the cookie. Host-only cookies are scoped strictly to it (port included). */
+  /** Origin of the latest `Set-Cookie` write: what an origin purge matches, never the cookie's reach (its `scope`). */
   origin: string
   readonly cookie: CustodyCookie
   /** Epoch ms of the most recent Set-Cookie write for this jar entry. */

@@ -18,7 +18,7 @@ import { presentsForeignAntiForgery, writeCanaryToSwap } from '../tactics/anon-c
 import { acquireSurfaceCsrfForControl } from '../choreography/csrf-surface-custody.ts'
 import type { AnonControlCall } from '../auto-armer/plan.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
-import type { AnonControlPlan } from '../prove-arm-plan.ts'
+import type { AnonControlPlan } from '../choreography/control-arm-builders.ts'
 import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import { ROUND_DIAL } from '../prove-fork-universe.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
