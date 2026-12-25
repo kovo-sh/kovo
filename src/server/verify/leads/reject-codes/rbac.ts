@@ -108,14 +108,6 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     // the key for the run. A lattice past a registered physical ceiling never judged the order: a hard drop.
     uncalibrated_opaque_capability: 'premise_gap',
     capability_lattice_unobserved: 'inconclusive',
-    // C68-W2-K3 (h1) calibrated_capability: guard facts that do not apply one guard over byte-equal `T` (Route B on the
-    // probe) are a malformed citation; a missing Route A calibration pair, alive read, Route-B resource-bound denial or a
-    // write inside the calibration window is host-resuppliable (re-run the calibration on the probed resource).
-    invalid_calibrated_capability_premise: 'premise_gap',
-    calibration_pair_unbound: 'flash_suppliable',
-    calibration_session_unproven: 'flash_suppliable',
-    calibrated_witness_not_resource_bound: 'flash_suppliable',
-    calibration_window_mutated: 'flash_suppliable',
     // C105 W0-K1 same_tenant_refused_then_done `write_only_405_scoped_read_route`: a missing / mis-addressed 405 read of
     // the refused route is host-resuppliable; a read route dropping any scope spelling is a malformed citation; a
     // post-refusal read already carrying the refused canary (an audit / activity feed, or the refused write itself

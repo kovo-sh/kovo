@@ -1,5 +1,6 @@
 /**
- * `tenancy_canary` PRG sibling-create custody decodes escapes per grammar context, never one context-free pass @kernel.
+ * `tenancy_canary` mention custody (`exchangeShowsMention`) decodes escapes per grammar context, never one context-free
+ * pass @kernel.
  *
  * Post-merge R3-05 P0 on `src/server/kernel/oracles/tenancy-location-id.ts` (`decodePass`): ECMAScript string escapes
  * (`\xHH`, `\u{H}`, JSON `\u00HH`) were decoded in the same pass as HTML numeric references. Inside an HTML `href` the
@@ -10,15 +11,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  exchangeShowsMention,
-  extractPrgRedirectId,
-} from '../src/server/kernel/oracles/tenancy-location-id.ts'
+import { exchangeShowsMention } from '../src/server/kernel/oracles/tenancy-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const ORIGIN = 'http://127.0.0.1:4421'
-const CANARY = 'kovo_tc_3a7e1c9b5d2f4086a1c7e3b9d5f2a804'
 
 function ex(id: string, seq: number, path: string, html: string): TenancyCanaryExchange {
   return {
@@ -37,35 +33,9 @@ function ex(id: string, seq: number, path: string, html: string): TenancyCanaryE
     credentialFingerprint: 'fp-b0',
   }
 }
-function prgId(earlierHtml: string): string | null {
-  const create: TenancyCanaryExchange = {
-    ...ex('setup', 10, '/en/123/lead/add/', ''),
-    method: 'POST',
-    status: 302,
-    requestHeaders: {
-      cookie: 'sessionid=owner',
-      'content-type': 'application/x-www-form-urlencoded',
-    },
-    requestBody: `title=${CANARY}`,
-    responseHeaders: { 'content-type': 'text/html', location: '/en/123/lead/3/change/' },
-  }
-  const all = [ex('page', 2, '/en/123/', earlierHtml), create]
-  const g = buildOracleFactGraph(all, [])
-  return (
-    extractPrgRedirectId(g.exchangesById.get(oracleFactId(all.at(-1)!))!, g.exchanges)?.id ?? null
-  )
-}
 const HIDDEN_MEMBER = '&#x2f;en&#x2f;123&#x2f;lead&#x2f;3'
 
-describe('sibling-create custody: escape grammars per context', () => {
-  it('vetoes a member href whose backslash the URL parser reads as a path separator', () => {
-    for (const tail of ['\\x41', '\\u{41}', '\\u0041', '\\x2f'])
-      assert.equal(prgId(`<a href="${HIDDEN_MEMBER}${tail}">Lead</a>`), null, tail)
-  })
-  it('still binds beside an escaped href naming another id of the collection', () => {
-    assert.equal(prgId(`<a href="${HIDDEN_MEMBER}4\\x41">Other</a>`), '3')
-    assert.equal(prgId(`<a href="${HIDDEN_MEMBER}4&#x2f;">Other</a>`), '3')
-  })
+describe('mention custody: escape grammars per context', () => {
   it('credits only a decoded mention every escape grammar shows', () => {
     const [f, g] = buildOracleFactGraph(
       [

@@ -17,19 +17,12 @@
  * Callers must still tie the id to a record carrying the principal_b canary: a fresh static view segment (`/posts/recent`)
  * passes every check above.
  * No slug normalization: the id is the exact raw path segment. Pure, deterministic, zero I/O.
- * `extractPrgRedirectId` is the narrower server-rendered PRG sibling (`POST -> 302 Location: /edit/4/?language=en`): the id may
- * sit before a static action suffix or a query, so custody matches whole id tokens (`boundedContains`), never substrings.
  */
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import type { SightingExchange } from '../support/first-sight.ts'
-import {
-  exchangeIsPostRedirectGet,
-  exchangeNamesCreatedLocation,
-  foldStatus,
-  outcomeIsOk,
-} from '../support/typed-outcome.ts'
+import { exchangeNamesCreatedLocation, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sealedBodyText } from '../support/body-presence.ts'
 import {
@@ -69,8 +62,7 @@ export function sightingExchange(v: EvidenceView, f: FactExchange): SightingExch
   return { ref, principal: factPrincipalKey(f), request: sealedAddressRequest(v, f) }
 }
 /**
- * Where an earlier mention of a PRG id names an existing object ({@link idSeenBefore}), from the create's shape
- * ({@link prgIdScope}):
+ * Where an earlier mention of a PRG id names an existing object ({@link idSeenBefore}), from the create's shape:
  *   - `post_child`: the id is the segment directly below the `POST`'s own request path (a create into that collection);
  *   - `sibling_create`: the id is a sibling of the `POST`'s digit-free leaf under a shared parent whose last segment is the
  *     digit-free `collection` (`POST /en/123/lead/add/ -> /en/123/lead/3/change/`: a create action beside its members);
@@ -80,7 +72,6 @@ export type PrgIdScope =
   | { readonly kind: 'any_plane' }
   | { readonly kind: 'post_child' }
   | { readonly kind: 'sibling_create'; readonly collection: string }
-export const ANY_PLANE_SCOPE: PrgIdScope = Object.freeze({ kind: 'any_plane' })
 export const POST_CHILD_SCOPE: PrgIdScope = Object.freeze({ kind: 'post_child' })
 /**
  * First-appearance custody of a PRG id: whether an exchange recorded at or before `ex` mentions `id` under `scope`:
@@ -210,39 +201,6 @@ const pathSegmentContains: Contains = (hay, needle) => {
     if (!/[A-Za-z0-9_-]/.test(hay[i + seg.length] ?? ' ')) return true
   return false
 }
-/** The {@link PrgIdScope} of the id at `index` of the `Location` path `segments` for a `POST` to `requestPath`. */
-export function prgIdScope(
-  requestPath: string,
-  segments: readonly string[],
-  index: number,
-): PrgIdScope {
-  const req = requestPath.split('/').filter(Boolean)
-  if (index > req.length || !req.slice(0, index).every((s, i) => s === segments[i]))
-    return ANY_PLANE_SCOPE
-  if (index === req.length) return POST_CHILD_SCOPE
-  const leaf = req[index],
-    collection = req[index - 1]
-  return index === req.length - 1 &&
-    collection !== undefined &&
-    [leaf, collection].every(s => s !== undefined && PRG_STATIC_SEGMENT_RE.test(s))
-    ? { kind: 'sibling_create', collection }
-    : ANY_PLANE_SCOPE
-}
-/**
- * The one {@link PrgIdScope} every `[segments, index]` id site of a `POST` to `requestPath` agrees on; sites disagreeing on
- * kind or collection (or none) fail closed to the widest custody, {@link ANY_PLANE_SCOPE}.
- */
-export function sharedPrgIdScope(
-  requestPath: string,
-  sites: readonly (readonly [segments: readonly string[], index: number])[],
-): PrgIdScope {
-  const scopes = sites.map(([segs, k]) => prgIdScope(requestPath, segs, k)),
-    key = (s: PrgIdScope): string =>
-      s.kind === 'sibling_create' ? `${s.kind}:${s.collection}` : s.kind,
-    first = scopes[0]
-  return first !== undefined && scopes.every(s => key(s) === key(first)) ? first : ANY_PLANE_SCOPE
-}
-
 /**
  * The id segment a created `Location` path names for the create's collection, else `null`:
  *   - the direct child of the `POST` path (`POST /api/items` -> `/api/items/<id>`; a deeper path never binds);
@@ -299,91 +257,5 @@ export function extractServerMintedLocationId(
     : id
 }
 
-/** A PRG redirect's id segment: digit-bearing, no dots or escapes. */
-const PRG_ID_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 /** Every other segment of a PRG `Location` (and of the probe's static action suffix): a digit-free static word. */
 export const PRG_STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z_-]*$/
-/** The server-minted id a PRG redirect names, and the raw `Location` path segments around it (`segments[index] === id`). */
-export interface PrgRedirectId {
-  readonly id: string
-  readonly segments: readonly string[]
-  readonly index: number
-}
-/**
- * The server-minted object id of a server-rendered `POST -> 302 / 303` create (`Location: /edit/4/?language=en`,
- * `/items/4/edit`), else `null`. Binds a target only, never the created state: callers must still tie the id to an owner
- * readback of that `Location` holding the victim canary. Fails closed unless:
- *   - the exchange is a REST `POST` Post-Redirect-Get (`exchangeIsPostRedirectGet`: `302` / `303`, not a login / SSO sink),
- *     folding `ok`, with no typed denial, whose single `Location` passes {@link exchangeNamesCreatedLocation} (same origin,
- *     comma-free, not duplicated);
- *   - the resolved target has no fragment, no `%` escapes and no empty segment; a query string is allowed. PGT-A fresh-segment
- *     diff: the leading segments it shares position-for-position with the `POST` path are inherited scope (id-shaped,
- *     `POST /en/123/items -> /en/123/items/9876`, `/v1/items -> /v1/items/42`); past them sits exactly ONE digit-bearing
- *     segment (the id, absent from the `POST` path) amid only digit-free static words. A digit segment of the `POST` path
- *     re-appearing elsewhere (`POST /a/1/b -> /c/1/d/9`) is a second candidate and fails closed;
- *   - whole-token request-plane non-reflection: the id never appears as a whole id token (`boundedContains`, raw or with
- *     one layer of ASCII escapes decoded, case-insensitive) in the create's origin, path, query, headers or body;
- *   - whole-token first-appearance custody ({@link idSeenBefore}): the id never appears in any request or response plane of an
- *     exchange recorded at or before the create (`POST /teams/join -> 302 /teams/99` names an existing object, never a
- *     create). When the id is the segment directly below the `POST` path (`POST /items/ -> 302 /items/100/`), only earlier
- *     URL targets count (request targets, `Location` headers, JSON values, HTML `href` / `action`), so an earlier
- *     `<option value="100">` or `width: 100%` never vetoes, while an earlier link to or request of `/items/100/` still does. A
- *     sibling create (`POST /en/123/lead/add/ -> 302 /en/123/lead/3/change/`) scopes custody to the same collection's
- *     member paths ({@link PrgIdScope}): an earlier `/userprofile/3/` never vetoes, an earlier `/lead/3/` still does;
- *   - single-mint custody: no OTHER recorded exchange (any principal, any `seq`) has a `Location` naming the id as a whole token
- *     while its own request never names it. That absence rejects, so the request reads under the credit reading
- *     ({@link exchangeShowsMention}): an escape spelling only some grammar decodes to the id, or an opaque layer, never
- *     hides a re-issue. A server that routes a second, independent submit to the same id (another
- *     persona's `POST /guestbook/sign -> 302 /guestbook/7/`) names a shared container, never a per-create object.
- */
-export function extractPrgRedirectId(
-  ex: FactExchange,
-  priorExchanges: readonly FactExchange[],
-): PrgRedirectId | null {
-  if (
-    ex.transport !== 'rest' ||
-    ex.method.toUpperCase() !== 'POST' ||
-    !exchangeIsPostRedirectGet(ex) ||
-    ex.isReadOperation ||
-    ex.semanticOutcome !== 'ok' ||
-    ex.hasTypedDenialError
-  )
-    return null
-  const loc = exchangeNamesCreatedLocation(ex)
-  const path = loc?.target.pathname ?? ''
-  if (!loc || loc.target.hash !== '' || path.includes('%') || path.includes('//')) return null
-  const segments = path.split('/').filter(Boolean),
-    post = loc.request.pathname.split('/').filter(Boolean)
-  let p = 0 // PGT-A: the leading segments the `Location` shares with the `POST` path are inherited scope
-  while (p < post.length && p < segments.length && segments[p] === post[p]) p++
-  const digits = segments.flatMap((s, i) => (i >= p && /\d/.test(s) ? [i] : []))
-  // B3: a digit-free opaque id (`rec_MTAwMQ`) is the id only as the terminal segment directly below the whole `POST`
-  // path (`POST /records -> /records/<id>`, or under a static prefix: `/tenants/org_a/records/<id>`).
-  const n = segments.length,
-    below =
-      post.length > 0 &&
-      n > post.length &&
-      post.every((s, i) => segments[n - 1 - post.length + i] === s)
-  const ids = digits.length === 0 && below && n - 1 >= p ? [n - 1] : digits
-  if (ids.length !== 1) return null
-  const index = ids[0]!,
-    id = segments[index]!
-  if (
-    !PRG_ID_SEGMENT_RE.test(id) ||
-    post.includes(id) ||
-    segments.some(
-      (s, i) => i !== index && !(i < p ? PRG_ID_SEGMENT_RE : PRG_STATIC_SEGMENT_RE).test(s),
-    ) ||
-    exchangeMentions(ex, id, 'request', boundedContains) ||
-    idSeenBefore(ex, priorExchanges, id, prgIdScope(loc.request.pathname, segments, index))
-  )
-    return null
-  const reissued = priorExchanges.some(
-    p =>
-      p !== ex &&
-      p.exchangeId !== ex.exchangeId &&
-      mentions(locationValues(p), id, boundedContains, exchangeAuthorities(p)) &&
-      !exchangeShowsMention(p, id, 'request', boundedContains),
-  )
-  return reissued ? null : { id, segments, index }
-}

@@ -3,8 +3,7 @@
  * Track A2 — 5 Universal Tier-1 Deterministic Evidence Primitives (strictly 0-LLM).
  *
  * Pure behavioral suite (no source-text reads) covering:
- *  1. `resolveUniversalPrimitive()` for every legacy family / sub-mode / equation, canonical vuln classes,
- *     and the 5 primitive names (host resolver and the zero-dependency SDK mirror agree).
+ *  1. The 5 primitive names (host list and the composite-receipt re-export agree).
  *  2. The 3 host-evaluated primitives (access / state-delta / wire-framing): TP confirmation + fail-closed FP rejection, incl. explicit JSONPath `$Q`
  *     conservation, non-fintech seat-quota conservation, victim cache digest bound to a host-observed cache hit (BH46),
  *     own-tenant / masked-read rejection, and sequential legitimate wallet deposits rejection.
@@ -26,7 +25,6 @@ import {
   evaluateStateDeltaAndConservation,
   evaluateWireFramingAndCacheDifferential,
   evaluateV8OracleFamily,
-  resolveUniversalPrimitive,
   type HostSignedRecord,
   type OwnScopeGuardParams,
 } from '../src/server/v8-oracle-families.ts'
@@ -43,41 +41,11 @@ const entry = (id: string, seq: number, step: Partial<HydratableEntry['step']> &
 })
 const index = (...es: HydratableEntry[]) => ({ entriesById: new Map(es.map(e => [e.exchangeId, e])) })
 
-/* ── 1. resolveUniversalPrimitive ─────────────────────────────────────────── */
+/* ── 1. primitive names ───────────────────────────────────────────────────── */
 
-const EXPECTED_PRIMITIVE: Readonly<Record<string, string>> = {
-  causal_dag: 'causal_dag', access_differential: 'access_differential', state_delta_and_conservation: 'state_delta_and_conservation',
-  wire_framing_and_cache_differential: 'wire_framing_and_cache_differential', oob_and_execution_witness: 'oob_and_execution_witness',
-  // legacy families
-  dual_tenant_abac: 'access_differential', temporal_revocation: 'access_differential', cryptographic_scope_replay: 'access_differential',
-  economic_conservation: 'state_delta_and_conservation', parser_cache_differential: 'wire_framing_and_cache_differential', cross_surface_pivot: 'causal_dag',
-  // legacy sub-modes / equations
-  cross_org_transfer: 'access_differential', batch_partial_authz: 'access_differential', dual_org_cache_bleed: 'wire_framing_and_cache_differential',
-  cache_primed: 'wire_framing_and_cache_differential', parser_differential: 'wire_framing_and_cache_differential', over_refund: 'state_delta_and_conservation',
-  balance_minting: 'state_delta_and_conservation', underpaid_fulfillment: 'state_delta_and_conservation', ineligible_discount: 'state_delta_and_conservation',
-  quantity_conservation: 'state_delta_and_conservation',
-  // canonical vuln classes
-  bola: 'access_differential', bfla: 'access_differential', broken_access_control: 'access_differential', cross_tenant_read: 'access_differential',
-  privilege_escalation: 'access_differential', auth_bypass: 'access_differential', race_condition: 'state_delta_and_conservation',
-  workflow_bypass: 'state_delta_and_conservation', business_logic: 'state_delta_and_conservation', mass_assignment: 'state_delta_and_conservation',
-  cache_poisoning: 'wire_framing_and_cache_differential', request_smuggling: 'wire_framing_and_cache_differential',
-  ssrf: 'oob_and_execution_witness', xss: 'oob_and_execution_witness', xxe: 'oob_and_execution_witness', ssti: 'oob_and_execution_witness',
-  sqli: 'oob_and_execution_witness', rce: 'oob_and_execution_witness', webhook_forgery: 'causal_dag',
-}
-
-test('resolveUniversalPrimitive maps every legacy family, sub-mode, equation, canonical class, and primitive', () => {
+test('UNIVERSAL_EVIDENCE_PRIMITIVES lists the 5 primitive names and composite-receipt re-exports them', () => {
   assert.deepEqual([...UNIVERSAL_EVIDENCE_PRIMITIVES], ['causal_dag', 'access_differential', 'state_delta_and_conservation', 'wire_framing_and_cache_differential', 'oob_and_execution_witness'])
   assert.deepEqual([...RE_EXPORTED_PRIMITIVES], [...UNIVERSAL_EVIDENCE_PRIMITIVES])
-  for (const [label, primitive] of Object.entries(EXPECTED_PRIMITIVE)) assert.equal(resolveUniversalPrimitive(label), primitive, label)
-  // Normalization + fail-safe fallback (never a weaker primitive, never prototype keys)
-  assert.equal(resolveUniversalPrimitive('  Broken-Access Control '), 'access_differential')
-  for (const odd of ['', 'totally_novel_policy_class', 'constructor', '__proto__', 'toString']) assert.equal(resolveUniversalPrimitive(odd), 'causal_dag', odd)
-})
-
-test('V8 oracle family decisions carry their resolved universal primitive', () => {
-  assert.equal(evaluateV8OracleFamily('economic_conservation', { equation: 'over_refund' } as never).primitive, 'state_delta_and_conservation')
-  assert.equal(evaluateV8OracleFamily('dual_tenant_abac', { mode: 'dual_org_cache_bleed', actor: { actorId: 'a', rolesByTenant: {} } } as never).primitive, 'wire_framing_and_cache_differential')
-  assert.equal(evaluateV8OracleFamily('cross_surface_pivot', { hops: [] } as never).primitive, 'causal_dag')
 })
 
 /* ── 2b. access_differential ──────────────────────────────────────────────── */
@@ -295,7 +263,6 @@ test('state_delta_and_conservation (host-hydrated): $Q selector + serial-control
   assert.equal(hydrated.authorizedDelta, undefined, 'worker-supplied authorizedDelta must never be hydrated')
   const verdict = evaluateLegacyEquationConservation(hydrated as never)
   assert.equal(verdict.satisfied, true, verdict.reason)
-  assert.equal(verdict.primitive, 'state_delta_and_conservation')
   // Without a host-signed control pair there is no ceiling -> fail closed (no worker ceiling accepted)
   const noCtlRaw = { ...raw, controlBaselineReadback: undefined, controlFinalReadback: undefined }
   const noCtl = evaluateLegacyEquationConservation(

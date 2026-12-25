@@ -82,7 +82,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/invariants/state-witness.ts': 2,
   'src/server/kernel/oracles/anti-abuse-parity.ts': 3,
   'src/server/kernel/oracles/browser-sso.ts': 2,
-  'src/server/kernel/oracles/intra-tenant-rbac-premise.ts': 4,
   'src/server/kernel/oracles/intra-tenant-rbac-twin.ts': 4,
   'src/server/kernel/oracles/protocol-state-helpers.ts': 1,
   'src/server/kernel/oracles/protocol-state-mixed-race.ts': 3,
