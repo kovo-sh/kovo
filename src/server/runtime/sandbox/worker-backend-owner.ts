@@ -6,6 +6,7 @@
  * definition).
  */
 import { readFileSync, readlinkSync } from 'node:fs'
+import { assertNever } from '../../run-status.ts'
 import { runEngineArgvSyncAs } from '../lab/container-engine-runner.ts'
 
 /** Read current process PID namespace (`pid:[...]`), or `null` when `/proc` is unavailable. */
@@ -92,6 +93,32 @@ export function classifyOwnerLiveness(
     if (liveStart !== null && liveStart !== expectedStart) return 'dead'
   }
   return 'alive'
+}
+
+/**
+ * The single sweep predicate over `classifyOwnerLiveness`: a dead owner's container is reapable, a live owner's never
+ * is, and a foreign-namespace owner's only once `ageMs` reaches the TTL (unknown age: spared).
+ */
+export function isOwnerReapable(
+  owner: { pid: number; pidNs: string | null; startTime: string | null; ageMs: number | null },
+  options: {
+    currentPidNs: string | null
+    isPidAlive: (pid: number) => boolean
+    readPidStartTime: (pid: number) => string | null
+    foreignOwnerTtlMs: number
+  },
+): boolean {
+  const liveness = classifyOwnerLiveness(owner, options)
+  switch (liveness) {
+    case 'dead':
+      return true
+    case 'alive':
+      return false
+    case 'foreign_ns':
+      return owner.ageMs !== null && Number.isFinite(owner.ageMs) && owner.ageMs >= options.foreignOwnerTtlMs
+    default:
+      return assertNever(liveness, 'Unexpected OwnerLiveness')
+  }
 }
 
 export function parseOwnerPid(raw: string | undefined): number | null {
