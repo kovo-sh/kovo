@@ -34,7 +34,11 @@ import {
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { acquirePidLock, readLivePidLockHolder, releasePidLock } from './lib/pid-claim.mts'
 import { createTestSlotCustody } from './lib/test-slot-custody.mts'
-import { readFlakeRowHost, writeFlakeRows } from './lib/flake-ledger-sink.mts'
+import {
+  CANCELLED_BY_PARENT_RE,
+  readFlakeRowHost,
+  writeFlakeRows,
+} from './lib/flake-ledger-sink.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -205,13 +209,22 @@ export const FLAKE_PASS_REASON_PREFIX = 'contention_fail_isolated_pass: '
  *  `TIMEOUT (>Ns)`) and a node:test case timeout (`test timed out after Nms`). */
 export const FLAKE_TIMEOUT_REASON_TOKENS = Object.freeze(['TIMEOUT (>', 'test timed out after'])
 
-/** True when a flake-ledger row is an isolated-retry pass whose first run timed out (the perf digest reads it). */
+/**
+ * True when a flake-ledger row is an isolated-retry pass whose first run timed out (the perf digest reads it).
+ *
+ * A cancelled-by-parent reason counts on its own, unlike in kovo-dispatch-unrelated-flake.mts `failBlocks`, which
+ * needs a timeout case beside it: that rule reads a FAIL that may be a real break, while a ledger row already passed
+ * alone, so a parent that always throws never gets here. The row cannot name the parent's own timeout: it keeps one
+ * leaf's text, and node:test's TAP reports a timed-out hook only as `failed running before hook`. A parent that threw
+ * only under load is therefore counted too (measurement only: no gate reads this).
+ */
 export function isTimeoutFlakeRow(row) {
   const reason = row?.reason
   return (
     typeof reason === 'string' &&
     reason.startsWith(FLAKE_PASS_REASON_PREFIX) &&
-    FLAKE_TIMEOUT_REASON_TOKENS.some(t => reason.includes(t))
+    (FLAKE_TIMEOUT_REASON_TOKENS.some(t => reason.includes(t)) ||
+      CANCELLED_BY_PARENT_RE.test(reason))
   )
 }
 

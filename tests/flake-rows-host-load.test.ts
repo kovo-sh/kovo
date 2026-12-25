@@ -104,6 +104,42 @@ test('a timeout flake row carries all six host fields from the real slot pool', 
   )
 })
 
+/** `reason` texts copied verbatim from real `flake-ledger.jsonl` rows. */
+const REAL_REASONS: readonly { readonly timeout: boolean; readonly reason: string }[] = [
+  {
+    timeout: true,
+    reason:
+      'contention_fail_isolated_pass: DJ-PROVE S4 shard 8 / 24: every FP corpus fixture x every applicable ' +
+      'universal candidate:… — test did not finish before its parent and was cancelled',
+  },
+  {
+    timeout: true,
+    reason:
+      'contention_fail_isolated_pass: quirk matrix shard query-oob (real seam, zero LLM) > plans a certified ' +
+      'pairwise covering … — test did not finish before its parent and was cancelled',
+  },
+  { timeout: true, reason: 'contention_fail_isolated_pass: <timeout> — TIMEOUT (>55s)' },
+  {
+    timeout: true,
+    reason:
+      'contention_fail_isolated_pass: extended recall-killer mutators (loopback, untouched kernel) > every ' +
+      'extended mutator fir… — test timed out after 25000ms',
+  },
+  {
+    timeout: false,
+    reason:
+      'contention_fail_isolated_pass: clean-twin traps: vacuous 500 -> twin_held_unpinned, hung route -> timeout, ' +
+      'negative cont… — Expected values to be strictly deep-equal: + actual - expected [',
+  },
+]
+
+test('timeout flake rows: wall cap, case timeout and cancelled by parent count; an assertion does not', () => {
+  for (const { timeout, reason } of REAL_REASONS)
+    assert.equal(fast.isTimeoutFlakeRow({ reason }), timeout, reason)
+  const cancelled = REAL_REASONS[0]!.reason.replace('contention_fail_isolated_pass: ', '')
+  assert.equal(fast.isTimeoutFlakeRow({ reason: cancelled }), false, 'not an isolated-retry pass')
+})
+
 test('a cleared contended timeout ledgers its first run host block', async t => {
   const host = await waitedChildHost(t)
   const ledger = join(tempDir(t), 'flake-ledger.jsonl')

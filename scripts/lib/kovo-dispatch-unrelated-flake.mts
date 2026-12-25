@@ -20,6 +20,7 @@
  *   - the branch's own changed files are known, and none of them is a failing file or appears anywhere in
  *     the log excerpt.
  */
+import { CANCELLED_BY_PARENT_RE } from './flake-ledger-sink.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases, withoutInventoryLines, type GatePhase } from './merge-gate-phases.mts'
@@ -92,8 +93,6 @@ const TIMING_TOKENS: readonly string[] = [
 export function isGateTimingLine(line: string): boolean {
   return TIMING_TOKENS.some(t => line.includes(t)) || CPU_BUDGET_VERDICT_RE.test(line)
 }
-/** node:test cascade of a timed-out parent: counts only beside >= 1 timeout case of the same FAIL row. */
-const CANCELLED_BY_PARENT_RE = /\btest did not finish before its parent\b/
 /** Any of these anywhere in the log is a real failure: no timeout evidence counts (FLAKY_PASS still does). */
 const HARD_FAIL_RE =
   /AssertionError|ERR_ASSERTION|\bENOBUFS\b|\bmaxBuffer\b|\berror TS\d+|<process-error>/
@@ -110,7 +109,7 @@ interface FailBlock {
   readonly timeoutCases: readonly string[]
 }
 /** file -> FAIL block. All-timeout needs >= 1 listed case, every unlisted failure listed, each one a timeout or a
- *  cancelled-by-parent cascade, and >= 1 timeout. A row without case rows lists its inline `<case> — <error>` reason
+ *  cancelled-by-parent cascade (`CANCELLED_BY_PARENT_RE`), and >= 1 timeout. A row without case rows lists its inline `<case> — <error>` reason
  *  as its one case (complete only for `1 unlisted`). */
 function failBlocks(lines: readonly string[]): ReadonlyMap<string, FailBlock> {
   const blocks = new Map<string, FailBlock>()
