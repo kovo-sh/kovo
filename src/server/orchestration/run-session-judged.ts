@@ -1,19 +1,16 @@
 /**
- * The ONE live post-loop review at run close: advisory, CI exit `0`, strictly BEFORE teardown.
+ * The ONE post-loop review at run close: advisory, CI exit `0`, offline.
  *
- * Phase 2 of the run close (`run-session-close.ts#startPostLoopReview`) starts it right after `settleRunSessionLeads`
- * persisted the run's open `verification_leads` and BEFORE `dispose_clones` / `stop_refreshers` / `release_live_claim` /
- * `settle_run_status`, so persona clones and refreshers are still live while it runs; the close tail waits for it, bounded
- * by the pass's one registered wall (`resolveTier2JudgedWallMs(session.maxDurationMs, cases)`: Phase 1 already spent the
- * run wall). The pass records its deadline on `policy.tier2_judged.started`, so the outer poller extends its stop past it.
+ * Phase 2 of the run close (`run-session-close.ts#startPostLoopReview`) starts it after `settleRunSessionLeads` persisted
+ * the run's open `verification_leads` and `releaseLiveTargets` tore down the world state, persona clones, refreshers and
+ * forks, and BEFORE `finalizeRun` settles the run row and writes the report. The report waits for it, bounded by the
+ * pass's one registered wall (`resolveTier2JudgedWallMs(session.maxDurationMs, cases)`: Phase 1 already spent the run
+ * wall). The pass records its deadline on `policy.tier2_judged.started`, so the outer poller extends its stop past it.
  * It reviews every open lead and every `kovo-board lead` post in one queue (`unified-intake.ts`), each in one uncaged
  * Defense-Attorney conversation on the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`: a turn driver whose tool
  * surface is `bash` + `submit_verdict`), at most the run's worker lanes at once:
  *   - `bash` runs in the attorney's own sandbox (`createSeamSandbox`: `/repos` read-only, a fresh `/kovo-scratch`,
- *     `/kovo-shared/kovo.d.ts` + `docs/*.md`), never `kovo-board`; when the scan completed, its live broker stays open
- *     READ-ONLY past `engine.run` (the post-worker adjudicator, disposed by `closeRunSession` once Phase 2 settled)
- *     and a plain `kovo-run` call is one `GET` / `HEAD`-only explore round over it (`liveReadOnlyKovoRun`); the prompt
- *     and tool text say `There is no network.` only when no live broker is bound (`AttorneyNetwork`);
+ *     `/kovo-shared/kovo.d.ts` + `docs/*.md`) and reaches no network and no host builtin;
  *   - `/repos` is ONE export of the pinned intake commit, never the live checkout (`intake-pin.ts`);
  *   - the conversation ends at a `submit_verdict` that is its turn's only tool call (or a text-only turn / refused
  *     turn: abstain, never a verdict);
@@ -34,15 +31,12 @@
  * never changes the CLI exit code.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
-import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
-import type {
-  AttorneyNetwork,
-  ObservedDenialFact,
-} from '../verify/policy-corroboration/case-file.ts'
+import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
+import { LEAD_ACQUITTED_EVENT } from '../engine/coding-swarm/source-leads.ts'
 import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
@@ -51,7 +45,6 @@ import { leadSnapshotSource } from './judged-lead-snapshots.ts'
 import { sealedWireVetoesOf } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
-  settlePostRun,
   type AttorneyInvocation,
   type AttorneyPort,
   type LeadAbstention,
@@ -106,8 +99,6 @@ export type Tier2AttorneyBinding =
   | {
       readonly kind: 'bound'
       readonly port: AttorneyPort
-      /** What the attorney's `bash` reaches beyond its sandbox (picks the prompt + tool network text). */
-      readonly network: AttorneyNetwork
       /** The lead model of the reviewer's pool (a Tier 3 row names it). */
       readonly model: string
       readonly close: () => Promise<void>
@@ -203,6 +194,47 @@ function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
 }
 
 /**
+ * The run's board leads no Verifier ruled out, read from the durable `coding_swarm.board.lead_acquitted` events (the
+ * board itself is gone by now). An acquittal retires leads of one exact `(route, oracle)` pair, and a stored post does not
+ * carry its board number: the pair's posts are dropped only when the events retired as many leads as the run ever stored
+ * on it (host-authored `wire_fact` leads included), so one lead still open keeps them all.
+ */
+function openBoardLeadsOf({ graph, run }: Tier2JudgedSession): readonly BoardLeadPost[] {
+  const { storage, trace } = graph
+  const posts = storage.listBoardLeads(run.id)
+  if (posts.length === 0) return posts
+  const pairOf = (route: unknown, oracle: unknown): string => JSON.stringify([route, oracle])
+  const retired = new Map(
+    storage.client
+      .prepare(
+        `SELECT json_extract(detail, '$.route') AS route, json_extract(detail, '$.oracle') AS oracle,
+                SUM(json_array_length(detail, '$.retiredSeqs')) AS leads
+         FROM events WHERE run_id = ? AND kind = ? GROUP BY 1, 2`,
+      )
+      .all(run.id, LEAD_ACQUITTED_EVENT)
+      .map(({ route, oracle, leads }) => [pairOf(route, oracle), Number(leads)]),
+  )
+  if (retired.size === 0) return posts
+  const stored = storage.client
+    .prepare(
+      `SELECT route, oracle, COUNT(*) AS leads FROM board_messages
+       WHERE run_id = ? AND kind = 'lead' AND source IN ('board_lead', 'wire_fact') GROUP BY 1, 2`,
+    )
+    .all(run.id)
+  const acquitted = new Set(
+    stored
+      .filter(({ route, oracle, leads }) => {
+        const count = retired.get(pairOf(route, oracle))
+        return route !== null && count !== undefined && count >= Number(leads)
+      })
+      .map(({ route, oracle }) => pairOf(route, oracle)),
+  )
+  const open = posts.filter(({ route, oracle }) => !acquitted.has(pairOf(route, oracle)))
+  trace.count('policy.review.excluded.verifier_acquitted', posts.length - open.length)
+  return open
+}
+
+/**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
  * the span-claim check reported on would-be convictions, and the rows each tier persisted.
  */
@@ -254,7 +286,7 @@ const passEndOf = (summary: PassSummary): PassEnd =>
       ? { kind: 'lead_faulted', summary }
       : { kind: 'settled', summary }
 
-/** Everything one review pass decides on: the run's open leads and its board leads. None is left out by count. */
+/** Everything one review pass decides on: the run's open leads and the board leads no Verifier acquitted. */
 export interface Tier2JudgedPlan {
   readonly leads: readonly StoredVerificationLead[]
   readonly boardLeads: readonly BoardLeadPost[]
@@ -291,7 +323,7 @@ export function planTier2JudgedPass(session: Tier2JudgedSession): Tier2JudgedPla
     ...open.filter(l => l.kisSnapshotId !== null),
     ...open.filter(l => l.kisSnapshotId === null && l.admitClass === 'explore_unproved'),
   ]
-  const boardLeads = storage.listBoardLeads(session.run.id)
+  const boardLeads = openBoardLeadsOf(session)
   if (leads.length + boardLeads.length === 0) {
     skipJudged(session, 'no_open_leads')
     return null
@@ -403,8 +435,8 @@ export async function startTier2JudgedPass(
       leads: leads.length,
       boardLeads: plan.boardLeads.length,
       lanes: session.run.workerConcurrency,
-      network: binding.network.kind,
     })
+    session.graph.trace.count('policy.blind_judge.offline_only')
     let recording = true
     const snapshots = leadSnapshotSource({
       storage: session.graph.storage,
@@ -444,7 +476,7 @@ export async function startTier2JudgedPass(
         ciExitPolicy: verdict.ciExitPolicy,
       })
     }
-    const { port: attorney, network, model } = binding
+    const { port: attorney, model } = binding
     const recordSource = (subject: SourceReviewSubject, verdict: SettledSourceEvidence): void => {
       if (!recording) return
       session.graph.storage.recordSourceEvidencedFinding(session.run.id, subject, verdict, model)
@@ -468,7 +500,6 @@ export async function startTier2JudgedPass(
           },
           record,
           attorney,
-          network,
           liveness: LEXICAL_SPAN_LIVENESS,
           random: { kind: 'crypto' },
           secrets: session.secrets,
@@ -542,26 +573,20 @@ export async function startTier2JudgedPass(
  * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling: a
  * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`).
  */
-export function bindLiveAttorney(
-  input: Tier2AttorneyBindInput,
-  adjudicator: PostWorkerAdjudicator,
-): Tier2AttorneyBinding {
-  const reviewer = bindPinnedRepoReviewer(
-    {
-      ...input,
-      reviewerId: 'tier2-attorney',
-      sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
-    },
-    adjudicator,
-  )
+export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBinding {
+  const reviewer = bindPinnedRepoReviewer({
+    ...input,
+    reviewerId: 'tier2-attorney',
+    sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
+  })
   if (reviewer.kind === 'unavailable') return reviewer
-  const { network, model, spendUsd, close } = reviewer
-  const argue: AttorneyPort['argue'] = async (brief, signal) => {
+  const { model, spendUsd, close } = reviewer
+  const argue: AttorneyPort['argue'] = (brief, signal) => {
     const submissions = createVerdictSubmissions(brief, {
       repo: input.repo,
       liveness: LEXICAL_SPAN_LIVENESS,
     })
-    const { end, postRun } = await reviewer.review<AttorneyInvocation>(
+    return reviewer.review<AttorneyInvocation>(
       brief,
       {
         submit: (turnToolCalls, raw) => {
@@ -574,24 +599,20 @@ export function bindLiveAttorney(
       },
       signal,
     )
-    return settlePostRun(end, postRun)
   }
   return {
     kind: 'bound',
     port: { argue, spanClaims: reviewer.spanClaimsOf(judgedSpanClaimMessagesOf) },
-    network,
     model,
     spendUsd,
     close,
   }
 }
 
-/** The live pass over the operator's attorney config and the scan's post-worker adjudicator (released by the close). */
+/** The live pass over the operator's attorney config. */
 export const startLiveUnifiedReviewPass = (
   session: Tier2JudgedSession,
   plan: Tier2JudgedPlan,
   intake: RepoIntakePin,
   wall: ReviewWall,
-  adjudicator: PostWorkerAdjudicator,
-): Promise<void> =>
-  startTier2JudgedPass(session, plan, intake, wall, input => bindLiveAttorney(input, adjudicator))
+): Promise<void> => startTier2JudgedPass(session, plan, intake, wall, bindLiveAttorney)

@@ -2,8 +2,7 @@
  * Tier 1.5 policy-corroboration hardening F14, F15, F17, F19, F20 (Rung 1, `$0`, no model, no internal double).
  *
  * Every test drives the real host code over real git repositories, a real run store or the real judged pass; the only
- * stand-ins are the outer model edge (a scripted attorney / checker reply) and the outer wire edge (the live
- * adjudicator's recorded responses). Each seal has a positive twin, so none holds by refusing everything.
+ * stand-ins are the outer model edge (a scripted attorney / checker reply). Each seal has a positive twin, so none holds by refusing everything.
  */
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -21,20 +20,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { bothRoles, offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
-import {
-  POST_RUN_SEALED_EVENT,
-  type PostWorkerAdjudicator,
-} from '../src/server/core/ports/post-worker-adjudicator.ts'
-import type {
-  ExploreScriptExchange,
-  ExploreScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime-proof.ts'
-import { liveReadOnlyKovoRun } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
   runTier2JudgedPass,
-  settlePostRun,
   type AttorneyBrief,
   type AttorneyInvocation,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -45,11 +34,6 @@ import {
 import { exportPinnedTree } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { submitTurnVerdict } from '../src/server/verify/policy-corroboration/judged-turn-verdict-guard.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import {
-  createPostRunRecorder,
-  POST_RUN_NOTICE,
-  type PostRunRoundSeal,
-} from '../src/server/verify/policy-corroboration/post-run-exchanges.ts'
 import {
   pinRepoIntake,
   releaseRepoIntake,
@@ -171,7 +155,6 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     snapshotOf: snapshot,
     observedDenialsOf: () => [],
     personaLabelOf: () => null,
-    network: { kind: 'live_read_only' },
     record: () => undefined,
     attorney: {
       argue: async () => invocation,
@@ -330,92 +313,8 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
   const message = spanClaimUserMessageOf(input)
   for (const prose of ['and stop', 'approved by security', 'only owners'])
     assert.ok(!message.includes(prose), prose)
-  for (const prompt of [
-    defenseAttorneySystemPromptOf({ kind: 'offline' }),
-    defenseAttorneySystemPromptOf({ kind: 'live_read_only' }),
-    SPAN_CLAIM_SYSTEM_PROMPT,
-  ])
+  for (const prompt of [defenseAttorneySystemPromptOf(), SPAN_CLAIM_SYSTEM_PROMPT])
     assert.equal(prompt.split(UNTRUSTED_DATA_RULE).length, 2)
-})
-
-/** The outer wire edge: a live handle answering every explore round with `exchanges`. */
-function liveHandle(exchanges: readonly ExploreScriptExchange[]) {
-  const outcome: ExploreScriptOutcome = {
-    ok: true,
-    exitCode: 0,
-    consoleLines: [],
-    notes: [],
-    exchanges,
-    browserExchanges: 0,
-    autoSettle: { kind: 'none' } as ExploreScriptOutcome['autoSettle'],
-  }
-  return {
-    kind: 'live',
-    explore: async () => ({ kind: 'ran', outcome }),
-    dispose: () => undefined,
-  } as const satisfies PostWorkerAdjudicator
-}
-
-const refusal = (exchangeId: string): ExploreScriptExchange => ({
-  exchangeId,
-  persona: 'member_a',
-  method: 'GET',
-  path: '/api/orgs/org-a',
-  status: 403,
-  bytes: 2,
-  preview: '{}',
-  bodyDigest: 'sha256:00',
-  foreignCanaryHits: [],
-})
-
-async function explore(adjudicator: PostWorkerAdjudicator): Promise<string> {
-  assert.ok(adjudicator.kind === 'live')
-  return liveReadOnlyKovoRun(adjudicator, {
-    nowMs: Date.now,
-    argv: [],
-    stdin: "await kovo.user('member_a').fetch('/api/orgs/org-a')",
-    scriptId: 'r1',
-    leadId: 'lead-1',
-    signal: new AbortController().signal,
-    passDeadlineMs: Date.now() + 5_000,
-    passSignal: livePhase2Signal(),
-  })
-}
-
-test('F20: live attorney responses are sealed as post_run and reach the checker apart from the probe', async t => {
-  const seals: PostRunRoundSeal[] = []
-  const recorder = createPostRunRecorder(liveHandle([refusal('ex-1')]), [], s => seals.push(s))
-  const submitted = { kind: 'submitted', args: conviction } as const
-  assert.deepEqual(
-    settlePostRun(submitted, recorder.exchanges()),
-    submitted,
-    'no live request: an ordinary verdict',
-  )
-  const shown = await explore(recorder.adjudicator)
-  assert.ok(shown.startsWith(`${POST_RUN_NOTICE}\n`), shown)
-  assert.equal(seals.length, 1)
-  assert.deepEqual(
-    [seals[0]!.phase, seals[0]!.leadId, seals[0]!.exchangeIds],
-    ['post_run', 'lead-1', ['ex-1']],
-  )
-  assert.match(seals[0]!.sha256, /^[0-9a-f]{64}$/)
-  const other = createPostRunRecorder(liveHandle([{ ...refusal('ex-1'), status: 200 }]), [], s =>
-    seals.push(s),
-  )
-  await explore(other.adjudicator)
-  assert.notEqual(seals[1]!.sha256, seals[0]!.sha256, 'the seal binds the observed status')
-
-  const dir = scratch(t)
-  const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
-  const settled = settlePostRun(submitted, recorder.exchanges())
-  assert.equal(settled.kind, 'submitted_after_live')
-  const { summary, input } = await judgedWith(repo, settled, CONSISTENT)
-  assert.equal(summary.judged, 1)
-  assert.deepEqual(input.postRunExchanges, [
-    { method: 'GET', path: '/api/orgs/org-a', status: 403 },
-  ])
-  assert.ok(!JSON.stringify(input.probe).includes('/api/orgs/org-a"'), 'never a probe exchange')
-  assert.match(SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' '), /denial at probe time on a POST-RUN/)
 })
 
 test('F20: a sealed exchange is never a recorded row for a later pass over the same run', async t => {
@@ -452,10 +351,10 @@ test('F20: a sealed exchange is never a recorded row for a later pass over the s
   const recorded = (): readonly string[] =>
     storage.findingsRepo.listRunBrokerOriginRows(run.id).map(r => r.id)
   assert.deepEqual([...recorded()].sort(), [scanned, live].sort())
-  const recorder = createPostRunRecorder(liveHandle([refusal(live)]), [], seal =>
-    storage.event(run.id, POST_RUN_SEALED_EVENT, 'sealed', { ...seal }),
-  )
-  await explore(recorder.adjudicator)
+  // What an earlier release's live reviewer round sealed; no writer of it is left.
+  storage.event(run.id, 'policy.tier2_judged.post_run_sealed', 'sealed', {
+    ...{ phase: 'post_run', leadId: 'lead-1', exchangeIds: [live], sha256: 'a'.repeat(64) },
+  })
   assert.deepEqual(recorded(), [scanned], 'the live refusal is no probe-time fact')
   // Record order holds across origins: the pass orders a write on one origin against reads on another.
   const interleaved = [rowOf(200, 'http://zz.test'), rowOf(200, 'http://aa.test'), rowOf(200)]

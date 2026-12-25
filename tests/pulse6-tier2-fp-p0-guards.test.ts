@@ -57,9 +57,7 @@ const RULE_PHRASES = [
 
 test('the attorney system prompt (the one verdict standard) state the visibility-tier grant and unscoped-create rules', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
-  ] as const)
+  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const)
     for (const phrase of RULE_PHRASES)
       assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
 })

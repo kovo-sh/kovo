@@ -136,8 +136,6 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
         ) => void events.push({ kind, detail }),
         run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),
       },
-      v9AdjudicatorTransportOf: () => () =>
-        Promise.reject(new Error('fixture: no adjudicator egress')),
       v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
       allowedOrigins: ['http://app.test:8080'],
       principals: [

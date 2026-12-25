@@ -119,7 +119,6 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
     return {
       kind: 'bound',
       model: 'scripted',
-      network: { kind: 'offline' },
       port,
       close: async () => undefined,
       spendUsd: () => 0,
@@ -144,11 +143,10 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
         partialReport: true,
         threatModel: null,
         sweep: null,
-        adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
       },
       () => undefined,
       null,
-      (s, _adjudicator, parent) =>
+      (s, parent) =>
         startPostLoopReview(
           s,
           (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),

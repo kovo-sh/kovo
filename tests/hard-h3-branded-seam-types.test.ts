@@ -19,7 +19,6 @@ import {
   parseRepoRelativePath,
   type RepoRelativePath,
 } from '../src/server/core/path/repo-relative-path.ts'
-import type { AdjudicatorExploreRequest } from '../src/server/core/ports/post-worker-adjudicator.ts'
 import {
   operationPartsOf,
   parseCanonicalOperationKey,
@@ -28,7 +27,6 @@ import {
 } from '../src/server/core/url/lead-operation-key.ts'
 import type { LeadAnchor } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SourceAnchorPacket } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import type { openReviewWall } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import type { ReplayHop } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
@@ -41,18 +39,10 @@ export function phaseSignalContracts(
   phase1: Phase1AbortSignal,
   phase2: Phase2AbortSignal,
   egress: V9EgressCtx,
-  seam: V9Option7ExecutionSeam,
   open: typeof openReviewWall,
   pin: typeof pinRepoIntake,
 ): void {
   const { runtime } = egress.host
-  seam.v9AdjudicatorTransportOf(0, phase2)
-  // @ts-expect-error a raw signal never opens the review's egress
-  seam.v9AdjudicatorTransportOf(0, raw)
-  // @ts-expect-error the scan's signal never opens the review's egress
-  seam.v9AdjudicatorTransportOf(0, phase1)
-  // @ts-expect-error nor does the signal of an egress that may be the scan's
-  seam.v9AdjudicatorTransportOf(0, egress.host.signal)
   open({ signal: phase2, runtime }, 1)
   // @ts-expect-error the review wall never hangs off the scan's signal
   open({ signal: phase1, runtime }, 1)
@@ -61,12 +51,9 @@ export function phaseSignalContracts(
   void pin('/repo', '/pins', phase2)
   // @ts-expect-error the intake is pinned under the review's mandate
   void pin('/repo', '/pins', phase1)
-  const pass: AdjudicatorExploreRequest['passSignal'] = phase2
-  // @ts-expect-error a round's pass signal is never the scan's
-  const scanPass: AdjudicatorExploreRequest['passSignal'] = phase1
-  // @ts-expect-error and a review signal is never the scan's either
+  // @ts-expect-error a review signal is never the scan's
   const swapped: Phase1AbortSignal = phase2
-  void [pass, scanPass, swapped]
+  void swapped
 }
 
 export function parsedValueContracts(

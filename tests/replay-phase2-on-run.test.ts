@@ -269,7 +269,7 @@ const replay = async (
   return await runPhase2Replay(
     {
       ...{ db, repo, keepTmp, runId: null },
-      mode: { kind: 'live', model: null, liveOrigin: null, ...mode },
+      mode: { kind: 'live', model: null, ...mode },
       signal: new AbortController().signal,
     },
     NO_CONTAINERS,
@@ -334,38 +334,6 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     ...second
   } = await replay(run, join(clone, 'kovo.sqlite'))
   assert.deepEqual(second, expected)
-  run.assertUntouched()
-})
-
-test('--live-origin serves the attorney read-only requests on an approved origin alone', async t => {
-  const hits: string[] = []
-  const { origin } = await listenDisposable(t, (req, res) => {
-    hits.push(`${req.method} ${req.url} ${req.headers['x-persona']}`)
-    res.writeHead(200, { 'content-type': 'application/json' }).end('{"keys":[]}')
-  })
-  const outputs: string[] = []
-  const script =
-    "const u = kovo.user('member_a')\nconst r = await u.fetch('/api/webhooks')\n" +
-    "console.log('live', r.status)\nawait u.fetch('/api/webhooks', { method: 'DELETE' })"
-  const model = await mockModel(t, ctx => {
-    if (!ctx.userPrompt.includes('/api/webhooks/billing')) return reviewer(ctx)
-    if (ctx.toolNames.includes('report_span_check')) return reviewer(ctx)
-    if (ctx.toolOutputs.length === 0)
-      return call('bash', { command: `kovo-run <<'EOF'\n${script}\nEOF` })
-    outputs.push(ctx.lastToolOutput)
-    return reviewer(ctx)
-  })
-  const run = await recordRun(t, { origin, modelEndpoint: model.baseUrl })
-  await assert.rejects(
-    replay(run, run.db, { liveOrigin: 'http://127.0.0.1:1' }),
-    /is no approved origin of the run/,
-  )
-  const card = await replay(run, run.db, { liveOrigin: origin })
-  assert.equal(card.failure, null)
-  assert.equal(card.tier3Confirmed, 1)
-  assert.match(outputs[0]!, /live 200/)
-  assert.deepEqual(hits, [`GET /api/webhooks ${PERSONA_SECRET}`], 'the DELETE never left the host')
-  assert.deepEqual(run.clones(), [])
   run.assertUntouched()
 })
 

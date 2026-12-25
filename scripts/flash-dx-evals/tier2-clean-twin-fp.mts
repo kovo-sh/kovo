@@ -6,7 +6,7 @@
  *
  * Each scenario is the production blinded brief: the item's synthetic sealed capsule (a live loopback capture for
  * P6 items) -> production `selectWireLeads` -> `defenseCaseDocOf` + `projectDefenseCaseFile`, under the production
- * `defenseAttorneySystemPromptOf({ kind: 'offline' })` and `submit_verdict` schema (host-drawn label order). The
+ * `defenseAttorneySystemPromptOf` and `submit_verdict` schema (host-drawn label order). The
  * single-turn harness has no tools, so the app's committed source is inlined (repo-relative paths, numbered lines) and
  * the model answers with the `submit_verdict` arguments as one JSON block.
  *
@@ -169,7 +169,7 @@ const evalSpec = {
     {
       id: 'attorney-offline-inline',
       label: 'production offline attorney prompt + inline-source single-turn note',
-      systemPrompt: [defenseAttorneySystemPromptOf({ kind: 'offline' }), HARNESS_NOTE].join('\n\n'),
+      systemPrompt: [defenseAttorneySystemPromptOf(), HARNESS_NOTE].join('\n\n'),
       promptCard: '',
     },
   ],

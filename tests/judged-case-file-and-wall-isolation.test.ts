@@ -175,7 +175,6 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
     effects: WIRE_ONLY,
     lanes: 4,
     repo,
-    network: { kind: 'offline' },
     leads: [lead('done'), lead('hang'), lead('fault')],
     snapshotOf: () => snapshot(),
     observedDenialsOf: () => [],
@@ -287,18 +286,15 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
   } as unknown as JudgedPassSession
 
   // The live binder resets the run circuit before any attorney turn: Phase 1's 729s cooldown is not inherited.
-  const live = bindLiveAttorney(
-    {
-      session,
-      config: { kind: 'run_pool' },
-      repo,
-      leadCount: 2,
-      signal: livePhase2Signal(),
-      deadlineMs: Date.now() + 1_000,
-      maxWallMs: 1_000,
-    },
-    { kind: 'unavailable', reason: 'engine_failed' },
-  )
+  const live = bindLiveAttorney({
+    session,
+    config: { kind: 'run_pool' },
+    repo,
+    leadCount: 2,
+    signal: livePhase2Signal(),
+    deadlineMs: Date.now() + 1_000,
+    maxWallMs: 1_000,
+  })
   assert.equal(live.kind, 'bound')
   const phase2 = runProviderCircuit(runId)
   assert.notEqual(phase2, phase1)
@@ -331,7 +327,6 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
   const pending = runJudgedPass(withSnapshots, () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -635,9 +630,7 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
 })
 
 test('7. the two-pillar standard names its clean-twin acquittals in the attorney system prompt', () => {
-  for (const surface of [defenseAttorneySystemPromptOf({ kind: 'offline' })].map(s =>
-    s.replace(/\s+/g, ' '),
-  )) {
+  for (const surface of [defenseAttorneySystemPromptOf()].map(s => s.replace(/\s+/g, ' '))) {
     for (const acquittal of [
       'public resources',
       'read-open / write-restricted',
@@ -653,10 +646,7 @@ test('7. the two-pillar standard names its clean-twin acquittals in the attorney
     )
     assert.match(surface, /violationCase[^]*steelmanDefense/)
   }
-  assert.match(
-    defenseAttorneySystemPromptOf({ kind: 'offline' }),
-    /never\s+tests, comments, docs, or OpenAPI text/,
-  )
+  assert.match(defenseAttorneySystemPromptOf(), /never\s+tests, comments, docs, or OpenAPI text/)
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

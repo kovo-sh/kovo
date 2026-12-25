@@ -334,7 +334,6 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
             l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null),
           observedDenialsOf: denialsOf,
           personaLabelOf: () => null,
-          network: { kind: 'offline' },
           record: l => void recorded.push(l.id),
           attorney: {
             spanClaims: { kind: 'unwired', reason: 'offline_replay' },

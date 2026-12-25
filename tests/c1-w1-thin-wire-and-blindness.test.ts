@@ -399,7 +399,7 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
 }
 
 test('blindness: a sentinel in every withheld lead and capsule field leaves prompt, case and schema byte-identical', () => {
-  const call = { leadId: 'lead', network: { kind: 'offline' }, labels: LABELS } as const
+  const call = { leadId: 'lead', labels: LABELS } as const
   let compared = 0
   for (const c of [...loadG4Cases(), ...loadG4WriteDecoys()]) {
     const sealed = g4SnapshotOf(c)
@@ -467,7 +467,6 @@ test('blindness: a case carrying any prior judgment does not typecheck', () => {
   const acquittal: SealedEffectCase = { ...blind, verifierAcquittal: 'x' }
   const brief = briefOfCase(blind, {
     leadId: c.id,
-    network: { kind: 'offline' },
     labels: DEFENSE_ATTORNEY_LABELS,
   })
   // @ts-expect-error and the brief built from the case is closed the same way
@@ -585,7 +584,6 @@ function passOver(
     snapshotOf: () => snapshot,
     observedDenialsOf: () => [],
     personaLabelOf: () => null,
-    network: { kind: 'offline' },
     record: lead => void recorded.push(lead.id),
     attorney,
     liveness: LEXICAL_SPAN_LIVENESS,

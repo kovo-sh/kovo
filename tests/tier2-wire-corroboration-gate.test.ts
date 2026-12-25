@@ -253,7 +253,6 @@ async function passOf(
     snapshotOf: lead => (lead.kisSnapshotId === 'alternate' ? alternate : (argued ?? snapshot)),
     observedDenialsOf: () => [],
     personaLabelOf: () => null,
-    network: { kind: 'offline' },
     record: () => undefined,
     attorney: {
       spanClaims: { kind: 'unwired', reason: 'offline_replay' },

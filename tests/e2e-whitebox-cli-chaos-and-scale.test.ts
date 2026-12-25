@@ -27,9 +27,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
-import { POST_RUN_SEALED_EVENT } from '../src/server/core/ports/post-worker-adjudicator.ts'
 import { COUNTERS_CHECKPOINT_EVENT } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
-import { ADJUDICATOR_CLOSED_EVENT } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
@@ -211,7 +209,7 @@ const VERDICT_OPEN = verdict({
 const openReviewer =
   (faults: PlannedSynthReply['faults']): Brain =>
   () => ({ ...VERDICT_OPEN, faults })
-/** The same after one live read of the app. */
+/** The same after it tried one live read of the app. */
 const LIVE_READ = bashReply(
   'live-read',
   `kovo-run <<'EOF'\n${readAs('/api/reports/7', ['ann'])}\nEOF`,
@@ -483,14 +481,16 @@ function assertClosedCleanly(s: Scan, status: 'complete' | 'stopped'): void {
   assert.deepEqual(s.lab.engine.leftovers(), [])
 }
 
-/** The recorded status of every request the reviewer sent to the running app after the scan. */
-function liveStatusesOf(s: Scan): readonly number[] {
-  const ids = s.store
+/** Every request the broker recorded once the review had started. */
+function sentDuringReview(s: Scan): readonly string[] {
+  const started = s.store
     .eventsAfter(s.runId, 0)
-    .filter(e => e.kind === POST_RUN_SEALED_EVENT)
-    .flatMap(e => e.detail['exchangeIds'] as string[])
-  const row = s.store.client.prepare('SELECT status FROM broker_exchanges WHERE id = ?')
-  return ids.map(id => Number(row.get(id)?.['status']))
+    .find(e => e.kind === TIER2_JUDGED_EVENT.started)?.createdAt
+  assert.ok(started !== undefined, s.report)
+  return s.store.client
+    .prepare('SELECT path_and_query FROM broker_exchanges WHERE run_id = ? AND created_at >= ?')
+    .all(s.runId, started)
+    .map(row => String(row['path_and_query']))
 }
 
 /** What a scan reports per tier: the confirmed, live-verified and source-evidenced rows it persisted. */
@@ -507,13 +507,12 @@ const DRAIN_WINDOW_MS = 5_000
 
 // Three at once: the deadline cases mostly wait out the drain window, so they share the host with the CPU-bound ones.
 describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
-  for (const { name, unwindMs, review, liveReads, outlivesWindow } of [
+  for (const { name, unwindMs, review, outlivesWindow } of [
     {
       // It starts half a window after the stop and is answered 2.9s in: past the end of the one, inside the other.
       name: 'Phase 2 outlives the drain window',
       unwindMs: 2_400,
       review: openReviewer({ http: SLOW_REPLY }),
-      liveReads: 0,
       outlivesWindow: TIER2_JUDGED_EVENT.settled,
     },
     {
@@ -521,15 +520,13 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       name: 'Phase 1 unwinds past the drain window and Phase 2 still pins the repo',
       unwindMs: DRAIN_WINDOW_MS + 300,
       review: openReviewer({}),
-      liveReads: 0,
       outlivesWindow: TIER2_JUDGED_EVENT.started,
     },
     {
-      // The stop aborted Phase 1's run signal before the review began: the live read rides the review's own.
-      name: 'the reviewer still reads the live app',
+      // The review is offline: a `kovo-run` it tries never reaches the app.
+      name: 'a live read the reviewer tries reaches nothing',
       unwindMs: 0,
       review: liveReviewer,
-      liveReads: 1,
       outlivesWindow: null,
     },
   ])
@@ -560,10 +557,7 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
       assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
-      const live = s.detailOf(ADJUDICATOR_CLOSED_EVENT)['counters'] as Record<string, number>
-      assert.equal(live['coding_prove.explore.failed.run_aborted'] ?? 0, 0, s.report)
-      assert.equal(live['adjudicator.explore_rounds'] ?? 0, liveReads, s.report)
-      assert.deepEqual(liveStatusesOf(s), Array(liveReads).fill(200), s.report)
+      assert.deepEqual(sentDuringReview(s), [], s.report)
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
       if (outlivesWindow !== null)
         assert.ok(s.msBetween(DRAIN_STARTED_EVENT, outlivesWindow) > DRAIN_WINDOW_MS, s.report)

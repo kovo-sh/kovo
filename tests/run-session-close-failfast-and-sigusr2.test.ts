@@ -127,7 +127,6 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
       runStatus: 'complete',
       threatModel: null,
       sweep: null,
-      adjudicator: { kind: 'unavailable', reason: 'engine_failed' },
     },
     () => {
       throw new TypeError('clone teardown fault')

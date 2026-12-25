@@ -87,8 +87,6 @@ import {
 } from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
 import { createSeamKernelPort, type SeamKernelPort } from './seam-kernel-port.ts'
-import type { PostWorkerAdjudicator } from '../../core/ports/post-worker-adjudicator.ts'
-import { createPostWorkerAdjudicator } from './post-worker-adjudicator.ts'
 import { createConfirmedDuplicateTracker } from './seam-confirmed-duplicates.ts'
 import { createConfirmedEscalation } from './seam-confirmed-escalation.ts'
 import {
@@ -157,11 +155,6 @@ export interface SeamRuntimeBridge {
   snapshot(): SeamBridgeSnapshot
   /** Commit pending turns, close the durable transcript, abort sandbox turns, release per-run state (idempotent). */
   close(): Promise<SeamBridgeSnapshot>
-  /**
-   * Open the run's read-only post-worker adjudicator over the same seam broker, personas and origins (its own state:
-   * it outlives `close()`, so the Tier 2 attorney's `kovo-run` reaches the live target; the caller disposes it).
-   */
-  openPostWorkerAdjudicator(): PostWorkerAdjudicator
 }
 
 const positive = (v: number | undefined): number | undefined =>
@@ -628,9 +621,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       st.visited.clear()
       return final
     })())
-  const openPostWorkerAdjudicator = (): PostWorkerAdjudicator =>
-    createPostWorkerAdjudicator({ seam, runId: run.id, allowedOrigins, personas: personas.prove })
-  return { runtime, config, snapshot, close, openPostWorkerAdjudicator }
+  return { runtime, config, snapshot, close }
 }
 
 /** Secret-free, bounded failure message for run events (registered `TURN_ERROR_REASON_MAX_CHARS`). */

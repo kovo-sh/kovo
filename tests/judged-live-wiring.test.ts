@@ -55,9 +55,6 @@ const pinnedRepoOf = async (session: JudgedPassSession) => {
   return pin.repo
 }
 
-/** A scan that never completed: no live broker, so the attorney runs offline. */
-const OFFLINE_ADJUDICATOR = { kind: 'unavailable', reason: 'engine_failed' } as const
-
 const KEYS_JS = [
   'export function rotateKeys(req, res) {',
   '  // owners only',
@@ -161,7 +158,6 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
   return () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -321,7 +317,6 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   await runJudgedPass(session, () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -366,7 +361,6 @@ const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2At
   return () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -592,7 +586,7 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
     maxWallMs: 1,
   }
   const reasonOf = (s: JudgedPassSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
-    const b = bindLiveAttorney({ ...bindInput, session: s, config }, OFFLINE_ADJUDICATOR)
+    const b = bindLiveAttorney({ ...bindInput, session: s, config })
     return b.kind === 'unavailable' ? b.reason : 'bound'
   }
   assert.equal(reasonOf(session, { kind: 'off' }), 'attorney_off')
@@ -616,18 +610,15 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
 test('a stale pinned attorney profile skips fail-closed with self-diagnosing detail', async t => {
   const { session, events } = await fixture(t)
   const withBackend = { ...session, graph: { ...session.graph, backend: {} as never } }
-  const stale = bindLiveAttorney(
-    {
-      session: withBackend,
-      config: { kind: 'profile', profileId: 'stale-uuid' },
-      repo: await pinnedRepoOf(session),
-      leadCount: 1,
-      signal: livePhase2Signal(),
-      deadlineMs: 0,
-      maxWallMs: 1,
-    },
-    OFFLINE_ADJUDICATOR,
-  )
+  const stale = bindLiveAttorney({
+    session: withBackend,
+    config: { kind: 'profile', profileId: 'stale-uuid' },
+    repo: await pinnedRepoOf(session),
+    leadCount: 1,
+    signal: livePhase2Signal(),
+    deadlineMs: 0,
+    maxWallMs: 1,
+  })
   assert.deepEqual(stale, {
     kind: 'unavailable',
     reason: 'attorney_profile_unavailable',

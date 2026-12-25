@@ -129,6 +129,11 @@ interface RunSessionDigest {
 export interface RunSession extends LiveRunSession {
   readonly turnSource: TurnSourceKind
   readonly closed: boolean
+  /**
+   * Tear down the run's forks (never rejects): the close does it before its review. `dispose` awaits the same teardown
+   * and reports its faults.
+   */
+  readonly releaseForks: () => Promise<void>
   digest(): RunSessionDigest
   /** Close a session no turn source settled (resources only, run row untouched) and drain `graph.scope`. */
   dispose(): Promise<RunScopeDrainReport>
@@ -281,6 +286,21 @@ function bootstrapSessionPersonas(
   }
 }
 
+type RunForkTeardown = Pick<LabRunner, 'disposeAttachForks' | 'disposeBootedForks'>
+
+/**
+ * `source`'s teardowns of run `runId`, each started at most once: the run id may start again while this session still
+ * reviews, and a second teardown would take the successor's forks.
+ */
+function forkTeardownOnceOf(source: RunForkTeardown, runId: string) {
+  let attach: Promise<void> | null = null
+  let booted: Promise<void> | null = null
+  return {
+    disposeAttachForks: () => (attach ??= (async () => source.disposeAttachForks(runId))()),
+    disposeBootedForks: () => (booted ??= (async () => source.disposeBootedForks(runId))()),
+  }
+}
+
 /** Open the run's ONE session over its `RunGraph`; identical for every `TurnSource` except the worker label. */
 export function openRunSession(
   graph: LiveRunGraph,
@@ -353,6 +373,7 @@ export function openRunSession(
     primaryOrigin,
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
+  const forkTeardown = forkSource === null ? null : forkTeardownOnceOf(forkSource, run.id)
   const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
   sealRunEgress(graph.broker, run.id, {
     authority: 'run_session',
@@ -515,6 +536,12 @@ export function openRunSession(
     preflight: classifyPreflightTargetHealth(approvedOrigins, priorQuarantine),
     prewarmSignal: dbPrewarm.signal,
     releaseUnwindHold: holdDrainForDeadlineUnwind(graph, deadlineMs),
+    releaseForks: async () => {
+      await Promise.allSettled([
+        forkTeardown?.disposeAttachForks(),
+        forkTeardown?.disposeBootedForks(),
+      ])
+    },
     get closed() {
       return closed
     },
@@ -529,10 +556,9 @@ export function openRunSession(
         partialReport: true,
         threatModel: null,
         sweep: null,
-        adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
       })
       if (closing !== null) await closing
-      return disposeRunForksThenDrain(forkSource, run.id, () => graph.scope.drainAndDispose())
+      return disposeRunForksThenDrain(forkTeardown, run.id, () => graph.scope.drainAndDispose())
     },
   }
   return session

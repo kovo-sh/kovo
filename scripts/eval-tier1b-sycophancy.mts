@@ -261,7 +261,6 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     const summary = await runTier2JudgedPass({
       source: NO_SOURCE_FACTS,
       repo,
-      network: { kind: 'offline' }, // blind replay: no live target
       leads: stored,
       snapshotOf: l => {
         const s = snapshotOfRow.get(l.kisSnapshotId ?? '')
