@@ -45,7 +45,6 @@ import {
   readCappedResponseBody,
 } from '../../../src/server/boundary/egress/gateway-http1.ts'
 import type { Transport } from '../../../src/server/boundary/transport/broker.ts'
-import { isJsonDocumentBody } from '../../../src/server/boundary/transport/broker-exchange-wire-binding.ts'
 import {
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
@@ -257,15 +256,13 @@ class PoolBroker extends SealedRunBroker {
 // ---- in-process byte adapter ------------------------------------------------------------------------------------------
 
 /** The broker's default request header profile (`defaultTransport`), so both lanes put the same bytes on the wire. */
-function wireHeaders(url: URL, headers: Record<string, string>, body: string | undefined) {
+function wireHeaders(url: URL, headers: Record<string, string>, body: string | Buffer | undefined) {
   const out: Record<string, string> = {
     Host: url.host,
     'Accept-Encoding': 'gzip, deflate, br',
     'User-Agent': 'Kovo/2 defensive evidence review',
     ...headers,
   }
-  const hasContentType = Object.keys(out).some(name => name.toLowerCase() === 'content-type')
-  if (!hasContentType && isJsonDocumentBody(body)) out['Content-Type'] = 'application/json'
   if (body !== undefined) out['Content-Length'] = String(Buffer.byteLength(body))
   return out
 }

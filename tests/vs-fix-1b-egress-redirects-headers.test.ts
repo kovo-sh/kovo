@@ -6,7 +6,7 @@
  *      ports, DNS names resolving to loopback, private/metadata hosts, and external plaintext HTTP stay refused;
  *   2. local-lab redirect containment admits dotted lab names / IPv6 ULA without widening Tier-3 auto-approval;
  *   3. a `#fragment` redirect is followed (never an `out_of_scope` hop that purges the run's jars);
- *   4. 301/302/303 method-to-GET rewrites drop stale entity headers, raw non-JSON bodies get no invented
+ *   4. 301/302/303 method-to-GET rewrites drop stale entity headers, a body sent without one gets no invented
  *      `Content-Type`, and the CanaryBroker `/r/<token>(.json)` readback URL is an accepted JKU canary target.
  */
 import { admitAnyForward } from './helpers/admit-any-forward.ts'
@@ -26,7 +26,7 @@ import {
   isLocalLabAutoApprovalOrigin,
   isLocalLabRedirectTargetOrigin,
 } from '../src/server/boundary/transport/approval-judge-stages.ts'
-import { isJsonDocumentBody } from '../src/server/boundary/transport/broker-exchange-wire-binding.ts'
+import { assertJkuCanaryUrlAllowed } from '../src/server/boundary/transport/broker-jwt-mutation.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
@@ -283,8 +283,48 @@ describe('redirect follow: fragment + entity headers', () => {
   }
 })
 
+describe('redirect follow: Fetch method and body rules', () => {
+  const follow = async (method: 'HEAD' | 'PUT' | 'POST', status: number) => {
+    seen.length = 0
+    const broker = new RequestBroker({ transportConfig: { http2: false } })
+    await broker.executeHttp(
+      {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        origin,
+        method,
+        pathAndQuery: `/move?s=${status}`,
+        ...(method === 'HEAD'
+          ? {}
+          : { headers: { 'content-type': 'application/json' }, body: '{"a":1}' }),
+        followRedirects: true,
+      },
+      grantFor(true),
+      signal(),
+    )
+    return seen.find(s => s.path === '/landing')
+  }
+
+  test('a HEAD stays a HEAD across 301, 302 and 303', async () => {
+    for (const status of [301, 302, 303])
+      assert.equal((await follow('HEAD', status))?.method, 'HEAD', String(status))
+  })
+
+  test('301 / 302 rewrite a POST to a bodyless GET and re-send a PUT whole', async () => {
+    for (const status of [301, 302]) {
+      const post = await follow('POST', status)
+      assert.equal(post?.method, 'GET')
+      assert.equal(post?.headers['content-length'], undefined)
+      const put = await follow('PUT', status)
+      assert.equal(put?.method, 'PUT')
+      assert.equal(put?.headers['content-type'], 'application/json')
+      assert.equal(put?.headers['content-length'], '7')
+    }
+  })
+})
+
 describe('content-type defaults + canary readback', () => {
-  test('raw non-JSON body gets no invented Content-Type; a JSON document still defaults to application/json', async () => {
+  test('a body sent without a Content-Type gets none invented, JSON text included', async () => {
     const broker = new RequestBroker({ transportConfig: { http2: false } })
     seen.length = 0
     await broker.executeHttp(
@@ -312,18 +352,14 @@ describe('content-type defaults + canary readback', () => {
       signal(),
     )
     assert.equal(seen.find(s => s.path === '/raw')?.headers['content-type'], undefined)
-    assert.equal(seen.find(s => s.path === '/json')?.headers['content-type'], 'application/json')
-    assert.equal(isJsonDocumentBody('[1,2]'), true)
-    assert.equal(isJsonDocumentBody('{not json'), false)
-    assert.equal(isJsonDocumentBody(undefined), false)
+    assert.equal(seen.find(s => s.path === '/json')?.headers['content-type'], undefined)
   })
 
   test('JKU canary guard accepts /c/ and /r/<token>(.json) readback paths only', () => {
-    const broker = new RequestBroker({ transportConfig: { http2: false } })
     const token = `kovo-canary-${'a'.repeat(32)}`
     const check = (url: string): string | null => {
       try {
-        broker['assertJkuCanaryUrlAllowed'](url, { localLab: true } as never, undefined, reason => {
+        assertJkuCanaryUrlAllowed(url, { localLab: true }, undefined, reason => {
           throw new Error(reason)
         })
         return null

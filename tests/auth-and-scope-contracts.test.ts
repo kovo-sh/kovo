@@ -541,7 +541,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     const wire: WireRequest[] = []
     const hookPaths: string[] = []
     const broker = makeBroker(async (url, _address, _signal, options) => {
-      wire.push({ method: options?.method ?? 'GET', path: `${url.pathname}${url.search}`, body: options?.body })
+      wire.push({ method: options?.method ?? 'GET', path: `${url.pathname}${url.search}`, body: options?.body?.toString() })
       if (url.pathname === '/safe-update') {
         return { status: 307, headers: { location: '/dangerous-delete' }, body: '' }
       }
@@ -579,7 +579,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
   test('A: a second exact approval for the redirect target lets the 307 proceed and records the redirected path', async () => {
     const wire: WireRequest[] = []
     const broker = makeBroker(async (url, _address, _signal, options) => {
-      wire.push({ method: options?.method ?? 'GET', path: `${url.pathname}${url.search}`, body: options?.body })
+      wire.push({ method: options?.method ?? 'GET', path: `${url.pathname}${url.search}`, body: options?.body?.toString() })
       if (url.pathname === '/safe-update') {
         return { status: 307, headers: { location: '/dangerous-delete?mode=apply' }, body: '' }
       }

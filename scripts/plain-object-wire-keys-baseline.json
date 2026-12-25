@@ -258,15 +258,6 @@
         ]
       }
     ],
-    "src/server/boundary/transport/broker-helpers.ts": [
-      {
-        "symbol": "stripRedirectHeaders",
-        "binding": "out",
-        "uses": [
-          "out[lower] ="
-        ]
-      }
-    ],
     "src/server/boundary/transport/broker-origin-remap.ts": [
       {
         "symbol": "GrantLoopbackOriginRemap.#requestHeaders",

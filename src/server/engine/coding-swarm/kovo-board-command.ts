@@ -162,6 +162,10 @@ function leadSeqOf(raw: string | undefined): number | null {
   return digits !== '' && Number.isSafeInteger(seq) && seq >= 1 ? seq : null
 }
 
+/** A relayed line is real bash, where an unquoted `#14` is a comment and never reaches this command. */
+const COMPOUND_NUMBER_HINT =
+  'in a compound bash command write 14, not #14: bash reads #14 as a comment'
+
 const leadLine = (r: BoardLeadRow): string =>
   `[${leadStateLabel(r.state)}] ${renderSwarmBoardEvent(r.lead)}`
 
@@ -170,7 +174,7 @@ function listBoardLeads(board: SwarmBoard, rest: readonly string[]): CodingSwarm
   const openOnly = rest[0] === '--open'
   if (rest.length > (openOnly ? 1 : 0))
     return boardUsageError(`kovo-board leads: takes only --open (usage: ${KOVO_BOARD_USAGE})`)
-  const rows = board.leads.rows().filter(r => !openOnly || r.state.kind === 'open')
+  const rows = openOnly ? board.leads.openRows() : board.leads.rows()
   const none = openOnly ? 'no open leads' : 'no leads'
   return { exitCode: 0, text: rows.map(leadLine).join('\n') || none }
 }
@@ -195,7 +199,9 @@ function claimBoardLead(
 ): CodingSwarmToolOutput {
   const seq = leadSeqOf(rest[0])
   if (seq === null || rest.length !== 1)
-    return boardUsageError('kovo-board claim: name one lead number (kovo-board leads --open)')
+    return boardUsageError(
+      `kovo-board claim: name one lead number (kovo-board leads --open); ${COMPOUND_NUMBER_HINT}`,
+    )
   const claim = board.leads.claim(seq, workerId, host)
   if (claim.kind === 'refused') return boardUsageError(`kovo-board claim: ${claim.reason}`)
   const mode = host.repoRoot() === null ? 'blackbox' : 'whitebox'
@@ -247,7 +253,10 @@ function acquitBoardLead(
   host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const seq = leadSeqOf(rest[0])
-  if (seq === null) return boardUsageError('kovo-board acquit: name the lead number you claimed')
+  if (seq === null)
+    return boardUsageError(
+      `kovo-board acquit: name the lead number you claimed; ${COMPOUND_NUMBER_HINT}`,
+    )
   const offer = acquittalOfferOf(rest.slice(1), stdin)
   if (typeof offer === 'string') return boardUsageError(`kovo-board acquit: ${offer}`)
   const out = board.leads.acquit(seq, workerId, offer, sources, host)

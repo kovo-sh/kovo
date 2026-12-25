@@ -261,6 +261,7 @@ test('the frozen cases smoke-pass through runGauntlet: $0, 0 clean-twin FP, full
       dataDir: SCRATCH,
       outDir: null,
       inspectMisses: 'zero_confirmed',
+      topologies: [{ kind: 'solo' }],
     },
     () => SCRATCH,
   )

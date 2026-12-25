@@ -13,7 +13,7 @@
  * Writes merge into the latest file and publish by same-directory rename, so concurrent
  * gates never see a torn file (a lost race only costs the loser's entries a later re-derive). Stale tests derive in a
  * fault-isolated child (`test-impact-repo-guards-derive.mts`) fanned out over at most the gate's fast-test job count
- * (`resolveFastTestJobs`: `KOVO_FAST_TEST_JOBS`, else the runner's adaptive default), never one thread per core. A
+ * (`resolveFastTestJobs`: `KOVO_FAST_TEST_JOBS`, else the load-aware width), never one thread per core. A
  * test whose analysis throws or kills its worker stays a repo-wide guard with the failure logged, and is not cached.
  *
  * CLI: `node scripts/lib/test-impact-repo-guards.mts` (cwd = repo root) prints one summary line: the guard count and

@@ -6,10 +6,7 @@
  */
 import { createHash, createHmac, createPublicKey } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
-import { EgressGateway } from '../egress/gateway.ts'
-import { isIpLiteralHost } from '../../public-suffix.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
-import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import { cacheBusterValueRegex } from '../../../replay-spec.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import {
@@ -36,10 +33,16 @@ import { parseCookieHeaderPairs, type SessionJar } from './broker-jar.ts'
 import { canonicalizeCallerHeaders } from './broker-helpers.ts'
 import {
   admissionViewOf,
-  type BinaryBodyTelemetry,
   decodeBrokerBodyBase64,
-  stageBrokerRequestBody,
-} from './broker-request-body.ts'
+  sealWireRequestBody,
+  wirePayloadOf,
+} from './broker-wire-body.ts'
+import {
+  assertJkuCanaryUrlAllowed,
+  decodeJwtSegmentJson,
+  encodeJwtJson,
+} from './broker-jwt-mutation.ts'
+import type { WireRequestBody } from '../../core/http/wire-contracts.ts'
 import {
   type BrokerAuditMeta,
   BrokerDenied,
@@ -48,7 +51,7 @@ import {
 } from './broker-types.ts'
 import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
-import type { BrokerOptions, Grant, RequestBroker } from './broker.ts'
+import type { Grant, RequestBroker } from './broker.ts'
 
 /**
  * Closed `reasonCode` on every broker-local `BrokerDenied` (the seam refusal / prove telemetry surface it, never null):
@@ -71,24 +74,6 @@ export type BrokerLocalDenialCode =
   | 'fork_unavailable'
 
 const defaultRequestTimeoutMs = 30_000
-
-// CanaryBroker callback (`/c/<token>`) and per-token readback (`/r/<token>`, `/r/<token>.json`) endpoints.
-const canaryUrlRegex = /^\/(?:c\/kovo-canary-[a-f0-9]{32}|r\/kovo-canary-[a-f0-9]{32}(?:\.json)?)$/i
-
-function decodeJwtSegmentJson(seg: string): Record<string, unknown> | null {
-  try {
-    const raw = Buffer.from(seg, 'base64url').toString('utf8')
-    const parsed = JSON.parse(raw) as unknown
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    return parsed as Record<string, unknown>
-  } catch {
-    return null
-  }
-}
-
-function encodeJwtJson(obj: Record<string, unknown>): string {
-  return Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url')
-}
 
 /** HTTP preparation and auth-mutation layer of `RequestBroker`. */
 export abstract class BrokerHttpBase extends BrokerAdmissionBase {
@@ -214,11 +199,11 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         })),
     }
     const ephemeralObservedAuth = Boolean(decision.ephemeralObservedAuth)
-    const staged = this.auditedBodyStage(req, grant, initialOrigin, personaHandle, () =>
-      stageBrokerRequestBody(req, binaryBody, cleanHeaders),
+    const sealed = this.auditedBodyStage(req, grant, initialOrigin, personaHandle, () =>
+      sealWireRequestBody(req, binaryBody, cleanHeaders),
     )
-    const preparedBody = staged.body
-    if (staged.binary) this.emitBinaryMultipartEvent(req, grant, staged.binary)
+    const preparedBody = wirePayloadOf(sealed)
+    this.emitBinaryBodyEvent(req, grant, sealed)
 
     const timeoutMs = Math.max(1_000, Math.min(req.timeoutMs ?? defaultRequestTimeoutMs, 60_000))
     const secrets = this.collectRequestSecrets(req, grant)
@@ -273,12 +258,10 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     }
   }
 
-  /** Best-effort structured event for one binary body (multipart or raw) staged for the wire (never throws). */
-  private emitBinaryMultipartEvent(
-    req: BrokerHttpRequest,
-    grant: Grant,
-    detail: BinaryBodyTelemetry,
-  ): void {
+  /** Best-effort structured event for one binary body (multipart or raw) sealed for the wire (never throws). */
+  private emitBinaryBodyEvent(req: BrokerHttpRequest, grant: Grant, body: WireRequestBody): void {
+    if (body.kind !== 'bytes') return
+    const { wireBytes, contentType, partCount, binaryPartCount } = body
     try {
       const runKey = this.resolveScopeRunKey(req, grant)
       const store = grant.storage ?? this.options.storage
@@ -286,7 +269,11 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         runKey === 'default' ? null : runKey,
         'verify.transport.binary_multipart_sent',
         'Binary multipart body staged for the brokered wire (raw bytes preserved).',
-        { runId: runKey, method: req.method, ...detail },
+        {
+          ...{ runId: runKey, method: req.method, contentType, partCount, binaryPartCount },
+          bodyKind: partCount > 0 ? 'multipart' : 'raw',
+          binaryBytes: wireBytes.byteLength,
+        },
       )
     } catch {
       /* telemetry is best-effort and must never alter the exchange */
@@ -653,7 +640,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       let canaryUrl = mutation.url ?? mutation.value
       const cb = this.options.canaryBroker ?? grant.canaryBroker
       if (canaryUrl) {
-        this.assertJkuCanaryUrlAllowed(canaryUrl, prepared, cb, deny)
+        assertJkuCanaryUrlAllowed(canaryUrl, prepared, cb, deny)
       } else {
         if (cb) {
           if (!cb.listenerInfo().running) await cb.startListener()
@@ -761,76 +748,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       const pairs = parseCookieHeaderPairs(hdrs[jwtSource.key] ?? '')
       pairs.set(jwtSource.cookieName, mutatedJwt)
       hdrs[jwtSource.key] = [...pairs.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
-    }
-  }
-
-  /** `jku_x5u_canary` URL guard: http(s) CanaryBroker endpoint only, no metadata / private / local targets. */
-  private assertJkuCanaryUrlAllowed(
-    canaryUrl: string,
-    prepared: ReturnType<RequestBroker['prepareHttpRequest']>,
-    cb: BrokerOptions['canaryBroker'],
-    deny: (reason: string) => never,
-  ): void {
-    if (/[\r\n\0]/.test(canaryUrl) || hasDestructiveContent(canaryUrl)) {
-      deny('jku_x5u_canary URL rejected.')
-    }
-    let parsedCanary: URL
-    try {
-      parsedCanary = new URL(canaryUrl)
-    } catch {
-      deny('jku_x5u_canary URL is malformed.')
-    }
-    if (parsedCanary.protocol !== 'http:' && parsedCanary.protocol !== 'https:') {
-      deny('jku_x5u_canary URL must use http: or https: protocol.')
-    }
-    if (
-      parsedCanary.search ||
-      parsedCanary.hash ||
-      parsedCanary.username ||
-      parsedCanary.password
-    ) {
-      deny('jku_x5u_canary URL must not contain query, fragment, or userinfo.')
-    }
-    if (!canaryUrlRegex.test(parsedCanary.pathname)) {
-      deny('jku_x5u_canary URL must target a Kovo CanaryBroker endpoint.')
-    }
-    const canaryHost = stripBracketsAndZone(parsedCanary.hostname).toLowerCase()
-    const canaryAddrClass = EgressGateway.classifyDetailedAddress(canaryHost)
-    if (
-      canaryAddrClass === 'metadata_or_link_local' ||
-      canaryHost === 'metadata.google.internal' ||
-      canaryHost === 'metadata.goog'
-    ) {
-      deny('jku_x5u_canary URL cannot target cloud metadata or link-local endpoints.')
-    }
-    if (isIpLiteralHost(canaryHost)) {
-      if (!prepared.localLab && canaryAddrClass !== 'public') {
-        deny('jku_x5u_canary URL cannot target private or loopback IPs on public projects.')
-      }
-    } else if (
-      !prepared.localLab &&
-      (canaryHost === 'localhost' ||
-        canaryHost.endsWith('.localhost') ||
-        canaryHost.endsWith('.local') ||
-        canaryHost.endsWith('.internal'))
-    ) {
-      deny('jku_x5u_canary URL cannot target local/internal hostnames on public projects.')
-    }
-    if (cb) {
-      const info = cb.listenerInfo()
-      const allowedOrigins = new Set<string>()
-      for (const base of [info.effectiveBaseUrl, info.localBaseUrl, info.publicBaseUrl]) {
-        if (base) {
-          try {
-            allowedOrigins.add(new URL(base).origin)
-          } catch {
-            /* ignore */
-          }
-        }
-      }
-      if (allowedOrigins.size > 0 && !allowedOrigins.has(parsedCanary.origin)) {
-        deny('jku_x5u_canary URL origin does not match the active Kovo CanaryBroker.')
-      }
     }
   }
 

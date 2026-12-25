@@ -186,10 +186,11 @@ export const ROOT_RUNWAY_FRAMING =
   'remain. Do not stop after your first finding. The host enforces the hard wall deadline: while time and budget ' +
   'remain, never stop active workers to wrap up or end the scan early.'
 
-/** Root static head: what the footer's lead and slot counts are for (guidance; the host never forces a spawn). */
-const ROOT_LEAD_DISPATCH_LINE =
-  "When unassigned_leads > 0 and idle_worker_slots > 0, spawn mode: 'prover' on those leads; one prover can settle " +
-  'several, triaging each in source before any live proof.'
+/** Root static head: what the open lead count is for, with or without sub-workers (the host never forces either). */
+const ROOT_OPEN_LEADS_LINE =
+  "When unassigned_leads > 0: with idle_worker_slots > 0, spawn mode: 'prover' on those leads (one prover can settle " +
+  'several, triaging each in source before any live proof); with no slot, take them yourself: kovo-board claim ' +
+  '<lead#>, then prove or acquit it.'
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
@@ -209,7 +210,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,
-    ROOT_LEAD_DISPATCH_LINE,
+    ROOT_OPEN_LEADS_LINE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     renderRootProgressLegend(),
@@ -250,8 +251,7 @@ export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
   switch (role.kind) {
     case 'root':
       return 'root'
-    case 'child':
-    case 'explorer':
+    case 'subworker':
       return 'child_verify'
     default:
       return assertNever(role, 'SwarmSessionRole')

@@ -24,6 +24,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
+  type LeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import type { CausalProofFamily } from '../../kernel/index.ts'
@@ -95,7 +96,7 @@ export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOp
 }
 
 /** The fact's canonical operation key (the capsule's own opId stands in when the request decodes none). */
-export const operationKeyOf = (f: KisFact, snapshotOpId: string | null): string =>
+export const operationKeyOf = (f: KisFact, snapshotOpId: string | null): LeadOperationKey =>
   canonicalLeadOperationKey(
     f.method,
     f.path,

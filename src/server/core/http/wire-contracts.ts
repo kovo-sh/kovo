@@ -1,10 +1,23 @@
 /**
- * Pure response-body wire contracts: how one bounded read of a response body ended, as one exhaustive union instead of
- * a truncation boolean. Types only (zero I/O), so every layer above `core` names the same outcome.
+ * Pure wire-body contracts: the one body a request puts on the wire, and how one bounded read of a response body ended,
+ * each as one exhaustive union instead of a truncation boolean or a body / flag pair. Types only (zero I/O), so every layer above `core` names the same outcome.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { SseEvent } from './sse-parser.ts'
 import type { HostTick, StreamHorizon } from './stream-horizon.ts'
+
+/** The one body of a request, sealed when it is staged: exactly what the wire carries (`utf8` text is sent as UTF-8). */
+export type WireRequestBody =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'utf8'; readonly text: string }
+  | {
+      /** A raw binary body (`partCount` 0) or a multipart body with at least one binary part. */
+      readonly kind: 'bytes'
+      readonly wireBytes: Buffer
+      readonly contentType: string
+      readonly partCount: number
+      readonly binaryPartCount: number
+    }
 
 /** The request method and response status a body belongs to: together they decide whether a body can exist at all. */
 export interface WireExchangeHead {

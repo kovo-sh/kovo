@@ -21,6 +21,7 @@ import type { StoredVerificationLead } from '../src/server/storage/repos/verific
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { bodylessExchange } from './helpers/run-wire-summaries.ts'
 
 const KEY_ROUTE = { method: 'DELETE', pathTemplate: '/api/orgs/{orgId}/api-keys/{keyId}' }
 const MEMBERS_ROUTE = { method: 'GET', pathTemplate: '/api/orgs/{orgId}/members' }
@@ -115,6 +116,7 @@ async function judge(
     listSourceEvidencedFindingsForRun: () => [],
     recordPolicyCorroboratedAssessment: () => undefined,
     findingsRepo: { listRunBrokerOriginRows: () => BROKER_ROWS },
+    getExchange: bodylessExchange,
     listEndpoints: (_: string, page: { offset: number }) =>
       page.offset > 0
         ? []

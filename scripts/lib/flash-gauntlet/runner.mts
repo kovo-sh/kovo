@@ -1,6 +1,6 @@
 /**
  * Flash gauntlet runner (`scripts/flash-gauntlet.mts`): case auto-discovery, per-cell repo generation + live serving,
- * the real `kovo scan --local-lab --worker-concurrency 1` child per cell, and the fail-closed gate.
+ * the real `kovo scan --local-lab` child per (cell x topology), and the fail-closed gate.
  *
  * Every cell (case x variant) writes its noisy repo (`repo-noise.mts`) to a fresh dir, imports that dir's own
  * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. Verdicts come
@@ -39,6 +39,7 @@ import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mt
 import { inspectMiss, type InspectMisses, shouldInspectMiss } from './inspect-misses.mts'
 import { countPlantedConfirmations } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
+import { parseTierCounts } from './tier-counts.mts'
 import {
   type CellScore,
   GAUNTLET_VARIANTS,
@@ -48,8 +49,10 @@ import {
   type GauntletPrincipal,
   type GauntletProvenance,
   type GauntletTarget,
+  type GauntletTopology,
   type GauntletVariant,
   type RepoStats,
+  type ScanTopology,
 } from './types.mts'
 import { type GauntletServer, mintPrincipals, probeDecoy, serveRepoApp } from './wire-helpers.mts'
 
@@ -86,6 +89,8 @@ export interface GauntletOptions {
   readonly outDir: string | null
   /** Which missed vulnerable live cells get their store summarized (`inspect-misses.mts`). */
   readonly inspectMisses: InspectMisses
+  /** live: one scan per case, variant and topology. */
+  readonly topologies: readonly ScanTopology[]
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -249,6 +254,7 @@ async function runSmokeCell(
       confirmed: hit,
       reportable: hit,
       plantedConfirmed: hit, // the case's own probe only ever hits its planted route
+      tierCounts: null, // no scan ran
       stopReason: null,
       spentUsd: 0,
       probe,
@@ -421,22 +427,43 @@ interface LiveSummary {
   readonly sarifPath: string | null
 }
 
-const cellDirOf = (runDir: string, caseId: string, variant: GauntletVariant): string =>
-  join(runDir, 'cells', `${caseId}-${variant}`)
+const cellDirOf = (
+  runDir: string,
+  caseId: string,
+  variant: GauntletVariant,
+  topology: GauntletTopology,
+): string =>
+  join(runDir, 'cells', `${caseId}-${variant}${topology === 'solo' ? '' : `-${topology}`}`)
+
+/** The total agents a topology pins the scan to; `null` leaves the width to production. */
+function pinnedWorkers(topology: ScanTopology): number | null {
+  switch (topology.kind) {
+    case 'solo':
+      return 1
+    case 'multi_worker':
+      return topology.workerConcurrency
+    case 'burn_sized':
+      return null
+    default:
+      return assertNever(topology)
+  }
+}
+
 /** The store the scan really writes: `<--output-dir>/data`, never the cell's `home-store` (it stays empty). */
 const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
 
 async function runLiveCell(
   gc: GauntletCase,
   variant: GauntletVariant,
+  topology: ScanTopology,
   opts: GauntletOptions,
   runDir: string,
   custody: ModelCustody,
 ) {
-  const label = `scan ${gc.id}/${variant}`
+  const label = `scan ${gc.id}/${variant}/${topology.kind}`
   if (INTERRUPT.requested)
     return { repo: null, outcome: inconclusive('crash', `${label}: interrupted before spawn`) }
-  const cellDir = cellDirOf(runDir, gc.id, variant)
+  const cellDir = cellDirOf(runDir, gc.id, variant, topology.kind)
   const outDir = join(cellDir, 'out')
   mkdirSync(outDir, { recursive: true, mode: 0o700 })
   // The scan's home store stays empty: if attaching the seeded store failed, the operator mirror finds no profile
@@ -452,13 +479,13 @@ async function runLiveCell(
     } catch (err) {
       return { repo: null, outcome: inconclusive('setup', `${label}: ${errText(err)}`) }
     }
+    const workers = pinnedWorkers(topology)
     const argv = [
       ...SCAN_NODE_FLAGS,
       opts.kovoCli,
       'scan',
       '--local-lab',
-      '--worker-concurrency',
-      '1',
+      ...(workers === null ? [] : ['--worker-concurrency', String(workers)]),
       '--origin',
       served.server.origin,
       ...writePersonaFiles(served.server.principals, join(cellDir, 'personas')),
@@ -499,6 +526,7 @@ async function runLiveCell(
         score: {
           confirmed: s.confirmedCount,
           reportable: s.findingsTotal,
+          tierCounts: parseTierCounts(s.tierCounts),
           stopReason: typeof s.stopReason === 'string' ? s.stopReason : null,
           spentUsd: spent,
           probe: null,
@@ -554,15 +582,19 @@ export async function runGauntlet(
       opts.mode === 'live' && cases.length > 0 && runDir !== null
         ? await operatorModelCustody(opts.dataDir, join(scratch, 'custody'))
         : null
+    const topologies = opts.mode === 'live' ? opts.topologies : [null]
+    const cellShapes = topologies.flatMap(topology =>
+      GAUNTLET_VARIANTS.map(variant => ({ variant, topology })),
+    )
     const tasks = cases.flatMap(gc =>
-      GAUNTLET_VARIANTS.map(variant => async (): Promise<GauntletCell> => {
+      cellShapes.map(({ variant, topology }) => async (): Promise<GauntletCell> => {
         const t0 = performance.now()
         const r =
-          custody === null || runDir === null
+          custody === null || runDir === null || topology === null
             ? await runSmokeCell(gc, variant, opts, scratch)
-            : await runLiveCell(gc, variant, opts, runDir, custody)
+            : await runLiveCell(gc, variant, topology, opts, runDir, custody)
         const inspect =
-          opts.mode === 'live' &&
+          topology !== null &&
           runDir !== null &&
           variant === 'vulnerable' &&
           gc.kind === 'pair' &&
@@ -570,12 +602,16 @@ export async function runGauntlet(
         return {
           caseId: gc.id,
           variant,
+          topology: topology?.kind ?? null,
+          workerConcurrency: topology === null ? null : pinnedWorkers(topology),
           provenance: gc.provenance,
           repo: r.repo,
           wallMs: Math.round(performance.now() - t0),
           outcome: r.outcome,
           missInspection: inspect
-            ? inspectMiss(join(scanStoreDir(cellDirOf(runDir, gc.id, variant)), 'kovo.sqlite'))
+            ? inspectMiss(
+                join(scanStoreDir(cellDirOf(runDir, gc.id, variant, topology.kind)), 'kovo.sqlite'),
+              )
             : null,
         }
       }),

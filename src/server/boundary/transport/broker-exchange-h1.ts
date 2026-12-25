@@ -10,7 +10,8 @@ import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation
 import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks } from './spi.ts'
-import { crossOriginSensitiveHeaders, stripRedirectHeaders } from './broker-helpers.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { nextRedirectHop } from '../egress/redirect-transition.ts'
 import {
   type BrokerHttpRequest,
   buildWireCredentialProvenance,
@@ -55,7 +56,6 @@ interface H1HopState extends ExchangeHopState {
   /** COUNCIL-ARM-IDENTITY W1: each followed hop's own arm identity, minted before the broker advances past it. */
   readonly redirectHopArmIdentities: Readonly<HostArmIdentity>[]
   stripSensitiveHeaders: boolean
-  stripEntityHeaders: boolean
   redirect: number
 }
 
@@ -80,7 +80,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       csrfCarriers: [],
       csrfWireBinding: null,
       stripSensitiveHeaders: false,
-      stripEntityHeaders: false,
       redirect: 0,
     }
     const s = fresh as H1HopState
@@ -136,7 +135,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
   }
 
   /**
-   * 307/308 preserve the method and body. A state-changing redirect therefore needs a fresh
+   * A redirect that is not rewritten to GET keeps the method and body. A state-changing redirect therefore needs a fresh
    * exact-fingerprint authorization for the *target* (origin + method + path/query + body):
    * the approval that covered the first path must never be re-sent to a different one. GET/HEAD
    * redirects stay read-only and are followed without another approval.
@@ -268,17 +267,13 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         this.checkH1Hop(s, req, grant)
       },
       'credential-injection': () => {
-        const outboundHeaders = (s.outboundHeaders = stripRedirectHeaders(
-          s.activeHeaders,
-          s.stripSensitiveHeaders,
-          s.stripEntityHeaders,
-        ))
+        const outboundHeaders = (s.outboundHeaders = { ...s.activeHeaders })
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
           personaHeaders: s.personaHeaders,
           outboundHeaders,
           stripSensitiveHeaders: s.stripSensitiveHeaders,
-          crossOriginSensitiveHeaders,
+          crossOriginSensitiveHeaders: CREDENTIAL_HEADERS,
           setHeader: (headers, key, value) => this.setOutboundHeader(headers, key, value),
         })
         const personaCookieRaw = injected.personaCookieRaw
@@ -354,69 +349,49 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     options: H1Options,
   ): Promise<void> {
     const { response } = s
-    if (
-      s.followRedirects &&
-      [301, 302, 303, 307, 308].includes(response.status) &&
-      response.headers.location
-    ) {
-      const location = response.headers.location
-      // Per-hop identity: this hop's own sent bytes, before `s.url` / headers advance to the next hop.
-      s.redirectHopArmIdentities.push(this.mintRedirectHopIdentity(s, req, grant))
-      if (s.redirect === maxRedirects) {
-        return this.denyH1Hop(
-          s,
-          req,
-          grant,
-          'The response could not be followed within the redirect limit.',
-        )
-      }
-      let nextUrl: URL
+    if (!s.followRedirects) return
+    const next = nextRedirectHop({
+      url: s.url,
+      method: s.activeMethod,
+      headers: new Headers(s.activeHeaders),
+      status: response.status,
+      location: response.headers.location ?? null,
+    })
+    if (next.kind === 'final') return
+    // Per-hop identity: this hop's own sent bytes, before `s.url` / headers advance to the next hop.
+    s.redirectHopArmIdentities.push(this.mintRedirectHopIdentity(s, req, grant))
+    const deny = (message: string): never => this.denyH1Hop(s, req, grant, message)
+    if (s.redirect === maxRedirects)
+      return deny('The response could not be followed within the redirect limit.')
+    if (next.kind === 'malformed_location') return deny('The redirect destination is invalid.')
+    // A `#fragment` is client-side only and never reaches the wire: drop it before hop admission so a fragment
+    // redirect is not mistaken for an out-of-scope hop (which would purge the run's session jars).
+    next.url.hash = ''
+    s.url = next.url
+    // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
+    // redirect must never carry it to an external host — even if that host was (mis)scoped.
+    if (s.localLab && !isLocalLabRedirectTargetOrigin(s.url.origin))
+      return deny('Local-lab requests may not follow redirects outside the isolated lab network.')
+    if (next.body === 'drop') {
+      s.activeMethod = 'GET'
+      s.activeBody = undefined
+    } else {
+      // The same method and body go out again. Re-authorize the exact redirect target before
+      // a single byte is sent there; fail closed with the target in BrokerApprovalRequired.
+      this.authorizeH1RedirectTarget(s, req, grant, options, s.url, s.hopBody ?? s.activeBody)
+      const readFollow =
+        response.status < 307 && (s.activeMethod === 'GET' || s.activeMethod === 'HEAD')
       try {
-        nextUrl = new URL(location, s.url)
-      } catch {
-        return this.denyH1Hop(s, req, grant, 'The redirect destination is invalid.')
+        if (req.egress.plane === 'page_http' && !readFollow)
+          await req.egress.admitRepeatedWrite({ method: s.activeMethod, url: s.url.href })
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err)
+        return deny(`The redirected write was refused: ${reason}`)
       }
-      // A `#fragment` is client-side only and never reaches the wire: drop it before hop admission so a fragment
-      // redirect is not mistaken for an out-of-scope hop (which would purge the run's session jars).
-      nextUrl.hash = ''
-      s.url = nextUrl
-      // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
-      // redirect must never carry it to an external host — even if that host was (mis)scoped.
-      if (s.localLab && !isLocalLabRedirectTargetOrigin(s.url.origin)) {
-        return this.denyH1Hop(
-          s,
-          req,
-          grant,
-          'Local-lab requests may not follow redirects outside the isolated lab network.',
-        )
-      }
-      const targetOrigin = s.url.origin
-      const nextIsCrossOrigin = targetOrigin !== s.initialOrigin
-      const rewritesToGet =
-        response.status === 301 || response.status === 302 || response.status === 303
-      // Every body-carrying method rewritten to a bodyless GET drops its stale entity headers (type/encoding/length).
-      const nextIsPostToGet = rewritesToGet && s.activeMethod !== 'GET' && s.activeMethod !== 'HEAD'
-      if (rewritesToGet) {
-        s.activeMethod = 'GET'
-        s.activeBody = undefined
-      } else {
-        // 307/308 re-send the same method and body. Re-authorize the exact redirect target before
-        // a single byte is sent there; fail closed with the target in BrokerApprovalRequired.
-        this.authorizeH1RedirectTarget(s, req, grant, options, s.url, s.hopBody ?? s.activeBody)
-        try {
-          if (req.egress.plane === 'page_http')
-            await req.egress.admitRepeatedWrite({ method: s.activeMethod, url: s.url.href })
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err)
-          return this.denyH1Hop(s, req, grant, `The redirected write was refused: ${reason}`)
-        }
-      }
-      s.activeHeaders = stripRedirectHeaders(s.activeHeaders, nextIsCrossOrigin, nextIsPostToGet)
-      s.stripSensitiveHeaders ||= nextIsCrossOrigin
-      s.stripEntityHeaders ||= nextIsPostToGet
-      s.redirectPaths.push(`${s.url.pathname}${s.url.search}`)
-      ctx.hop.next = 'redirect'
     }
+    s.activeHeaders = Object.fromEntries(next.headers)
+    s.redirectPaths.push(`${s.url.pathname}${s.url.search}`)
+    ctx.hop.next = 'redirect'
   }
 
   /** COUNCIL-ARM-IDENTITY W1 (E1): one followed redirect hop's arm identity from the bytes that hop sent. */
@@ -464,9 +439,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           options: {
             method: s.activeMethod,
             headers: s.outboundHeaders,
-            // Binary multipart bodies are staged as a Buffer; the raw dialer writes a Buffer verbatim, while every
-            // non-broker transport consumer keeps the shared string-typed wire contract (one documented bridge).
-            ...(s.hopBody !== undefined ? { body: s.hopBody as string } : {}),
+            ...(s.hopBody !== undefined ? { body: s.hopBody } : {}),
             maxBodyBytes: Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
             ...(req.wholeBodyMaxBytes !== undefined
               ? { wholeBodyMaxBytes: req.wholeBodyMaxBytes }

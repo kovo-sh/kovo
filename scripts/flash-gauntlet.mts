@@ -11,7 +11,7 @@
  *   node scripts/flash-gauntlet.mts --mode smoke --preset scale     the 2 real-app-scale cases (SCALE_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset split     the 6 split-pipeline cases (SPLIT_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset mounted   the 3 mounted-context-path cases (MOUNTED_PRESET)
- *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
+ *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab`, solo by default
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
  *
  * freeze (`scripts/lib/flash-gauntlet/case-freezer.mts`): a 100% synthetic case, written only after the fixture-
@@ -19,10 +19,13 @@
  *
  * smoke: every case's deterministic probe certifies the contrast (vulnerable leaks, clean twin holds), and every
  *   owner-scoped decoy of the clean twin is probed cross-principal (it must hold).
- * live: one `node scripts/cli.ts scan --local-lab --worker-concurrency 1` child per (case x variant) with 0600 bearer
- *   persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation
+ * live: one `node scripts/cli.ts scan --local-lab` child per (case x variant x `--topology`: `solo` pins
+ *   `--worker-concurrency 1`, `multi_worker` pins an Explorer + Verifier swarm of `--worker-concurrency <n>` total agents
+ *   (default 3), `burn_sized` leaves the swarm width to production, `both` runs solo and burn_sized side by side) with
+ *   0600 bearer persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation
  *   kernel). No LLM rubric, no HTTP cassette. Model keys stay in the operator `credentials/` dir (read-only
  *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
+ * tiers: both reports carry each live cell's Tier 1 / 2 / 3 counts; Tiers 2 and 3 are advisory and never gate.
  * misses (`scripts/lib/flash-gauntlet/inspect-misses.mts`): a vulnerable live cell with 0 confirmed findings gets its top
  *   rejected proof attempts and activation counters in both reports; `--inspect-misses` adds the off-route-only and
  *   inconclusive cells.
@@ -38,6 +41,7 @@ import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { maxWorkerConcurrency } from '../src/domain.ts'
 import {
   type FreezeRequest,
   formatFreezeOutcome,
@@ -53,12 +57,15 @@ import {
   interruptGauntlet,
   runGauntlet,
 } from './lib/flash-gauntlet/runner.mts'
-import type { GauntletCell, GauntletMode } from './lib/flash-gauntlet/types.mts'
+import { tierText } from './lib/flash-gauntlet/tier-counts.mts'
+import type { GauntletCell, GauntletMode, ScanTopology } from './lib/flash-gauntlet/types.mts'
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
   cases:  [--cases <csv> | --pick <n> | --preset fast|nasty|scale|split|mounted] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
+          [--solo | --topology solo|multi_worker|burn_sized|both]=solo  (both = solo + burn_sized: twice the scans and spend)
+          [--worker-concurrency <n>=3]  (total agents of a multi_worker scan, 2..${maxWorkerConcurrency}; implies --topology multi_worker)
           [--inspect-misses]  (also inspect off-route-only and inconclusive misses; 0-confirmed ones always are)
   smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]
        node scripts/flash-gauntlet.mts --freeze-from <summary.json> [--case-id <slug>] [--cases-dir <dir>] [--dry-run]
@@ -145,6 +152,26 @@ const PRESETS: Readonly<Record<string, readonly string[]>> = {
   mounted: MOUNTED_PRESET,
 }
 
+/** Total agents of a `multi_worker` scan without `--worker-concurrency`: the Root plus room for an Explorer and a Verifier. */
+const DEFAULT_MULTI_WORKER_CONCURRENCY = 3
+
+const TOPOLOGIES = ['solo', 'multi_worker', 'burn_sized', 'both'] as const
+type TopologyFlag = (typeof TOPOLOGIES)[number]
+
+function scanTopologies(flag: TopologyFlag, workerConcurrency: number): readonly ScanTopology[] {
+  switch (flag) {
+    case 'solo':
+    case 'burn_sized':
+      return [{ kind: flag }]
+    case 'multi_worker':
+      return [{ kind: flag, workerConcurrency }]
+    case 'both':
+      return [{ kind: 'solo' }, { kind: 'burn_sized' }]
+    default:
+      return assertNever(flag)
+  }
+}
+
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
   | { readonly kind: 'freeze'; readonly req: FreezeRequest; readonly json: boolean }
@@ -173,6 +200,8 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
   let dryRun = false
   let privateTargets: string | null = null
   let inspectMisses = false
+  let topology: TopologyFlag | null = null
+  let workerConcurrency: number | null = null
   try {
     for (let i = 0; i < argv.length; i += 1) {
       const flag = argv[i]
@@ -219,7 +248,23 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       else if (flag === '--out-dir') outDir = resolve(value())
       else if (flag === '--freeze-from') freezeFrom = resolve(value())
       else if (flag === '--inspect-misses') inspectMisses = true
-      else if (flag === '--case-id') caseId = value()
+      else if (flag === '--topology') {
+        if (topology !== null) throw new Error('--solo and --topology are exclusive')
+        const name = value()
+        topology = TOPOLOGIES.find(t => t === name) ?? null
+        if (topology === null)
+          throw new Error(`--topology must be ${TOPOLOGIES.join(', ')} (got ${name})`)
+      } else if (flag === '--solo') {
+        if (topology !== null) throw new Error('--solo and --topology are exclusive')
+        topology = 'solo'
+      } else if (flag === '--worker-concurrency') {
+        const n = Number(value())
+        if (!Number.isInteger(n) || n < 2 || n > maxWorkerConcurrency)
+          throw new Error(
+            `--worker-concurrency needs an integer 2..${maxWorkerConcurrency} (one agent is --solo)`,
+          )
+        workerConcurrency = n
+      } else if (flag === '--case-id') caseId = value()
       else if (flag === '--dry-run') dryRun = true
       else if (flag === '--private-targets') privateTargets = resolve(value())
       else if (flag === '-h' || flag === '--help') return { kind: 'usage', message: USAGE }
@@ -233,6 +278,16 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
   }
   if (inspectMisses && mode !== 'live')
     return { kind: 'usage', message: `--inspect-misses needs --mode live\n${USAGE}` }
+  if ((topology !== null || workerConcurrency !== null) && mode !== 'live')
+    return {
+      kind: 'usage',
+      message: `--solo, --topology and --worker-concurrency need --mode live\n${USAGE}`,
+    }
+  if (workerConcurrency !== null && topology !== null && topology !== 'multi_worker')
+    return {
+      kind: 'usage',
+      message: `--worker-concurrency sizes --topology multi_worker, not ${topology}\n${USAGE}`,
+    }
   if (freezeFrom !== null) {
     if (mode !== null)
       return { kind: 'usage', message: `--freeze-from and --mode are exclusive\n${USAGE}` }
@@ -263,6 +318,10 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       dataDir,
       outDir,
       inspectMisses: inspectMisses ? 'every_miss' : 'zero_confirmed',
+      topologies: scanTopologies(
+        topology ?? (workerConcurrency === null ? 'solo' : 'multi_worker'),
+        workerConcurrency ?? DEFAULT_MULTI_WORKER_CONCURRENCY,
+      ),
     },
   }
 }
@@ -297,13 +356,19 @@ function cellText(c: GauntletCell | undefined): string {
 }
 
 function formatGauntletMarkdown(r: GauntletReport): string {
-  const rows = [...new Set(r.cells.map(c => c.caseId))].map(id => {
-    const vuln = r.cells.find(c => c.caseId === id && c.variant === 'vulnerable')
-    const twin = r.cells.find(c => c.caseId === id && c.variant === 'clean_twin')
+  const keyOf = (c: GauntletCell): string => {
+    if (c.topology === null || c.topology === 'solo') return c.caseId
+    const width = c.workerConcurrency === null ? '' : ` x${c.workerConcurrency}`
+    return `${c.caseId} (${c.topology}${width})`
+  }
+  const rows = [...new Set(r.cells.map(keyOf))].map(id => {
+    const vuln = r.cells.find(c => keyOf(c) === id && c.variant === 'vulnerable')
+    const twin = r.cells.find(c => keyOf(c) === id && c.variant === 'clean_twin')
     const repo = vuln?.repo ?? twin?.repo ?? null
     const shape = repo === null ? '-' : `${repo.files} files / ${repo.decoyRoutes} decoy routes`
     const wall = Math.max(vuln?.wallMs ?? 0, twin?.wallMs ?? 0) / 1000
-    return `| ${id} | ${cellText(vuln)} | ${cellText(twin)} | ${shape} | ${wall.toFixed(1)} |`
+    const cells = [id, cellText(vuln), tierText(vuln), cellText(twin), tierText(twin), shape]
+    return `| ${cells.join(' | ')} | ${wall.toFixed(1)} |`
   })
   const gate =
     r.gate.kind === 'pass' ? 'PASS' : `FAIL (${r.gate.reasons.map(reasonText).join(', ')})`
@@ -311,8 +376,8 @@ function formatGauntletMarkdown(r: GauntletReport): string {
   return [
     `## Flash gauntlet (${r.mode}, seed ${r.seed})`,
     '',
-    '| case | vulnerable | clean twin | repo | wall s |',
-    '|---|---|---|---|---|',
+    '| case | vulnerable | vulnerable tiers | clean twin | clean twin tiers | repo | wall s |',
+    '|---|---|---|---|---|---|---|',
     ...rows,
     '',
     `Recall ${r.vulnConfirmed}/${r.vulnTotal} · clean-twin FPs ${r.cleanTwinFps} · inconclusive ${r.inconclusive}` +

@@ -15,6 +15,10 @@ import {
 } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import {
+  type CodingSwarmToolHandlers,
+  dispatchCodingSwarmToolCall,
+} from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
@@ -94,18 +98,39 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         board,
         workerId,
         area: 'src',
-        role: { kind: 'child', brief: 'verify leads' },
+        role: { kind: 'subworker', brief: 'verify leads', coverage: null },
         ledger: { sourceRoutes },
         plane: hostPlane,
       })
     emitters.set(workerId, emitter)
     return emitter.runBoardCommand(argv, undefined)
   }
+  /** One model `bash` call of `workerId` through the real dispatcher; `relayed` holds the lines handed to the shell. */
+  const relayed: string[] = []
+  const bash = (workerId: string, command: string) => {
+    const handlers: CodingSwarmToolHandlers = {
+      kovoRun: () => assert.fail('no kovo-run expected'),
+      kovoGraph: () => assert.fail('no kovo-graph expected'),
+      kovoBoard: argv => run(workerId, ...argv),
+      shell: async line => {
+        relayed.push(line)
+        return { exitCode: 0, text: 'relayed' }
+      },
+      counter: () => {},
+    }
+    const args = JSON.stringify({ command })
+    return dispatchCodingSwarmToolCall(
+      { id: 'c', type: 'function', function: { name: 'bash', arguments: args } },
+      handlers,
+    )
+  }
   let exchange = 0
   return {
     board,
     counters,
     run,
+    bash,
+    relayed,
     ok: (workerId: string, ...argv: string[]) => {
       const out = run(workerId, ...argv)
       assert.equal(out.exitCode, 0, out.text)
@@ -333,5 +358,70 @@ describe('a route the wire answered anomalously', () => {
     h.ok('w2', 'claim', '1')
     const offer = ['--basis', 'wire', '--round', 'r1', 'refused']
     h.refused('w2', /since you claimed the lead/, 'acquit', '1', ...offer)
+  })
+})
+
+describe('the verbs as a model types them (real dispatcher)', () => {
+  it('claim #14 is a lead number, and an acquittal text is prose', async t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.ok('w1', ...lead('csrf', 'no token'))
+    const claimed = await h.bash('w2', 'kovo-board claim #1 # the first one')
+    assert.match(claimed.text, /^claimed #1 target_mode=whitebox /)
+    await h.bash('w2', 'kovo-board claim 2')
+    for (const [seq, text] of [
+      ['#1', "the guard isn't bypassable (org_id <> null) -> 403"],
+      ['2', "it's bound to `session.orgId` > $(nothing)"],
+    ])
+      assert.deepEqual(
+        await h.bash('w2', `kovo-board acquit ${seq} --basis source --at ${FILE}:2 ${text}`),
+        {
+          exitCode: 0,
+          text: `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf' : 'bola'}] on source evidence`,
+        },
+      )
+    assert.deepEqual(
+      h.acquittals().map(a => (a['basis'] as { steelman: string }).steelman),
+      [
+        "the guard isn't bypassable (org_id <> null) -> 403",
+        "it's bound to `session.orgId` > $(nothing)",
+      ],
+    )
+    assert.deepEqual(h.relayed, [])
+  })
+
+  it('claim takes no prose: redirections, substitutions and lists stay real bash', async t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    const lines = [
+      'kovo-board claim 1 > /tmp/out',
+      'kovo-board claim $(cat /tmp/id)',
+      'kovo-board claim #1 && kovo-board leads',
+    ]
+    for (const line of lines) await h.bash('w2', line)
+    assert.deepEqual(h.relayed, lines)
+    // What the relay shim then receives of the last line: bash dropped the comment.
+    h.refused('w2', /write 14, not #14/, 'claim')
+    h.refused('w2', /write 14, not #14/, 'acquit')
+    assert.equal(h.board.leads.openRows().length, 1)
+  })
+})
+
+describe('openSnapshot', () => {
+  it('counts live open leads and delivers a given-back lead again, a read post never', t => {
+    const h = harness(t)
+    for (const oracle of ['bola', 'csrf']) h.ok('w1', ...lead(oracle, oracle))
+    const shown = (delivered: number, read: number) => {
+      const s = h.board.leads.openSnapshot({ delivered, read })
+      return [s.openLeadCount, s.opened.map(l => l.seq)]
+    }
+    assert.deepEqual(shown(0, 0), [2, [1, 2]])
+    assert.deepEqual(shown(0, 1), [2, [2]], 'the reader had #1 in context as a board line')
+    assert.deepEqual(shown(2, 0), [2, []])
+    h.ok('w2', 'claim', '1')
+    assert.deepEqual(shown(0, 0), [1, [2]], 'a claimed lead is not open')
+    h.board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished' })
+    assert.deepEqual(shown(2, h.board.head), [2, [1]])
+    assert.deepEqual(shown(h.board.head, 0), [2, []])
   })
 })

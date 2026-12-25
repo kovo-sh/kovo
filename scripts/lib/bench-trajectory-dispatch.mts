@@ -21,7 +21,6 @@ import {
   isProveArgv,
   parseCodingSwarmCommand,
   type ParsedCodingSwarmCommand,
-  stripHeredocBodies,
 } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   DISPATCH_OUTCOMES,
@@ -137,12 +136,15 @@ function proveDocumentsOf(body: string): Omit<RelayedKovoRuns, 'kovoRun'> {
   }
 }
 
-/** Whether a shell command names a `kovo-run --prove` site outside heredoc bodies (operators and quotes split off). */
-function namesProveSite(command: string): boolean {
-  const words = stripHeredocBodies(command)
-    .split(/[\s;&|(){}`]+/)
+/** The words of a shell line naming a `kovo-run --prove` site outside heredoc bodies, else `null`. */
+function proveSiteWords(
+  parsed: Extract<ParsedCodingSwarmCommand, { readonly kind: 'shell' | 'relay' }>,
+): readonly string[] | null {
+  // A quoted script (`bash -c "kovo-run ..."`) is one word of the line: split it (and `$(`, `{`) further.
+  const words = (parsed.lineArgv ?? [parsed.command])
+    .flatMap(w => w.split(/[\s;&|(){}`]+/))
     .map(w => w.replace(/^["']|["']$/g, ''))
-  return words.includes('kovo-run') && isProveArgv(words)
+  return words.includes('kovo-run') && isProveArgv(words) ? words : null
 }
 
 /**
@@ -152,10 +154,9 @@ function namesProveSite(command: string): boolean {
  */
 function visibleKovoRunsOf(parsed: ParsedCodingSwarmCommand): RelayedKovoRuns | null {
   if (parsed.kind === 'shell') {
-    if (!namesProveSite(parsed.command)) return null
-    const proveNonSettling = /(?:^|\s)--dry-run(?=\s|$)/.test(stripHeredocBodies(parsed.command))
-      ? 1
-      : 0
+    const words = proveSiteWords(parsed)
+    if (words === null) return null
+    const proveNonSettling = words.includes('--dry-run') ? 1 : 0
     return { kovoRun: 1, prove: 1, proveConfirmed: 0, proveNonSettling }
   }
   if (parsed.kind !== 'relay') return null
@@ -186,7 +187,7 @@ function relayedKovoRunsOf(
   const visible = visibleKovoRunsOf(parsed)
   if (visible === null || result === null || parsed.kind === 'builtin' || parsed.kind === 'error')
     return visible
-  if (!namesProveSite(parsed.command)) return visible
+  if (proveSiteWords(parsed) === null) return visible
   const docs = proveDocumentsOf(result.body)
   if (docs.prove === 0 || docs.prove < visible.prove) return visible
   return { kovoRun: visible.kovoRun + docs.prove - visible.prove, ...docs }

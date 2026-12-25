@@ -16,12 +16,16 @@
  *     and transcript readers); the shell itself decides which of them run.
  *   - Board text is literal prose: after `kovo-board note|fact` (or `kovo-board lead <targetArea>`) every word up to
  *     the next `&&`, `||`, `;`, `|` or newline is text, so parentheses, `->`, `<`, `>`, `&`, `#`, `$(`, backticks and
- *     a lone apostrophe (`it's`) in a directly dispatched board call are characters, never shell syntax.
+ *     a lone apostrophe (`it's`) in a directly dispatched board call are characters, never shell syntax. The text of
+ *     `kovo-board acquit <lead#> --basis ... --at|--round ...` is prose too. `kovo-board claim` takes no prose, so its
+ *     redirections and substitutions stay shell syntax; the `#14` the host prints is a lead number after either verb.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
  * Commands that invoke no host builtin are classified `shell` and passed through untouched (the real shell parses
  * them).
  */
+
+import { isAsciiDigit } from '../../core/text/ascii-chars.ts'
 
 const HOST_BUILTIN_NAMES = ['kovo-run', 'kovo-board', 'kovo-graph'] as const
 
@@ -66,8 +70,15 @@ export type ParsedCodingSwarmCommand<B extends string = string> =
       readonly command: string
       /** Host builtin invocations in source order (a loop or branch may run one many times or never). */
       readonly steps: readonly [RelayedBuiltinStep<B>, ...RelayedBuiltinStep<B>[]]
+      /** Quote-removed words of the whole line, operators included, heredoc bodies and comments not. */
+      readonly lineArgv: readonly string[]
     }
-  | { readonly kind: 'shell'; readonly command: string }
+  | {
+      readonly kind: 'shell'
+      readonly command: string
+      /** As on a `relay`; `null`: the line's quotes are unbalanced. */
+      readonly lineArgv: readonly string[] | null
+    }
   | { readonly kind: 'error'; readonly exit: 2; readonly message: string }
 
 type Operator = '|' | '|&' | '||' | '&&' | ';' | '&' | '\n'
@@ -80,7 +91,7 @@ interface Segment {
   unsafeSyntax: boolean
   /** A backtick inside double quotes: literal for `kovo-board` text, real shell syntax for every other builtin. */
   quotedBacktick: boolean
-  /** Past `kovo-board note|fact` / `kovo-board lead <targetArea>`: the rest of the segment is literal board prose. */
+  /** Past a {@link isBoardProseHead}: the rest of the segment is literal board prose. */
   prose: boolean
 }
 
@@ -103,6 +114,8 @@ const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r
 const isWordEnd = (s: string, at: number): boolean =>
   at >= s.length || isBlank(s[at]!) || isOpChar(s[at]!)
 
+const UNBALANCED_QUOTES = 'bash: unbalanced quotes'
+
 const DEV_NULL = '/dev/null'
 
 /** End offset of a ` /dev/null` redirection target starting at `at` (blanks allowed before it), else -1. */
@@ -112,16 +125,16 @@ function devNullTarget(s: string, at: number): number {
   return s.startsWith(DEV_NULL, j) && isWordEnd(s, j + DEV_NULL.length) ? j + DEV_NULL.length : -1
 }
 
+interface LexedLine {
+  readonly segments: Segment[]
+  readonly operators: Operator[]
+}
+
 /**
  * Lex `command` into command segments separated by shell list/pipeline operators, collecting heredoc bodies per
  * segment. Returns an error result on unbalanced quotes, malformed heredoc operators, or unterminated heredocs.
  */
-function lex(
-  command: string,
-  isBuiltin: (word: string) => boolean,
-):
-  | { segments: Segment[]; operators: Operator[]; bodySpans: Array<readonly [number, number]> }
-  | { error: string } {
+function lex(command: string, isBuiltin: (word: string) => boolean): LexedLine | { error: string } {
   const segment = (start: number): Segment => ({
     words: [],
     heredocs: [],
@@ -134,8 +147,6 @@ function lex(
   const segments = [segment(0)]
   const operators: Operator[] = []
   const pending: PendingHeredoc[] = []
-  /** `[start, end)` offsets of every consumed heredoc body (through its closing delimiter line). */
-  const bodySpans: Array<readonly [number, number]> = []
   let cur = ''
   let has = false
   let i = 0
@@ -146,6 +157,12 @@ function lex(
     if (has && boardProse && !seg().prose) seg().prose = isBoardProseHead(seg().words)
     cur = ''
     has = false
+  }
+  /** `#<digits>` where `kovo-board claim|acquit` takes its lead number (never a comment there). */
+  const atLeadNumber = (s: Segment, at: number): boolean => {
+    let end = at + 1
+    while (end < command.length && isAsciiDigit(command[end]!)) end += 1
+    return end > at + 1 && isWordEnd(command, end) && isLeadNumberHead(s.words)
   }
   /** One literal character of board prose. */
   const literal = (width = 1): void => {
@@ -191,7 +208,6 @@ function lex(
   const consumeBodies = (): { error: string } | null => {
     while (pending.length) {
       const h = pending.shift()!
-      const bodyStart = i
       const body: string[] = []
       let closed = false
       while (i < command.length) {
@@ -209,7 +225,6 @@ function lex(
       if (!closed)
         return { error: `bash: unterminated heredoc (missing closing ${h.delimiter} line)` }
       h.segment.heredocs.push(body.map(l => `${l}\n`).join(''))
-      bodySpans.push([bodyStart, i])
     }
     return null
   }
@@ -222,7 +237,7 @@ function lex(
         literal() // a lone apostrophe / quote in board prose (`it's`) is a character
         continue
       }
-      if (end < 0) return { error: 'bash: unbalanced quotes' }
+      if (end < 0) return { error: UNBALANCED_QUOTES }
       const inner = command.slice(i + 1, end)
       const unescaped = ch === '"' ? inner.replace(/\\[\s\S]/g, '') : ''
       if (unescaped.includes('$(') && !seg().prose) markUnsafe()
@@ -234,7 +249,7 @@ function lex(
       if (command[i + 1] !== '\n') cur += command[i + 1] // backslash-newline is a line continuation
       has = has || command[i + 1] !== '\n'
       i += 2
-    } else if (ch === '#' && !has && !seg().prose) {
+    } else if (ch === '#' && !has && !seg().prose && !(boardProse && atLeadNumber(seg(), i))) {
       while (i < command.length && command[i] !== '\n') i += 1 // comment to end of line
     } else if (ch === '<' && command.startsWith('<<', i) && !command.startsWith('<<<', i)) {
       flush()
@@ -328,25 +343,7 @@ function lex(
     segments.pop()
     operators.pop()
   }
-  return { segments, operators, bodySpans }
-}
-
-/**
- * `command` with every heredoc body (through its closing delimiter line) removed, so an argv split of a shell command
- * never reads quotes inside literal heredoc text (`python3 - <<'EOF'` with `# don't`) as `unbalanced quotes`. The
- * command the shell executes is never rewritten; a command the lexer rejects is returned unchanged for the caller's
- * own quote check to report.
- */
-export function stripHeredocBodies(command: string): string {
-  const lexed = lex(command, noBuiltin)
-  if ('error' in lexed || lexed.bodySpans.length === 0) return command
-  let out = ''
-  let from = 0
-  for (const [start, end] of lexed.bodySpans) {
-    out += command.slice(from, start)
-    from = end
-  }
-  return out + command.slice(from)
+  return { segments, operators }
 }
 
 /**
@@ -358,17 +355,40 @@ export function shellSegmentWords(command: string): readonly (readonly string[])
   return 'error' in lexed ? null : lexed.segments.map(s => unwrapCommandPrefix(s.words))
 }
 
+/** The whole line's words, each operator between two segments as its own word. */
+function lineArgvOf({ segments, operators }: LexedLine): string[] {
+  const out: string[] = []
+  for (const [i, s] of segments.entries()) {
+    if (out.length > 0) out.push(operators[i - 1]!)
+    out.push(...s.words)
+  }
+  return out
+}
+
 const noBuiltin = (_word: string): boolean => false
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
 
-/** `kovo-board note|fact` or `kovo-board lead <targetArea>` (after wrapper prefixes): board prose follows. */
+/** `kovo-board claim|acquit` (after wrapper prefixes): the next word is a lead number. */
+function isLeadNumberHead(words: readonly string[]): boolean {
+  const [head, verb, ...rest] = unwrapCommandPrefix(words)
+  return head === 'kovo-board' && (verb === 'claim' || verb === 'acquit') && rest.length === 0
+}
+
+/**
+ * `kovo-board note|fact`, `kovo-board lead <targetArea>` or `kovo-board acquit <lead#>` with its two flags (after wrapper
+ * prefixes): board prose follows.
+ */
 function isBoardProseHead(words: readonly string[]): boolean {
   const [head, verb, ...rest] = unwrapCommandPrefix(words)
   if (head !== 'kovo-board') return false
   return (
     ((verb === 'note' || verb === 'fact') && rest.length === 0) ||
-    (verb === 'lead' && rest.length === 1)
+    (verb === 'lead' && rest.length === 1) ||
+    (verb === 'acquit' &&
+      rest.length === 5 &&
+      rest[1]!.startsWith('--') &&
+      rest[3]!.startsWith('--'))
   )
 }
 
@@ -522,10 +542,12 @@ function parseWith<B extends string>(
   if ('error' in lexed) {
     // A malformed command whose first word is not a host builtin is the real shell's job to report.
     const head = unwrapCommandPrefix(trimmed.split(/[\s|&;<>]+/))[0] ?? ''
-    return vocabulary.is(head) ? usage(lexed.error) : { kind: 'shell', command }
+    if (vocabulary.is(head)) return usage(lexed.error)
+    const lineArgv = lexed.error === UNBALANCED_QUOTES ? null : trimmed.split(/\s+/)
+    return { kind: 'shell', command, lineArgv }
   }
   const [first, ...rest] = relayedSteps(lexed.segments, vocabulary)
-  if (first === undefined) return { kind: 'shell', command }
+  if (first === undefined) return { kind: 'shell', command, lineArgv: lineArgvOf(lexed) }
   const { segments } = peelLeadingInert(lexed.segments, lexed.operators)
   const only = segments.length === 1 ? segments[0]! : undefined
   const [builtin, ...argv] = only === undefined ? [] : unwrapCommandPrefix(only.words)
@@ -536,7 +558,8 @@ function parseWith<B extends string>(
     !only.unsafeSyntax &&
     (!only.quotedBacktick || builtin === 'kovo-board')
   // Anything but one plain builtin invocation is real shell syntax: the sandbox bash runs it through the relay.
-  if (!direct) return { kind: 'relay', command, steps: [first, ...rest] }
+  if (!direct)
+    return { kind: 'relay', command, steps: [first, ...rest], lineArgv: lineArgvOf(lexed) }
   if (only.heredocs.length > 1) return usage(`bash: ${builtin} accepts at most one heredoc`)
   const heredoc = only.heredocs[0]
   const stdinArg = stdin === '' ? undefined : stdin

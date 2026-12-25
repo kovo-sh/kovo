@@ -1,0 +1,443 @@
+/**
+ * THE reader of a run's recorded `broker_exchanges` for the lead pipeline. The explore intake, the observed-denial index
+ * and the authority flips all read a row through one decoder (`decodedWireOf`), so they never disagree on which operation
+ * or object an exchange names, or on what it answered.
+ *
+ *   - `streamRunWireRows` hydrates ONE row's bodies at a time and keeps none; `streamRunWireSummaries` yields only what
+ *     each row decoded to;
+ *   - `hydrateWireFact` / `priorRunGrantsOf` re-read whole bodies only for the exchanges an admitted `explore_unproved`
+ *     lead cites, and for the earlier writes of the same universe that touch its probe;
+ *   - `sealedAuthorityTaintsOf` streams the run's sealed attempts over its own reader, released on every path.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
+import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
+import { canonicalRouteKeyOf, type LeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
+import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
+import { protocolOpIdOf } from '../../protocol/operation-key.ts'
+import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { tryParseJson } from '../coding-prove/support/json-leaves.ts'
+import {
+  RUN_CAPSULE_UNREADABLE,
+  sealedAuthorityTaintOf,
+  type SealedAuthorityTaint,
+} from '../policy-corroboration/state-pollution.ts'
+import {
+  decodedRequestOf,
+  emptyJsonRootOf,
+  isAnonymousKisFact,
+  isTypedForbiddenFact,
+  operationKeyOf,
+  outcomeExchangeOf,
+  probedObjectOf,
+  probeReachOf,
+  servesAnonymously,
+  statusMayHaveLanded,
+} from '../policy-corroboration/wire-facts.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
+import type { ExploreExchangeRow } from './explore-lead-admission.ts'
+
+/** What one recorded request names: its concrete path and, on a multiplexed endpoint, its calls and their object. */
+export interface WireTarget {
+  readonly path: string
+  /** The protocol calls the request carries; empty: REST, or a request naming no observed operation (the whole path). */
+  readonly calls: readonly string[]
+  /** The object identity on the operation: the path plus `probedObjectOf`. */
+  readonly objectKey: string
+  /** Every scalar the decoded arguments name; `null`: no narrower object than the path. */
+  readonly values: ReadonlySet<string> | null
+  /** The GraphQL document(s) the request asked, token-exact; `null` on any other transport. */
+  readonly document: string | null
+}
+
+/**
+ * What the recorded wire answered. `unanswered`: a protocol `200` that carries no data for its call (GraphQL
+ * `errors[]`); `refused_document`: a clean typed refusal inside a `2xx`, which speaks for the document it answered;
+ * `login`: a redirect to a login / SSO sink; `other`: nothing the lead pipeline reads.
+ */
+export type WireReading =
+  | 'served'
+  | 'unanswered'
+  | 'refused'
+  | 'refused_document'
+  | 'login'
+  | 'other'
+
+/** The recorded planes one row is decoded from; an absent request body names no protocol operation. */
+export interface WireRow extends Pick<
+  KisFact,
+  'requestHeaders' | 'requestBody' | 'responseHeaders' | 'responseBody'
+> {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  /** Host-injected persona; absent or `null`: no host credential. */
+  readonly personaHandle?: string | null
+  readonly status: number | null
+}
+
+/** What one recorded row says once decoded; it holds no body. */
+export interface DecodedWire {
+  readonly status: number
+  /** The transport endpoint's key, whichever protocol call it carried. */
+  readonly endpointKey: LeadOperationKey
+  /** The operation's key; the endpoint's own when the request names no observed protocol call. */
+  readonly operationKey: LeadOperationKey
+  /** The decoded protocol opId `operationKey` was minted from; `''`: REST, or no observed protocol call. */
+  readonly opId: string
+  readonly target: WireTarget
+  readonly reading: WireReading
+  /** A protocol read, never a verb: a GraphQL query over `POST` is a read, an undecodable `POST` is not. */
+  readonly isReadOperation: boolean
+  /** Sent without a host credential. */
+  readonly isAnonymous: boolean
+  readonly servesAnonymously: boolean
+}
+
+/** Where one recorded exchange sits in its run. */
+interface WirePosition {
+  readonly id: string
+  /** Position in broker record order. */
+  readonly wireSeq: number
+  /** The universe it ran against (`core/ids/exchange-universe.ts`); `null`: unattested. */
+  readonly forkId: string | null
+}
+
+/** One recorded exchange of a run, decoded. */
+export interface RunWireSummary extends DecodedWire, WirePosition {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly personaHandle: string | null
+}
+
+/** Broker rows belong to no capsule: the shared wire facts read them beside no claim and no host mint. */
+const NO_CAPSULE: KernelInputSnapshotV1 = {
+  schemaVersion: 1,
+  oracle: 'explore_unproved',
+  opId: null,
+  outcome: 'rejected',
+  reasonCode: null,
+  failedStage: null,
+  facts: [],
+  personas: [],
+  claims: { probe: '', anonControls: [], controls: [], transcript: null },
+  canaries: [],
+  policyPremise: null,
+  verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'explore_unproved' },
+}
+
+function factOf(row: WireRow, status: number): KisFact {
+  const [target = ''] = row.pathAndQuery.split('#', 1)
+  const cut = target.indexOf('?')
+  return {
+    exchangeId: '',
+    seq: null,
+    origin: row.origin,
+    method: row.method,
+    path: cut === -1 ? target : target.slice(0, cut),
+    ...(cut === -1 ? {} : { query: Object.fromEntries(new URLSearchParams(target.slice(cut))) }),
+    ...(row.requestHeaders ? { requestHeaders: row.requestHeaders } : {}),
+    requestBody: row.requestBody,
+    status,
+    ...(row.responseHeaders ? { responseHeaders: row.responseHeaders } : {}),
+    ...(row.responseBody === undefined ? {} : { responseBody: row.responseBody }),
+    actorPersona: row.personaHandle ?? null,
+    actorTenant: null,
+  }
+}
+
+/** The protocol calls of a request (GraphQL root fields, batch entries); none when it names no observed operation. */
+function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> {
+  const none = { calls: [], document: null }
+  const decoded = decodedRequestOf(f)
+  if (protocolOpIdOf(decoded.opId) === '' || !isObservedOperation(decoded)) return none
+  const slots = inspectGraphqlRequestSlots({
+    origin: f.origin,
+    method: f.method,
+    path: f.path,
+    ...(f.query ? { query: f.query } : {}),
+    ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
+    body: f.requestBody,
+  })
+  if (slots === null) return { calls: decoded.subOperations ?? [decoded.opId], document: null }
+  if (slots.some(s => s.truncated)) return none
+  return {
+    calls: slots.flatMap(s =>
+      s.rootSelections.length === 0 ? [s.opId] : s.rootSelections.map(r => `${s.type}:${r.field}`),
+    ),
+    document: JSON.stringify(slots.map(s => s.canonicalSignature)),
+  }
+}
+
+function targetOf(f: KisFact): WireTarget {
+  const { calls, document } = callsOf(f)
+  const object = calls.length === 0 ? { kind: 'path' as const } : probedObjectOf(NO_CAPSULE, f)
+  const objectKey = JSON.stringify([f.path, object])
+  if (object.kind === 'path') return { path: f.path, calls, objectKey, values: null, document }
+  const values = new Set<string>()
+  JSON.parse(object.key, (_key, v: unknown) => {
+    if (v === null || typeof v !== 'object') values.add(String(v))
+    return v
+  })
+  return { path: f.path, calls, objectKey, values, document }
+}
+
+function readingOf(f: KisFact, { calls }: WireTarget): WireReading {
+  const denial = authDenialOf(foldOutcome(outcomeExchangeOf(f)))
+  if (denial.kind === 'denied')
+    switch (denial.basis) {
+      case 'wire_status':
+        return 'refused'
+      case 'auth_redirect':
+        return 'login'
+      case 'envelope':
+        // Only a clean typed code refuses: a denial read out of an untyped body stays the 2xx it was sent as.
+        if (isTypedForbiddenFact(f)) return 'refused_document'
+        break
+      default:
+        return assertNever(denial.basis, 'DenialBasis')
+    }
+  if (!outcomeIsOk(foldStatus(f.status))) return 'other'
+  // An empty collection is an answer.
+  const answered = calls.length === 0 || servesAnonymously(f) || emptyJsonRootOf(f) !== null
+  return answered ? 'served' : 'unanswered'
+}
+
+/** THE decoder of one recorded row; `null`: it recorded no answer. */
+export function decodedWireOf(row: WireRow): DecodedWire | null {
+  const { status } = row
+  if (status === null) return null
+  const fact = factOf(row, status)
+  const target = targetOf(fact)
+  const decoded = decodedRequestOf(fact)
+  const endpointKey = canonicalRouteKeyOf(row.method, fact.path, { kind: 'rest' })
+  const isProtocolCall = target.calls.length > 0
+  return {
+    status,
+    endpointKey,
+    operationKey: isProtocolCall ? operationKeyOf(fact, null) : endpointKey,
+    opId: isProtocolCall ? protocolOpIdOf(decoded.opId) : '',
+    target,
+    reading: readingOf(fact, target),
+    isReadOperation: decoded.isReadOperation,
+    isAnonymous: fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact),
+    servesAnonymously: servesAnonymously(fact),
+  }
+}
+
+/** One stored exchange with its hash-checked response body. */
+interface StoredWireExchange {
+  readonly id: string
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly personaHandle: string | null
+  readonly status: number
+  readonly reqHeaders: Readonly<Record<string, string>>
+  readonly respHeaders: Readonly<Record<string, string>>
+  readonly reqBodyArtifactId: string | null
+  readonly sealedBody: SealedStoredBody
+}
+
+/** The store reads this module needs (the run store satisfies it). */
+export interface RunWireStore {
+  readonly findingsRepo: {
+    listRunBrokerOriginRows(runId: string): readonly {
+      readonly id: string
+      readonly forkId: string | null
+      readonly origin: string
+      readonly finalOrigin?: string | null
+      readonly method: string
+      readonly pathAndQuery: string
+      readonly personaHandle?: string | null
+      readonly status: number | null
+    }[]
+  }
+  getExchange(runId: string, exchangeId: string): StoredWireExchange
+  readBlob(artifactId: string, runId: string): string
+}
+
+type RequestBody =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'unreadable' }
+
+function requestBodyOf(
+  store: Pick<RunWireStore, 'readBlob'>,
+  runId: string,
+  { reqBodyArtifactId }: Pick<StoredWireExchange, 'reqBodyArtifactId'>,
+): RequestBody {
+  if (!reqBodyArtifactId) return { kind: 'none' }
+  try {
+    return { kind: 'text', text: store.readBlob(reqBodyArtifactId, runId) }
+  } catch {
+    return { kind: 'unreadable' }
+  }
+}
+
+/** What the stream did with one row, for the caller's trace. */
+export type WireRowEvent = 'hydrated' | 'request_unreadable'
+
+/**
+ * The run's answered broker rows in record order with their recorded planes, hydrated one at a time. A response body that
+ * fails its hash check rides under the broker cut mark (served, content unknown); an unreadable request body is reported
+ * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve.
+ */
+export function* streamRunWireRows(
+  store: RunWireStore,
+  runId: string,
+  report: (event: WireRowEvent) => void,
+): Generator<ExploreExchangeRow & WirePosition> {
+  for (const [wireSeq, r] of store.findingsRepo.listRunBrokerOriginRows(runId).entries()) {
+    if (r.status === null) continue
+    const x = store.getExchange(runId, r.id)
+    const request = requestBodyOf(store, runId, x)
+    if (request.kind === 'unreadable') report('request_unreadable')
+    const { sealedBody: sealed } = x
+    report('hydrated')
+    yield {
+      id: r.id,
+      wireSeq,
+      forkId: r.forkId ?? null,
+      origin: r.origin,
+      finalOrigin: r.finalOrigin ?? null,
+      method: r.method,
+      pathAndQuery: r.pathAndQuery,
+      personaHandle: r.personaHandle ?? null,
+      status: r.status,
+      requestHeaders: x.reqHeaders,
+      requestBody: request.kind === 'text' ? request.text : undefined,
+      ...(sealed.kind === 'complete'
+        ? { responseHeaders: x.respHeaders, responseBody: sealed.text }
+        : { responseHeaders: { ...x.respHeaders, [BROKER_CUT_MARK_HEADER]: '1' } }),
+    }
+  }
+}
+
+/** {@link streamRunWireRows}, each row decoded and its bodies released before the next one is read. */
+export function* streamRunWireSummaries(
+  store: RunWireStore,
+  runId: string,
+): Generator<RunWireSummary> {
+  // The run's settlement streamed the same rows and already counted them, unreadable request bodies included.
+  for (const row of streamRunWireRows(store, runId, () => undefined)) {
+    const wire = decodedWireOf(row)
+    if (wire === null) continue
+    const { id, wireSeq, forkId, origin, method, pathAndQuery, personaHandle } = row
+    yield { ...wire, id, wireSeq, forkId, origin, method, pathAndQuery, personaHandle }
+  }
+}
+
+/**
+ * One stored exchange as a kernel-shaped wire fact with both bodies (raw host facts only). A response body that cannot be
+ * verified rides as its clipped preview under the broker cut mark. `null`: an unparsable target, or a recorded request
+ * body that cannot be read (its operation is unknown).
+ */
+export function hydrateWireFact(
+  store: Pick<RunWireStore, 'getExchange' | 'readBlob'>,
+  runId: string,
+  exchangeId: string,
+): KisFact | null {
+  const x = store.getExchange(runId, exchangeId)
+  if (!URL.canParse(x.pathAndQuery, x.origin)) return null
+  const request = requestBodyOf(store, runId, x)
+  if (request.kind === 'unreadable') return null
+  const url = new URL(x.pathAndQuery, x.origin)
+  const query = Object.fromEntries(url.searchParams)
+  const sealed = x.sealedBody
+  const complete = sealed.kind === 'complete'
+  const body = sealed.kind === 'complete' ? sealed.text : sealed.preview.clippedText
+  const json = complete ? tryParseJson(body) : undefined
+  const handle = x.personaHandle === null || x.personaHandle === '' ? null : x.personaHandle
+  return {
+    exchangeId: x.id,
+    seq: null,
+    origin: x.origin,
+    method: x.method.toUpperCase(),
+    path: url.pathname,
+    ...(Object.keys(query).length > 0 ? { query } : {}),
+    requestHeaders: x.reqHeaders,
+    ...(request.kind === 'text' ? { requestBody: request.text } : {}),
+    status: x.status,
+    responseHeaders: complete ? x.respHeaders : { ...x.respHeaders, [BROKER_CUT_MARK_HEADER]: '1' },
+    ...(body === '' ? {} : { responseBody: body }),
+    // A bracketed JSON body rides decoded too, so leaf projection reads its JSON leaves (`{}` / `[]` project none).
+    ...(json === undefined ? {} : { responseJson: json }),
+    actorPersona: handle,
+    actorTenant: null,
+    isAnonymous: handle === null,
+  }
+}
+
+/** A write on `prior` may be part of the state `probe` read: one universe, the live target a fork copies, or unattested. */
+const mayShareState = (prior: string | null, probe: string | null): boolean =>
+  prior === null || probe === null || prior === probe || prior === CANONICAL_UNIVERSE
+
+/** `unreadable`: an earlier write that may have reached the probe cannot be read, so it may hide a grant. */
+export type PriorRunGrants =
+  | { readonly kind: 'read'; readonly facts: readonly KisFact[] }
+  | { readonly kind: 'unreadable' }
+
+/**
+ * The writes recorded before an explore capsule's probe, on a universe whose state the probe may have read, that name,
+ * target or return the probe's actor or an id it names (`probeReachOf`): the run-wide siblings a sealed round carries as
+ * `claims.priorRunGrants`. Bodies are read one exchange at a time and only the touching ones are kept. Each
+ * carries its record position as `seq`, so a case timeline shows it before the capsule's own unsequenced reads.
+ */
+export function priorRunGrantsOf(
+  store: Pick<RunWireStore, 'getExchange' | 'readBlob'>,
+  runId: string,
+  rows: readonly RunWireSummary[],
+  explore: KernelInputSnapshotV1,
+): PriorRunGrants {
+  const probe = explore.facts.find(f => f.exchangeId === explore.claims.probe)
+  const at = rows.find(r => r.id === explore.claims.probe)
+  if (probe === undefined || at === undefined) return { kind: 'unreadable' }
+  const cited = new Set(explore.facts.map(f => f.exchangeId))
+  const reach = probeReachOf(explore, probe)
+  const facts: KisFact[] = []
+  for (const r of rows) {
+    if (r.wireSeq >= at.wireSeq || cited.has(r.id) || r.isReadOperation) continue
+    if (!statusMayHaveLanded(r.status) || !mayShareState(r.forkId, at.forkId)) continue
+    const fact = hydrateWireFact(store, runId, r.id)
+    if (fact === null) return { kind: 'unreadable' }
+    if (reach.actor(fact) || reach.object(fact)) facts.push({ ...fact, seq: r.wireSeq })
+  }
+  return { kind: 'read', facts }
+}
+
+/** The store reads behind {@link sealedAuthorityTaintsOf}. */
+export interface SealedAttemptStore {
+  listKernelInputSnapshots(runId: string): readonly { readonly snapshotJson: string }[]
+  createKisExchangeReader(runId: string): {
+    readonly read: (sha256: string) => string | null
+    readonly dispose: () => void
+  }
+}
+
+/** The authority taints of the run's sealed attempts, one capsule at a time; one that cannot be read taints the run. */
+export function sealedAuthorityTaintsOf(
+  store: SealedAttemptStore,
+  runId: string,
+): readonly SealedAuthorityTaint[] {
+  const attempts = store.listKernelInputSnapshots(runId)
+  if (attempts.length === 0) return []
+  const reader = store.createKisExchangeReader(runId)
+  try {
+    return attempts.flatMap(({ snapshotJson }) => {
+      const read = readKernelInputSnapshot(snapshotJson, reader.read)
+      if (!read.ok) return [{ kind: 'run_wide' as const, code: RUN_CAPSULE_UNREADABLE }]
+      const taint = sealedAuthorityTaintOf(read.snapshot)
+      return taint === null ? [] : [taint]
+    })
+  } finally {
+    reader.dispose()
+  }
+}

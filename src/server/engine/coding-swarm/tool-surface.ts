@@ -37,7 +37,6 @@ import {
   isProveArgv,
   parseCodingSwarmCommand,
   type ParsedCodingSwarmCommand,
-  stripHeredocBodies,
 } from './builtin-command-parser.ts'
 import { KOVO_RUN_INLINE_FLAG } from './kovo-run-inline.ts'
 import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
@@ -139,7 +138,7 @@ export interface CodingSwarmToolHandlers {
     argv: string[],
     stdin: string | undefined,
   ): CodingSwarmToolOutput | Promise<CodingSwarmToolOutput>
-  /** Every command that is not one plain builtin call (`argv` is the parsed `command`). */
+  /** Every command that is not one plain builtin call (`argv`: the parse's `lineArgv`). */
   shell(
     command: string,
     argv: string[],
@@ -281,12 +280,11 @@ async function dispatchBash(
       return dispatchCodingSwarmBuiltin(parsed.builtin, [...parsed.argv], parsed.stdin, h, origin)
     case 'relay':
     case 'shell': {
-      // Heredoc bodies are literal shell text (never argv): an apostrophe inside one is not an unbalanced quote.
-      const argv = splitCommandLine(stripHeredocBodies(a.command.trim()))
-      if (argv === null) return usageError('bash: unbalanced quotes')
-      if (argv.length === 0) return usageError('bash: empty command')
+      const { lineArgv } = parsed
+      if (lineArgv === null) return usageError('bash: unbalanced quotes')
+      if (lineArgv.length === 0) return usageError('bash: empty command')
       const hostBuiltins = parsed.kind === 'relay' ? 'relayed' : 'none'
-      return h.shell(a.command, argv, a.stdin, hostBuiltins, timeoutClassOf(parsed))
+      return h.shell(a.command, [...lineArgv], a.stdin, hostBuiltins, timeoutClassOf(parsed))
     }
     default: {
       const unhandled: never = parsed
@@ -457,42 +455,6 @@ export async function dispatchCodingSwarmBuiltin(
     h.counter('tool.builtin_host_error')
     return kovoRunHostError(`${head}: host error: `, err)
   }
-}
-
-/** POSIX-ish argv split (single / double quotes, backslash escapes); `null` on unbalanced quotes. */
-export function splitCommandLine(line: string): string[] | null {
-  const out: string[] = []
-  let cur = ''
-  let has = false
-  let quote: '"' | "'" | null = null
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!
-    if (quote === "'") {
-      if (ch === "'") quote = null
-      else cur += ch
-    } else if (quote === '"') {
-      if (ch === '"') quote = null
-      else if (ch === '\\' && i + 1 < line.length && '"\\$`'.includes(line[i + 1]!))
-        cur += line[++i]
-      else cur += ch
-    } else if (ch === "'" || ch === '"') {
-      quote = ch
-      has = true
-    } else if (ch === '\\' && i + 1 < line.length) {
-      cur += line[++i]
-      has = true
-    } else if (/\s/.test(ch)) {
-      if (has) out.push(cur)
-      cur = ''
-      has = false
-    } else {
-      cur += ch
-      has = true
-    }
-  }
-  if (quote !== null) return null
-  if (has) out.push(cur)
-  return out
 }
 
 /** The omission marker of a spilled result: the exact gap and the command that reads it back (as `spill-output.ts`). */

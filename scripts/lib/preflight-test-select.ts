@@ -423,8 +423,10 @@ export function preflightBudgetMs(
 }
 
 /**
- * Parallel jobs `scripts/run-fast-tests.sh` will use: `KOVO_FAST_TEST_JOBS`, else the runner's adaptive default
- * (`scripts/run-fast-tests.mjs --print-adaptive-concurrency`), else the runner's own fallback of 8.
+ * Fixed width of a selection estimate or a pool without live sizing: `KOVO_FAST_TEST_JOBS`, else the load-aware
+ * `scripts/run-fast-tests.mjs --print-adaptive-concurrency`, else 8. Deliberately not the ceiling of a live
+ * `scripts/run-fast-tests.sh` run (`--print-live-ceiling`): that is an upper bound, and estimating with it would change
+ * which tests the preflight budget selects.
  */
 export function resolveFastTestJobs(
   root: string,

@@ -24,6 +24,7 @@ import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
+  type RootFooterSegment,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -189,15 +190,24 @@ describe('(b) round footer and host sends', () => {
 
 describe('(d) Root footer delta', () => {
   test('an unchanged segment is elided; a cleared count reads none once', () => {
-    const footer = (leads: string) =>
-      `left=$1.00 (50%) / 9s active_children=0${leads} idle_worker_slots=2 live_routes=4`
-    const first = renderRootFooterDelta(footer(' unassigned_leads=3'), FRESH_ROOT_FOOTER)
-    assert.equal(first.text, footer(' unassigned_leads=3'))
-    const same = renderRootFooterDelta(footer(' unassigned_leads=3'), first.state)
+    const footer = (leads: number): readonly RootFooterSegment[] => [
+      { key: 'left', text: 'left=$1.00 (50%) / 9s' },
+      { key: 'active_children', text: 'active_children=0' },
+      ...(leads === 0
+        ? []
+        : [{ key: 'unassigned_leads' as const, text: `unassigned_leads=${leads}` }]),
+      { key: 'live_routes', text: 'live_routes=4' },
+    ]
+    const first = renderRootFooterDelta(footer(3), FRESH_ROOT_FOOTER)
+    assert.equal(
+      first.text,
+      'left=$1.00 (50%) / 9s active_children=0 unassigned_leads=3 live_routes=4',
+    )
+    const same = renderRootFooterDelta(footer(3), first.state)
     assert.equal(same.text, 'left=$1.00 (50%) / 9s')
-    const cleared = renderRootFooterDelta(footer(''), same.state)
+    const cleared = renderRootFooterDelta(footer(0), same.state)
     assert.equal(cleared.text, 'left=$1.00 (50%) / 9s unassigned_leads=none')
-    assert.equal(renderRootFooterDelta(footer(''), cleared.state).text, 'left=$1.00 (50%) / 9s')
+    assert.equal(renderRootFooterDelta(footer(0), cleared.state).text, 'left=$1.00 (50%) / 9s')
   })
 })
 

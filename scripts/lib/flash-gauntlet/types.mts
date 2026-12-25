@@ -9,10 +9,22 @@
  * each exports `gauntletCase` with `id === <file basename>`.
  */
 import type { RequestListener } from 'node:http'
+import type { ExportedTierCounts } from '../../../src/lead.ts'
 import type { InfraVerdict } from '../merge-infra-verdict.mts'
 
 export type GauntletVariant = 'vulnerable' | 'clean_twin'
 export const GAUNTLET_VARIANTS: readonly GauntletVariant[] = ['vulnerable', 'clean_twin']
+
+/**
+ * How a live cell's scan sizes its swarm: `solo` pins the Root alone (`--worker-concurrency 1`), `multi_worker` pins the
+ * Explorer + Verifier swarm to `workerConcurrency` total agents, `burn_sized` leaves the width to the production
+ * burn-rate sizing (no flag).
+ */
+export type ScanTopology =
+  | { readonly kind: 'solo' }
+  | { readonly kind: 'multi_worker'; readonly workerConcurrency: number }
+  | { readonly kind: 'burn_sized' }
+export type GauntletTopology = ScanTopology['kind']
 
 /** Which recorded run this case autopsies; the tokens are kept out of every generated repo and LLM-facing surface. */
 export interface GauntletProvenance {
@@ -120,12 +132,20 @@ export interface GauntletAppModule {
 
 export type GauntletMode = 'smoke' | 'live'
 
+/** A scan's exported findings per tier: Tier 1 Proved, Tier 2 Live Verified, Tier 3 Source-Evidenced. */
+export type CellTierCounts = Pick<
+  ExportedTierCounts,
+  'tier1Proved' | 'tier2LiveVerified' | 'tier3SourceEvidenced'
+>
+
 /** `confirmed` = runtime-confirmed, `reportable` = confirmed + static-verified findings. */
 export interface CellScore {
   readonly confirmed: number
   readonly reportable: number
   /** The confirmed findings on a route the case's own module mounts: the only ones that earn recall. */
   readonly plantedConfirmed: number
+  /** live: the scan's per-tier counts (`null`: its summary reported none); smoke: null. Tiers 2 and 3 never gate. */
+  readonly tierCounts: CellTierCounts | null
   /** live: the engine's recorded stop reason (`summary.json`; null when it reported none); smoke: null. */
   readonly stopReason: string | null
   readonly spentUsd: number | null
@@ -176,6 +196,10 @@ export type MissInspection =
 export interface GauntletCell {
   readonly caseId: string
   readonly variant: GauntletVariant
+  /** `null`: a smoke cell (no scan ran). */
+  readonly topology: GauntletTopology | null
+  /** The total agents the scan was pinned to; `null`: production-sized, or a smoke cell. */
+  readonly workerConcurrency: number | null
   readonly provenance: GauntletProvenance
   readonly repo: RepoStats | null
   readonly wallMs: number

@@ -8,8 +8,7 @@
  *     When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant schema) or a
  *     pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
  *   - Board leads are raw `kovo-board lead` notes (`boardLeadRows`): `board_leads` on the footer and `openLeads`
- *     (each lead's board-bounded text, route and oracle) on every `wait_for_workers` result. The host never folds a
- *     coverage / settlement claim over them: the Root judges that from worker reports and confirmations.
+ *     (the live open leads: each one's board-bounded text, route and oracle) on every `wait_for_workers` result.
  *     `max_children` is live (Harness Law #2): the opening topology, re-sized at every turn and spawn by the run's
  *     realized USD per agent-second once the burn meter is warm (`resolveBurnBoundMaxSubWorkers`), so an expensive
  *     model funds fewer, deeper workers and a cheap one widens up to the host-memory agent ceiling.
@@ -31,7 +30,8 @@
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
  *     (never a prefix rewrite). `unassigned_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither
  *     claimed nor settled; never forces a spawn). A prover spawned on a lead holds its claim from the spawn on, and
- *     every prover pulls further open leads itself (`verifier-lead-claims.ts`).
+ *     every prover pulls further open leads itself (`BoardLeadLifecycle.claimForSpawn`); a Root with no sub-worker
+ *     claims and settles them itself, and reads the run's unread source directories (`unreadDirCoverage`).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
 import {
@@ -53,11 +53,13 @@ import {
 } from '../../run-safety-budgets.ts'
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
+import { spawnClaimFact, verifierBoardLines, type LeadWireRead } from './board-lead-lifecycle.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
   boardLeadRows,
   isDisposition,
   renderRootFooter,
+  rootFooterSegments,
   splitTotal,
   writeFinishFacts,
   writeRouteCoverage,
@@ -67,6 +69,7 @@ import {
   type RejectClassCount,
   type ProveRejectFacts,
   type RootFooterFacts,
+  type RootFooterSegment,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
@@ -95,10 +98,11 @@ import {
   spawnFocusFacts,
   type SpawnFocus,
 } from './root-spawn-focus.ts'
+import type { SourceDirCoverage } from './root-session.ts'
+import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import type { RouteLedgerTally } from './swarm-route-ledger.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
-import { claimSpawnLead, spawnClaimFact, verifierBoardLines } from './verifier-lead-claims.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 import type { WorkerMode, WorkerModeCounts } from './worker-mode.ts'
@@ -187,7 +191,7 @@ export interface RootWaitDelivery {
   readonly text: string
   /** Settled sub-worker reports this wait delivered (`reports`). */
   readonly reports: number
-  /** Unclaimed board leads posted, changed or re-opened since the previous wait (`openLeads`). */
+  /** Open board leads posted or given back since the previous wait (`openLeads`). */
   readonly openLeads: number
 }
 
@@ -390,12 +394,41 @@ export class RootOrchestrator {
 
   /** Raw sub-worker, prove and coverage facts the Root's `[host progress]` line carries every turn (never a gate). */
   hostFacts(): string {
+    return renderRootFooter(this.liveFooterFacts())
+  }
+
+  /** {@link hostFacts} by segment: what the per-turn footer delta compares. */
+  footerSegments(): readonly RootFooterSegment[] {
+    return rootFooterSegments(this.liveFooterFacts())
+  }
+
+  /** The source directories the Root reads itself (`null` while a running finder's own turns carry them). */
+  unreadDirCoverage(): SourceDirCoverage | null {
+    const { host } = this.o
+    if (host.activeModes().finder > 0) return null
+    return {
+      untouchedDirs: () => host.routeCoverage().untouchedDirs,
+      sourceModulesProgress: () => host.sourceModulesProgress(),
+    }
+  }
+
+  private liveFooterFacts(): RootFooterFacts {
     this.burnMeter.sample()
-    return renderRootFooter(this.footerFacts(this.o.board.readDeltaSince(0).events))
+    return this.footerFacts(this.o.board.readDeltaSince(0).events)
   }
 
   private unassignedLeads(): number {
-    return this.o.board.leads.rows().filter(r => r.state.kind === 'open').length
+    return this.o.board.leads.openRows().length
+  }
+
+  /** The run's wire record (before a run plane is bound no round has written a row). */
+  private readWire(cursor: number): LeadWireRead {
+    const { host } = this.o
+    return this.plane === null
+      ? { rows: [], cursor }
+      : readLedgerRows(this.plane.hostDir, cursor, () =>
+          host.counter('board.route_ledger_row_unparsable'),
+        )
   }
 
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
@@ -479,7 +512,7 @@ export class RootOrchestrator {
     this.spawned += 1
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     // A failed launch records `stopped`, which reopens the claim.
-    const claim = claimSpawnLead(board, workerId, focus, this.plane, n => host.counter(n))
+    const claim = board.leads.claimForSpawn(workerId, focus, { readWire: c => this.readWire(c) })
     try {
       const lead: LeadAnchor =
         focus.lead === null

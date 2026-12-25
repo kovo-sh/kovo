@@ -499,7 +499,7 @@ function bearerBrokerFor(app: BearerApp) {
       const res = await fetch(url.href, {
         method: req?.method ?? 'GET',
         headers: req?.headers ?? {},
-        ...(req?.body !== undefined ? { body: req.body } : {}),
+        ...(req?.body !== undefined ? { body: req.body.toString() } : {}),
         redirect: 'manual',
         signal,
       })

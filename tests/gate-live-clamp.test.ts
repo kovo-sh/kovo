@@ -4,7 +4,8 @@
  *      load average, and damps window-to-window noise (EWMA + one-slot hysteresis band);
  *   b. `runUnitPool` pulls lookahead batches only up to the live allowance, leaving the rest with the source;
  *   c. `PoolTiming.blockedMs` splits into `liveClampMs` / `limitedMs` / `emptyQueueMs` while every existing
- *      `GATE_POOL_TIMING` field `merge-train-critpath.mts` parses stays.
+ *      `GATE_POOL_TIMING` field `merge-train-critpath.mts` parses stays;
+ *   d. an auto-sized run's ceiling is core-based (`liveSlotCeiling`), so a load spike at start never limits it.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
@@ -29,6 +30,17 @@ import {
   runUnitPool,
   staticUnitSource,
 } from '../scripts/lib/fast-test-file-stream.mts'
+
+const GIB = 1024 ** 3
+const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
+  computeAdaptiveConcurrency(o: { nproc: number; load1: number; totalMemBytes: number }): number
+  createLiveSlotSizer(o: {
+    ceiling: number
+    live: boolean
+    probe: CpuProbe
+  }): (inflight: number) => number
+  liveSlotCeiling(o: { nproc: number; envSlots?: string; totalMemBytes: number }): number
+}
 
 type Result = { file: string; ok: boolean }
 const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
@@ -134,6 +146,32 @@ test('a: the pool own in-flight units count once; no procfs falls back to load1 
     { busy: 170, total: 1010 },
   )
   assert.throws(() => parseProcStatCpu('intr 1 2 3\n'), /malformed \/proc\/stat/)
+})
+
+test('d: a load spike at start does not limit the run; a saturated host still shrinks it', () => {
+  const host = { nproc: 32, totalMemBytes: 91 * GIB }
+  assert.equal(fast.computeAdaptiveConcurrency({ ...host, load1: 40 }), 4, 'the old ceiling')
+  const ceiling = fast.liveSlotCeiling(host)
+  assert.equal(ceiling, 25)
+  const { probe, window } = scriptedHost(32, 40) // load1 stays at the stale spike
+  const slots = fast.createLiveSlotSizer({ ceiling, live: true, probe })
+  window(12)
+  assert.equal(slots(0), 20, 'the first read after setup is measured CPU, not the load1 seed')
+  window(12)
+  assert.equal(slots(12), 25, 'its own units are not outside load')
+  for (let i = 0; i < 8; i++) {
+    window(32)
+    slots(2)
+  }
+  assert.equal(slots(2), 2, 'saturated by other work')
+  const fixed = fast.createLiveSlotSizer({ ceiling: 7, live: false, probe })
+  assert.equal(fixed(0), 7)
+})
+
+test('d: the ceiling is the host slot pool size, at most one job per 1.5 GiB RAM', () => {
+  assert.equal(fast.liveSlotCeiling({ nproc: 32, totalMemBytes: 12 * GIB }), 8)
+  assert.equal(fast.liveSlotCeiling({ nproc: 32, totalMemBytes: 2 * GIB }), 4)
+  assert.equal(fast.liveSlotCeiling({ nproc: 32, envSlots: '6', totalMemBytes: 91 * GIB }), 6)
 })
 
 test('b: lookahead pulls stop at the live allowance, never the static ceiling', async () => {

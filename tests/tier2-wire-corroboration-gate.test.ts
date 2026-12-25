@@ -56,6 +56,7 @@ import {
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { bodylessExchange } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -405,6 +406,7 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
       personas: new Map(),
       storage: {
         findingsRepo: { listRunBrokerOriginRows: () => rows },
+        getExchange: bodylessExchange,
         listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
         createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
       },

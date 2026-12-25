@@ -5,8 +5,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { stageBrokerRequestBody } from '../src/server/boundary/transport/broker-request-body.ts'
-import { brokerBodyFields } from '../src/server/boundary/transport/broker-wire-body.ts'
+import {
+  brokerBodyFields,
+  sealWireRequestBody,
+} from '../src/server/boundary/transport/broker-wire-body.ts'
 import {
   buildMultipartBody,
   buildMultipartParts,
@@ -37,9 +39,9 @@ test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byt
   assert.equal(parts[2]!.contentType, 'image/png')
   assert.equal(parts[3]!.contentType, 'application/octet-stream')
   const headers: Record<string, string> = {}
-  const staged = stageBrokerRequestBody(brokerBodyFields({ multipartParts: parts }), null, headers)
-  assert.ok(Buffer.isBuffer(staged.body), 'binary parts stage as raw Buffer bytes')
-  assert.ok((staged.body as Buffer).includes(PNG), 'PNG magic + high bytes arrive unmodified')
+  const staged = sealWireRequestBody(brokerBodyFields({ multipartParts: parts }), null, headers)
+  assert.ok(staged.kind === 'bytes', 'binary parts seal as raw bytes')
+  assert.ok(staged.wireBytes.includes(PNG), 'PNG magic + high bytes arrive unmodified')
   assert.match(headers['content-type'] ?? '', /^multipart\/form-data; boundary=/)
   // The legacy byte body accepts the same aliases through the one parse path.
   assert.ok(

@@ -72,7 +72,11 @@ describe('kovo-board note|fact|lead tail is literal prose', () => {
     assert.equal(parse('kovo-run --hypothesis (x)').kind, 'relay')
     assert.equal(parse('kovo-board lead (a) b').kind, 'relay')
     assert.equal(parse('kovo-run --hypothesis "open').kind, 'error')
-    assert.deepEqual(parse("echo it's (x)"), { kind: 'shell', command: "echo it's (x)" })
+    assert.deepEqual(parse("echo it's (x)"), {
+      kind: 'shell',
+      command: "echo it's (x)",
+      lineArgv: null,
+    })
   })
 })
 

@@ -524,7 +524,10 @@ export function makeVirtualPublicBroker(
 ): RequestBroker {
   return new RequestBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
-    transport: async (url, _addr, _signal, options) => await handler(url, options),
+    transport: async (url, _addr, _signal, options) => {
+      const { body, ...rest } = options ?? {}
+      return await handler(url, { ...rest, ...(body !== undefined ? { body: body.toString() } : {}) })
+    },
     source: 'fixture response',
   })
 }
