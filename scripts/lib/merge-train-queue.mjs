@@ -119,7 +119,12 @@ import {
 } from './merge-train-head-refusal.mts'
 import { gateLogFailedTests } from './pre-enqueue-refail.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
-import { carryFirstEnqueue, noteRefusedHead, settleRequeue } from './merge-train-first-enqueue.mts'
+import {
+  carryFirstEnqueue,
+  noteRefusedHead,
+  queueAgeStart,
+  settleRequeue,
+} from './merge-train-first-enqueue.mts'
 import { dropSupersededP0Tickets } from './post-merge-p0-superseded.mts'
 import {
   describeRedLock,
@@ -540,6 +545,7 @@ export function enqueueBranch(
 /**
  * Claim up to min(`max`, adaptive N <= SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), claimed lane's pass-rate size) queued
  * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
+ * Oldest = `queueAgeStart` (merge-train-first-enqueue.mts): a conflict repair keeps its place, a gate failure does not.
  * Only the highest ready lane is claimed (merge-train-priority.mts lane, non-kernel fast lane + starvation rules).
  * A queued `fix-p0-<id>` ticket whose P0 closed meanwhile is settled SUPERSEDED, never claimed.
  * Open post-merge reviews never hold a claim (`DECISION: REVIEW-LIMIT-2`): they block release cuts only.
@@ -591,7 +597,7 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))
       .filter(e => (!criticalOnly || inCriticalScope(e, criticalOnly)) && admit(e))
-      .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
+      .sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
     const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
     const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
     const sel = lane.selectPriorityBatch(

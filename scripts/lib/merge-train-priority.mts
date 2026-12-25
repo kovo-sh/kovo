@@ -49,6 +49,7 @@ import {
 } from './post-merge-review-ledger.mts'
 import { entryDrum } from './merge-train-drum.mts'
 import { gateLaneOrder, sameGateLane, ticketGateLane } from './merge-train-lane-hint.mts'
+import { queueAgeStart, type QueueAged } from './merge-train-first-enqueue.mts'
 import type { PassRateLane } from './merge-train-batch-size.mts'
 
 export const TICKET_PRIORITIES = Object.freeze(['critical', 'high', 'normal', 'low'] as const)
@@ -175,7 +176,7 @@ export interface LaneAging {
   readonly nowMs: number
 }
 
-type QueuedTicket = { readonly priority?: unknown; readonly enqueuedAt?: unknown }
+type QueuedTicket = QueueAged & { readonly priority?: unknown }
 
 /**
  * Queue logical clock: the newest `enqueuedAt` of any entry (ms; NaN when none parses). A ticket can only starve
@@ -189,9 +190,9 @@ export function queueClockMs(entries: readonly QueuedTicket[]): number {
   }, Number.NaN)
 }
 
-/** Effective (age-boosted) lane of a queued ticket under `aging`. */
+/** Effective (age-boosted) lane of a queued ticket under `aging`, waiting since its `queueAgeStart`. */
 export function ticketLane(e: QueuedTicket, aging: LaneAging): TicketPriority {
-  const at = Date.parse(String(e.enqueuedAt ?? ''))
+  const at = Date.parse(queueAgeStart(e))
   const waited = Number.isFinite(at) && Number.isFinite(aging.nowMs) ? aging.nowMs - at : 0
   return agedPriority(entryPriority(e), waited, aging.boostMs)
 }
