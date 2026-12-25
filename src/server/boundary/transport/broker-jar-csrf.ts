@@ -5,6 +5,7 @@
  *
  * Split out of `broker-jar.ts`; `BrokerJarBase` is the only stateful caller.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { JarCookieEntry, SessionJar, StoredCsrfToken } from './broker-jar.ts'
@@ -127,7 +128,7 @@ export function sessionBoundCsrfTokens(jar: SessionJar): Array<[string | null, s
 }
 
 /** True when any CSRF map of `jar` (every worker sub-map included) holds a token for `origin`. */
-export function jarHoldsOriginCsrf(jar: SessionJar, origin: string): boolean {
+export function jarHoldsOriginCsrf(jar: SessionJar, origin: CanonicalOrigin): boolean {
   return csrfMapsOf(jar).some(([, map]) => [...map.keys()].some(k => k.startsWith(`${origin}\0`)))
 }
 

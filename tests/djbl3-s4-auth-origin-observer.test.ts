@@ -8,6 +8,7 @@
  *   with exact, profile-specific reasons; the observer drops CR/LF/NUL header values and, in exact-origin mode,
  *   refuses headers of any non-persona origin.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { type AuthBrowserPageFake } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
@@ -341,7 +342,7 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
 })
 
 describe('local-lab plaintext credentials (form_login + credential_fetch)', () => {
-  const LAB = 'http://app:3000'
+  const LAB = requireCanonicalOrigin('http://app:3000')
   const LOOPBACK = 'http://127.0.0.1:3000'
   const PUBLIC_HTTP = 'http://app-a.example'
   const credentialPolicy = (
@@ -366,8 +367,8 @@ describe('local-lab plaintext credentials (form_login + credential_fetch)', () =
       assert.deepEqual(egress(lab, 'POST', `${LAB}/login`), { allowed: true }, profile)
       assert.equal(isLabCredentialOrigin(lab, LAB), true, profile)
       // A sibling lab name or port that is not allowlisted never inherits the grant.
-      assert.equal(isLabCredentialOrigin(lab, 'http://app:4000'), false, profile)
-      assert.equal(isLabCredentialOrigin(lab, 'http://other:3000'), false, profile)
+      assert.equal(isLabCredentialOrigin(lab, requireCanonicalOrigin('http://app:4000')), false, profile)
+      assert.equal(isLabCredentialOrigin(lab, requireCanonicalOrigin('http://other:3000')), false, profile)
     }
   })
 

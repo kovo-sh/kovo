@@ -5,6 +5,7 @@
  * the run's modified paths admitted its verify path. It loads the persisted `storageState` into a fresh headless context
  * (`auth-browser-session.ts`) and lets the app's own JS SDK rotate its short-lived session material.
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   commitCapturedSession,
   captureSecrets,
@@ -405,7 +406,7 @@ export async function refreshBrowserSession(
       const droppedSecureCookie = droppedSecureCookieReason(
         `Session refresh on ${targetUrl.origin}${verifyUrl.pathname}`,
         exchanges,
-        origin => isLabCredentialOrigin(egressPolicy, origin),
+        whenCanonicalOrigin(origin => isLabCredentialOrigin(egressPolicy, origin)),
       )
       if (droppedSecureCookie)
         throw new SessionLivenessError(err.verdict, { ...err.evidence, droppedSecureCookie })

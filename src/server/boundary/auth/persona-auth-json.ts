@@ -2,6 +2,7 @@
  * Persona-auth JSON API login strategy: optional CSRF prefetch, credential POST and session minting
  * with an optional single-flight session refresh. Hosted by `PersonaAuthManager`.
  */
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
@@ -165,7 +166,7 @@ function refreshGrantWire(
       }
     case 'cookie_only': {
       const cookies = (
-        frameForSessionOrigin(session, [url.origin], url.origin)?.cookies ?? []
+        frameForSessionOrigin(session, [url.origin], requireCanonicalOrigin(url.origin))?.cookies ?? []
       ).filter(cookie => cookiePathMatches(url.pathname, cookie.path))
       if (!cookies.length)
         throw new PersonaAuthError(
@@ -510,7 +511,7 @@ export async function jsonLoginStrategy(
       credentialScope,
       'Token replay probe URL',
     )
-    const probeOrigin = probeTarget.url.origin
+    const probeOrigin = requireCanonicalOrigin(probeTarget.url.origin)
     // Only cookies the custody jar would attach to the probe origin ride along — never a widened header.
     const jar = cookieBundle && {
       headerType: 'cookie' as const,

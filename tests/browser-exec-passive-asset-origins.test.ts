@@ -10,6 +10,7 @@
  *   - policy primitives: structural reference scan, SRI verdict, one-hop scope-policy asset grant;
  *   - `browser_exec` settlement: `xss_no_sink_witness` names probeDocumentBytes + subresourceDenied.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -52,8 +53,8 @@ import {
   settleBrowserExecRound,
 } from './helpers/browser-exec-causal-host.ts'
 
-const APP = 'https://app.fixture.test'
-const CDN = 'https://cdn.fixture.test'
+const APP = requireCanonicalOrigin('https://app.fixture.test')
+const CDN = requireCanonicalOrigin('https://cdn.fixture.test')
 const FOREIGN = 'https://foreign.fixture.test'
 const NONCE = 'passive_asset_gate_nonce_0123456789abcdef'
 const WIDGET = 'render(widget)'

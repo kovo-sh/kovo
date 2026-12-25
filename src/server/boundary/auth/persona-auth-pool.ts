@@ -12,6 +12,7 @@
  *   token swap) so sibling workers retry with the fresh credential instead of re-authenticating.
  */
 
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   CredentialGeneration,
   PersonaPoolRotation,
@@ -175,8 +176,9 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     return bundle ? { ...rest, bundle } : rest
   }
 
-  headersFor(origin: string): Record<string, string> | null {
-    if (this.revoked()) return null
+  headersFor(rawOrigin: string): Record<string, string> | null {
+    const origin = toCanonicalOrigin(rawOrigin)
+    if (origin === null || this.revoked()) return null
     const frame = frameForSessionOrigin(
       this.view(),
       this.entry.allowlist,
@@ -187,8 +189,9 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     return frame.headers
   }
 
-  storageFor(origin: string): PersonaStorageSnapshot | null {
-    if (this.revoked()) return null
+  storageFor(rawOrigin: string): PersonaStorageSnapshot | null {
+    const origin = toCanonicalOrigin(rawOrigin)
+    if (origin === null || this.revoked()) return null
     return (
       frameForSessionOrigin(
         this.view(),
@@ -199,8 +202,9 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     )
   }
 
-  cookiesFor(origin: string): PersonaCookieRecord[] {
-    if (this.revoked()) return []
+  cookiesFor(rawOrigin: string): PersonaCookieRecord[] {
+    const origin = toCanonicalOrigin(rawOrigin)
+    if (origin === null || this.revoked()) return []
     return (
       frameForSessionOrigin(
         this.view(),

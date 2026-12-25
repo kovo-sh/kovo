@@ -4,6 +4,7 @@
  * value a first-wins server reads from a browser's `Cookie` header: the longest path that reaches the request.
  * `broker-session-isolation.ts` re-exports the jar half.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { attachedSameSite, recordedDomainOf } from '../custody/session-snapshot-codec.ts'
@@ -128,7 +129,7 @@ export function jarredCookieAdmits({ cookie }: Pick<JarredCookie, 'cookie'>, url
  */
 export function jarReaches(
   { origin: issuer, cookie: { scope } }: JarredCookie,
-  origin: string,
+  origin: CanonicalOrigin,
   originHost: string,
 ): boolean {
   return (

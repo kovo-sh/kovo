@@ -4,6 +4,7 @@
  * passes the kill switch, `ScopePolicy`, and `resolveAndValidateHost` before dialing ONLY the
  * validated pinned IP.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { connect as netConnect } from 'node:net'
 import type { Socket as NetSocket } from 'node:net'
@@ -605,7 +606,7 @@ export async function handleLoopbackConnect(
                 policy.allowLocalLabOrigin?.(o) === true,
             ),
           allowOrigin: (origin, method, url) => {
-            const checkOne = (o: string): boolean => {
+            const checkOne = (o: CanonicalOrigin): boolean => {
               // H10-egress: intersect allowedOrigins AND allowOrigin when both are set.
               if (
                 policy.allowedOrigins !== undefined &&

@@ -3,6 +3,7 @@
  * Chromium). The signed-in page's own `GET`s decide: one the app answers `2xx` with the session and differently without it
  * is the check page, and is saved; a public API, or an app that throttles the comparison, leaves the test inconclusive.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -229,7 +230,7 @@ test('a check page somebody named is never replaced, and only paths the page ask
 })
 
 test('only documents and data the page asked for after the sign-in can be a check page', () => {
-  const APP = 'http://app-a.test:3000'
+  const APP = requireCanonicalOrigin('http://app-a.test:3000')
   const get = (path: string, over: Partial<CapturedExchange> = {}): CapturedExchange => ({
     ...{ method: 'GET', url: APP + path, requestHeaders: {}, responseHeaders: {}, status: 200 },
     ...over,

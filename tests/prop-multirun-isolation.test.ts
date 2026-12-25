@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -514,9 +515,9 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
   // Now worker2 logs out: it MUST stay isolated without breaking worker1 or runB's workerB!
   const loggedOutCount = logoutWorkerClones(execution, worker2.assignmentId)
   assert.equal(loggedOutCount, 3, 'logout must log out all 3 persona clones belonging to worker2')
-  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('imported_member')!, origin), null)
-  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('bearer_member')!, origin), null)
-  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('cookie_member')!, origin), null)
+  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('imported_member')!, requireCanonicalOrigin(origin)), null)
+  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('bearer_member')!, requireCanonicalOrigin(origin)), null)
+  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('cookie_member')!, requireCanonicalOrigin(origin)), null)
 
   // Rotate a third time (v3): worker1 & workerB pick up v3; logged-out worker2 remains logged out!
   const importedV3: MintedPersonaSession = {
@@ -542,8 +543,8 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
   assert.equal(seenRequests.find(r => r.path === '/wB/cookie-after-w2-logout')?.cookie, cookieV2.value)
 
   // Logged-out worker2 still exposes no credentials even after v3 rotation
-  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('imported_member')!, origin), null)
-  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('bearer_member')!, origin), null)
+  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('imported_member')!, requireCanonicalOrigin(origin)), null)
+  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('bearer_member')!, requireCanonicalOrigin(origin)), null)
 
   // Also verify direct standalone PersonaSessionPool + clone.logout() isolation (zero Execution wrapper)
   const directPool = new PersonaSessionPool()
@@ -563,8 +564,8 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
   const clone2 = cloneWorkerPersona(basePersona, 'direct-w2', (h, wid) => directPool.clone(h, wid))!
   clone2.clone.logout()
   directPool.rotate('direct_tok', bearerV2)
-  assert.deepEqual(buildPersonaHeader(clone1.persona, origin), { Authorization: `Bearer ${bearerV2.value}` })
-  assert.equal(buildPersonaHeader(clone2.persona, origin), null)
+  assert.deepEqual(buildPersonaHeader(clone1.persona, requireCanonicalOrigin(origin)), { Authorization: `Bearer ${bearerV2.value}` })
+  assert.equal(buildPersonaHeader(clone2.persona, requireCanonicalOrigin(origin)), null)
 })
 
 // ---------------------------------------------------------------------------

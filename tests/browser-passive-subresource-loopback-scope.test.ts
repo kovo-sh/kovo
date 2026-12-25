@@ -8,6 +8,7 @@
  *     the gate never owns a non-public literal outside local lab); clean twin: the https CDN reference stays admitted.
  *   - scopePolicy grant: no loopback hop reaches the broker; a one-hop asset grant stays refused at admission.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -27,7 +28,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const APP = 'https://app.fixture.test'
 const CDN = 'https://cdn.fixture.test'
-const HOST_LOOPBACK = 'http://127.0.0.1:6379'
+const HOST_LOOPBACK = requireCanonicalOrigin('http://127.0.0.1:6379')
 const NONCE = 'passive_loopback_scope_nonce_0123456789abcdef'
 const HOST_LOOPBACK_TLS = 'https://127.0.0.1:8443'
 const DOCUMENT =
@@ -235,7 +236,7 @@ describe('passive subresource gate: page-referenced host-loopback literals', () 
   test('gate ownership by address class: public https only; loopback / private / plaintext only under local lab', () => {
     const owns = (origin: string, lab: boolean) =>
       [legacyGrant(), scopedGrant()].map(g =>
-        isUnscopedSubresourceOrigin(origin, g, undefined, lab),
+        isUnscopedSubresourceOrigin(requireCanonicalOrigin(origin), g, undefined, lab),
       )
     const never = [
       'http://169.254.169.254',

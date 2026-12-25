@@ -2,6 +2,7 @@
  * One virtual-origin path: the route-serving origin server (`openCrossSiteOriginServer`) and the canary origin both run
  * on the shared `openCrossSiteOrigin` primitive and differ ONLY in the request handler it is given.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
@@ -182,7 +183,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
 })
 
 describe('cross-site live page scrub: custody union read at scrub time', () => {
-  const ORIGIN = 'http://kovo-xs-0123456789abcdef.invalid'
+  const ORIGIN = requireCanonicalOrigin('http://kovo-xs-0123456789abcdef.invalid')
   /** A minimal Playwright page stub: only the members the wrap and `url()` / `content()` touch. */
   function stubPage(state: { href: string; html: string }): PlaywrightLivePage {
     return {

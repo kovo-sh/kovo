@@ -1,3 +1,4 @@
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { detectMethodOverride, isVerifiedReadOnlyGraphqlQuery } from '../../core/scope/policy.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { requestRepresentationFacts } from '../../core/http/representation-facts.ts'
@@ -57,7 +58,7 @@ export function isGraphqlReadOnlyQuery(
   pathAndQuery: string,
   body: string | null | undefined,
   headers?: HeaderBag,
-  options?: { confirmedEndpoints?: readonly string[]; origin?: string; method?: string },
+  options?: { confirmedEndpoints?: readonly string[]; origin?: CanonicalOrigin; method?: string },
 ): boolean {
   return isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body, headers ?? undefined, options)
 }

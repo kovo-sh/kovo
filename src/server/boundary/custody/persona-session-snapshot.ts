@@ -3,6 +3,7 @@
  * browser state of a sign-in (identity-provider cookies included) and is read only by the owner-only store and the
  * headless refresher; `allowlist_scoped` is what the persona's own origins may use, and the only scope probes see.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CustodyHeaderMap, PersonaOriginAttachment } from './vault-bundle.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import type {
@@ -14,10 +15,6 @@ import type {
 declare const epochMsBrand: unique symbol
 /** Integer Unix time in milliseconds. Seconds exist only inside the Playwright wire adapter. */
 export type EpochMs = number & { readonly [epochMsBrand]: true }
-
-declare const canonicalOriginBrand: unique symbol
-/** `URL.origin` of an http(s) URL without userinfo. */
-export type CanonicalOrigin = string & { readonly [canonicalOriginBrand]: true }
 
 /** Last date a cookie-date can spell (RFC 6265 §5.1.1: four-digit year), and the last expiry browsers accept. */
 export const LAST_COOKIE_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59)
@@ -45,7 +42,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
  */
 export function normalizeOriginIndexedDb(
   raw: unknown,
-  origin: string,
+  origin: CanonicalOrigin,
 ): readonly PlaywrightIndexedDb[] {
   if (raw === undefined || raw === null) return []
   if (!Array.isArray(raw) || !raw.every(isRecord))

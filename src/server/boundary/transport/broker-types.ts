@@ -1,9 +1,9 @@
 /**
  * Shared request-broker types, constants, error classes, and pure helpers (route scope, exchange secret
  * matching, wire credential provenance).
- *
  * Split out of `broker.ts` (behavior-preserving); `broker.ts` re-exports every public symbol here.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
@@ -696,7 +696,7 @@ export type RouteScope =
 export const routeScopeTemplate = (r: RouteScope): string =>
   typeof r === 'string' ? r : r.template
 /** `(origin, template, method[, selector])` key so `POST /` Server Actions never trip `GET /` or each other (HEAD shares GET). */
-export function routeCircuitKey(origin: string, r: RouteScope): string {
+export function routeCircuitKey(origin: CanonicalOrigin, r: RouteScope): string {
   const m = typeof r === 'string' ? 'GET' : r.method.toUpperCase(),
     sel = typeof r === 'string' ? '' : (r.selector ?? '').slice(0, 96)
   return `${origin}\0${routeScopeTemplate(r)}\0${m === 'HEAD' ? 'GET' : m}${sel ? `\0${sel}` : ''}`

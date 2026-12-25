@@ -17,6 +17,7 @@
  *   8. Safety Judge transient 1-retry + structured `failSafe: true` / `failSafeReason`
  *      surfacing to distinguish Judge outage from normal human escalation.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { test } from 'node:test'
@@ -39,7 +40,7 @@ import { resolveProviderTimeouts } from '../src/server/runtime/llm/provider-core
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
-const ORIGIN = 'https://r2-13-fault-injection.example.invalid'
+const ORIGIN = requireCanonicalOrigin('https://r2-13-fault-injection.example.invalid')
 
 function makeProfile(overrides: Partial<ResolvedModelProfile> = {}): ResolvedModelProfile {
   return {

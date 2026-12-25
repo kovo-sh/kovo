@@ -3,6 +3,7 @@
  * recovery window and re-admits, inside ONE registered restart-grace window and the round's abort signal; a
  * route-scoped open and a throttle are never waited here, and past the window the typed refusal propagates.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -115,16 +116,16 @@ describe('sendThroughOriginRecovery', () => {
     const timeout = () =>
       Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
     const quarantineOf = async (origin: string): Promise<HostQuarantinedError> => {
-      await assert.rejects(sendThroughHostBreaker(breaker, origin, hooks, timeout))
+      await assert.rejects(sendThroughHostBreaker(breaker, requireCanonicalOrigin(origin), hooks, timeout))
       let caught: unknown
-      await sendThroughHostBreaker(breaker, origin, hooks, async () => 'unreached').catch(
+      await sendThroughHostBreaker(breaker, requireCanonicalOrigin(origin), hooks, async () => 'unreached').catch(
         err => (caught = err),
       )
       assert.ok(caught instanceof HostQuarantinedError)
       return caught
     }
     assert.equal((await quarantineOf('http://127.0.0.1:7')).provenLive, false)
-    const live = 'http://127.0.0.1:8'
+    const live = requireCanonicalOrigin('http://127.0.0.1:8')
     assert.equal(
       await sendThroughHostBreaker(breaker, live, hooks, async () => 'answered'),
       'answered',

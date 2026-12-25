@@ -3,6 +3,7 @@
  * `custodyHeaderMap` (fails closed), so every custody codec return is RFC 9110 token names + CR/LF/NUL-free values.
  * Also pins the parsed-URL attachment matcher and the header-free wire-truth credential pick.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,7 +36,7 @@ import {
   resolvePostLoginHeaders,
 } from '../src/server/boundary/custody/vault-login-headers.ts'
 
-const APP = 'https://app.custody.example'
+const APP = requireCanonicalOrigin('https://app.custody.example')
 
 test('custodyHeaderMap fails closed on off-grammar names and values and copies its input', () => {
   const source = { 'X-Workspace': 'ws-1' }
@@ -163,7 +164,7 @@ test('attachment matching reads the parsed request origin: exact, glob, scheme a
   )
   assert.equal(originMatchesAttachment(new URL(APP), 'not a url'), false)
 
-  const api = 'https://api.custody.example'
+  const api = requireCanonicalOrigin('https://api.custody.example')
   const session: MintedPersonaSession = {
     headerType: 'cookie',
     value: '',

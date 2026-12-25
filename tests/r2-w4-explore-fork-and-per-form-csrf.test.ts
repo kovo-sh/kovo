@@ -7,6 +7,7 @@
  * - F-16: the broker submits each form's own token (multi-form pages, cross-path `<form action>`), a page of many forms
  *   never evicts the header token, and one persona's jar never yields another persona's token.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
@@ -66,7 +67,7 @@ function judgeOf(origin: string) {
   const ports = [new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS] as const
   const grant = buildV9Grant(graph, run, 'asg-lab', ports[0], [...ports[1]], ports[2], ports[3])
   return (method: string, path: string, hopCustody: HopCustody) =>
-    grant.isStateChangeApproved!(origin, method, path, { hopCustody, body: null, headers: {} })
+    grant.isStateChangeApproved!(requireCanonicalOrigin(origin), method, path, { hopCustody, body: null, headers: {} })
 }
 
 /** One booted app copy: a session signed in on it is unknown to every other copy. */

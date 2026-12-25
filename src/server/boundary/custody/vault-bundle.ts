@@ -1,7 +1,7 @@
 import { recordedCookieAdmitsHost, recordedCookieDomain } from '../../core/http/cookie-scope.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
@@ -292,7 +292,10 @@ export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
   return custodyHeaderMap(out)
 }
 
-function sanitizeStorageSnapshot(input: unknown, origin: string): PersonaStorageSnapshot | null {
+function sanitizeStorageSnapshot(
+  input: unknown,
+  origin: CanonicalOrigin,
+): PersonaStorageSnapshot | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const pick = (raw: unknown): Record<string, string> | undefined => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
@@ -512,7 +515,7 @@ function matchingAttachment(
 export function frameForSessionOrigin(
   session: MintedPersonaSession | null | undefined,
   originAllowlist: readonly string[],
-  origin: string,
+  origin: CanonicalOrigin,
   legacyHeaderName?: string | null,
 ): PersonaCredentialFrame | null {
   if (!session || !originAllowlist.includes(origin)) return null

@@ -2,6 +2,7 @@
  * The recorded outcome of a persona's last sign-in check (`PersonaSignInCheck`): account coverage counts only accounts
  * whose last check was `ok`, whichever client (CLI or dashboard) ran it.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaSignInCheck, PersonaVerifyRequest } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 
@@ -19,7 +20,7 @@ export function storedCheckRequestOf(
   storage: Store,
   projectId: string,
   personaId: string,
-  origin: string,
+  origin: CanonicalOrigin,
 ): PersonaCheckRequest | undefined {
   const row = storage.boundaryRows.findProjectPersona(projectId, personaId)
   const savedFor = row?.loginConfig?.verifyOrigin
@@ -38,7 +39,7 @@ export function saveCheckRequest(
   storage: Store,
   projectId: string,
   personaId: string,
-  origin: string,
+  origin: CanonicalOrigin,
   request: PersonaCheckRequest,
 ): void {
   const row = storage.boundaryRows.findProjectPersona(projectId, personaId)

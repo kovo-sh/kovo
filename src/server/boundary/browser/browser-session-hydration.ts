@@ -15,6 +15,7 @@
  * Mode 1 context gets the client-readable state alone: the cookies `document.cookie` may show, web storage and
  * IndexedDB. `HttpOnly` cookies and auth headers never enter Chromium; the request broker puts them on the wire.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   RuntimeBrowserDocumentHop,
   RuntimeBrowserDocumentLoad,
@@ -408,7 +409,7 @@ export function filterCookiesForOrigin(
  */
 export function pageCookieOf(
   cookie: CustodyCookie,
-  origin: string,
+  origin: CanonicalOrigin,
   nowMs = Date.now(),
 ): PlaywrightStorageCookie | null {
   if (cookie.lifetime.kind === 'until' && cookie.lifetime.at <= nowMs) return null
@@ -451,7 +452,7 @@ export function projectClientReadableState(input: {
   if (persona === undefined) return EMPTY_SEED
   const cookies = new Map<string, PlaywrightStorageCookie>()
   const slotOf = (slot: ClearedCookieSlot) => JSON.stringify([slot.name, slot.domain, slot.path])
-  const admit = (cookie: CustodyCookie, origin: string) => {
+  const admit = (cookie: CustodyCookie, origin: CanonicalOrigin) => {
     const seed = pageCookieOf(cookie, origin)
     if (seed) cookies.set(slotOf(seed), seed)
   }
@@ -467,8 +468,7 @@ export function projectClientReadableState(input: {
     const { cleared, live } = input.jarDeltaOf(origin)
     for (const slot of cleared) cookies.delete(slotOf(slot))
     for (const cookie of live) admit(cookie, origin)
-    const { originAllowlist, headerName } = persona
-    const storage = frameForSessionOrigin(persona.session, originAllowlist, entry, headerName)
+    const storage = frameForSessionOrigin(persona.session, [origin], origin, persona.headerName)
     const { localStorage, indexedDB, sessionStorage: tab } = storage?.storage ?? {}
     if (tab) sessionStorage.set(origin, tab)
     if (!localStorage && !indexedDB) continue
@@ -552,7 +552,7 @@ export const jarMirrorSecrets = ({ live }: JarRotationDelta): NamedSecret[] =>
 export async function mirrorJarDelta(
   context: CookieMirrorContext,
   { cleared, live }: JarRotationDelta,
-  origin: string,
+  origin: CanonicalOrigin,
 ): Promise<void> {
   for (const { name, domain, path } of cleared) await context.clearCookies?.({ name, domain, path })
   const seeds = live.flatMap(cookie => pageCookieOf(cookie, origin) ?? [])

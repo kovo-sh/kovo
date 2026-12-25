@@ -2,6 +2,7 @@
  * Persona session custody keeps every well-formed entry whole at any count or length, reports every entry it refuses,
  * and has one size limit: the whole snapshot, refused as a unit.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -38,7 +39,7 @@ import { PERSONA_SESSION_SNAPSHOT_BUDGET } from '../src/server/run-safety-budget
 import { Store } from '../src/server/store.ts'
 import { writeCaptureCredential } from './helpers/persona-capture-file.ts'
 
-const APP = 'https://app.custody.example'
+const APP = requireCanonicalOrigin('https://app.custody.example')
 const BEARER = `Bearer ${'t'.repeat(9_000)}`
 const LONG_NAME = `X-${'n'.repeat(80)}`
 const LIMIT = PERSONA_SESSION_SNAPSHOT_BUDGET.maxSerializedBytes
@@ -86,7 +87,7 @@ test('a 9 KB bearer, a 9 KB cookie and 41 headers survive disk and reach the wir
     server.closeAllConnections()
     await new Promise(resolve => server.close(resolve))
   })
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const origin = requireCanonicalOrigin(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
 
   commitPersonaSessionSnapshot(
     path,
@@ -140,7 +141,7 @@ test('operator extra headers keep any count and length, and still reject bad syn
 })
 
 test('a glob rule gives an unmapped sibling origin nothing and still covers its own subdomains', () => {
-  const other = 'https://other.example'
+  const other = requireCanonicalOrigin('https://other.example')
   const session = sessionOf({
     headers: { Authorization: BEARER },
     attachments: [{ origin: 'https://*.custody.example' }],

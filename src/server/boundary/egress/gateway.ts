@@ -34,7 +34,7 @@ import type { TLSSocket } from 'node:tls'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
@@ -118,7 +118,7 @@ export interface EgressPolicy {
   allowedOrigins?: readonly string[]
   /** Optional dynamic scope gate evaluated for every hop/request before DNS resolution. */
   allowOrigin?: (
-    origin: string,
+    origin: CanonicalOrigin,
     method: string,
     url: URL,
   ) => boolean | { allowed: boolean; reason?: string }
@@ -131,13 +131,13 @@ export interface EgressPolicy {
    * HTTP and a loopback-only dial for THAT origin (port-exact). Sibling ports, DNS names resolving to loopback,
    * RFC1918/ULA, metadata, and Docker control endpoints stay refused.
    */
-  allowLoopbackOrigin?: (origin: string) => boolean
+  allowLoopbackOrigin?: (origin: CanonicalOrigin) => boolean
   /**
    * B5 rebind guard: under `allowLocalLab`, a DNS NAME resolving to loopback/private is admitted only when this returns
    * `true` for the exact origin (or `allowedOrigins` lists it). Absent = deny: arbitrary third-party hostnames must
    * resolve to public addresses, so a rebinding name can never reach localhost/LAN ports. IP literals are unaffected.
    */
-  allowLocalLabOrigin?: (origin: string) => boolean
+  allowLocalLabOrigin?: (origin: CanonicalOrigin) => boolean
   /** Explicit denylist of hostnames or wildcard suffixes (`*.internal.example`). */
   deniedHosts?: readonly string[]
   /** Manual redirect following (default `false` — fail closed / return 3xx directly). */
@@ -208,7 +208,7 @@ export interface LoopbackProxyPolicy
   scopePolicy?: ScopePolicy | (() => ScopePolicy | undefined)
   /** Dynamic scope predicate (evaluated per HTTP request and per CONNECT tunnel). */
   allowOrigin?: (
-    origin: string,
+    origin: CanonicalOrigin,
     method: string,
     url: URL,
   ) => boolean | { allowed: boolean; reason?: string }
@@ -304,7 +304,7 @@ function collectAllowedPortsFromPolicy(policy: EgressPolicy, scopePolicy?: Scope
 function isLoopbackPolicyLocalLabGrant(
   explicit: EgressPolicy['allowLocalLabOrigin'],
   scopePolicy: ScopePolicy | undefined,
-  origin: string,
+  origin: CanonicalOrigin,
 ): boolean {
   if (explicit?.(origin) === true) return true
   const role = scopePolicy ? defaultScopeEvaluator.originRole(scopePolicy, origin) : null
@@ -416,8 +416,7 @@ export async function egressFetch(
       if (hop >= maxRedirects) {
         denyWithAudit(
           policy,
-          validated.url.href,
-          validated.url.origin,
+          validated.url,
           'redirect_limit',
           `Egress request exceeded maximum redirect hops (${maxRedirects}).`,
         )
@@ -425,8 +424,7 @@ export async function egressFetch(
       if (next.kind === 'malformed_location') {
         denyWithAudit(
           policy,
-          validated.url.href,
-          validated.url.origin,
+          validated.url,
           'redirect_blocked',
           'Egress redirect contained a malformed Location header.',
         )

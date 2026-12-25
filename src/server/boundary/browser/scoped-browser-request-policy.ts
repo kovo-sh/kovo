@@ -1,3 +1,4 @@
+import { type CanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import { isGrantedLoopbackOrigin } from '../transport/request-admission-scope.ts'
@@ -173,7 +174,7 @@ export function resolvePersonaForBrowserRequest(params: {
  * wildcard-all patterns, and non-HTTP origins never match. `*.example.com` matches subdomains,
  * never the apex unless the apex is listed separately.
  */
-export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | undefined): boolean {
+export function isAssetOriginAllowed(origin: CanonicalOrigin, scope: AssetOriginScope | undefined): boolean {
   if (!scope) return false
   let parsed: URL
   try {
@@ -364,7 +365,9 @@ export function classifyBrowserHttpRequest(input: {
       return { allowed: false, assetHydration: false, readOnlyGraphql: false, reason: destructive }
     }
   }
-  const grantedLoopback = isGrantedLoopbackOrigin(parsed.origin, input.canRead)
+  const grantedLoopback = whenCanonicalOrigin(origin =>
+    isGrantedLoopbackOrigin(origin, input.canRead),
+  )(parsed.origin)
   if (input.scopePolicy) {
     // An exact granted loopback origin (scheme + host + port via `canRead`) that the scope policy assigns NO role is
     // evaluated as a target origin (every mode rule still applies) instead of an early `out_of_scope`; an origin the
@@ -405,9 +408,10 @@ export function classifyBrowserHttpRequest(input: {
     !override.hasOverride &&
     isReadOnlyProtocolPost({ url: parsed, headers: input.headers, body })
 
+  const isAssetOrigin = whenCanonicalOrigin(o => isAssetOriginAllowed(o, input.assetScope))
   if (!inScope) {
     // Passive hydration only: GET/HEAD from an explicit asset origin. Everything else fails closed.
-    if (protocolOk && isAssetOriginAllowed(parsed.origin, input.assetScope)) {
+    if (protocolOk && isAssetOrigin(parsed.origin)) {
       if ((method === 'GET' || method === 'HEAD') && readOnlyHttp) {
         return { allowed: true, assetHydration: true, readOnlyGraphql: false, reason: null }
       }
@@ -462,7 +466,12 @@ export const wireTapDeps: WireTapDeps = {
   resolvePersona: resolvePersonaForBrowserRequest,
 }
 
-export function validateSafeSelector(selector: string, origin: string, grant: Grant) {
+/** `about:blank`: a live page that has not navigated yet has no origin to audit against. */
+export function validateSafeSelector(
+  selector: string,
+  origin: CanonicalOrigin | 'about:blank',
+  grant: Grant,
+) {
   if (!selector.trim() || selector.length > 256) {
     grant.audit('denied', origin)
     throw new BrokerDenied('Browser selector must be a safe CSS selector.')
@@ -652,7 +661,7 @@ export function passiveSubresourceAssetScope(
  * WireTap rules) and it is public https (loopback / private / plaintext only under local lab: no page-chosen loopback grant).
  */
 export function isUnscopedSubresourceOrigin(
-  origin: string,
+  origin: CanonicalOrigin,
   grant: Pick<Grant, 'canRead' | 'scopePolicy'>,
   assetScope: AssetOriginScope | undefined,
   allowLocalLab: boolean,

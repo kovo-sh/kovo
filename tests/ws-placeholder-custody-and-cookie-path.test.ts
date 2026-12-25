@@ -4,6 +4,7 @@
  * - `Set-Cookie` without `Path` uses the RFC 6265 default-path (request directory), and an origin frame orders
  *   cookies longest-path-first so a rotated path-scoped cookie is never shadowed by a stale root cookie.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
@@ -12,7 +13,7 @@ import {
   frameForSessionOrigin,
 } from '../src/server/boundary/custody/vault-bundle.ts'
 
-const APP = 'https://app.test'
+const APP = requireCanonicalOrigin('https://app.test')
 
 test('Set-Cookie without Path uses the RFC 6265 default-path', () => {
   assert.equal(defaultCookiePath('/api/auth/login'), '/api/auth')

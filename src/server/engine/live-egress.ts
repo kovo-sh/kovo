@@ -2,6 +2,7 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
+import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import { feedDisposableObjects } from './live-egress-disposable.ts'
@@ -18,7 +19,9 @@ import {
   type Grant,
 } from '../boundary/transport/broker.ts'
 import {
+  HostQuarantinedError,
   sendThroughHostBreaker,
+  UNPARSABLE_ORIGIN_REASON,
   type HostBreakerHooks,
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
@@ -377,8 +380,16 @@ const hostBreakerHooks = (e: V9EgressCtx): HostBreakerHooks => ({
     }
   },
 })
-const viaHostBreaker = <T>(e: V9EgressCtx, origin: string, send: () => Promise<T>): Promise<T> =>
-  sendThroughHostBreaker(e.breaker, origin, hostBreakerHooks(e), send)
+const viaHostBreaker = async <T>(
+  e: V9EgressCtx,
+  rawOrigin: string,
+  send: () => Promise<T>,
+): Promise<T> => {
+  const origin = toCanonicalOrigin(rawOrigin)
+  if (origin === null)
+    throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
+  return sendThroughHostBreaker(e.breaker, origin, hostBreakerHooks(e), send)
+}
 
 /** A refused seam WebSocket request (thrown before any dial); `code` is the structured reason. */
 class V9WebSocketRefused extends Error {

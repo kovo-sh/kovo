@@ -14,6 +14,7 @@
  *    structural / override-risk and reject durable POST route leases; 70 KiB filler + `_method=DELETE`
  *    and nested/malformed multipart payloads are still detected and escalated).
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { performance } from 'node:perf_hooks'
@@ -33,7 +34,7 @@ import {
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
-const APP_ORIGIN = 'https://app.example.test'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const RUN_ID = 'run-r4h14-stress'
 const TENANT_TAG = tenantTagForRun(RUN_ID)
 /** Catastrophic-only backstop on best-of-N timings; super-linear regressions are caught by the scaling ratio. */

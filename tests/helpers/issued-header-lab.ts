@@ -2,6 +2,7 @@
  * A loopback app whose sign-in issues request headers, one persona of it, and the real `PersonaAuthManager` and
  * `RequestBroker` over them. The app decides what each sign-in issues and how its API answers; nothing is stubbed.
  */
+import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingHttpHeaders } from 'node:http'
@@ -147,7 +148,7 @@ export async function issuedHeaderLab(t: TestContext, app: IssuedHeaderApp) {
         { projectId, personaId: idOf('ada'), ...(path === undefined ? {} : { path }) },
         manager,
       ),
-    header: (handle = 'ada') => buildPersonaHeader(persona(handle), origin),
+    header: (handle = 'ada') => buildPersonaHeader(persona(handle), requireCanonicalOrigin(origin)),
     companions: () => persona().session?.headerCustody?.companions[origin] ?? {},
     needles: () => personaSecrets(personas()).map(({ value }) => value),
     sessionFile: (handle = 'ada') => readFileSync(persona(handle).sessionPath!, 'utf8'),

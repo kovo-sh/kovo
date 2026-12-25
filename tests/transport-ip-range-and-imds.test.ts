@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import type { Socket as NetSocket } from 'node:net'
 import { Duplex } from 'node:stream'
 import test from 'node:test'
-import { ipRangeOf, stripBracketsAndZone } from '../src/server/core/ports/floor-and-load.ts'
+import { requireCanonicalOrigin, ipRangeOf, stripBracketsAndZone } from '../src/server/core/ports/floor-and-load.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   isLocalLabRedirectTargetOrigin,
@@ -46,7 +46,7 @@ test('host-literal decision table stays exact across callers (AWS IPv6 IMDS redi
   assert.equal(TRUTH_TABLE.length, 24)
   for (const row of TRUTH_TABLE) {
     const [host = '', ...expected] = row.split('\t')
-    const origin = `http://${host}:8080`
+    const origin = requireCanonicalOrigin(`http://${host}:8080`)
     const actual = [
       isLocalLabAutoApprovalOrigin(origin),
       isLocalLabRedirectTargetOrigin(origin),
@@ -72,8 +72,8 @@ test('cloud metadata literals are flagged in every spelling, ULA lab hosts are n
   for (const literal of ['fd00:ec2::253', 'fd12::1', '169.254.1.1', '10.0.0.1']) {
     assert.equal(ipRangeOf(literal)?.isMetadata, false, literal)
   }
-  assert.equal(isLocalLabRedirectTargetOrigin('http://[fd00:ec2:0::254]/latest/meta-data/'), false)
-  assert.equal(isLocalLabRedirectTargetOrigin('https://[fd00:ec2::253]/'), true)
+  assert.equal(isLocalLabRedirectTargetOrigin(requireCanonicalOrigin('http://[fd00:ec2:0::254]/latest/meta-data/')), false)
+  assert.equal(isLocalLabRedirectTargetOrigin(requireCanonicalOrigin('https://[fd00:ec2::253]/')), true)
 })
 
 test('ipRangeOf trims whitespace, accepts IPv6 brackets/zones, and rejects them on IPv4', () => {

@@ -4,6 +4,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
 import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
@@ -374,7 +375,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     s.url = next.url
     // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
     // redirect must never carry it to an external host — even if that host was (mis)scoped.
-    if (s.localLab && !isLocalLabRedirectTargetOrigin(s.url.origin))
+    if (s.localLab && !whenCanonicalOrigin(isLocalLabRedirectTargetOrigin)(s.url.origin))
       return deny('Local-lab requests may not follow redirects outside the isolated lab network.')
     if (next.body === 'drop') {
       s.activeMethod = 'GET'

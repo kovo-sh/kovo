@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -14,7 +15,7 @@ import {
   PERSONA_CANARY_MARKERS_MAX_BYTES,
 } from '../src/server/run-safety-budgets.ts'
 
-const ORIGIN = 'https://app.example.test'
+const ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const markers = (count: number, text: (i: number) => string) =>
   Array.from({ length: count }, (_, i) => text(i))
 const createInput = (canaryMarkers: string[]) => ({
@@ -171,7 +172,7 @@ describe('login persona extra headers', () => {
       { headerType: 'cookie', value: 'sid=s', adapterUsed: 'json' },
       { 'X-Workspace-Id': 'ws' },
     )
-    assert.equal(buildPersonaHeader(persona, 'https://other.example.test'), null)
+    assert.equal(buildPersonaHeader(persona, requireCanonicalOrigin('https://other.example.test')), null)
     persona.session = null
     assert.equal(buildPersonaHeader(persona, ORIGIN), null)
   })

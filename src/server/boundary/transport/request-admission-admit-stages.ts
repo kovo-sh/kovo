@@ -4,6 +4,7 @@
  * destructive/multipart/auth-mutation payload screening (steps 5-6), the ScopePolicy + tier + approval policy +
  * lease + sandbox allowlist contract (step 9), and the Tier 3 state-change approval gate.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CapabilityTier } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { containsWebshellSignature } from '../../../replay-spec.ts'
@@ -88,7 +89,7 @@ export interface AdmitTargetContext {
   readonly build: AdmissionDecisionBuilder
   readonly env: ConfigEnv | undefined
   readonly localLab: boolean
-  readonly initialOrigin: string
+  readonly initialOrigin: CanonicalOrigin
   readonly url: URL
   readonly normalizedPath: string
   readonly approvalMeta: GrantApprovalContext

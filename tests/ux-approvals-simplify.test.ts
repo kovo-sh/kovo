@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -16,7 +17,7 @@ import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 
-const APP_ORIGIN = 'https://app.example.test'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
 
 function makeStorage(t: { after(fn: () => void): void }): Store {

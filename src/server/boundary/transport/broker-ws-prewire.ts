@@ -7,6 +7,7 @@
  * A conversation whose planned messages are all proven read-only (an upgrade that sends none included) is a `GET` to the
  * custody vetoes; any other one is a write to the path it opened on.
  */
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   AdmittedHop,
   EgressDialTarget,
@@ -112,7 +113,10 @@ export async function admitBrokerWsHop(
       isolated: hop.isolated,
       method,
       origin: url.origin,
-      template: routeCircuitKey(url.origin, routeScopeForHop(method, url.pathname, {})),
+      template: routeCircuitKey(
+        requireCanonicalOrigin(url.origin),
+        routeScopeForHop(method, url.pathname, {}),
+      ),
       pathname: url.pathname,
     },
     { allowSessionDestructive: hop.custody.allowSessionDestructive },

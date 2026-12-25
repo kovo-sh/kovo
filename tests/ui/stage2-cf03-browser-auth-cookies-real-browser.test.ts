@@ -6,6 +6,7 @@
  * The browser-free attestation rules are in `tests/stage2-cf03-browser-auth-cookies.test.ts`.
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -192,7 +193,7 @@ describe('browser sign-in in real Chromium', () => {
       assert.equal(byName(cookies, 'local')?.domain, 'app.apex-a.test')
 
       const replayed = (origin: string) =>
-        frameForSessionOrigin(session, [app, api], origin)?.cookies.map(c => c.name) ?? []
+        frameForSessionOrigin(session, [app, api], requireCanonicalOrigin(origin))?.cookies.map(c => c.name) ?? []
       assert.ok(replayed(app).includes('local') && replayed(app).includes('shared'))
       assert.deepEqual(replayed(api), ['shared'])
 

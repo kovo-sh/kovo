@@ -6,6 +6,7 @@
  * method override is refused at the same gates. The last suite proves the static invariant rejects each body-only reader
  * shape on its own.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,7 +25,7 @@ import {
   type ScopePolicy,
 } from '../src/server/core/scope/policy.ts'
 
-const ORIGIN = 'https://app-a.example'
+const ORIGIN = requireCanonicalOrigin('https://app-a.example')
 const JSON_TYPE = { 'content-type': 'application/json' }
 const RAW_TYPE = { 'content-type': 'application/graphql' }
 const READ_BODY = JSON.stringify({ query: '{viewer{id}}' })

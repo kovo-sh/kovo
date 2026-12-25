@@ -17,6 +17,7 @@
  * Real seams: `createCodingProveHost` (`prove-host-dispatch` -> `prove-fork-universe` -> recording transport ->
  * `prove-prior-run-grants` -> untouched tenancy kernel) over an in-memory per-universe target and a fake `LabForkPort`.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -44,7 +45,7 @@ import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
 
 type Twin = 'clean' | 'vulnerable'
 
-const ORIGIN = 'http://127.0.0.1:4013'
+const ORIGIN = requireCanonicalOrigin('http://127.0.0.1:4013')
 /** The app's own signing secret: baked into the booted target, so every fork of `S_0` shares it. */
 const APP_SECRET = 'unit-app-share-secret'
 const FIRST_NOTE_ID = 4101

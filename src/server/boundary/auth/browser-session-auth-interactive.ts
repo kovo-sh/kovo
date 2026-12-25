@@ -2,6 +2,7 @@
  * Interactive login capture helpers: navigation error surfacing, captured origin classification, and capture
  * summaries (split from `browser-session-auth.ts`; request observation lives in `auth-wire-observer.ts`).
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import {
   isMultiTenantPublicSuffix,
@@ -257,7 +258,7 @@ export function assertNoSessionLostToSecureCookie(
   const reason = droppedSecureCookieReason(
     `Browser sign-in on ${capture.targetOrigin}`,
     exchanges,
-    origin => isLabCredentialOrigin(policy, origin),
+    whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin)),
   )
   if (reason) throw new Error(reason)
 }

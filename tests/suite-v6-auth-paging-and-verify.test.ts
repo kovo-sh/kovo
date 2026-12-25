@@ -4,6 +4,7 @@
  * Consolidated verbatim from the former ticket-prefixed files (one `describe` per source file):
  * v6-auth, v6-sdk-helpers, v6-verifier-harden, v6-verify-loop.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -54,10 +55,10 @@ const targeted = <T extends { readonly route?: string }>(steps: readonly T[]) =>
   steps.map(s => ({ ...(s.route ? { pathAndQuery: s.route } : {}), ...s }))
 
 describe('v6-auth', () => {
-  const appOrigin = 'https://app.example.com'
-  const apiOrigin = 'https://api.example.com'
+  const appOrigin = requireCanonicalOrigin('https://app.example.com')
+  const apiOrigin = requireCanonicalOrigin('https://api.example.com')
   const idpOrigin = 'https://idp.example.com'
-  const otherOrigin = 'https://other.example.com'
+  const otherOrigin = requireCanonicalOrigin('https://other.example.com')
 
   const bundleSession: MintedPersonaSession = {
     headerType: 'cookie',
@@ -310,7 +311,7 @@ describe('v6-auth', () => {
     // Unmapped sibling origin inside the allowlist receives nothing (no credential fan-out).
     assert.equal(buildPersonaHeader(resolved, otherOrigin), null)
     // Outside the allowlist always null.
-    assert.equal(buildPersonaHeader(resolved, 'https://evil.example.net'), null)
+    assert.equal(buildPersonaHeader(resolved, requireCanonicalOrigin('https://evil.example.net')), null)
   })
 
   test('HttpOnly cookies and storage hydrate into a per-origin credential frame and survive a fresh resolve', async t => {
@@ -321,7 +322,7 @@ describe('v6-auth', () => {
     assert.ok(resolved.session?.bundle, 'bundle must persist in the 0600 session file')
 
     const frameFor = (origin: string) =>
-      frameForSessionOrigin(resolved.session, resolved.originAllowlist, origin, resolved.headerName)
+      frameForSessionOrigin(resolved.session, resolved.originAllowlist, requireCanonicalOrigin(origin), resolved.headerName)
     const app = frameFor(appOrigin)
     assert.ok(app)
     const httpOnly = app.cookies.find(cookie => cookie.name === 'app_sid')

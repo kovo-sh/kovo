@@ -4,6 +4,7 @@
  * Single-case segments carry no word boundaries, so a leading verb stem escalates; mixed-case segments keep
  * camel tokenization so `ui.dropdownOptions` / `undeleteDraft` stay plain calls.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -22,7 +23,7 @@ const rpc = (method: string) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, 
 function consumers(method: string) {
   const body = rpc(method)
   const input = {
-    origin: 'https://app.example.test',
+    origin: requireCanonicalOrigin('https://app.example.test'),
     method: 'POST',
     pathAndQuery: '/rpc',
     body,

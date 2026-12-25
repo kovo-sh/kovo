@@ -1,3 +1,4 @@
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   buildLabVendorRelayPlaywrightChromiumLaunchOptions,
   installBrowserContextEgressGuards,
@@ -71,8 +72,9 @@ export function isBrowserConnectPortAllowed(params: {
     if (allowLocalLab && checkScope(httpOrigin)) return true
     return false
   }
-  if (grant.canRead(httpsOrigin) || isAssetOriginAllowed(httpsOrigin, assetScope)) return true
-  if (allowLocalLab && (grant.canRead(httpOrigin) || isAssetOriginAllowed(httpOrigin, assetScope)))
+  const isAssetOrigin = whenCanonicalOrigin(o => isAssetOriginAllowed(o, assetScope))
+  if (grant.canRead(httpsOrigin) || isAssetOrigin(httpsOrigin)) return true
+  if (allowLocalLab && (grant.canRead(httpOrigin) || isAssetOrigin(httpOrigin)))
     return true
   return false
 }

@@ -6,6 +6,7 @@
  * where the admission layer calls the member). `RequestBroker` in `./broker.ts` is the only
  * concrete subclass.
  */
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import {
   type AggregateBucketKind,
@@ -461,7 +462,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     consecutiveOpens: number
     failures: number
   } {
-    const h = this.routeCircuits.get(routeCircuitKey(origin, route))
+    const h = this.routeCircuits.get(routeCircuitKey(requireCanonicalOrigin(origin), route))
     return {
       open: this.isRouteCircuitOpen(origin, route),
       openUntil: h?.openUntil ?? null,
@@ -473,7 +474,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
 
   /** Route-scoped circuit for ordinary 5xx responses, keyed by method (+ Server Action selector). */
   isRouteCircuitOpen(origin: string, scope: RouteScope): boolean {
-    const route = this.routeCircuits.get(routeCircuitKey(origin, scope))
+    const route = this.routeCircuits.get(routeCircuitKey(requireCanonicalOrigin(origin), scope))
     if (!route?.openUntil) return false
     if (this.now() >= route.openUntil) {
       route.halfOpen = true
@@ -656,7 +657,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       storage?: SecondOrderStore | undefined
     } = {},
   ) {
-    const key = routeCircuitKey(origin, scope)
+    const key = routeCircuitKey(requireCanonicalOrigin(origin), scope)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold =
@@ -701,7 +702,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   ) {
     recordOriginWireFailure(
       meta.runId,
-      origin,
+      requireCanonicalOrigin(origin),
       meta.err,
       this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage, meta.targetClass),
     )

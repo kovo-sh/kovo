@@ -3,6 +3,7 @@
  * collapsing to a flat `Cookie` header that `promoteFlatSessionBundle` re-binds to every allowlisted origin,
  * and every Set-Cookie read routes through `parseSetCookieLine` / `mergeBundleCookies`.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -22,8 +23,8 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 
-const APP = 'https://app.cookie-scope.example'
-const API = 'https://api.cookie-scope.example'
+const APP = requireCanonicalOrigin('https://app.cookie-scope.example')
+const API = requireCanonicalOrigin('https://api.cookie-scope.example')
 
 /** Live (non-deleted) cookies a response at `url` sets: the jar codec's records merged into an empty jar. */
 const liveSetCookies = (headers: Headers, url: URL): PersonaCookieRecord[] =>

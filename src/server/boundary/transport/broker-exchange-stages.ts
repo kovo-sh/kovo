@@ -5,6 +5,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
@@ -128,7 +129,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         ...{ runKey: scopeRunKey, handle: personaHandle, lane: req.lane ?? null },
         ...{ isolated: isolatedKey !== null, method: lease.method, origin: s.url.origin },
         ...{
-          template: routeCircuitKey(s.url.origin, s.hopRouteTemplate),
+          template: routeCircuitKey(requireCanonicalOrigin(s.url.origin), s.hopRouteTemplate),
           pathname: s.url.pathname,
         },
       },
@@ -365,7 +366,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       },
       personaKey: personaSessionKeeperKey(runKey, personaHandle, isolatedKey),
       pathAndQuery: `${s.url.pathname}${s.url.search}`,
-      template: routeCircuitKey(s.url.origin, s.hopRouteTemplate),
+      template: routeCircuitKey(requireCanonicalOrigin(s.url.origin), s.hopRouteTemplate),
       mutating: this.isMutatingMethod(method, req.body),
       status: s.response.status,
       wireCookies: {

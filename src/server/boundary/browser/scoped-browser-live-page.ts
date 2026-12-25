@@ -12,6 +12,7 @@
  * refused request (stamped with Chromium's own `Page.frameRequestedNavigation` classification of root attempts) and
  * every delivered submit (`xhr` / `fetch`, non-read) response on the lease clock.
  */
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
@@ -511,7 +512,8 @@ export async function openIsolatedLivePage(
     signal.throwIfAborted()
 
     const latch = new LiveFailureLatch()
-    const scopeOrigin = (): string => navigation?.origin ?? 'about:blank'
+    const scopeOrigin = (): CanonicalOrigin | 'about:blank' =>
+      navigation === null ? 'about:blank' : requireCanonicalOrigin(navigation.origin)
     const guards: Omit<LivePageGuards, 'activate'> = {
       scrub,
       screenValue: (value, what) => {
@@ -710,7 +712,7 @@ export async function openIsolatedLivePage(
         admitVisitSecrets(secrets, jarMirrorSecrets(delta))
         // One mirror at a time: a slower earlier delta never re-sets a cookie a later one cleared.
         mirroring = mirroring
-          .then(() => mirrorJarDelta(ctx, delta, origin))
+          .then(() => mirrorJarDelta(ctx, delta, requireCanonicalOrigin(origin)))
           .catch((error: unknown) => latch.record(error))
       })
     }

@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -36,7 +37,7 @@ function logoutWorkerClones(execution: Execution, assignmentId: string): number 
   return loggedOut
 }
 
-const APP_ORIGIN = 'https://app.example.test'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
 
 function makeStorage(t: { after(fn: () => void): void }): Store {
@@ -563,7 +564,7 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
     approvalPolicy: 'auto_review',
   })
   approveScopeForRun(storage, emptyAllowlist.runId)
-  const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, 'http://127.0.0.1:41234')
+  const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, requireCanonicalOrigin('http://127.0.0.1:41234'))
   assert.equal(
     labGrant.sandboxWriteAllowlist,
     undefined,

@@ -3,6 +3,7 @@
  * `hopCustody`, must route local-lab Tier-3 state changes through `authorizeStateChange` so a `shared_explore` hop's
  * destructive write is refused with a typed, evented refusal, while an `isolated_prove` hop stays auto-approved.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -12,7 +13,7 @@ import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import type { Run } from '../src/server/store.ts'
 
-const LAB_ORIGIN = 'http://127.0.0.1:4013'
+const LAB_ORIGIN = requireCanonicalOrigin('http://127.0.0.1:4013')
 
 function labGrant() {
   const events: { kind: string; meta: Record<string, unknown> }[] = []

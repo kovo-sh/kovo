@@ -36,6 +36,7 @@ import {
   stripBracketsAndZone,
   toValidatedIpLiteral,
   type ValidatedIpLiteral,
+  type CanonicalOrigin,
 } from '../../core/ports/floor-and-load.ts'
 
 export { isLocalLabAutoApprovalOrigin }
@@ -47,7 +48,7 @@ export { isLocalLabAutoApprovalOrigin }
  * `fd00::/8` literal (never the AWS IPv6 IMDS `fd00:ec2::254`). Metadata names/addresses, link-local, and every
  * public FQDN or address stay refused.
  */
-export function isLocalLabRedirectTargetOrigin(origin: string): boolean {
+export function isLocalLabRedirectTargetOrigin(origin: CanonicalOrigin): boolean {
   if (isLocalLabAutoApprovalOrigin(origin)) return true
   let url: URL
   try {
@@ -197,7 +198,7 @@ export function evaluatePolicyStage(input: Tier3ApprovalInput): Tier3ApprovalEva
  * otherwise only the live lease check applies. Returns `null` when no lease authorizes the request.
  */
 export function matchOperatorLease(input: {
-  origin: string
+  origin: CanonicalOrigin
   pathAndQuery: string
   personaHandle: string | null
   facts: ApprovalRequestFacts
@@ -451,7 +452,7 @@ export function applyAlwaysAskPolicy(
  * `isolated_prove` round never reaches this predicate.
  */
 export function sharedReconStateChangeRefusal(
-  origin: string,
+  origin: CanonicalOrigin,
   facts: ApprovalRequestFacts,
   pathAndQuery: string,
   disposableTarget: DisposableTargetAttestation = NOT_DISPOSABLE_TARGET,

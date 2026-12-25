@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -14,7 +15,7 @@ import type { AdmissionGrant } from '../src/server/boundary/transport/request-ad
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
-const APP_ORIGIN = 'https://app.example.com'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.com')
 const IDP_ORIGIN = 'https://idp.example.com'
 const CDN_ORIGIN = 'https://cdn.example.com'
 const EVIL_ORIGIN = 'https://evil.example.net'

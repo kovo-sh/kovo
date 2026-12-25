@@ -5,7 +5,11 @@
 import { normalizeHostname } from '../../public-suffix.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
+import {
+  stripBracketsAndZone,
+  requireCanonicalOrigin,
+  whenCanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { EgressDeniedError, isLoopbackLiteral, warnIfEnvProxyEnabled } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
@@ -235,7 +239,7 @@ export class CredentialTransport {
     const verdict = policy.evaluateEgress({ origin: parsed.origin, method: 'GET', url: parsed })
     if (!verdict.allowed) throw new PersonaAuthError('ORIGIN_REFUSED', `${label} ${verdict.reason}`)
     const exactAllowlisted = policy.isExactAllowlisted(parsed.origin)
-    const labOrigin = isLabCredentialOrigin(policy, parsed.origin)
+    const labOrigin = isLabCredentialOrigin(policy, requireCanonicalOrigin(parsed.origin))
     // An injected transport without an injected resolver is an embedding/test seam: Kovo
     // cannot observe or pin that transport's DNS, so resolution is the injector's contract.
     // Production (default EgressGateway) always resolves and pins.
@@ -291,7 +295,8 @@ export class CredentialTransport {
         return false
       }
     })
-    const grant = { exactAllowlisted, labOrigin: isLabCredentialOrigin(policy, origin) }
+    const isLabOrigin = whenCanonicalOrigin(o => isLabCredentialOrigin(policy, o))
+    const grant = { exactAllowlisted, labOrigin: isLabOrigin(origin) }
     const safe =
       addresses.length > 0 &&
       addresses.every(address => isCredentialAddressAdmitted(address, grant))

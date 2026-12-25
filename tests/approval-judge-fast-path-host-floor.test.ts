@@ -4,6 +4,7 @@
  * floor keeps the zero-LLM fast path only for safe methods and verified read-only GraphQL; an
  * unauthenticated empty-body POST is mutating by method and always reaches the Safety Judge.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -15,7 +16,7 @@ import { evaluateRouteAndFastPathStage } from '../src/server/boundary/transport/
 import type { ApprovalRiskLevel } from '../src/server/boundary/transport/approval-judge-types.ts'
 import { detectMethodOverride } from '../src/server/core/scope/policy.ts'
 
-const ORIGIN = 'https://app.example.com'
+const ORIGIN = requireCanonicalOrigin('https://app.example.com')
 const PATH = '/api/actions/probe-0001'
 
 function emptyBodyPost(overrides: Partial<Tier3ApprovalInput> = {}): Tier3ApprovalInput {

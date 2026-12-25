@@ -6,6 +6,7 @@
  * its own `describe` block with its original cases and assertions unchanged.
  */
 
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
@@ -69,7 +70,7 @@ import {
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
-  const APP_ORIGIN = 'https://app.r2-01.example'
+  const APP_ORIGIN = requireCanonicalOrigin('https://app.r2-01.example')
   const PUBLIC_ADDR = { address: '93.184.216.34', family: 4 as const }
 
   function makeBrokerGrant(origin: string): Grant {
@@ -506,7 +507,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
   // D. Fast-path parity: duplicate top-level JSON keys, compressed bodies, and over-cap bodies.
   // ============================================================================
 
-  const PUBLIC_ORIGIN = 'https://app.example.com'
+  const PUBLIC_ORIGIN = requireCanonicalOrigin('https://app.example.com')
   const PUBLIC_ADDRESS = '93.184.216.34'
 
   type WireRequest = { method: string; path: string; body?: string }

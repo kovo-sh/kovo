@@ -2,6 +2,7 @@
  * Origin scope-hop admission and budget hooks of `RequestAdmissionEngine` (`request-admission.ts`).
  * Plain functions over {@link AdmissionEngineCore}: the engine class is the only owner of state.
  */
+import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CapabilityTier } from '../../../domain.ts'
 import {
   canonicalPathAndQuery,
@@ -62,7 +63,7 @@ export function effectiveScopePolicyFor(
 
 export function checkExplicitDenylist(
   options: RequestAdmissionEngineOptions,
-  origin: string,
+  origin: CanonicalOrigin,
   pathAndQuery: string,
 ): { matchedRule: string; reason: string } | null {
   const denylist = options.explicitDenylist
@@ -150,7 +151,15 @@ export function admitScopeHop(
     )
   }
   const effectiveCanonical = canonical ?? normalizedPath
-  const grantedLoopback = isGrantedLoopbackOrigin(normalizedOrigin, o =>
+  const origin = toCanonicalOrigin(normalizedOrigin)
+  if (origin === null) {
+    return fail(
+      'out_of_scope',
+      'grant_scope',
+      'Destination is outside the current assignment scope.',
+    )
+  }
+  const grantedLoopback = isGrantedLoopbackOrigin(origin, o =>
     isOriginInGrantScope(grant, o),
   )
   const safeUrl = allowRawWirePath
@@ -181,7 +190,7 @@ export function admitScopeHop(
       'Destination is outside the current assignment scope.',
     )
   }
-  if (checkExplicitDenylist(core.options, normalizedOrigin, effectiveCanonical)) {
+  if (checkExplicitDenylist(core.options, origin, effectiveCanonical)) {
     return fail(
       'explicit_denylist',
       'explicit_denylist',
@@ -189,7 +198,7 @@ export function admitScopeHop(
     )
   }
 
-  if (options.redirectHop && localLab && !isLocalLabRedirectTargetOrigin(normalizedOrigin)) {
+  if (options.redirectHop && localLab && !isLocalLabRedirectTargetOrigin(origin)) {
     return fail(
       'local_lab_redirect_escape',
       'local_lab_containment',
@@ -234,7 +243,7 @@ export function admitScopeHop(
       )
     }
   }
-  if (!isOriginInGrantScope(grant, normalizedOrigin, effectiveScopePolicy)) {
+  if (!isOriginInGrantScope(grant, origin, effectiveScopePolicy)) {
     return fail(
       'out_of_scope',
       'grant_scope',

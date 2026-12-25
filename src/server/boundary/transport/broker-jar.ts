@@ -4,6 +4,11 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import {
+  toCanonicalOrigin,
+  requireCanonicalOrigin,
+  type CanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
@@ -207,7 +212,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
         if (meta.origin === origin) tokens.delete(digest)
       if (tokens.size === 0) this.ephemeralTokenDigestsByRun.delete(runId)
     }
-    const originHost = URL.canParse(origin) ? new URL(origin).hostname : ''
+    const reached = toCanonicalOrigin(origin)
+    const originHost = reached === null ? '' : new URL(reached).hostname
     let jars = 0
     let cookies = 0
     let csrfTokens = 0
@@ -216,7 +222,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       const before = cookies + csrfTokens
       const purged: JarCookieWrite[] = []
       for (const [ck, c] of jar.cookies) {
-        if (!jarReaches(c, origin, originHost)) continue
+        if (reached === null || !jarReaches(c, reached, originHost)) continue
         this.releaseJarSecretSlot(jar, `cookie:${ck}`)
         purged.push({ kind: 'delete', key: ck })
       }
@@ -410,7 +416,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     if (this.csrfGeneration <= sinceGeneration) return
     restampCsrfPairsSince(jar, sinceGeneration)
     const bindOpts = { storage, wasMutating: false, retiredSecrets: [], transientSecrets: [] }
-    this.adoptRoundCsrfPair(jar, url.origin, bindOpts)
+    this.adoptRoundCsrfPair(jar, requireCanonicalOrigin(url.origin), bindOpts)
     extraSecrets.push(...bindOpts.retiredSecrets, ...bindOpts.transientSecrets)
   }
 
@@ -421,7 +427,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
    * later round clones start paired instead of token-less. A baseline token is never overwritten, the baseline key
    * carries the round's persona (no cross-persona flow), and sibling rounds are never written.
    */
-  private adoptRoundCsrfPair(round: SessionJar, origin: string, bindOpts: CsrfBindOpts): void {
+  private adoptRoundCsrfPair(round: SessionJar, origin: CanonicalOrigin, bindOpts: CsrfBindOpts): void {
     if (round.roundBaseKey === null || round.persona === undefined) return
     if (jarTeardownAtSettle(round, this.latestScopeRevisionByRun.get(round.runId) ?? 0) !== null)
       return

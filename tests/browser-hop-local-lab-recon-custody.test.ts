@@ -6,6 +6,7 @@
  * Playwright page (the allowed headless-driver edge) and a real `RequestBroker` dialing a `127.0.0.1` loopback target
  * that counts the methods reaching it; hermetic, `$0`, <1s.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -168,7 +169,7 @@ describe('kovo.browser page hops carry their shared explore round custody', () =
 
     // Clean twin: the guard refuses this exact write when the hop is stamped `shared_explore` (the `kovo.http` path).
     const stamped = authorizeStateChange({
-      origin: TARGET,
+      origin: requireCanonicalOrigin(TARGET),
       method: 'DELETE',
       pathAndQuery: '/api/items/seeded-1',
       context: { hopCustody: 'shared_explore' },

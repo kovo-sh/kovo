@@ -10,6 +10,7 @@
  *    unscannable bodies) are classified structural / override-risk everywhere, escalate to
  *    approval, and NEVER satisfy a durable POST route lease (`checkLease`) under ANY policy.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ApprovalPolicy } from '../src/domain.ts'
@@ -30,7 +31,7 @@ import {
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
-const APP_ORIGIN = 'https://app.example.test'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const RUN_ID = 'run-r3h1-verify'
 const TENANT_TAG = tenantTagForRun(RUN_ID)
 
