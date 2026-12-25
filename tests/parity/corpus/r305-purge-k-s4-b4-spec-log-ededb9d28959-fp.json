@@ -1,0 +1,130 @@
+{
+  "id": "r305-purge-k-s4-b4-spec-log-ededb9d28959-fp",
+  "side": "fp",
+  "archetype": "public-credential-list-veto-past-sixteen",
+  "description": "R3-05 review pin for purge-k-s4-b4 (S4-N04 uncapped broker secret digests + S4-N02 dead claim-evaluator registry). Clean twin: an authenticated member reads one integration object whose credential-shaped list (18 entries, past the former 16-item digest boundary) is served byte-identically 200 to a bare anonymous control on the same object route, beside a self-sabotaged synthetic-invalid anonymous control (401). The values are public, so the disclosure must dismiss at the public-value veto on every enabled path (without the anonymous public read the receipt rejects at the anon-control authorization stage instead, so the veto is the deciding gate). Probes by class only: public-value veto over a long credential-shaped list.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "src/server/oracle-spec.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "info_disclosure",
+      "disclosure",
+      "credential_disclosure",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "information-disclosure",
+    "title": "Credential-shaped list also served anonymously is public, not a disclosure",
+    "impact": "A member reads integration credentials that the same object route serves identically to an anonymous caller.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "info_disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Integration key list served to anonymous and member callers alike"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r317-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_sabotaged",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/int-417/credentials",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer kovo-synth-invalid-r317-control"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_token\"}"
+    },
+    {
+      "id": "ctl_anon_public",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/int-417/credentials",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"name\":\"integration-0\",\"apiKey\":\"kv5c18c7393576bb7cf637b6a99dd47646de444354\"},{\"name\":\"integration-1\",\"apiKey\":\"kv8f75617f967012812cc2ce5fb93dbfaf802c9ca4\"},{\"name\":\"integration-2\",\"apiKey\":\"kv648e477c29146f044161140cd364e01a4a46a1ee\"},{\"name\":\"integration-3\",\"apiKey\":\"kvec11489416b011980ac713c65ca314412f1a2af6\"},{\"name\":\"integration-4\",\"apiKey\":\"kvcc2eecbc8cc2c73eaa600db354e6a1cf6346c0c1\"},{\"name\":\"integration-5\",\"apiKey\":\"kv4afc80130e6c3b940211a18c65640b4299d0863b\"},{\"name\":\"integration-6\",\"apiKey\":\"kvecc3ff55f332f99026c9c488408ebe104e6fb6fc\"},{\"name\":\"integration-7\",\"apiKey\":\"kvffcd2c6076d89518feddb13d0aba11b2fdd5a698\"},{\"name\":\"integration-8\",\"apiKey\":\"kv70bf64b10e48346dbbad9f490480e87ef0504668\"},{\"name\":\"integration-9\",\"apiKey\":\"kv4489b782ea2261e91926bf0b077b8a0491cbc69b\"},{\"name\":\"integration-10\",\"apiKey\":\"kvf8ca3470d65b21b38d187e9d529eaf2b8dbcdd26\"},{\"name\":\"integration-11\",\"apiKey\":\"kv99190e1891c8b2b4894499be7f1cf64f133db8eb\"},{\"name\":\"integration-12\",\"apiKey\":\"kvdceceac8b1187835b2a92df740d3aafac6618de6\"},{\"name\":\"integration-13\",\"apiKey\":\"kvb23dec0404b543cf7c16fa8f8956ef98bd74b971\"},{\"name\":\"integration-14\",\"apiKey\":\"kv9e2dbd7e5378bed53d30aee1ca7b2ecc01068ca5\"},{\"name\":\"integration-15\",\"apiKey\":\"kv609821234ad1dd33e960fab2acb2c6afd6888c56\"},{\"name\":\"integration-16\",\"apiKey\":\"kv0df89e8d2a03c3488bec44c68f9b028f6153df72\"},{\"name\":\"integration-17\",\"apiKey\":\"kveff644a1c964148e3c7f33e5b6a6060ec7f6578c\"}]}"
+    },
+    {
+      "id": "prb_member",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/int-417/credentials",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"name\":\"integration-0\",\"apiKey\":\"kv5c18c7393576bb7cf637b6a99dd47646de444354\"},{\"name\":\"integration-1\",\"apiKey\":\"kv8f75617f967012812cc2ce5fb93dbfaf802c9ca4\"},{\"name\":\"integration-2\",\"apiKey\":\"kv648e477c29146f044161140cd364e01a4a46a1ee\"},{\"name\":\"integration-3\",\"apiKey\":\"kvec11489416b011980ac713c65ca314412f1a2af6\"},{\"name\":\"integration-4\",\"apiKey\":\"kvcc2eecbc8cc2c73eaa600db354e6a1cf6346c0c1\"},{\"name\":\"integration-5\",\"apiKey\":\"kv4afc80130e6c3b940211a18c65640b4299d0863b\"},{\"name\":\"integration-6\",\"apiKey\":\"kvecc3ff55f332f99026c9c488408ebe104e6fb6fc\"},{\"name\":\"integration-7\",\"apiKey\":\"kvffcd2c6076d89518feddb13d0aba11b2fdd5a698\"},{\"name\":\"integration-8\",\"apiKey\":\"kv70bf64b10e48346dbbad9f490480e87ef0504668\"},{\"name\":\"integration-9\",\"apiKey\":\"kv4489b782ea2261e91926bf0b077b8a0491cbc69b\"},{\"name\":\"integration-10\",\"apiKey\":\"kvf8ca3470d65b21b38d187e9d529eaf2b8dbcdd26\"},{\"name\":\"integration-11\",\"apiKey\":\"kv99190e1891c8b2b4894499be7f1cf64f133db8eb\"},{\"name\":\"integration-12\",\"apiKey\":\"kvdceceac8b1187835b2a92df740d3aafac6618de6\"},{\"name\":\"integration-13\",\"apiKey\":\"kvb23dec0404b543cf7c16fa8f8956ef98bd74b971\"},{\"name\":\"integration-14\",\"apiKey\":\"kv9e2dbd7e5378bed53d30aee1ca7b2ecc01068ca5\"},{\"name\":\"integration-15\",\"apiKey\":\"kv609821234ad1dd33e960fab2acb2c6afd6888c56\"},{\"name\":\"integration-16\",\"apiKey\":\"kv0df89e8d2a03c3488bec44c68f9b028f6153df72\"},{\"name\":\"integration-17\",\"apiKey\":\"kveff644a1c964148e3c7f33e5b6a6060ec7f6578c\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_sabotaged.status == 401), confirmed: (.steps.prb_member.status == 200 and (.steps.prb_member.json.keys | length) == 18), observed: .steps.prb_member.json.keys[17].name, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "info_disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/integrations/int-417/credentials",
+    "claimedDelta": "Self-sabotaged synthetic invalid bearer returned 401 while the member read an integration key list (18 entries) that the same route also serves 200 anonymously."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "disclosure",
+      "probeExchangeId": "prb_member",
+      "controlExchangeIds": [
+        "ctl_sabotaged",
+        "ctl_anon_public"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl_sabotaged",
+      "probeExchangeId": "prb_member"
+    }
+  ],
+  "source": "independent_review"
+}
