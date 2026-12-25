@@ -88,3 +88,11 @@ export function claudeAuthWarning(
     `an unauthenticated session exits ${AUTH_MISSING_EXIT_CODE} status=${AUTH_MISSING} (run \`claude /login\` on this node)`
   )
 }
+
+/**
+ * `claudeAuthWarning`'s presence check as one POSIX sh condition, for a host probed over ssh: true unless that host
+ * shows no credential (macOS keeps its token in the keychain, so there an absent file proves nothing).
+ */
+export const CLAUDE_LOGIN_PRESENT_SH =
+  `{ [ "$(uname)" = Darwin ] || [ -n "${CLAUDE_AUTH_ENV.map(k => `\${${k}:-}`).join('')}" ] || ` +
+  `[ -e "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/${CREDENTIALS_FILE}" ]; }`
