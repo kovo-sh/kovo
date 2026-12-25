@@ -93,6 +93,10 @@ export function spawnAsync(
       ...('signal' in options ? { signal: options.signal } : { timeout: options.timeout }),
       stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
+    // A child may exit without reading its stdin: that EPIPE is no failure (as in `spawnSync`), its exit status decides.
+    child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE' && error.code !== 'ECONNRESET') reject(error)
+    })
     child.stdin?.end(options.input)
     let stdout = ''
     let stderr = ''

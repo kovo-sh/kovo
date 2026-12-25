@@ -175,3 +175,8 @@ test('hard gate: requires signed-out 401, a runId and run page 200, and fails cl
     assert.notEqual((await gate(input)).status, 0, `${name} must fail the smoke gate`)
   }
 })
+
+test('a child that exits without reading its input settles on its exit status, never on EPIPE', async t => {
+  const r = await bash(t, ['-c', 'exec 0<&-; exit 7'], {}, 'x'.repeat(4 << 20))
+  assert.equal(r.status, 7)
+})
