@@ -18,6 +18,7 @@ Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manage
 
 - Treat `local` + headless `kovo-worker-1..3` as one **compute pool** (`local` only where `compute-pool.json` enables it; a parked `local` fails closed with `LOCAL_POOL_DISABLED`, so use `--pool remote` plus `--attach`) (`kovo-worker-3` admits only merge-gate work: `NODE_ROLE_ASSIGNMENTS` in `scripts/lib/pool-profiles.mjs`); never pick hosts by hand or invent a static `--max-parallel N`.
 - **Mandatory pre-flight:** run `node scripts/pool-scheduler.mjs status` (`--json`) before heavy batches/scans/gates and place with `--pool auto` / `--remote-gate auto` (live + predicted headroom, `POOL_WAIT` backpressure, `POOL_FLOOR` anti-thrash; [`reference.md` §1](reference.md#1-multi-node-compute-pool-topology--workload-routing)).
+- **No tests on the Pino host:** never run `node --test`, e2e suites or gate checks on kovo-devbox (the Pino host), including from sub-agents; run them with `node scripts/kovo-dispatch.mjs --pool remote --mode ops`.
 - **Transport invariant:** committed `HEAD` in via SSH-stdin `git bundle` only; ephemeral `0600` credentials via SSH stdin wiped on `EXIT`; secret-free bundles/JSON/SQLite out; merges & `main` ref updates stay local only.
 
 ## 2. 20× faster inner loop (canonical 4-rung ladder)
