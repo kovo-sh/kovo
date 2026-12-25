@@ -7,6 +7,7 @@
  *   - `mergeOutcome()` / `preEnqueueMerge()`: the merge record of a finished merge child / a failed pre-enqueue check;
  *   - `mergeFailureDetail()`: the row `detail` of a merge that did not land.
  */
+import { redact } from './log-redact.mts'
 import { closeExit, exitFault, exitStatus } from './merge-infra-verdict.mts'
 import { isNoVerdictRecord } from './merge-train-terminal-state.mts'
 import { MERGE_STATUS } from './merge-status.mts'
@@ -61,13 +62,6 @@ export function mergeStatusLine(r: MergeChildOutput, prefix: string): string {
   return line.slice(0, 400)
 }
 
-const SECRET_RES = [
-  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g,
-  /\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{12,}/g,
-  /\b(?:AKIA|ASIA)[A-Z0-9]{12,}/g,
-  /\b(Bearer|token|apikey|api_key|password|secret)([=:\s]+)\S+/gi,
-  /\b[A-Za-z0-9+/_-]{48,}={0,2}/g,
-]
 const SIGNAL_RE =
   /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
 const FAILED_PHASES_PREFIX = 'worker-gate: FAILED_PHASES='
@@ -91,10 +85,13 @@ export function extractMergeErrorSummary(
   const seen = new Set<string>()
   const out: string[] = []
   for (const raw of (picked.length ? picked : lines).slice(-4 * maxLines)) {
-    let l = raw
-    for (const re of SECRET_RES)
-      l = l.replace(re, (m, k, sep) => (sep ? `${k}${sep}<redacted>` : '<redacted>'))
-    l = l.length > MAX_SUMMARY_LINE_CHARS ? `${l.slice(0, MAX_SUMMARY_LINE_CHARS - 1)}…` : l
+    const clean = redact(raw)
+    // Phase lines are parsed back label by label: never clipped.
+    const isPhaseLine = clean.startsWith(FAILED_PHASES_PREFIX) || COLLATERAL_PHASES_RE.test(clean)
+    const l =
+      !isPhaseLine && clean.length > MAX_SUMMARY_LINE_CHARS
+        ? `${clean.slice(0, MAX_SUMMARY_LINE_CHARS - 1)}…`
+        : clean
     if (seen.has(l)) continue
     seen.add(l)
     out.push(l)
