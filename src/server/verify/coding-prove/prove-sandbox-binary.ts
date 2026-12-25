@@ -420,8 +420,13 @@ export function realmGuard(membrane: ProveRealmMembrane) {
     }
 }
 
+/** Compiled once per process: a `Script` holds no realm state, each round realm evaluates it afresh. */
+const REALM_BINARY = new Script(REALM_BINARY_SOURCE, {
+  filename: 'kovo-sandbox-binary.js',
+})
+
 /**
- * Compile the binary globals into `sandbox` (after the realm toolkit) and return them for installation. The bridge
+ * Evaluate the binary globals in `sandbox` (after the realm toolkit) and return them for installation. The bridge
  * is the only host surface the realm classes reach; every value it returns crosses `membrane.toRealm`.
  */
 export function installProveBinaryRealm(
@@ -430,9 +435,7 @@ export function installProveBinaryRealm(
 ): Record<string, unknown> {
   const guard = realmGuard(membrane)
   const bridge: Record<string, unknown> = {}
-  const factory = new Script(REALM_BINARY_SOURCE, {
-    filename: 'kovo-sandbox-binary.js',
-  }).runInContext(sandbox) as (b: object) => Record<string, unknown>
+  const factory = REALM_BINARY.runInContext(sandbox) as (b: object) => Record<string, unknown>
   const globals = factory(bridge)
   Object.assign(bridge, {
     bytesFrom: guard((text: string, encoding: string) => Buffer.from(text, encodingOf(encoding))),

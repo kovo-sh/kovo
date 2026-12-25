@@ -14,8 +14,8 @@
 import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { type Context, Script } from 'node:vm'
-import { type ProveRoundClock, settleFromRealm } from './prove-realm-microtasks.ts'
+import type { Context } from 'node:vm'
+import { type ProveRoundClock, REALM_PROMISE, settleFromRealm } from './prove-realm-microtasks.ts'
 import { scriptFreeDataOf, trapFreeChain } from './prove-realm-snapshot.ts'
 import {
   runSettlePoll,
@@ -224,7 +224,7 @@ export function createRoundCallGate(opts: {
   readonly scriptSignal: AbortSignal
   readonly onCounter: Counter
 }): <T>(op: (signal: AbortSignal) => Promise<T> | T) => Promise<T> {
-  const VmPromise = new Script('Promise').runInContext(opts.vmContext) as PromiseConstructor
+  const VmPromise = REALM_PROMISE.runInContext(opts.vmContext) as PromiseConstructor
   return <T>(op: (signal: AbortSignal) => Promise<T> | T): Promise<T> => {
     const signal = effectiveRoundSignal(opts.scriptSignal)
     if (signal.aborted) {

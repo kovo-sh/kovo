@@ -599,8 +599,13 @@ const REALM_DOM_SOURCE = String.raw`'use strict';
   return { DOMParser, FormData }
 }`
 
+/** Compiled once per process: a `Script` holds no realm state, each round realm evaluates it afresh. */
+const REALM_DOM = new Script(REALM_DOM_SOURCE, {
+  filename: 'kovo-sandbox-dom.js',
+})
+
 /**
- * Compile the DOM shims into `sandbox` (after the binary realm, whose `FormData` / `File` it extends) and return the
+ * Evaluate the DOM shims in `sandbox` (after the binary realm, whose `FormData` / `File` it extends) and return the
  * globals to install: `DOMParser` and the form-aware `FormData` (a subclass: its body carrier is the base snapshot).
  */
 export function installProveDomRealm(
@@ -610,9 +615,11 @@ export function installProveDomRealm(
 ): Record<string, unknown> {
   const guard = realmGuard(membrane)
   const bridge: Record<string, unknown> = {}
-  const factory = new Script(REALM_DOM_SOURCE, { filename: 'kovo-sandbox-dom.js' }).runInContext(
-    sandbox,
-  ) as (b: object, base: unknown, file: unknown) => Record<string, unknown>
+  const factory = REALM_DOM.runInContext(sandbox) as (
+    b: object,
+    base: unknown,
+    file: unknown,
+  ) => Record<string, unknown>
   const dom = factory(bridge, binary['FormData'], binary['File'])
   // Round-scoped handle table: it lives in this realm's bridge closure and dies with the realm.
   const handles: (LdNode | undefined)[] = []

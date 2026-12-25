@@ -34,7 +34,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
@@ -199,9 +199,10 @@ function taggedArms(fx: CorpusFixture): MarkedArms {
  * The proof script: the recorded transcript in order, the fixture's probe / control / setup marked ONCE. A v8 family
  * fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers (control
  * legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays its
- * method, path and body.
+ * method, path and body. The text is the fixture's alone: the variant's witness is a call argument (`variantArgs`), so
+ * the variants of one fixture are re-proofs of one script, as a live author retries one.
  */
-function replayScript(fx: CorpusFixture, v: Variant): string {
+function replayScript(fx: CorpusFixture): string {
   const v8 = v8CandidateArms(fx)
   const calls = fx.exchanges.map(e => ({
     persona: e.persona ?? ANON,
@@ -221,7 +222,7 @@ function replayScript(fx: CorpusFixture, v: Variant): string {
     `probe: rs[${probe}]`,
     ...(control >= 0 ? [`control: rs[${control}]`] : []),
     ...(setup >= 0 ? [`setup: rs[${setup}]`] : []),
-    ...(v.kind === 'declared' ? [`witness: { kind: ${JSON.stringify(v.of)} }`] : []),
+    '...kovo.args',
   ]
   return [
     `const calls = ${JSON.stringify(calls)};`,
@@ -230,6 +231,10 @@ function replayScript(fx: CorpusFixture, v: Variant): string {
     `await kovo.prove({ ${slots.join(', ')} });`,
   ].join('\n')
 }
+
+/** The variant as the proof call's `args`: the `kovo.prove` witness it declares, or nothing. */
+const variantArgs = (v: Variant): Record<string, unknown> =>
+  v.kind === 'declared' ? { witness: { kind: v.of } } : {}
 
 export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
   const factLog = new HostFactLog()
@@ -304,7 +309,8 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
   })
   const out = await host.runProofScript({
     oracle: UNIVERSAL_PROVE_ORACLE,
-    script: replayScript(fx, v),
+    script: replayScript(fx),
+    args: variantArgs(v),
   })
   const rejected = /^universal candidates rejected \(([^)]*)\)/m.exec(out.hint ?? '')?.[1]
   const lines =
@@ -357,8 +363,10 @@ const candidateConfirmed = (r: RoundRow): boolean =>
   )
 
 /**
- * Register shard `shardFileUrl`'s pins: one test per variant, replaying the shard's FP fixtures in-process and in
- * sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round against its round clock).
+ * Register shard `shardFileUrl`'s pins: one test per variant over the shard's FP fixtures, replayed once in-process and
+ * in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round against its round clock).
+ * The replay walks fixture by fixture, every variant of one in a row: they share its script, so the host's static
+ * preflight checks each script once instead of once per variant.
  */
 export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const file = basename(fileURLToPath(shardFileUrl))
@@ -370,10 +378,13 @@ export function defineCrossOracleParityShard(shardFileUrl: string): void {
       assert.ok(Number.isInteger(shard) && shard < shards, `${file}: shard ${shard} of ${shards}`)
       assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)
     })
-    for (const v of VARIANTS)
-      test(`${variantName(v)}: 0 confirmed rounds, 0 confirming candidates`, async t => {
-        const rows: RoundRow[] = []
-        for (const fx of own) rows.push(await replayRound(fx, v))
+    const rowsOf = new Map<Variant, RoundRow[]>(VARIANTS.map(v => [v, []]))
+    before(async () => {
+      for (const fx of own)
+        for (const [v, rows] of rowsOf) rows.push(await replayRound(fx, v))
+    })
+    for (const [v, rows] of rowsOf)
+      test(`${variantName(v)}: 0 confirmed rounds, 0 confirming candidates`, t => {
         assert.equal(rows.length, own.length)
         const fp = rows.filter(r => r.confirmed || candidateConfirmed(r))
         assert.deepEqual(
