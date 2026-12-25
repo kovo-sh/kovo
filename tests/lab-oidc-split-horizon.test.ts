@@ -14,10 +14,7 @@ import { after, before, describe, test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import type { AuthAdapter, AuthAdapterRegistry } from '../src/server/boundary/auth/spi.ts'
-import { createCustodyVault } from '../src/server/boundary/custody/spi.ts'
-import type { CustodyVault } from '../src/server/boundary/custody/spi.ts'
-import type { BoundaryStore } from '../src/server/core/ports/boundary-storage.ts'
+import type { EgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { bindLiveSeamCrossSiteOrigin } from '../src/server/engine/live-seam-browser.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { runLabExtResolverMap } from '../src/server/orchestration/run-session.ts'
@@ -155,102 +152,50 @@ test('Node transport discovery is byte-identical to the container back-channel i
   )
 })
 
-test('PersonaAuthManager completes an OIDC code exchange through mock-idp without host /etc/hosts', async () => {
+/** The egress every credential request and sign-in of a manager goes through. */
+class CredentialEgressManager extends PersonaAuthManager {
+  get credentialEgress(): EgressBoundary {
+    return this.transport.egress
+  }
+}
+
+test('the credential egress of PersonaAuthManager completes an OIDC code exchange through mock-idp without host /etc/hosts', async () => {
   const etcHostsBefore = readFileSync('/etc/hosts', 'utf8')
-  const persona = {
-    id: 'p1',
-    handle: 'alice',
-    authKind: 'login',
-    secretPath: join(dir, 'secret'),
-    sessionPath: null,
-    loginConfig: { adapter: 'json', loginUrl: `${EXT_ORIGIN}/login` },
-    originAllowlist: [EXT_ORIGIN],
-  }
-  const custody: CustodyVault = createCustodyVault({
-    resolvePersonas: (() =>
-      new Map([[persona.id, persona]])) as unknown as CustodyVault['resolvePersonas'],
-    readLoginCredentials: (() => ({
-      email: 'alice@lab.test',
-      password: 'unused',
-    })) as unknown as CustodyVault['readLoginCredentials'],
+  const egress = new CredentialEgressManager({ labHosts: map }).credentialEgress
+  const discovery = (await (
+    await egress.fetch(`${ISSUER}/.well-known/openid-configuration`)
+  ).json()) as { issuer: string; authorization_endpoint: string; token_endpoint: string }
+  const authorize = new URL(discovery.authorization_endpoint)
+  authorize.search = new URLSearchParams({
+    client_id: 'lab-app',
+    redirect_uri: REDIRECT_URI,
+    response_type: 'code',
+    scope: 'openid email',
+    login_hint: 'alice@lab.test',
+    state: 's1',
+    nonce: 'n1',
+  }).toString()
+  const consent = await egress.fetch(authorize.toString(), { redirect: 'manual' })
+  assert.equal(consent.status, 302)
+  const code = new URL(consent.headers.get('location') ?? '').searchParams.get('code') ?? ''
+  const token = await egress.fetch(discovery.token_endpoint, {
+    method: 'POST',
+    redirect: 'manual',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT_URI,
+      client_id: 'lab-app',
+      client_secret: 'lab-secret',
+    }),
   })
-  let idTokenIss: unknown = null
-  const oidcAdapter: AuthAdapter = {
-    id: 'json',
-    description: 'test OIDC authorization-code adapter',
-    requestKind: 'credential',
-    async authenticate(request, ctx) {
-      const discovery = (await (
-        await ctx.egress.fetch(`${ISSUER}/.well-known/openid-configuration`)
-      ).json()) as {
-        issuer: string
-        authorization_endpoint: string
-        token_endpoint: string
-      }
-      const authorize = new URL(discovery.authorization_endpoint)
-      authorize.search = new URLSearchParams({
-        client_id: 'lab-app',
-        redirect_uri: REDIRECT_URI,
-        response_type: 'code',
-        scope: 'openid email',
-        login_hint: request.email,
-        state: 's1',
-        nonce: 'n1',
-      }).toString()
-      const consent = await ctx.egress.fetch(authorize.toString(), { redirect: 'manual' })
-      assert.equal(consent.status, 302)
-      const code = new URL(consent.headers.get('location') ?? '').searchParams.get('code') ?? ''
-      const token = await ctx.egress.fetch(discovery.token_endpoint, {
-        method: 'POST',
-        redirect: 'manual',
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          code,
-          redirect_uri: REDIRECT_URI,
-          client_id: 'lab-app',
-          client_secret: 'lab-secret',
-        }),
-      })
-      assert.equal(token.status, 200)
-      const { id_token: idToken } = (await token.json()) as { id_token: string }
-      const payload = JSON.parse(
-        Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
-      ) as Record<string, unknown>
-      idTokenIss = payload['iss']
-      assert.equal(discovery.issuer, payload['iss'])
-      return {
-        personaId: request.persona.id,
-        handle: request.persona.handle,
-        adapterUsed: 'json',
-        headerType: 'bearer',
-        pageGets: [],
-      }
-    },
-  }
-  const registry: AuthAdapterRegistry = {
-    get: id => (id === 'json' ? oidcAdapter : undefined),
-    has: id => id === 'json',
-    ids: () => ['json'],
-    with: () => {
-      throw new Error('fixed test registry')
-    },
-  }
-  const store = { project: () => ({ id: 'proj', tenantId: null }) } as unknown as BoundaryStore
-  const manager = new PersonaAuthManager({
-    authAdapters: registry,
-    custodyVault: custody,
-    labHosts: map,
-  })
-  const result = await manager.authenticatePersona(
-    store,
-    'proj',
-    persona.id,
-    undefined,
-    undefined,
-    { persist: false },
-  )
-  assert.equal(result.adapterUsed, 'json')
-  assert.equal(idTokenIss, ISSUER)
+  assert.equal(token.status, 200)
+  const { id_token: idToken } = (await token.json()) as { id_token: string }
+  const payload = JSON.parse(
+    Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
+  ) as Record<string, unknown>
+  assert.equal(payload['iss'], ISSUER)
+  assert.equal(discovery.issuer, ISSUER)
   // A raw subject `login_hint` still logs in, but the issuance ledger stamps it unattested (`legacy_hint`).
   const issued = host.oidc.snapshotIssuanceLedger().records.filter(r => r.sub === 'alice@lab.test')
   assert.deepEqual(

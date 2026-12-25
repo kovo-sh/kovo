@@ -105,7 +105,6 @@ async function signIn(next: SignInAnswer) {
   const result = await runSignInPair(
     manager.deps(),
     {
-      kind: 'credential',
       persona,
       config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/login` },
       email: EMAIL,

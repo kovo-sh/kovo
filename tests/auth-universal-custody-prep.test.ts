@@ -904,7 +904,6 @@ test('browser login on a single-page identifier+password form sends exactly one 
   const result = await runSignInPair(
     deps,
     {
-      kind: 'credential',
       persona,
       config: {
         adapter: 'browser_session',

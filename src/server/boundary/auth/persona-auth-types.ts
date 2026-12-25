@@ -17,7 +17,8 @@ import type {
   PersonaStorageSnapshot,
   ResolvedPersona,
 } from '../custody/vault.ts'
-import type { PersonaLoginAdapter } from '../../../domain.ts'
+import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
+import type { PersonaLoginAdapter, PersonaLoginConfig } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
@@ -325,4 +326,24 @@ export interface PersonaAuthStrategyDeps {
     approvedIdpOrigins?: readonly string[],
     explicitRunId?: string,
   ): { scopePolicy: ScopePolicy; modifiedPaths: string[] }
+}
+
+/** Email+password login request (browser login or headless `json`). */
+export interface CredentialAuthRequest {
+  readonly persona: ResolvedPersona
+  readonly config: PersonaLoginConfig
+  readonly email: string
+  readonly password: string
+  readonly targetOrigin: string
+  /** `local_lab` only for a local-lab project on a lab-enabled server (see `CredentialPlaintextGrant`). */
+  readonly plaintext: CredentialPlaintextGrant
+  /** The lab's registered sign-in identity providers for this persona (`lab-sign-in-providers.ts`). */
+  readonly signIn: PersonaSignIn
+  /** Only a browser login has a page to use; the `json` adapter signs in without one. */
+  readonly afterSignIn: AfterSignIn
+  readonly signal?: AbortSignal | undefined
+  readonly tenantId: string | null
+  readonly persist: boolean
+  /** The qualified header values the project's other personas hold right now (`peerHeaderCredentials`). */
+  readonly peerCredentials: () => ReadonlySet<string>
 }

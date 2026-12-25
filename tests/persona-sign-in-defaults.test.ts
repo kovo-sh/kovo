@@ -62,7 +62,6 @@ test('without a configured login URL the browser login opens the app root', asyn
       runSignInPair(
         deps,
         {
-          kind: 'credential',
           persona,
           config,
           email: 'ada@app-a.test',
