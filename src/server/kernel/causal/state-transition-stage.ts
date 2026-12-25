@@ -610,10 +610,13 @@ function earlyAfterRead(
       const flipped = readCodecPath(after.document, t.fieldPath)
       if (!flipped.ok) return null
       const { binding } = judged
+      const jsonAfter = after.document.kind === 'json'
       return at(arm => {
         const read = ownerRead(p, arm)
         const document = read.kind === 'served' ? read.document : serverErrorDocument(p, arm)
         if (document.kind === 'no_document') return false
+        // `recall-ef2aa2939f`: a whole `5xx` HTML page (undecidable form plane) has no JSON leaf; an HTML readback's may.
+        if (document.kind === 'html_document' && jsonAfter) return false
         // `c60-172660d814`: a read that may be served on the readback's exact request with no decidable document
         // (truncated, duplicate key) may already show the after leaf (fail closed, as `html_dom_text`).
         if (document.kind !== 'json' && document.kind !== 'html_form')
