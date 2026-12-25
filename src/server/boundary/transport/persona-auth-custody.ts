@@ -86,6 +86,7 @@ import {
   PERSONA_LIVENESS_PROBE_CLASS,
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
+import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
 import { sameLivenessRequest } from './persona-liveness-request.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
 import { LiveEgressJudges } from './live-egress-judge.ts'
@@ -335,7 +336,8 @@ export class PersonaAuthCustody {
    * Expired-session signal (`expiry`: its classified reason, so the exchange's own verdict is dead, never `alive`)
    * with no successful refresh: a stale-generation expiry retries with the current credential;
    * otherwise confirm death on the liveness template (paced after an `alive` verdict by the keeper's soft-refresh
-   * interval) corroborated on another known-good GET, quarantine the blamed mutation, adopt an escrowed credential or
+   * interval) corroborated on another known-good GET, fall back to a still-live vault cookie the session jar had
+   * superseded (`clearJar` drops the dead rotation), quarantine the blamed mutation, adopt an escrowed credential or
    * re-mint, else publish ONE degraded event for the current generation (a degraded persona that cannot re-mint is
    * re-probed, cooled). A `403` liveness verdict is reported privilege drift, never death.
    */
@@ -345,6 +347,7 @@ export class PersonaAuthCustody {
     personaHeaders: Record<string, string> | undefined,
     reauth: PersonaReauth | undefined,
     refreshFailed: boolean,
+    clearJar: (vaultHeaders: Record<string, string>) => void,
     host: CustodyHost,
   ): Promise<PersonaRecoveryOutcome> {
     const pk = x.personaKey
@@ -383,6 +386,14 @@ export class PersonaAuthCustody {
     // A persona that cannot re-mint is about to die permanently: corroborate on another known-good GET first.
     if (reauth?.kind !== 'remint' && !(await this.corroborateDeath(x, liveness, host)))
       return NOT_RECOVERED
+    // Only the jar's rotation died so far: the vault's own cookie is judged on the wire before the persona is.
+    if (personaHeaders && jarSupersededVaultCookie(x.wireCookies.sent, personaHeaders)) {
+      clearJar(personaHeaders)
+      if ((await this.gate.probe(x, liveness, null, host)) === 'alive') {
+        this.healed(x, 'liveness_success', null, host)
+        return recoveredWith({ ...personaHeaders })
+      }
+    }
     this.quarantineSuspect(x, liveness, host)
     const lastOk = this.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
     const cause = this.principalTargets.take(x, lastOk, this.generation(pk), host)
