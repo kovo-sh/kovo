@@ -245,7 +245,10 @@ export function createCassetteRecorder(filePath: string, options: CassetteRecord
     return entry
   }
   return {
-    /** `req.turn` is 0-based, the cassette `turnIndex` 1-based. `wire.toolLess`: the request offered no provider tools, so replay serves it as the `<key>#text` turn. */
+    /**
+     * `req.turn` is 0-based, the cassette `turnIndex` 1-based. `wire.toolLess`: the request offered no provider
+     * tools, so replay serves it as the `<key>#text` turn.
+     */
     recordTurn(
       req: Option7TurnRequest, actions: readonly InvestigatorAction[], stopReason = 'stop', wire: { readonly toolLess?: boolean } = {},
     ): CassetteTurnEntry {

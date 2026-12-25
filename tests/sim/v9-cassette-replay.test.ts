@@ -91,7 +91,8 @@ test('cassette unit: record -> SSE-wire replay round-trip, origin port normaliza
         body: JSON.stringify({ note: namedSecret, jwt: syntheticJwt }),
       },
     ], 'toolUse')
-    recorder.recordTurn({ ...stubTurnReq('asset_ledger', 1), messages: [{ role: 'tool', content: JSON.stringify({ exchangeId: 'ex-rec-999' }) }] }, [
+    const recordedResult = { role: 'tool' as const, content: JSON.stringify({ exchangeId: 'ex-rec-999' }) }
+    recorder.recordTurn({ ...stubTurnReq('asset_ledger', 1), messages: [recordedResult] }, [
       { tool: 'verify_finding', exchangeIds: ['ex-rec-999'] },
     ], 'toolUse')
     recorder.recordTurn(stubTurnReq('asset_ledger', 2), [

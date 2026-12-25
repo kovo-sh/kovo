@@ -95,7 +95,7 @@ async function driveSwarm(policy: SynthPolicy, order: readonly string[], recordP
 test('a recorded swarm run loads and replays every conversation without divergence', async () => {
   const path = join(dir, 'swarm.jsonl')
   let served = 0
-  const live: SynthPolicy = { id: 'live', plan: () => bashTurn(`echo live-${++served}`) }
+  const live: SynthPolicy = { id: 'scripted', plan: () => bashTurn(`echo live-${++served}`) }
   const recorded = await driveSwarm(live, CONVERSATIONS, path)
   assert.equal(served, CONVERSATIONS.length * 2)
 
