@@ -9,32 +9,34 @@ Before doing anything heavy, check whether a P0 recall or release wave is live:
 ```bash
 node -e '
 const fs=require("fs"),os=require("os"),p=require("path");const S=process.env.KOVO_STATE_DIR||p.join(os.homedir(),".config/kovo");
-const r=Object.values(JSON.parse(fs.readFileSync(p.join(S,"worker-registry.json"),"utf8")).workers||{}).filter(w=>w.status==="running");
-const q=(()=>{try{return JSON.parse(fs.readFileSync(p.join(S,"merge-train-queue.json"),"utf8")).entries.filter(e=>e.state==="queued"||e.state==="in_flight").length}catch{return 0}})();
+const r=(()=>{try{const j=JSON.parse(fs.readFileSync(p.join(S,"pool-leases.json"),"utf8"));return Object.values(j.leases||j).filter(l=>l.expiresAt>Date.now()&&!/^(merge|pre-enqueue)/.test(l.jobKind)).length}catch{return null}})();
+const q=(()=>{try{return JSON.parse(fs.readFileSync(p.join(S,"merge-train-queue.json"),"utf8")).entries.filter(e=>e.state==="queued"||e.state==="in_flight").length}catch{return null}})();
 const red=fs.existsSync(p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"main-red.lock"));const pr=fs.readFileSync(p.join(S,"priorities.md"),"utf8").split("<!-- AUTO:LIVE-END -->").pop();
-console.log(JSON.stringify({runningWorkers:r.length,mergeReady:q,mainRed:red,p0Open:/\bP0\b|release cut|RELEASE/.test(pr)}))'
+console.log(JSON.stringify({runningWorkers:r,mergeReady:q,mainRed:red,p0Open:/\bP0\b|release cut|RELEASE/.test(pr)}))'
 ```
 
-- **Busy** = any of: `runningWorkers > 0` on a P0 or release stream, `mergeReady > 0`, `mainRed`, or an open P0 / release item in the curated (non-AUTO) part of `priorities.md`. When busy, **defer Playbook B, deep lenses, and fix dispatch to the next 06:00**. Always run the nightly `$0` A–G checks and write their log lines. Never queue hygiene branches ahead of P0 merges or consume P0 merge bandwidth.
+- **Busy** = any of: `runningWorkers > 0` on a P0 or release stream, `mergeReady > 0`, `mainRed`, or an open P0 / release item in the curated (non-AUTO) part of `priorities.md`. `runningWorkers` counts live pool leases; a `null` count means no data, so treat it as busy. When busy, **defer Playbook B, deep lenses, and fix dispatch to the next 06:00**. Always run the nightly `$0` A–G checks and write their log lines. Never queue hygiene branches ahead of P0 merges or consume P0 merge bandwidth.
 - **Never touch** `src/server/kernel/*`, any confirmation-kernel file (`scripts/kernel-manifest.json`), or the telemetry privacy surface (every glob in [`telemetry-privacy.md`](../../rules/telemetry-privacy.md), including `Dockerfile*`). Record flagged items in the ledger as `kernel-review-needed` or `telemetry-owner-needed` and leave the code alone (Playbook I kernel splits ARE the R3-05 lane: `--kernel-review`).
 - Every change lands through the merge train (`kovo-dispatch.mjs` auto-merge, lane P3); never push, never touch `main` directly.
 
 ## Playbook A — Telemetry-grounded velocity retro (daily)
 
-### A1. Structured metrics check (~1s, `$0` LLM, zero raw logs)
+### A1. Structured metrics check (~40s, `$0` LLM, zero raw logs)
 
-Run from a repo checkout (reads `scripts/unwired-baseline.json` and `git`). Parses **only** structured state: `worker-registry.json` fields, one-line `worker-gate:` / `run-fast-tests:` / `run-static-checks:` summary lines from merge logs, and `type` counts plus `swarm` `add` arguments from the room transcript. Never prints bodies, prompts, briefs, diffs, or test output (`unjustified_gemini_spawns` reports worker names only). Set `RETRO_HOURS=168` for weekly. Nightly runs must set `KOVO_ROOM_TRANSCRIPT` (without it `unjustified_gemini_spawns` is `null`). Ops-mode live jobs (`mode: 'ops'`, e.g. `ops:oss-verify-*`) are reported as `opsWorkers` and excluded from exit-42 and straggler metrics.
+Run from a repo checkout (reads `scripts/unwired-baseline.json` and `git`). Parses **only** structured state: the last `[dispatch-worker] DONE` line of each per-run Claude log in `<state>/worker-logs/` (never `worker-registry.json`: workers register on their own node and old rows are pruned), one-line `worker-gate:` / `run-fast-tests:` / `run-static-checks:` summary lines from merge logs, and `type` counts plus `swarm` `add` arguments from the room transcript. Never prints bodies, prompts, briefs, diffs, or test output (`unjustified_gemini_spawns` reports worker names only). Set `RETRO_HOURS=168` for weekly. Nightly runs must set `KOVO_ROOM_TRANSCRIPT` (without it `unjustified_gemini_spawns` is `null`). Ops-mode live jobs (`mode: 'ops'`, e.g. `ops:oss-verify-*`) are reported as `opsWorkers` and excluded from exit-42 and straggler metrics.
 
 ```bash
 node -e "$(cat <<'JS'
 const fs=require('fs'),path=require('path'),cp=require('child_process');
 const S=process.env.KOVO_STATE_DIR||path.join(require('os').homedir(),'.config/kovo');
 const H=+(process.env.RETRO_HOURS||24),T0=Date.now()-H*36e5;
-const q=(a,p)=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(p*s.length))]};
-const Wall=Object.values(JSON.parse(fs.readFileSync(path.join(S,'worker-registry.json'),'utf8')).workers||{})
-  .filter(w=>w.finishedAt&&Date.parse(w.finishedAt)>=T0);
+const q=(a,p)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(p*s.length))]};
+const LD=path.join(S,'worker-logs'),Wall=[];
+for(const f of fs.existsSync(LD)?fs.readdirSync(LD):[]){const lp=path.join(LD,f);if(!/^batch-.*\.log$/.test(f)||fs.statSync(lp).mtimeMs<T0)continue;
+  const l=(fs.readFileSync(lp,'utf8').match(/^\[dispatch-worker\] DONE status=.*$/gm)||[]).at(-1);
+  const d=l&&/ exit=(\d+)\b.* mode=(\S+).* dur=(?:(\d+)m)?(\d+)s/.exec(l);if(d)Wall.push({exitCode:+d[1],mode:d[2],min:+(d[3]||0)+d[4]/60})}
 const W=Wall.filter(w=>w.mode!=='ops'),opsN=Wall.length-W.length;
-const dur=W.map(w=>(Date.parse(w.finishedAt)-Date.parse(w.startedAt))/6e4),p50=q(dur,.5),p90=q(dur,.9);
+const dur=W.map(w=>w.min),p50=q(dur,.5),p90=q(dur,.9),r1=x=>x==null?null:+x.toFixed(1);
 const e42=W.filter(w=>w.exitCode===42).length;
 const D=path.join(process.env.KOVO_GATE_STATE_DIR||path.join(require('os').homedir(),'.config/kovo'),'merge-logs'),runs=[];
 for(const f of fs.existsSync(D)?fs.readdirSync(D):[]){const st=fs.statSync(path.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;
@@ -52,7 +54,7 @@ if(hasTx)for(const l of fs.readFileSync(TP,'utf8').split('\n')){try{const e=JSON
   if(Date.parse(e.timestamp||e.ts||0)>=T0){const k=e.type||e.kind||'?';tx[k]=(tx[k]||0)+1;
     for(const a of adds(e)){const n=String(a.name||'?'),id=JSON.stringify(a);if(ugSeen.has(id))continue;ugSeen.add(id);
       if(/^c[\w-]*-(carbon|neon)$/i.test(n)&&a.workspace!=='share')continue;if(!proven(a))ugW.push(n)}}}catch{}}
-const sh=c=>{try{return cp.execSync(c,{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:2e4,maxBuffer:256<<20})}catch(e){return String(e.stdout||'')}};
+const sh=c=>{try{return cp.execSync(c,{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:12e4,maxBuffer:256<<20})}catch(e){return String(e.stdout||'')}};
 const pend=+(sh('node scripts/check-kernel-review.ts --list-pending').match(/\((\d+) open kernel post-reviews?/)||[,-1])[1];
 const p0=(()=>{try{return JSON.parse(sh('node scripts/check-post-merge-review.mts --list-open --json')).openP0Count}catch{return -1}})();
 const hf=path.join(process.env.KOVO_GATE_STATE_DIR||require('os').homedir()+'/.config/kovo','post-merge-review-health.json');
@@ -60,20 +62,23 @@ const outage=fs.existsSync(hf)?(()=>{try{return JSON.parse(fs.readFileSync(hf,'u
 const nb=j=>{try{const b=JSON.parse(j);return['baselinedExports','ticketedAdditions','keepUnwired'].reduce((s,k)=>s+(b[k]||[]).length,0)}catch{return NaN}};
 const old=sh(`git rev-list -1 --before=${H}.hours main`).trim();
 const ub=nb(fs.readFileSync('scripts/unwired-baseline.json','utf8'))-(old?nb(sh(`git show ${old}:scripts/unwired-baseline.json`)):NaN);
-const m={hours:H,workers:W.length,opsWorkers:opsN,exit42Pct:+(W.length?100*e42/W.length:0).toFixed(1),p50Min:+p50.toFixed(1),p90Min:+p90.toFixed(1),
-  p90p50:+(p50?p90/p50:0).toFixed(2),gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
-  testFails:runs.filter(r=>r.test).length,flakes:fl,flakePct:+(runs.length?100*fl/runs.length:0).toFixed(1),
+const m={hours:H,workers:W.length,opsWorkers:opsN,exit42Pct:r1(W.length?100*e42/W.length:null),p50Min:r1(p50),p90Min:r1(p90),
+  p90p50:p50?+(p90/p50).toFixed(2):null,gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
+  testFails:runs.filter(r=>r.test).length,flakes:fl,flakePct:r1(runs.length?100*fl/runs.length:null),
   postReviewPending:pend,postReviewOpenP0:p0,reviewerOutage:outage,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
   unjustifiedGeminiWorkers:[...new Set(ugW)].slice(0,20),transcript:tx};
 const bad=[m.exit42Pct>=5&&'exit42',m.flakePct>=2&&'flakes',m.p90p50>=2.5&&'stragglers',
   (m.postReviewPending<0||m.postReviewOpenP0!==0||m.reviewerOutage)&&'post-review',!(m.unwiredBaselineDelta<=0)&&'unwired-growth',
   m.unjustified_gemini_spawns>0&&'unjustified-gemini'].filter(Boolean);
-console.log(JSON.stringify({...m,status:bad.length?'ANOMALY':'GREEN',anomalies:bad}));
+const noData=[!W.length&&'workers',!runs.length&&'gate'].filter(Boolean);
+console.log(JSON.stringify({...m,status:bad.length?'ANOMALY':noData.length?'NO_DATA':'GREEN',anomalies:bad,noData}));
 JS
 )"
 ```
 
 ### A2. Health thresholds (all must hold for GREEN)
+
+**0 samples means no data, never green** (every playbook): log the playbook as `NO_DATA` with the empty source, and file the broken reader to coord-backlog.
 
 - `exit42Pct` (handoffs / finished workers): **green** `< 5%`; lens: `workers/stragglers`.
 - `flakePct` (fast-test FAIL → same-branch PASS ≤20 min, no static fail / gate runs): **green** `< 2%`; lens: `merge/flakes`.
@@ -86,7 +91,7 @@ Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count the
 
 ### A2b. `$0` 5-tripwire velocity gate (daily 06:00 retro + 6h Velocity Kaizen cron)
 
-Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--window-hours 24` in daily retro) in Playbook A and in the 6h Velocity Kaizen cron (`0 */6 * * *`). Reads only structured telemetry (missing telemetry = `sampleCount: 0`, green):
+Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--window-hours 24` in daily retro) in Playbook A and in the 6h Velocity Kaizen cron (`0 */6 * * *`). Reads only structured telemetry (the script reports missing telemetry as `sampleCount: 0` and green; log that tripwire as `NO_DATA`):
 
 - `merge_median_sec`: `>= 3` landings and median claim→land (settled merge-train tickets; legacy `merge-stream` `elapsed=` lines) `> 75s`.
 - `merge_bounce_rate`: `>= 4` decided attempts and `BOUNCE_STATUSES` share (`scripts/lib/merge-status.mts`) `> 0.20`.
