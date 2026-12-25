@@ -1,6 +1,6 @@
 /**
  * Batch piggyback, merge-batch side (ACCELERATE-WAVE2: b; drum lane TOC-SYSTEMS-V2: b). The claim fills a P0 batch's
- * spare slots with `high` tickets, and a drum batch's spare slots with `high` then `normal` tickets
+ * spare slots with `high` tickets, and a drum batch's spare slots with `high`, `normal`, then `low` tickets
  * (merge-train-priority.mts `selectPriorityBatch`). merge-batch derives a batch's LEADS from what it already receives:
  * the `critical` tickets of `priorities` (branch -> lane), else the drum-lane leads of `drumLeads` (branches the claim
  * marked `drumLead`, merge-train-queue.mjs `dequeueReadyBatch`). In a batch with a lead, every other ticket is
@@ -10,7 +10,8 @@
  *   CONFLICT_DEFERRED; a lead is never deferred because of a piggybacked ticket.
  * - `splitPiggybacked`: a red group holding both lead and piggybacked members ejects the piggybacked ones —
  *   merge-batch re-gates the lead members alone at once (their own blame / split) and settles the piggybacked
- *   members solo in parallel, never in the same half as a lead.
+ *   members solo in parallel, never in the same half as a lead. A drum batch first asks the triage model for the
+ *   culprit (merge-batch-smart-triage.mts) and splits this way only when it names none; a critical batch splits at once.
  */
 import { entryPriority } from './merge-train-priority.mts'
 

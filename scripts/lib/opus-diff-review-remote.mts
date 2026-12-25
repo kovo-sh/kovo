@@ -26,8 +26,8 @@
  * the wire; credentials are never read, copied, or forwarded (the local check is `existsSync` / env presence only).
  *
  * Reviewed tree: the read-only session (`--tools Read,Grep,Glob`) must read the exact reviewed head, never whatever
- * the node's own checkout (`layout.repo`) holds. Before a remote route runs, `materialise()` probes the node for the
- * head commit and, when absent, ships it as a secret-free git bundle (`^base` when the node has base) fetched into
+ * the node's own checkout (`layout.repo`) holds. Before a remote route runs, `materialise()` probes the node for a
+ * Claude login (none: the route fails over at once, and is tried again as soon as the node has one) and for the head commit and, when absent, ships it as a secret-free git bundle (`^base` when the node has base) fetched into
  * `layout.repo`'s object store (no ref written). The review script then adds a throwaway detached worktree at the
  * head sha, runs claude inside it, and removes it on exit. A head that cannot be materialised fails the route over as
  * a transport failure: a remote review never runs against the wrong tree.
@@ -36,7 +36,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, openSync, closeSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { claudeAuthWarning } from './dispatch-claude-auth.mts'
+import { CLAUDE_LOGIN_PRESENT_SH, claudeAuthWarning } from './dispatch-claude-auth.mts'
 import { CYBER_SHADOWING_ENV, OPUS_CYBER_MODEL, loadCyberEnv } from './dispatch-cyber-env.mts'
 import type { CyberEnv } from './dispatch-cyber-env.mts'
 import { REVIEWER_OUTAGE_REASON, outageGate, readOutage } from './review-proxy-outage.mts'
@@ -234,18 +234,22 @@ function buildRemoteReviewScript(
   ].join('; ')
 }
 
-/** Remote probe: prints `<marker> <has head 0|1> <has base 0|1>`; a missing repo checkout exits setup. */
+/**
+ * Remote probe: prints `<marker> <has login 0|1> [<has head 0|1> <has base 0|1>]`. A node without a Claude login stops
+ * there (no head shipped, no worktree, no `claude` start); a missing repo checkout exits setup.
+ */
 function buildHeadProbeScript(
   repoDir: string,
   { sha, base }: ReviewedHead,
   q: Scheduler['shellQuote'],
 ) {
   return [
+    `${CLAUDE_LOGIN_PRESENT_SH} || { echo "${REVIEW_HEAD_MARKER} 0"; exit 0; }`,
     `R=${remoteDirExpr(repoDir)}`,
     `git -C "$R" rev-parse --git-dir >/dev/null 2>&1 || exit ${REMOTE_SETUP_EXIT_CODE}`,
     `h=0; git -C "$R" cat-file -e ${q(`${sha}^{commit}`)} 2>/dev/null && h=1`,
     `b=0; git -C "$R" cat-file -e ${q(`${base}^{commit}`)} 2>/dev/null && b=1`,
-    `echo "${REVIEW_HEAD_MARKER} $h $b"`,
+    `echo "${REVIEW_HEAD_MARKER} 1 $h $b"`,
   ].join('; ')
 }
 
@@ -337,7 +341,8 @@ async function materialiseHead(
   )
   const line = probe.stdout.split('\n').find(l => l.startsWith(`${REVIEW_HEAD_MARKER} `))
   if (probe.code !== 0 || !line) return cmdFailure('probe', probe)
-  const [, hasHead, hasBase] = line.trim().split(' ')
+  const [, hasLogin, hasHead, hasBase] = line.trim().split(' ')
+  if (hasLogin === '0') return `${AUTH_MISSING_REASON}: no Claude login on this node`
   if (hasHead === '1') return null
   const local = mkdtempSync(join(tmpdir(), 'kovo-review-bundle-'))
   const ref = `refs/kovo-review/${local.split('-').at(-1)}`
