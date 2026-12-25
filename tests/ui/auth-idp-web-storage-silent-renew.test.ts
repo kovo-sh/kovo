@@ -72,14 +72,14 @@ async function lab(t: TestContext): Promise<{ app: string; idp: string }> {
 
 const appToken = (capture: CaptureSnapshot, app: string) => capture.origins[app]?.localStorage.token
 
-async function signInByHand(
-  t: TestContext,
-): Promise<{
+interface SignedInByHand {
   app: string
   idp: string
   capture: CaptureSnapshot
   meta: InteractiveCaptureMetadata
-}> {
+}
+
+async function signInByHand(t: TestContext): Promise<SignedInByHand> {
   const { app, idp } = await lab(t)
   const session = await startInteractiveLoginCapture({
     ...{ projectId: 'p', targetOrigin: app, allowLocalLab: true, idpOrigins: [idp] },
