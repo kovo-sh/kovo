@@ -2,7 +2,7 @@
  * One persona session snapshot end to end: a browser sign-in's whole state (partitioned and far-future cookies, long
  * tokens, web storage, IndexedDB) survives its 0600 file, reaches the wire, a scoped browser context and the redaction
  * keyring, and keeps doing so across a refresh, an edit, a rollback and a server's `Max-Age=0`. Real vault, broker and
- * wire tap over loopback; Playwright's context is a recorder but in the last test, which drives Chromium.
+ * wire tap over loopback; Playwright's context is a recorder (`tests/ui/custody-page-hydration.test.ts` drives Chromium).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -13,13 +13,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { chromium } from 'playwright-core'
-import { readContextStorageState } from '../src/server/boundary/auth/context-storage-state.ts'
-import type { PlaywrightContextLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
-import {
-  type PlaywrightBrowserLike,
-  ScopedBrowser,
-} from '../src/server/boundary/browser/scoped-browser.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { pageSeedOf } from '../src/server/boundary/browser/session-seed.ts'
 import {
@@ -75,11 +68,10 @@ const server = createServer({ maxHeaderSize: 64 * 1024 }, (req, res) => {
   const cookies: Record<string, string[]> = {
     '/issue': ['csrf=root-csrf-value; Path=/', 'csrf=app-csrf-value; Path=/app/'],
     '/clear': ['csrf=; Path=/app/; Max-Age=0'],
-    '/login': [`sid=${SID}; Path=/; HttpOnly`],
   }
   const issued = cookies[req.url ?? '']
   res.writeHead(200, { 'content-type': 'text/html', ...(issued ? { 'set-cookie': issued } : {}) })
-  res.end(SPA)
+  res.end('<html></html>')
 })
 let origin = ''
 before(async () => {
@@ -431,54 +423,4 @@ describe('scoped browser', () => {
       ['GET /token', 'POST /orders', 'POST /token'],
     )
   })
-})
-
-/** `/login` signs in to every plane a page can write; any other page reports what it finds there. */
-const SPA = `<body><pre></pre><script>
-const users = mode => new Promise(resolve => {
-  const open = indexedDB.open('auth', 1)
-  open.onupgradeneeded = () => open.result.createObjectStore('users')
-  open.onsuccess = () => resolve(open.result.transaction('users', mode).objectStore('users'))
-})
-const settled = request => new Promise(resolve => (request.onsuccess = () => resolve(request.result)))
-void (async () => {
-  if (location.pathname === '/login') {
-    localStorage.plane = 'local'
-    sessionStorage.plane = 'tab'
-    document.cookie = 'plane=cookie; path=/'
-    await settled((await users('readwrite')).put('database', 'plane'))
-  } else {
-    const database = await settled((await users('readonly')).get('plane'))
-    const planes = [localStorage.plane, sessionStorage.plane, database, document.cookie]
-    document.querySelector('pre').textContent = planes.join('|')
-  }
-  document.title = 'ready'
-})()
-</script></body>`
-
-test('real Chromium: a page of the persona opens signed in on every client-readable plane', async t => {
-  const browser = await chromium.launch().catch((err: unknown) => String(err))
-  if (typeof browser === 'string') return t.skip(browser)
-  t.after(() => browser.close())
-  const context = await browser.newContext()
-  const login = await context.newPage()
-  await login.goto(`${origin}/login`)
-  await login.waitForFunction(() => document.title === 'ready')
-  const state = await readContextStorageState(context as unknown as PlaywrightContextLike, login)
-  const vault = openVault(t)
-  const persona = vault.resolve(vault.register(state))
-  const scoped = new ScopedBrowser(new SealedRunBroker(), {
-    launchBrowser: async () => browser as unknown as PlaywrightBrowserLike,
-  })
-  const page = await scoped.visitPage(
-    {
-      ...{ origin, pathAndQuery: '/home', persona: 'ada', runId: RUN, assignmentId: 'w1' },
-      requestGuard: UNGUARDED_REQUESTS,
-    },
-    grantOf(persona),
-    AbortSignal.timeout(20_000),
-  )
-  assert.deepEqual(page.sessionStorageKeys, ['plane'], "Kovo's own mark is not reported")
-  assert.match(page.domSnippet, /local\|tab\|database\|plane=cookie</, 'no HttpOnly cookie either')
-  assert.ok(wire.some(w => w.key === 'GET /home' && String(w.headers.cookie).includes(SID)))
 })
