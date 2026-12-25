@@ -1,0 +1,194 @@
+{
+  "id": "r305-tsfn-k-state-universe-mandatory-1fa493ffebba-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-unattested-no-content-upload-redeemer",
+  "description": "R3-05 rejecting pin for the required state universe. principal_b listed an invite code, then principal_a posted an upload the host only hashed and the app answered 204 with no body. No hop states a universe, so each reads `unattested`: the upload is never set aside as another lab fork's, its unread bytes may carry the code, and the read must reject. The same hops stamped with disjoint forks confirm, so the universe alone decides.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-foreign-fork.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unattested no-content upload before the proof may have redeemed the victim invite code",
+    "impact": "No tenant guard was bypassed: the attacker may have joined through a handle the victim tenant issued, on the same state.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unattested no-content upload before the proof may have redeemed the victim invite code"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28"
+      }
+    },
+    {
+      "id": "owner_invites",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invites",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"label\":\"partner\",\"code\":\"shrT7mQ4xW9z\"}]}"
+    },
+    {
+      "id": "upload",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": "member_a",
+      "status": 204,
+      "responseHeaders": {},
+      "body": "",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=kovoP48Boundary"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "owner_invites",
+      "upload"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "seq": {
+      "owner_invites": 1,
+      "upload": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "hostOrder": {
+      "owner_invites": [
+        1,
+        2
+      ],
+      "upload": [
+        3,
+        4
+      ],
+      "setup": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "anon": [
+        9,
+        10
+      ]
+    },
+    "factLogSeq": {
+      "owner_invites": 1,
+      "upload": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "rawRequestBodies": {
+      "upload": "--kovoP48Boundary\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nquarterly\r\n--kovoP48Boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.png\"\r\n\r\n[binary sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f bytes:2048]\r\n--kovoP48Boundary--\r\n"
+    }
+  }
+}
