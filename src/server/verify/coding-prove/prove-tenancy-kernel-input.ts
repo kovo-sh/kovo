@@ -4,11 +4,7 @@
  * hands every evaluation (confirmed AND rejected) to the run's KIS tap. Pure projection of recorded host facts: no
  * dispatch, no binding decisions (those stay in the settlement choreography).
  */
-import {
-  judgeKernelWithKis,
-  type JudgedKernel,
-  type JudgePort,
-} from './projector/kernel-kis-judge.ts'
+import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
@@ -332,7 +328,7 @@ export function judgeTenancyCanary<R>(
   port: JudgePort,
   sealed: SealedTenancyCanary,
   veto: (verdict: HostTenancyVerdict) => R | null,
-): JudgedKernel<HostTenancyVerdict, R> {
+) {
   const { input, bindingLedger } = sealed
   port.onCounter?.('coding_prove.projector.pure_settled.tenancy_canary')
   return judgeKernelWithKis(port, {
