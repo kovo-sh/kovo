@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
+import { framingHeadersOf } from '../../src/server/core/http/framing-headers.ts'
 import { attestHostVerifiedPremise } from '../../src/server/core/host-verified-premise.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { decodeProtocolRequest } from '../../src/server/protocol/operation-ir.ts'
@@ -25,7 +26,10 @@ import {
   probeSlotOf,
 } from '../../src/server/verify/coding-prove/prove-probe-tag.ts'
 import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/prove-rbac-alive-send.ts'
-import { brokeredReadRequest } from '../../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import {
+  brokeredReadRequest,
+  type DenialReplay,
+} from '../../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   roundSessionLifecycleOf,
@@ -269,20 +273,19 @@ async function aliveWire(t: TestContext, probes: number) {
   wire.length = 0
   const port = memberAliveProbeOf(core, state)
   if (port.kind !== 'bound') return assert.fail(port.kind)
-  const get = { method: 'GET', framingHeaders: [], body: null }
-  const read = { origin, pathAndQuery: '/api/me', framingHeaders: [], credKey: 'member' }
-  await port.send(
-    {
-      ...brokeredReadRequest({ ...read, timeoutMs: 5_000 }),
-      completion: [
-        {
-          ...{ ...get, pathAndQuery: '/api/reports/9', deniedExchangeId: 'prior-denial' },
-          ...{ denial: 'wire_403', separatingSuperior: null },
-        },
-      ],
-    },
-    new AbortController().signal,
-  )
+  const framingHeaders = framingHeadersOf({}, () => false)
+  const alive = { origin, pathAndQuery: '/api/me', credKey: 'member', timeoutMs: 5_000 }
+  const denied: DenialReplay = {
+    method: 'GET',
+    pathAndQuery: '/api/reports/9',
+    framingHeaders,
+    body: null,
+    deniedExchangeId: 'prior-denial',
+    denial: 'wire_403',
+    separatingSuperior: null,
+  }
+  const request = { ...brokeredReadRequest({ ...alive, framingHeaders }), completion: [denied] }
+  await port.send(request, new AbortController().signal)
   return { wire, ambiguous: counters.includes(AMBIGUOUS_PROBE_SLOT_COUNTER) }
 }
 
