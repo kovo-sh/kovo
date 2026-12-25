@@ -632,6 +632,7 @@ async function main(): Promise<void> {
   if (args.heldOut) {
     recordMatrixSeedExposure({
       seeds: args.seeds,
+      certifying: false,
       ...(args.heldoutSmokeDraw ? { heldoutDraw: { domain: 'smoke', ...args.heldoutSmokeDraw } } : {}),
       ...(args.exposedSeedsPath ? { exposedSeedsPath: args.exposedSeedsPath } : {}),
     }, `realistic-bench-${randomUUID()}`, resolveGitState().gitSha)

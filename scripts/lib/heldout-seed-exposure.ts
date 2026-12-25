@@ -28,6 +28,8 @@ export interface HeldoutSeedDraw {
 
 interface HeldoutExposureInput {
   seeds: readonly number[]
+  /** The run scores these seeds as a certifying cohort, so it must own every one of them. */
+  certifying: boolean
   heldoutDraw?: HeldoutSeedDraw
   exposedSeedsPath?: string
 }
@@ -66,10 +68,11 @@ export function assertSmokeDrawSeeds(
 }
 
 /**
- * Persist every executed held-out seed of a run (no-op when the run executes none). A certify draw
- * claims its seeds: the store re-checks exposure under its write lock and refuses the run when a
- * concurrent run already took any of them, so two `--certify` runs never score the same held-out
- * world. Explicit seeds and smoke draws (re-recorded by matrix cell children) dedupe instead.
+ * Persist every executed held-out seed of a run (no-op when the run executes none). A certifying run
+ * (drawn or explicit `--seeds`) and every certify-domain draw claim their seeds: the store re-checks
+ * exposure under its write lock and refuses the run when a concurrent run already took any of them,
+ * so two certifying runs never score the same held-out world. Non-certifying explicit seeds and smoke
+ * draws (both re-recorded by matrix cell children) dedupe instead.
  */
 export function recordMatrixSeedExposure(
   input: HeldoutExposureInput,
@@ -87,7 +90,7 @@ export function recordMatrixSeedExposure(
       endIndex: input.heldoutDraw?.endIndex ?? -1,
       seeds: heldOut,
       gitSha,
-      overlap: input.heldoutDraw?.domain === 'certify' ? 'refuse' : 'dedupe',
+      overlap: input.certifying || input.heldoutDraw?.domain === 'certify' ? 'refuse' : 'dedupe',
     },
     input.exposedSeedsPath,
   )

@@ -213,9 +213,9 @@ export function loadExposedSeedState(
 
 /**
  * What a write does with entry seeds the registry already holds, decided under the host store lock:
- * - `'refuse'`: a fresh certify draw claims its seeds; any already-exposed seed means a concurrent run
- *   drew (and will score) the same held-out worlds, so the write throws and records nothing.
- * - `'dedupe'`: explicit `--seeds` and smoke re-records drop already-exposed seeds (no duplicate record).
+ * - `'refuse'`: a certifying run or certify draw claims its seeds; any already-exposed seed means a
+ *   concurrent run took (and will score) the same held-out worlds, so the write throws and records nothing.
+ * - `'dedupe'`: non-certifying explicit `--seeds` and smoke re-records drop already-exposed seeds (no duplicate record).
  */
 export type ExposureOverlap = 'refuse' | 'dedupe'
 
@@ -224,8 +224,8 @@ export class HeldoutSeedOverlapError extends Error {
   override name = 'HeldoutSeedOverlapError'
   constructor(seeds: readonly number[]) {
     super(
-      `held-out seed(s) ${seeds.join(',')} were already exposed by another run (concurrent draw); ` +
-        'refusing to score them twice: re-run to draw fresh seeds',
+      `held-out seed(s) ${seeds.join(',')} were already exposed by another run (concurrent claim); ` +
+        'refusing to score them twice: re-run with fresh held-out seeds',
     )
   }
 }
