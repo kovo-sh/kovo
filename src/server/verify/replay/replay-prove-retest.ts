@@ -16,6 +16,7 @@ import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
+import { brokerBodyFields } from '../../boundary/transport/broker-wire-body.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
@@ -43,7 +44,7 @@ import {
   grantProvePersonaAttestationsOf,
 } from '../coding-prove/support/host-tenancy-helpers.ts'
 import { bindProberIdentityPort } from '../fact-log-prober-identity.ts'
-import { sendBrokerProveHop } from './broker-prove-hop.ts'
+import { RETEST_WIRE_BODY_RECORDED, sendBrokerProveHop } from './broker-prove-hop.ts'
 import type {
   ReplayVerificationResult,
   RetestReplayResult,
@@ -133,9 +134,6 @@ function brokerProveSend(
       req: RuntimeHttpRequest,
       signal: AbortSignal,
     ): Promise<RuntimeHttpResponse> => {
-      // Multipart proofs are not re-executable over this transport: refuse (the round settles `inconclusive`).
-      if (req.multipartParts !== undefined)
-        throw new TypeError('prove retest: multipart bodies are unsupported')
       const url = new URL(req.url)
       const credentialed = params.grant.personas?.has(persona) === true
       if (!credentialed && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA) {
@@ -149,8 +147,7 @@ function brokerProveSend(
         method: wireMethod(req.method),
         pathAndQuery: `${url.pathname}${url.search}`,
         headers: { ...(req.headers ?? {}) },
-        ...(req.body !== undefined ? { body: req.body } : {}),
-        ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+        ...brokerBodyFields(req),
         ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
         ...(credentialed ? { persona } : {}),
         followRedirects: false,
@@ -179,6 +176,15 @@ function brokerProveSend(
               params.runId,
               DISPATCH_RECORDED_UNADMITTED_EVENT,
               'retest dispatch recorded without origin quiesce admission; send-time mark kept (fail closed)',
+              { exchangeId: fact.exchangeId, origin: fact.origin, method: fact.method },
+            )
+        },
+        onWireBodyRecorded: fact => {
+          if (params.storage && params.runId)
+            params.storage.event(
+              params.runId,
+              RETEST_WIRE_BODY_RECORDED,
+              'retest hop replayed its multipart / binary request body byte-exact',
               { exchangeId: fact.exchangeId, origin: fact.origin, method: fact.method },
             )
         },

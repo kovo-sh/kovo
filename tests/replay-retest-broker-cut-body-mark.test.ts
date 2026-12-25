@@ -185,6 +185,7 @@ async function recordReportHop(origin: string, grant: ReturnType<typeof grantFor
     grant,
     actorTenant: 'org-a',
     onRecordedUnadmitted: () => undefined,
+    onWireBodyRecorded: () => undefined,
   })
   const fact = factLog.getExchange('retest-broker-cut:rt:x1')
   assert.ok(fact, 'report hop recorded in the retest fact log')

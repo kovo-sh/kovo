@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
 import { decodeRecordedBody } from '../src/server/core/http/body-observation.ts'
-import { recordedRequestBody } from '../src/server/engine/live-wire-body.ts'
+import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []

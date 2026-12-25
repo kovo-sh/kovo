@@ -75,6 +75,7 @@ async function brokered(t: TestContext) {
       grant,
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
     return factLog.getExchange(exchangeId)
   }

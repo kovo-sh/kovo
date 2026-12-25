@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { deflateRawSync } from 'node:zlib'
-import { recordedRequestBody } from '../src/server/engine/live-wire-body.ts'
+import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import type { BinaryUploadCanariesCarried } from '../src/server/kernel/support/missing-authentication-binary-upload.ts'
 import { crc32 } from '../src/server/core/http/inflate.ts'

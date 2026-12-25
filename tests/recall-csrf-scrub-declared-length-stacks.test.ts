@@ -91,6 +91,7 @@ describe('sendBrokerProveHop projects the live-seam exact wire view', () => {
       grant: { secrets: [{ value: SECRET, placeholder: '[redacted:p]' }] },
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
   const capture: BrokerRawCapture = {
     body: page,

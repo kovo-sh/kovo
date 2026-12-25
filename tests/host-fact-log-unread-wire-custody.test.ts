@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import * as brokerWireBody from '../src/server/boundary/transport/broker-wire-body.ts'
 import * as liveWireBody from '../src/server/engine/live-wire-body.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
@@ -56,7 +57,8 @@ describe('HostFactLog stores no unread broker wire custody', () => {
     assert.equal(again, first)
   })
 
-  it('live-wire-body exports no host-fact custody projection', () => {
+  it('live-wire-body / broker-wire-body export no host-fact custody projection', () => {
     assert.equal('wireCustodyOf' in liveWireBody, false)
+    assert.equal('wireCustodyOf' in brokerWireBody, false)
   })
 })
