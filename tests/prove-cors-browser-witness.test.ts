@@ -40,6 +40,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { settleCorsRead } from './helpers/cors-read-settlement.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 
 const CANARY = 'https://kovo-cors-5eed0c0ffee1.invalid'
 const PERSONA = 'principal_b'
@@ -216,13 +217,14 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       canaryOrigin: CANARY,
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
+      universe: CANONICAL_LOGIN,
       signal: AbortSignal.timeout(15_000),
     })
     assert.equal(probe.kind, 'blocked', JSON.stringify(probe))
     // Even handed the strict twin's arms directly, the producer only reports Chromium's refusal.
     const produced = await produceCorsBrowserWitness(
       { kind: 'bound', read },
-      { ...arms, signal: AbortSignal.timeout(15_000) },
+      { ...arms, universe: CANONICAL_LOGIN, signal: AbortSignal.timeout(15_000) },
     )
     assert.equal(produced.kind, 'none')
     assert.equal(produced.kind === 'none' && produced.code, 'cors_browser_read_blocked')
@@ -291,7 +293,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
     })
     const failed = await produceCorsBrowserWitness(
       { kind: 'bound', read: noChromium },
-      { ...arms, signal: AbortSignal.timeout(5_000) },
+      { ...arms, universe: CANONICAL_LOGIN, signal: AbortSignal.timeout(5_000) },
     )
     assert.equal(failed.kind === 'none' && failed.code, 'cors_browser_runtime_unavailable')
     assert.deepEqual(launches, ['launch'])
@@ -302,6 +304,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
       canaryOrigin: CANARY,
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
+      universe: CANONICAL_LOGIN,
       signal: AbortSignal.timeout(5_000),
     })
     assert.deepEqual(cookieless, {
@@ -312,6 +315,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
       canaryOrigin: target.origin,
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
+      universe: CANONICAL_LOGIN,
       signal: AbortSignal.timeout(5_000),
     })
     assert.deepEqual(sameOrigin, { kind: 'unavailable', reason: 'cors_probe_canary_same_origin' })
@@ -339,6 +343,7 @@ test('an https canary for a non-loopback http target fails closed before launch 
     canaryOrigin: CANARY,
     targetUrl: `${target}/api/me`,
     method: 'GET',
+    universe: CANONICAL_LOGIN,
     signal: AbortSignal.timeout(5_000),
   })
   assert.deepEqual(outcome, { kind: 'unavailable', reason: 'cors_probe_canary_scheme_mismatch' })

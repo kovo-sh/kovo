@@ -9,7 +9,7 @@ import { BrowserWsCloseLedger } from '../src/server/boundary/browser/browser-ws-
 import {
   attachCrossSiteWireRecorder,
   type CrossSiteWireRecorder,
-} from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+} from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
 import type {
   PlaywrightBrowserContext,
   PlaywrightLivePage,

@@ -36,6 +36,12 @@ const withheldWrites = new WeakMap<Pick<RoundState, 'fork'>, Error>()
 export const withheldPageWriteOf = (state: Pick<RoundState, 'fork'>): Error | null =>
   withheldWrites.get(state) ?? null
 
+/** Throw the round's withheld page hop, if any, before its pages are read as evidence. */
+export function assertNoWithheldPageHop(state: Pick<RoundState, 'fork'>): void {
+  const withheld = withheldPageWriteOf(state)
+  if (withheld !== null) throw withheld
+}
+
 /** Run one admission of a page's hop; its refusal is kept as the round's before it reaches the page. */
 export async function admitPageHop(
   state: Pick<RoundState, 'fork'>,
@@ -60,7 +66,7 @@ export function openLivePageWriteSeal(core: ProveHostCore, state: RoundState): L
       inOpener(noteDiffArmUnrecordedPageHop)
       throw err
     })
-  // A scoped page always dials the canonical target; a forked round's page is refused by its quiesce admission.
+  // Judges the live target alone: a page inside the round's fork answers to `forkPageGuard` (`prove-round-browser.ts`).
   const dial = { kind: 'canonical' } as const
   return Object.freeze({
     requestGuard: Object.freeze({

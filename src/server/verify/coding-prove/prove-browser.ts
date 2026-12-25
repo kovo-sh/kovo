@@ -133,7 +133,7 @@ export interface ProveBrowserApi {
 }
 
 export interface CreateProveBrowserApiOptions {
-  readonly browserPort: ProveBrowserPort
+  readonly browserPort: Pick<ProveBrowserPort, 'visitPage' | 'runSession'>
   readonly emitCounter: (name: string, delta?: number) => void
   readonly onCapturedExchange: (persona: string, exchange: RuntimeBrowserExchange) => void
   /** Canonical approved origins; a relative `url` resolves against the first. */

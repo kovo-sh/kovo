@@ -29,6 +29,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { sealedCswshSession } from '../src/server/verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 
 const SESSION = 'principal-a-session-0123456789abcdef'
 const PRINCIPAL_A = 'principal_a'
@@ -368,6 +369,7 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
     const opened = await openCrossSiteLiveOrigin(
       {
         targetOrigin: app.origin,
+        universe: CANONICAL_LOGIN,
         upstreams: new Map(),
         custody: { kind: 'guarded', admit: async () => undefined }, // the recorder is the subject, not the judge
         signal: AbortSignal.timeout(30_000),

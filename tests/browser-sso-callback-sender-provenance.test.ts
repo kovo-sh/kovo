@@ -12,7 +12,7 @@ import type { CrossSitePostMessage } from '../src/server/boundary/browser/cross-
 import type {
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
-} from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+} from '../src/server/core/ports/browser-witness.ts'
 import {
   evaluateBrowserSso,
   type SsoCredentialLeakInput,

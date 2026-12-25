@@ -16,6 +16,7 @@ import {
 } from '../../src/server/boundary/browser/launch.ts'
 import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { selectCrossSiteRequest } from '../../src/server/verify/coding-prove/prove-cross-site-record-assembly.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 
 describe('CDP witness bus (real Chromium)', () => {
   let gap: string | null = null
@@ -57,6 +58,7 @@ describe('CDP witness bus (real Chromium)', () => {
     const xs = await openCrossSiteLiveOrigin(
       {
         targetOrigin: origin,
+        universe: CANONICAL_LOGIN,
         upstreams: new Map(),
         custody: { kind: 'guarded', admit: async () => undefined },
         signal,

@@ -5,7 +5,7 @@
  * `structuredClone` and the script realm membrane never see it. The facts are `#private`: the symbol is reachable
  * through `Object.getOwnPropertySymbols`, the values behind it are not.
  */
-import type { CrossSiteHostSpan } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteHostSpan } from '../../core/ports/browser-witness.ts'
 import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ScriptCallCapture } from './unsat-callsite-table.ts'
 

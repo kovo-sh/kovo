@@ -10,11 +10,9 @@ import type {
   CrossSiteSessionCookie,
 } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteServedRoute } from '../../boundary/browser/cross-site-origin-server.ts'
-import type {
-  CrossSiteHostSpan,
-  CrossSiteWireExchange,
-} from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteHostSpan, CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import type { CrossSiteClickjackingRecord } from './prove-cross-site-clickjacking.ts'
+import type { HopDial } from './prove-fork-round-ledger.ts'
 import { committedHostHopOf, hostHopOf } from './prove-host-hop.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -45,6 +43,8 @@ export interface CrossSiteCsrfRecord {
 export interface CrossSitePageRecord {
   readonly origin: string
   readonly targetOrigin: string
+  /** The copy of the target the page reached: every exchange it recorded is scoped to it. */
+  readonly dial: HopDial
   readonly session: CrossSiteOriginPageSession
   /** The page's host-recorded canonical action transcript (`ActionSite` path + verb + args, in order). */
   readonly actions: () => readonly string[]

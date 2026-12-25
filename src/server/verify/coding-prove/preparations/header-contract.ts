@@ -23,8 +23,6 @@ import type {
   LiveNavCustody,
   SealedEntryDocument,
 } from '../../../boundary/browser/scoped-browser-live-page-types.ts'
-import { HOP_LEASE_ONLY } from '../../../boundary/browser/wire-tap.ts'
-import { CANONICAL_LOGIN } from '../../../broker-session-isolation.ts'
 import { assertNever } from '../../../run-status.ts'
 import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../../kernel/index.ts'
 import { wireHeaderValues, type WitnessedWireExchange } from '../../../kernel/wire-leaves.ts'
@@ -36,14 +34,14 @@ import {
   type JudgeableArms,
   type LiveNavWitness,
 } from '../projector/builders/header-contract.ts'
-import type { ProveBrowserPort } from '../prove-browser.ts'
 import { corsReadWitnessOf } from '../prove-cors-browser-witness.ts'
 import { rendersAsBrowserDocument } from '../prove-explore-redirect-canary.ts'
+import { hopLoginUniverseOf, openPageDialOf } from '../prove-fork-universe.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { openLivePageWriteSeal, type LivePageWriteSeal } from '../prove-live-page-write-seal.ts'
 import { armPlannedNegControls } from '../prove-neg-control-planner.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
-import { roundBrowserQuiesceOf } from '../prove-round-quiesce.ts'
+import { roundBrowserOf, type RoundBrowserPort } from '../prove-round-browser.ts'
 import type { RoundState } from '../prove-round-state.ts'
 
 /** A round without a sealable variant (or judged on its script pages alone) sends nothing: its builder names the gap. */
@@ -74,7 +72,9 @@ function browserWitnessOf(
     case 'open_redirect':
       return liveNavWitnessOf(core, state, arms)
     case 'cors_credentialed_read':
-      return corsReadWitnessOf(core, state, arms.sealed)
+      return corsReadWitnessOf(core, state, arms.sealed, async () =>
+        hopLoginUniverseOf(await openPageDialOf(core, state)),
+      )
     default:
       return assertNever(arms, 'header_contract mode')
   }
@@ -143,7 +143,7 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
 
 /** Render one sealed arm in its own live lease, let it settle, tear it down, and read its custody. */
 async function renderArm(
-  runtime: ProveBrowserPort,
+  runtime: RoundBrowserPort,
   persona: string,
   doc: SealedEntryDocument,
   signal: AbortSignal,
@@ -153,14 +153,11 @@ async function renderArm(
   try {
     page = await runtime.openLivePage(persona, {
       signal,
-      universe: CANONICAL_LOGIN,
-      // Replaced by the round's own admission (`forRound` -> `withBrowserQuiesce`).
-      quiesceOf: HOP_LEASE_ONLY,
       requestGuard: seal.requestGuard,
       dialogNonces: [],
       entry: { kind: 'sealed', document: doc },
       // A sealed arm rides its own forked jar: one arm's rotations never reach its twin.
-      jar: { jar: 'lease' },
+      jar: 'lease',
     })
   } catch (err) {
     // Round cancellation stays a cancellation; any other open failure is the arm's gap.
@@ -210,19 +207,18 @@ async function liveNavWitnessOf(
     core.onCounter?.(`coding_prove.live_nav_witness.${code}`)
     return { kind: 'none', gap: `host live browser navigation witness: ${code} (${detail})` }
   }
-  if (core.browser.kind !== 'bound')
-    return gap('redirect_browser_runtime_unbound', core.browser.reason)
+  const browser = roundBrowserOf(core, state)
+  if (browser.kind !== 'bound') return gap('redirect_browser_runtime_unbound', browser.reason)
   const variantDoc = sealedEntryOf(sealed.variantProbe),
     controlDoc = sealedEntryOf(sealed.benignControl)
   if (!variantDoc || !controlDoc)
     return gap('redirect_browser_document_unsealed', 'a sealed arm response is not held whole')
-  const runtime = core.browser.forRound(roundBrowserQuiesceOf(core, state))
   const signal = effectiveRoundSignal(state.signal)
   const seal = () => openLivePageWriteSeal(core, state)
   // Both arms render at once (own Chromium, own jar each): no arm waits on the other.
   const [variant, control] = await Promise.all([
-    renderArm(runtime, recordedVariant.actorPersona, variantDoc, signal, seal()),
-    renderArm(runtime, recordedControl.actorPersona, controlDoc, signal, seal()),
+    renderArm(browser.port, recordedVariant.actorPersona, variantDoc, signal, seal()),
+    renderArm(browser.port, recordedControl.actorPersona, controlDoc, signal, seal()),
   ])
   if (variant.kind === 'gap') return gap(variant.code, `variant: ${variant.detail}`)
   if (control.kind === 'gap') return gap(control.code, `control: ${control.detail}`)

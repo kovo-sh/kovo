@@ -22,6 +22,7 @@ import { checkoutFaultOf, S0Ledger } from '../src/server/runtime/lab/lab-s0-fork
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { LoginUniverse } from '../src/server/broker-session-isolation.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   attestedPersonas,
@@ -36,28 +37,22 @@ const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
 
 type QuiesceOf = Parameters<Extract<ProveBrowserBinding, { kind: 'bound' }>['forRound']>[0]
 
-const codeOf = (err: unknown): string =>
-  err instanceof Error && 'reasonCode' in err ? String(err.reasonCode) : String(err)
-
-/** An explore host whose fork checkout is `forkable` or refused; `admissions` are page-subrequest admissions tried mid-round. */
+/** An explore host whose fork checkout is `forkable` or refused; `admissions` name the universe each plane opened in. */
 function exploreLab(forkable: boolean) {
   const admissions: string[] = []
   const sent: string[] = []
-  let websocketSends = 0
-  let quiesceOf: QuiesceOf | null = null
-  const admitPageHop = async (when: string): Promise<void> => {
-    assert.ok(quiesceOf !== null, 'the round bound its browser admission')
-    const outcome = await quiesceOf(ORIGIN).then(q => String(q.hopCustody), codeOf)
-    admissions.push(`${when}:${outcome}`)
+  const universeOf = (u: LoginUniverse): string => (u.kind === 'fork' ? u.dial.forkId : 'live')
+  /** One page opened on `where`: what its first hop's admission stamps. */
+  const openedOn = async (where: string, quiesceOf: QuiesceOf): Promise<never> => {
+    admissions.push(`${where}:${(await quiesceOf(ORIGIN)).hopCustody}`)
+    throw new Error('page opened')
   }
-  const unused = async (): Promise<never> => assert.fail('no page may open on the live target')
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
       forkability: forkable ? forkableAtS0 : refusedAtS0('no_lab_db'),
       fork: async () => {
         await Promise.resolve()
-        await admitPageHop('checkout')
         if (!forkable) return { kind: 'unavailable', reason: 'no_lab_db' }
         return {
           kind: 'forked',
@@ -85,73 +80,76 @@ function exploreLab(forkable: boolean) {
     ]),
     browserPort: {
       kind: 'bound',
-      forRound: admission => {
-        quiesceOf = admission
-        return { visit: unused, session: unused, openLivePage: unused } as unknown as ReturnType<
-          Extract<ProveBrowserBinding, { kind: 'bound' }>['forRound']
-        >
+      forRound: (quiesceOf, universe) => {
+        const open = (plane: string) => () =>
+          openedOn(`${plane}@${universeOf(universe)}`, quiesceOf)
+        return { visitPage: open('visit'), runSession: open('visit'), openLivePage: open('page') }
       },
       crossOriginRead: { kind: 'unavailable', reason: 'test' } as never,
-      crossSite: { kind: 'bound', open: unused },
+      crossSite: {
+        kind: 'bound',
+        open: async req => {
+          admissions.push(`crossSite@${universeOf(req.universe)}`)
+          return { kind: 'unavailable', reason: 'page opened' }
+        },
+      },
     },
     sendWebsocket: {
       kind: 'bound',
-      send: async () => {
-        websocketSends++
-        throw new Error('live websocket reached')
+      send: async (_persona, _req, _quiesce, _id, _round, forkDial) => {
+        admissions.push(`ws@${forkDial?.forkId ?? 'live'}`)
+        throw new Error('socket opened')
       },
     },
     send: async (_persona, req) => {
       sent.push(req.forkDial?.forkId ?? 'live')
-      await admitPageHop('hop')
       return { status: 200, headers: {}, body: '{}' }
     },
   })
-  return { host, admissions, sent, websocketSends: () => websocketSends }
+  return { host, admissions, sent }
 }
 
-const PLANES = `
-  const code = async fn => { try { await fn(); return 'sent' } catch (e) { return e.reasonCode ?? e.message } }
-  const first = (await kovo.http('alice', '/a')).status
-  const planes = {
-    ws: await code(() => kovo.ws('alice', '/socket')),
-    visit: await code(() => kovo.browser.visit('alice', '/a')),
-    page: await code(() => kovo.user('alice').newPage()),
-    crossSite: await code(() => kovo.crossSite()),
-    loginAs: await code(() =>
-      kovo.users.anon.loginAs({ label: 'idp', steps: [{ request: { method: 'POST', url: '/login' } }] })),
+/** Every plane once, each expected to reach its (scripted) edge; `first` is what the round opens with. */
+const planes = (first: string) => `
+  const reach = async fn => { try { await fn() } catch {} }
+  ${first}
+  await reach(() => kovo.ws('alice', '/socket'))
+  await reach(() => kovo.browser.visit('alice', '/a'))
+  await reach(() => kovo.user('alice').newPage())
+  await reach(() => kovo.crossSite())
+  await reach(() =>
+    kovo.users.anon.loginAs({ label: 'idp', steps: [{ request: { method: 'POST', url: '/login' } }] }))
+  return (await kovo.http('alice', '/b')).status`
+
+const HTTP_FIRST = `await kovo.http('alice', '/a')`
+const planesOn = (universe: string, custody: string) => [
+  `ws@${universe}`,
+  `visit@${universe}:${custody}`,
+  `page@${universe}:${custody}`,
+  `crossSite@${universe}`,
+]
+
+describe('every plane of an explore round reads the one universe of the round', () => {
+  for (const [name, first, hops] of [
+    ['after an HTTP hop', HTTP_FIRST, 3],
+    ['before any HTTP hop', '', 2],
+  ] as const) {
+    it(`${name}: ws, browser, live page, cross-site and loginAs all open on the fork`, async () => {
+      const lab = exploreLab(true)
+      const out = await lab.host.runExploreScript({ script: planes(first), timeoutMs: 4_000 })
+      assert.equal(out.returnValue, 200, JSON.stringify(out.error))
+      assert.deepEqual(lab.sent, Array(hops).fill('fork-1'))
+      assert.deepEqual(lab.admissions, planesOn('fork-1', 'isolated_fork_explore'))
+    })
+
+    it(`${name}, clean twin: a refused checkout leaves every plane on the live target`, async () => {
+      const lab = exploreLab(false)
+      const out = await lab.host.runExploreScript({ script: planes(first), timeoutMs: 4_000 })
+      assert.equal(out.returnValue, 200, JSON.stringify(out.error))
+      assert.deepEqual(lab.sent, Array(hops).fill('live'))
+      assert.deepEqual(lab.admissions, planesOn('live', 'shared_explore'))
+    })
   }
-  return { first, planes, last: (await kovo.http('alice', '/b')).status }`
-
-describe('an active explore auto-fork refuses every plane that would read the live target', () => {
-  it('ws, browser, live page, cross-site and loginAs refuse; kovo.http stays on the one fork', async () => {
-    const lab = exploreLab(true)
-    const out = await lab.host.runExploreScript({ script: PLANES, timeoutMs: 4_000 })
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    const refused = 'fork_scope_unsupported'
-    assert.deepEqual(out.returnValue, {
-      first: 200,
-      planes: {
-        ...{ ws: refused, visit: refused, page: refused, crossSite: refused, loginAs: refused },
-      },
-      last: 200,
-    })
-    assert.deepEqual(lab.sent, ['fork-1', 'fork-1'], 'no handshake hop reached either universe')
-    assert.equal(lab.websocketSends(), 0)
-    // An already-open page's later subrequest is refused too, from the moment the checkout starts.
-    assert.deepEqual(lab.admissions, [`checkout:${refused}`, `hop:${refused}`, `hop:${refused}`])
-  })
-
-  it('clean twin: a refused checkout leaves the round on the live target and frees the browser plane', async () => {
-    const lab = exploreLab(false)
-    const out = await lab.host.runExploreScript({
-      script: `return (await kovo.http('alice', '/a')).status`,
-      timeoutMs: 4_000,
-    })
-    assert.equal(out.returnValue, 200, JSON.stringify(out.error))
-    assert.deepEqual(lab.sent, ['live'])
-    assert.deepEqual(lab.admissions, ['checkout:fork_scope_unsupported', 'hop:shared_explore'])
-  })
 })
 
 const RUN = 'run-a'

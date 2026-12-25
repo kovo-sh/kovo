@@ -14,15 +14,11 @@
  */
 import type {
   HostScopedLivePage,
-  LiveRoundTap,
   ScopedLivePage,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
-import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
-import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveBrowserCustody } from './prove-browser.ts'
-import type { ProveBrowserBinding } from './prove-host-core.ts'
-import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
+import type { RoundBrowser, RoundBrowserPort } from './prove-round-browser.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { PAGE_USAGE, pageIoOf, type PageIo, type PageIoDeps } from './prove-playwright-page-io.ts'
 import {
@@ -57,16 +53,13 @@ interface RoundUserPages extends UserPagesPort {
 }
 
 interface RoundUserPagesDeps extends PageIoDeps {
-  readonly binding: ProveBrowserBinding
+  /** The round's browser: each page opens in the round's universe, on its jar and exchange ledger. */
+  readonly browser: RoundBrowser
   readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'openWriteSeal'>
-  /** The round's ONE quiesce admission of every page subrequest (`roundBrowserQuiesceOf`). */
-  readonly quiesceOf: ProveRoundQuiesceOf
   /** Host-minted nonces the passive dialog observer watches when a page opens (`browserExecNonce` plaintexts). */
   readonly dialogNonces: () => readonly string[]
   /** Round cancellation: its abort tears every open page (and its Chromium lease) down. */
   readonly signal: AbortSignal
-  /** The round's jar + exchange ledger tap every page rides (`prove-playwright-round-recorder.ts`). */
-  readonly roundTap: LiveRoundTap
 }
 
 /** One open live page of a persona: `root` pages own their Chromium lease; popups die with their root's context. */
@@ -106,10 +99,7 @@ const sealedPageIo = (io: PageIo, seal: LivePageWriteSeal): PageIo => ({
     }),
 })
 
-function boundUserPages(
-  port: ReturnType<Extract<ProveBrowserBinding, { kind: 'bound' }>['forRound']>,
-  deps: RoundUserPagesDeps,
-): RoundUserPages {
+function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): RoundUserPages {
   const io = pageIoOf(deps)
   const open = new Set<TrackedPage>()
   const waiters = new Set<PageWaiter>()
@@ -139,12 +129,10 @@ function boundUserPages(
         const seal = deps.custody.openWriteSeal()
         const live: HostScopedLivePage = await port.openLivePage(persona, {
           signal: deps.signal,
-          universe: CANONICAL_LOGIN,
-          quiesceOf: HOP_LEASE_ONLY,
           requestGuard: seal.requestGuard,
           dialogNonces: deps.dialogNonces(),
           entry: { kind: 'navigate' },
-          jar: { jar: 'round', tap: deps.roundTap },
+          jar: 'round',
         })
         const refused = seal.refused()
         if (refused !== null) {
@@ -236,13 +224,13 @@ function unavailableUserPages(reason: string, deps: RoundUserPagesDeps): RoundUs
 
 /** The round's live pages over its browser binding (bound: real `openLivePage` pages; unavailable: fail closed). */
 export function roundUserPages(deps: RoundUserPagesDeps): RoundUserPages {
-  const binding = deps.binding
-  switch (binding.kind) {
+  const { browser } = deps
+  switch (browser.kind) {
     case 'bound':
-      return boundUserPages(binding.forRound(deps.quiesceOf), deps)
+      return boundUserPages(browser.port, deps)
     case 'unavailable':
-      return unavailableUserPages(binding.reason, deps)
+      return unavailableUserPages(browser.reason, deps)
     default:
-      return assertNever(binding, 'ProveBrowserBinding')
+      return assertNever(browser, 'RoundBrowser')
   }
 }

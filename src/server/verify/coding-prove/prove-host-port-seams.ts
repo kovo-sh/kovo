@@ -18,9 +18,12 @@ import type {
   QuiesceHoldKind,
 } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type {
+  CrossSiteLiveOrigin,
   CrossSiteLiveOriginOutcome,
   CrossSiteLiveOriginRequest,
 } from '../../boundary/browser/cross-site-browser-session.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
@@ -40,13 +43,16 @@ export type ProveSourceRepoPort =
 
 /**
  * The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. A round opens it
- * `forRound` on the round's own quiesce admission (required), so no page subrequest of a round enters the broker on a
+ * `forRound` on the page's own quiesce admission and universe (both required), so no page subrequest of a round enters the broker on a
  * foreign per-hop lease and parks behind the round's exclusive origin hold.
  */
 export type ProveBrowserBinding =
   | {
       readonly kind: 'bound'
-      readonly forRound: (quiesceOf: ProveRoundQuiesceOf) => ProveBrowserPort
+      readonly forRound: (
+        quiesceOf: ProveRoundQuiesceOf,
+        universe: LoginUniverse,
+      ) => ProveBrowserPort
       /** Persona-scoped real Chromium cross-origin read (`header_contract` CORS browser witness). */
       readonly crossOriginRead: ProveCorsReadPort
       /** Mode 2 virtual cross-site origin (`kovo.crossSite(routes?)`). */
@@ -64,13 +70,16 @@ export type ProveCrossSitePort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** A round's own opener: the raw port with the round's live-write guard already bound (`prove-fork-cross-site.ts`). */
-export type GuardedCrossSitePort =
+/** An open cross-site origin with the dial every page of it reaches the target on. */
+export type RoundCrossSiteOrigin = CrossSiteLiveOrigin & { readonly dial: HopDial }
+
+/** A round's own opener: the raw port on the round's universe, its hops already guarded (`prove-cross-site-port.ts`). */
+export type RoundCrossSitePort =
   | {
       readonly kind: 'bound'
       readonly open: (
-        req: Omit<CrossSiteLiveOriginRequest, 'upstreams' | 'custody'>,
-      ) => Promise<CrossSiteLiveOriginOutcome>
+        req: Omit<CrossSiteLiveOriginRequest, 'upstreams' | 'custody' | 'universe'>,
+      ) => Promise<RoundCrossSiteOrigin | { readonly kind: 'unavailable'; readonly reason: string }>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

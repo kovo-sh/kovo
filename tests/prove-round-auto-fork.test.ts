@@ -5,8 +5,9 @@
  *   (1) a plain proof round runs whole on its own fork: DB universe `probe_fork`, live target untouched, fork disposed;
  *       the vulnerable twin confirms there, the clean twin never does (0 FP), also side by side;
  *   (2) `kovo.fork` is idempotent: it joins the round's one fork, nested or repeated;
- *   (3) `kovo.browser` / `kovo.ws` / `user.loginAs` keep the round on the live target: used first they pin it there, used
- *       after an HTTP hop they discard the fork and replay the round once live, unless the script forked by itself;
+ *   (3) `user.loginAs`, `kovo.ws` and pages take that same fork; only a hop or page no fork serves (a second approved
+ *       origin) keeps the round live: used first it pins it there, used after an HTTP hop it discards the fork and
+ *       replays the round once live, unless the script forked by itself;
  *   (4) fail closed: a broken checkout on a target proven forkable is never a live hop; a target never proven forkable
  *       runs live, as it did before, but never inside an explicit `kovo.fork`.
  */
@@ -15,9 +16,8 @@ import { describe, it, type TestContext } from 'node:test'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { roundDbUniverseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
-  assertCanonicalUniverse,
   enterSettlementFork,
-  livePageDialOf,
+  openPageDialOf,
   releaseRoundFork,
   runInFork,
   runTwinForks,
@@ -236,14 +236,14 @@ describe('kovo.fork is idempotent in a proof round', () => {
   })
 })
 
-describe('planes no fork serves keep the live target', () => {
-  for (const entry of ['kovo.browser', 'kovo.ws', 'user.loginAs']) {
+describe('a hop or page no fork serves keeps the live target', () => {
+  {
+    const entry = 'a page of a run with a second approved origin'
     it(`${entry} first: the round stays canonical and checks no fork out`, async t => {
       const r = await roundOf(t)
-      assertCanonicalUniverse(r.state, entry)
+      assert.equal((await openPageDialOf(r.core, r.state)).kind, 'canonical')
       await r.hop('/notes/1')
       assert.deepEqual(roundDbUniverseOf(r.state.fork), { kind: 'canonical' })
-      assert.equal(livePageDialOf(r.state).kind, 'canonical')
       assert.equal(r.forks.length, 0)
       assert.equal(r.live.hops.length, 1)
       assert.equal(r.state.fork.canonicalDemanded, false)
@@ -252,11 +252,11 @@ describe('planes no fork serves keep the live target', () => {
     it(`${entry} after a hop: refused, and only a host-made fork asks for the live replay`, async t => {
       const auto = await roundOf(t)
       await auto.hop('/notes/1')
-      assert.throws(() => assertCanonicalUniverse(auto.state, entry), REFUSED)
+      await assert.rejects(openPageDialOf(auto.core, auto.state), REFUSED)
       assert.equal(auto.state.fork.canonicalDemanded, true)
       const explicit = await roundOf(t)
       await explicit.fork(() => explicit.hop('/notes/1'))
-      assert.throws(() => assertCanonicalUniverse(explicit.state, entry), REFUSED)
+      await assert.rejects(openPageDialOf(explicit.core, explicit.state), REFUSED)
       assert.equal(explicit.state.fork.canonicalDemanded, false)
     })
   }

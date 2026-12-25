@@ -22,6 +22,7 @@ import { personaSecrets } from '../custody/vault.ts'
 import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } from './port.ts'
 import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import { emitHydrationTelemetry } from './scoped-browser-hydration-csp.ts'
@@ -53,6 +54,8 @@ export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
   readonly attestationNonce?: string
   /** Origin quiesce admission of every subrequest (a proof round's held leases); see {@link withBrowserQuiesce}. */
   readonly quiesceOf?: BrowserQuiesceOf
+  /** The one lab fork the visit lives in (absent: the live target); set by {@link withBrowserQuiesce}. */
+  readonly forkDial?: RuntimeForkDial
   /** Pre-send per-request WireTap guard of this visit (the render sweep's safety fence); never defaulted. */
   readonly requestGuard: BrowserRequestGuard
 }
@@ -437,6 +440,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
           ...(attestationNonce !== null ? { attestationNonce } : {}),
           ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
+          ...(opts.forkDial ? { forkDial: opts.forkDial } : {}),
           requestGuard: opts.requestGuard,
           ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
@@ -522,23 +526,30 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
 }
 
 /**
- * `runtime` opened for one proof round: every visit's subrequests enter the broker on `quiesceOf` (the round's held
- * origin leases), so the round's own page never queues behind the round's exclusive hold.
+ * `runtime` opened for one page of a proof round: its subrequests enter the broker on `quiesceOf` (the round's held
+ * origin leases), so the round's own page never queues behind the round's exclusive hold, and the whole page lives in
+ * `universe` (the live target, or the round's one lab fork).
  */
 export function withBrowserQuiesce(
   runtime: ScopedBrowserRuntime,
   quiesceOf: BrowserQuiesceOf,
+  universe: LoginUniverse,
 ): ScopedBrowserRuntime {
+  const inRound = (opts: ScopedBrowserVisitOptions): ScopedBrowserVisitOptions => ({
+    ...opts,
+    quiesceOf,
+    ...(universe.kind === 'fork' ? { forkDial: universe.dial } : {}),
+  })
   return Object.freeze({
     openLivePage: (persona: string, opts: ScopedBrowserLivePageOptions) =>
-      runtime.openLivePage(persona, { ...opts, quiesceOf }),
+      runtime.openLivePage(persona, { ...opts, quiesceOf, universe }),
     visitPage: (persona: string, url: string, opts: ScopedBrowserVisitOptions) =>
-      runtime.visitPage(persona, url, { ...opts, quiesceOf }),
+      runtime.visitPage(persona, url, inRound(opts)),
     runSession: (
       persona: string,
       url: string,
       steps: readonly RuntimeBrowserStep[],
       opts: ScopedBrowserVisitOptions,
-    ) => runtime.runSession(persona, url, steps, { ...opts, quiesceOf }),
+    ) => runtime.runSession(persona, url, steps, inRound(opts)),
   })
 }

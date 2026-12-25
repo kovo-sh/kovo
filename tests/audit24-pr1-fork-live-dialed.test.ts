@@ -1,7 +1,7 @@
 /**
  * One round, one DB universe (real loopback HTTP targets, real prove host):
  *   (a) a plain hop commits the round to its fork the moment it captures the dial, not when its response is recorded:
- *       `kovo.fork` beside an in-flight hop joins that one fork, and a live page hop closes the fork scope;
+ *       `kovo.fork` beside an in-flight hop joins that one fork, and so does a page, which never outlives the fork it opened in;
  *   (b) a probe hop's CSRF warm-up and pre-probe control arms dial the universe the hop itself captured, even when the
  *       round ledger moved to the next twin's fork while the warm-up was still in flight.
  */
@@ -11,7 +11,8 @@ import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
-  livePageDialOf,
+  openPageDialOf,
+  pageHopDialOf,
   runInFork,
   runTwinForks,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
@@ -22,7 +23,10 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { roundUniverseUseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import {
+  roundUniverseUseOf,
+  type HopDial,
+} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const PERSONAS = attestedPersonas([
@@ -129,17 +133,32 @@ describe('a dial commits the round to one universe before its response lands', (
     assert.deepEqual(h.live.log, [])
   })
 
-  it('a live page hop closes the scope too, and refuses once the round is forked', async t => {
+  it('a page opened first and a kovo.fork after it share one fork, and a twin page never outlives its own', async t => {
     const paged = await harness(t, async () => {})
-    assert.deepEqual(livePageDialOf(paged.state), { kind: 'canonical' })
-    await assert.rejects(
-      enterFork(paged, async () => {}),
-      FORK_REFUSED,
+    const page = await openPageDialOf(paged.core, paged.state)
+    assert.equal(page.kind, 'fork')
+    await enterFork(paged, () => dispatchExchange(paged.core, paged.state, 'alice', { url: '/x' }))
+    assert.equal(paged.forks.length, 1)
+    assert.equal(await pageHopDialOf(paged.core, paged.state, page, paged.live.origin), page)
+    assert.deepEqual(paged.live.log, [])
+
+    const twins = await harness(t, async () => {})
+    const opened: HopDial[] = []
+    await runTwinForks(
+      twins.core,
+      twins.state,
+      'usage',
+      ['race_parallel', 'race_serial'],
+      async () => {
+        opened.push(await openPageDialOf(twins.core, twins.state))
+        const [first, latest] = [opened[0]!, opened.at(-1)!]
+        const hop = (dial: HopDial) =>
+          pageHopDialOf(twins.core, twins.state, dial, twins.live.origin)
+        assert.equal(await hop(latest), latest)
+        if (first !== latest) await assert.rejects(hop(first), FORK_REFUSED)
+      },
     )
-    const forked = await harness(t, async () => {})
-    await enterFork(forked, async () => {
-      assert.throws(() => livePageDialOf(forked.state), FORK_REFUSED)
-    })
+    assert.equal(opened.length, 2)
   })
 
   it('clean twin: a round with no live hop enters its fork and never dials the live target', async t => {

@@ -17,7 +17,6 @@ import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-pa
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { armRequestDocumentOf } from '../src/server/verify/inline/arm-request-document.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -45,7 +44,6 @@ async function liveMarkupFact(domHtml: string): Promise<boolean> {
   const custody = testBrowserCustody()
   const api = createProveBrowserApi({
     browserPort: {
-      openLivePage: unexpectedRuntimeLivePage,
       visitPage: async (_persona, url) => visitResult(url, domHtml),
       runSession: async (_persona, url) => visitResult(url, domHtml),
     },

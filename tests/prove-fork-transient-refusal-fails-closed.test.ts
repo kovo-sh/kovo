@@ -42,7 +42,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { canonicalCrossSitePortOf } from '../src/server/verify/coding-prove/prove-fork-cross-site.ts'
+import { roundCrossSitePortOf } from '../src/server/verify/coding-prove/prove-cross-site-port.ts'
 import { targetIsForkable } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { runTwinForks } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
@@ -324,7 +324,7 @@ async function crossSiteRound(t: TestContext, reason: ProveForkRefusal) {
   })
   const lab = await labOf(t, reason, browser)
   const state = lab.round()
-  const port = canonicalCrossSitePortOf(lab.core, state)
+  const port = roundCrossSitePortOf(lab.core, state)
   assert.ok(port.kind === 'bound')
   const signal = AbortSignal.timeout(4_000)
   const origin = await port.open({ targetOrigin: lab.live.origin, signal })

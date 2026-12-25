@@ -9,6 +9,7 @@ import { describe, test } from 'node:test'
 import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { PlaywrightBrowser } from '../src/server/boundary/browser/launch.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const CUSTODY_GAP = /cross_site_(no_seedable_cookies|persona_not_in_grant)/
@@ -33,6 +34,7 @@ async function withOrigin(
   const opened = await openCrossSiteLiveOrigin(
     {
       targetOrigin: TARGET,
+      universe: CANONICAL_LOGIN,
       upstreams: new Map(),
       custody: { kind: 'read_only' },
       signal: controller.signal,

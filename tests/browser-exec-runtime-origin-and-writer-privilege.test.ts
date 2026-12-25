@@ -146,7 +146,6 @@ describe('kovo.browser records every callback tuple and the document load', () =
     }
     const api = createProveBrowserApi({
       browserPort: {
-        openLivePage: unexpectedRuntimeLivePage,
         visitPage: async () => result,
         runSession: async () => result,
       },

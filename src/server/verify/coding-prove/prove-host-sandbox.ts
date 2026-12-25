@@ -37,7 +37,7 @@ import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { kovoFetchPageBundles } from './prove-page-bundles.ts'
-import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
+import { roundBrowserOf } from './prove-round-browser.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
@@ -103,7 +103,7 @@ import {
   type ScriptCallCapture,
   stampScriptCall,
 } from './unsat-callsite-table.ts'
-import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi } from './prove-logs.ts'
 import { divertRaceProbe } from './prove-race-probe.ts'
@@ -118,7 +118,7 @@ import { kovoProveApi } from './prove-prove-api.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
-import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
+import { roundCrossSitePortOf } from './prove-cross-site-port.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
 import { buildCrossSiteDiffRecord } from './prove-cross-site-record-assembly.ts'
@@ -135,10 +135,9 @@ import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
 import { roundUserPages } from './prove-playwright-page.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
-import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
-import { assertCanonicalUniverse, autoForkPlanOf, runInFork } from './prove-fork-universe.ts'
+import { autoForkPlanOf, runInFork } from './prove-fork-universe.ts'
 import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { roundSessionPlan } from './prove-round-session-plan.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
@@ -449,7 +448,7 @@ export function openRoundSandbox(
       ),
     )
   }
-  const browserQuiesce = roundBrowserQuiesceOf(core, state)
+  const browser = roundBrowserOf(core, state)
   const browserCustody = roundBrowserCustody(
     state,
     core.targetOrigin,
@@ -458,8 +457,7 @@ export function openRoundSandbox(
   )
   // `user.newPage()` live pages: every page this round opened closes on round exit (host cleanup, beside sockets).
   const userPages = roundUserPages({
-    binding: core.browser,
-    quiesceOf: browserQuiesce,
+    browser,
     custody: browserCustody,
     mask: t => scrubMintedSecretsFromBody(t, state),
     // `owner.secret(...)` fill values resolve through the round's ONE placeholder registry (`user.loginAs`'s).
@@ -474,7 +472,6 @@ export function openRoundSandbox(
     emitCounter: (name, delta) => core.onCounter?.(name, delta),
     // Every root script page binds to the round's C-8 live witness ledger at its first `goto`.
     liveEntry: withLiveWitnessEntry(state, roundLiveEntry(state)),
-    roundTap: openPlaywrightRoundRecorder(core, state),
   })
   state.deferred.push(() => userPages.closeAll())
   const crossSiteClosers: Array<() => Promise<void>> = []
@@ -487,17 +484,13 @@ export function openRoundSandbox(
     http,
     origin: core.targetOrigin,
     secret: (persona, slot) => handshake.secret(persona, slot),
-    // `user.newPage` / `waitForEvent('page')` drive the canonical target (no fork dial reroutes the browser plane), so a
-    // persona `kovo.users` lists for its forked `kovo.http` hops still clears the `canonical_only` lane before a page.
+    // A page rides the round's dial as `user.fetch` does (a page on the shared live target re-checks the recon lane).
     pages: {
       ...userPages,
-      newPage: async (persona, options) => {
-        const sender = dispatchPersonaOf(core, state, persona, 'canonical_only')
-        assertCanonicalUniverse(state, 'user.newPage')
-        return userPages.newPage(sender, options)
-      },
+      newPage: async (persona, options) =>
+        userPages.newPage(dispatchPersonaOf(core, state, persona, 'round_dial'), options),
       waitForPage: async (persona, options) =>
-        userPages.waitForPage(dispatchPersonaOf(core, state, persona, 'canonical_only'), options),
+        userPages.waitForPage(dispatchPersonaOf(core, state, persona, 'round_dial'), options),
     },
     loginAs: target =>
       callGate(async signal => {
@@ -593,10 +586,10 @@ export function openRoundSandbox(
     prove,
     crossSite: kovoCrossSiteApi({
       ...choreography,
-      port: canonicalCrossSitePortOf(core, state),
+      port: roundCrossSitePortOf(core, state),
       targetOrigin: core.targetOrigin,
       allowedOrigins: [...core.allowedOrigins],
-      hasPersona: id => sendablePersonasOf(core, state, 'canonical_only').some(p => p.id === id),
+      hasPersona: id => sendablePersonasOf(core, state, 'round_dial').some(p => p.id === id),
       custody: browserCustody,
       mask: t => scrubMintedSecretsFromBody(t, state),
       secrets: handshake.secretCustody,
@@ -613,10 +606,7 @@ export function openRoundSandbox(
     }),
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
-    ws: (...args: unknown[]) =>
-      callGate(
-        () => (assertCanonicalUniverse(state, 'kovo.ws'), runProveWebsocket(core, args, state)),
-      ),
+    ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
     bind,
     chain: (...args: unknown[]) =>
       declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
@@ -631,20 +621,14 @@ export function openRoundSandbox(
       callGate(async () =>
         unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, []))),
       ),
-    browser: roundBrowserApi(
-      core.browser,
-      op => callGate(() => (assertCanonicalUniverse(state, 'kovo.browser'), op())),
-      io,
-      {
-        origin: core.targetOrigin,
-        origins: core.allowedOrigins,
-        personas: sendablePersonasOf(core, state, 'canonical_only').map(p => p.id),
-        signal: state.signal,
-        emitCounter: (name, delta) => core.onCounter?.(name, delta),
-        custody: browserCustody,
-        quiesceOf: browserQuiesce,
-      },
-    ),
+    browser: roundBrowserApi(browser, op => callGate(op), io, {
+      origin: core.targetOrigin,
+      origins: core.allowedOrigins,
+      personas: sendablePersonasOf(core, state, 'round_dial').map(p => p.id),
+      signal: state.signal,
+      emitCounter: (name, delta) => core.onCounter?.(name, delta),
+      custody: browserCustody,
+    }),
     settle: roundSettleApi({
       core,
       state,
