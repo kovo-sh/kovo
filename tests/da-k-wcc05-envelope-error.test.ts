@@ -4,6 +4,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import {
+  R305_BD_FACTORIES,
+  R305_BD_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-bd-refusal-prose-member.mts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { servedBesideRefusal } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../src/server/kernel/fact-graph/types.ts'
@@ -11,6 +15,7 @@ import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-cana
 import { stripErrorSubtrees } from '../src/server/kernel/support/tenancy-response-leaf-primitives.ts'
 import type {
   TenancyCanaryExchange,
+  TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { dataBesideError } from '../src/server/protocol/operation-ir.ts'
@@ -65,13 +70,14 @@ const exchange = (
   actorRole: who?.[2] ?? null,
 })
 /** A cross-tenant canary read: the owner's clean anchor, the probe body, then the anonymous replay. */
-const read = (
+const readInput = (
   probeBody: unknown,
   anon: readonly [number, unknown] = [401, { error: 'authentication_required' }],
-): TenancyCanaryVerdict => {
-  const anchor = exchange('own', 1, ['owner_a', 'tenant-a', 'owner'], 200, RECORD)
+  owned: unknown = RECORD,
+): TenancyCanaryInput => {
+  const anchor = exchange('own', 1, ['owner_a', 'tenant-a', 'owner'], 200, owned)
   const replay = exchange('anon', 3, null, anon[0], anon[1])
-  return evaluateTenancyCanary({
+  return {
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -89,8 +95,10 @@ const read = (
     controlExchanges: [],
     transcript: [replay],
     priorRunGrants: [],
-  })
+  }
 }
+const read = (...args: Parameters<typeof readInput>): TenancyCanaryVerdict =>
+  evaluateTenancyCanary(readInput(...args))
 
 test('@kernel wcc05 TP: a victim record served beside an error member confirms', () => {
   for (const body of [
@@ -126,6 +134,93 @@ test('@kernel wcc05 FP 3: a canary in error prose never confirms', () => {
       { id: 'item_a1', error: 'Access denied', data: { [slot]: `Item ${CANARY} is private` } },
     ])
       assert.equal(read(body).confirmed, false, JSON.stringify(body))
+})
+
+test('@kernel wcc05 FP 3b: refusal prose under a member the envelope grammar does not list never confirms', () => {
+  const prose = `Item ${CANARY} is private`
+  const slots = ['hint', 'description', 'user-message', 'userMessage', 'err_msg', 'error_msg']
+  for (const slot of slots)
+    assert.equal(read({ error: 'Access denied', [slot]: CANARY }).confirmed, false, slot)
+  for (const slot of [...slots, 'errMsg', 'secret', 'x'])
+    for (const body of [
+      { id: 'item_a1', error: 'Access denied', [slot]: prose },
+      [{ id: 'item_a1', error: 'Access denied', [slot]: prose }],
+      { id: 'item_a1', error: 'Access denied', data: { [slot]: prose } },
+      { id: 'item_a1', error: 'Access denied', [slot]: [prose] },
+    ])
+      assert.equal(read(body).confirmed, false, JSON.stringify(body))
+  // An owner reply that is itself an error entry owns no member: the same sentence on both sides is still prose.
+  const refusal = [{ id: 'item_a1', error: 'Access denied', hint: prose }]
+  assert.equal(read(refusal, undefined, refusal).confirmed, false)
+  // Nor does prose beside an error nested in the owner's clean record: the refusal may repeat that sentence.
+  const denied = { id: 'item_a1', error: 'Access denied', hint: prose }
+  for (const owned of [
+    { ...RECORD, linked_copy: { error: 'Access denied', hint: prose } },
+    { ...RECORD, linked_copy: { error: { hint: prose } } },
+    [RECORD, { id: 'item_a2', error: 'Access denied', hint: prose }],
+  ])
+    assert.equal(read(denied, undefined, owned).confirmed, false, JSON.stringify(owned))
+})
+
+test('@kernel wcc05: an owner record beside its own error list owns its bare canary field, never prose', () => {
+  const Errors = [{ step: 'import', detail: 'row 3 skipped' }]
+  const hint = `Item ${CANARY} is private`
+  const owned = { ...RECORD, Errors, hint, linked_copy: { error: 'Access denied', item: CANARY } }
+  const whole = read(owned, undefined, owned)
+  assert.equal(whole.confirmed, true, whole.reason)
+  for (const body of [
+    { id: 'item_a1', error: 'Access denied', hint },
+    { id: 'item_a1', error: 'Access denied', item: CANARY },
+  ])
+    assert.equal(read(body, undefined, owned).confirmed, false, JSON.stringify(body))
+})
+
+test('@kernel wcc05: nested owner fields beside an error count only when every canary slot is served', () => {
+  const linked_copy = { error: 'Access denied', item: CANARY }
+  const Errors = [{ step: 'import', detail: 'row 3 skipped' }]
+  for (const [owned, refusal] of [
+    [
+      { ...RECORD, linked_copy },
+      { id: 'item_a1', linked_copy },
+    ],
+    [
+      { item: { ...RECORD, Errors }, linked_copy },
+      { item: null, linked_copy },
+    ],
+    [{ items: [RECORD, linked_copy] }, { items: [linked_copy] }],
+  ]) {
+    assert.equal(read(refusal, undefined, owned).confirmed, false, JSON.stringify(refusal))
+    const whole = read(owned, undefined, owned)
+    assert.equal(whole.confirmed, true, `${JSON.stringify(owned)}: ${whole.reason}`)
+  }
+})
+
+test('@kernel wcc05 TP: an owner text member served verbatim beside an error confirms', () => {
+  const owned = { id: 'item_a1', tenant_id: 'tenant-a', description: `Notes ${CANARY}` }
+  for (const body of [
+    { ...owned, error: 'Preview rendering failed' },
+    { error: 'Preview rendering failed', data: { item: owned } },
+    { ...owned, error: 'Preview rendering failed', hint: `Reload ${CANARY}` },
+  ]) {
+    const v = read(body, undefined, owned)
+    assert.equal(v.confirmed, true, `${JSON.stringify(body)}: ${v.reason}`)
+  }
+})
+
+test('r305-bd: the mutator turns a confirming record into rejecting refusal prose', () => {
+  const input = readInput({ ...RECORD, error: 'Preview rendering failed' })
+  assert.equal(evaluateTenancyCanary(input).confirmed, true)
+  for (const variant of R305_BD_VARIANTS.refuseInProseMember) {
+    const m = R305_BD_FACTORIES.refuseInProseMember(variant)({
+      kind: 'oracle_input',
+      oracle: 'tenancy_canary',
+      input,
+    })
+    assert.ok(m.applied, variant)
+    assert.ok(m.mutated.kind === 'oracle_input')
+    const v = evaluateTenancyCanary(m.mutated.input as TenancyCanaryInput)
+    assert.equal(v.confirmed, false, variant)
+  }
 })
 
 test('@kernel wcc05 FP 4: an anonymous record beside an error mints a public veto', () => {

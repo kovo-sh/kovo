@@ -202,6 +202,8 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-vobm-a-mount-prefix-anchor-read-tp/read1/prb',
     'r305-w5-2-bare-get-shared-mount-anon-500-tp/entitled/prb',
     'r305-wcc05-record-beside-error-read-tp/entitled/prb',
+    'r305-wcc05settle-anchor-member-beside-error-tp/entitled/prb',
+    'r305-wcc05settle-nested-shared-error-member-tp/entitled/prb',
     'r305-wcc06-partial-data-read-tp/entitled/prb',
     'tenancy-anon-return-to-redirect-read-tp/read1/prb',
     'tenancy-anon-return-to-redirect-read-tp/read2/prb',
