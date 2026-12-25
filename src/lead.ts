@@ -222,7 +222,8 @@ export function ownWitnessRefOf(lead: StoredLeadWitnesses): StoredWitnessRef {
 
 /**
  * Every further witness of a stored lead: a sealed one with the provenance of its own attempt (a row recorded before
- * `WitnessRef[]` names bare capsules, so those carry the row's), an explore one with the raw rows it cites. `null`: malformed evidence, as
+ * `WitnessRef[]` names bare capsules, so those carry the row's), an explore one with the raw rows it
+ * cites. `null`: malformed evidence, as
  * {@link storedWitnessSnapshotIds}.
  */
 export function alternateWitnessRefsOf(
