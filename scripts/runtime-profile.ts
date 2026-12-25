@@ -40,6 +40,8 @@ const HERMETIC_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   'TZ',
   'CI',
   'XDG_CACHE_HOME',
+  // The runner's resolved V8 compile cache (run-fast-tests.sh; unset when opted out): warm bytecode, never test state.
+  'NODE_COMPILE_CACHE',
   'PLAYWRIGHT_BROWSERS_PATH',
   'SYSTEMROOT',
   'COMSPEC',
