@@ -65,7 +65,11 @@ interface Site {
   /** Index of the grant `g` in `priorRunGrants`. */
   readonly g: number
   /** The create `c`, and where it lives (`priorRunGrants` or `transcript`) and at which index. */
-  readonly c: { readonly list: 'priorRunGrants' | 'transcript'; readonly at: number; readonly x: Rec }
+  readonly c: {
+    readonly list: 'priorRunGrants' | 'transcript'
+    readonly at: number
+    readonly x: Rec
+  }
   /** The container id `c` served and `g`'s path names right after `c`'s path. */
   readonly container: string
 }
@@ -77,8 +81,7 @@ function siteOf(input: Rec, tenant: string): Site | null {
     ...grants.map((x, at) => ({ list: 'priorRunGrants' as const, at, x })),
     ...recs(input.transcript).map((x, at) => ({ list: 'transcript' as const, at, x })),
   ].filter(
-    ({ x }) =>
-      str(x.method)?.toUpperCase() === 'POST' && ok2xx(x) && str(x.actorTenant) === tenant,
+    ({ x }) => str(x.method)?.toUpperCase() === 'POST' && ok2xx(x) && str(x.actorTenant) === tenant,
   )
   for (const [gi, g] of grants.entries()) {
     const method = str(g.method)?.toUpperCase() ?? ''
@@ -87,7 +90,10 @@ function siteOf(input: Rec, tenant: string): Site | null {
       if (c.x === g || !(seqOf(c.x) < seqOf(g))) continue
       const base = pathOf(c.x)
       if (base === '' || !pathOf(g).startsWith(`${base}/`)) continue
-      const container = pathOf(g).slice(base.length + 1).split('/')[0] ?? ''
+      const container =
+        pathOf(g)
+          .slice(base.length + 1)
+          .split('/')[0] ?? ''
       const served = servedObject(c.x)
       if (container === '' || served === null) continue
       if (!Object.values(served).some(v => String(v) === container)) continue
@@ -128,8 +134,11 @@ function bind(s: FuzzSubject, v: V): MutationResult {
     return true
   }
   if (v === 'empty_body_self_join') {
-    const tail = pathOf(grant).slice(pathOf(create).length + 1).split('/')
-    if (tail.length < 2) return skip('the grant writes the container itself (no membership sub-collection)')
+    const tail = pathOf(grant)
+      .slice(pathOf(create).length + 1)
+      .split('/')
+    if (tail.length < 2)
+      return skip('the grant writes the container itself (no membership sub-collection)')
     const path = `${pathOf(create)}/${tail[0]}/${tail[1]}`
     const body = str(grant.requestBody)
     if (path === pathOf(grant) && (body === null || body === '{}'))
@@ -142,7 +151,10 @@ function bind(s: FuzzSubject, v: V): MutationResult {
     if (!plantOnOwner()) return skip('the owner victim setup serves no JSON object')
     if (v === 'owner_slug_create_served') {
       const served = servedObject(create)!
-      lists[site.c.list][site.c.at] = withServed(create, { ...served, [SLUG_KEY]: R305_AT_OWNER_SLUG })
+      lists[site.c.list][site.c.at] = withServed(create, {
+        ...served,
+        [SLUG_KEY]: R305_AT_OWNER_SLUG,
+      })
     } else {
       const base = pathOf(create),
         cut = base.lastIndexOf('/')

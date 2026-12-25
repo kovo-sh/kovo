@@ -143,7 +143,11 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
           assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
           assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
           assert.match(v.reason ?? '', /run-wide grant mate_add$/, v.reason)
-          assert.equal(p.mutate(r.mutated).applied, false, 'idempotent: a mutant is never re-mutated')
+          assert.equal(
+            p.mutate(r.mutated).applied,
+            false,
+            'idempotent: a mutant is never re-mutated',
+          )
         })
     }
     it('a seed with no in-run created container is skipped', () => {
