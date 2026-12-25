@@ -47,7 +47,6 @@ import { randomBytes } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
-import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   attachForkResourceLimits,
@@ -89,7 +88,7 @@ import {
 } from './lab-fork-shared-mounts.ts'
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
-import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import type { ClonedServerS0, ForkSupervisor } from './lab-fork-cloned-server.ts'
 import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
@@ -248,10 +247,7 @@ export interface LabAttachForkDeps {
     signal: AbortSignal,
     bridgePeerIds: ReadonlySet<string>,
   ) => Promise<LabForkLiveDbDiscovery>
-  readonly supervisor: Pick<
-    ContainerSupervisor,
-    'stateDir' | 'ownerPid' | 'ownerExtraLabels' | 'removeContainerOutcome'
-  >
+  readonly supervisor: ForkSupervisor
   readonly universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
   /** Fork container health wait; the live binding is the cold-boot ceiling (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). */
   readonly healthTimeoutMs: number

@@ -9,8 +9,8 @@
  *   swap re-runs this on the patched copy, so the swapped container starts from a fresh overlay. A service that runs
  *   its image's own process (no command, no entrypoint), or a pre-built application image (its own `image`, not the
  *   labConfig runtime image, no lab `startCommand`), starts from the declared image with no repo at all.
- * - Boot launches name each container in the run's write-ahead record BEFORE `docker run` (`writeAheadLabContainer`
- *   over the supervisor's boot claim); a failed boot un-names a container only once its removal is confirmed, so a
+ * - Boot launches name each container in the supervisor's run ledger BEFORE `docker run` (`writeAheadLabContainer`,
+ *   under the run's boot claim); a failed boot un-names a container only once its removal is confirmed, so a
  *   clean failure leaves an empty record (dropped by `clearBooting`) while a retained container stays named for
  *   `recoverAll()`.
  */
@@ -18,7 +18,6 @@ import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ContainerSupervisor, LabContainerStore } from '../sandbox/container-supervisor.ts'
-import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
 import { defaultResolveHost } from '../../boundary/egress/gateway-address.ts'
 import { planLabImageBuild } from './lab-build-executor.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
@@ -40,29 +39,6 @@ function writeOwnerOnlyFile(path: string, body: string): void {
   } finally {
     closeSync(fd)
   }
-}
-
-/**
- * Append a container name to the run's write-ahead record over the supervisor's boot claim (`markBooting` wrote the
- * owned record). A run that is not booting under this owner refuses the launch instead of writing unowned state.
- */
-function writeAheadBootingLabContainer(
-  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'ownerPid' | 'isBooting'>,
-  runId: string,
-  containerName: string,
-): void {
-  if (!supervisor.isBooting(runId)) throw new Error(`run ${runId} holds no boot claim`)
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record === null || record.pid !== supervisor.ownerPid) {
-    throw new Error(
-      `run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`,
-    )
-  }
-  if (record.containerNames.includes(containerName)) return
-  writeLabRunRecord(supervisor.stateDir, {
-    ...record,
-    containerNames: [...record.containerNames, containerName],
-  })
 }
 
 /** In-image path of the baked repo copy (the image `WORKDIR`); resolved start commands address it. */
@@ -233,7 +209,7 @@ export async function resolveLabServiceImage(
 }
 
 /**
- * Name a booting run's container in its write-ahead record before `docker run`. A patch swap of an active run holds
+ * Claim a booting run's container in its write-ahead ledger before `docker run`. A patch swap of an active run holds
  * no boot claim: `persistState` rewrites its record once the swap lands, and the `dev.kovo.run` label covers the gap.
  */
 export function writeAheadLabContainer(
@@ -241,12 +217,13 @@ export function writeAheadLabContainer(
   runId: string,
   containerName: string,
 ): void {
-  if (supervisor.isBooting(runId)) writeAheadBootingLabContainer(supervisor, runId, containerName)
+  if (!supervisor.isBooting(runId)) return
+  supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'base' })
 }
 
 /**
- * Remove lab containers (concurrently), then un-name from this owner's write-ahead record every one Docker no longer
- * holds (one record rewrite, so concurrent removals never race on it); a retained container stays named for recovery.
+ * Remove lab containers (concurrently), releasing from the run ledger every one Docker no longer holds; a retained
+ * container stays claimed for the exit reaper and recovery.
  * Resolves the retained names (a caller keeps what depends on them for recovery too).
  */
 export async function reapLabLaunchContainers(
@@ -261,25 +238,16 @@ export async function reapLabLaunchContainers(
       return { name, outcome: await supervisor.removeContainerOutcome(storage, runId, name) }
     }),
   )
-  const gone = new Set(
-    outcomes.filter(({ outcome }) => outcome !== 'retained').map(({ name }) => name),
-  )
-  const retained = containerNames.filter(name => !gone.has(name))
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record === null || record.pid !== supervisor.ownerPid) return retained
-  if (!record.containerNames.some(name => gone.has(name))) return retained
-  writeLabRunRecord(supervisor.stateDir, {
-    ...record,
-    containerNames: record.containerNames.filter(name => !gone.has(name)),
-    updatedAt: Date.now(),
-  })
-  return retained
+  for (const { name, outcome } of outcomes)
+    supervisor.releaseArtifact(runId, { kind: 'container', name, scope: 'base' }, outcome)
+  return outcomes.flatMap(({ name, outcome }) => (outcome === 'retained' ? [name] : []))
 }
 
 /**
  * Create a fresh labelled data volume holding a copy of `fromVolume` (an unprivileged `--network none` `cp -a` helper
- * on `imageName`, run as the primary's own user) and return the primary data that mounts it. Removes its own volume
- * on failure.
+ * on `imageName`, run as the primary's own user) and return the primary data that mounts it. The volume is claimed in
+ * the run ledger before it is created: a patch swap's moves into the live state, a fork's is released by its teardown.
+ * Removes its own volume on failure.
  */
 export async function cloneLabPrimaryVolume(
   deps: { readonly docker: DockerRunner; readonly supervisor: ContainerSupervisor },
@@ -297,8 +265,13 @@ export async function cloneLabPrimaryVolume(
   if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
   const volumeNonce = randomBytes(4).toString('hex')
   const volumeName = labDataVolumeName(runId, service, volumeNonce)
-  const labels = labVolumeCloneLabels(runId, { [LAB_LABELS.service]: service })
+  const labels = labVolumeCloneLabels(runId, {
+    [LAB_LABELS.service]: service,
+    ...deps.supervisor.ownerExtraLabels(),
+  })
   const into = { ...data, volumeName, volumeNonce }
+  const claim = { kind: 'volume', name: volumeName, scope: 'clone' } as const
+  deps.supervisor.claimArtifact(runId, claim)
   try {
     await createLabVolumeClone(deps.docker, { volumeName, labels }, signal)
     const context = `lab volume clone "${service}"`
@@ -308,7 +281,11 @@ export async function cloneLabPrimaryVolume(
       signal,
     )
   } catch (err) {
-    await deps.supervisor.cleanupDockerArtifacts({ runId, volumes: [volumeName] })
+    const { status } = await deps.supervisor.cleanupDockerArtifacts({
+      runId,
+      volumes: [volumeName],
+    })
+    deps.supervisor.releaseArtifact(runId, claim, status === 'complete' ? 'removed' : 'retained')
     throw err
   }
   return into

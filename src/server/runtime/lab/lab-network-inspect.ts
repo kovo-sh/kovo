@@ -20,6 +20,13 @@ export interface NetworkInspectMember {
   readonly ips: readonly string[]
 }
 
+/** Whether an engine failure says the named network does not exist (Docker and Podman wordings). */
+export function isMissingNetworkError(err: unknown): boolean {
+  return /no such network|network \S+ not found|network not found/i.test(
+    err instanceof Error ? err.message : String(err),
+  )
+}
+
 export type NetworkInspectContainers =
   | { readonly kind: 'parsed'; readonly members: readonly NetworkInspectMember[] }
   | { readonly kind: 'malformed'; readonly detail: string }

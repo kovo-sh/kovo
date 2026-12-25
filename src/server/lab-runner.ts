@@ -573,6 +573,7 @@ export class LabRunner extends LabRunnerBase {
       sanitizedRepoDir = staged.dir
       labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
       proxyDir = createLabProxyDir(params.runId, containerUser)
+      this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
       proxyContainerName = `kovo-lab-proxy-${shortRand}`
       // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
       const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE))
@@ -759,6 +760,7 @@ export class LabRunner extends LabRunnerBase {
       })
       safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
+      if (proxyDir) this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, 'removed')
       this.launchProfiles.delete(params.runId)
       forgetLabProvisioning(params.runId)
       throw err

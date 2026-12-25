@@ -19,10 +19,11 @@
 import { chownSync, mkdtempSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
-import { writeAheadAttachFork } from './lab-attach-fork-launch.ts'
-import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
+import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
+import { isMissingNetworkError, parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
+import { releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -80,6 +81,23 @@ export async function disconnectForkBridgePeer(
       throw new Error(`network inspect ${network}: ${listed.detail}`, { cause: err })
     if (listed.members.some(m => m.id === container || m.name === container)) throw err
   }
+}
+
+/**
+ * Remove a fork's emptied bridge, return its subnet block and release its claim. One that is already missing (its
+ * `network create` never landed) is gone; any other failure rejects and keeps it claimed.
+ */
+export async function removeForkBridge(
+  io: ForkIo,
+  runId: string,
+  network: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await io.docker(['network', 'rm', network], signal).catch((err: unknown) => {
+    if (!isMissingNetworkError(err)) throw err
+  })
+  releaseLabNetworkSubnet(network)
+  forgetAttachForkArtifact(io.supervisor, runId, { kind: 'fork_network', name: network })
 }
 
 /**

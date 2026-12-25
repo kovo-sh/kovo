@@ -35,6 +35,7 @@ import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   connectForkBridgePeers,
   disconnectForkBridgePeer,
+  removeForkBridge,
   startForkSinkhole,
 } from './lab-fork-pg-bridge.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
@@ -53,7 +54,6 @@ import {
 import {
   createLabNetworkOnSubnetSlot,
   labOwnerLabelArgs,
-  releaseLabNetworkSubnet,
 } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import {
@@ -85,7 +85,11 @@ export function isClonedServerEngine(conn: DbConnection): conn is ClonedServerLi
 /** What the cloned-server choreography needs from the run's supervisor: its write-ahead ledger, labels and reaper. */
 export type ForkSupervisor = Pick<
   ContainerSupervisor,
-  'stateDir' | 'ownerPid' | 'ownerExtraLabels' | 'removeContainerOutcome'
+  | 'stateDir'
+  | 'claimArtifact'
+  | 'releaseArtifact'
+  | 'ownerExtraLabels'
+  | 'removeContainerOutcome'
 >
 
 /** The engine and run handles every step runs through. */
@@ -575,6 +579,9 @@ export async function startForkIsolation(
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
   // The bridge holds the fork app, one clone per server and each bridged peer (relay + sinkhole ride the infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
+  // Named before it is created: an abort can land after the engine made the bridge.
+  writeAheadAttachFork(io.supervisor, runId, { kind: 'fork_network', name: network })
+  ledger.created.push({ kind: 'network', name: network })
   const { subnet } = await createLabNetworkOnSubnetSlot({
     docker: io.docker,
     runId,
@@ -583,7 +590,6 @@ export async function startForkIsolation(
     extraLabelArgs: ['--label', `${LAB_LABELS.role}=fork`, ...owner],
     signal,
   })
-  ledger.created.push({ kind: 'network', name: network })
   let resolver: LabContainerResolver
   switch (input.resolver.kind) {
     case 'engine_internal':
@@ -764,8 +770,7 @@ export async function stopForkIsolation(io: ForkIo, ledger: ForkLedger): Promise
         case 'network':
           if (pinned.has(resource.name))
             throw new Error(`network rm ${resource.name} skipped: a bridged peer failed to detach`)
-          await io.docker(['network', 'rm', resource.name], signal)
-          releaseLabNetworkSubnet(resource.name)
+          await removeForkBridge(io, ledger.runId, resource.name, signal)
           break
         case 'attachment':
           await disconnectForkBridgePeer(io, resource.network, resource.container, signal).catch(
