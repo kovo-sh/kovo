@@ -19,6 +19,7 @@ import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
+import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import { extractBaselineObjectIds } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import {
@@ -136,8 +137,8 @@ export async function brokerSiblingGuard(
   probe: RecordedProveExchange,
 ): Promise<WitnessMiss> {
   if (probe.actorPersona !== ANONYMOUS_PERSONA) return 'probe_not_anonymous'
-  if (isReplaySafeReadMethod(probe.method) || !isHttp2xx(probe.status))
-    return 'probe_not_served_write'
+  const served = isHttp2xx(probe.status) || exchangeIsPostRedirectGet(probe)
+  if (isReplaySafeReadMethod(probe.method) || !served) return 'probe_not_served_write'
   const { roleWitnesses } = ports
   if (roleWitnesses.kind !== 'bound') return 'run_transcript_unbound'
   const transcript = roleWitnesses.sameOriginExchanges(probe.origin)
@@ -145,8 +146,8 @@ export async function brokerSiblingGuard(
   for (const { persona, source } of observedSiblingCreates(ports, probe, transcript.exchanges)) {
     const anon = await ports.replayAs(ANONYMOUS_PERSONA, source)
     if (anon.kind === 'refused' || !mayBeGuard(anon.status)) continue
-    const served = await ports.replayAs(persona, source)
-    if (served.kind === 'sent' && isHttp2xx(served.status)) return null
+    const authed = await ports.replayAs(persona, source)
+    if (authed.kind === 'sent' && isHttp2xx(authed.status)) return null
   }
   return 'no_guarded_sibling_observed'
 }

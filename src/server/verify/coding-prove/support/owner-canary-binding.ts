@@ -272,8 +272,10 @@ function readAnchorOf<E extends RecordedProveExchange>(
  * `victim_baseline_id`. Owner: the mint's host-attested fresh-mint owner ({@link attributeCanaryMints}: persona +
  * tenant of its first accepted owner send) — another persona whose exchange merely carried the secret later (a slug in
  * a URL path) never claims it; among that owner's sends an explicit `victimSetup` / `beforeRead` comes first, as
- * {@link bindOwnerCanary} does for seed mints. Anchor: that owner's explicit `role: 'beforeRead'` readback returning
- * the secret, else the sending exchange itself. Bound id: {@link mintedObjectIdOf}. The kernel's baseline rules decide.
+ * {@link bindOwnerCanary} does for seed mints; with no 2xx send, its proven PRG create ({@link redirectCreatedSetupOf}).
+ * Anchor: that owner's explicit `role: 'beforeRead'` readback returning the secret, else the sending exchange itself
+ * (a PRG create: {@link prgReadbackOf}, never the bodyless redirect).
+ * Bound id: {@link mintedObjectIdOf}. The kernel's baseline rules decide.
  */
 export function formattedOwnerBinding<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
@@ -289,14 +291,16 @@ export function formattedOwnerBinding<E extends RecordedProveExchange>(
       mint.ownerPersona === undefined ||
       (e.actorPersona === mint.ownerPersona && e.actorTenant === mint.ownerTenant)
     const sender = senders.find(e => e.usedHandles.includes(mint.handle) && attested(e))
-    if (!sender) continue
-    const anchor =
-      owners.find(
-        e =>
-          e.roleTag === 'beforeRead' &&
-          e.actorPersona === sender.actorPersona &&
-          e.responseBody.includes(mint.plaintext),
-      ) ?? sender
+    const setup = sender ? undefined : redirectCreatedSetupOf(exchanges, mint)
+    const anchor = sender
+      ? (owners.find(
+          e =>
+            e.roleTag === 'beforeRead' &&
+            e.actorPersona === sender.actorPersona &&
+            e.responseBody.includes(mint.plaintext),
+        ) ?? sender)
+      : setup && attested(setup) && prgReadbackOf(exchanges, setup, mint.plaintext)
+    if (!anchor) continue
     const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
     const canary = mintedObjectIdOf(anchor, mint.plaintext)
     const format = canary === mint.plaintext ? formattedCanaryFormatOf(canary) : null
@@ -307,6 +311,30 @@ export function formattedOwnerBinding<E extends RecordedProveExchange>(
       return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant!, draw }
   }
   return null
+}
+
+/**
+ * The owner's stored-state readback of a proven PRG create ({@link redirectCreatedSetupOf}): the latest pre-probe 2xx
+ * read on the setup's credential lineage returning `secret`, an explicit `beforeRead` first. The setup is already proven by
+ * a non-flash owner readback, so a lone one-shot flash echo never gets here.
+ */
+function prgReadbackOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  setup: E,
+  secret: string,
+): E | undefined {
+  const lineages = credentialLineagesOf(exchanges)
+  const firstProbe = Math.min(...exchanges.filter(e => e.roleTag === 'probe').map(e => e.seq))
+  const reads = exchanges.filter(
+    e =>
+      e.seq > setup.seq &&
+      e.seq < firstProbe &&
+      sameCredential(lineages, e, setup) &&
+      isHttp2xx(e.status) &&
+      decodedRequestOf(e).isReadOperation &&
+      e.responseBody.includes(secret),
+  )
+  return reads.findLast(e => e.roleTag === 'beforeRead') ?? reads.at(-1)
 }
 
 /**

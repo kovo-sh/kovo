@@ -10,12 +10,14 @@
  *    Seeing an id in a response does not prove the owner tenant's exclusive custody: an id that first appears in a
  *    plain owner `GET` of a shared authenticated catalog is served to every tenant. The round's earliest pre-probe
  *    response showing the id classifies its custody (attested host values only, never vocabulary): `write_minted` (a
- *    2xx non-read of an authenticated owner-tenant persona returned the id its request never carried; a
+ *    2xx non-read of an authenticated owner-tenant persona returned the id its request never carried, or its PRG
+ *    answer's custodied `Location` minted that id as a path segment; a
  *    `202 Accepted` source counts only once a later pre-probe same-persona 2xx read serves it, RFC 9110 §15.3.3, until
  *    then `deferred_unmaterialized`, a veto), else `read_sighted`, which confirms only beside a same-operation
  *    third-tenant denial (`sameOperationOutsiderDenied`). A host mint plaintext is never vetoed here.
  */
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
 import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
 import {
@@ -24,6 +26,7 @@ import {
 } from './prove-canaryless-write-settlement.ts'
 import { sameOperationOutsiderDenied } from './support/cross-tenant-controls.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   decodedRequestOf,
@@ -93,8 +96,8 @@ export interface ConfirmedTenancyClaim {
  *
  * Invariant (veto-only, pinned in `tests/prove-canaryless-host-dispatch.test.ts`): a confirmed verdict whose owner no
  * host / seed / grant mint bound survives only when the round's EARLIEST pre-probe response carrying the baseline id
- * is (a) an owner-tenant 2xx non-read whose request never carried the id (a `202` only once a later pre-probe
- * same-persona 2xx read serves it), or (b) any other sighting beside a never-served same-operation third-tenant denial;
+ * is (a) an owner-tenant 2xx (or PRG `Location`-minting) non-read whose request never carried the id (a `202` only once
+ * a later pre-probe same-persona 2xx read serves it), or (b) any other sighting beside a never-served same-operation third-tenant denial;
  * otherwise it becomes `missing_same_operation_denied_control` (`missing_before_readback` for an unmaterialized `202`).
  * Post-probe exchanges never rescue custody, and the veto never returns a confirmed result.
  * Not a duplicate: the kernel judges the adopted id as the owner anchor and confirms a shared-catalog id every tenant
@@ -150,6 +153,11 @@ const requestCarries = (ex: RecordedProveExchange, value: string): boolean =>
 const responseCarries = (ex: RecordedProveExchange, value: string): boolean =>
   [ex.responseBody, ...Object.values(ex.responseHeaders)].some(w => w.includes(value))
 
+/** The write answered the id: a 2xx, or a PRG whose custodied `Location` minted `value` as a whole path segment. */
+const answersMint = (ex: RecordedProveExchange, value: string): boolean =>
+  isHttp2xx(ex.status) ||
+  (exchangeIsPostRedirectGet(ex) && mintedLocationSegmentsOf(ex).some(s => s.value === value))
+
 function custodyOf(
   exchanges: readonly RecordedProveExchange[],
   value: string,
@@ -162,7 +170,7 @@ function custodyOf(
     source !== null &&
     isTenantAttributedActor(source) &&
     norm(source.actorTenant) === norm(ownerTenant) &&
-    isHttp2xx(source.status) &&
+    answersMint(source, value) &&
     !decodedRequestOf(source).isReadOperation &&
     !requestCarries(source, value)
   if (!ownerWrite) return { kind: 'read_sighted', source }
