@@ -35,6 +35,8 @@ import {
 
 /** Interactive session layer over the container core; `LinuxWorkerBackend` adds the host reaping policy. */
 export abstract class WorkerSessionBackend extends WorkerBackendCore {
+  private firstOpenSweep: Promise<void> | undefined
+
   async openSession(
     assignmentId: string,
     signal: AbortSignal,
@@ -42,8 +44,11 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
   ): Promise<WorkerSession> {
     signal.throwIfAborted()
     await this.host.ensureWorkerImageAvailable(this.image, this.docker, signal)
-    await this.reclaimInactive()
     signal.throwIfAborted()
+    // One background sweep per backend covers standalone CLI runs (no 30s scheduler) without delaying the open.
+    this.firstOpenSweep ??= this.reclaimInactive().catch((error: unknown) => {
+      console.warn('[worker-docker] first-open sweep failed:', error)
+    })
     const name = 'kovo-' + randomUUID()
     this.sessionCreates += 1
     this.activeContainers.add(name)
