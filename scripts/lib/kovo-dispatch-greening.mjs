@@ -16,6 +16,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { normalizeOpusFinding, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { parseFailedPhases } from './merge-gate-phases.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 
 // --- 1. lease glob algebra -------------------------------------------------------------------------
 
@@ -212,6 +213,7 @@ const DONE_NOTE = `## Done when (zero-bounce, never loop the full worker-gate.sh
 function renderPrompt({ stream, title, lease, phases, findings, baseRef }) {
   const out = [`# Greening micro-repair: ${title} (stream ${stream}, <= 10 min)`, '']
   out.push(`Base: \`${baseRef}\`. Commit on \`agents/${stream}\`; do not push or merge.`, '')
+  out.push(generatedRawFactsLine('repair'), '')
   if (lease)
     out.push('## File lease (hard boundary)', ...lease.map(g => `- \`${g}\``), '', LEASE_NOTE, '')
   for (const [label, lines] of phases)

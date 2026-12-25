@@ -34,6 +34,7 @@ import {
   p0WidenLease,
   parseLeaseWidenRequest,
 } from './post-merge-review-p0.mts'
+import { withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 
 /** Hard fence a `LEASE_WIDEN:` request never crosses automatically (a directory request counts as its contents). */
 export function isHardFencedPath(raw: string): boolean {
@@ -221,7 +222,8 @@ export async function retryLeaseWiden<
     mkdirSync(deps.briefDir, { recursive: true, mode: 0o700 })
     const promptFile = join(deps.briefDir, `${row.stream}-${process.pid}-lease-widen.prompt.md`)
     const brief = `${deps.readPrompt(job.promptFile).trimEnd()}\n\n${leaseWidenRetrySection(row.stream, decision.added)}\n`
-    writeGeneratedBrief(promptFile, brief)
+    // The widened lease may enter a raw-facts scope dir the original brief never had to justify.
+    writeGeneratedBrief(promptFile, withGeneratedRawFactsLine(brief, 'repair'))
     const retryJob: J = { ...job, promptFile }
     if (!deps.lintBrief(retryJob)) {
       deps.say(

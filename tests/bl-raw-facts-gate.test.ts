@@ -4,7 +4,7 @@
  * scripts/check-worker-brief.mjs and scripts/kovo-dispatch.mjs CLIs, plus the machine-generated brief writers.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
@@ -13,7 +13,12 @@ import type { FlakyTestRow } from '../scripts/lib/flaky-test-ledger.mts'
 import { autoRepairBrief } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import { resolverBrief } from '../scripts/lib/kovo-dispatch-target-branch.mts'
 import type { QueueEntry } from '../scripts/lib/merge-train-orphan-sweep.mts'
+import { noCommitsResult } from '../scripts/lib/no-commits-outcome.mts'
 import { rawFactsFindings } from '../scripts/lib/raw-facts-brief-gate.mts'
+import {
+  RAW_FACTS_SCOPE_DIRS,
+  generatedRawFactsLine,
+} from '../scripts/lib/raw-facts-justification.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 // One at a time: these siblings load check-worker-brief.mjs by `require` or by `await import`, which race in one graph.
@@ -21,6 +26,12 @@ const { buildOrphanRepairBrief } = await import('../scripts/lib/merge-train-orph
 const { buildHealPrompt } = await import('../scripts/lib/ci-heal-prompt.mts')
 const { briefLintSkip } = await import('../scripts/lib/coord-backlog-drainer-brief.mts')
 const { buildFlakyBrief } = await import('../scripts/lib/flaky-test-dispatch.mts')
+const { retryLeaseWiden } = await import('../scripts/lib/kovo-dispatch-lease-widen.mts')
+const { buildGreeningDag } = await import('../scripts/lib/kovo-dispatch-greening.mjs')
+const { renderBoundedRepairBrief } = await import('../scripts/lib/kovo-dispatch-gate-repair.mts')
+const { renderFixBrief } = await import('../scripts/lib/c103-recall-fuzzer-triage.mts')
+const { buildWidenedP0Brief } = await import('../scripts/lib/post-merge-p0-brief.mts')
+const { buildFixBrief } = await import('../scripts/run-babysitter.mjs')
 
 const REPO = resolve(import.meta.dirname, '..')
 const CODE = 'RAW_FACTS_JUSTIFICATION_MISSING'
@@ -185,5 +196,114 @@ describe('justification line and generated briefs', () => {
     assert.equal(briefLintSkip(item, true), null)
     const authored = { ...item, briefPath: file('authored.md', '# Widget\n') }
     assert.match(briefLintSkip(authored, true)?.reason ?? '', new RegExp(CODE))
+  })
+})
+
+/** The brief the real lease-widen retry writes for a `scripts/**` job whose worker asks for `path`. */
+async function leaseWidenBrief(path: string): Promise<string> {
+  const produced = noCommitsResult({ kind: 'blocked_lease', requestedPaths: [path] })
+  const job = { stream: 'x', promptFile: file('first.md', leased(['scripts/widget.mts'])) }
+  const row = { stream: 'x', mode: 'implement', exit: produced.exit, detail: produced.detail, log: '/l' }
+  const written: string[] = []
+  await retryLeaseWiden([row], { jobs: [job], dag: [{ job, lease: ['scripts/widget.mts'] }] }, {
+    repo: REPO,
+    briefDir: dir,
+    readResult: () => ({ kind: 'result', text: `LEASE_WIDEN: ${path}\n` }),
+    inLease: (f: string, lease: readonly string[]) => lease.includes(f),
+    readPrompt: (f: string) => readFileSync(f, 'utf8'),
+    lintBrief: () => true,
+    say: () => {},
+    rerun: async o => {
+      written.push(...o.jobs.map(j => readFileSync(j.promptFile, 'utf8')))
+      return { kind: 'row', row: { ...row, exit: 0, detail: null } }
+    },
+  })
+  assert.equal(written.length, 1)
+  return written[0]!
+}
+
+const AUTOMATED_WRITERS: Readonly<Record<string, (path: string) => string | Promise<string>>> = {
+  retryLeaseWiden: leaseWidenBrief,
+  buildGreeningDag: path => {
+    const failures = [
+      { label: 'unit', status: 1, tail: [`${path}: error`], ratchet: null, pure: false },
+    ]
+    const { prompts } = buildGreeningDag({ failures, prefix: 'green' })
+    assert.equal(prompts.length, 1)
+    return prompts[0]!.text
+  },
+  buildFixBrief: path =>
+    buildFixBrief({
+      tag: 'run-x',
+      command: ['node', 'scripts/widget.mts'],
+      verdict: {
+        verdict: 'ABORT_STRUCTURAL',
+        rootCause: 'The widget stalls.',
+        fileLine: `${path}:1`,
+        fixSummary: 'Close the widget.',
+        recommendedFixLease: [path],
+      },
+      logPath: 'run.log',
+    }),
+  renderBoundedRepairBrief: path =>
+    renderBoundedRepairBrief({
+      stream: 'x',
+      branch: 'agents/x',
+      lease: [path],
+      decision: {
+        kind: 'auto_repair',
+        maxRounds: 1,
+        round: 1,
+        failingTests: ['tests/widget.test.ts'],
+        typecheckErrors: [],
+        requiresKernelReview: false,
+        reason: 'bounded_unit_test_failure',
+      },
+    }),
+  renderFixBrief: () =>
+    renderFixBrief(
+      {
+        rejectCode: 'code_a',
+        hop: 'host',
+        members: [{ mutation: 'm_a', rejectCode: 'code_a', hop: 'host', seeds: ['s1'] }],
+        ref: 'c103-recall-killer:m_a:code_a:host',
+        slug: 'c103-recall-code-a-host',
+      },
+      { mainSha: 'a'.repeat(40), now: '2026-12-24T00:00:00.000Z' },
+    ),
+  // A legacy first brief: written before the generated line existed.
+  buildWidenedP0Brief: path =>
+    buildWidenedP0Brief(leased(['scripts/widget.mts']), { id: 'pmr-abc123', added: [path] }).text,
+}
+
+describe('automated repair / retry / greening / babysitter brief writers', () => {
+  const generated = generatedRawFactsLine('repair')
+  for (const [name, write] of Object.entries(AUTOMATED_WRITERS))
+    test(`${name}: its brief passes the CLI lint on every raw-facts scope dir`, async t => {
+      await Promise.all(
+        RAW_FACTS_SCOPE_DIRS.map(async scope => {
+          const path = `${scope}widget.ts`
+          const brief = await write(path)
+          assert.equal(brief.split(generated).length, 2, 'exactly one generated line')
+          // The dispatcher unions the DAG lease with the brief: state the scope path as a lease row for the CLI.
+          const text = `${brief.trimEnd()}\n\n## File Lease\n- \`${path}\`\n`
+          const run = await lint(t, text)
+          assert.equal(run.status, 0, run.stderr)
+          const stripped = rawFactsFindings(text.replace(generated, ''), {
+            mode: 'implement',
+            lease: [path],
+          })
+          assert.deepEqual(
+            stripped.map(f => f.id),
+            [CODE],
+          )
+        }),
+      )
+    })
+
+  test('a widened retry of a brief that already carries the line does not repeat it', () => {
+    const first = leased([ENGINE], '', generated)
+    const { text } = buildWidenedP0Brief(first, { id: 'pmr-abc123', added: [ENGINE] })
+    assert.equal(text.split(generated).length, 2)
   })
 })

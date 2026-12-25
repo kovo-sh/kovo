@@ -85,6 +85,7 @@ import { loadPoolConfig, sshExec } from './pool-scheduler.mjs'
 import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mts'
 import { DISPATCH_STREAM_RE } from './lib/merge-train-stream-key.mts'
+import { generatedRawFactsLine } from './lib/raw-facts-justification.mts'
 import {
   ABORT_VERDICTS,
   attemptVerdict,
@@ -397,6 +398,8 @@ End with exactly one fenced \`json\` block:
 export function buildFixBrief({ tag, command, verdict, logPath }) {
   return sanitizeHomePaths(`# Babysitter auto-fix: ${tag}
 
+${generatedRawFactsLine('repair')}
+
 The babysat run (KOVO_RUN_TAG \`${tag}\`, log \`${logPath}\`) was aborted
 with \`${verdict.verdict}\`. Fix the diagnosed root cause; the babysitter re-launches the run once after you merge.
 ${formatWorkerBriefArgv(command.map(redactLine))}
@@ -408,7 +411,8 @@ ${formatWorkerBriefArgv(command.map(redactLine))}
 
 ## Strict File Lease
 ${verdict.recommendedFixLease.map(p => `- \`${p}\``).join('\n')}
-- Do NOT touch any file outside this lease or any \`scripts/kernel-manifest.json\` file.
+
+Do NOT touch any file outside this lease or any \`scripts/kernel-manifest.json\` file.
 
 ## Verification Required Before Commit
 1. Targeted \`node --test\` for the touched behavior, adding a fast class-level guard for this failure.

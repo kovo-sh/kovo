@@ -33,6 +33,7 @@ import { findStaleReverts, type StaleRevert } from './stale-revert-guard.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import type { BranchLeaseDerivation } from './merge-train-orphan-derived-lease.mts'
 
 /** The only conflicted files a gate repair may regenerate instead of escalating (generated, never hand-edited). */
@@ -364,6 +365,8 @@ export function renderBoundedRepairBrief(input: BoundedRepairBriefInput): string
   ]
   const lines = [
     `# Bounded merge-gate repair: ${stream} (round ${decision.round} of ${decision.maxRounds})`,
+    '',
+    generatedRawFactsLine('repair'),
     '',
     '## Goal',
     `Fix ${what.filter(Boolean).join(' and ')} below on \`${branch}\` without changing the branch's intended behavior.`,
