@@ -51,9 +51,10 @@ import {
 } from './wire-tap-page-response.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
-  bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, spendsPersonaRefresh, tappedNavigationOf,
+  bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, tappedNavigationOf,
   type NavigationRequestFacts, type TappedNavigation,
 } from './browser-session-hydration.ts'
+import { spendsPersonaRefresh } from './persona-refresh-custody.ts'
 import { affordanceFingerprint, documentRedirectTarget, requestPageUrl, requestStateParts } from './wire-tap-navigation.ts'
 import { deniedRequestOf, syntheticSchemeOf, type DeniedRequest, type DenyReason } from './wire-tap-nav-ledger.ts'
 
