@@ -168,18 +168,25 @@ describe('plain parsing', () => {
       assert.deepEqual(parseCodingSwarmCommand(command, undefined, 'execute'), {
         kind: 'shell',
         command,
+        lineArgv: [command],
       })
     }
   })
 
   it('non-builtin commands (including pipelines and heredocs) pass through to the shell untouched', () => {
-    for (const cmd of [
-      'rg -n foo src | head -5',
-      "cat > /tmp/x.js <<'EOF'\nit's\nEOF",
-      "echo 'unbalanced",
-    ]) {
-      assert.deepEqual(parseCodingSwarmCommand(cmd, undefined), { kind: 'shell', command: cmd })
-    }
+    const cases: readonly (readonly [string, readonly string[] | null])[] = [
+      ['rg -n foo src | head -5', ['rg', '-n', 'foo', 'src', '|', 'head', '-5']],
+      ["cat > /tmp/x.js <<'EOF'\nit's\nEOF", ['cat', '>', '/tmp/x.js']],
+      ["ls src # don't recurse", ['ls', 'src']],
+      ["echo 'unbalanced", null],
+      ['cat <<EOF', ['cat', '<<EOF']],
+    ]
+    for (const [command, lineArgv] of cases)
+      assert.deepEqual(parseCodingSwarmCommand(command, undefined), {
+        kind: 'shell',
+        command,
+        lineArgv,
+      })
   })
 
   it('empty command and unbalanced quotes on a builtin fail closed', () => {

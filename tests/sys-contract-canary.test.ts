@@ -100,9 +100,9 @@ import {
   scanTextForContamination,
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
+import { shellSegmentWords } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   CODING_SWARM_TOOLS,
-  splitCommandLine,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
@@ -205,8 +205,9 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
       kind === 'root'
         ? ROOT_SESSION_TOOLS
         : sessionTools({
-            kind: 'child',
+            kind: 'subworker',
             brief: '',
+            coverage: null,
           })
     const opening = [
       prompt,
@@ -322,7 +323,7 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
       // A prose reference to a call type has no argv example.
       if (rest.startsWith(' --prove call ')) continue
       const syntax = rest.split(/\n|`| {2,}| \| | \(| \[?<<| prints /, 1)[0]!
-      const argv = splitCommandLine(
+      const argv = kovoRunArgvOf(
         syntax
           .replace(/\[(--[^\]]+)\]/g, '$1')
           .replaceAll("'<json>'", "'{}'")
@@ -372,7 +373,7 @@ test('kovo.diff settle commands parse back to the fitted (oracle, mode, op) and 
   const commands = lines.flatMap(l => l.split(/(?=kovo-run --prove )/).slice(1))
   assert.equal(commands.length, expected.length, lines.join('\n'))
   commands.forEach((cmd, i) => {
-    const argv = splitCommandLine(cmd.replace(/^kovo-run /, ''))
+    const argv = kovoRunArgvOf(cmd.replace(/^kovo-run /, ''))
     assert.ok(argv, cmd)
     const args = parseKovoRunArgv(argv)
     assert.ok(typeof args !== 'string', `${cmd}: ${String(args)}`)
@@ -429,6 +430,11 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
   assert.equal(settle.kind, 'none')
 })
 
+/** The argv the host's own parser hands `kovo-run` for `args`. */
+function kovoRunArgvOf(args: string): readonly string[] | undefined {
+  return shellSegmentWords(`kovo-run ${args}`)?.[0]?.slice(1)
+}
+
 test('live session heads have deterministic SHA-256 prefixes across run facts', () => {
   const otherRuntime: WorkerPromptRuntime = {
     ...promptRuntime,
@@ -441,7 +447,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '793ca35d25f18b60648ebc9a1a143c03b074b725a4c575c642c85d60af6d895a',
+    root: '91f2c73d890fc9e4c4ce42f605a4785be7b42b2b3e903250bd62b3c974877318',
     child_verify: 'ad69488d6ac0e163f01bda36768a448b517c78c4b6342dd252312e6d906f91c9',
   }
   const split = (prompt: string) => {
@@ -466,7 +472,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   // Every live session role routes to its own head: every Root-spawned child shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
-    sessionKindOf({ kind: 'child', brief: '' }),
+    sessionKindOf({ kind: 'subworker', brief: '', coverage: null }),
   ]
   assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
 })

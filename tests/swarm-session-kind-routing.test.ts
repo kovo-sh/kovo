@@ -25,7 +25,7 @@ const rt: WorkerPromptRuntime = {
   kernel: { listOracles: () => oracleNames.slice(1) },
   telemetry: { recordCounter: () => {} },
 }
-const child: SwarmSessionRole = { kind: 'child', brief: '' }
+const child: SwarmSessionRole = { kind: 'subworker', brief: '', coverage: null }
 const promptFor = (role: SwarmSessionRole): string =>
   buildWorkerSystemPrompt(rt, TARGET, sessionKindOf(role))
 const VERIFY_IDENTITY = 'You are a verification worker'

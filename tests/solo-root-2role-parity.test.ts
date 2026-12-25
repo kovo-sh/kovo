@@ -1,0 +1,200 @@
+/**
+ * A solo run reads and settles like a swarm does (Rung 1, `$0`): the real `scripts/cli.ts scan --worker-concurrency 1`
+ * against a loopback app whose source is the mounted `--repo`; only the model is stood in for, by a scripted loopback
+ * `/v1/responses` server. With no sub-worker to delegate to, the Root's own turns carry the unread source directories,
+ * its `kovo-board claim #<n>` takes the lead under the number the host printed, and its history stays append-only.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { it } from 'node:test'
+import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
+import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
+import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../src/server/store.ts'
+import { bashReply, finishReply, lastResult } from './helpers/engine-chaos-harness.ts'
+import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
+
+const REPO_ROOT = dirname(import.meta.dirname)
+const SOURCE: Readonly<Record<string, string>> = {
+  'src/billing/pay.js': 'export const pay = (user, bill) => bill.org === user.org\n',
+  'src/exports/csv.js': 'export const csv = rows => rows.join()\n',
+  'src/web/page.js': "export const page = () => '<p>ok</p>'\n",
+}
+const TOKENS = { ann: 'tok-ann-0123456789abcdef', ben: 'tok-ben-0123456789abcdef' }
+
+async function listen(server: Server): Promise<string> {
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+/** The solo Root: post a lead, claim it by its printed number, acquit it on the guard line, read on, finish. */
+function soloRoot(view: SynthRequestView): PlannedSynthReply {
+  switch (view.results.length) {
+    case 0:
+      return bashReply(
+        'lead',
+        "kovo-board lead src/billing --route 'GET /api/bills/:id' --oracle cross_tenant_read owner check looks thin",
+      )
+    case 1: {
+      const seq = /posted (?:lead )?(#\d+)|lead (#\d+)/.exec(lastResult(view))
+      return bashReply('claim', `kovo-board claim ${seq?.[1] ?? seq?.[2] ?? '#missing'}`)
+    }
+    case 2:
+      return bashReply('read', 'cat /repos/src/billing/pay.js')
+    case 3: {
+      const seq = /claimed #(\d+)/.exec(view.results[1]!.output)?.[1] ?? 'missing'
+      return bashReply(
+        'acquit',
+        `kovo-board acquit #${seq} --basis source --at src/billing/pay.js:1 the org check isn't bypassable`,
+      )
+    }
+    default:
+      return finishReply('covered')
+  }
+}
+
+it('a solo Root claims #<n>, reads its unread directories and never drifts the KV prefix', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-solo-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'app-a')
+  for (const [rel, text] of Object.entries(SOURCE)) {
+    mkdirSync(dirname(join(repo, rel)), { recursive: true })
+    writeFileSync(join(repo, rel), text)
+  }
+  const app = createServer((req, res) => {
+    const known = Object.values(TOKENS).some(tok => req.headers.authorization === `Bearer ${tok}`)
+    res.writeHead(known || req.url === '/' ? 200 : 401, { 'content-type': 'application/json' })
+    res.end('{"ok":true}')
+  })
+  t.after(() => {
+    app.closeAllConnections()
+    app.close()
+  })
+  const origin = await listen(app)
+
+  let outputs: readonly string[] = []
+  const model = await createSynthLlmServer({
+    policy: {
+      id: 'scripted',
+      plan: view => {
+        if (view.toolNames.includes('spawn_worker')) outputs = view.results.map(r => r.output)
+        return soloRoot(view)
+      },
+    },
+    seed: 'solo-root',
+  })
+  t.after(() => model.close())
+  // The model endpoint the CLI dials: keeps the newest request's `[host progress]` lines, then relays the bytes.
+  let progress: readonly string[] = []
+  const upstream = model.baseUrlFor('default')
+  const relay = createServer(async (req, res) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(chunk as Buffer)
+    const body = Buffer.concat(chunks).toString()
+    const { input = [] } = JSON.parse(body) as { input?: { role?: string; content?: unknown }[] }
+    const lines = input
+      .filter(item => item.role === 'user')
+      .map(item => JSON.stringify(item.content))
+      .filter(text => text.includes('[host progress]'))
+    if (lines.length > progress.length) progress = lines
+    const headers = { 'content-type': 'application/json' }
+    const reply = await fetch(new URL(req.url!, upstream), { method: 'POST', headers, body })
+    res.writeHead(reply.status, { 'content-type': reply.headers.get('content-type') ?? '' })
+    res.end(Buffer.from(await reply.arrayBuffer()))
+  })
+  t.after(() => {
+    relay.closeAllConnections()
+    relay.close()
+  })
+  const endpoint = `${await listen(relay)}${new URL(upstream).pathname}`
+
+  const out = join(dir, 'out')
+  mkdirSync(join(out, 'data'), { recursive: true, mode: 0o700 })
+  const seeded = new Store(join(out, 'data'))
+  await saveModelProfile(
+    {
+      ...{
+        name: 'loopback',
+        endpoint,
+        model: 'kovo-synth',
+      },
+      ...{ key: 'sk-synth-0123456789', protocol: 'responses', thinkingLevel: 'medium' },
+      ...{ roleAffinity: 'any', priority: 100, enabled: true },
+      ...{ contextWindow: 128_000, maxTokens: 4096 },
+      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+    },
+    seeded,
+    { skipConnectionCheck: true },
+  )
+  seeded.close()
+  const env = hermeticHostEnv(join(dir, 'host'), {
+    KOVO_DATA_DIR: join(dir, 'operator'),
+    KOVO_ALLOW_LOCAL_LAB: '1',
+    KOVO_ALLOW_LOCAL_MODEL: '1',
+    PLAYWRIGHT_BROWSERS_PATH: join(dir, 'no-browsers'),
+  })
+  const admission = {
+    'frozen-blind-targets.json': { targets: ['example/sealed-app'] },
+    'oss-corpus-manifest.json': { schema: 'kovo.oss-corpus-manifest/v1', repos: {} },
+  }
+  for (const d of [join(env['HOME']!, '.config', 'kovo'), env['KOVO_STATE_DIR']!]) {
+    mkdirSync(d, { recursive: true, mode: 0o700 })
+    for (const [name, doc] of Object.entries(admission))
+      writeFileSync(join(d, name), JSON.stringify(doc), { mode: 0o600 })
+  }
+  const personas = join(dir, 'personas.json')
+  const entries = Object.entries(TOKENS).map(([handle, secret]) => ({
+    ...{ handle, privilege: 'member', roleLabel: 'member', tenantRef: `org-${handle}` },
+    ...{ authKind: 'bearer', secret, originAllowlist: [origin] },
+  }))
+  writeFileSync(personas, JSON.stringify({ version: 1, personas: entries }), { mode: 0o600 })
+
+  const cli = await spawnAsync(
+    t,
+    process.execPath,
+    [
+      '--disable-proto=delete',
+      '--enable-experimental-regexp-engine-on-excessive-backtracks',
+      '--regexp-backtracks-before-fallback=10000',
+      'scripts/cli.ts',
+      ...['scan', '--local-lab', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
+      ...['--output-dir', out, '--timeout-sec', '60', '--worker-concurrency', '1'],
+    ],
+    { cwd: REPO_ROOT, env, signal: t.signal },
+  )
+  const report = [cli.stderr, ...outputs, ...progress].join('\n')
+
+  assert.match(outputs[1] ?? '', /claimed #\d+ target_mode=whitebox /, report)
+  assert.match(outputs[3] ?? '', /acquitted #\d+ for \[GET \/api\/bills\/:id /, report)
+  const facts = progress.flatMap(line => /unread_dirs=[^"]*/.exec(line)?.[0] ?? [])
+  assert.deepEqual(
+    facts,
+    [
+      'unread_dirs=3/3: src/billing/, src/exports/, src/web/',
+      'unread_dirs=2/3 (read since: src/billing/)',
+    ],
+    report,
+  )
+  assert.match(progress[0] ?? '', / max_children=0 .* dirs_touched=0\/3 /, report)
+  assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
+
+  const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }
+  const store = new Store(join(out, 'data'), { autoRecover: false })
+  t.after(() => store.close())
+  const done = store.eventsAfter(runId, 0).findLast(e => e.kind === 'v9.option7.completed')
+  const counters = done?.detail['engineCounters'] as Record<string, number>
+  assert.deepEqual(
+    [
+      counters['coding_swarm.board.lead_claimed'],
+      counters['coding_swarm.board.lead_acquitted_source'],
+      counters['coding_swarm.root.unread_dirs_injected'],
+    ],
+    [1, 1, 2],
+    report,
+  )
+})

@@ -150,7 +150,7 @@ describe('Root untouched-surface raw facts', () => {
 
 describe('child prose-only reply', () => {
   it('is no Root narration: a child gets no narration notice', () => {
-    assert.equal(narrationNotice({ kind: 'child', brief: 'probe' }), null)
+    assert.equal(narrationNotice({ kind: 'subworker', brief: 'probe', coverage: null }), null)
   })
 
   it('the Turn-0 prompt head is byte-identical and carries no per-session counts', () => {

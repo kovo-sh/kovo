@@ -668,7 +668,7 @@ export async function openTwoRoleRun(
           emitters.get(workerId) ??
           new SourceLeadEmitter({
             ...{ rt: worker, board, workerId, area: 'src', hostPlane },
-            role: { kind: 'child', brief: 'settle leads' },
+            role: { kind: 'subworker', brief: 'settle leads', coverage: null },
             ledger: { sourceRoutes: sources },
             scratchDir: join(fx.dir, workerId),
           })

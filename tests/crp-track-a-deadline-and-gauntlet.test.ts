@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -304,7 +304,12 @@ async function operatorDataDir(): Promise<string> {
 }
 
 /** Run the real gauntlet live over one case; the stub CLI writes the summary + SARIF a scan would. */
-function runLive(dataDir: string, vulnerable: StubScan, cleanTwin: StubScan) {
+function runLive(
+  dataDir: string,
+  vulnerable: StubScan,
+  cleanTwin: StubScan,
+  flags: readonly string[] = [],
+) {
   const dir = tempDir()
   const cli = join(dir, 'kovo-cli.mjs')
   writeFileSync(
@@ -319,6 +324,7 @@ const results = scan.endpoints.map(e => ({
   locations: [{ logicalLocations: [{ kind: 'endpoint', name: at('--origin') + e }] }],
 }))
 const sarifPath = join(out, 'run.sarif')
+writeFileSync(join(out, 'argv.json'), JSON.stringify(process.argv))
 writeFileSync(sarifPath, JSON.stringify({ runs: [{ results }] }))
 const n = results.length
 writeFileSync(join(out, 'summary.json'), JSON.stringify({
@@ -333,7 +339,7 @@ process.exitCode = n > 0 ? 2 : 0
     [
       join(ROOT, 'scripts', 'flash-gauntlet.mts'),
       ...['--mode', 'live', '--json', '--cases', GAUNTLET_CASE, '--kovo-cli', cli],
-      ...['--data-dir', dataDir, '--out-dir', outDir],
+      ...['--data-dir', dataDir, '--out-dir', outDir, ...flags],
     ],
     { encoding: 'utf8' },
   )
@@ -359,6 +365,26 @@ describe('3. honest live gauntlet gate (real process)', () => {
     )
     assert.deepEqual([vuln.confirmed, vuln.plantedConfirmed, vuln.stopReason], [2, 1, 'deadline'])
     assert.equal(twin.stopReason, 'finished')
+  })
+
+  it('--topology both scans every variant solo and at the production width, each in its own cell', async () => {
+    const done = { stopReason: 'finished', endpoints: [] }
+    const hit = { stopReason: 'finished', endpoints: [PLANTED] }
+    const { status, report } = runLive(await operatorDataDir(), hit, done, ['--topology', 'both'])
+    assert.equal(status, 0, JSON.stringify(reasonsOf(report)))
+    assert.deepEqual([report.vulnConfirmed, report.vulnTotal], [2, 2])
+    const scans = report.cells.map(c => {
+      const cell = `${c.caseId}-${c.variant}${c.topology === 'solo' ? '' : `-${c.topology}`}`
+      const file = join(report.runDir!, 'cells', cell, 'out', 'argv.json')
+      const argv = JSON.parse(readFileSync(file, 'utf8')) as string[]
+      return [c.variant, c.topology, argv.includes('--worker-concurrency')]
+    })
+    assert.deepEqual(scans, [
+      ['vulnerable', 'solo', true],
+      ['clean_twin', 'solo', true],
+      ['vulnerable', 'burn_sized', false],
+      ['clean_twin', 'burn_sized', false],
+    ])
   })
 
   it('a deadline-stopped silent twin is inconclusive and an off-route confirmation earns no recall', async () => {

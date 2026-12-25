@@ -232,7 +232,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
         sessionId: 'run:w1',
         scratchDir,
         contextWindow: 10_000,
-        role: { kind: 'child', brief: '[root brief for w1]\nverify owners' },
+        role: { kind: 'subworker', brief: '[root brief for w1]\nverify owners', coverage: null },
       },
       scratch: new WorkerScratch(scratchDir, undefined),
       systemPrompt: 'SYSTEM',

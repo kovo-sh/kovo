@@ -87,7 +87,11 @@ describe('unsafe forms are relay calls the sandbox bash runs (never host-side)',
   }
 
   it('a non-builtin command after cd stays a shell command', () => {
-    assert.deepEqual(parse('cd /a && ls 2>&1'), { kind: 'shell', command: 'cd /a && ls 2>&1' })
+    assert.deepEqual(parse('cd /a && ls 2>&1'), {
+      kind: 'shell',
+      command: 'cd /a && ls 2>&1',
+      lineArgv: ['cd', '/a', '&&', 'ls'],
+    })
   })
 })
 

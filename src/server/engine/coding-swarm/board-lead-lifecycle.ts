@@ -11,10 +11,14 @@
  * open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
  * (`LEXICAL_SPAN_LIVENESS`) and no standing wire anomaly on the route; a wire basis needs host-recorded exchanges the
  * holder's own explore round sent to the route after the claim.
+ *
+ * A spawned Verifier (`prover`) holds its spawn lead through the same claim, and its brief names the verbs that pull the
+ * next one; an Explorer (`finder`) settles no lead, so it never holds one.
  */
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
+import type { SpawnFocus } from './root-spawn-focus.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import { operationMatchesLeadRoute, type SwarmBoardEvent } from './swarm-board.ts'
@@ -53,7 +57,11 @@ type LeadAcquittalBasis =
     }
 
 type BoardLeadState =
-  | { readonly kind: 'open' }
+  | {
+      readonly kind: 'open'
+      /** The board event that opened it: its own post, or the `stopped` event that gave its claim back. */
+      readonly openRevision: number
+    }
   | {
       readonly kind: 'claimed'
       readonly workerId: string
@@ -104,13 +112,32 @@ export interface BoardLeadRow {
   readonly state: BoardLeadState
 }
 
+/** The board seqs a reader is already past. */
+interface OpenLeadCursor {
+  /** Board head at the reader's previous snapshot. */
+  readonly delivered: number
+  /** Newest board event the reader has in context: a lead posted up to here was read as its own board line. */
+  readonly read: number
+}
+
+/** The leads open right now: how many, and the ones opened (posted or given back) past the cursor, board order. */
+interface OpenLeadSnapshot {
+  readonly openLeadCount: number
+  readonly opened: readonly BoardLeadEvent[]
+}
+
 export type LeadClaimResult =
   | { readonly kind: 'claimed'; readonly row: BoardLeadRow; readonly wire: readonly LeadWireRow[] }
   | { readonly kind: 'refused'; readonly reason: string }
 
+/** A spawn's claim (`null`: no lead was named, or the worker is an Explorer). */
+type SpawnLeadClaim = LeadClaimResult | null
+
 type LeadAcquitResult =
   | { readonly kind: 'acquitted'; readonly acquittal: LeadAcquittal }
   | { readonly kind: 'refused'; readonly reason: string }
+
+const open = (openRevision: number) => ({ kind: 'open', openRevision }) as const
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
@@ -168,12 +195,13 @@ export class BoardLeadLifecycle {
   /** Fold one appended board event: a lead opens, a confirmation settles, a stopped worker's claims reopen. */
   observe(e: SwarmBoardEvent): void {
     if (e.kind === 'note' && e.audience === 'lead') {
-      this.leads.set(e.seq, { lead: e, origin: { kind: 'board_lead' }, state: { kind: 'open' } })
+      this.leads.set(e.seq, { lead: e, origin: { kind: 'board_lead' }, state: open(e.seq) })
       for (const c of this.confirmations) this.settle(c)
     } else if (e.kind === 'confirmed') {
       this.confirmations.push(e)
       this.settle(e)
-    } else if (e.kind === 'lifecycle' && e.phase === 'stopped') this.releaseWorkerClaims(e.workerId)
+    } else if (e.kind === 'lifecycle' && e.phase === 'stopped')
+      this.releaseWorkerClaims(e.workerId, e.seq)
   }
 
   /** Lead `seq` is the host's own report of a wire anomaly: source reading alone never retires it. */
@@ -186,6 +214,32 @@ export class BoardLeadLifecycle {
   /** Every lead of the run with its state, board order. */
   rows(): readonly BoardLeadRow[] {
     return [...this.leads.values()]
+  }
+
+  /** The leads neither claimed nor settled, board order. */
+  openRows(): readonly BoardLeadRow[] {
+    return this.rows().filter(r => r.state.kind === 'open')
+  }
+
+  /** The live open leads, and which of them a reader at `cursor` has not been shown open. */
+  openSnapshot({ delivered, read }: OpenLeadCursor): OpenLeadSnapshot {
+    const rows = this.openRows()
+    const opened = rows.flatMap(({ lead, state }) => {
+      if (state.kind !== 'open' || state.openRevision <= delivered) return []
+      // A given-back claim shows on no board line, so only a snapshot delivers it.
+      const readAsPost = state.openRevision === lead.seq && lead.seq <= read
+      return readAsPost ? [] : [lead]
+    })
+    return { openLeadCount: rows.length, opened }
+  }
+
+  /** Claim a spawn's lead for its worker. A refusal never holds the spawn (pass@k siblings share one lead). */
+  claimForSpawn(
+    workerId: string,
+    { mode, lead }: Pick<SpawnFocus, 'mode' | 'lead'>,
+    host: Pick<BoardLeadHost, 'readWire'>,
+  ): SpawnLeadClaim {
+    return lead === null || mode === 'finder' ? null : this.claim(lead.seq, workerId, host)
   }
 
   /** Take an open lead (its holder's re-claim is a no-op that keeps the first claim's wire cursor). */
@@ -327,10 +381,10 @@ export class BoardLeadLifecycle {
     }
   }
 
-  private releaseWorkerClaims(workerId: string): void {
+  private releaseWorkerClaims(workerId: string, revision: number): void {
     for (const row of this.rows()) {
       if (row.state.kind !== 'claimed' || row.state.workerId !== workerId) continue
-      this.move(row, { kind: 'open' })
+      this.move(row, open(revision))
       this.count('board.lead_claim_released')
     }
   }
@@ -342,7 +396,36 @@ export class BoardLeadLifecycle {
   }
 
   private notALead(seq: number) {
-    const open = this.rows().flatMap(r => (r.state.kind === 'open' ? [`#${r.lead.seq}`] : []))
-    return refused(`#${seq} is not a lead (open leads: ${open.join(' ') || 'none'})`)
+    const seqs = this.openRows().map(r => `#${r.lead.seq}`)
+    return refused(`#${seq} is not a lead (open leads: ${seqs.join(' ') || 'none'})`)
   }
 }
+
+const PULL_NEXT_LEAD =
+  '`kovo-board leads --open` lists every open lead of the run; take one with `kovo-board claim <lead#>`, settle it, ' +
+  'then take the next until none is open. Claims you still hold when you stop reopen.'
+
+/** The line closing a Verifier's brief (none for an Explorer). */
+export function verifierBoardLines(
+  { mode }: Pick<SpawnFocus, 'mode'>,
+  claim: SpawnLeadClaim,
+): string[] {
+  switch (mode) {
+    case 'finder':
+      return []
+    case 'prover': {
+      if (claim === null) return [`[board] ${PULL_NEXT_LEAD}`]
+      const held =
+        claim.kind === 'claimed'
+          ? `You hold the claim on lead #${claim.row.lead.seq}.`
+          : `You hold no claim: ${claim.reason}.`
+      return [`[board] ${held} ${PULL_NEXT_LEAD}`]
+    }
+    default:
+      return assertNever(mode, 'WorkerMode')
+  }
+}
+
+/** ` lead_claim_refused="..."` suffix of the spawn result (empty when the worker holds its lead or named none). */
+export const spawnClaimFact = (claim: SpawnLeadClaim): string =>
+  claim?.kind === 'refused' ? ` lead_claim_refused="${claim.reason}"` : ''

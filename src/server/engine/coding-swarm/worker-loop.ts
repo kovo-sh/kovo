@@ -71,7 +71,6 @@ import {
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
 import { LENGTH_CONTINUATION_NOTICE, WorkerTurnShape } from './worker-turn-shape.ts'
-import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
 import { SourceRouteSink } from './source-route-sink.ts'
@@ -212,7 +211,7 @@ class MinimalCodingWorker {
   private readonly progress: TurnProgress | null
   private emptyResets = 0 // fresh sessions the Root's spent empty-response retries opened
   private seenResets = 0 // the checkpoint reset whose resume facts were appended
-  private roleFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the role's per-session footer baseline
+  private roleProgress = role.FRESH_ROLE_PROGRESS // the role facts this session was already shown
   private readonly turnShape = new WorkerTurnShape()
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
   private readonly shellExec: SessionShell // sandbox shell + spill-before-append (feeds the run ledger's shell tally)
@@ -295,8 +294,8 @@ class MinimalCodingWorker {
       // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact),
       // rendered once the engine threaded the run's budget / deadline in; a fresh session opens with its brief.
       if (this.progress && session.sessionTurns > 0) {
-        const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.roleFooter)
-        this.roleFooter = roleFacts.footer
+        const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.roleProgress)
+        this.roleProgress = roleFacts.state
         const content = `${this.progress.line(this.turns)}${roleFacts.text}`
         await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
       }
@@ -471,7 +470,7 @@ class MinimalCodingWorker {
   private async appendResumeFacts(): Promise<void> {
     this.seenResets = this.session.checkpointResets
     const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
-    this.roleFooter = FRESH_ROOT_FOOTER
+    this.roleProgress = role.FRESH_ROLE_PROGRESS
     const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
     await this.session.append(
       { role: 'user', content },

@@ -259,7 +259,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       board,
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'child', brief: 'read templates' },
+      role: { kind: 'subworker', brief: 'read templates', coverage: null },
       scratchDir: tmpdir(),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
@@ -394,7 +394,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
       board: new SwarmBoard(() => {}),
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'child', brief: 'read config' },
+      role: { kind: 'subworker', brief: 'read config', coverage: null },
       scratchDir: tmpdir(),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })

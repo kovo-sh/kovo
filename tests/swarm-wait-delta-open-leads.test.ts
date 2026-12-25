@@ -1,8 +1,8 @@
 /**
  * `wait_for_workers` open leads are delta-only (`<5s`, `$0`): each wake reports the `kovo-board lead` notes posted
- * since the previous wake, plus the total `openLeadCount` of lead notes on the board; the host folds no coverage
- * claim, so worker spawns / stops never re-emit a lead and a steady-state wake carries zero lead rows. No count cap:
- * every new lead is reported once.
+ * since the previous wake, plus the live `openLeadCount`, so worker spawns / stops never re-emit an unclaimed lead and a
+ * steady-state wake carries zero lead rows; a lead whose claim was given back is listed again. No count cap: every new
+ * lead is reported once.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -76,11 +76,7 @@ describe('wait_for_workers: delta-only open leads', () => {
       )
 
       const wake2 = await pool.wait(signal)
-      assert.equal(
-        wake2.openLeadCount,
-        2,
-        'the coordinator always knows how many leads the board holds',
-      )
+      assert.equal(wake2.openLeadCount, 2, 'the Root always knows how many leads are open')
       assert.deepEqual(wake2.openLeads, [], 'an unchanged lead is never re-emitted')
 
       // A proving verify stop over the billing lead re-emits nothing (no host claim fold); one new lead opens.
@@ -95,6 +91,18 @@ describe('wait_for_workers: delta-only open leads', () => {
         'only the new lead; worker lifecycle never re-emits an earlier one',
       )
       assert.equal(counters.filter(c => c === 'root.host_facts_injected').length, 2)
+
+      // Claimed: not open. Its holder stops without settling it: open again, so listed again.
+      board.leads.claim(1, 'w6', { readWire: cursor => ({ rows: [], cursor }) })
+      const held = await pool.wait(signal)
+      assert.deepEqual([held.openLeadCount, held.openLeads.length], [2, 0])
+      board.recordWorkerLifecycle('w6', { phase: 'stopped', reason: 'finished' })
+      const givenBack = await pool.wait(signal)
+      assert.equal(givenBack.openLeadCount, 3)
+      assert.deepEqual(
+        givenBack.openLeads.map(l => l.text),
+        ['billing lead'],
+      )
     } finally {
       close()
     }

@@ -386,7 +386,7 @@ async function closeScan(
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'child', brief: 'read handlers' },
+    role: { kind: 'subworker', brief: 'read handlers', coverage: null },
     scratchDir: tmpdir(),
     ledger: { sourceRoutes },
   })

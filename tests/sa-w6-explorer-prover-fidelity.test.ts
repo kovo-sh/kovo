@@ -96,7 +96,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'child', brief: 'read handlers' },
+    role: { kind: 'subworker', brief: 'read handlers', coverage: null },
     scratchDir: tmpdir(),
     ledger: { sourceRoutes },
   })
@@ -213,7 +213,7 @@ async function childSession(
   const board = new SwarmBoard(() => {})
   const dir = tempDir(t)
   const result = await runMinimalCodingWorker({
-    role: { kind: 'child', brief: '' },
+    role: { kind: 'subworker', brief: '', coverage: null },
     rt: runtime({
       kernel: testKernelPort({ postSourceLead: l => void durable.push(l.text), ...kernel }),
     }),

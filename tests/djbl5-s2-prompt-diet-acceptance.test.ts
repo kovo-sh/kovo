@@ -29,6 +29,7 @@ import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,
   renderRootFooterDelta,
+  rootFooterSegments,
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SwarmWaitResult } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
@@ -170,22 +171,26 @@ describe('typed Root footer legend + delta footer', () => {
   test('first footer full, then left and only changed segments, a dropped segment reads none', () => {
     const footer = renderRootFooter(fullFacts)
     const left = footer.slice(0, footer.indexOf(' active_children='))
-    const first = renderRootFooterDelta(footer, FRESH_ROOT_FOOTER)
+    const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
     // Spend moved (left only) and nothing else: the delta is the runway alone.
-    const spent = renderRootFooter({ ...fullFacts, spendUsd: 4 })
+    const spentFacts = { ...fullFacts, spendUsd: 4 }
+    const spent = renderRootFooter(spentFacts)
     assert.equal(
-      renderRootFooterDelta(spent, first.state).text,
+      renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
       spent.slice(0, spent.indexOf(' active_children=')),
     )
     const changed = renderRootFooterDelta(
-      renderRootFooter({ ...fullFacts, activeChildren: 3, boardLeads: 0 }),
+      rootFooterSegments({ ...fullFacts, activeChildren: 3, boardLeads: 0 }),
       first.state,
     )
     assert.equal(changed.text, `${left} active_children=3 idle_worker_slots=1 board_leads=none`)
     // A fresh baseline (checkpoint reset) renders every segment again.
-    assert.equal(renderRootFooterDelta(footer, FRESH_ROOT_FOOTER).text, first.text)
+    assert.equal(
+      renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER).text,
+      first.text,
+    )
   })
 })
 

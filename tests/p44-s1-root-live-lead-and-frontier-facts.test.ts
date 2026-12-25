@@ -14,12 +14,14 @@ import { describe, test } from 'node:test'
 import { sessionPromptText } from '../scripts/lib/session-prompt-token-budget.mts'
 import type { LeadPacketReader } from '../src/server/engine/coding-swarm/anchor-packet-attach.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { FRESH_ROOT_FOOTER } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import { roleProgressFacts } from '../src/server/engine/coding-swarm/root-session.ts'
+import {
+  FRESH_ROLE_PROGRESS,
+  roleProgressFacts,
+} from '../src/server/engine/coding-swarm/root-session.ts'
 import type { SeamCodingSwarmRuntime } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -186,10 +188,10 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
   })
   const role = { kind: 'root', orchestrator, brief: '' } as const
-  let footer = FRESH_ROOT_FOOTER
+  let state = FRESH_ROLE_PROGRESS
   const progress = (): string => {
-    const facts = roleProgressFacts(role, () => {}, footer)
-    footer = facts.footer
+    const facts = roleProgressFacts(role, () => {}, state)
+    state = facts.state
     return facts.text
   }
   const spawn = (args: object) =>
@@ -245,7 +247,7 @@ describe('(b) spawned lead seqs', () => {
 test('(c) the Root head carries one dispatch sentence beside the untouched scoring objective', () => {
   const { head } = sessionPromptText('root')
   assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
-  assert.equal(head.split('When unassigned_leads > 0 and idle_worker_slots > 0').length, 2)
+  assert.equal(head.split('When unassigned_leads > 0: with idle_worker_slots > 0').length, 2)
   const child = sessionPromptText('child_verify').head
   assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('unassigned_leads'))
 })

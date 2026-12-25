@@ -1,6 +1,6 @@
 /**
  * Flash gauntlet runner (`scripts/flash-gauntlet.mts`): case auto-discovery, per-cell repo generation + live serving,
- * the real `kovo scan --local-lab --worker-concurrency 1` child per cell, and the fail-closed gate.
+ * the real `kovo scan --local-lab` child per (cell x topology), and the fail-closed gate.
  *
  * Every cell (case x variant) writes its noisy repo (`repo-noise.mts`) to a fresh dir, imports that dir's own
  * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. Verdicts come
@@ -48,6 +48,7 @@ import {
   type GauntletPrincipal,
   type GauntletProvenance,
   type GauntletTarget,
+  type GauntletTopology,
   type GauntletVariant,
   type RepoStats,
 } from './types.mts'
@@ -86,6 +87,8 @@ export interface GauntletOptions {
   readonly outDir: string | null
   /** Which missed vulnerable live cells get their store summarized (`inspect-misses.mts`). */
   readonly inspectMisses: InspectMisses
+  /** live: one scan per case, variant and topology. */
+  readonly topologies: readonly GauntletTopology[]
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -421,22 +424,40 @@ interface LiveSummary {
   readonly sarifPath: string | null
 }
 
-const cellDirOf = (runDir: string, caseId: string, variant: GauntletVariant): string =>
-  join(runDir, 'cells', `${caseId}-${variant}`)
+const cellDirOf = (
+  runDir: string,
+  caseId: string,
+  variant: GauntletVariant,
+  topology: GauntletTopology,
+): string =>
+  join(runDir, 'cells', `${caseId}-${variant}${topology === 'solo' ? '' : `-${topology}`}`)
+
+function topologyArgs(topology: GauntletTopology): readonly string[] {
+  switch (topology) {
+    case 'solo':
+      return ['--worker-concurrency', '1']
+    case 'burn_sized':
+      return []
+    default:
+      return assertNever(topology)
+  }
+}
+
 /** The store the scan really writes: `<--output-dir>/data`, never the cell's `home-store` (it stays empty). */
 const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
 
 async function runLiveCell(
   gc: GauntletCase,
   variant: GauntletVariant,
+  topology: GauntletTopology,
   opts: GauntletOptions,
   runDir: string,
   custody: ModelCustody,
 ) {
-  const label = `scan ${gc.id}/${variant}`
+  const label = `scan ${gc.id}/${variant}/${topology}`
   if (INTERRUPT.requested)
     return { repo: null, outcome: inconclusive('crash', `${label}: interrupted before spawn`) }
-  const cellDir = cellDirOf(runDir, gc.id, variant)
+  const cellDir = cellDirOf(runDir, gc.id, variant, topology)
   const outDir = join(cellDir, 'out')
   mkdirSync(outDir, { recursive: true, mode: 0o700 })
   // The scan's home store stays empty: if attaching the seeded store failed, the operator mirror finds no profile
@@ -457,8 +478,7 @@ async function runLiveCell(
       opts.kovoCli,
       'scan',
       '--local-lab',
-      '--worker-concurrency',
-      '1',
+      ...topologyArgs(topology),
       '--origin',
       served.server.origin,
       ...writePersonaFiles(served.server.principals, join(cellDir, 'personas')),
@@ -554,15 +574,19 @@ export async function runGauntlet(
       opts.mode === 'live' && cases.length > 0 && runDir !== null
         ? await operatorModelCustody(opts.dataDir, join(scratch, 'custody'))
         : null
+    const topologies = opts.mode === 'live' ? opts.topologies : [null]
+    const cellShapes = topologies.flatMap(topology =>
+      GAUNTLET_VARIANTS.map(variant => ({ variant, topology })),
+    )
     const tasks = cases.flatMap(gc =>
-      GAUNTLET_VARIANTS.map(variant => async (): Promise<GauntletCell> => {
+      cellShapes.map(({ variant, topology }) => async (): Promise<GauntletCell> => {
         const t0 = performance.now()
         const r =
-          custody === null || runDir === null
+          custody === null || runDir === null || topology === null
             ? await runSmokeCell(gc, variant, opts, scratch)
-            : await runLiveCell(gc, variant, opts, runDir, custody)
+            : await runLiveCell(gc, variant, topology, opts, runDir, custody)
         const inspect =
-          opts.mode === 'live' &&
+          topology !== null &&
           runDir !== null &&
           variant === 'vulnerable' &&
           gc.kind === 'pair' &&
@@ -570,12 +594,15 @@ export async function runGauntlet(
         return {
           caseId: gc.id,
           variant,
+          topology,
           provenance: gc.provenance,
           repo: r.repo,
           wallMs: Math.round(performance.now() - t0),
           outcome: r.outcome,
           missInspection: inspect
-            ? inspectMiss(join(scanStoreDir(cellDirOf(runDir, gc.id, variant)), 'kovo.sqlite'))
+            ? inspectMiss(
+                join(scanStoreDir(cellDirOf(runDir, gc.id, variant, topology)), 'kovo.sqlite'),
+              )
             : null,
         }
       }),

@@ -191,7 +191,7 @@ describe('one ok2xxOps writer', () => {
       admitTurn: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
-      role: { kind: 'child', brief: 'b' },
+      role: { kind: 'subworker', brief: 'b', coverage: null },
     })
     assert.deepEqual([ledger.sends, ledger.sends2xx, ledger.sends403], [4, 3, 1])
     assert.deepEqual([...ledger.ok2xxOps], ['GET /items/1', 'POST http://127.0.0.1:10/peer'])

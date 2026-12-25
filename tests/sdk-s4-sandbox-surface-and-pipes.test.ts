@@ -133,7 +133,7 @@ async function runSteps(
     surface: { read: () => null },
   }
   await runMinimalCodingWorker({
-    role: { kind: 'child', brief: '' } as const,
+    role: { kind: 'subworker', brief: '', coverage: null } as const,
     rt,
     llm,
     board: new SwarmBoard(() => {}),

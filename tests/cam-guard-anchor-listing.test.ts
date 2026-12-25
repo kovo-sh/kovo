@@ -175,7 +175,7 @@ describe('worker loopback: --premise over the real white-box runtime (retired gu
     const scratch = mkdtempSync(join(tmpdir(), 'kovo-premise-listing-'))
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'child', brief: '' } as const,
+        role: { kind: 'subworker', brief: '', coverage: null } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),
