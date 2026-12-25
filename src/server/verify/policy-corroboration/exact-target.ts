@@ -89,14 +89,27 @@ const NO_ARGS_KEY = '{}'
 const valuesOf = (pairs: readonly QueryPair[], name: string): string =>
   JSON.stringify(pairs.flatMap(([n, value]) => (n === name ? [value] : [])).sort())
 
+const segmentsOf = (path: string): string[] => path.split('?')[0]!.split('/').filter(Boolean)
+
+/** The placeholder the host writes when it folds a segment of a stored route. */
+const FOLDED_SEGMENT = ':id'
+
 /**
  * Whether the path carries an id: a parameter of the one declared route it names (a slug has no id shape), else a segment
- * of an id shape.
+ * of an id shape. A digit-bearing word (`reports-v2`) has none. The host stores a route it only observed with such a word
+ * folded to `:id`, so that spelling over such a word declares no parameter, and the arguments must name the object.
  */
 function pathCarriesId(path: string, declaredTemplates: readonly string[]): boolean {
+  const shaped = segmentsOf(normalizeRouteTemplate(path, { literalDigitBearingWords: true }))
   const declared = resolveUniqueRouteTemplate(declaredTemplates, path)
-  const template = declared.kind === 'unique' ? declared.template : normalizeRouteTemplate(path)
-  return template.split('?')[0]!.split('/').some(isPlaceholderSegment)
+  if (declared.kind !== 'unique') return shaped.some(isPlaceholderSegment)
+  const folded = segmentsOf(normalizeRouteTemplate(path))
+  const isFoldedWord = (i: number): boolean =>
+    folded[i] === FOLDED_SEGMENT && shaped[i] !== FOLDED_SEGMENT
+  return segmentsOf(declared.template).some(
+    (segment, i) =>
+      isPlaceholderSegment(segment) && !(segment === FOLDED_SEGMENT && isFoldedWord(i)),
+  )
 }
 
 /**
