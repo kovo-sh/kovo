@@ -43,8 +43,8 @@ export const sha256 = text => createHash('sha256').update(String(text)).digest('
 
 /**
  * Who produced a verdict: the pinned model, or a hash of the hermetic stub command bound to the model it stands in
- * for. A shadow `--model` run (scripts/lib/opus56-shadow-review.mts) therefore never reads or writes the
- * authoritative model's shard cache or delta state, stub runs included.
+ * for. Changing the pinned reviewer model therefore never reuses another model's shard cache or delta state, stub
+ * runs included.
  */
 export function reviewerIdentity(env, model) {
   return env.KOVO_OPUS_REVIEW_CMD

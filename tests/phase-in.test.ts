@@ -1,8 +1,8 @@
 /**
  * OPUS56-NONCYBER-PHASE-IN: a non-kernel `implement` job that names no model runs on `opus-56` (claude-opus-5-6);
- * explicit `--model opus` and every kernel / R3-05 / review job stay on `opus` (claude-opus-5-5). `opus-56` on
- * `--allow-kernel`, `--kernel-review`, `--sync-kernel-review` or `--mode review` is refused pre-spawn with
- * OPUS56_LANE_REFUSED (exit 2) by the one per-job validator, at launch and on `--append` (appender + runner pickup,
+ * explicit `--model opus` and every model-less kernel / R3-05 / review job stay on `opus` (claude-opus-5-5). An
+ * explicit `opus-56` may run `--mode review`; any other mode with `--allow-kernel`, `--kernel-review` or
+ * `--sync-kernel-review` (kernel authoring) is refused pre-spawn with OPUS56_LANE_REFUSED (exit 2) by the one per-job validator, at launch and on `--append` (appender + runner pickup,
  * which also sees the launch's CLI-wide kernel lane). An exit-42 / quota stop on `opus-56` escalates to `opus`.
  *
  * Real chain: the shipped parseDispatchArgs / validateDispatchJobs / openDagRun / escalation ladder in process, plus
@@ -118,12 +118,11 @@ describe('opus-56 non-kernel implement default', () => {
 })
 
 describe('OPUS56_LANE_REFUSED', () => {
-  test('launch: opus-56 on any kernel / R3-05 / review lane is refused (CLI flags and per-job keys)', () => {
+  test('launch: opus-56 authoring on any kernel / R3-05 lane is refused, reviews are admitted (CLI flags and per-job keys)', () => {
     laneRefused(() => parse(single('--model', OPUS56_MODEL, '--allow-kernel')), /allowKernel/)
     laneRefused(() => parse(single('--model', OPUS56_MODEL, '--kernel-review')), /kernelReview/)
     const sync = ['--sync-kernel-review', '--sync-kernel-review-reason', REASON]
     laneRefused(() => parse(single('--model', OPUS56_MODEL, ...sync)), /syncKernelReview/)
-    laneRefused(() => parse(single('--model', OPUS56_MODEL, '--mode', 'review')), /mode=review/)
     const m = { model: OPUS56_MODEL }
     laneRefused(() => parse(['--dag', dag({ ...m, allowKernel: true })]), /allowKernel/)
     laneRefused(() => parse(['--dag', dag({ ...m, kernelReview: true })]), /kernelReview/)
@@ -131,9 +130,13 @@ describe('OPUS56_LANE_REFUSED', () => {
       () => parse(['--dag', dag({ ...m, syncKernelReview: true, syncKernelReviewReason: REASON })]),
       /syncKernelReview/,
     )
-    laneRefused(() => parse(['--dag', dag({ ...m, mode: 'review' })]), /mode=review/)
     laneRefused(() => parse(['--dag', dag(m), '--allow-kernel']), /allowKernel/)
-    // Clean twins: opus-56 on a non-kernel implement / research job is admitted.
+    // Clean twins: opus-56 on a review (R3-05 review lanes included) or a non-kernel job is admitted.
+    for (const flags of [[], ['--kernel-review'], sync])
+      assert.deepEqual(modelOf(single('--model', OPUS56_MODEL, '--mode', 'review', ...flags)), [
+        OPUS56_MODEL,
+      ])
+    assert.deepEqual(modelOf(['--dag', dag({ ...m, mode: 'review' })]), [OPUS56_MODEL])
     assert.deepEqual(modelOf(single('--model', OPUS56_MODEL)), [OPUS56_MODEL])
     assert.deepEqual(modelOf(single('--model', OPUS56_MODEL, '--mode', 'research')), [OPUS56_MODEL])
   })
@@ -164,7 +167,7 @@ describe('OPUS56_LANE_REFUSED', () => {
     )
   })
 
-  test('--append: the appender and the runner pickup refuse opus-56 on a kernel / review lane', async t => {
+  test('--append: the appender and the runner pickup refuse opus-56 kernel authoring', async t => {
     const mainRepo = resolveRepoContext(REPO).mainRepo
     const runId = 'run-opus56'
     mkdirSync(join(stateDir, 'dag-runs', runId, 'inbox'), { recursive: true })
@@ -197,7 +200,6 @@ describe('OPUS56_LANE_REFUSED', () => {
         ),
         /syncKernelReview/,
       ],
-      [single('--model', OPUS56_MODEL, '--mode', 'review'), /mode=review/],
       [['--dag', dag({ ...m, allowKernel: true })], /allowKernel/],
       [['--dag', dag({ ...m, kernelReview: true })], /kernelReview/],
     ]
@@ -205,12 +207,15 @@ describe('OPUS56_LANE_REFUSED', () => {
       DISPATCH,
       '--append',
       runId,
-      ...single('--model', OPUS56_MODEL, '--mode', 'review'),
+      ...single('--model', OPUS56_MODEL, '--sync-kernel-review'),
+      '--sync-kernel-review-reason',
+      REASON,
       '--dry-run',
     ]
-    const [real, ok, ...refusals] = await Promise.all([
+    const [real, ok, review, ...refusals] = await Promise.all([
       spawnAsync(t, process.execPath, realArgs, { cwd: REPO, env, signal: t.signal }),
       append(...single('--model', OPUS56_MODEL)), // clean twin: non-kernel implement
+      append(...single('--model', OPUS56_MODEL, '--mode', 'review')), // clean twin: a code review
       ...cases.map(([args]) => append(...args)),
     ])
     cases.forEach(([args, lane], i) => {
@@ -222,8 +227,9 @@ describe('OPUS56_LANE_REFUSED', () => {
       )
     })
     assert.equal(real.status, 2, real.stderr)
-    assert.match(real.stderr, new RegExp(`${OPUS56_LANE_REFUSED}: .*mode=review`))
+    assert.match(real.stderr, new RegExp(`${OPUS56_LANE_REFUSED}: .*syncKernelReview`))
     assert.equal(ok.code, 0, ok.stderr)
+    assert.equal(review.code, 0, review.stderr)
 
     // Runner pickup: an appended node inherits the launch's CLI-wide --allow-kernel, so opus-56 is refused there.
     const lines: string[] = []

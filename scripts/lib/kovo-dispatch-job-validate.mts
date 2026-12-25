@@ -9,9 +9,10 @@
  *      audit line;
  *   3. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
  *      inherits the live run's single pair instead;
- *   4. `opus-56` (claude-opus-5-6) never runs a kernel / R3-05 lane or a review (`OPUS56_LANE_REFUSED`, exit 2):
- *      `--allow-kernel`, `--kernel-review`, `--sync-kernel-review` (CLI-wide on a launch, per job everywhere) and
- *      `--mode review` all stay on `opus` (claude-opus-5-5). The post-run kernel manifest guard stays the backstop.
+ *   4. `opus-56` (claude-opus-5-6) reviews code (`--mode review`, R3-05 review lanes included) but never authors a
+ *      kernel diff (`OPUS56_LANE_REFUSED`, exit 2): a non-review job with `--allow-kernel`, `--kernel-review` or
+ *      `--sync-kernel-review` (CLI-wide on a launch, per job everywhere) stays on `opus` (claude-opus-5-5). The
+ *      post-run kernel manifest guard stays the backstop.
  *
  * `scripts/static-invariants/dispatch-job-checks-single-validator.mts` flags these check functions called anywhere
  * else under `scripts/`.
@@ -85,17 +86,20 @@ export function defaultsToOpus56(job: LaneJob, cli: KernelLaneFlags): boolean {
   return job.mode === 'implement' && kernelOrReviewLanes(job, cli).length === 0
 }
 
-/** The OPUS56_LANE_REFUSED message for the first `opus-56` job on a kernel / review lane, else null. */
+/**
+ * The OPUS56_LANE_REFUSED message for the first `opus-56` job that could author a kernel diff, else null. A
+ * `mode=review` job is read-only, so it is admitted whatever kernel lane flags it carries.
+ */
 export function opus56LaneProblem(
   jobs: readonly (LaneJob & Pick<ValidatedJob, 'stream' | 'model'>)[],
   cli: KernelLaneFlags,
 ): string | null {
   for (const job of jobs) {
-    const lanes = job.model === OPUS56_MODEL ? kernelOrReviewLanes(job, cli) : []
+    const lanes = job.model === OPUS56_MODEL && job.mode !== 'review' ? kernelOrReviewLanes(job, cli) : []
     if (lanes.length === 0) continue
     return (
       `${OPUS56_LANE_REFUSED}: job ${job.stream} runs --model ${OPUS56_MODEL} (claude-opus-5-6) on ` +
-      `${lanes.join(', ')}; kernel / R3-05 / review lanes stay on --model opus (claude-opus-5-5)`
+      `${lanes.join(', ')}; kernel authoring stays on --model opus (claude-opus-5-5)`
     )
   }
   return null

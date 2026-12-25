@@ -4,7 +4,7 @@
  * coordinator's. The reviewer model now rides the session command (`--expected-model`), and the node's real
  * dispatch-worker refuses `proxy-model-mismatch` when its custody file pins another model: a typed Cyber outage the
  * route ladder records (the review waits), never a verdict and never a review on another model under
- * `Reviewed-by: claude-opus-5-5`. Clean twin: a node whose custody pin matches still runs the reviewer session.
+ * `Reviewed-by: claude-opus-5-6`. Clean twin: a node whose custody pin matches still runs the reviewer session.
  *
  * Real chain: runPooledRedblue -> the real kernel-review-loop -> fake pool scheduler (remote-exec runs the shipped node
  * driver) -> the real scripts/dispatch-worker.mjs -> a `claude` PATH-shim boundary (KOVO_DISPATCH_CLAUDE_BIN).
@@ -54,7 +54,7 @@ out({ type: 'result', subtype: 'success', is_error: false, result: 'VERDICT: APP
 const custody = (path: string, model: string) =>
   writeFileSync(
     path,
-    `ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_API_KEY=test-only\nKOVO_CYBER_OPUS_MODEL=${model}\n`,
+    `ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_API_KEY=test-only\nKOVO_CYBER_OPUS56_MODEL=${model}\n`,
     { mode: 0o600 },
   )
 
@@ -105,7 +105,7 @@ async function cyberReview(t: TestContext, nodeModel: string) {
   const stubLog = join(dir, 'claude-calls.jsonl')
   // The coordinator's custody file pins the reviewer model: the host-side check passes either way.
   const hostCustody = join(dir, 'host-cyber.env')
-  custody(hostCustody, 'claude-opus-5-5')
+  custody(hostCustody, 'claude-opus-5-6')
   const nodeCustody = join(dir, 'node-cyber.env')
   custody(nodeCustody, nodeModel)
   const env = {
@@ -174,11 +174,11 @@ test('a pool node whose cyber custody pins another model refuses the review (pro
 })
 
 test('clean twin: a pool node whose cyber custody pins the reviewer model runs the review session', async t => {
-  const { res, lines, calls } = await cyberReview(t, 'claude-opus-5-5')
+  const { res, lines, calls } = await cyberReview(t, 'claude-opus-5-6')
   assert.equal(res.transportFault, null, lines.join('\n'))
   assert.equal(res.opusOutage, null, lines.join('\n'))
   assert.ok(calls.length >= 1, lines.join('\n'))
-  for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], 'claude-opus-5-5')
+  for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], 'claude-opus-5-6')
   assert.ok(
     lines.some(l => /R305_POOL_REVIEW_SESSION role=reviewer reviewer=cyber .*code=0/.test(l)),
   )
