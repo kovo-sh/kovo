@@ -238,13 +238,21 @@ function confirmedOperationsOf(storage: Store, runId: string) {
   const ledger = createConfirmedOperationLedger()
   const rows = storage.client
     .prepare(
-      `SELECT origin, json_extract(finding, '$.method') AS method, json_extract(finding, '$.endpoint') AS endpoint
-       FROM findings WHERE run_id = ? AND status = 'confirmed' AND verification_class = 'runtime_confirmed'`,
+      `SELECT f.origin, json_extract(f.finding, '$.method') AS method, json_extract(f.finding, '$.endpoint') AS endpoint,
+              json_extract(s.proof_receipt, '$.receipt.vulnClass') AS vulnClass
+       FROM findings f LEFT JOIN replay_specs s ON s.id = f.replay_spec_id
+       WHERE f.run_id = ? AND f.status = 'confirmed' AND f.verification_class = 'runtime_confirmed'`,
     )
     .all(runId)
-  for (const { origin, method, endpoint } of rows)
+  for (const { origin, method, endpoint, vulnClass } of rows)
     if (typeof origin === 'string' && typeof method === 'string' && typeof endpoint === 'string')
-      ledger.observe(origin, method, endpoint)
+      ledger.observe(
+        origin,
+        method,
+        endpoint,
+        undefined,
+        typeof vulnClass === 'string' ? vulnClass : null,
+      )
   return ledger
 }
 

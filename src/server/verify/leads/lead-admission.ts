@@ -94,24 +94,36 @@ export interface LeadOperation {
 export interface ConfirmedLeadOperation extends LeadOperation {
   readonly scope: ConfirmedOracleScope
 }
+/** A ledger entry: `vulnClass` is the class the confirm proved, `null` when its record names none. */
+export interface LedgerOperation extends ConfirmedLeadOperation {
+  readonly vulnClass: string | null
+}
 /**
  * The run's Tier 1 confirmed operations, fed by the `FindingSink` after every committed confirm (`findings` rows persist
- * no protocol opId, so the sink reports the canonical opId-aware identity). Deduplicated: bounded by distinct operations.
+ * no protocol opId, so the sink reports the canonical opId-aware identity). Deduplicated: bounded by distinct
+ * (operation, class) pairs. The class scopes the post-loop review intake only; the wire selector stays class-blind.
  */
 export interface ConfirmedOperationLedger {
-  observe(origin: string, method: string, path: string, opId?: string): void
-  operations(): readonly ConfirmedLeadOperation[]
+  observe(
+    origin: string,
+    method: string,
+    path: string,
+    opId: string | undefined,
+    vulnClass: string | null,
+  ): void
+  operations(): readonly LedgerOperation[]
 }
 export function createConfirmedOperationLedger(): ConfirmedOperationLedger {
-  const ops = new Map<string, ConfirmedLeadOperation>()
+  const ops = new Map<string, LedgerOperation>()
   return {
-    observe(origin, method, path, opId) {
-      const o: ConfirmedLeadOperation = {
+    observe(origin, method, path, opId, vulnClass) {
+      const o: LedgerOperation = {
         origin: leadOrigin(origin),
         operationKey: canonicalLeadOperationKey(method, path, opId),
         scope: { kind: 'any_oracle' },
+        vulnClass,
       }
-      ops.set(`${o.origin} ${o.operationKey}`, o)
+      ops.set(JSON.stringify([o.origin, o.operationKey, vulnClass]), o)
     },
     operations: () => [...ops.values()],
   }

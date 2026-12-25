@@ -271,6 +271,24 @@ export function reviewedContractOf(vulnClass: string): string {
   return resolveOracleRoute(vulnClass)?.canonical ?? vulnClass.trim().toLowerCase()
 }
 
+/** The class as named, and the kernel class its oracle route reports a confirm under. */
+const classNamesOf = (vulnClass: string): readonly string[] => {
+  const route = resolveOracleRoute(vulnClass)
+  const named = vulnClass.trim().toLowerCase()
+  return route === null ? [named] : [named, route.kernelVulnClass]
+}
+
+/**
+ * Whether an operation settled as `settled` leaves nothing to argue for `claimed`: one contract, or one kernel class. A
+ * confirm reports its route's kernel class (`sqli`) while a lead names the route (`query_differential`), and the
+ * two need not resolve to one contract by name alone.
+ */
+export function settlesReviewOf(settled: string, claimed: string): boolean {
+  if (reviewedContractOf(settled) === reviewedContractOf(claimed)) return true
+  const names = classNamesOf(claimed)
+  return classNamesOf(settled).some(c => names.includes(c))
+}
+
 /** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer shown one. */
 export const WIRE_READING_GUIDE = `\
 The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,

@@ -156,7 +156,8 @@ export interface FindingSinkObservers {
     origin: string,
     method: string,
     path: string,
-    opId?: string,
+    opId: string | undefined,
+    vulnClass: string,
   ) => void
 }
 
@@ -490,7 +491,13 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       route: `${canonicalMethod(outcome.method)} ${outcome.path.split('?', 1)[0]}`,
       exchangeIds: [...(finding.exchangeIds ?? [])],
     })
-    observers.onConfirmedOperation(outcome.origin, outcome.method, outcome.path, opId || undefined)
+    observers.onConfirmedOperation(
+      outcome.origin,
+      outcome.method,
+      outcome.path,
+      opId || undefined,
+      outcome.vulnClass,
+    )
     const ref = { findingId: persistedId, created: persistedId === findingId }
     count(ref)
     return ref

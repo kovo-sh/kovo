@@ -913,7 +913,7 @@ describe('intake exclusions and limits', () => {
     assert.equal(one([blocked], [polluted, served]), 'anonymous_public_object')
     const both = { ...served, verdict: polluted.verdict } as KernelInputSnapshotV1
     assert.equal(one([blocked], [both]), 'anonymous_public_object')
-    const op = [{ origin: ORIGIN, operationKey: `POST ${ROTATE}` }]
+    const op = [{ origin: ORIGIN, operationKey: `POST ${ROTATE}`, vulnClass: null }]
     assert.equal(one([blocked], [snapshot], { proved: op }), 'already_proved')
     assert.equal(one([blocked], [snapshot], { corroborated: op }), 'already_corroborated')
     const reviewed = [{ ...op[0]!, vulnClass: 'intra_tenant_rbac' }]
