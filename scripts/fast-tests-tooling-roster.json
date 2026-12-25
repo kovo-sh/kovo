@@ -112,10 +112,6 @@
     "tests/stale-revert-shrink-only-baseline.test.ts": [
       "spawns"
     ],
-    "tests/test-impact-precision-routing.test.ts": [
-      "spawns",
-      "slow"
-    ],
     "tests/tsc-seed-promote-both.test.ts": [
       "spawns"
     ],
