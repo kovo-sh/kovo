@@ -23,12 +23,10 @@ const SCOPE = 'src/server/verify/coding-prove'
 /** Shrink-only `file:map` pins of the core side channels being retired (target: empty). */
 const RETIRING: readonly string[] = [
   'prove-cross-site-round-records.ts:exchangeHostSpans',
-  'prove-host-gap.ts:GAP_OF_ROUND',
   'prove-host-order.ts:ORDER_OF_ROUND',
   'prove-read-observe.ts:preProbeObserve',
   'prove-round-exchange-ledger.ts:JAR_ROTATION_LISTENERS',
   'prove-round-probe.ts:ADJUDICATED',
-  'prove-round-runner.ts:confirmedRound1',
   'prove-secret-placeholders.ts:ROUND_SECRET_CUSTODY',
   'prove-wire-body.ts:WIRE_BODY_OF_EXCHANGE',
   'prove-ws-dispatch.ts:wsInputsByRound',
