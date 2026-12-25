@@ -159,10 +159,7 @@ describe('multi-worker cells, tiers and freeze round-trip', { concurrency: true 
     for (const n of ['0', '1', '2.5', '33', 'x'])
       assert.match(await usage(...live, '--worker-concurrency', n), /integer 2\.\.32/)
     assert.match(await usage('--mode', 'smoke', '--solo'), /need --mode live/)
-    assert.match(
-      await usage('--mode', 'smoke', '--worker-concurrency', '3'),
-      /need --mode live/,
-    )
+    assert.match(await usage('--mode', 'smoke', '--worker-concurrency', '3'), /need --mode live/)
   })
 
   test('--freeze-from round-trips through a symlinked --cases-dir and a substrate table name', async t => {
@@ -211,6 +208,10 @@ describe('multi-worker cells, tiers and freeze round-trip', { concurrency: true 
     assert.deepEqual(report.gate, { kind: 'pass' })
     assert.deepEqual([report.vulnConfirmed, report.vulnTotal], [3, 3])
     assert.deepEqual([report.cleanTwinFps, report.inconclusive, report.spentUsd], [0, 0, 0])
-    assert.match(smoke.stderr, /\| 1 confirmed \/ 1 reportable \| - \| 0 confirmed/, 'no scan, no tiers')
+    assert.match(
+      smoke.stderr,
+      /\| 1 confirmed \/ 1 reportable \| - \| 0 confirmed/,
+      'no scan, no tiers',
+    )
   })
 })
