@@ -8,6 +8,7 @@
  * The warm fixtures live under this checkout's ignored `.kovo/` (the traced root is the real tree the driver loads).
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -236,6 +237,36 @@ test('enforce never skips a warm unit, a coordinator-seeded hit included', async
   assert.equal(run.workers.length, 1, 'the file ran')
   assert.match(unitLines(run.lines)[0]!, / would=hit /, run.lines.join('\n'))
   assert.ok(!run.lines.some(l => l.startsWith('GATE_UNIT ')), run.lines.join('\n'))
+})
+
+test('real process: run-fast-tests.sh runs a warm file and prints the warm shadow report', () => {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const k of Object.keys(env)) if (k.startsWith('KOVO_GATE_UNIT_')) delete env[k]
+  const file = 'tests/swarm-shared.test.ts'
+  const argv = ['scripts/run-fast-tests.sh', '--suites-only', '--json']
+  const r = spawnSync(
+    'bash',
+    [...argv, '--quarantine', 'tests/QUARANTINE.json', '--file', file],
+    {
+      cwd: REPO,
+      encoding: 'utf8',
+      env: {
+        ...env,
+        KOVO_CACHE_DIR: join(scratch, 'runner-cache'),
+        KOVO_DATA_DIR: join(scratch, 'runner-data'),
+        KOVO_FAST_TEST_COMPILE_CACHE: '0',
+        KOVO_FAST_TEST_TIMINGS: '0',
+        KOVO_GATE_UNIT_CACHE: 'shadow',
+      },
+    },
+  )
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+  const { files } = JSON.parse(r.stdout) as { files: { file: string; mode: string }[] }
+  assert.deepEqual(
+    files.map(f => [f.file, f.mode]),
+    [[file, 'warm']],
+  )
+  assert.match(r.stderr, /^GATE_UNIT_SHADOW_WARM \{"lookups":1,"would_hits":0,/m)
 })
 
 test('a tainting FIRST unit recycles its clean-boot process: the next file is recorded, re-hits, misses on a changed read', async () => {
