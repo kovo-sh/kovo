@@ -463,7 +463,7 @@ export function readPlaneValue(
     throw refusal(
       'chain_plane_custody_refused',
       `${producer.exchangeId}'s request carried no host-minted actor mailbox / sink address ` +
-        "(kovo.mint.canary({ format: 'email' | 'slug' }) sent only by non-privileged chain actors)",
+        "(kovo.mint.canary({ kind: 'mutation', format: 'email' | 'slug' }) sent only by non-privileged chain actors)",
     )
   }
   let segs: readonly string[]

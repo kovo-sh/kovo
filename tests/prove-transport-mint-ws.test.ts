@@ -97,7 +97,7 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `
-        const m = kovo.mint.canary({ format: 'slug' })
+        const m = kovo.mint.canary({ kind: 'mutation', format: 'slug' })
         const o = kovo.mint.canary({ kind: 'owner', format: 'uuid' })
         const cb = kovo.mint.callback()
         console.log('pair', [typeof cb.url, typeof cb.inertUrl, cb.url !== cb.inertUrl].join('/'))
@@ -119,7 +119,7 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
 
   it('maps each method onto exactly one keyed kind with its own options', () => {
     const { mint, calls } = recordingMint()
-    mint.canary()
+    mint.canary({ kind: 'mutation' })
     mint.canary({ kind: 'owner', format: 'uuid' })
     mint.canary({ kind: 'victimCanary' })
     mint.origin()
@@ -153,7 +153,9 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
     const { mint, calls } = recordingMint()
     for (const misuse of [
       () => mint.canary({ kind: 'admin' }),
-      () => mint.canary({ format: 'slug', extra: 1 }),
+      () => mint.canary(),
+      () => mint.canary({ format: 'slug' }),
+      () => mint.canary({ kind: 'mutation', format: 'slug', extra: 1 }),
       () => mint.origin('https://x.test'),
       () => mint.redirect({ format: 'path' }),
       () => mint.password(42),
@@ -171,7 +173,8 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
   it('the example-contract scan resolves typed calls to exact kinds (literal canary kind), else dynamic', () => {
     const cases: Array<[string, ReturnType<typeof typedMintCallOf>]> = [
       ['kovo.mint.boolean({ baseValue: "1" })', { kind: 'typed', mint: 'booleanPair' }],
-      ['kovo.mint.canary()', { kind: 'typed', mint: 'mutationCanary' }],
+      ['kovo.mint.canary()', { kind: 'dynamic' }],
+      ['kovo.mint.canary({ kind: "mutation" })', { kind: 'typed', mint: 'mutationCanary' }],
       [
         'kovo.mint.canary({ kind: "owner", format: "slug" })',
         { kind: 'typed', mint: 'victimCanary' },

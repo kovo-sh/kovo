@@ -140,24 +140,26 @@ describe('1. an exclusive non-AuthZ mint never routes a universal round to AuthZ
     reasonCode,
     failedStage: reasonCode,
   })
-  const rejectedSet = (facts: SealedRoundFacts) =>
+  const rejectedSet = (facts: SealedRoundFacts, authzCode: string) =>
     settleUniversalSet(
       facts,
       [
-        {
-          oracle: 'missing_authentication',
-          settle: async () => reject('missing_host_victim_canary'),
-        },
+        { oracle: 'missing_authentication', settle: async () => reject(authzCode) },
         { oracle: 'compute_expr', settle: async () => reject('causal_effect_unwitnessed') },
       ],
       () => undefined,
     )
 
-  it('an unconfirmed set is attributed to the mint-specific candidate, else to the first verdict', async () => {
-    const own = await rejectedSet(roundOf(['mathChallenge'], 'GET').facts)
+  it('an unconfirmed set is attributed to the mint-specific candidate, else to the first kernel verdict', async () => {
+    const kernelOpen = 'victim_object_binding_missing'
+    const own = await rejectedSet(roundOf(['mathChallenge'], 'GET').facts, kernelOpen)
     assert.equal(own.reasonCode, 'causal_effect_unwitnessed')
-    const mixed = await rejectedSet(roundOf(['mathChallenge', 'victimCanary'], 'GET').facts)
-    assert.equal(mixed.reasonCode, 'missing_host_victim_canary')
+    const both = roundOf(['mathChallenge', 'victimCanary'], 'GET').facts
+    const mixed = await rejectedSet(both, kernelOpen)
+    assert.equal(mixed.reasonCode, kernelOpen)
+    // Pre-kernel glue judged nothing: a later kernel verdict outranks it.
+    const glue = await rejectedSet(both, 'missing_host_victim_canary')
+    assert.equal(glue.reasonCode, 'causal_effect_unwitnessed')
   })
 })
 

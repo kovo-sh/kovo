@@ -169,7 +169,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
   it('maps an observed PATCH / DELETE diff onto cross_tenant_write write / delete (registry fit, never the method)', async () => {
     const patch = WRITE_DIFF.replace(
       'PROBE_INIT',
-      "{ method: 'PATCH', json: { name: kovo.mint.canary() } }",
+      "{ method: 'PATCH', json: { name: kovo.mint.canary({ kind: 'mutation' }) } }",
     )
     const del = WRITE_DIFF.replace('PROBE_INIT', "{ method: 'DELETE' }")
     const pick = (s: ExploreAutoSettle | undefined) =>

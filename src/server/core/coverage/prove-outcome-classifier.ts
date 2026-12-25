@@ -132,9 +132,9 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * the kernel only reaches AFTER its control stage passed (tenancy: owner anchor / setup verified; RBAC: host-verified
  * role premise) — so the host itself observed the target refusing this exact actor / operation. `not_applicable`
  * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor already holds the required
- * role, no role restriction exists on the operation); a tenancy premise gap of the chosen actor pair is `open`. `missing_host_*`
- * choreography omissions, `sandbox_api_misuse`, and script errors are deliberately absent — the worker can fix its
- * script, so the obligation stays `open`. The table is exhaustive over `RejectReasonCode`: host settle / fallback codes
+ * role, no role restriction exists on the operation); a tenancy premise gap of the chosen actor pair is `open`. Owner
+ * setup / canary choreography gaps are `host_unarmed`. `sandbox_api_misuse` and script errors are deliberately absent —
+ * the worker can fix its script, so the obligation stays `open`. The table is exhaustive over `RejectReasonCode`: host settle / fallback codes
  * map to an explicit `open`, or `host_unarmed` when the host minted them for a round no kernel verdict judged (neither
  * contributes a settled class: `proveGapKindOf` reads the split), and a new code fails to compile until classified.
  */
@@ -195,6 +195,18 @@ export const REASON_CLASS: Readonly<
   custody_oracle_rejected: 'open',
   ambiguous_multi_oracle: 'open',
   universal_no_candidate: 'host_unarmed',
+
+  // Pre-kernel host glue (`verify/leads/reject-codes/host.ts`): no kernel judged the round's claim.
+  victim_canary_handle_not_transmitted: 'host_unarmed',
+  setup_rejected_non2xx: 'host_unarmed',
+  victim_owner_not_tenant_attributed: 'host_unarmed',
+  victim_canary_not_owner_sent: 'host_unarmed',
+  missing_host_victim_canary: 'host_unarmed',
+  settlement_transport_error: 'host_unarmed',
+  quiesce_lease_contested: 'host_unarmed',
+  selector_undecodable: 'host_unarmed',
+  throttled_429: 'host_unarmed',
+  throttled_503: 'host_unarmed',
 })
 
 /** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
@@ -358,8 +370,8 @@ export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationO
 /**
  * Why a prove that settled nothing left its operation owed (closed; telemetry and steering, never a settlement input):
  *   - `no_round`      no kernel round ran (`reachedNoProveRound`);
- *   - `host_unarmed`  a round ran but no kernel verdict judged it: the script threw, a prerequisite was missing, a host
- *                     settlement stage refused it first, or the host could not attest its evidence;
+ *   - `host_unarmed`  a round ran but no kernel verdict judged it: the script threw, a prerequisite was missing, the
+ *                     infrastructure failed transiently, a host settlement stage refused it first, or the host could not attest its evidence;
  *   - `kernel_open`   every other reject, an unrecognised code included: the round was judged and its claim left open.
  */
 export type ProveGapKind = 'no_round' | 'host_unarmed' | 'kernel_open'
@@ -373,11 +385,13 @@ function hostPremiseStage(evidence: ProveOutcomeEvidence): boolean {
 /** The gap kind of a verdict that settled nothing (`open` / `blocked_missing_prereq`, or no round at all). */
 export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
   if (reachedNoProveRound(evidence)) return 'no_round'
+  const settled = classifyProveOutcome(evidence)
   const unarmed =
     // A `confirmed` claim lands here only without its host receipt: the host attested nothing.
     evidence.confirmed ||
     evidence.errorClass !== undefined ||
-    classifyProveOutcome(evidence) === 'blocked_missing_prereq' ||
+    settled === 'blocked_missing_prereq' ||
+    settled === 'transient_error' ||
     hostPremiseStage(evidence) ||
     reasonClassOf(evidence.reasonCode) === 'host_unarmed'
   return unarmed ? 'host_unarmed' : 'kernel_open'

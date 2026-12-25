@@ -3,8 +3,8 @@
  *   - `kovo-run --prove <o> --dry-run` with no stdin script and the `--oracle <o>` alias parse as a zero-egress dry
  *     run; the host answers a script-less dry run with the (oracle, mode) registry contract verbatim, 0 sends, while a
  *     real proof with an empty script still fails closed;
- *   - the `--prove` preflight refuses only call-shape and V8 compile facts: SDK misuse and unknown names are the
- *     round's own runtime errors, never a static guess.
+ *   - the `--prove` preflight refuses only call-shape, V8 compile, `kovo.d.ts` misuse and undefined-global call facts;
+ *     option typos and strictness noise are the round's own runtime errors, never a static guess.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -94,7 +94,7 @@ describe('kovo-run --dry-run without a script and the --oracle alias', () => {
   })
 })
 
-describe('script preflight: call shape + V8 compile facts only', () => {
+describe('script preflight: only facts the runtime is certain to throw on', () => {
   it('refuses a script V8 cannot compile with its script line, before any send', () => {
     const out = lint(`const r = await kovo.http('alice', '/a')\nconst = r\nreturn r`)
     assert.equal(out?.diagnostic.code, 'script_error')
@@ -103,9 +103,23 @@ describe('script preflight: call shape + V8 compile facts only', () => {
     assert.match(out!.diagnostic.observed, /^preflight: SyntaxError at line 2/)
   })
 
-  it('never refuses SDK misuse or unknown names: the round raises them at runtime (no static guess)', () => {
+  it('refuses an unguarded call of a name the realm does not define, before any send', async () => {
+    const script = `const r = await kovo.http('alice', '/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`
+    const out = lint(script)
+    assert.equal(out?.scriptError, true)
+    assert.equal(out?.diagnostic.errorLine, 2)
+    assert.match(out!.diagnostic.observed, /'setTimeout' is not defined in the proof-script realm/)
+    assert.match(out!.diagnostic.fix.join('\n'), /kovo\.settle/)
+    assert.match(out!.diagnostic.fix.join('\n'), /script:3:\d+ TS\d+ 'ko' is not defined/)
+    const { host, sent } = countingHost()
+    const real = await host.runProofScript({ oracle: 'tenancy_canary', script })
+    assert.equal(real.reasonCode, 'script_error')
+    assert.equal(real.preflightRefused, true)
+    assert.deepEqual(sent, [])
+  })
+
+  it('never refuses option typos, implicit globals or strictness noise (no static guess)', () => {
     for (const script of [
-      `const r = await kovo.http('alice', '/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`,
       `await kovo.http('alice', '/x', { method: 'POST', data: { a: 1 } })`,
       `await kovo.http('alice', '/x', { followRedirects: true })`,
       `tmp = 1; return tmp`,
