@@ -7,7 +7,8 @@
  *     carries at least one letter or digit of code, so a closing brace never turns a span of comments into source;
  *   - comment-only in ANY grammar a cited file can come from (`//`, `/* … *\/`, `# ` and `<!-- … -->` comments wherever
  *     they open, `"""` / `'''` strings with their delimiters, a string literal standing alone as a statement (a
- *     one-line docstring), plus every grammar's line-comment opener: `#`, `--`, `//`, `/*`, `<!--`);
+ *     one-line docstring), plus every grammar's line-comment opener: `#` (an ECMAScript `#member` is code), `--`, `//`,
+ *     `/*`, `<!--`);
  *   - inside a prose document (Markdown / plain text / reStructuredText / AsciiDoc): no line of prose is executable.
  * Lexical only: zero call-graph or reachability analysis, so a Spring annotation, a Django decorator, a YAML policy
  * key, or a SQL grant line stays live exactly like a JS guard call. Masking more is the fail-closed direction: a live
@@ -179,8 +180,31 @@ function maskLexicalComments(text: string): string {
   return renderMask(out)
 }
 
-/** Whether `body` (a line from its first non-blank character) opens a comment in any grammar a cited file can use. */
-function opensAnyGrammarComment(body: string): boolean {
+/** ECMAScript sources (single-file components included). */
+// @syntactic-regex: wire-grammar IANA media-type file extensions of ECMAScript sources — never authz / role / tenancy vocabulary
+const ECMASCRIPT_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.jsx',
+  '.ts',
+  '.mts',
+  '.cts',
+  '.tsx',
+  '.vue',
+  '.svelte',
+])
+
+// @syntactic-regex: wire-grammar ECMAScript PrivateIdentifier (`#` + IdentifierStart) — never a word list
+const PRIVATE_MEMBER = /^#[\p{ID_Start}$_]/u
+
+/**
+ * Whether `body` (a line of the file at `path`, from its first non-blank character) opens a comment in any grammar the file
+ * can use. `#guard(user) {` is a class member in ECMAScript, where a bare `#` opens no comment.
+ */
+function opensAnyGrammarComment(path: string, body: string): boolean {
+  if (PRIVATE_MEMBER.test(body) && ECMASCRIPT_EXTENSIONS.has(extname(path).toLowerCase()))
+    return false
   const [a, b] = [body[0], body[1]]
   return (
     a === '#' ||
@@ -200,7 +224,7 @@ export const LEXICAL_SPAN_LIVENESS: SourceLiveness = Object.freeze({
     const masked = maskLexicalComments(text).split('\n')
     return lines.map((line, i) => {
       const kept = masked[i] ?? ''
-      return CODE_TOKEN.test(kept) && !opensAnyGrammarComment(kept.trimStart())
+      return CODE_TOKEN.test(kept) && !opensAnyGrammarComment(path, kept.trimStart())
     })
   },
   maskedLines: (path: string, text: string): readonly string[] => {
@@ -215,7 +239,7 @@ export const LEXICAL_SPAN_LIVENESS: SourceLiveness = Object.freeze({
         const tagged = `${kept} ${ATTRIBUTE_OR_COMMENT_MARK}`
         return kept === line.trimEnd() ? tagged : `${tagged} ${MASKED_SOURCE_MARK}`
       }
-      const shown = opensAnyGrammarComment(kept.trimStart()) ? '' : kept
+      const shown = opensAnyGrammarComment(path, kept.trimStart()) ? '' : kept
       if (shown === line.trimEnd()) return line
       return shown === '' ? MASKED_SOURCE_MARK : `${shown} ${MASKED_SOURCE_MARK}`
     })

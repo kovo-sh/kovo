@@ -299,6 +299,28 @@ describe('codec-less kernel evaluations over the production seam', () => {
     assert.equal(run.counters['kis.host_gap.kernel_sealed'] ?? 0, 0)
     assert.equal(run.gaps.length, 1)
   })
+
+  it('an anonymous probe the host rejected is sealed as the probe, never as its own control', async () => {
+    const run = await prove('clean', {
+      oracle: 'protocol_state',
+      mode: 'step_up_bypass',
+      script: `
+        await kovo.http('anonymous', at('/vault'))
+        kovo.bind({ probe: await kovo.http('anonymous', at('/me')) })`,
+    })
+    assert.equal(run.out.confirmed, false)
+    assert.equal(run.gaps.length, 1)
+    const { claims } = JSON.parse(run.gaps[0]!.snapshotJson) as {
+      claims: { probe: string; anonControls: string[]; transcript: string[] }
+    }
+    assert.ok(claims.transcript.includes(claims.probe))
+    assert.ok(!claims.anonControls.includes(claims.probe))
+    assert.deepEqual(
+      claims.anonControls,
+      claims.transcript.filter(id => id !== claims.probe),
+      'the other anonymous exchange stays a control',
+    )
+  })
 })
 
 describe('judgeKernelWithKis', () => {

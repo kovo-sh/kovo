@@ -98,7 +98,8 @@ export function requestObjectOf(
   if (URL.canParse(raw)) {
     const url = new URL(raw)
     for (const [k, v] of url.searchParams) putQuery(k, v)
-    const concrete = url.pathname.split('/')
+    // Repeated and trailing slashes collapse exactly as in `erasedRoute`, whose route this path was joined to.
+    const concrete = `/${url.pathname.split('/').filter(Boolean).join('/')}`.split('/')
     if (tpl.length === concrete.length) {
       let collection = ''
       for (const [i, seg] of tpl.entries()) {

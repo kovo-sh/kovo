@@ -78,6 +78,8 @@ function hostGapOf(
   // The run's earlier exchanges ride along as the kernel's own capsules carry them: a grant that explains the access
   // must stay visible to the state-pollution scan.
   const { priorRunGrants } = priorRunGrantsOf(core, exchanges)
+  // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
+  const others = exchanges.filter(e => e.exchangeId !== probe.exchangeId)
   const slot = (roleTag: string): string | null =>
     exchanges.find(e => e.roleTag === roleTag)?.exchangeId ?? null
   return {
@@ -95,8 +97,8 @@ function hostGapOf(
       before: slot('beforeRead'),
       after: slot('afterRead'),
       privilegedControl: slot('privilegedControl'),
-      anonControls: exchanges.filter(e => e.actorPersona === 'anonymous').map(e => e.exchangeId),
-      controls: exchanges.filter(e => e.roleTag === 'control').map(e => e.exchangeId),
+      anonControls: others.filter(e => e.actorPersona === 'anonymous').map(e => e.exchangeId),
+      controls: others.filter(e => e.roleTag === 'control').map(e => e.exchangeId),
       transcript: exchanges.map(e => e.exchangeId),
       priorRunGrants: priorRunGrants.map(e => e.exchangeId),
     },

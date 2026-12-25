@@ -88,7 +88,7 @@ export interface ReviewerFact {
   readonly isAnonymous: boolean
 }
 
-/** Which exchange plays which part. The probe is named apart: it may also be listed as one of the controls. */
+/** Which exchange plays which part. The claim's probe is always named `probe`, also when it is listed as a control. */
 export interface ReviewerSlots {
   readonly probe: string
   readonly anchor: string | null
@@ -112,7 +112,6 @@ export type ReviewerFacts = {
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
 const SINGLE_SLOTS: readonly (readonly [keyof KisClaims, CaseSlot])[] = [
-  ['probe', 'probe'],
   ['anchor', 'setup'],
   ['before', 'before'],
   ['after', 'after'],
@@ -122,9 +121,14 @@ const SINGLE_SLOTS: readonly (readonly [keyof KisClaims, CaseSlot])[] = [
   ['privilegedControl', 'control'],
 ]
 
+/**
+ * The probe is named first: the exchange a missing-authentication claim rests on is itself anonymous, so it is sealed
+ * among the anonymous controls too, and a reader told only `control` has no probe to check a claim against.
+ */
 function slotNamesOf(claims: KisClaims): Map<string, CaseSlot> {
-  const out = new Map<string, CaseSlot>()
-  for (const id of [...claims.anonControls, ...claims.controls]) out.set(id, 'control')
+  const out = new Map<string, CaseSlot>([[claims.probe, 'probe']])
+  for (const id of [...claims.anonControls, ...claims.controls])
+    if (!out.has(id)) out.set(id, 'control')
   for (const [key, slot] of SINGLE_SLOTS) {
     const id = claims[key]
     if (typeof id === 'string' && !out.has(id)) out.set(id, slot)
