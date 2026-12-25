@@ -4,8 +4,10 @@
  * verdict tool), torn down after the pass.
  *   - `/repos` is an export of the pinned intake commit, never the live checkout (`intake-pin.ts`); the sandbox gets a
  *     fresh plane (`runScratchDir: null`), so the scan's scratch and wire index stay unseen;
- *   - it is offline: the scan's live targets are already released (`run-session-close.ts`), no host builtin is served, and
- *     the prompt and tool text say `There is no network.`;
+ *   - it is offline: the scan's live targets are already released (`run-session-close.ts`), and the prompt and tool text
+ *     say `There is no network.`;
+ *   - its one host builtin is the read-only `kovo-graph` (`judged-attorney-shell.ts`) over a code graph built from that
+ *     same export onto the pass's own plane; a graph that cannot be built fails open to `rg`;
  *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a second text-only
  *     turn: the first gets ONE `[host notice]` asking for a tool call, and a reply cut at the output ceiling continues);
  *   - once the pass wall enters its wrap-up window ONE `[host notice]` is appended (earlier turns untouched); no turn
@@ -37,7 +39,12 @@ import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
 import type { SpanClaimCheckInput } from '../verify/policy-corroboration/span-claim-check.ts'
 import { assertNever } from '../../shared/run-status.ts'
-import { attorneyCommandOf, runSandboxCommand } from './judged-attorney-shell.ts'
+import {
+  attorneyBuiltinsOf,
+  attorneyCommandOf,
+  createPinnedCodeGraph,
+  runSandboxCommand,
+} from './judged-attorney-shell.ts'
 import type { RunSession } from './run-session.ts'
 import { liveSpanClaimCheckOf, type SpanClaimMessages } from './run-session-span-claims.ts'
 
@@ -271,13 +278,19 @@ export function bindPinnedRepoReviewer(
         errorName: err instanceof Error ? err.name : typeof err,
       }),
   })
+  /** Code-graph build and query counts of this pass, recorded as one run event at close. */
+  const graphCounts = new Map<string, number>()
+  const bumpGraph = (name: string, delta = 1): void => {
+    graphCounts.set(name, (graphCounts.get(name) ?? 0) + delta)
+  }
+  const codeGraph = createPinnedCodeGraph(mounted.dir, graph.runtime, bumpGraph)
   // `runScratchDir: null`: a fresh plane per pass, never the scan's (`wire-index`, worker scratch stay unseen).
   const sandbox = createSeamSandbox({
     pool: shells,
     leaseMode: 'sticky_workspace',
     runSignal: signal,
     bump: () => undefined,
-    seedSharedPlane: () => undefined,
+    seedSharedPlane: codeGraph.seed,
     runScratchDir: null,
   })
   const metrics: V9LiveMetrics = {
@@ -336,6 +349,9 @@ export function bindPinnedRepoReviewer(
     const verdictTool = brief.verdictTool
     const llm = llmOf([bashPiTool, verdictTool], callSignal)
     const workspace = await sandbox.openWorkspace(`${reviewerId}-${brief.leadId}`, callSignal)
+    const unbind = workspace.bindBuiltinRelayDispatcher(
+      attorneyBuiltinsOf(workspace.shared, bumpGraph),
+    )
     try {
       const messages: SwarmLlmMessage[] = [
         { role: 'system', content: brief.system },
@@ -402,6 +418,7 @@ export function bindPinnedRepoReviewer(
         }
       }
     } finally {
+      unbind()
       await workspace.release()
     }
   }
@@ -413,6 +430,11 @@ export function bindPinnedRepoReviewer(
     spendUsd: () => metrics.costUsd,
     close: async () => {
       try {
+        await codeGraph.drain() // before the plane it writes to and the tree it reads are removed
+        if (graphCounts.size > 0)
+          reviewEvent(session, 'post_loop_review.code_graph', 'Reviewer code graph.', {
+            ...Object.fromEntries(graphCounts),
+          })
         await sandbox.dispose()
         await shells.close()
       } finally {
