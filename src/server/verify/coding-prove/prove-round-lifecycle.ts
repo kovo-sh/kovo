@@ -359,9 +359,7 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   const anchor = roundProbeAnchorOf(round)
   if (anchor.kind === 'none') return null
   const probes =
-    anchor.kind === 'ambiguous'
-      ? exchanges.filter(e => e.roleTag === 'probe')
-      : [anchor.exchange]
+    anchor.kind === 'ambiguous' ? exchanges.filter(e => e.roleTag === 'probe') : [anchor.exchange]
   // An adjudicated slot is declared evidence exactly like a tagged one (the settlement bound it).
   const evidence = (e: E): boolean =>
     e.roleTag !== undefined || (anchor.kind === 'adjudicated' && anchor.slots.has(e.exchangeId))

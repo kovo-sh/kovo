@@ -214,9 +214,8 @@ describe('the round probe anchor over the probe slot', () => {
 
   it('a trailing restore of ANY tagged probe still fails closed; an unrelated write does not', () => {
     const trailing = (path: string) =>
-      postProbeMutationOf(
-        unadjudicated([before, first, second, hop(4, 'PUT', path, 'alice')]),
-      )?.exchangeId
+      postProbeMutationOf(unadjudicated([before, first, second, hop(4, 'PUT', path, 'alice')]))
+        ?.exchangeId
     assert.equal(trailing('/items/1'), 'ex-4')
     assert.equal(trailing('/notes/1'), 'ex-4')
     assert.equal(trailing('/other/1'), undefined)

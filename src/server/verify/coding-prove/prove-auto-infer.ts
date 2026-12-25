@@ -638,8 +638,7 @@ export function checkRoundPair(
   const hop = firstDivergentHop(r1.exchanges, r2.exchanges)
   if (hop !== null) return { diff: { ...hop, isolation }, bindingDiverged }
   if (!bindingDiverged && r2.confirmed) return { diff: null, bindingDiverged }
-  const atIndex =
-    slot2.kind === 'one' ? r2.exchanges.indexOf(slot2.probe) : r2.exchanges.length - 1
+  const atIndex = slot2.kind === 'one' ? r2.exchanges.indexOf(slot2.probe) : r2.exchanges.length - 1
   const sideOf = (slot: typeof slot1, round: SettledRoundView, verdict: string): string =>
     slot.kind === 'ambiguous'
       ? slot.tag.kind

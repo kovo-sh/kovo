@@ -50,7 +50,8 @@ const FIXTURE = `${SCOPE}/verify/coding-prove/settle.ts`
 
 export const invariant: RepoInvariant = {
   id: 'no-first-match-probe-tag',
-  description: "no .find / .findIndex on roleTag === 'probe' (probeSlotOf closes the slot by arity)",
+  description:
+    "no .find / .findIndex on roleTag === 'probe' (probeSlotOf closes the slot by arity)",
   check(ctx) {
     const out: string[] = []
     for (const rel of ctx.files(SCOPE)) {
