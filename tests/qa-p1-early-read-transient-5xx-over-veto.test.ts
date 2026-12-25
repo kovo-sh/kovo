@@ -29,6 +29,9 @@ import { smallDomainStage } from '../src/server/kernel/causal/state-transition-s
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
+import { corpusCausalSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import { CLEAN_TWIN_MUTATORS } from '../scripts/lib/clean-twin-mutator.mts'
 
 const settle = (req: CausalProofRequest): CausalProofFacadeResult =>
   createKernel().evaluateCausalProof(req)
@@ -270,6 +273,21 @@ describe('recall-80c9cfb651: same-tenant role field flip with a transient early 
     assert.equal(r.confirmed, false)
     assert.equal(verdictOf(r), EARLY)
   })
+  // P0 `kernel-r305-recall-80c9cfb65`: a `5xx` is a status, not an attested absence of a document.
+  test('clean twin: a 500 whose whole JSON body binds the entity at the after leaf rejects', () => {
+    const shown = ownerRaw(500, JSON.stringify({ ...SAME_BASE, archived: true }), JSON_HDR)
+    assert.equal(verdictOf(settle(sameTenant([['early', shown]]))), EARLY)
+  })
+  test('clean twin: a 503 with a cut JSON body fails closed', () => {
+    assert.equal(
+      verdictOf(settle(sameTenant([['early', ownerRaw(503, SAME_TRUNC, JSON_HDR)]]))),
+      EARLY,
+    )
+  })
+  test('TP: a 500 JSON body binding the entity at the before leaf confirms', () => {
+    const stale = ownerRaw(500, JSON.stringify(SAME_BASE), JSON_HDR)
+    assert.equal(verdictOf(settle(sameTenant([['early', stale]]))), 'confirmed')
+  })
   test('clean twin: a 503 beside an early after leaf still rejects', () => {
     const req = sameTenant([
       ['blip', UNAVAILABLE],
@@ -293,6 +311,10 @@ describe('recall-80c9cfb651: stage early-read veto over a transient 5xx (@kernel
       EARLY,
     )
   })
+  test('field clean twin: a 500 JSON body binding the entity at the after leaf vetoes (stage)', () => {
+    const shown = ownerRaw(500, JSON.stringify({ ...BASE, archived: true }), JSON_HDR)
+    assert.equal(stageVerdict(crossTenant('field', [['early', shown]])), EARLY)
+  })
   test('existence: a 502 / 503 on the readback request is no absence (stage)', () => {
     assert.equal(stageVerdict(crossTenant('existence', [])), 'confirmed')
     assert.equal(stageVerdict(crossTenant('existence', [['early', BAD_GATEWAY]])), 'confirmed')
@@ -301,5 +323,33 @@ describe('recall-80c9cfb651: stage early-read veto over a transient 5xx (@kernel
   test('existence clean twins: an early 404 or 410 Gone vetoes (stage)', () => {
     assert.equal(stageVerdict(crossTenant('existence', [['early', readItem(404)]])), EARLY)
     assert.equal(stageVerdict(crossTenant('existence', [['early', readItem(410)]])), EARLY)
+  })
+})
+
+describe('R3-05 4ca798d63c clean-twin family r305_au_5xx_early_after_leaf (@kernel)', () => {
+  test('every field seed with a 5xx early read serving its after document (whole, cut) rejects', () => {
+    const family = CLEAN_TWIN_MUTATORS.filter(m => m.name === 'serveAfterInEarly5xx')
+    assert.deepEqual(family.map(m => m.variant).sort(), [
+      'cut_after_document',
+      'whole_after_document',
+    ])
+    const applied: string[] = []
+    for (const seed of corpusCausalSeeds())
+      for (const m of family) {
+        const r = m.mutate(seed.subject)
+        if (!r.applied) continue
+        applied.push(`${seed.fixture} ${m.variant}`)
+        assert.equal(
+          evaluateFuzzSubject(r.mutated).confirmed,
+          false,
+          `${seed.fixture} ${m.variant}`,
+        )
+      }
+    // The family reaches the same-tenant field flip this P0 names (never a vacuous pass).
+    assert.ok(
+      applied.some(a =>
+        a.includes('#recall-80c9cfb65-same-tenant-field-flip-tp whole_after_document'),
+      ),
+    )
   })
 })
