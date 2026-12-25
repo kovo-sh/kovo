@@ -152,6 +152,7 @@ async function discover(served: Readonly<Record<string, Served>>, notFoundLink =
           body,
           bodyBytes: body.length,
           bodyTruncated: false,
+          finalOrigin: ORIGIN,
           pathAndQuery: req.pathAndQuery,
         }
       },
