@@ -16,6 +16,7 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { mysqlRowLines } from './helpers/mysql-row-stream.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -150,6 +151,7 @@ function scripted(
 ): Scripted {
   const writes: string[] = []
   const reads: string[] = []
+  const answer = client === 'mysql' ? mysqlRowLines : JSON.stringify
   const exec: DbPlantExecutor = {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
@@ -160,12 +162,13 @@ function scripted(
       if (sql.includes('pg_sequences') || sql.includes("'ai', CAST(tb.AUTO_INCREMENT")) {
         reads.push(sql)
         if (catalog instanceof Error) throw catalog
-        return JSON.stringify(catalog)
+        return answer(catalog)
       }
       if (sql.includes('MAX(')) {
         reads.push(sql)
-        const branches = sql.split(' UNION ALL ')
-        return JSON.stringify(
+        // A MySQL-family read spells its source a second time under its row count.
+        const branches = sql.split(' UNION ALL SELECT COALESCE(')[0]!.split(' UNION ALL ')
+        return answer(
           branches.map(b => {
             const q = Number(/SELECT (\d+) AS/.exec(b)![1])
             const from = Object.keys(keyMax).find(t => b.includes(`FROM ${t}`))
@@ -175,7 +178,7 @@ function scripted(
         )
       }
       // Schema introspection (the port reads the catalog graph first): an empty schema.
-      if (sql.startsWith('SELECT') && !sql.includes('setval')) return '[]'
+      if (sql.startsWith('SELECT') && !sql.includes('setval')) return answer([])
       if (refuse.some(r => sql.includes(r))) throw new Error(`permission denied (${refuse.join()})`)
       writes.push(sql)
       return ''
