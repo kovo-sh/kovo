@@ -10,7 +10,7 @@ import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import {
   type ExploreRecordedExchange,
   type ProveExploreExchange,

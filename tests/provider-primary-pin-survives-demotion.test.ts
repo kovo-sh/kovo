@@ -20,13 +20,13 @@ function runShared() {
   return { clock, router }
 }
 
-/** Session served by `primary` for longer than `fallbackPinMaxMs`; a sibling hunter then hits one 429 on primary. */
+/** Session served by `primary` for minutes; a sibling hunter then hits one 429 on primary. */
 function agedPrimaryPinThenSiblingFault() {
   const env = runShared()
   const { clock, router } = env
   router.recordSuccess('secondary', undefined, { latencyMs: 4_000 })
   router.recordSuccess('primary', SESSION, { latencyMs: 4_000 })
-  clock.t += RUN_SHARED_COOLDOWN_POLICY.fallbackPin.fallbackPinMaxMs + 10_000
+  clock.t += 130_000
   router.recordSuccess('primary', SESSION, { latencyMs: 4_000 })
   assert.equal(router.getStickyProvider(SESSION), 'primary')
   clock.t += 1

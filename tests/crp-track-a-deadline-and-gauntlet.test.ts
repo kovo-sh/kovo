@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cliRequestedRunDurationMs } from '../scripts/cli.ts'
+import { cliRequestedRunDurationMs } from '../scripts/lib/cli-scan.ts'
 import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
 import {
   runDeadlineReserveMs,

@@ -30,8 +30,8 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   KOVO_SDK_DOCS,
-  kovoRunHelpOf,
-  parseKovoRunArgv,
+  renderKovoRunHelp,
+  parseKovoRunCommand,
   renderProveRun,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { renderOracleDoc } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
@@ -57,6 +57,8 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const dirs: string[] = []
 const fresh = (prefix: string): string => {
@@ -69,20 +71,32 @@ after(() => {
 })
 
 describe('kovo-run --args / --dry-run grammar', () => {
+  const NO_FLAGS = {
+    inline: null,
+    args: null,
+    timeoutMs: null,
+    json: false,
+    mode: null,
+    from: null,
+    op: null,
+    path: null,
+    hypothesis: null,
+    dryRun: false,
+    parentReceiptIds: [],
+  }
   it('parses one JSON object for explore and prove; --dry-run is a valueless prove-only switch', () => {
-    assert.deepEqual(parseKovoRunArgv(['--args', '{"base":"/v","n":2}']), {
+    assert.deepEqual(parseKovoRunCommand(['--args', '{"base":"/v","n":2}']), {
+      kind: 'script',
+      ...NO_FLAGS,
       args: { base: '/v', n: 2 },
-      dryRun: false,
-      json: false,
-      parentReceiptIds: [],
     })
-    const prove = parseKovoRunArgv(['--prove', 'bola', '--dry-run', '--args={"k":[1]}'])
+    const prove = parseKovoRunCommand(['--prove', 'bola', '--dry-run', '--args={"k":[1]}'])
     const parsed = {
-      prove: 'bola',
+      kind: 'prove',
+      oracle: 'bola',
+      ...NO_FLAGS,
       args: { k: [1] },
       dryRun: true,
-      json: false,
-      parentReceiptIds: [],
     }
     assert.deepEqual(prove, parsed)
     for (const [argv, why] of [
@@ -92,7 +106,7 @@ describe('kovo-run --args / --dry-run grammar', () => {
       [['--prove', 'bola', '--dry-run=yes'], /--dry-run takes no value/],
       [['--prove', 'bola', '--dry-run', '--dry-run'], /given twice/],
     ] as const) {
-      const out = parseKovoRunArgv(argv)
+      const out = parseKovoRunCommand(argv)
       assert.equal(typeof out, 'string', argv.join(' '))
       assert.match(out as string, why)
     }
@@ -101,16 +115,14 @@ describe('kovo-run --args / --dry-run grammar', () => {
 
 describe('zero-LLM registry help', () => {
   it('kovo-run --help lists every registry route and renders in <5ms', () => {
-    assert.equal(kovoRunHelpOf(['--prove', 'bola']), null, 'no --help flag: no help')
-    const help = kovoRunHelpOf(['--help'])!
-    assert.equal(help.exitCode, 0)
-    for (const spec of ROUTE_ORACLE_SPECS) assert.ok(help.text.includes(spec.canonicalName))
-    assert.match(help.text, /--dry-run: registry contract only .*never a required step/)
-    assert.match(help.text, /\/kovo-sdk\/kovo\.d\.ts/)
+    const help = renderKovoRunHelp()
+    for (const spec of ROUTE_ORACLE_SPECS) assert.ok(help.includes(spec.canonicalName))
+    assert.match(help, /--dry-run: registry contract only .*never a required step/)
+    assert.match(help, /\/kovo-sdk\/kovo\.d\.ts/)
     const runs = 50
     const t0 = performance.now()
     for (let i = 0; i < runs; i++) {
-      kovoRunHelpOf(['--help'])
+      renderKovoRunHelp()
     }
     const perCall = (performance.now() - t0) / runs
     checkPerfBudget({
@@ -132,12 +144,11 @@ describe('zero-LLM registry help', () => {
       assert.ok(doc.includes(m.exampleScript.split('\n')[1]!), 'example script rendered')
     }
     assert.match(doc, /roles victimSetup > beforeRead > probe > afterRead \? attackerBaseline/)
-    const global = kovoRunHelpOf(['--help'])
     for (const argv of [
       ['--prove', 'bola', '--help'],
       ['--oracle', 'no_such_oracle', '-h'],
     ])
-      assert.deepEqual(kovoRunHelpOf(argv), global, argv.join(' '))
+      kovoRunCommandOf('help', argv)
   })
 })
 
@@ -286,7 +297,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
         area: 'repo:svc',
         target,
         sessionId: 's-w1',
-        scratchDir: join(fresh('kovo-c48-cli-'), 'w1'),
+        ...hostOnlySession(join(fresh('kovo-c48-cli-'), 'w1')),
         signal: new AbortController().signal,
         admitTurn: () => true,
         contextWindow: 32_000,

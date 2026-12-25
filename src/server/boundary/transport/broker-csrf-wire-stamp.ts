@@ -11,8 +11,12 @@
  * No header, cookie or field vocabulary is consulted: the stamp records what the binder did, not what names mean.
  */
 import type { WireCsrfBinding, WireCsrfBodyField } from '../../core/ports/kernel-host-ports.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
+import {
+  formFieldNames,
+  jsonObjectOf,
+  wireBodyTextOf,
+} from '../../protocol/request-body-encoder.ts'
 import type { SessionJar, StoredCsrfToken } from './broker-jar.ts'
 import type { BrokerMultipartPart } from './broker-types.ts'
 
@@ -45,20 +49,19 @@ function bodyFieldNames(b: CsrfStampBody): Set<string> {
   const ct = b.contentType.toLowerCase()
   if (b.multipartParts?.length && b.body === undefined)
     return new Set(b.multipartParts.map(p => p.name))
-  const text = Buffer.isBuffer(b.body) ? b.body.toString('latin1') : (b.body ?? '')
   if (ct.includes('multipart/form-data')) {
-    const env = decodeMultipartEnvelope(b.contentType, text)
-    return new Set(env?.parts.flatMap(p => (p.name === null ? [] : [p.name])) ?? [])
+    // Binary parts frame one char per byte (latin1); each field name is then read back as the UTF-8 it was sent in.
+    const { body } = b
+    const raw = Buffer.isBuffer(body) ? body.toString('latin1') : body
+    const nameOf = (n: string): string =>
+      Buffer.isBuffer(body) ? (wireBodyTextOf(Buffer.from(n, 'latin1')) ?? n) : n
+    const env = decodeMultipartEnvelope(b.contentType, raw)
+    return new Set(env?.parts.flatMap(p => (p.name === null ? [] : [nameOf(p.name)])) ?? [])
   }
-  if (ct.includes('application/x-www-form-urlencoded'))
-    return new Set(new URLSearchParams(text).keys())
-  if (ct.includes('json')) {
-    const parsed = text ? safeJsonParse<unknown>(text, null) : null
-    return new Set(
-      parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed) : [],
-    )
-  }
-  return new Set()
+  const text = wireBodyTextOf(b.body)
+  if (text === null) return new Set()
+  if (ct.includes('application/x-www-form-urlencoded')) return formFieldNames(text)
+  return new Set(ct.includes('json') ? Object.keys(jsonObjectOf(text) ?? {}) : [])
 }
 
 /** The one outgoing jar cookie the injected header mirrors (see the module header), else `null`. */

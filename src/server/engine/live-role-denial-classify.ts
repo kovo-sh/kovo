@@ -11,13 +11,16 @@ import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
 import { framingHeadersOf } from '../core/http/framing-headers.ts'
 import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
-import {
-  decodeProtocolResponse,
-  isSemanticDenial,
-  isSemanticSuccess,
-  type DecodedRequest,
-} from '../protocol/operation-ir.ts'
+import type { DecodedRequest } from '../protocol/operation-ir.ts'
 import { isPlainObj, parseJsonSafe } from '../protocol/json-path-helpers.ts'
+import {
+  foldOutcome,
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsDeniedOrNotFound,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../protocol/wire-outcome.ts'
 import {
   isWireAuthzDenial,
   recordedResponseTemplate,
@@ -103,7 +106,6 @@ const PARITY_EXCLUDED = headerNameTable(
   HOP_BY_HOP_HEADERS,
 )
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex')
-const is2xx = (s: number): boolean => s >= 200 && s < 300
 
 /** Key-sorted JSON text; `null` past `maxCanonicalBodyDepth` (the caller then keys on the verbatim trimmed body). */
 function stable(v: unknown, depth: number): string | null {
@@ -226,38 +228,36 @@ export interface ClassifyInput {
   readonly attested: readonly string[]
 }
 
-/** Owner (`null`) / member class of a tenant-bound exchange; `undefined` = no differential side (never indexed). */
+/**
+ * Owner (`null`) / member class of a tenant-bound exchange; `undefined` = no differential side (never indexed). `wire`
+ * reads the status alone; `outcome` adds the protocol envelope, where a refusal member beside a served record is no
+ * denial (it folds to `error`), so the exchange stays `soft_2xx`.
+ */
 function memberClassOf(
   ex: LiveRoleDenialExchange,
   method: string,
   dReq: DecodedRequest,
 ): MemberClass | null | undefined {
   const body = ex.responseBody ?? ''
-  const dRes = decodeProtocolResponse(dReq, {
-    status: ex.status,
-    headers: ex.responseHeaders,
-    body,
-  })
+  const wire = foldStatus(ex.status)
+  const outcome = foldOutcome({ ...ex, responseBody: body }, { decodedRequest: dReq })
+  const ok = outcomeIsOk(wire)
   const safe = isStrictSafeMethod(method)
+  if ((ok || outcomeIsRedirect(wire)) && isNonSelfRedirect(ex)) return 'redirect_away'
   if (
-    (ex.status >= 300 && ex.status < 400 && isNonSelfRedirect(ex)) ||
-    (is2xx(ex.status) && redirectHeaderOf(ex.responseHeaders) !== '' && isNonSelfRedirect(ex))
-  )
-    return 'redirect_away'
-  if (
-    is2xx(ex.status) &&
-    isSemanticSuccess(dRes) &&
+    outcome.kind === 'ok' &&
     // C10V13-P1-4: a body-less 204 to a state-changing request is a real write success, never `soft_2xx`.
-    ((dRes.hasSubstantiveData && body.trim().length > 0) ||
+    ((outcome.substantive && body.trim().length > 0) ||
       (ex.status === 204 && !safe && body.trim() === ''))
   )
     return null
-  if (is2xx(ex.status) && isSemanticDenial(dRes)) return 'typed_denied'
+  if (ok && outcomeIsAuthDenial(outcome)) return 'typed_denied'
   // C10V13-P1-4: the kernel read-premise denial leg (wire 403 or a structured REST 400 / 422 authz code).
-  if (ex.status === 403 || isWireAuthzDenial(ex, dReq)) return 'forbidden'
-  if (ex.status === 401) return 'unauth'
-  if (is2xx(ex.status)) return 'soft_2xx'
-  return safe && ex.status === 404 ? 'not_found' : safe ? undefined : 'other_status'
+  if (wire.kind === 'forbidden' || isWireAuthzDenial(ex, dReq)) return 'forbidden'
+  if (wire.kind === 'unauthenticated') return 'unauth'
+  if (ok) return 'soft_2xx'
+  if (!safe) return 'other_status'
+  return outcomeIsDeniedOrNotFound(wire) ? 'not_found' : undefined
 }
 
 /** Pure entry of one decoded principal exchange; `null` = never indexable (no differential side or session expiry). */
@@ -289,7 +289,7 @@ export function classifyExchange(input: ClassifyInput): Classified | null {
     jsonResponse:
       parsedBody.ok && (isPlainObj(parsedBody.value) || Array.isArray(parsedBody.value)),
     template:
-      is2xx(status) && (member === null || member === 'soft_2xx')
+      outcomeIsOk(foldStatus(status)) && (member === null || member === 'soft_2xx')
         ? recordedResponseTemplate(snapshot)
         : null,
     route: routeFacts(ex.routeModuleId, ex.routeExclusiveVerified, ex.sharedScopeIds),

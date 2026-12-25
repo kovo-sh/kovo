@@ -2,7 +2,7 @@
  * Host-builtin ergonomics: inert shell forms (`2>&1`, leading `cd <dir> &&`, markdown backticks in double-quoted
  * `kovo-board` text) keep one builtin call direct while pipes, real chaining and substitution are `relay` calls the
  * sandbox bash runs; and every
- * `--prove` CLI usage error is one JSON document.
+ * `--prove` CLI usage error is one actionable text line, or one JSON document under `--json`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -10,11 +10,12 @@ import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/built
 import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-store.ts'
 import {
   isZeroEgressKovoRun,
-  parseKovoRunArgv,
+  parseKovoRunCommand,
   proveScriptSourceOf,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { countKovoRun } from '../src/server/engine/coding-swarm/root-session.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const parse = (command: string) => parseCodingSwarmCommand(command, undefined, 'execute')
 
@@ -100,12 +101,21 @@ describe('zero-egress kovo-run argv', () => {
   })
 })
 
-describe('--prove CLI usage errors are structured JSON', () => {
+describe('--prove CLI usage errors: one text line, or one JSON document under --json', () => {
   const json = (text: unknown) => JSON.parse(text as string) as Record<string, unknown>
+  const withJson = (argv: readonly string[]) => [...argv, '--json']
+  const assertTextLine = (out: unknown, why: RegExp) => {
+    assert.ok(typeof out === 'string' && out.startsWith('kovo-run: '), String(out))
+    assert.ok(
+      !out.includes('\n') && !out.includes('{ "') && out.endsWith('Run: kovo-run --help'),
+      out,
+    )
+    assert.match(out, why)
+  }
 
   it('argv errors on a --prove <oracle> line', () => {
     for (const [argv, why] of [
-      [['--prove', 'bola', '--json', '--json'], /--json given twice/],
+      [['--prove', 'bola', '--mode', 'x', '--mode', 'y'], /--mode given twice/],
       [['--prove=bola', '--bogus'], /unknown flag '--bogus'/],
       [['--mode', '--x', '--prove', 'bola'], /--mode needs a value/],
       [['--prove', 'bola', '--args', '[1]'], /must be one JSON object/],
@@ -113,7 +123,8 @@ describe('--prove CLI usage errors are structured JSON', () => {
       [['--prove', 'bola', '--guard-anchor', 'src/a.ts:3'], /unknown flag '--guard-anchor'/],
       [['--prove', 'bola', '--guard-scope', 'target'], /unknown flag '--guard-scope'/],
     ] as const) {
-      const out = json(parseKovoRunArgv(argv))
+      assertTextLine(parseKovoRunCommand(argv), why)
+      const out = json(parseKovoRunCommand(withJson(argv)))
       assert.equal(out.confirmed, false)
       assert.equal(out.oracle, 'bola')
       assert.match(out.usageError as string, why)
@@ -122,24 +133,25 @@ describe('--prove CLI usage errors are structured JSON', () => {
   })
 
   it('script-source errors', () => {
-    const args = parseKovoRunArgv(['--prove', 'bola', '--from', 'r9'])
-    assert.equal(typeof args, 'object')
-    const a = args as Exclude<typeof args, string>
-    const missing = proveScriptSourceOf(a, undefined, new RunReplayStore().viewOf('w1'))
-    assert.ok('usage' in missing)
-    assert.match(json(missing.usage).usageError as string, /unknown explore script 'r9'/)
-    const { from: _from, ...scriptless } = a
-    const noScript = proveScriptSourceOf(scriptless, undefined, new RunReplayStore().viewOf('w1'))
-    assert.ok('usage' in noScript)
-    assert.equal(json(noScript.usage).oracle, 'bola')
+    const usageOf = (argv: readonly string[]): string => {
+      const prove = kovoRunCommandOf('prove', argv)
+      const source = proveScriptSourceOf(prove, undefined, new RunReplayStore().viewOf('w1'))
+      return 'usage' in source ? source.usage : assert.fail('a script source was found')
+    }
+    const missing = ['--prove', 'bola', '--from', 'r9']
+    assertTextLine(usageOf(missing), /unknown explore script 'r9'/)
+    assert.match(json(usageOf(withJson(missing))).usageError as string, /unknown explore script/)
+    assertTextLine(usageOf(['--prove', 'bola']), /stdin was empty/)
+    assert.equal(json(usageOf(withJson(['--prove', 'bola']))).oracle, 'bola')
   })
 
-  it('a bare --prove line (universal settlement) reports argv errors as JSON too', () => {
+  it('a bare --prove line (universal settlement) reports argv errors the same way', () => {
     for (const [argv, why] of [
       [['--prove', '--mode', 'x'], /--mode names one oracle's contract/],
       [['--prove', '--bogus'], /unknown flag '--bogus'/],
     ] as const) {
-      const out = json(parseKovoRunArgv(argv))
+      assertTextLine(parseKovoRunCommand(argv), why)
+      const out = json(parseKovoRunCommand(withJson(argv)))
       assert.equal(out.confirmed, false)
       assert.equal(out.oracle, UNIVERSAL_PROVE_ORACLE)
       assert.match(out.usageError as string, why)
@@ -148,7 +160,7 @@ describe('--prove CLI usage errors are structured JSON', () => {
 
   it('non-prove lines keep the one-line text form', () => {
     for (const argv of [['--as', 'x'], ['--bogus']]) {
-      const out = parseKovoRunArgv(argv) as string
+      const out = parseKovoRunCommand(argv) as string
       assert.ok(!out.includes('\n') && out.startsWith('kovo-run: '), out)
       assert.ok(out.endsWith('Run: kovo-run --help'))
     }

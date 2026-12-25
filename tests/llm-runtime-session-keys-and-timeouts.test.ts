@@ -54,12 +54,12 @@ test('turn timeouts come from the candidate ProviderRuntimePolicy and extend wit
   const cold = resolveV9TurnTimeouts(candidate, 900_000, undefined, {
     uncachedPromptTokens: 150_000,
   })
-  assert.equal(warm.firstEventTimeoutMs, policy.noTokenWatchdogMs)
+  assert.equal(warm.firstEventTimeoutMs, policy.firstEventTimeoutMs)
   assert.equal(
     cold.firstEventTimeoutMs,
-    policy.noTokenWatchdogMs + 60_000,
+    policy.firstEventTimeoutMs + 60_000,
     '150K uncached tokens at 2.5K tok/s',
   )
   assert.ok(cold.totalTimeoutMs >= cold.firstEventTimeoutMs + cold.idleTimeoutMs)
-  assert.ok(warm.idleTimeoutMs <= policy.noTokenWatchdogMs)
+  assert.equal(warm.idleTimeoutMs, policy.idleTimeoutMs)
 })

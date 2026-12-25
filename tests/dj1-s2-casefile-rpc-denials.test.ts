@@ -12,6 +12,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import {
+  denialOutcomeOf,
+  isSameObjectDenial,
+} from '../src/server/verify/policy-corroboration/denial-object-binding.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   defenseAttorneySystemPromptOf,
@@ -201,4 +205,23 @@ test('the attorney prompt names cross-router siblings and rejects an empty-group
         'sibling helper or handler for the same resource restricts that exact actor class',
     ),
   )
+})
+
+test('a sibling denial reads the canonical wire outcome: 401 / 403 refused, 404 not found, nothing else', () => {
+  const classes = [200, 302, 400, 401, 403, 404, 410, 422, 429, 500].map(s => denialOutcomeOf(s))
+  assert.deepEqual(classes, [
+    ...[null, null, null],
+    ...['refused', 'refused', 'not_found'],
+    ...[null, null, null, null],
+  ])
+  const pairs = (refused: number, served: number): boolean =>
+    isSameObjectDenial(
+      '/items/{id}',
+      { path: '/items/7', status: refused },
+      { path: '/items/7', status: served },
+    )
+  assert.equal(pairs(403, 200), true)
+  assert.equal(pairs(404, 204), true)
+  assert.equal(pairs(410, 200), false)
+  assert.equal(pairs(403, 302), false)
 })

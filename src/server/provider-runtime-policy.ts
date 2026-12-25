@@ -513,7 +513,7 @@ export interface TurnTimeoutInput {
   hasBackup?: boolean
   /**
    * Rolling p99 of this profile's observed served-turn latency (`ProviderCircuitBreakerRouter.rollingLatencyP99Ms`; an
-   * upper bound on its time-to-first-token), `null` before any served turn. Floors the `hasBackup` switch windows so a
+   * upper bound on its time-to-first-token), `null` before any served turn. Floors both `hasBackup` switch windows so a
    * profile that routinely thinks longer than its tier's switch window is never abandoned as stalled.
    */
   rollingLatencyP99Ms?: number | null
@@ -531,9 +531,9 @@ export interface TurnTimeouts {
  * Prefill-aware per-turn timeouts. The first-event window grows linearly with the ACTUAL uncached prompt tokens
  * (`PREFILL_TOKENS_PER_SECOND`) so a cold prefill never false-stalls, on the last candidate or with a backup queued (a
  * cold failback re-prefills the whole prompt; the only ceiling is `MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS`). With a backup
- * queued, the policy tier's `PROVIDER_FAILOVER_WINDOW_BOUNDS` switch windows apply to the base: `firstEventSwitchMs`
- * and `idleSwitchMs`, each floored at the profile's rolling served-latency p99 and never above the matching policy
- * window. The total timeout always covers first-event + idle.
+ * queued, the policy tier's `PROVIDER_FAILOVER_WINDOW_BOUNDS` switch windows apply to the base: `firstEventSwitchMs` and
+ * `idleSwitchMs`, each floored at the profile's rolling served-latency p99 (never above its policy window). The total
+ * timeout always covers first-event + idle.
  */
 export function resolveTurnTimeouts(policy: ProviderRuntimePolicy, input: TurnTimeoutInput = {}): TurnTimeouts {
   const uncached = isPositiveFinite(input.uncachedPromptTokens) ? Math.floor(input.uncachedPromptTokens) : 0
@@ -547,9 +547,7 @@ export function resolveTurnTimeouts(policy: ProviderRuntimePolicy, input: TurnTi
     baseFirstEvent,
     Math.min(MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS, baseFirstEvent + prefillAllowanceMs),
   )
-  const idleTimeoutMs = input.hasBackup
-    ? Math.min(policy.idleTimeoutMs, Math.max(failover.idleSwitchMs, observedMs))
-    : policy.idleTimeoutMs
+  const idleTimeoutMs = input.hasBackup ? Math.min(policy.idleTimeoutMs, Math.max(failover.idleSwitchMs, observedMs)) : policy.idleTimeoutMs
   const totalTimeoutMs = Math.max(policy.totalTimeoutMs, firstEventTimeoutMs + idleTimeoutMs)
   return { firstEventTimeoutMs, idleTimeoutMs, totalTimeoutMs, prefillAllowanceMs }
 }

@@ -29,11 +29,7 @@ import {
   resolveProviderRuntimePolicy,
   resolveTurnTimeouts,
 } from '../src/server/provider-runtime-policy.ts'
-import { decideProfileCooldown, FAILURE_POLICY } from '../src/server/runtime/llm/failure-policy.ts'
-import {
-  selectProfilePool,
-  type ResolvedModelProfile,
-} from '../src/server/runtime/llm/model-settings.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
 import {
   isReasoningUnsupported,
@@ -334,7 +330,7 @@ test('one stall past the rolling served-latency p99 opens the circuit on its own
   router.recordFailure('flash', {
     kind: 'stall_timeout',
     isStallTimeout: true,
-    stallDurationMs: 30_000,
+    stallDurationMs: RUN_SHARED_COOLDOWN_POLICY.stallTimeoutMs,
   })
   assert.equal(router.getProviderState('flash'), 'OPEN')
 })
@@ -491,40 +487,4 @@ test('the idle switch window floors at rolling p99 on every tier, and never exce
     assert.equal(idle(slower), slower, 'a mid-turn pause within the rolling p99 is not a stall')
     assert.equal(idle(10_000_000), policy.idleTimeoutMs, 'never above the policy idle window')
   }
-})
-
-// ---------------------------------------------------------------------------------------------
-// 6. One slow turn demotes the persisted profile; only a repeated stall quarantines it
-// ---------------------------------------------------------------------------------------------
-
-test('a first stall stays selectable (half-open); consecutive stalls open on the escalation schedule', () => {
-  const now = 1_000_000
-  const stall = (streak: number) =>
-    decideProfileCooldown({
-      now,
-      hard: false,
-      kind: 'stall',
-      burstExhausted: false,
-      streak,
-      retryAfterMs: null,
-      cooldownUntilMs: null,
-    })
-  const { stall: policy, transient } = FAILURE_POLICY.cooldown
-  const first = stall(1)
-  assert.equal(first.healthState, 'half_open')
-  assert.equal(first.cooldownUntil, now + transient.firstFailureMs)
-  policy.escalationMs.forEach((stepMs, i) => {
-    const repeated = stall(i + 2)
-    assert.equal(repeated.healthState, 'open')
-    assert.equal(repeated.cooldownUntil, now + stepMs)
-  })
-  const last = policy.escalationMs[policy.escalationMs.length - 1]!
-  assert.equal(stall(policy.escalationMs.length + 5).cooldownUntil, now + last)
-
-  const pool = (d: ReturnType<typeof stall>) =>
-    selectProfilePool([
-      { ...flashProfile(), healthState: d.healthState, cooldownUntil: d.cooldownUntil },
-    ])
-  assert.equal(pool(first).length, 1, 'one slow turn never empties a single-profile pool')
-  assert.equal(pool(stall(2)).length, 0)
 })

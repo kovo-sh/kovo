@@ -9,6 +9,7 @@ import type { Duplex } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import {
   createPinnedLookup,
@@ -17,7 +18,6 @@ import {
 } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
-  cloneNullProtoHeaders,
   killSwitchAwareEgressError,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
@@ -27,8 +27,6 @@ import {
   responseHeadersFromRawHeaders,
   unsupportedContentEncodingError,
 } from './gateway-headers.ts'
-import { readBoundedStreamBody, streamBodyCodecOf } from './gateway-sse.ts'
-import type { SseCaptureSummary } from './gateway-sse.ts'
 import { EgressDeniedError, HEADER_VALUE_CEILING_CHARS, socketEgressIp } from './gateway-types.ts'
 import type {
   EgressGatewayHost,
@@ -36,6 +34,7 @@ import type {
   PinnedAddress,
   ResponseHeaderCustody,
 } from './gateway-types.ts'
+import { readWireBody, type WireBodyRead } from './wire-body-reader.ts'
 import type { RaceBarrierSlot } from './gateway-race-barrier.ts'
 import type { EgressPolicy, EgressRawHttp1Options } from './gateway.ts'
 
@@ -114,116 +113,67 @@ export interface CappedResponseBody {
   wholeBytes?: Buffer
 }
 
-/** Wire + settle-once hooks for {@link readCappedResponseBody}; the caller owns settlement state. */
-export interface CappedBodyRead {
-  /** Raw wire stream (h2 stream or H1 `IncomingMessage`); emits `aborted` / `close` / `error`. */
-  wire: NodeJS.ReadableStream
-  headers: IncomingHttpHeaders
-  cap: number
-  /** Read past `cap` to deliver the whole body beside the cut capture, up to this many bytes; `null` = stop at `cap`. */
-  wholeBodyMaxBytes: number | null
-  /** Transport label used in the abort / premature-close errors. */
-  label: string
-  isDone: () => boolean
-  /** True once the wire delivered its whole body (otherwise `close` is a premature-close failure). */
-  wireComplete: () => boolean
-  /** Stop reading the wire once the cap is hit. */
-  cancelWire: () => void
-  /** The wire's trailer fields once it ended (H1 `res.trailers`; H2 the stream's `'trailers'` event, else `{}`). */
-  trailers: () => IncomingHttpHeaders
-  trackDecomp?: (stream: Duplex | undefined) => void
+/** {@link WireBodyRead} hooks of a caller that settles the flat {@link CappedResponseBody} projection. */
+export interface CappedBodyRead extends Omit<WireBodyRead, 'settle'> {
   /** Settle with the body; must mark the read done. */
   settle: (body: CappedResponseBody) => void
-  fail: (err: unknown) => void
 }
 
 /**
- * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, captures at most `cap`
- * bytes losslessly (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
- * premature close. With `wholeBodyMaxBytes` it reads on past `cap` and hands the whole body over as `wholeBytes`; the
- * capture itself stays the same cut prefix. A body in an unsupported content coding settles as an empty cut capture (its
- * `content-encoding` header kept): unreadable bytes are never evidence. A charset mislabeled as a coding (`utf-8`) names
- * no transform, so its body reads as sent. A streaming body (`text/event-stream`, NDJSON) takes the bounded capture
- * ({@link readBoundedStreamBody}).
+ * {@link readWireBody} projected onto the flat {@link CappedResponseBody}. A cut or unreadable body settles
+ * `bodyTruncated: true`; a body its declared coding rejects fails the read.
  */
 export function readCappedResponseBody(read: CappedBodyRead): void {
-  const decoding = responseBodyDecoding(read.headers['content-encoding'])
-  const streamCodec = streamBodyCodecOf(read.headers)
-  if (streamCodec !== null && decoding.kind !== 'unsupported') {
-    return readBoundedStreamBody(read, streamCodec, decoding)
-  }
-  const { wire, headers, cap, label, isDone } = read
-  const decoder = decoding.kind === 'decoded' ? decoding.decoder : undefined
-  read.trackDecomp?.(decoder)
-  const source: NodeJS.ReadableStream = decoder ?? wire
-  // Limit 0 cuts an unsupported body at its first byte; one with no bytes at all still ends as a whole empty body.
-  const readLimit = decoding.kind === 'unsupported' ? 0 : Math.max(cap, read.wholeBodyMaxBytes ?? 0)
-  const chunks: Buffer[] = []
-  let total = 0
-  /** The wire was cancelled at `readLimit`: what was read is a prefix of the body. */
-  let cancelled = false
-  const fail = (err: unknown) => {
-    if (isDone()) return
-    decoder?.destroy()
-    read.fail(err)
-  }
-  const finish = () => {
-    if (isDone()) return
-    try {
-      const outHeaders = cloneNullProtoHeaders(headers)
-      if (decoder) {
-        delete outHeaders['content-encoding']
-        delete outHeaders['content-length']
+  readWireBody({
+    ...read,
+    settle: (capture, headers) => {
+      if (capture.kind === 'decode_error') {
+        read.fail(Object.assign(new Error(capture.message), { code: capture.code }))
+      } else read.settle({ ...cappedBodyOf(capture), headers })
+    },
+  })
+}
+
+function cappedBodyOf(
+  capture: Exclude<WireBodyCapture, { kind: 'decode_error' }>,
+): Omit<CappedResponseBody, 'headers'> {
+  const empty = { body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0 }
+  switch (capture.kind) {
+    case 'bodiless':
+      return { ...empty, bodyTruncated: false, trailers: {} }
+    case 'complete':
+      return {
+        body: capture.utf8Text,
+        rawBytes: capture.rawBytes,
+        bodyBytes: capture.rawBytes.length,
+        bodyTruncated: false,
+        trailers: capture.trailers,
       }
-      const truncated = cancelled || total > cap
-      const bodyBytes = Math.min(total, cap)
-      const rawBytes = Buffer.concat(chunks, bodyBytes)
-      read.settle({
-        body: rawBytes.toString('utf8'),
-        rawBytes,
-        bodyBytes,
-        bodyTruncated: truncated,
-        headers: outHeaders,
-        trailers: truncated ? {} : cloneNullProtoHeaders(read.trailers()),
-        ...(truncated && !cancelled ? { wholeBytes: Buffer.concat(chunks, total) } : {}),
-      })
-    } catch (err) {
-      fail(err)
-    }
+    case 'truncated':
+      return {
+        body: capture.prefixUtf8,
+        rawBytes: capture.prefixBytes,
+        bodyBytes: capture.capBytes,
+        bodyTruncated: true,
+        trailers: {},
+        ...(capture.browserFulfillWholeBytes
+          ? { wholeBytes: capture.browserFulfillWholeBytes }
+          : {}),
+      }
+    case 'stream_horizon':
+      return {
+        body: capture.utf8Text,
+        rawBytes: capture.rawBytes,
+        bodyBytes: capture.rawBytes.length,
+        bodyTruncated: capture.horizon.linksTruncated,
+        trailers: capture.trailers,
+        ...(capture.codec === 'sse' ? { sseCapture: capture.sseCapture } : {}),
+      }
+    case 'unsupported_encoding':
+      return { ...empty, bodyTruncated: capture.hadWireBytes, trailers: capture.trailers }
+    default:
+      return assertNever(capture, 'WireBodyCapture')
   }
-  const finishOrFail = (err: unknown) => (cancelled ? finish() : fail(err))
-  if (decoding.kind === 'decoded') {
-    decoding.pipeFrom(wire, err => {
-      if (!isDone()) finishOrFail(err)
-    })
-  }
-  source.on('data', (chunk: Buffer) => {
-    if (isDone()) return
-    if (total + chunk.length <= readLimit) {
-      chunks.push(chunk)
-      total += chunk.length
-      return
-    }
-    if (total < readLimit) chunks.push(chunk.subarray(0, readLimit - total))
-    total = readLimit
-    cancelled = true
-    decoder?.destroy()
-    try {
-      read.cancelWire()
-    } catch (err) {
-      // The capped body is already complete; a wire that refuses cancellation only loses the tail it never needed.
-      void err
-    }
-    finish()
-  })
-  source.once('end', finish)
-  source.once('error', finishOrFail)
-  if (source !== wire) wire.once('error', finishOrFail)
-  wire.once('aborted', () => finishOrFail(new Error(`${label} aborted mid-body.`)))
-  wire.once('close', () => {
-    if (!cancelled && !read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
-    else if (cancelled) finish()
-  })
 }
 
 // ---------------------------------------------------------------------------
@@ -598,6 +548,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
 
           readCappedResponseBody({
             wire: res,
+            exchange: { method, status: res.statusCode ?? 0 },
             headers: parsedHeaders,
             cap,
             wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null,

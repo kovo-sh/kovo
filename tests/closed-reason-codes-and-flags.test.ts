@@ -12,7 +12,7 @@ import {
   REJECT_REASON_CODES,
 } from '../src/server/core/ports/reject-reason-codes.ts'
 import {
-  parseKovoRunArgv,
+  parseKovoRunCommand,
   renderKovoRunUsage,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
@@ -166,19 +166,19 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
     for (const f of flags) {
       const flagArgv = f === 'prove' ? [] : [`--${f}`, ...sampleOf(f)]
       // A flag is accepted in prove mode, explore mode, or the zero-send `--premise` query mode.
-      const prove = parseKovoRunArgv(['--prove', 'x', ...flagArgv])
-      const explore = f === 'prove' ? prove : parseKovoRunArgv(flagArgv)
+      const prove = parseKovoRunCommand(['--prove', 'x', ...flagArgv])
+      const explore = f === 'prove' ? prove : parseKovoRunCommand(flagArgv)
       const premiseArgv = f === 'premise' ? flagArgv : ['--premise', 'GET /x', ...flagArgv]
-      const premise = parseKovoRunArgv(premiseArgv)
+      const premise = parseKovoRunCommand(premiseArgv)
       const ok = [prove, explore, premise].some(p => typeof p === 'object')
       assert.ok(ok, `--${f} rejected: ${String(prove)} / ${String(explore)} / ${String(premise)}`)
     }
-    assert.equal(typeof parseKovoRunArgv(['--prove', 'x', '--not-a-flag', 'v']), 'string')
+    assert.equal(typeof parseKovoRunCommand(['--prove', 'x', '--not-a-flag', 'v']), 'string')
   })
 
   test('--json: the explore JSON switch, and a no-op alias on --prove (never a refusal)', () => {
-    assert.equal(typeof parseKovoRunArgv(['--json']), 'object')
-    const prove = parseKovoRunArgv(['--prove', 'x', '--json'])
+    assert.equal(typeof parseKovoRunCommand(['--json']), 'object')
+    const prove = parseKovoRunCommand(['--prove', 'x', '--json'])
     assert.equal(typeof prove, 'object')
     assert.equal((prove as { json: boolean }).json, true)
   })
@@ -195,7 +195,7 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
   })
 
   test('parse errors are one actionable line pointing at kovo-run --help', () => {
-    const err = parseKovoRunArgv(['--bogus', 'x'])
+    const err = parseKovoRunCommand(['--bogus', 'x'])
     assert.equal(typeof err, 'string')
     assert.ok(!(err as string).includes('\n'))
     assert.ok((err as string).endsWith('Run: kovo-run --help'))

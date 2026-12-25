@@ -7,10 +7,12 @@
 import type { ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { spawnEngineArgv } from '../lab/container-engine-runner.ts'
 import { readMountedIpcRef } from './worker-ipc.ts'
 import { cleanupSessionSubdir } from './worker-backend-docker.ts'
 import { removeContainerConfirmed } from './worker-backend-portability.ts'
+import { typedErrorLinkOf } from './worker-sandbox-startup-error.ts'
 import {
   jobSchema,
   normalizeReposDirKey,
@@ -41,6 +43,34 @@ export interface LinuxWorkerBackendInput {
   cell?: string
   isPidAlive?: (pid: number) => boolean
   readPidStartTime?: (pid: number) => string | null
+}
+
+/**
+ * A session fault after which the command must not run again. `rpc_timeout`: the worker took the command and never
+ * answered, not even with its own in-band timeout (exit 124), so the command may have run, or still be running.
+ */
+export type SessionExecFault = { readonly kind: 'rpc_timeout'; readonly timeoutMs: number }
+
+export class SessionExecFaultError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'SessionExecFaultError')
+  }
+
+  readonly fault: SessionExecFault
+  constructor(fault: SessionExecFault) {
+    super(`Worker session operation timed out after ${fault.timeoutMs}ms.`)
+    this.name = 'SessionExecFaultError'
+    this.fault = fault
+  }
+}
+
+/** The no-replay session fault inside `err` (itself, an `AggregateError` member, or a `cause` link), else null. */
+export function sessionExecFaultOf(err: unknown): SessionExecFault | null {
+  const found = typedErrorLinkOf(
+    err,
+    (e): e is SessionExecFaultError => e instanceof SessionExecFaultError,
+  )
+  return found?.fault ?? null
 }
 
 /**
@@ -345,11 +375,12 @@ export abstract class WorkerBackendCore {
       }
       return resultSchema.parse(parsed)
     } finally {
-      if (cleanupDir) cleanupSessionSubdir(cleanupDir, this.host.env)
+      // The container goes first: it may still write to its mounts, and it stays in the live ledger until it is gone.
       await this.removeContainer(name)
-      repoAcquisition?.release()
       this.activeContainers.delete(name)
       this.host.liveContainers.delete(name)
+      if (cleanupDir) cleanupSessionSubdir(cleanupDir, this.host.env)
+      repoAcquisition?.release()
     }
   }
 }

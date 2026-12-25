@@ -14,9 +14,8 @@ import { describe, it } from 'node:test'
 
 import {
   kovoRunTimeoutInput,
-  parseKovoRunArgv,
+  parseKovoRunCommand,
   renderKovoRunUsage,
-  type KovoRunArgs,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
   DEFAULT_PROVE_ROUND_TIMEOUT_MS,
@@ -31,12 +30,9 @@ import {
   assertNoForgedMintHandle,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
-const parsed = (argv: readonly string[]): KovoRunArgs => {
-  const a = parseKovoRunArgv(argv)
-  assert.equal(typeof a, 'object', String(a))
-  return a as KovoRunArgs
-}
+const parsed = (argv: readonly string[]) => kovoRunCommandOf('script', argv)
 
 describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
   it('registers the default and a larger bounded max; the prove host re-exports the registered default', () => {
@@ -48,10 +44,13 @@ describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
 
   it('parses a positive integer in explore and prove mode and refuses anything else', () => {
     assert.equal(parsed(['--timeout-ms', '90000']).timeoutMs, 90_000)
-    assert.equal(parsed(['--prove', 'x', '--timeout-ms=45000']).timeoutMs, 45_000)
-    assert.equal(parsed([]).timeoutMs, undefined)
+    assert.equal(
+      kovoRunCommandOf('prove', ['--prove', 'x', '--timeout-ms=45000']).timeoutMs,
+      45_000,
+    )
+    assert.equal(parsed([]).timeoutMs, null)
     for (const bad of ['abc', '0', '-5', '1.5']) {
-      const err = parseKovoRunArgv(['--timeout-ms', bad])
+      const err = parseKovoRunCommand(['--timeout-ms', bad])
       assert.equal(typeof err, 'string', bad)
       assert.ok((err as string).includes('--timeout-ms needs a positive integer'), String(err))
     }
@@ -61,9 +60,12 @@ describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
     const counters: string[] = []
     const count = (n: string) => void counters.push(n)
     const now = () => 1_000_000
-    assert.deepEqual(kovoRunTimeoutInput(parsed([]), undefined, now, count), {})
     assert.deepEqual(
-      kovoRunTimeoutInput(parsed(['--timeout-ms', '90000']), undefined, now, count),
+      kovoRunTimeoutInput(parsed([]), () => null, now, count),
+      {},
+    )
+    assert.deepEqual(
+      kovoRunTimeoutInput(parsed(['--timeout-ms', '90000']), () => null, now, count),
       {
         timeoutMs: 90_000,
       },

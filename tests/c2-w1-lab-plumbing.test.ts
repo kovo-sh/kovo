@@ -105,9 +105,9 @@ async function bootedRunner(t: TestContext) {
 }
 
 test('CLI order: the scan run adopts the booted lab before it binds the ext host', () => {
-  const cli = readFileSync(new URL('../scripts/cli.ts', import.meta.url), 'utf8')
+  const cli = readFileSync(new URL('../scripts/lib/cli-scan.ts', import.meta.url), 'utf8')
   const adopt = cli.indexOf('labRunner.adoptLabTarget(runId, labHandle.runId)')
-  const bind = cli.indexOf('await labRunner.bindExternalServices(runId, extHost.binding')
+  const bind = cli.search(/await labRunner\.bindExternalServices\(\s*runId,\s*extHost\.binding/)
   assert.ok(adopt > 0 && bind > 0, 'both calls are on the CLI scan path')
   assert.ok(adopt < bind, 'adoptLabTarget runs before bindExternalServices')
 })

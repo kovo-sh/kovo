@@ -1,4 +1,4 @@
-/** `kovo scan` argv parsing + help text (split from `scripts/cli.ts`; re-exported there). */
+/** `kovo scan` argv parsing + help text (used by `scripts/lib/cli-scan.ts`). */
 import { resolve } from 'node:path'
 import { assetOriginForEnvironment, maxWorkerConcurrency } from '../../src/domain.ts'
 import type { CapabilityTier } from '../../src/domain.ts'

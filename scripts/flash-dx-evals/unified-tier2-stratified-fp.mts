@@ -50,6 +50,7 @@ import {
   judgedSpanClaimMessagesOf,
   type SpanClaimMessages,
 } from '../../src/server/orchestration/run-session-span-claims.ts'
+import { foldStatus, outcomeIsOk } from '../../src/server/protocol/wire-outcome.ts'
 import { privateModelProfiles } from '../../src/server/runtime/llm/model-settings.ts'
 import { LinuxWorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../src/server/store.ts'
@@ -88,10 +89,7 @@ import {
   settleTier2Assessment,
   type DefenseAttorneyReply,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
-import {
-  decodedRequestOf,
-  isServedStatus,
-} from '../../src/server/verify/policy-corroboration/wire-facts.ts'
+import { decodedRequestOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
 import { CITATION_ROLES } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   thinWireEffectOf,
@@ -312,7 +310,7 @@ function screenCasesOf(
       gatePasses: thinWireEffectOf(snapshot, WIRE_ONLY).kind === 'live_effect',
       noReadback:
         isWrite &&
-        isServedStatus(probe.status) &&
+        outcomeIsOk(foldStatus(probe.status)) &&
         recordedEffectOf(snapshot, probe).kind !== 'state_delta',
       caseFile: projectDefenseCaseFile(doc),
       probe: spanClaimProbeOf(doc),

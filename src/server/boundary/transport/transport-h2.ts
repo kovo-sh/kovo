@@ -11,6 +11,7 @@ import type { Socket as NetSocket } from 'node:net'
 import type { TLSSocket } from 'node:tls'
 import { connectionNominated, h2RequestFieldAllowed } from '../../core/http/hop-by-hop.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { WireExchangeHead } from '../../core/http/wire-contracts.ts'
 import { isReservedProtoHeaderKey } from '../egress/gateway.ts'
 import { rawWirePathOf, readCappedResponseBody } from '../egress/gateway-http1.ts'
 import type { CappedResponseBody } from '../egress/gateway-http1.ts'
@@ -148,6 +149,7 @@ export function h2Headers(url: URL, method: string, headers: HeaderBag): Outgoin
  */
 export function collectH2Body(
   stream: ClientHttp2Stream,
+  exchange: WireExchangeHead,
   headers: IncomingHttpHeaders,
   cap: number,
   wholeBodyMaxBytes: number | null,
@@ -161,6 +163,7 @@ export function collectH2Body(
     })
     readCappedResponseBody({
       wire: stream,
+      exchange,
       trailers: () => trailers,
       headers,
       cap,

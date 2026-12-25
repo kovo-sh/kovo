@@ -8,10 +8,12 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -45,9 +47,24 @@ put(root, {
     `[ -d "${root}/hosts/$2" ] || { echo "no route to $2" >&2; exit 255; }\nHOME="${root}/hosts/$2" exec sh -c "$3"\n`,
   'state/.keep': '',
   'system/other.service': '[Service]\nExecStart=node %h/app-a/scripts/by-systemd.mts\n',
+  'elsewhere/linked.service': '[Service]\nExecStart=node %h/app-a/scripts/by-linked-unit.mts\n',
+  'elsewhere/drop-in/override.conf': '[Service]\nExecStart=node %h/app-a/scripts/by-drop-in.mts\n',
+  'elsewhere/wrapper': '#!/bin/sh\nexec node ~/app-a/scripts/by-wrapper.mts "$@"\n',
   'hosts/node-a/.keep': '',
 })
 chmodSync(ssh, 0o755)
+/** Every sweep below runs over these links, so the cases that expect `due` also prove that none of them blocks. */
+for (const [link, target] of Object.entries({
+  'system/linked.service': join(root, 'elsewhere/linked.service'),
+  'system/other.service.d': '../elsewhere/drop-in',
+  'system/wrapper': '../elsewhere/wrapper',
+  'system/chained': '../elsewhere/hop',
+  'elsewhere/hop': join(root, 'app-a/scripts/by-chain.mts'),
+  'elsewhere/drop-in/cycle': '../../system',
+  'system/dangling.service': join(root, 'elsewhere/gone.service'),
+  'system/masked.service': '/dev/null',
+}))
+  symlinkSync(target, join(root, link))
 
 /** NODE_TEST_CONTEXT is dropped, so a beacon run by a case behaves like one run by a person. */
 function env(at = NOW, nodes = ['node-a']): NodeJS.ProcessEnv {
@@ -144,6 +161,10 @@ describe('static callers', () => {
       'scripts/idle.mts': TOOL,
       'scripts/by-sibling.mts': TOOL,
       'scripts/by-systemd.mts': TOOL,
+      'scripts/by-linked-unit.mts': TOOL,
+      'scripts/by-drop-in.mts': TOOL,
+      'scripts/by-wrapper.mts': TOOL,
+      'scripts/by-chain.mts': TOOL,
       'scripts/bench-x.mts': TOOL,
       'scripts/plugins/one.mts': TOOL,
       'scripts/jobs/two.sh': 'echo two\n',
@@ -173,6 +194,12 @@ describe('static callers', () => {
     }))
   it('a mention in a sibling repo is a caller', () => alive('scripts/by-sibling.mts'))
   it('a systemd unit is a caller', () => alive('scripts/by-systemd.mts'))
+  it('a symlinked unit, drop-in directory or wrapper is a caller; a link cycle ends', () => {
+    alive('scripts/by-linked-unit.mts')
+    alive('scripts/by-drop-in.mts')
+    alive('scripts/by-wrapper.mts')
+    alive('scripts/by-chain.mts')
+  })
   it('a dynamically loaded directory, or a partial name at the script root, is a caller', () => {
     alive('scripts/plugins/one.mts')
     alive('scripts/jobs/two.sh')
@@ -457,6 +484,37 @@ describe('beacon lifecycle', () => {
       [],
     )
   })
+
+  it('a dangling link and a masked unit do not block', () => {
+    for (const link of ['dangling.service', 'masked.service'])
+      assert.ok(lstatSync(join(system, link)).isSymbolicLink())
+    assert.equal(sweep.state('scripts/ten.mts'), 'due')
+  })
+  const blocks = (target: string, code: RegExp): void => {
+    const link = join(system, 'unreadable.service')
+    symlinkSync(target, link)
+    try {
+      const blocked = new Sweep(REPOS)
+      blocked.held('scripts/ten.mts', code)
+      assert.deepEqual(
+        blocked.repos.flatMap(r => r.due),
+        [],
+      )
+    } finally {
+      rmSync(link)
+    }
+  }
+  it('a link that resolves only to itself blocks every deletion', () =>
+    blocks('unreadable.service', /system-unreadable: .*unreadable\.service: ELOOP/))
+  it(
+    'an unreadable link target blocks every deletion',
+    { skip: process.getuid?.() === 0 && 'root reads every file' },
+    () => {
+      put(root, { 'elsewhere/secret.service': '[Service]\n' })
+      chmodSync(join(root, 'elsewhere/secret.service'), 0)
+      blocks('../elsewhere/secret.service', /system-unreadable: .*unreadable\.service: EACCES/)
+    },
+  )
 
   it('--apply deletes the script, its test, declaration and baseline entries; the archive row restores it', () => {
     const { applied } = sweep.repos.find(r => r.repo === 'land-15d')!

@@ -64,6 +64,7 @@ import {
   type DefenseAttorneyReply,
   type LabelPermutation,
 } from './reviewer-reply.ts'
+import type { WithholdsPriorJudgment } from './blindness.ts'
 import {
   sealedAcquittalKeyOf,
   sourceAcquittalKeyOf,
@@ -100,7 +101,6 @@ import {
   type SourceReviewExclusion,
   type SourceReviewFactsOfRun,
   type SourceReviewSubject,
-  type WithholdsPriorJudgment,
 } from './unified-intake.ts'
 
 /**

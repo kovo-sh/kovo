@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
-import { kovoRunHelpOf } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderKovoRunHelp } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { settle as settleFileBoundary } from '../src/server/verify/coding-prove/projector/builders/file-boundary.ts'
@@ -82,7 +82,7 @@ describe('the explicit --prove oracle catalog is rendered on demand from the hos
   // DJ-PROVE S1: the prompt carries the universal `kovo.prove` marker, never an oracle menu; `kovo-run --help` lists
   // every route + alias and each route's `/kovo-sdk/oracles/<oracle>.md` carries its dialect modes and notes.
   const prompt = CODING_SWARM_PROOF_API_PREAMBLE
-  const help = kovoRunHelpOf(['--help'])!.text
+  const help = renderKovoRunHelp()
   test('every routable name and dialect mode is advertised; route notes live in the generated oracles/<oracle>.md', () => {
     for (const r of describeOracles()) {
       assert.match(help, new RegExp(`^  ${r.canonical}\\b`, 'm'), r.canonical)

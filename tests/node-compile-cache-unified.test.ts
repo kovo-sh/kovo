@@ -148,3 +148,60 @@ test('run-fast-tests.sh prunes a large backlog oldest-first in batched rm calls,
     `${names.length - kept.length} victims took ${forks.length} rm process(es)`,
   )
 })
+
+test('a scoped (--files) run and a full-lane run hand test children the same compile-cache env', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'ncc-modes-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const suites = join(root, 'tests')
+  const home = join(root, 'home')
+  for (const d of [suites, home]) mkdirSync(d, { recursive: true })
+  const file = join(suites, 'probe.test.ts')
+  const seen = join(root, 'seen')
+  // The probe records what a process STARTED BY a test sees: the env an engine child compiles under.
+  writeFileSync(
+    file,
+    `import { test } from 'node:test'
+import { execFileSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+test('probe', () => {
+  const out = execFileSync(process.execPath, ['-p', 'process.env.NODE_COMPILE_CACHE ?? "unset"'], { encoding: 'utf8' })
+  writeFileSync(${JSON.stringify(seen)}, out.trim())
+})
+`,
+  )
+  const quarantine = join(root, 'q.json')
+  writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
+  const modes = {
+    scoped: ['--files', file],
+    full: ['--suites-only', '--jobs', '1', '--tests-dir', suites, '--quarantine', quarantine],
+  }
+  const explicit = join(root, 'explicit')
+  const cases: { name: string; env: Record<string, string>; want: string }[] = [
+    { name: 'default', env: {}, want: join(home, SHARED) },
+    { name: 'explicit dir', env: { NODE_COMPILE_CACHE: explicit }, want: explicit },
+    {
+      name: 'opt-out beats an inherited dir',
+      env: { KOVO_NODE_COMPILE_CACHE: '0', NODE_COMPILE_CACHE: explicit },
+      want: 'unset',
+    },
+  ]
+  for (const c of cases) {
+    for (const [mode, args] of Object.entries(modes)) {
+      rmSync(seen, { force: true })
+      const res = await spawnAsync(t, 'bash', [join(ROOT, 'scripts/run-fast-tests.sh'), ...args], {
+        cwd: ROOT,
+        env: {
+          PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+          HOME: home,
+          TMPDIR: process.env.TMPDIR ?? tmpdir(),
+          KOVO_CACHE_DIR: join(root, 'kovo-cache'),
+          KOVO_FAST_TEST_TIMINGS: '0',
+          ...c.env,
+        },
+        signal: t.signal,
+      })
+      assert.equal(res.status, 0, `${c.name} / ${mode}: ${res.stdout}\n${res.stderr}`)
+      assert.equal(readFileSync(seen, 'utf8'), c.want, `${c.name} / ${mode}`)
+    }
+  }
+})

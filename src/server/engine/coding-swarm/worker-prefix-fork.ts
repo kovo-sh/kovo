@@ -84,7 +84,7 @@ type AttemptConfirmation = Pick<
 
 /** Whether a confirmation settles the lead `anchor` names: its exact route AND oracle (a lead naming no oracle: never). */
 export function confirmationSettlesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
-  if (anchor.route === null || c.operationKey === undefined) return false
+  if (anchor.route === null || c.operationKey === null) return false
   if (anchor.oracle !== c.oracle) return false
   return operationMatchesLeadRoute(anchor.route, c.operationKey)
 }

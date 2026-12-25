@@ -17,6 +17,7 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -31,7 +32,6 @@ import {
   isAnonymousKisFact,
   isRefusedProbe,
   isSameOperation,
-  isServedStatus,
   isTypedRefusalOfProbe,
   namesProbedObject,
   objectArgsOf,
@@ -51,7 +51,7 @@ type Leaves = ReadonlyMap<string, string>
 
 /** The leaves of a whole served body (none for `[]`, `{"items":[]}`); `null`: cut, undecodable, a root `null`, not served. */
 function wholeLeavesOf(f: KisFact): Leaves | null {
-  if (!isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders)) return null
+  if (!outcomeIsOk(foldStatus(f.status)) || carriesBrokerCutMark(f.responseHeaders)) return null
   const projected = responseLeavesOf(f)
   if (projected.kind === 'json' || projected.kind === 'markup') return projected.leaves
   return emptyJsonRootOf(f) === 'container' ? new Map() : null
@@ -127,7 +127,7 @@ function statesField(write: KisFact, path: ScalarLeaf[0]): boolean {
 
 /** A state change that may have landed: only a `4xx` answer says it did not. */
 const mayHaveWritten = (f: KisFact): boolean =>
-  !decodedRequestOf(f).isReadOperation && (f.status < 400 || f.status > 499)
+  !decodedRequestOf(f).isReadOperation && !outcomeIsClientRejection(foldStatus(f.status))
 
 const isSameRequest = (a: KisFact, b: KisFact): boolean =>
   a.method === b.method &&
@@ -152,7 +152,7 @@ export function counterpartyWitnessOf(
   // The actor's own reads of this operation, on anything but the probed object.
   const baselines = own.flatMap(fact => {
     const isBaseline =
-      isServedStatus(fact.status) &&
+      outcomeIsOk(foldStatus(fact.status)) &&
       decodedRequestOf(fact).isReadOperation &&
       isSameOperation(fact, probe, snapshot.opId) &&
       !namesProbedObject(snapshot, fact, probe)
@@ -228,7 +228,7 @@ export function counterpartyWitnessOf(
     namesNoObject &&
     others.some(
       f =>
-        (f.status === 403 || isTypedRefusalOfProbe(snapshot, f, probe)) &&
+        (foldStatus(f.status).kind === 'forbidden' || isTypedRefusalOfProbe(snapshot, f, probe)) &&
         isSameOperation(f, probe, snapshot.opId) &&
         actor.tenant !== null &&
         principalOf(snapshot, f).tenant === actor.tenant &&
@@ -264,7 +264,7 @@ export function counterpartyWitnessOf(
 
   const written = others.some(
     w =>
-      isServedStatus(w.status) &&
+      outcomeIsOk(foldStatus(w.status)) &&
       !decodedRequestOf(w).isReadOperation &&
       precedes(w, probe) &&
       writtenStringsOf(w).some(

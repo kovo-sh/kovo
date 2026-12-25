@@ -36,7 +36,9 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
 import { MOUNTS } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { determineExitCode, loadPersonaFile, parseCliArgs } from '../scripts/cli.ts'
+import { parseCliArgs } from '../scripts/lib/cli-args.ts'
+import { determineExitCode } from '../scripts/lib/cli-exit-code.ts'
+import { loadPersonaFile } from '../scripts/lib/cli-persona-file.ts'
 import { HARDENED_NODE_FLAGS } from './app.ts'
 import { createSuiteBLab, LAB_PERSONA_A_TOKEN } from './v3-fullstack-lab/lab-server.ts'
 import { createSuiteBMockRepo } from './v3-fullstack-lab/mock-repo.ts'
@@ -44,6 +46,7 @@ import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+import { REQUEST_BODY_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 
 const exec = promisify(execFile)
 const repoRootDir = new URL('..', import.meta.url).pathname
@@ -614,7 +617,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       BrokerApprovalRequired,
     )
 
-    // Blocked active-script upload signature & >256 KiB upload cap
+    // Blocked active-script upload signature & over-budget upload
     const blockedMarker = ['<', '?php echo 1; ?', '>'].join('')
     await assert.rejects(
       broker.executeHttp(
@@ -634,7 +637,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
           hopCustody: 'host_choreography',
           egress: { plane: 'script_http', roundId: null },
           origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'big.txt',
-            contentType: 'text/plain', content: 'A'.repeat(260 * 1024) }] },
+            contentType: 'text/plain', content: 'A'.repeat(REQUEST_BODY_MAX_BYTES) }] },
         makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,
       ),

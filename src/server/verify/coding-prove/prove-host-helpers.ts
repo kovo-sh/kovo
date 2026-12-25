@@ -1,5 +1,4 @@
 /** C101-W0-HEADROOM-EXTRACT: persona capability verdicts and the V8 recompilation switch, moved verbatim from `prove-host.ts`. */
-import { setFlagsFromString } from 'node:v8'
 import type { OracleCapabilityStatus } from './prove-oracle-routing.ts'
 import {
   evaluateOracleAvailability,
@@ -57,19 +56,4 @@ export function personaCapabilityVerdicts(
       evaluateOracleAvailability(s, manifest, V8_PERSONAS),
     ]),
   )
-}
-
-let concurrentRecompilationDisabled = false
-
-/**
- * Disable V8's background TurboFan/Maglev recompilation thread once per process: on Node 26 it races
- * `CompilationDependencies::Commit` across concurrent `node:vm` prove realms (fatal `shared_->object()` abort).
- * Idempotent; unexpected flag errors propagate (fail closed).
- */
-export function disableConcurrentV8Recompilation(): true {
-  if (!concurrentRecompilationDisabled) {
-    setFlagsFromString('--no-concurrent-recompilation')
-    concurrentRecompilationDisabled = true
-  }
-  return concurrentRecompilationDisabled
 }

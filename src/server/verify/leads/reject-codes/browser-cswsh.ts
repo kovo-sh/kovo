@@ -35,6 +35,7 @@ export const BROWSER_CSWSH_REJECT_CODES: OracleRejectCodes = {
     cswsh_socket_overflow: 'integrity',
     cswsh_socket_count: 'flash_suppliable',
     cswsh_handshake_unsettled: 'flash_suppliable',
+    cswsh_socket_unsettled: 'integrity',
     cswsh_missing_evidence: 'flash_suppliable',
   },
   refuted: {

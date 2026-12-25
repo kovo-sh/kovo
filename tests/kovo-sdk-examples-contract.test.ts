@@ -15,10 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import ts from 'typescript-v6'
-import {
-  KOVO_SDK_DOCS,
-  parseKovoRunArgv,
-} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
@@ -29,6 +26,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { dryRunContract } from './helpers/example-contract-check.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const INDEX = 'examples/index.md'
 const examples = Object.keys(KOVO_SDK_DOCS)
@@ -38,10 +36,9 @@ const examples = Object.keys(KOVO_SDK_DOCS)
     const script = KOVO_SDK_DOCS[name]!()
     const submit = /^\/\/ (kovo-run --oracle \S+ --mode \S+)$/m.exec(script)?.[1]
     assert.ok(submit, `${name}: no '// kovo-run --oracle <o> --mode <mode>' header line`)
-    const parsed = parseKovoRunArgv(submit.split(' ').slice(1))
-    assert.ok(typeof parsed === 'object', `${name}: ${submit} -> ${String(parsed)}`)
-    assert.ok(parsed.prove !== undefined && parsed.mode !== undefined, `${name}: ${submit}`)
-    return { name, script, submit, oracle: parsed.prove, mode: parsed.mode }
+    const { oracle, mode } = kovoRunCommandOf('prove', submit.split(' ').slice(1))
+    assert.ok(mode !== null, `${name}: ${submit}`)
+    return { name, script, submit, oracle, mode }
   })
 
 /** A two-tenant run that can settle every oracle (topology / capability never refuse the call). */

@@ -7,14 +7,22 @@
  *     GET carrier of a tRPC `input` or a GraphQL `variables` document); functions / symbols fail closed;
  *   - binary carriers (`multipart`, `bodyBase64`, byte `body`) are projected by the caller-injected `binary` codec
  *     (the verify layer owns byte custody; this core module stays pure).
+ * A host-bound field (the CSRF carrier) is spliced into the encoded text (`appendFormField`, `fillFormFields`,
+ * `appendJsonMember`): the sender's own bytes are never parsed and re-serialized.
  * Pure, sync, zero I/O.
  */
+
+import { brandAcrossModuleCopies } from '../core/js/module-copy-brand.ts'
+import { safeJsonParse } from '../core/ports/store-primitives.ts'
 
 export const REQUEST_BODY_CARRIERS = ['json', 'form', 'multipart', 'body', 'bodyBase64'] as const
 export type RequestBodyCarrier = (typeof REQUEST_BODY_CARRIERS)[number]
 
 /** Structured carrier refusal: `problem` names the offending key (never its value). */
 export class RequestCarrierError extends TypeError {
+  static {
+    brandAcrossModuleCopies(this, 'RequestCarrierError')
+  }
   readonly problem: string
   constructor(problem: string) {
     super(problem)
@@ -155,6 +163,70 @@ export function formRecordOf(text: string): Record<string, string | string[]> {
     out[k] = cur === undefined ? v : Array.isArray(cur) ? [...cur, v] : [cur, v]
   }
   return out
+}
+
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+/** The exact text of a staged wire body (`''` for none); `null` for bytes that are not UTF-8 (never a lossy decode). */
+export function wireBodyTextOf(body: string | Buffer | undefined): string | null {
+  if (!Buffer.isBuffer(body)) return body ?? ''
+  try {
+    return STRICT_UTF8.decode(body)
+  } catch {
+    return null
+  }
+}
+
+/** `text` in the representation `body` was staged in: bytes stay bytes. */
+export const wireBodyLike = (body: string | Buffer | undefined, text: string): string | Buffer =>
+  Buffer.isBuffer(body) ? Buffer.from(text, 'utf8') : text
+
+/** Decoded pairs of raw urlencoded text (`&` keeps a leading `?`, which `URLSearchParams` would strip, as data). */
+const formTextPairs = (text: string): URLSearchParams => new URLSearchParams(`&${text}`)
+
+/** Decoded field names of a urlencoded body. */
+export const formFieldNames = (text: string): Set<string> => new Set(formTextPairs(text).keys())
+
+/** Append one urlencoded field after the bytes already there (none of them is re-encoded). */
+export function appendFormField(text: string, name: string, value: string): string {
+  const sep = text === '' || text.endsWith('&') ? '' : '&'
+  return `${text}${sep}${new URLSearchParams([[name, value]]).toString()}`
+}
+
+/** Rewrite only the value of each urlencoded field `fill` answers; every other byte stays as sent. */
+export function fillFormFields(
+  text: string,
+  fill: (name: string, value: string) => string | null,
+): string {
+  return text
+    .split('&')
+    .map(segment => {
+      const [pair] = formTextPairs(segment)
+      const live = pair === undefined ? null : fill(pair[0], pair[1])
+      if (live === null) return segment
+      const eq = segment.indexOf('=')
+      return `${eq < 0 ? segment : segment.slice(0, eq)}${new URLSearchParams([['', live]]).toString()}`
+    })
+    .join('&')
+}
+
+/** The top-level object of a JSON body, else `null` (malformed, an array or a scalar). */
+export function jsonObjectOf(text: string): Record<string, unknown> | null {
+  const parsed = safeJsonParse<unknown>(text, null)
+  return isRecordLike(parsed) ? parsed : null
+}
+
+/**
+ * Append one string member to a JSON object body (an empty body reads as `{}`) before its closing brace, so 64-bit
+ * integers, escapes, repeated keys and whitespace stay as sent. `null`: not a JSON object, or `name` is already its key.
+ */
+export function appendJsonMember(text: string, name: string, value: string): string | null {
+  const source = text === '' ? '{}' : text
+  const parsed = jsonObjectOf(source)
+  if (parsed === null || Object.hasOwn(parsed, name)) return null
+  const close = source.lastIndexOf('}')
+  const sep = Object.keys(parsed).length === 0 ? '' : ','
+  return `${source.slice(0, close)}${sep}${JSON.stringify(name)}:${JSON.stringify(value)}${source.slice(close)}`
 }
 
 /** Append encoded `query` params to a url (before any fragment). */

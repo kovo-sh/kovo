@@ -9,7 +9,7 @@
  * exchanges: no per-run map to dispose). An exchange no `kovo.*` entry stamped was recorded by a host path
  * (an auto anonymous control, a matrix row, a brokered handshake): {@link scriptFrameOf} answers `unstamped`.
  */
-import { PROVE_SCRIPT_LINE_OFFSET } from './prove-explore.ts'
+import { PROVE_SCRIPT_LINE_OFFSET } from './prove-round-source.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** One deferred stack capture: the holder V8 stamped and the script file the round compiled. */

@@ -4,8 +4,8 @@
  *
  * Every observation is a typed claim the ledger re-checks against host custody before it is recorded. No script role
  * tag or script assertion is ever trusted:
- *   - `owner_create`: a credentialed, non-replay-safe 2xx / 3xx send by an authenticated host persona (principal =
- *     host persona + tenant custody, never a role tag);
+ *   - `owner_create`: a credentialed, non-replay-safe 2xx / 3xx send that states no auth denial (a login redirect does),
+ *     by an authenticated host persona (principal = host persona + tenant custody, never a role tag);
  *   - `owner_readback`: the same principal's replay-safe 2xx read, strictly after a recorded create in host order;
  *   - `bracket_span`: two owner reads `L0 < create < L1` of one origin + raw target on one recorded credential
  *     (live producer: `bracketSpanClaims`);
@@ -30,7 +30,7 @@ import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-
 import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
 import type { PrincipalCustodyKey } from '../../kernel/support/first-sight.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
-import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
+import { writeAccepted } from '../../protocol/wire-outcome.ts'
 import {
   compareEntries,
   comparePrincipals,
@@ -44,6 +44,7 @@ import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { pathSegmentsOf } from './prove-request-targets.ts'
 import { credentialStamp } from './prove-round-credential-custody.ts'
+import { isWireOk, mayHaveLandedWrite } from './support/wire-reading.ts'
 
 export type {
   BindingLedgerEntry,
@@ -189,7 +190,7 @@ function ownedSend(
       'method_mismatch',
       `exchange ${id} ${e.method} is ${read ? 'not ' : ''}a replay-safe read`,
     )
-  const fits = read ? e.status >= 200 && e.status < 300 : e.status >= 200 && e.status < 400
+  const fits = read ? isWireOk(e) : mayHaveLandedWrite(e)
   if (!fits) return no('status_mismatch', `exchange ${id} answered ${e.status}`)
   return ok({ s: s.value, owner })
 }
@@ -598,7 +599,7 @@ export function sealHostBindingLedger(seal: HostBindingLedgerSeal): SealedHostBi
  * never a partial leaf set).
  */
 function responseScalars(e: RecordedProveExchange): readonly string[] {
-  const creates = e.status === 201 || exchangeIsPostRedirectGet(e)
+  const creates = e.status === 201 || writeAccepted(e).kind === 'post_redirect_get'
   const minted = creates ? mintedLocationSegmentsOf(e).at(-1) : undefined
   const named = minted === undefined ? [] : [minted.value]
   const doc = parseWireJsonText(e.responseBody)
@@ -723,8 +724,7 @@ export function bracketSpanClaims(
     e.actorPersona === create.actorPersona &&
     e.credentialFingerprint !== null &&
     isReplaySafeReadMethod(e.method) &&
-    e.status >= 200 &&
-    e.status < 300
+    isWireOk(e)
       ? [{ e, i, plane: planeOf(e), shows: carriesCanaryBytes(e.responseBody, canary) }]
       : [],
   )
