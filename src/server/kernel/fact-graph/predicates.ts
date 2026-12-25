@@ -3,8 +3,8 @@
  * Date.now(), zero Math.random(), zero module-level mutable state, static regex literals only (WS-20).
  */
 import {
+  decodeProtocolResponse,
   protocolOperationsOverlapForPublicVeto,
-  restResponseServesRecord,
 } from '../../protocol/operation-ir.ts'
 import {
   canonicalizeReflectionText,
@@ -271,14 +271,16 @@ function memberServes(transport: string, member: unknown): boolean {
 function readingServes(f: FactExchange, status: number, json: unknown): boolean {
   if (OVERLAP_TRANSPORTS.has(f.transport))
     return responseMembers(f.transport, json).some(m => memberServes(f.transport, m))
-  return restResponseServesRecord(
-    { origin: f.origin, method: f.method, path: f.pathAndQuery, headers: f.requestHeaders },
-    {
-      status,
-      headers: f.responseHeaders,
-      ...(f.responseBody === null ? {} : { body: f.responseBody }),
-      json,
-    },
+  return (
+    decodeProtocolResponse(
+      { origin: f.origin, method: f.method, path: f.pathAndQuery, headers: f.requestHeaders },
+      {
+        status,
+        headers: f.responseHeaders,
+        ...(f.responseBody === null ? {} : { body: f.responseBody }),
+        json,
+      },
+    ).dataState === 'served_beside_refusal'
   )
 }
 /**

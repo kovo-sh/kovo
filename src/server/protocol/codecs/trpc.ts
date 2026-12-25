@@ -19,6 +19,7 @@ import {
   authRedirectDecode,
   classifyErrorObject,
   codeFacts,
+  type EnvelopeOutcomeBasis,
   hitFacts,
   isRecord,
   statusFailureDecode,
@@ -185,22 +186,32 @@ interface OneDecode {
   readonly data?: unknown
 }
 
+/** Outcome a JSON-RPC-style server code states on the tRPC wire (`null`: no such code). */
+export const numericCodeOutcome = (code: unknown): SemanticOutcome | null =>
+  (typeof code === 'number' ? NUMERIC_CODES.get(code)?.[0] : undefined) ?? null
+
+/** THE reading of one tRPC `error` member and what it rests on; `null` when nothing in it is recognized. */
+export function trpcErrorFacts(
+  error: unknown,
+): { readonly facts: OutcomeFacts; readonly basis: EnvelopeOutcomeBasis } | null {
+  const err = unwrapSuperJson(error)
+  // Precedence: structured codes / statuses, then tRPC's numeric code, English message text last (a `-32001`
+  // whose prose reads "not found" stays `denied`).
+  const hit = classifyErrorObject(err)
+  const code = isRecord(err) ? err.code : undefined
+  const numeric =
+    typeof code === 'number' && (!hit || hit.basis === 'text') ? NUMERIC_CODES.get(code) : undefined
+  if (numeric)
+    return { facts: codeFacts(numeric[0], numeric[1], `trpc_${numeric[1]}`), basis: 'code' }
+  return hit ? { facts: hitFacts(hit), basis: hit.basis } : null
+}
+
 function decodeOne(item: unknown, status: number): OneDecode {
   const unserved: OneDecode = { facts: statusFailureFacts(status), substantive: false }
   if (!isRecord(item)) return unserved
   if (item.error !== undefined && item.error !== null) {
-    const err = unwrapSuperJson(item.error)
-    // Precedence: structured codes / statuses, then tRPC's numeric code, English message text last (a `-32001`
-    // whose prose reads "not found" stays `denied`).
-    const hit = classifyErrorObject(err)
-    const code = isRecord(err) ? err.code : undefined
-    const numeric =
-      typeof code === 'number' && (!hit || hit.basis === 'text')
-        ? NUMERIC_CODES.get(code)
-        : undefined
-    if (numeric)
-      return { facts: codeFacts(numeric[0], numeric[1], `trpc_${numeric[1]}`), substantive: false }
-    return hit ? { facts: hitFacts(hit), substantive: false } : unserved
+    const read = trpcErrorFacts(item.error)
+    return read ? { facts: read.facts, substantive: false } : unserved
   }
   if (!isRecord(item.result)) return unserved
   const data = unwrapSuperJson(item.result.data)

@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { hasPublicAccessVeto } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { restResponseServesRecord } from '../src/server/protocol/operation-ir.ts'
+import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
 
 const ORIGIN = 'http://app.test'
 const JSON_CT = { 'content-type': 'application/json' }
@@ -54,11 +54,11 @@ const vetoed = (raws: readonly RawFactExchangeInput[]): boolean =>
 describe('anonymous served-record REST 2xx beside a refusal member', () => {
   test('premise: the wire serves the record while the exchange decodes as denied', () => {
     assert.equal(
-      restResponseServesRecord(
+      decodeProtocolResponse(
         { origin: ORIGIN, method: 'GET', path: PATH, headers: {} },
         { status: 200, headers: JSON_CT, body: servedUnauth.responseBody! },
-      ),
-      true,
+      ).dataState,
+      'served_beside_refusal',
     )
     const g = buildEvidenceFactGraph({ exchanges: [probe, servedUnauth] })
     assert.equal(g.exchangesById.get('anon')?.semanticOutcome, 'denied')

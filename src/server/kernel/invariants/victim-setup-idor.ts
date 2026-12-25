@@ -40,11 +40,13 @@ import {
   decodeProtocolResponse,
   graphqlHasTypedTargetDenial,
   inspectGraphqlRequestSlots,
+  isBatchOperation,
   isProtocolReadOperation,
   isSemanticDenial,
   isSemanticSuccess,
   protocolOperationsOverlapForPublicVeto,
-  type DecodedRequest,
+  typedErrorOutcome,
+  type DecodedOperation,
   type DecodedResponse,
   type ProtocolRequestInput,
   type ProtocolResponseInput,
@@ -218,22 +220,22 @@ const toEntryResInput = (e: HostTranscriptEntry): ProtocolResponseInput => ({
   body: typeof e.step.body === 'string' ? e.step.body : undefined,
   json: e.step.json,
 })
-export const decodeEntryRequest = (e: HostTranscriptEntry): DecodedRequest =>
+export const decodeEntryRequest = (e: HostTranscriptEntry): DecodedOperation =>
   decodeProtocolRequest(toEntryReqInput(e))
 export const decodeEntryResponse = (
   e: HostTranscriptEntry,
-  decodedReq?: DecodedRequest,
+  decodedReq?: DecodedOperation,
 ): DecodedResponse =>
   decodeProtocolResponse(decodedReq ?? decodeEntryRequest(e), toEntryResInput(e))
 export const isStructuredEnvelopeTransport = (transport: string): boolean =>
   STRUCTURED_ENVELOPE_TRANSPORTS.has(transport)
 export const isEntryReadOperation = (
   e: HostTranscriptEntry,
-  decodedReq?: DecodedRequest,
+  decodedReq?: DecodedOperation,
 ): boolean => isProtocolReadOperation(decodedReq ?? decodeEntryRequest(e))
 export const isProtocolSucceedingEntry = (
   e: HostTranscriptEntry,
-  decodedReq?: DecodedRequest,
+  decodedReq?: DecodedOperation,
   decodedRes?: DecodedResponse,
 ): boolean => {
   if (!is2xx(e.step.status)) return false
@@ -258,7 +260,7 @@ export { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 /** True iff a structured GraphQL/tRPC/JSON-RPC response carries a target-bound typed auth/not-found error code AND null/absent target data (B3). */
 export function hasTypedProtocolErrorCode(
   entry: HostTranscriptEntry,
-  dReq: DecodedRequest,
+  dReq: DecodedOperation,
   dRes: DecodedResponse,
   termEx?: HostTranscriptEntry,
 ): boolean {
@@ -278,20 +280,21 @@ export function hasTypedProtocolErrorCode(
     return graphqlHasTypedTargetDenial(
       toEntryReqInput(entry),
       parsed,
-      err => FG.errorObjMatchesTypedCode(err, want),
+      err => typedErrorOutcome(dReq.transport, err) === want,
       termEx ? parsedOrUndefined(readResponseJson(termEx)) : undefined,
     )
   }
   const items = Array.isArray(parsed) ? parsed : [parsed]
-  if (items.length === 0 || (dReq.isBatch && items.length !== (dReq.subOperations?.length ?? 0)))
-    return false
+  const calls =
+    dReq.transport === 'trpc' ? dReq.procedures : dReq.transport === 'jsonrpc' ? dReq.calls : []
+  if (items.length === 0 || (isBatchOperation(dReq) && items.length !== calls.length)) return false
   return items.every(it =>
     Boolean(
       it &&
       typeof it === 'object' &&
       !Array.isArray(it) &&
       (it as Record<string, unknown>).result == null &&
-      FG.errorObjMatchesTypedCode((it as Record<string, unknown>).error, want),
+      typedErrorOutcome(dReq.transport, (it as Record<string, unknown>).error) === want,
     ),
   )
 }
@@ -487,8 +490,8 @@ function protocolArgsFolded(e: HostTranscriptEntry, transport: string): boolean 
 export function protocolControlArgsMatch(
   c: HostTranscriptEntry,
   termEx: HostTranscriptEntry,
-  cReq: DecodedRequest,
-  tReq: DecodedRequest,
+  cReq: DecodedOperation,
+  tReq: DecodedOperation,
   allowSiblingIdTokens?: ReadonlySet<string>,
   isDynamicResourceIdSegment?: (seg: string) => boolean,
 ): { matched: boolean; isSibling: boolean } {
@@ -590,10 +593,10 @@ export function isBoundProtocolSemanticDenial(
       tp !== null &&
       nextActionRequestBodiesAgree(cp[0], cp[1], tp[0], tp[1]) &&
       cRes.outcome === 'denied' &&
-      // c60-01c1ec334f: a Server Action login bounce (`auth_redirect`) is an authentication refusal only: it controls
-      // an unauthenticated terminal (auth bypass), never an authenticated one's object authorization (IDOR).
-      (cRes.denialReason === 'rsc_auth_denial' ||
-        (cRes.denialReason === 'auth_redirect' && !opts.termAuthd))
+      (cRes.denial.basis === 'rsc_auth_denial' || cRes.denial.basis === 'auth_redirect') &&
+      // c60-01c1ec334f: a Server Action login bounce or dead-session Flight reply (`;401`) is an authentication refusal
+      // only: it controls an unauthenticated terminal (auth bypass), never an authenticated one's object authorization.
+      (cRes.denial.kind === 'forbidden' || !opts.termAuthd)
     )
   }
   return (
@@ -614,7 +617,7 @@ export function isBoundProtocolSemanticDenial(
  */
 export const effectiveProtocolControlStatus = (
   c: HostTranscriptEntry,
-  decodedReq?: DecodedRequest,
+  decodedReq?: DecodedOperation,
 ): number | null => {
   const raw = c.step.status
   if (typeof raw !== 'number') return null
@@ -800,7 +803,7 @@ function wireSessionSignature(e: HostTranscriptEntry): string | null {
 /** C69 (M3): the session-boundary view of a recorded exchange (typed-outcome fold + credential presentation). */
 const sessionExchangeOf = (
   e: HostTranscriptEntry,
-  req: DecodedRequest = decodeEntryRequest(e),
+  req: DecodedOperation = decodeEntryRequest(e),
 ): SessionBoundaryExchange => ({
   outcome: foldTranscriptEntryOutcome(e, req),
   presentedCredential: presentsLiveCredential(e),
@@ -1349,7 +1352,7 @@ const sameReaderPlane = (prePlane: HeaderPlane, rbPlane: HeaderPlane): boolean =
  */
 function hasJsonBracketingBaseline(
   rb: HostTranscriptEntry,
-  rbReq: DecodedRequest,
+  rbReq: DecodedOperation,
   rbFp: string | null,
   setupEx: HostTranscriptEntry,
   termEx: HostTranscriptEntry,

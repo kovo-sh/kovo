@@ -2,6 +2,13 @@
   "version": 1,
   "moves": [
     {
+      "from": "src/server/kernel/fact-graph/typed-error-code.ts",
+      "to": "src/server/protocol/wire-error.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
       "from": "src/server/protocol/codecs/jsonrpc-ws.ts",
       "to": "src/server/protocol/codecs/jsonrpc.ts",
       "wave": "W5",
@@ -45,8 +52,7 @@
       "to": "src/server/protocol/wire-error.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
-      "kind": "split",
-      "liveShimUntil": "cprot-w3c-shim-delete"
+      "kind": "move"
     }
   ]
 }

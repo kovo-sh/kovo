@@ -10,7 +10,7 @@
  *      ({@link correlateJsonRpcBatch}), and every sealed reading of the anon reply is that one lossless reading;
  *   b. the probe's leaking calls (served, naming the target object or an owner canary in their params or result) are
  *      non-empty, and each identity (`method` + `params`) was answered in the anon batch by an error-only reply whose
- *      `error` carries a typed refusal code ({@link errorObjMatchesTypedCode}, the builder's one typed-code reading);
+ *      `error` carries a typed refusal code ({@link typedErrorOutcome}, the builder's one typed-code reading);
  *   c. no anon-served call repeats a leaking identity or names the target object or any owner canary in its params or
  *      result, and no anon `error` names either (any key / leaf, case-insensitive substring: over-approximate, so
  *      ambiguity keeps the veto);
@@ -27,15 +27,13 @@
 import {
   correlateJsonRpcBatch,
   sortedKeyJsonText,
-} from '../../protocol/codecs/jsonrpc-reply-ids.ts'
-import type {
-  CorrelatedJsonRpcBatch,
-  CorrelatedJsonRpcCall,
-} from '../../protocol/codecs/jsonrpc-reply-ids.ts'
+  typedErrorOutcome,
+  type CorrelatedJsonRpcBatch,
+  type CorrelatedJsonRpcCall,
+} from '../../protocol/operation-ir.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { canonicalizeReflectionText } from './text-codecs.ts'
-import { errorObjMatchesTypedCode } from './typed-error-code.ts'
 import type { FactExchange, MintedCanaryFact } from './types.ts'
 
 /**
@@ -140,7 +138,9 @@ export function jsonRpcBatchVetoScopedOut(
   if (leaking.size === 0) return false
   const refused = new Set(
     a.calls
-      .filter(c => c.reply.kind === 'errored' && errorObjMatchesTypedCode(c.reply.error, 'any'))
+      .filter(
+        c => c.reply.kind === 'errored' && typedErrorOutcome('jsonrpc', c.reply.error) !== null,
+      )
       .map(c => c.identity),
   )
   if (![...leaking].every(id => refused.has(id))) return false

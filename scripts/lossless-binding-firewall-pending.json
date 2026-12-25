@@ -24,7 +24,6 @@
     "src/server/kernel/receipts/proof-receipt-4.ts": 1,
     "src/server/kernel/support/hydrate-4.ts": 1,
     "src/server/kernel/support/missing-authentication-anon-carriers.ts": 1,
-    "src/server/kernel/support/observed-operation.ts": 3,
     "src/server/kernel/support/signed-url-exchange.ts": 1,
     "src/server/kernel/support/tenant-nouns.ts": 1,
     "src/server/kernel/support/text-export-evidence.ts": 1,
@@ -82,7 +81,6 @@
       "src/server/kernel/oracles/tenancy-canary-primitives.ts": 2,
       "src/server/kernel/oracles/tenancy-probe-window.ts": 2,
       "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
-      "src/server/kernel/support/observed-operation.ts": 1,
       "src/server/kernel/support/tenancy-visibility-defaults.ts": 1,
       "src/server/kernel/support/tenancy-visibility-helpers.ts": 1
     }

@@ -39,6 +39,8 @@ import {
   decodeTrpcRequest,
   decodeTrpcResponse,
   isTrpcResponseEnvelope,
+  numericCodeOutcome,
+  trpcErrorFacts,
   unwrapSuperJson,
 } from './codecs/trpc.ts'
 import {
@@ -50,6 +52,7 @@ import {
 } from './codecs/ws.ts'
 import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-args.ts'
 import {
+  classifyErrorObject,
   classifyTypedDenialEnvelope,
   denialKindOfReason,
   httpPreamble,
@@ -66,6 +69,20 @@ export {
   type MultipartEnvelope,
   type MultipartPart,
 } from './codecs/rest.ts'
+export {
+  correlateJsonRpcBatch,
+  jsonRpcAllAuthRefused,
+  jsonRpcBatchAllServed,
+  jsonRpcCallParams,
+  jsonRpcRequestWithoutErroredCalls,
+  readJsonRpcCalls,
+  sortedKeyJsonText,
+  type CorrelatedJsonRpcBatch,
+  type CorrelatedJsonRpcCall,
+  type JsonRpcCallReading,
+} from './codecs/jsonrpc.ts'
+export { trpcRequestWithoutFailedInputs } from './codecs/trpc.ts'
+export { classifyTypedDenialEnvelope } from './wire-error.ts'
 export { encodeWsFramesJson, joinWsFrameTexts } from './codecs/ws.ts'
 export { MAX_JSON_PARSE_CHARS } from './wire-payload.ts'
 export { ENVELOPE_SLOT_FOLD } from './codecs/rest-envelope.ts'
@@ -85,6 +102,7 @@ export type {
   DecodedRequest,
   DecodedResponse,
   DenialEvidence,
+  FailedCallInputScrub,
   GraphqlWsOperation,
   OperationFidelity,
   OperationKey,
@@ -148,18 +166,6 @@ function toResponseViews(
   const base = { status, headers, ...(text !== undefined ? { bodyText: text } : {}) }
   const readings = jsonReadingsOf(body)
   return readings.length === 0 ? [base] : readings.map(json => ({ ...base, json }))
-}
-
-/**
- * QA-5A51-A (c60-d2fd53434a): a 2xx REST response whose decoded refusal (`denied` / `not_found`) comes from an error
- * member beside a served record (`{ id, error: { code: 'FORBIDDEN' } }`). {@link decodeProtocolResponse} keeps the
- * refusal (veto polarity: never `ok` or partial data); the kernel's typed fold reads it as a non-refusal `error`.
- */
-export function restResponseServesRecord(
-  req: ProtocolRequestInput | DecodedRequest,
-  res: ProtocolResponseInput,
-): boolean {
-  return decodeProtocolResponse(req, res).dataState === 'served_beside_refusal'
 }
 
 /** Canonical string form (origin excluded): REST/tRPC `METHOD /path`, multiplexed `METHOD /path#<opId>`, `socketio:` prefixed. */
@@ -414,6 +420,55 @@ function guardBatchArity(
   const items = Array.isArray(json) ? json.length : digitKeys > 0 ? digitKeys : null
   if (items === null) return body.outcome === 'ok' ? failed : body
   return items < op.subOperations.length ? failed : body
+}
+
+/** One request carries several operations (a batch envelope, or a WebSocket conversation holding a JSON-RPC batch). */
+export function isBatchOperation(op: DecodedOperation): boolean {
+  switch (op.transport) {
+    case 'graphql':
+    case 'trpc':
+    case 'jsonrpc':
+    case 'socketio':
+      return op.isBatch
+    case 'ws':
+      return op.framing.kind === 'jsonrpc_ws' && op.framing.hasBatch
+    case 'rest':
+    case 'next-action':
+      return false
+    default:
+      return assertNever(op)
+  }
+}
+
+/** The procedure a single exact tRPC / JSON-RPC call names; `null` for a batch, an opaque request or another transport. */
+export function soleProcedureOf(op: DecodedOperation): string | null {
+  if (op.fidelity.kind !== 'exact') return null
+  if (op.transport === 'trpc') return op.isBatch ? null : (op.procedures[0] ?? null)
+  if (op.transport !== 'jsonrpc' || op.isBatch) return null
+  const call = op.calls[0]
+  return call?.kind === 'call' ? call.method : null
+}
+
+/**
+ * The refusal one structured error object states through a typed code of its own transport; `null` for any other error.
+ * The `-3200x` numbers are tRPC codes. On JSON-RPC they are implementation-defined (`-32003`: "transaction rejected" on
+ * some servers), so there one counts only when the whole message spells a table code with the same outcome. Message
+ * text alone is never a typed code.
+ */
+export function typedErrorOutcome(
+  transport: ProtocolTransport,
+  error: unknown,
+): 'denied' | 'not_found' | null {
+  if (!isRecord(error)) return null
+  const hit = classifyErrorObject(error)
+  const read =
+    transport === 'trpc'
+      ? trpcErrorFacts(error)
+      : hit && { facts: { outcome: hit.outcome }, basis: hit.basis }
+  const outcome = read?.facts.outcome
+  if (!read || (outcome !== 'denied' && outcome !== 'not_found')) return null
+  if (read.basis === 'code') return outcome
+  return transport === 'jsonrpc' && numericCodeOutcome(error.code) === outcome ? outcome : null
 }
 
 export function isSemanticDenial(decoded: Pick<DecodedResponse, 'outcome'>): boolean {
