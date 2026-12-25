@@ -1,6 +1,7 @@
 /**
- * What the run's settled proves close on the route ledger: method-exact operations, their route families, and the posted
- * wire anomalies in each verdict's scope. Fed solely by `proveDispositionOf`; a prove that settled nothing (a gap, a
+ * What the run's settled proves close on the route ledger: confirmed method-exact operations and their route families
+ * (one oracle's `not_applicable` leaves both open for every other oracle), and the posted wire anomalies in each
+ * verdict's scope. Fed solely by `proveDispositionOf`; a prove that settled nothing (a gap, a
  * refused actor, a transient failure) closes nothing, whatever its method. Also which status splits a route's sightings
  * show (`statusSplitsOf`), and whether one is designed role gating (`rolePartitioned`).
  */
@@ -110,7 +111,7 @@ interface AnomalyState {
 export class RouteLedgerSettlement {
   /** `METHOD /template` -> each oracle that settled it and its strongest verdict. */
   private readonly settledOps = new Map<string, Map<string, SettledVerdict>>()
-  /** Exact-method families (`methodFamilyOf`) of the settled operations. */
+  /** Exact-method families (`methodFamilyOf`) of the confirmed operations. */
   private readonly families = new Set<string>()
   /** Every anomaly handed off, keyed `kind METHOD template` (one entry per kind and route). */
   private readonly anomalies = new Map<string, AnomalyState>()
@@ -128,13 +129,13 @@ export class RouteLedgerSettlement {
     const oracle = rest.join(' ')
     const verdict: SettledVerdict = d.kind === 'confirmed' ? 'confirmed' : 'not_applicable'
     const op = `${method} ${template}`
-    this.families.add(methodFamilyOf(method, template))
     const oracles = this.settledOps.get(op) ?? new Map<string, SettledVerdict>()
     this.settledOps.set(op, oracles)
     // A later confirmation still upgrades the same oracle's `not_applicable`; it is never downgraded.
     const known = oracles.get(oracle)
     if (known === verdict || known === 'confirmed') return
     oracles.set(oracle, verdict)
+    if (verdict === 'confirmed') this.families.add(methodFamilyOf(method, template))
     for (const a of this.anomalies.values()) {
       if (a.retired || !sameOperation(op, a.route) || !retiredBy(a.retirement, oracle, verdict))
         continue
@@ -159,16 +160,17 @@ export class RouteLedgerSettlement {
     return true
   }
 
-  /** Whether any oracle settled this exact `METHOD /template`. */
+  /** Whether any oracle confirmed this exact `METHOD /template`. */
   has(op: string): boolean {
-    return this.settledOps.has(op)
+    return [...(this.settledOps.get(op)?.values() ?? [])].includes('confirmed')
   }
 
-  /** Every settled `METHOD /template`, first-settled order. */
+  /** Every confirmed `METHOD /template`, first-settled order. */
   ops(): string[] {
-    return [...this.settledOps.keys()]
+    return [...this.settledOps.keys()].filter(op => this.has(op))
   }
 
+  /** Whether any oracle confirmed an operation of this exact-method family. */
   hasFamily(family: string): boolean {
     return this.families.has(family)
   }

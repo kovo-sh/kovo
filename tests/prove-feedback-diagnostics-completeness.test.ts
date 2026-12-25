@@ -251,13 +251,19 @@ describe('actor-scoped dispositions: one persona 403 never retires the route swa
     ledger.settleProve(
       proveDispositionOf(input, { confirmed: false, reasonCode: 'oracle_not_routable' }),
     )
-    assert.deepEqual(unproved(), [], 'an operation-wide not_applicable still settles the route')
+    assert.deepEqual(
+      unproved(),
+      ['GET /api/orders/:id'],
+      "one oracle's not_applicable leaves the route open for every other oracle",
+    )
+    ledger.settleProve(proveDispositionOf(input, { confirmed: true, receiptId: 'rc-1' }))
+    assert.deepEqual(unproved(), [], 'a confirmation closes the route')
 
     const reject = rejectedProveOf(input, { confirmed: false }, d, 'w1')
     assert.deepEqual(reject?.scope, { kind: 'actor', persona: 'peer' })
   })
 
-  it('fails closed to an unattested actor when zero or several personas were refused', () => {
+  it('several refused personas name no single actor; a timeline refusing nobody is a gap', () => {
     const two = denied([
       hop('peer', 'GET', '/api/orders/7', 403),
       hop('other', 'GET', '/api/orders/7', 404),
@@ -266,7 +272,9 @@ describe('actor-scoped dispositions: one persona 403 never retires the route swa
     assert.equal(settlesOperation(two), false)
     assert.deepEqual(denied([]).scope, { kind: 'actor', persona: null })
     const otherRoute = denied([hop('peer', 'GET', '/api/invoices/7', 403)])
-    assert.deepEqual(otherRoute.scope, { kind: 'actor', persona: null })
+    assert.equal(otherRoute.kind, 'kernel_open')
+    assert.deepEqual(otherRoute.scope, { kind: 'operation' })
+    assert.equal(settlesOperation(otherRoute), false)
   })
 
   it('an operation-wide verdict and a confirmation keep operation scope', () => {

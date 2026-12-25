@@ -165,11 +165,11 @@ describe('(a) not_applicable never retires a raw differential', () => {
 })
 
 describe('(b) a failed GET leaves its route owed', () => {
-  test('refused, setup-gap and transient GET proves settle no route and no family', () => {
+  test('refused, setup-gap, transient and not_applicable GET proves close no route and no family', () => {
     const { ledger, send, settle, unprobed } = harness()
     ledger.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/api/docs/{docId}' }])
     send('GET', '/api/docs/5', { status: 404 })
-    for (const code of ['enforced_control', 'no_isolated_id'])
+    for (const code of ['enforced_control', 'no_isolated_id', 'not_applicable'])
       settle('cross_tenant_read', 'GET /api/docs/5', code)
     ledger.settleProve(
       proveDispositionOf(
@@ -179,7 +179,7 @@ describe('(b) a failed GET leaves its route owed', () => {
     )
     assert.deepEqual(unprobed(), ['GET /api/docs/{docId}'])
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/docs'])
-    settle('cross_tenant_read', 'GET /api/docs/5', 'not_applicable')
+    settle('cross_tenant_read', 'GET /api/docs/5', null)
     assert.deepEqual(unprobed(), [])
     assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })

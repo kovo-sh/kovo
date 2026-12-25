@@ -384,13 +384,13 @@ describe('(c2) what a verdict may retire', () => {
       }
     assert.deepEqual(unproved(), ['GET /api/items/:id'])
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['GET /api/unsent'])
-    // Control: the same code from a round that ran is an operation-wide verdict.
-    ledger.settleProve(
-      proveDispositionOf(
-        { oracle: RBAC, opId: 'GET /api/items/7' },
-        verdict({ reasonCode: 'oracle_not_routable' }),
-      ),
-    )
+    // Control: the same code from a round that ran is an operation-wide verdict, for its own oracle only.
+    const input = { oracle: RBAC, opId: 'GET /api/items/7' }
+    const ran = proveDispositionOf(input, verdict({ reasonCode: 'oracle_not_routable' }))
+    assert.equal(settlesOperation(ran), true)
+    ledger.settleProve(ran)
+    assert.deepEqual(unproved(), ['GET /api/items/:id'])
+    ledger.settleProve(proveDispositionOf(input, verdict({ confirmed: true, receiptId: 'rc' })))
     assert.deepEqual(unproved(), [])
   })
 

@@ -92,10 +92,10 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
       proveDispositionOf({ oracle: ORACLE }, out).operationKey,
       `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
-    // An explicit `--op` still names the operation.
+    // An explicit `--op` never re-keys the operation the host attests.
     assert.equal(
       proveDispositionOf({ oracle: ORACLE, opId: 'PATCH /api/x' }, out).operationKey,
-      `PATCH /api/x ${ORACLE}`,
+      `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
   })
 

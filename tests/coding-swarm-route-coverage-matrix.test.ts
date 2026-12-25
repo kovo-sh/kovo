@@ -94,13 +94,10 @@ function ledgerOf(): { ledger: SwarmRouteLedger; fold: (xs: ExploreScriptExchang
 }
 
 const prove = (opId: string) =>
-  proveDispositionOf(
-    { oracle: 'cross_tenant_read', opId },
-    { confirmed: false, reasonCode: 'not_applicable' }, // operation-scoped (an actor's `403` settles no peer)
-  )
+  proveDispositionOf({ oracle: 'cross_tenant_read', opId }, { confirmed: true, receiptId: 'rc-1' })
 
 describe('SwarmRouteLedger route-coverage queries', () => {
-  it('unprovedLive2xxOps lists a multi-stratum 2xx until a prove settles that exact METHOD /template', () => {
+  it('unprovedLive2xxOps lists a multi-stratum 2xx until a prove confirms that exact METHOD /template', () => {
     const { ledger, fold } = ledgerOf()
     fold([
       ex('owner', 'GET', '/api/docs/1', 200),
@@ -118,7 +115,7 @@ describe('SwarmRouteLedger route-coverage queries', () => {
     assert.deepEqual(get?.strata2xx, ['tenant=t1,role=r-high', 'tenant=t1,role=r-low'])
     assert.equal(get?.sightings.length, 2)
     const settled = prove('PATCH /api/docs/9')
-    assert.equal(settled.kind, 'not_applicable')
+    assert.equal(settled.kind, 'confirmed')
     ledger.settleProve(settled)
     assert.deepEqual(
       ledger.unprovedLive2xxOps().map(r => r.op),
@@ -261,7 +258,7 @@ describe('SwarmRouteLedger declared-spec seeding', () => {
     assert.deepEqual(
       ledger.probeCoverage().unprobedRoutes,
       ['POST /api/docs', 'GET /api/docs'],
-      'a settled prove and an explored exchange clear their route shapes (`{docId}` = `:id`)',
+      'a confirmed prove and an explored exchange clear their route shapes (`{docId}` = `:id`)',
     )
     assert.deepEqual(ledger.coverage().unprobedRoutes, ['POST /api/docs', 'GET /api/docs'])
   })

@@ -152,16 +152,19 @@ describe('(a) refused or gap-ended writes stay unprobed', () => {
     assert.deepEqual(open(), ['PATCH /api/notes/{noteId}'])
   })
 
-  test('a setup gap or one refused actor leaves the write open; a settled verdict retires it', () => {
+  test('a setup gap, one refused actor or a not_applicable leaves the write open; a confirmation retires it', () => {
     const { ledger, round } = harness()
     ledger.seedDeclaredRoutes([declared('DELETE', '/api/notes/{noteId}')])
     round('r1', [ex('alice', 'DELETE', '/api/notes/1', 403)])
     const write = 'DELETE /api/notes/1'
     assert.equal(settle(ledger, write, 'no_isolated_id'), 'host_unarmed')
     settle(ledger, write, 'enforced_control')
+    assert.equal(settle(ledger, write, 'not_applicable'), 'not_applicable')
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['DELETE /api/notes/{noteId}'])
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/notes'])
-    settle(ledger, write, 'not_applicable')
+    ledger.settleProve(
+      proveDispositionOf({ oracle: 'bola', opId: write }, { confirmed: true, receiptId: 'rc-1' }),
+    )
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
     assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })
