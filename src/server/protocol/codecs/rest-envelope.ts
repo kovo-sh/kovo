@@ -232,11 +232,13 @@ const dropsRecord = (
   })
 
 const slotOf = (k: string): string | undefined => ENVELOPE_SLOT_FOLD.get(k.toLowerCase())
+/** An error / error-list member name in any case (`Error`, `ERRORS`). */
+export const isErrorMember = (k: string): boolean => isFailureCarrier(slotOf(k) ?? k)
 /** The record carries a live error member (`error` / `Errors`: any case, neither falsy nor empty). */
 const declaresError = (rec: Record<string, unknown>): boolean =>
   Object.entries(rec).some(
     ([k, v]) =>
-      isFailureCarrier(slotOf(k) ?? k) && !FALSY_ERROR_VALUES.includes(v) && !isEmptyMember(v),
+      isErrorMember(k) && !FALSY_ERROR_VALUES.includes(v) && !isEmptyMember(v),
   )
 const declaresFailure = (rec: Record<string, unknown>): boolean =>
   Object.entries(rec).some(
