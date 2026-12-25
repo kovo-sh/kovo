@@ -4,7 +4,7 @@
  * untouched `createKernel()` via `proveHostTestPorts`). The owner (bob, tenant_b) creates an item and reads it (with a
  * re-read); a cross-tenant prober (alice, tenant_a) PATCHes `archived=true`. The host sends the anonymous and the
  * third-tenant (carol, tenant_c; her own prior write is her `session_capability` custody) controls itself BEFORE the probe, then the owner's post-control re-read (CONTROL_FIRST,
- * `prove-control-first-arms.ts`), and settles the small-domain flip on
+ * `choreography/pre-probe-spine.ts`), and settles the small-domain flip on
  * `kernel.evaluateCausalProof` before the `missing_host_victim_canary` exit. Every clean twin rejects (0 FP):
  *  - clean twin: alice is refused 403 (the owner readback never flips) -> `causal_write_unarmed`;
  *  - public twin: carol may make the same write -> `causal_write_unarmed` (no third-tenant denial to cite);

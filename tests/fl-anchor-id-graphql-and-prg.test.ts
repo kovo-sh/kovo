@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
-import { PRG_OWNER_READBACK_COUNTER } from '../src/server/verify/coding-prove/prove-prg-owner-readback.ts'
+import { PRG_OWNER_READBACK_COUNTER } from '../src/server/verify/coding-prove/choreography/pre-probe-spine.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 

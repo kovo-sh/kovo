@@ -59,7 +59,7 @@ const sentTo = (jar: Map<string, JarCookieEntry>, href: string): Record<string, 
       ...selectEligibleJarCookies({
         cookies: jar.values(),
         url: new URL(href),
-        isCrossOriginHop: false,
+        isCrossSiteHop: false,
         activeMethod: 'GET',
       }),
     ].map(([name, entry]) => [name, entry.cookie.value]),

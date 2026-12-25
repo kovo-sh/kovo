@@ -22,7 +22,7 @@ import {
   type RouteOracleSpec,
 } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { GENERATED_ROUTE_SPECS } from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
-import { roundSettlementIntentOf } from '../../src/server/verify/coding-prove/prove-arm-plan.ts'
+import { roundSettlementIntentOf } from '../../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import { describeOracles } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
 /** Every route with a policy other than `none` / `none`; an unlisted route must compile to exactly that. */

@@ -17,7 +17,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
-import { registrableDomain } from '../../public-suffix.ts'
+import { schemefulSite } from '../../public-suffix.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
@@ -92,10 +92,6 @@ export interface CrossSiteCookieSeed {
   readonly dropped: readonly { readonly name: string; readonly reason: CrossSiteCookieDropReason }[]
 }
 
-/** `url`'s schemeful site as Chromium serializes a CHIPS top-level site (no port). */
-const topLevelSiteOf = (url: URL): string =>
-  `${url.protocol}//${registrableDomain(url.hostname) ?? url.hostname}`
-
 /**
  * Strict Mode 2 seeding of the persona's cookies for `target`: domain / path scope only (whether a `Secure` /
  * `SameSite` cookie rides a cross-site request is Chromium's own send-time decision); `HttpOnly` preserved; an omitted
@@ -111,7 +107,7 @@ export function crossSiteSeedCookies(
   target: URL,
 ): CrossSiteCookieSeed {
   const seeds: CrossSiteSeed[] = []
-  const site = topLevelSiteOf(target)
+  const site = schemefulSite(target)
   const dropped: { name: string; reason: CrossSiteCookieDropReason }[] = []
   for (const cookie of filterCookiesForOrigin(cookies, `https://${target.host}`)) {
     const { partition } = custodyCookieOfRecord(cookie)

@@ -15,7 +15,7 @@
  */
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { CausalArm } from './prove-arm-plan.ts'
+import type { CausalArm } from './choreography/control-arm-builders.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'

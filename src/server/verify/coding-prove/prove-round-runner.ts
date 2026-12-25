@@ -64,7 +64,7 @@ import {
   withRoundPairCheck,
   type RoundFirstSight,
 } from './prove-auto-infer.ts'
-import { roundSettlementIntentOf } from './prove-arm-plan.ts'
+import { roundSettlementIntentOf } from './choreography/control-arm-builders.ts'
 import {
   ROUND2_TIMEOUT_AFTER_ROUND1_NOTE,
   round2RetryBudgetOf,

@@ -425,6 +425,7 @@ export interface RecordedWireRequest {
 export async function startHttpFixture(
   t: TestContext,
   handler: (req: IncomingMessage, body: string, res: ServerResponse, allRequests: RecordedWireRequest[]) => unknown | Promise<unknown>,
+  host = '127.0.0.1',
 ) {
   const requests: RecordedWireRequest[] = []
   const server = createServer((req, res) => {
@@ -450,7 +451,7 @@ export async function startHttpFixture(
   await once(server, 'listening')
   const addr = server.address()
   assert.ok(addr && typeof addr !== 'string', 'Failed to bind loopback HTTP fixture')
-  const origin = `http://127.0.0.1:${addr.port}`
+  const origin = `http://${host}:${addr.port}`
   t.after(async () => {
     server.closeAllConnections()
     await new Promise<void>(resolveClose => server.close(() => resolveClose()))

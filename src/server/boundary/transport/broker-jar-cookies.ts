@@ -36,9 +36,9 @@ export function parseSetCookieHeaderEntries(
     const { name, value, hostOnly, domain, secure, httpOnly, expiresAt } = parsed
     const path = normalizeCookiePath(parsed.path, requestUrl.pathname)
     const until = epochMs(expiresAt)
-    // Host-only keys stay scoped to the issuing origin (port included); Domain keys are
+    // Host-only keys are scoped to the issuing host on every port (RFC 6265 §8.5, §5.3 step 11); Domain keys are
     // shared across in-scope subdomains (`app.` <-> `api.`) inside the same session jar.
-    const scopeKey = hostOnly ? `host:${requestUrl.origin}` : `domain:${domain}`
+    const scopeKey = `${hostOnly ? 'host' : 'domain'}:${domain}`
     // A CHIPS cookie and an unpartitioned one of the same name are two cookies (a clear of one keeps the other).
     const partition = parsed.partitioned ? '\0partitioned' : ''
     out.push({

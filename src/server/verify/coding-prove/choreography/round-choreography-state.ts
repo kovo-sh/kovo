@@ -9,7 +9,7 @@ import type { CsrfSurfaceOutcome } from './csrf-surface-custody.ts'
 import { CandidateTranscriptOverlay } from './transcript-overlay.ts'
 
 export interface RoundChoreographyState {
-  /** The arms the round's current probe bracket dispatched, by demand (`prove-arm-sandwich.ts`). */
+  /** The arms the round's current probe bracket dispatched, by demand (`choreography/control-arm-builders.ts`). */
   readonly armDemands: Map<string, Promise<RecordedProveExchange>>
   /** The round's CSRF warm-ups, by (universe, origin) (`csrf-surface-custody.ts`). */
   readonly csrfSurfaces: Map<string, Promise<CsrfSurfaceOutcome>>

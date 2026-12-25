@@ -6,7 +6,7 @@
 import { encodeWsFramesJson, joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import type { AnonControlPlan } from './prove-arm-plan.ts'
+import type { AnonControlPlan } from './choreography/control-arm-builders.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import {

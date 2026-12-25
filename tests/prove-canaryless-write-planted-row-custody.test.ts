@@ -74,7 +74,7 @@ interface Twin {
   readonly unboundVictimCanary?: boolean
   /**
    * Where the host's anonymous + third-tenant controls sit (default `control_first`: before the probe, then the owner's
-   * post-control re-read, as `prove-control-first-arms.ts` brokers a canary-less round; `post_probe`: after it).
+   * post-control re-read, as `choreography/pre-probe-spine.ts` brokers a canary-less round; `post_probe`: after it).
    */
   readonly controls?: 'control_first' | 'post_probe'
   /** Whether the owner's post-control re-read follows the controls (default true for a minted write). */

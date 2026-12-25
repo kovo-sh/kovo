@@ -2008,8 +2008,9 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(res.verdict, 'confirmed')
   })
 
-  test('T2-03c: cross-origin redirect never sends Origin A jar cookie to Origin B', async (t) => {
-    const originB = await startHttpFixture(t, (_req, _b, res) => res.end('b-ok'))
+  test('T2-03c: cross-host redirect never sends Origin A jar cookie to Origin B', async (t) => {
+    // A distinct host: cookies are not isolated by port (RFC 6265 §8.5).
+    const originB = await startHttpFixture(t, (_req, _b, res) => res.end('b-ok'), 'localhost')
     const originA = await startHttpFixture(t, (req, _b, res) => {
       if (req.url === '/login') {
         res.setHeader('Set-Cookie', 'a_sid=ORIGIN_A_SECRET; Path=/')
@@ -2036,6 +2037,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
         egress: { plane: 'script_http', roundId: null },
         origin: originA.origin, method: 'GET', pathAndQuery: '/redir', session: 'redir-jar', followRedirects: true }, grant,
           AbortSignal.timeout(5000))
+      assert.equal(originB.requests.length, 1, 'the redirect was followed to B')
       assert.equal(originB.requests.at(-1)?.headers.cookie ?? undefined, undefined)
     })
   })

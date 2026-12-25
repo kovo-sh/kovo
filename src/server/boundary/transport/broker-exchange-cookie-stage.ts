@@ -111,6 +111,7 @@ function noteClearedSlot(jar: SessionJar, { key, cookie }: JarCookieEntry, opts:
  * `frozen_jar` session (`roundReadbackJarSessionKey`) absorbs nothing: its sends keep presenting their first-use
  * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation unless the whole
  * response is an `allSetCookiesToleratedForJar` re-issue; a cut raw `Set-Cookie` line (unparsed) moves it too (DJ-RCP S2).
+ * `vaultCookiesAtPath`: the vault cookies the persona presents to a cookie path of `url`'s origin (empty: none ride there).
  */
 export function captureJarCookiesAndCsrf(
   host: JarCaptureHost,
@@ -119,6 +120,7 @@ export function captureJarCookiesAndCsrf(
   response: RawHttpResponse,
   body: { readonly mediaType: string; readonly text: string },
   vaultCookiesAtRequest: ReadonlyMap<string, string> | undefined,
+  vaultCookiesAtPath: (cookiePath: string) => ReadonlyMap<string, string>,
   opts: JarCaptureOpts,
 ): void {
   if (sessionScopeOf(jar.session)?.kind === 'frozen_jar') return
@@ -147,7 +149,11 @@ export function captureJarCookiesAndCsrf(
     if (!host.bindSlot(jar, cookieSlot, label, item.entry.cookie.value, opts)) continue
     item.entry.writeCount = (existing?.writeCount ?? 0) + 1
     item.entry.rotatedFromResponse = true
-    item.entry.vaultValueAtWrite = vaultCookiesAtRequest?.get(item.entry.cookie.name)
+    // The vault value this write replaces is the one riding its own `Path`: a `Path=/api` rotation answered by
+    // `/auth/refresh` supersedes the `/api` vault cookie that request never carried.
+    const { name, path } = item.entry.cookie
+    item.entry.vaultValueAtWrite =
+      vaultCookiesAtPath(path).get(name) ?? vaultCookiesAtRequest?.get(name)
     const write = { kind: 'set', key: item.entry.key, entry: item.entry } as const
     writeJarCookies(host.lineage, jar, [write], tolerated ? 'tolerated_rotation' : 'bump')
     const token = doubleSubmitTokenOf(jar, url, item.entry.cookie, host.decodeToken)

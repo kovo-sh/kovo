@@ -28,7 +28,7 @@ import {
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import { grantClosureOf } from './prove-db-grant-closure.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { PreProbeHop } from './prove-pre-probe-arms.ts'
+import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import type { DbBracketScope, RoundState } from './prove-round-state.ts'
 
 export type AddressingHop = Pick<
