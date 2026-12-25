@@ -105,6 +105,26 @@ function servedLeaves(readings: readonly unknown[]): ReadonlySet<string> | null 
 /** `v` appears anywhere on `xs` (path, query, body, raw text, served JSON or either header map). */
 const carried = (xs: readonly Ex[], side: ReturnType<typeof sideOf>, v: string): boolean =>
   linked(side, v) || xs.some(y => headLinked(y, v))
+/**
+ * Digit-free route segment `segs[i]` is route structure, not an owner binding: a complete 2xx exchange by an attested
+ * non-prober teammate (`mateEx`) that never names `C` walked the same route through `i` (each earlier segment equal, or
+ * both id-shaped), so the segment is shared by the prober tenant's own traffic rather than minted for the owner.
+ */
+function routeWitnessed(
+  segs: readonly string[],
+  i: number,
+  C: string,
+  mateEx: readonly Ex[],
+  ctx: ScopeCtx,
+): boolean {
+  return mateEx.some(y => {
+    const f = ctx.cv.fact(y),
+      ys = segsOf(y.path)
+    if (!isHttp2xx(f.status) || f.hasTypedDenialError || isRefusedExchange(f) || ys.includes(C))
+      return false
+    return ys[i] === segs[i] && segs.slice(0, i).every((s, j) => ys[j] === s || (idSeg(s) && idSeg(ys[j] ?? '')))
+  })
+}
 
 export function ownTenantContainerGrant(
   ex: Ex,
@@ -158,15 +178,24 @@ export function ownTenantContainerGrant(
   const tail = w.segs.slice(born.w.segs.length)
   if (![...w.sent].every(attested) || !tail.every(s => (idSeg(s) ? attested(s) : !proberNamed(s))))
     return false
-  // Conjunct 4: no overlap with any non-prober-tenant exchange or the probe, and no link to the proof.
+  // R3-05 P0 e479e4873e: an empty-body / container-only write lets the server default the recipient to the caller (a
+  // prober self-join); clear only when the request or path explicitly names an attested non-prober teammate.
+  if (![...w.sent, ...tail.slice(1)].some(v => mates.has(v) && attested(v))) return false
+  // Conjunct 4: no overlap with any non-prober-tenant exchange or the probe, and no link to the proof. R3-05 P0
+  // cb89a5bc04: every path segment and served scalar of the grant and its create counts, digit-free ones included (a
+  // tenant slug in `/orgs/<slug>/teams` or a served `"org": "<slug>"` binds `C` to the owner), except a route segment
+  // an attested teammate's own 2xx exchange also walked from the same route prefix (`routeWitnessed`).
+  const mateEx = all.filter(
+    y => normStr(y.actorTenant) === ctx.proberTenant && mates.has(normStr(y.actorPersona)),
+  )
   const values = [
     ...new Set([
       C,
       ...w.sent,
-      ...tail.filter(idSeg),
-      ...[...w.served].filter(idValue),
+      ...w.segs.filter((s, i) => idSeg(s) || !routeWitnessed(w.segs, i, C, mateEx, ctx)),
+      ...w.served,
       ...born.w.sent,
-      ...[...born.w.served].filter(idValue),
+      ...born.w.served,
     ]),
   ]
   const other = all.filter(
