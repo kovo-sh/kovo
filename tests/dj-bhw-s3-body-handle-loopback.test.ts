@@ -52,7 +52,11 @@ import type {
   CodingProvePersonaInfo,
   ProveHostCore,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
+import type {
+  CausalArm,
+  PreProbeHop,
+} from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
+import { runPreProbeSpine } from '../src/server/verify/coding-prove/choreography/pre-probe-spine.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -633,6 +637,7 @@ describe('DJ-BHW F2c: uniqueFormProbeFieldPath reads a urlencoded probe body thr
 
 const OWNER_PK = `r${randomBytes(12).toString('hex')}`
 const ACTOR_PK = `r${randomBytes(12).toString('hex')}`
+const PEER_PK = `r${randomBytes(12).toString('hex')}`
 const planted = (pk: string, plaintext: string) => ({
   plaintext,
   table: 'records',
@@ -643,11 +648,19 @@ const planted = (pk: string, plaintext: string) => ({
   ownerFkWalk: 'owned' as const,
 })
 
-/** Opens the round's bracket on `hop` with a bound snapshot port (its read is refused: nothing more is sent). */
-async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
+/**
+ * Opens the round's bracket on `hop` with a bound snapshot port (its read is refused: the bracket sends nothing itself)
+ * around the real pre-probe spine of a round whose owner created a record it never read back. `peer`: whether a third
+ * tenant owns a row of the judged table.
+ */
+async function bracketRound(hop: PreProbeHop, peer: 'planted' | 'rowless') {
   const personas = [
     { ...persona('owner', 'member'), seedRows: [planted(OWNER_PK, 'mk-owner')] },
     { ...persona('viewer', 'member'), seedRows: [planted(ACTOR_PK, 'mk-viewer')] },
+    {
+      ...persona('outsider', 'member'),
+      seedRows: peer === 'planted' ? [planted(PEER_PK, 'mk-outsider')] : [],
+    },
   ]
   const refused = async () => ({
     catalogDigest: '',
@@ -657,7 +670,7 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
     ownerParents: new Map(),
     unresolvedParties: [],
   })
-  const { core } = hostCore({
+  const { core, counters } = hostCore({
     personaMap: new Map(personas.map(p => [p.id, p])),
     // No approved origin: the bracket's lease admission is the broker's own per-hop lease (nothing held).
     allowedOrigins: new Set(),
@@ -667,6 +680,7 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
       capture: refused,
       locateAddressedRows: async () => ({ kind: 'refused', reason: 'test' }),
       locate: async () => [],
+      locateOwnedRows: async () => ({ kind: 'refused', reason: 'test' }),
     },
   })
   const state = {
@@ -676,23 +690,40 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
     explore: false,
     settlementIntent: { kind: 'tenancy', mode: 'write' },
   } as unknown as RoundState
-  let ran = 0
+  const create = {
+    method: 'POST',
+    path: '/api/records',
+    pathAndQuery: '/api/records',
+    roleTag: 'victimSetup',
+    actorPersona: 'owner',
+    status: 201,
+    requestHeaders: {},
+    responseHeaders: {},
+  } as unknown as RecordedProveExchange
+  state.exchanges.push(create)
+  const armsSent: string[] = []
+  const send = async (arm: CausalArm): Promise<never> => {
+    armsSent.push(arm.code)
+    throw new Error('the test app serves no arm')
+  }
   const signal = AbortSignal.timeout(5000)
   await bracketDbRowPreWindow(
     core,
     state,
     hop,
     signal,
-    async () => void ran++,
+    () => runPreProbeSpine(core, state, hop, { hop: send, round: send }),
     (async () => {
       throw new Error('no arm is dispatched before a complete s0')
     }) as never,
     UNPLANTED_HOP,
     { kind: 'canonical' },
   )
-  assert.equal(ran, 1, 'the round own arms always run')
-  return state.dbRowSnapshots.scope?.target.pk ?? null
+  return { pk: state.dbRowSnapshots.scope?.target.pk ?? null, armsSent, counters }
 }
+
+const bracketTarget = async (hop: PreProbeHop): Promise<string | null> =>
+  (await bracketRound(hop, 'planted')).pk
 
 describe('DJ-BHW S3 DB row-diff bracket targeting (kernel probeAddressSlot parity) over a real loopback app', () => {
   let app: Loopback
@@ -731,6 +762,18 @@ describe('DJ-BHW S3 DB row-diff bracket targeting (kernel probeAddressSlot parit
       await bracketTarget(await hopOf('PATCH', `/api/records/${OWNER_PK}`, { state: 'archived' })),
       OWNER_PK,
     )
+  })
+
+  test('a bracket no third tenant can witness never opens, so it never locks the owner baseline read out', async () => {
+    const hop = await hopOf('PATCH', `/api/records/${OWNER_PK}`, { state: 'archived' })
+    const peerless = await bracketRound(hop, 'rowless')
+    assert.equal(peerless.pk, null)
+    assert.ok(peerless.counters.includes('coding_prove.db_row_bracket.not_opened.peerless'))
+    assert.ok(peerless.armsSent.includes('owner_baseline_read'), peerless.armsSent.join(','))
+    // Twin: inside a bracket a peer can witness, a served owner read would veto the row diff, so none is sent.
+    const bracketed = await bracketRound(hop, 'planted')
+    assert.equal(bracketed.pk, OWNER_PK)
+    assert.ok(!bracketed.armsSent.includes('owner_baseline_read'), bracketed.armsSent.join(','))
   })
 
   test('clean twin 1: a small-int lookup echo addresses no row', async () => {
@@ -1105,7 +1148,7 @@ describe('DJ-BHW F2c P0-B: a planted map-key miss settles its DB row diff before
   /**
    * The planted map-key row has no citable pre-anchor key control, so the settlement asks `dbRowDiff()` FIRST: no
    * causal broker arm (the post-probe `after_read_reread`, which before F2c landed inside `(s0, s3)`) is ever sent.
-   * The kernel's run-quiet veto still refuses this round (`db_row_diff_victim_wire_write`): the CONTROL_FIRST broker's
+   * The kernel's run-quiet veto still refuses this round (`db_row_diff_victim_wire_write`): the pre-probe spine's
    * own pre-probe owner re-reads (`owner_baseline_reread`, `post_control_reread`) are served round exchanges inside
    * `(s0, s1)`; moving them out of the bracket window is a CONTROL_FIRST choreography follow-up.
    */

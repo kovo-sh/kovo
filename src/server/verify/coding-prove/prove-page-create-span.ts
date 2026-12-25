@@ -18,7 +18,7 @@ import {
 import { boundSnapshotPort, snapshotPortOn } from './prove-db-universe-port.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { PreProbeHop } from './prove-pre-probe-arms.ts'
+import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'

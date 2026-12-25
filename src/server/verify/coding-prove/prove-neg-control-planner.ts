@@ -27,7 +27,7 @@ import {
 } from './oracles/tenancy/neg-controls.obligation.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { alignProbeNegotiation } from './prove-anon-replay-headers.ts'
-import { ANY_ANON_CONTROL, type AnonControlPlan } from './prove-arm-plan.ts'
+import { ANY_ANON_CONTROL, type AnonControlPlan } from './choreography/control-arm-builders.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   dispatchPreparedExchange,

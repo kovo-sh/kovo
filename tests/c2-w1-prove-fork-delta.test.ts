@@ -11,7 +11,7 @@
  * untouched kernel; the lab's checkout and its in-container `sqlite3` CLI are the faked edges.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +19,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
+import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import {
   captureDbMutationDelta,
@@ -84,9 +85,30 @@ const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob', 'carol'].map(handl
 const dir = mkdtempSync(join(tmpdir(), 'c2-w1-fork-delta-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
+/**
+ * Whether carol, the third tenant, holds a host-planted record of the judged table: a write bracket on a row created
+ * in-round opens only where her peer control can address a claimed row of her own.
+ */
+type PeerCustody = 'row_owner' | 'rowless'
+const CAROL_PLANTED: PersonaPlantedRow = {
+  plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`,
+  table: 'records',
+  pkCol: 'id',
+  markerCol: 'title',
+  pk: '7b1c9d42-e6f5-4a80-b3d1-2c4e6a8f0b13',
+  fkParents: [
+    { fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USER.carol! },
+  ],
+  ownerFkWalk: 'owned',
+}
+const personasOf = (peer: PeerCustody): readonly LoopbackPersona[] =>
+  PERSONAS.map(p =>
+    peer === 'row_owner' && p.handle === 'carol' ? { ...p, seedRows: [CAROL_PLANTED] } : p,
+  )
+
 let universes = 0
 /** One universe: a seeded SQLite file and the app serving it (any signed-in user writes any record: the flaw). */
-async function serveUniverse(t: TestContext) {
+async function serveUniverse(t: TestContext, peer: PeerCustody) {
   const file = join(dir, `universe-${++universes}.sqlite`)
   const seed = new DatabaseSync(file)
   seed.exec(`
@@ -97,6 +119,10 @@ async function serveUniverse(t: TestContext) {
     );`)
   for (const [handle, id] of Object.entries(USER))
     seed.prepare('INSERT INTO users VALUES (?, ?)').run(id, handle)
+  if (peer === 'row_owner')
+    seed
+      .prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)')
+      .run(CAROL_PLANTED.pk, USER.carol!, CAROL_PLANTED.plaintext)
   seed.close()
   const hops: string[] = []
   const serve = (db: DatabaseSync, { actor, method, url, json }: FixtureRequest): FixtureReply => {
@@ -148,8 +174,13 @@ function sqlitePortOf(file: string, onQuery: () => void) {
 }
 
 /** One `kovo.fork` proof over a live universe; each fork gets its own DB port iff `forkDb`. */
-async function proveInFork(t: TestContext, forkDb: boolean, body: string) {
-  const live = await serveUniverse(t)
+async function proveInFork(
+  t: TestContext,
+  forkDb: boolean,
+  body: string,
+  peer: PeerCustody = 'row_owner',
+) {
+  const live = await serveUniverse(t, peer)
   const queries = { live: 0, fork: 0 }
   const forkHops: string[][] = []
   const forkUniverse: ProveForkUniversePort = {
@@ -157,7 +188,7 @@ async function proveInFork(t: TestContext, forkDb: boolean, body: string) {
     port: {
       forkability: forkableAtS0,
       fork: async () => {
-        const { origin, file, hops } = await serveUniverse(t)
+        const { origin, file, hops } = await serveUniverse(t, peer)
         forkHops.push(hops)
         const forkId = `kovo_fork_${String(forkHops.length).padStart(16, '0')}`
         const dbSnapshots = forkDb ? sqlitePortOf(file, () => void queries.fork++) : NO_FORK_DB
@@ -175,7 +206,7 @@ async function proveInFork(t: TestContext, forkDb: boolean, body: string) {
     },
   }
   const dbSnapshots = sqlitePortOf(live.file, () => void queries.live++)
-  const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
+  const { host, counters } = loopbackProveHost(t, live.origin, personasOf(peer), {
     forkUniverse,
     dbSnapshots,
   })
@@ -207,6 +238,16 @@ describe('a probe fork brackets its OWN database, never the live one (CF-01)', (
     // The probe's row delta is sealed in the fork's universe (Seam Edge `E12`).
     // The counter reads the sealed witness itself: a whole delta, not a truncated or refused one.
     assert.equal(r.count('db_mutation_witness.sealed.complete'), 1, r.dump)
+  })
+
+  it('a fork where no third tenant owns a row opens no write bracket, and still reads no live DB', async t => {
+    const r = await proveInFork(t, true, OWNER_CREATE_AND_FOREIGN_WRITE, 'rowless')
+    assert.equal(r.queries.live, 0, r.dump)
+    assert.ok(r.queries.fork > 0, r.dump)
+    assert.ok(r.count('db_create_span.opened') >= 1, r.dump)
+    assert.ok(r.count('db_row_bracket.not_opened.peerless') >= 1, r.dump)
+    assert.equal(r.count('db_row_bracket.opened'), 0, r.dump)
+    assert.deepEqual(r.live.hops, [], r.dump)
   })
 
   it('a fork with no port of its own still opens no bracket and reads no live DB', async t => {

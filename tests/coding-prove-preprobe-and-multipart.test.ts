@@ -18,17 +18,15 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
+  anonReplayBodyOf,
   restParentOf,
   roundSettlementIntentOf,
-  type ArmPlan,
-  type CausalArm,
-} from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import {
-  type ArmRound,
   runArmSandwich,
-} from '../src/server/verify/coding-prove/prove-arm-sandwich.ts'
+  type ArmPlan,
+  type ArmRound,
+  type CausalArm,
+} from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
-import { anonReplayBodyOf } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const disposers: Array<() => Promise<void> | void> = []

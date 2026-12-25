@@ -12,19 +12,17 @@
  * a failed refuter is a veto the kernel cannot miss, so it ends the settlement unjudged (`refuter_unsent`). A gateway
  * flap or a throttle answer is a failed refuter too ({@link refuterGapOf}): it says nothing about who may read the object.
  */
-import type {
-  ArmDemandCode,
-  CausalArm,
-  CounterSink,
-  RoundSettlementIntent,
-} from '../prove-arm-plan.ts'
 import {
-  type ArmDispatch,
-  type ArmRound,
   roundHoldsArm,
   runArmSandwich,
+  type ArmDemandCode,
+  type ArmDispatch,
+  type ArmRound,
+  type CausalArm,
+  type CounterSink,
+  type RoundSettlementIntent,
   type SandwichArmOutcome,
-} from '../prove-arm-sandwich.ts'
+} from '../choreography/control-arm-builders.ts'
 import type { DischargerTactic } from '../opengoal-tactic-engine.ts'
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
