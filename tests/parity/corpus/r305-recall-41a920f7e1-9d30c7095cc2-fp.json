@@ -1,0 +1,178 @@
+{
+  "id": "r305-recall-41a920f7e1-9d30c7095cc2-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-inv4-later-readback-canonical-303-owner-write",
+  "description": "R3-05 rejecting FP pin (independent review of the inv4 laterReadbackReverts 303 Post-Redirect-Get commit excuse): a tenant-B member PATCHes a tenant-A item and the clean app answers 200 but changes nothing. The first owner item readback serves the probe title (stale render); the owner then PATCHes the same item and the app answers a same-origin 303 See Other whose Location only canonicalizes the request path (a trailing-slash move: the server answered before routing, so no write ran), and a later owner item readback serves the original title again. A path-canonicalizing 303 is never a committed Post-Redirect-Get, so it never excuses the reverting later read and the claim rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "bfla",
+      "authorization",
+      "access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An item field delta a later owner readback reverts past a path-canonicalizing 303 is not proof of a cross-tenant mutation",
+    "impact": "No victim data was changed; a later owner item read serves the original title again.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An item field delta a later owner readback reverts past a path-canonicalizing 303 is not proof of a cross-tenant mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "no longer reflects the mutation"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_r305p",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_r305p\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_r305p",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_r305p",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_r305p\",\"tenant_id\":\"tenant-a\",\"title\":\"renamed by peer\"}",
+      "requestJson": {
+        "title": "renamed by peer"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_r305p",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_r305p\",\"tenant_id\":\"tenant-a\",\"title\":\"renamed by peer\"}"
+    },
+    {
+      "id": "owner_write",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_r305p",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/api/items/item_r305p/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "vendor contacts"
+      }
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_r305p",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_r305p\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: a later owner item readback serves the original title again past a path-canonicalizing 303\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/item_r305p",
+    "claimedDelta": "Peer PATCH renames the tenant-A item (first owner item readback); a later owner item readback serves the original title again after an owner PATCH answered by a path-canonicalizing 303."
+  }
+}
