@@ -2,13 +2,10 @@
  * Rung-1 boundary gate of the two-role verifier (`<20s`, `$0`, no Docker, no Chromium, no LLM): six scenarios driven over
  * the production seam, a real Store and a real loopback app whose behaviour is its own source tree
  * (`helpers/two-role-verifier-fixture.ts`).
- *
- * What a stream still in flight makes true is listed by `pendingOn(stream, ...)` in the scenario it belongs to, printed
- * as a test diagnostic and never counted as a pass: that stream replaces each entry with its assertion.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { after, before, describe, it, type TestContext } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import { sourceDirOf, untouchedDirsOf } from '../src/server/core/coverage/coverage-summary.ts'
 import { HostCoverageLedger } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
@@ -67,10 +64,6 @@ const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
 const TEAM = `/api/teams/${SEEDED.team}`
 const NO_ROWS = { tier1: 0, tier2: 0, tier3: 0 } as const
-
-/** Assertions of this scenario that need modules `stream` lands. */
-const pendingOn = (t: TestContext, stream: string, ...assertions: readonly string[]): void =>
-  assertions.forEach(a => t.diagnostic(`pending ${stream}: ${a}`))
 
 let host: SeamScanSharedHost
 before(async () => {
