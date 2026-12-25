@@ -104,7 +104,7 @@ test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist c
   const updated = storage.updateProjectSandboxWriteAllowlist({
     requestId: randomUUID(),
     projectId: pubId,
-    sandboxWriteAllowlist: [{ origin: 'https://northstar.example', method: 'POST', pathPattern: '/api/orders' }],
+    change: { kind: 'add', rule: { origin: 'https://northstar.example', method: 'POST', pathPattern: '/api/orders' } },
   })
   assert.equal(updated.sandboxWriteAllowlist.length, 1)
   assert.equal(storage.project(pubId).sandboxWriteAllowlist[0]?.pathPattern, '/api/orders')

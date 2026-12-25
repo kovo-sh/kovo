@@ -8,7 +8,6 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { importAccessPolicy } from './access-policy.ts'
 import {
-  approvedEndpointPatternSchema,
   createPersona,
   deletePersona,
   id,
@@ -31,6 +30,7 @@ import {
   registerLabSignInProviderSchema,
   registerLabVendorRoutesSchema,
   runCommand,
+  sandboxWriteRuleChangeSchema,
   shortText,
   updatePersona as updatePersonaSchema,
 } from './domain.ts'
@@ -382,7 +382,7 @@ export const updateProjectSandboxAllowlistAction = createServerFn({ method: 'POS
   .validator(z.object({
     requestId: id,
     projectId: id,
-    sandboxWriteAllowlist: z.array(approvedEndpointPatternSchema).max(100),
+    change: sandboxWriteRuleChangeSchema,
   }))
   .handler(({ data }) => projectsRpc.updateProjectSandboxAllowlist(actionContext(), data))
 
