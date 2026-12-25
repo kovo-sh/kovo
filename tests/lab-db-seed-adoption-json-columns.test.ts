@@ -123,7 +123,7 @@ function scriptedJsonPlant(conn: DbConnection, log: string[]) {
       log.push(sql)
       const catalog = (pgNeedle: string, myNeedle: string): boolean =>
         sql.includes(pg ? pgNeedle : myNeedle)
-      if (sql.includes('pg_policies') || catalog("contype = 'f'", 'REFERENCED_TABLE_NAME'))
+      if (catalog("contype = 'f'", 'REFERENCED_TABLE_NAME'))
         return '[]'
       if (catalog('pg_index', 'information_schema.STATISTICS')) return '[]'
       if (catalog("contype = 'p'", "CONSTRAINT_NAME = 'PRIMARY'"))

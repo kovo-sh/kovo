@@ -2,7 +2,7 @@
  * c57 lab seed orchestrator: `applySeedRecipe` -> `verifySeededState` -> atomic generation publish.
  *
  * A generation is one directory bound to the lab's `bootGenerationId`, holding `personas.json` (host custody:
- * minted credentials, cookie jars, private canaries), `seed-manifest.json` (canary-free, no host-only telemetry), and
+ * minted credentials, cookie jars, private canaries), `seed-manifest.json` (canary-free), and
  * `ext-host-state.json` (the external-mock state). All three are staged `0600` in a sibling `0700` directory and
  * appear together through one `rename`, and only after the verification triad passed: any failure leaves zero files.
  * {@link readSeedManifest} rejects a manifest whose `bootGenerationId` is not the lab's current boot (stale seeds
@@ -25,8 +25,6 @@ import {
   seedDrift,
 } from './seed-apply.ts'
 import {
-  type ForeignReadAtSeed,
-  type SeedForeignReadMode,
   type SeedVerifyReport,
   verifySeededState,
 } from './seed-verify.ts'
@@ -73,7 +71,6 @@ export interface LabSeedGenerationInput extends SeedApplyInput {
   readonly generationDir: string
   /** Where `extHost` persists its state (outside `generationDir`); copied into the generation on publish. */
   readonly extHostStatePath: string
-  readonly foreignRead: SeedForeignReadMode
 }
 
 export interface LabSeedGeneration {
@@ -83,8 +80,6 @@ export interface LabSeedGeneration {
   readonly counters: Readonly<Record<string, number>>
   /** In-memory only: live captures (object ids, principals). */
   readonly captures: ReadonlyMap<string, string>
-  /** Host-only telemetry; never written to the published generation. */
-  readonly hostTelemetry: { readonly foreignReadAtSeed: readonly ForeignReadAtSeed[] }
   /** Seeded personas with their own attested identity values (minted email, verified principal) for the DB plant. */
   readonly plantPersonas: readonly LabPlantPersona[]
 }
@@ -257,7 +252,7 @@ export async function runLabSeedGeneration(
   if (await pathExists(generationDir))
     throw seedDrift('pin', 'GENERATION_EXISTS', generationDir, 'generation already published')
   const state = await applySeedRecipe(input)
-  const report = await verifySeededState(state, input.foreignRead)
+  const report = await verifySeededState(state)
   const manifest = buildManifest(state, report, input.bootGenerationId)
   const personas = buildPersonasFile(state, report, input.bootGenerationId)
   await input.extHost.persist()
@@ -272,7 +267,6 @@ export async function runLabSeedGeneration(
     manifest: await readSeedManifest(generationDir, input.bootGenerationId),
     counters: manifest.counters,
     captures: new Map(state.captures),
-    hostTelemetry: { foreignReadAtSeed: report.hostOnly.foreignReadAtSeed },
     plantPersonas: state.recipe.personas.map(p => ({
       handle: p.handle,
       tenant: p.tenantRef,

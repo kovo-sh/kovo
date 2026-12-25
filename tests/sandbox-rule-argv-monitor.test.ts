@@ -105,7 +105,6 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
         user: '1000:1000',
         targetHost: 'kovo-lab-app-abc',
         targetPort: 8080,
-        socketMode: '600',
         ownerLabels: { 'dev.kovo.owner-pid': '4242' },
       }),
       'relay',

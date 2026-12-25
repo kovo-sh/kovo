@@ -7,11 +7,10 @@
  *
  * Wire (JSON lines over the daemon's AF_UNIX socket, `lab-ebpf-sensor-wire.ts`): the collector's first request is a
  * `watch_add` of the target cgroup-v2 ids (the attach waits for its exact ack); later `watch_add` / `watch_remove`
- * requests change the watched set live (a fork container joins or leaves without a reconnect), `fence` drains the
- * kernel ring buffer, and `uprobe_add` attaches the read-only SQLite prepare probe. The daemon answers requests in
- * order on the event stream, so each ack is a causal point: no event of a removed cgroup follows its `watch_removed`,
- * and every event the kernel committed before a `fence` (plus a `lost` frame for anything dropped) precedes its
- * `fenced`. Paths and argv travel base64 (raw bytes, never decoded as text).
+ * requests change the watched set live (a fork container joins or leaves without a reconnect), and `fence` drains the
+ * kernel ring buffer. The daemon answers requests in order on the event stream, so each ack is a causal point: no event
+ * of a removed cgroup follows its `watch_removed`, and every event the kernel committed before a `fence` (plus a `lost`
+ * frame for anything dropped) precedes its `fenced`. Paths and argv travel base64 (raw bytes, never decoded as text).
  *
  * What becomes a record (existing host-observer variants; `peer` is always `host_observer`):
  * - `execve` / `execveat` whose filename or argv carries a journal-watched secret (any result: a `-ENOENT` exec of a
@@ -21,8 +20,6 @@
  *   (`lab-ebpf-sentinel-inodes.ts`; `O_PATH` never counts) -> `vfs_access` (`write` for `O_WRONLY` / `O_RDWR`, else
  *   `open_read`) with `path` = `sha256:<hex>` of that sentinel's host path. No path text the app passed is ever read.
  * - `connect4` to the link-local metadata address -> `net_sinkhole`.
- * - `sqlite_prepare` (uprobe on a `lab-sqlite-uprobe-resolver.ts` target) is counted (`sqlitePrepareObserved`); a lab
- *   with no resolvable target reports `sqlite_uprobe_symbol_absent`.
  *
  * Fail closed: a frame from a cgroup outside the watched set is dropped (counted). A `lost` frame of a watched cgroup,
  * an unparseable frame, a frame over the operator capture budget, a truncated exec frame with no watched match, an ack
@@ -43,10 +40,6 @@ import {
   type EbpfRequest,
 } from './lab-ebpf-sensor-wire.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import {
-  resolveSqliteUprobeTargets,
-  type SqliteUprobeTarget,
-} from './lab-sqlite-uprobe-resolver.ts'
 import type {
   LabPhysicalSensorJournal,
   LabPhysicalSensorKind,
@@ -84,19 +77,7 @@ export interface LabEbpfCollectorTelemetry {
   malformedFrames: number
   /** Observations lost before the journal (each also recorded as a journal sensor gap). */
   gapObservations: number
-  /** `sqlite_prepare` uprobe hits of a watched cgroup. */
-  sqlitePrepareObserved: number
 }
-
-/** The optional SQLite prepare uprobe (Residual Heuristic (Debt): needs unstripped SQLite symbols). */
-export type LabSqliteUprobeStatus =
-  | { readonly kind: 'resolving' }
-  | { readonly kind: 'attached'; readonly uprobes: number }
-  | {
-      readonly kind: 'absent'
-      readonly reason: 'sqlite_uprobe_symbol_absent' | 'sqlite_uprobe_attach_failed'
-      readonly detail: string
-    }
 
 /** What a lab's eBPF sensor is doing; `detached` = no attach was ever asked for. */
 export type LabEbpfSensorStatus =
@@ -110,13 +91,11 @@ export type LabEbpfSensorStatus =
       readonly kind: 'streaming' | 'closed'
       readonly cgroupIds: readonly LabCgroupV2Id[]
       readonly telemetry: LabEbpfCollectorTelemetry
-      readonly sqliteUprobe: LabSqliteUprobeStatus
     }
   | {
       readonly kind: 'disconnected'
       readonly cgroupIds: readonly LabCgroupV2Id[]
       readonly telemetry: LabEbpfCollectorTelemetry
-      readonly sqliteUprobe: LabSqliteUprobeStatus
       readonly detail: string
     }
 
@@ -181,12 +160,10 @@ export class LabEbpfSensorCollector {
     nonMetadataDropped: 0,
     malformedFrames: 0,
     gapObservations: 0,
-    sqlitePrepareObserved: 0,
   }
   #state: { kind: 'streaming' } | { kind: 'closed' } | { kind: 'disconnected'; detail: string } = {
     kind: 'streaming',
   }
-  #sqliteUprobe: LabSqliteUprobeStatus = { kind: 'resolving' }
   /** Requests awaiting their ack, in send order (the daemon answers in order). */
   readonly #requests: PendingRequest[] = []
   #fenceSeq = 0n
@@ -215,9 +192,8 @@ export class LabEbpfSensorCollector {
   }
 
   /**
-   * Connect, `watch_add` exactly `cgroups`, and wait for the daemon's exact ack. A missing socket (or a daemon that
+   * Connect, `watch_add` exactly `cgroupIds`, and wait for the daemon's exact ack. A missing socket (or a daemon that
    * closes before acking) is `bpf_daemon_absent`; an ack naming any other cgroup set is a protocol fault and throws.
-   * The SQLite uprobe targets of `cgroups` then resolve and attach in the background (`status().sqliteUprobe`).
    */
   static async subscribe(
     journal: LabPhysicalSensorJournal,
@@ -225,9 +201,9 @@ export class LabEbpfSensorCollector {
       LabEbpfSensorTarget,
       'socketPath' | 'fsSentinelRoots' | 'frameBudgetBytes' | 'signal'
     >,
-    cgroups: readonly { readonly cgroupId: LabCgroupV2Id; readonly cgroupPath: string }[],
+    cgroupIds: readonly LabCgroupV2Id[],
   ): Promise<LabEbpfAttachment> {
-    const want = [...new Set(cgroups.map(c => c.cgroupId))].sort()
+    const want = [...new Set(cgroupIds)].sort()
     const request: EbpfRequest = { op: 'watch_add', cgroupIds: want }
     const acked = await new Promise<
       { kind: 'acked'; socket: Socket; rest: Buffer } | { kind: 'absent'; detail: string }
@@ -279,34 +255,25 @@ export class LabEbpfSensorCollector {
     const collector = new LabEbpfSensorCollector(
       journal,
       acked.socket,
-      want as LabCgroupV2Id[],
+      want,
       target,
       acked.rest,
     )
-    collector.#attachSqliteUprobes(cgroups.map(c => c.cgroupPath)).catch((err: unknown) => {
-      collector.#sqliteUprobe = {
-        kind: 'absent',
-        reason: 'sqlite_uprobe_symbol_absent',
-        detail: errText(err),
-      }
-    })
     return { kind: 'attached', collector }
   }
 
   status(): LabEbpfSensorStatus {
     const telemetry = { ...this.#telemetry }
     const cgroupIds = [...this.#watched].sort() as LabCgroupV2Id[]
-    const sqliteUprobe = this.#sqliteUprobe
     switch (this.#state.kind) {
       case 'streaming':
       case 'closed':
-        return { kind: this.#state.kind, cgroupIds, telemetry, sqliteUprobe }
+        return { kind: this.#state.kind, cgroupIds, telemetry }
       case 'disconnected':
         return {
           kind: 'disconnected',
           cgroupIds,
           telemetry,
-          sqliteUprobe,
           detail: this.#state.detail,
         }
       default:
@@ -377,38 +344,6 @@ export class LabEbpfSensorCollector {
     for (const pending of this.#requests.splice(0)) pending.settle({ kind: 'disconnected', detail })
   }
 
-  async #attachSqliteUprobes(cgroupPaths: readonly string[]): Promise<void> {
-    const targets: SqliteUprobeTarget[] = []
-    const absent: string[] = []
-    for (const path of cgroupPaths) {
-      const resolved = await resolveSqliteUprobeTargets(path)
-      if (resolved.kind === 'resolved') targets.push(...resolved.targets)
-      else absent.push(resolved.detail)
-    }
-    if (targets.length === 0) {
-      this.#sqliteUprobe = {
-        kind: 'absent',
-        reason: 'sqlite_uprobe_symbol_absent',
-        detail: absent.join('; '),
-      }
-      return
-    }
-    const failed: string[] = []
-    let uprobes = 0
-    for (const t of targets) {
-      const offset = t.fileOffset.toString()
-      const outcome = await this.#request({ op: 'uprobe_add', path: t.hostPath, offset })
-      if (outcome.kind !== 'acked') failed.push(`${t.symbol}: ${outcome.detail}`)
-      else if (outcome.ack.type === 'uprobe_added') uprobes += 1
-      else if (outcome.ack.type === 'uprobe_failed')
-        failed.push(`${t.hostPath}@${offset} (${t.symbol}): errno ${outcome.ack.errno}`)
-    }
-    this.#sqliteUprobe =
-      uprobes > 0
-        ? { kind: 'attached', uprobes }
-        : { kind: 'absent', reason: 'sqlite_uprobe_attach_failed', detail: failed.join(', ') }
-  }
-
   #gap(lost: number): void {
     this.#telemetry.gapObservations += lost
     this.#journal.recordSensorGap(lost, EBPF_KINDS)
@@ -471,9 +406,6 @@ export class LabEbpfSensorCollector {
         return this.#fileOpen(event)
       case 'connect4':
         return this.#connect4(event)
-      case 'sqlite_prepare':
-        this.#telemetry.sqlitePrepareObserved += 1
-        return
       default:
         return event satisfies never
     }
@@ -581,7 +513,7 @@ export async function attachLabEbpfSensors(
       reason: 'cgroup_unmapped',
       detail: 'no target containers to watch',
     }
-  const cgroups: { cgroupId: LabCgroupV2Id; cgroupPath: string }[] = []
+  const cgroupIds: LabCgroupV2Id[] = []
   for (const container of target.containers) {
     const resolved = await resolveLabContainerCgroup(target.docker, container, target.signal)
     if (resolved.kind === 'unmapped')
@@ -590,7 +522,7 @@ export async function attachLabEbpfSensors(
         reason: resolved.reason === 'non_linux' ? 'non_linux' : 'cgroup_unmapped',
         detail: `${container}: ${resolved.reason}: ${resolved.detail}`,
       }
-    cgroups.push({ cgroupId: resolved.cgroupId, cgroupPath: resolved.cgroupPath })
+    cgroupIds.push(resolved.cgroupId)
   }
-  return LabEbpfSensorCollector.subscribe(journal, target, cgroups)
+  return LabEbpfSensorCollector.subscribe(journal, target, cgroupIds)
 }

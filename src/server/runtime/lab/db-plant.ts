@@ -9,7 +9,7 @@
  *   - The host never opens a DB port: every statement runs inside the lab DB container as one structured engine
  *     `exec` argv admitted by `assertSandboxRuleArgv` (role `lab`) BEFORE the executor sees it; there is no shell, so
  *     the SQL rides as the client's own statement argument (`--command=` / `--execute=` / sqlite's SQL positional).
- *   - Ownership truth is the declared schema graph (columns, primary keys, foreign keys, Postgres row policies): never
+ *   - Ownership truth is the declared schema graph (columns, primary keys, foreign keys): never
  *     a column-name wordlist. The caller names the cell and, for a cross-tenant ledger cell, the tenant root row; the
  *     host refuses a row whose outbound FK closure reaches any other tenant root row (or none).
  *   - `insertOwned` never touches a pre-existing row: per request ONE `INSERT ... SELECT` copies the owner row's
@@ -136,18 +136,9 @@ export interface DbColumnSchema {
  */
 export type DbColumnFill = 'required' | 'nullable' | 'engine_filled'
 
-/** A Postgres row-level-security policy (`pg_policies`), surfaced verbatim for reasoning. */
-export interface DbRowPolicy {
-  readonly table: string
-  readonly name: string
-  readonly command: string
-  readonly using: string | null
-}
-
 export interface DbSchemaGraph {
   readonly engine: DbEngine
   readonly tables: ReadonlyMap<string, DbTableSchema>
-  readonly rowPolicies: readonly DbRowPolicy[]
 }
 
 /** A row addressed by its single-column primary-key value (text form, as the catalog renders it). */
@@ -333,13 +324,12 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
 
   const introspect = async (signal: AbortSignal): Promise<DbSchemaGraph> => {
     const q = d.introspection
-    // Five independent read-only catalog queries: issued together, joined in a fixed order.
-    const [columns, primaryKeys, foreignKeys, uniqueKeys, policies] = await Promise.all([
+    // Four independent read-only catalog queries: issued together, joined in a fixed order.
+    const [columns, primaryKeys, foreignKeys, uniqueKeys] = await Promise.all([
       query(q.columns, 'columns', signal),
       query(q.primaryKeys, 'primaryKeys', signal),
       query(q.foreignKeys, 'foreignKeys', signal),
       query(q.uniqueKeys, 'uniqueKeys', signal),
-      q.rowPolicies === null ? Promise.resolve([]) : query(q.rowPolicies, 'rowPolicies', signal),
     ])
     const graph = buildSchemaGraph(
       conn.engine,
@@ -347,7 +337,6 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       primaryKeys,
       foreignKeys,
       uniqueKeys,
-      policies,
     )
     state.schema = graph
     return graph

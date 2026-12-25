@@ -28,13 +28,6 @@ export const ebpfFrameSchema = z.discriminatedUnion('type', [
   z.strictObject({ v, type: z.literal('watch_added'), cgroupIds: z.array(u64) }),
   z.strictObject({ v, type: z.literal('watch_removed'), cgroupIds: z.array(u64) }),
   z.strictObject({ v, type: z.literal('fenced'), seq: u64 }),
-  z.strictObject({ v, type: z.literal('uprobe_added'), offset: u64 }),
-  z.strictObject({
-    v,
-    type: z.literal('uprobe_failed'),
-    offset: u64,
-    errno: z.number().int().nonnegative(),
-  }),
   z.strictObject({ ...exec, type: z.literal('execve') }),
   z.strictObject({ ...exec, type: z.literal('execveat') }),
   z.strictObject({
@@ -53,35 +46,23 @@ export const ebpfFrameSchema = z.discriminatedUnion('type', [
     daddr: z.ipv4(),
     dport: z.number().int().min(0).max(65_535),
   }),
-  z.strictObject({
-    v,
-    type: z.literal('sqlite_prepare'),
-    cgroupId: u64,
-    sql: z.base64(),
-    truncated: z.boolean(),
-  }),
   z.strictObject({ v, type: z.literal('lost'), cgroupId: u64, count: z.number().int().positive() }),
 ])
 export type EbpfFrame = z.infer<typeof ebpfFrameSchema>
 /** A daemon answer to one client request, in request order. */
 export type EbpfAckFrame = Extract<
   EbpfFrame,
-  { type: 'watch_added' | 'watch_removed' | 'fenced' | 'uprobe_added' | 'uprobe_failed' }
+  { type: 'watch_added' | 'watch_removed' | 'fenced' }
 >
 export type EbpfEventFrame = Exclude<EbpfFrame, EbpfAckFrame>
 
-/** One client request; its ack must answer exactly it (same ids, seq or offset), else the stream is a protocol fault. */
+/** One client request; its ack must answer exactly it (same ids or seq), else the stream is a protocol fault. */
 export type EbpfRequest =
   | { readonly op: 'watch_add' | 'watch_remove'; readonly cgroupIds: readonly string[] }
   | { readonly op: 'fence'; readonly seq: string }
-  | { readonly op: 'uprobe_add'; readonly path: string; readonly offset: string }
 
 export const ebpfRequestLine = (request: EbpfRequest): string =>
-  `${JSON.stringify(
-    request.op === 'uprobe_add'
-      ? { v: 1, ...request, path: Buffer.from(request.path, 'utf8').toString('base64') }
-      : { v: 1, ...request },
-  )}\n`
+  `${JSON.stringify({ v: 1, ...request })}\n`
 
 const sameIds = (a: readonly string[], b: readonly string[]): boolean => {
   const x = [...a].sort()
@@ -97,11 +78,6 @@ export function ackAnswers(request: EbpfRequest, ack: EbpfAckFrame): boolean {
       return ack.type === 'watch_removed' && sameIds(ack.cgroupIds, request.cgroupIds)
     case 'fence':
       return ack.type === 'fenced' && ack.seq === request.seq
-    case 'uprobe_add':
-      return (
-        (ack.type === 'uprobe_added' || ack.type === 'uprobe_failed') &&
-        ack.offset === request.offset
-      )
     default:
       return request satisfies never
   }
@@ -110,9 +86,7 @@ export function ackAnswers(request: EbpfRequest, ack: EbpfAckFrame): boolean {
 export const isAckFrame = (frame: EbpfFrame): frame is EbpfAckFrame =>
   frame.type === 'watch_added' ||
   frame.type === 'watch_removed' ||
-  frame.type === 'fenced' ||
-  frame.type === 'uprobe_added' ||
-  frame.type === 'uprobe_failed'
+  frame.type === 'fenced'
 
 /** Parse one frame line; `null` for anything that is not exactly one contract frame. */
 export function parseEbpfFrame(line: Buffer): EbpfFrame | null {

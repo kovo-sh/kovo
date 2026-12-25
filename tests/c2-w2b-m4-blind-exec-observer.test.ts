@@ -237,7 +237,7 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
       'each round awaited its drain fence',
     )
     assert.ok(run.fences() >= 2, 'the daemon answered one fence per settled round')
-    const credited = run.journal.records('host_exec_observer').filter(r => r.canaryDigest !== null)
+    const credited = run.journal.envelopeFor('host_exec_observer').records.filter(r => r.canaryDigest !== null)
     assert.equal(credited.length, 4, 'one exec naming each evaluated value, two per round')
   })
 
@@ -270,7 +270,7 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
       'primitive:blind_exec_not_observed',
     )
     assert.ok(
-      run.journal.records('host_exec_observer').some(r => r.canaryDigest !== null),
+      run.journal.envelopeFor('host_exec_observer').records.some(r => r.canaryDigest !== null),
       'the late exec WAS journaled (the fence drained it), only outside the probe bracket',
     )
   })

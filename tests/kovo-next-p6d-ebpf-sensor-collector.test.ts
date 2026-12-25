@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { signSensorFactEnvelope } from '../src/server/core/ports/kernel-host-ports.ts'
 import { MockHttpSink } from '../src/server/runtime/lab/ext-mock-http.ts'
 import { resolveLabContainerCgroup } from '../src/server/runtime/lab/lab-cgroup-resolver.ts'
 import {
@@ -182,7 +183,6 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
     nonMetadataDropped: 1,
     malformedFrames: 0,
     gapObservations: 0,
-    sqlitePrepareObserved: 0,
   })
   const envelopes = LAB_PHYSICAL_SENSOR_KINDS.map(kind => journal.envelopeFor(kind))
   assert.ok(envelopes.every(e => e.status === 'complete'))
@@ -221,7 +221,7 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
   assert.equal(journal.silenceControl('host_exec_observer', secretDigest).kind, 'observed')
 
   const sealed = JSON.stringify(
-    LAB_PHYSICAL_SENSOR_KINDS.map(kind => journal.seal(kind, 'k'.repeat(32))),
+    LAB_PHYSICAL_SENSOR_KINDS.map(kind => signSensorFactEnvelope(journal.envelopeFor(kind), 'k'.repeat(32))),
   )
   assert.equal(sealed.includes(secret), false, 'raw secret bytes never enter the journal')
   assert.equal(sealed.includes(b64(canaryBin)), false)
@@ -376,8 +376,8 @@ test("a run's sensors attach the collector to the ext host's shared journal and 
       truncated: false,
     }),
   )
-  await until(() => host.sensors.records('host_exec_observer').length === 1)
-  assert.equal(host.sensors.records('host_exec_observer')[0]?.canaryDigest, digest)
+  await until(() => host.sensors.envelopeFor('host_exec_observer').records.length === 1)
+  assert.equal(host.sensors.envelopeFor('host_exec_observer').records[0]?.canaryDigest, digest)
   const report = await sensors.close()
   assert.equal(report.ebpf.kind, 'closed')
   assert.equal(dbTapsAttached, 0, 'close detaches the DB taps')

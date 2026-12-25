@@ -39,7 +39,6 @@ const need = (fileLine: string): SeedSynthToolCall => ({
   arguments: {
     reason: 'startup requires a vendor-signed license',
     fileLine,
-    category: 'license_key',
     unblockAction: 'place a vendor license in the lab boot env',
   },
 })

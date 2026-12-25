@@ -1,6 +1,5 @@
 /**
- * Council 2 Wave 0 warm-pod core: the proof-round fresh-heap guardrail, measured-RSS standby sizing, the Redis adapter's
- * fail-closed attestation and reset, cloned-server statement journals (`csvlog`, `general_log`) and fork-owned FS
+ * Council 2 Wave 0 warm-pod core: the proof-round fresh-heap guardrail, measured-RSS standby sizing, cloned-server statement journals (`csvlog`, `general_log`) and fork-owned FS
  * sentinel mounts. Every engine call goes through a recorded in-process executor (the `docker` wire boundary).
  */
 import assert from 'node:assert/strict'
@@ -16,7 +15,6 @@ import {
   LabForkRssLedger,
   measureForkSetRss,
 } from '../src/server/runtime/lab/lab-fork-memory.ts'
-import { REDIS_ADAPTER } from '../src/server/runtime/lab/lab-fork-redis-server.ts'
 import {
   bootedForkMountArgs,
   mintForkSentinelWriteDir,
@@ -57,9 +55,19 @@ function engine(answers: readonly (readonly [string, string | Error])[]) {
 
 const bound = (sidecars: readonly WarmPodSidecar[], run = engine([]).run) =>
   ({ kind: 'bound', run, sidecars }) as const
+const clonedDb = (resetToTemplate: () => Promise<void> = async () => undefined): WarmPodSidecar => ({
+  kind: 'cloned_db',
+  resetToTemplate,
+  journal: {
+    engine: 'postgres',
+    container: 'kovo-pg-1',
+    csvlogFile: '/var/lib/postgresql/data/log/kovo.csv',
+    superuserRoles: ['postgres'],
+  },
+})
 const pod = (heapEpoch: number, over: Partial<WarmPodView> = {}): WarmPodView => ({
   heapEpoch,
-  reset: bound([{ kind: 'cloned_redis', container: 'kovo-redis-1' }]),
+  reset: bound([clonedDb()]),
   persistentMounts: 'unmutated',
   ...over,
 })
@@ -112,40 +120,22 @@ test('explore rounds reuse on zero writes, reset when resettable, else fail clos
   assert.equal(resetOrReuseWarmPod(mounted, EXPLORE, { kind: 'read_only' }).kind, 'cold_fork')
 })
 
-test('resetWarmPod reloads Redis S_0 and re-reads each DB journal; any failure goes cold', async () => {
+test('resetWarmPod resets each cloned DB and re-reads its journal; any failure goes cold', async () => {
   const csv = `${pgRow({ message: 'statement: SELECT 1', location: 'exec_simple_query, postgres.c:1' })}\n`
-  const ok = engine([
-    ['exec kovo-redis-1 redis-cli DEBUG RELOAD NOSAVE', 'OK\n'],
-    ['exec kovo-pg-1 cat /var/lib/postgresql/data/log/kovo.csv', csv],
-  ])
+  const ok = engine([['exec kovo-pg-1 cat /var/lib/postgresql/data/log/kovo.csv', csv]])
   let templated = 0
-  const db: WarmPodSidecar = {
-    kind: 'cloned_db',
-    resetToTemplate: async () => void (templated += 1),
-    journal: {
-      engine: 'postgres',
-      container: 'kovo-pg-1',
-      csvlogFile: '/var/lib/postgresql/data/log/kovo.csv',
-      superuserRoles: ['postgres'],
-    },
-  }
-  const redis: WarmPodSidecar = { kind: 'cloned_redis', container: 'kovo-redis-1' }
-  assert.deepEqual(await resetWarmPod(bound([db, redis], ok.run), NO_SIGNAL), { kind: 'reset' })
+  const db = clonedDb(async () => void (templated += 1))
+  assert.deepEqual(await resetWarmPod(bound([db], ok.run), NO_SIGNAL), { kind: 'reset' })
   assert.equal(templated, 1)
-  assert.deepEqual(ok.calls.at(-1), REDIS_ADAPTER.resetArgv('kovo-redis-1'))
+  assert.equal(ok.calls.length, 1)
 
-  const refused = engine([['exec kovo-redis-1', 'ERR DEBUG command not allowed\n']])
-  assert.deepEqual(await resetWarmPod(bound([redis], refused.run), NO_SIGNAL), {
-    kind: 'cold_fork',
-    reason: 'redis_reset_refused',
-  })
   const torn = engine([['exec kovo-pg-1', csv.slice(0, -5)]])
   assert.deepEqual(await resetWarmPod(bound([db], torn.run), NO_SIGNAL), {
     kind: 'cold_fork',
     reason: 'journal_truncated',
   })
-  const failing = engine([['exec kovo-redis-1', new Error('engine gone')]])
-  const out = await resetWarmPod(bound([redis], failing.run), NO_SIGNAL)
+  const gone = clonedDb(() => Promise.reject(new Error('engine gone')))
+  const out = await resetWarmPod(bound([gone], ok.run), NO_SIGNAL)
   assert.deepEqual(out, { kind: 'cold_fork', reason: 'reset_failed: engine gone' })
 })
 
@@ -186,46 +176,6 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
   await ledger.drop('run-1')
   assert.equal(ledger.forkMemoryBytes('run-1', '4g', none), 4 * GIB)
   assert.throws(() => assertSandboxRuleArgv(['stats', 'kovo-lab-fork-a'], 'lab'), /no-stream/)
-})
-
-test('REDIS_ADAPTER attests a cloneable live server and fails closed on old, guarded or unreadable ones', () => {
-  const info = (version: string) => `# Server\r\nredis_version:${version}\r\ntcp_port:6379\r\n`
-  const open = 'requirepass\n\n'
-  assert.deepEqual(REDIS_ADAPTER.attest(info('7.2.4'), open), {
-    kind: 'cloneable',
-    version: '7.2.4',
-    port: 6379,
-  })
-  assert.deepEqual(REDIS_ADAPTER.attest(info('6.2.14'), open), {
-    kind: 'unresettable',
-    reason: 'redis_reload_nosave_absent',
-  })
-  assert.deepEqual(REDIS_ADAPTER.attest(info('7.2.4'), 'requirepass\nhunter2\n'), {
-    kind: 'unresettable',
-    reason: 'redis_auth_unsupported',
-  })
-  assert.equal(REDIS_ADAPTER.attest('', open).kind, 'unresettable')
-  assert.equal(REDIS_ADAPTER.attest(info('7.2.4'), 'ERR unknown\n').kind, 'unresettable')
-
-  const live = { kind: 'cloneable', version: '7.2.4', port: 6379 } as const
-  const { entrypoint, args } = REDIS_ADAPTER.serverCommand(live)
-  assert.equal(entrypoint, 'redis-server')
-  const flag = (name: string) => args[args.indexOf(name) + 1]
-  assert.equal(flag('--dir'), REDIS_ADAPTER.s0Dir) // the immutable read-only S_0 mount
-  assert.equal(flag('--save'), '')
-  assert.equal(flag('--appendonly'), 'no')
-  assert.equal(flag('--enable-debug-command'), 'local')
-  assert.equal(flag('--enable-protected-configs'), 'no')
-  assert.equal(REDIS_ADAPTER.savedRdbOf('dir\n/data\n', 'OK\n'), '/data/dump.rdb')
-  assert.equal(REDIS_ADAPTER.savedRdbOf('dir\n/data\n', 'ERR Background save in progress\n'), null)
-  assert.equal(REDIS_ADAPTER.debt, 'residual_heuristic')
-  for (const argv of [
-    REDIS_ADAPTER.resetArgv('kovo-redis-1'),
-    REDIS_ADAPTER.readinessProbe('kovo-redis-1'),
-    REDIS_ADAPTER.snapshotArgv('app-a-redis-1').save,
-    REDIS_ADAPTER.attestArgv('app-a-redis-1').info,
-  ])
-    assertSandboxRuleArgv(argv, 'lab')
 })
 
 /** One PostgreSQL 16 `csvlog` row (26 columns), CSV-quoted as the server writes it. */

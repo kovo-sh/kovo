@@ -484,7 +484,8 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     const { engine, calls } = mockEngine(argv => {
       if (argv[0] === 'inspect') return `${driver}\n`
       const lines: string[] = []
-      for (let i = 1; i <= total; i += 1)
+      const requested = Number(argv[argv.indexOf('--tail') + 1])
+      for (let i = Math.max(1, total - requested + 1); i <= total; i += 1)
         lines.push(
           `2026-12-20T10:00:${String(i).padStart(2, '0')}.000000${i}Z GET /api/Accounts/${i} cookie=${COOKIE}`,
         )
@@ -500,7 +501,8 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.ok(first.available)
     assert.equal(first.lines.length, 2)
     assertNoSecretBytes(first.lines.join('\n'), [COOKIE])
-    assert.deepEqual(calls.at(-1), ['logs', '--timestamps', '--tail', '40', 'web'])
+    assert.equal(first.truncated, false)
+    assert.deepEqual(calls.at(-1), ['logs', '--timestamps', '--tail', '41', 'web'])
     total = 3
     const next = await reader.read({ source: 'server', cursor: first.cursor })
     assert.ok(next.available)
@@ -516,6 +518,11 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.equal(wide.lines.length, 40)
     assert.equal(wide.truncated, true)
     assert.equal(wide.spillBytes?.split('\n').length, 60)
+    const exact = await reader.read({ tail: 60, grep: 'accounts/60' })
+    assert.ok(exact.available && exact.lines.length === 1 && !exact.truncated, 'an exact window is whole')
+    // The default window cut older lines before the grep saw them: the empty answer says so.
+    const cut = await reader.read({ grep: 'accounts/2 ' })
+    assert.ok(cut.available && cut.lines.length === 0 && cut.truncated)
     driver = 'none'
     assert.deepEqual(await reader.read({}), {
       available: false,
