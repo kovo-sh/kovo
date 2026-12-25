@@ -14,6 +14,7 @@ import {
 } from 'node:zlib'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { BodilessReason } from '../../core/http/wire-contracts.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -208,6 +209,9 @@ function contentCodingOpener(coding: string): ContentCodingOpener | null {
 
 /** Bytes a declared content coding rejects: a fact about the body, unlike a wire failure. */
 export class ContentDecodeError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'ContentDecodeError')
+  }
   readonly code: string
   constructor(coding: string, cause: Error) {
     super(`Response body is not valid ${coding}: ${cause.message}`, { cause })

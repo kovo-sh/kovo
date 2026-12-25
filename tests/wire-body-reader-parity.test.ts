@@ -5,14 +5,13 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { get, request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import {
-  createServer,
-  get,
-  request,
-  type IncomingHttpHeaders,
-  type IncomingMessage,
-} from 'node:http'
-import { createServer as createH2Server, connect as h2Connect } from 'node:http2'
+  createServer as createH2Server,
+  connect as h2Connect,
+  type Http2Server,
+  type ServerHttp2Stream,
+} from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import {
@@ -35,6 +34,7 @@ import {
 } from '../src/server/boundary/transport/transport-h2.ts'
 import type { WireBodyCapture } from '../src/server/core/http/wire-contracts.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
 interface Served {
   status?: number
@@ -57,31 +57,28 @@ const coded = (coding: string, chunks: readonly Buffer[], type = 'application/js
 
 async function serve(t: TestContext, served: Served) {
   const status = served.status ?? 200
-  const h1 = createServer((req, res) => {
+  const { port } = await listenDisposable(t, (req, res) => {
     req.resume()
     res.writeHead(status, served.headers ?? {})
     for (const chunk of served.chunks) res.write(chunk)
     res.end()
   })
-  const h2 = createH2Server()
-  h2.on('stream', stream => {
+  const h2: Http2Server & { closeAllConnections?: () => void } = createH2Server()
+  h2.on('stream', (stream: ServerHttp2Stream) => {
     stream.on('error', () => {}) // the reader cancels cut bodies
     stream.respond({ ':status': status, ...served.headers })
     if (stream.destroyed || stream.writableEnded) return
     for (const chunk of served.chunks) stream.write(chunk)
     stream.end()
   })
-  h1.listen(0, '127.0.0.1')
   h2.listen(0, '127.0.0.1')
-  await Promise.all([once(h1, 'listening'), once(h2, 'listening')])
+  await once(h2, 'listening')
   const session = h2Connect(`http://127.0.0.1:${(h2.address() as AddressInfo).port}`)
   t.after(() => {
     session.destroy()
-    h1.closeAllConnections()
-    h1.close()
+    h2.closeAllConnections?.()
     h2.close()
   })
-  const port = (h1.address() as AddressInfo).port
 
   const readH1 = (cap: number, whole: number | null, method: string) =>
     new Promise<{ capture: WireBodyCapture; headers: IncomingHttpHeaders }>((resolve, reject) => {
@@ -316,14 +313,10 @@ test('a body under the cap is complete; past it is a cut prefix, whole only for 
 
 test('a connection lost mid-body rejects: a wire failure is never a capture', async t => {
   const wire = gzipSync(TEXT)
-  const server = createServer((_req, res) => {
+  const { port } = await listenDisposable(t, (_req, res) => {
     res.writeHead(200, { 'content-encoding': 'gzip', 'content-length': String(wire.length) })
     res.write(wire.subarray(0, 30), () => res.destroy())
   })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => server.close())
-  const { port } = server.address() as AddressInfo
   const outcome = new Promise<WireBodyCapture>((resolve, reject) => {
     get({ host: '127.0.0.1', port, agent: false }, (res: IncomingMessage) => {
       let done = false

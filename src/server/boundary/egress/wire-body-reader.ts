@@ -94,8 +94,7 @@ function readFiniteBody(read: WireBodyRead, decoding: ResponseBodyDecoding): voi
   read.trackDecomp?.(decoder)
   const source: NodeJS.ReadableStream = decoder ?? wire
   // Limit 0 stops an unsupported body at its first byte.
-  const readLimit =
-    decoding.kind === 'unsupported' ? 0 : Math.max(cap, read.wholeBodyMaxBytes ?? 0)
+  const readLimit = decoding.kind === 'unsupported' ? 0 : Math.max(cap, read.wholeBodyMaxBytes ?? 0)
   const chunks: Buffer[] = []
   let total = 0
   /** The wire was cancelled at `readLimit`: what was read is a prefix of the body. */
