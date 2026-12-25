@@ -3,6 +3,7 @@
  * the coding swarm (`coding-swarm/index.ts`) consumes. Contract types only: callers import implementations from their
  * source modules directly (no barrel re-exports).
  */
+import type { Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-seam-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
@@ -112,7 +113,7 @@ export interface V9Option7ExecutionSeam {
    */
   readonly v9AdjudicatorTransportOf: (
     deadline: RunDeadline,
-    signal: AbortSignal,
+    signal: Phase2AbortSignal,
   ) => V9BrokerHttpTransport
   readonly v9WebSocketTransport?: V9WebSocketTransport | null
   /** The run's real broker-proxied `ScopedBrowser`, grant-bound to the approved origins (`bindScopedBrowserGrant`). */

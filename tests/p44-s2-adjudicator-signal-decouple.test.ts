@@ -10,6 +10,7 @@
  *      handle each cut a GET that is already on the wire, and no later one is sent;
  *   3. a run that is no longer this session's (stopped before its deadline, paused, resumed) is never read.
  */
+import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
@@ -94,7 +95,10 @@ async function endedScan(t: TestContext, maxDurationMs = 60_000) {
       nowMs: session.graph.runtime.wallNow,
     })
   const openWall = (signal: AbortSignal, maxWallMs = WALL_MS): ReviewWall => {
-    const wall = openReviewWall({ signal, runtime: session.graph.runtime }, maxWallMs)
+    const wall = openReviewWall(
+      { signal: brandPhase2AbortSignal(signal), runtime: session.graph.runtime },
+      maxWallMs,
+    )
     t.after(wall.end)
     return wall
   }

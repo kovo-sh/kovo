@@ -10,6 +10,7 @@
  *   7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool;
  *   8. the pass wall is monotonic in the lead count within the registered ceiling.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -82,7 +83,7 @@ async function pinnedRepo(t: TestContext): Promise<{ dir: string; repo: PinnedRe
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  const pin = await pinRepoIntake(root, join(dir, 'pins'), new AbortController().signal)
+  const pin = await pinRepoIntake(root, join(dir, 'pins'), livePhase2Signal())
   assert.equal(pin.kind, 'pinned')
   return { dir: root, repo: (pin as Extract<typeof pin, { kind: 'pinned' }>).repo }
 }
@@ -289,7 +290,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
       config: { kind: 'run_pool' },
       repo,
       leadCount: 2,
-      signal: new AbortController().signal,
+      signal: livePhase2Signal(),
       deadlineMs: Date.now() + 1_000,
       maxWallMs: 1_000,
     },

@@ -23,6 +23,7 @@
  * The candidate set is bounded by the ledger's registered transcript ceiling
  * (`LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges`); each send runs under the seam's registered budget.
  */
+import type { FramingHeaderSet } from '../../core/http/framing-headers.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { collectCollectionItemPrimaryIds } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
@@ -208,7 +209,7 @@ const sharedPrefix = (a: readonly string[], b: readonly string[]): number => {
 export interface RecordedRead extends RecordedRequestExchange {
   readonly persona: string
   /** The framing a replay carries (`null`: ambiguous, so the read is never replayed; it still calibrates). */
-  readonly framingHeaders: ReplayHop['framingHeaders'] | null
+  readonly framingHeaders: FramingHeaderSet | null
 }
 
 /**

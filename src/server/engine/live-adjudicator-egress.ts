@@ -6,6 +6,7 @@
  * limit (the pass deadline and review signal) and its own read scope. A state change keeps the scan's approval, which
  * fails closed once Phase 1's signal has aborted.
  */
+import type { Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { Grant } from '../boundary/transport/broker.ts'
 import type { Run } from '../store.ts'
 import type { V9BrokerHttpTransport } from './index.ts'
@@ -31,7 +32,11 @@ export function stoppedAtSessionDeadline(
 }
 
 /** The scan's grant, its reads bound to the review: the approved origins, while the run is this session's. */
-function reviewGrantOf(e: V9EgressCtx, sessionDeadlineMs: number, signal: AbortSignal): Grant {
+function reviewGrantOf(
+  e: V9EgressCtx,
+  sessionDeadlineMs: number,
+  signal: Phase2AbortSignal,
+): Grant {
   const { host, run } = e
   const admitted = new Set(
     run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin),
@@ -54,7 +59,7 @@ export function createV9AdjudicatorTransport(
   egress: V9EgressCtx,
   sessionDeadlineMs: number,
   passDeadline: RunDeadline,
-  signal: AbortSignal,
+  signal: Phase2AbortSignal,
 ): V9BrokerHttpTransport {
   return createV9BrokerTransport({
     ...egress,

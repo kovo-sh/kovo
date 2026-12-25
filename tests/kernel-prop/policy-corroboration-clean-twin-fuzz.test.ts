@@ -31,6 +31,7 @@
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
  * so the fuzzer provably exercises live code paths. Fixed seed; a failure prints the world seed for exact replay.
  */
+import { repoPath } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { bothRoles, offerOf, WIRE_ONLY } from '../helpers/review-offer.ts'
@@ -574,6 +575,7 @@ const verifiedChecks = (
     span: {
       spanId: `span-${i}`,
       ...c,
+      path: repoPath(c.path),
       commitSha: '0'.repeat(40),
       fileSha256: 'f'.repeat(64),
       spanSha256: 'a'.repeat(64),

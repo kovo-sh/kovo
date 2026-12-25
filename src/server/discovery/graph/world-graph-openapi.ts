@@ -2,6 +2,7 @@
  * Schema-only OpenAPI/Swagger document primitives for repo-declared specs: deployment base-prefix
  * resolution and per-document declared operations (names/keys only — zero raw values, bodies, or secrets).
  */
+import { posix } from 'node:path'
 import type { ParamLocation } from '../../../domain.ts'
 import { type BodyParamLocation, bodyParamLocationOfMediaType } from '../../core/http/body-media-location.ts'
 import { isHttpOperationMethodKey } from '../../core/http/openapi-document.ts'
@@ -20,27 +21,92 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
 }
 
-function resolveRef(root: Record<string, unknown>, schema: unknown, depth = 0): Record<string, unknown> | null {
-  const rec = asRecord(schema)
-  if (!rec) return null
-  if (typeof rec.$ref === 'string' && rec.$ref.startsWith('#/') && depth < 4) {
-    const parts = rec.$ref.slice(2).split('/').map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'))
-    let cur: unknown = root
-    for (const part of parts) {
-      const obj = asRecord(cur)
-      if (!obj || !(part in obj)) return rec
-      cur = obj[part]
-    }
-    return resolveRef(root, cur, depth + 1) ?? rec
+/** Where a document's relative-file `$ref`s are read from. */
+export type SpecDocumentSource =
+  /** One document with no repo around it (served body, stored reference): a file `$ref` never resolves. */
+  | { readonly kind: 'single_document' }
+  /** A repo file at `path`; `load` parses the referenced repo-relative file (`null`: refused or unparseable). */
+  | {
+    readonly kind: 'repo_file'
+    readonly path: string
+    readonly load: (path: string) => unknown
   }
-  return rec
+
+/** One parsed document `$ref` pointers are read against. */
+interface SpecDocument {
+  readonly root: unknown
+  readonly source: SpecDocumentSource
 }
 
-function extractSchemaPropertyKeys(root: Record<string, unknown>, schema: unknown, depth = 0): string[] {
-  const rec = resolveRef(root, schema, depth)
-  if (!rec) return []
+/** A schema object together with the document its own `$ref`s are relative to. */
+interface Located {
+  readonly doc: SpecDocument
+  readonly node: Record<string, unknown>
+}
+
+/** `$ref` resolution of one declared document: follows references and records each distinct one that resolves to nothing. */
+class RefResolver {
+  readonly unresolved = new Set<string>()
+
+  /** `value` with its `$ref` chain followed; a reference that resolves to nothing yields the object holding it. */
+  resolve(doc: SpecDocument, value: unknown, depth = 0): Located | null {
+    const node = asRecord(value)
+    if (!node) return null
+    if (typeof node.$ref !== 'string') return { doc, node }
+    const target = depth < 4 ? followRef(doc, node.$ref) : null
+    const resolved = target && this.resolve(target.doc, target.value, depth + 1)
+    if (resolved) return resolved
+    this.unresolved.add(`${doc.source.kind === 'repo_file' ? doc.source.path : ''}\n${node.$ref}`)
+    return { doc, node }
+  }
+}
+
+function percentDecoded(text: string): string | null {
+  try { return decodeURIComponent(text) } catch (error) {
+    if (error instanceof URIError) return null
+    throw error
+  }
+}
+
+/** RFC 6901 token unescape (`~1` before `~0`). */
+const pointerKey = (token: string): string => token.replaceAll('~1', '/').replaceAll('~0', '~')
+
+/** Target of one `$ref` (`#/pointer`, `file`, `file#/pointer`), or `null` when its document or pointer does not exist. */
+function followRef(doc: SpecDocument, ref: string): { readonly doc: SpecDocument; readonly value: unknown } | null {
+  const hash = ref.indexOf('#')
+  const file = hash < 0 ? ref : ref.slice(0, hash)
+  const target = file === '' ? doc : referencedDocument(doc.source, file)
+  const pointer = hash < 0 ? '' : ref.slice(hash + 1)
+  if (!target || (pointer !== '' && !pointer.startsWith('/'))) return null
+  let value = target.root
+  for (const raw of pointer.split('/').slice(1)) {
+    const holder = asRecord(value)
+    const verbatim = pointerKey(raw)
+    // A pointer in a URI fragment is percent-encoded (`#/~1users~1%7Bid%7D`); a key spelled verbatim wins.
+    const key = holder && !Object.hasOwn(holder, verbatim)
+      ? pointerKey(percentDecoded(raw) ?? raw)
+      : verbatim
+    if (!holder || !Object.hasOwn(holder, key)) return null
+    value = holder[key]
+  }
+  return { doc: target, value }
+}
+
+/** The repo document a relative-file reference names; a URL, an absolute path or one escaping the repo root never resolves. */
+function referencedDocument(source: SpecDocumentSource, file: string): SpecDocument | null {
+  const relative = percentDecoded(file)
+  if (source.kind === 'single_document' || relative === null || relative.startsWith('/') || URL.canParse(file)) return null
+  const path = posix.join(posix.dirname(source.path), relative)
+  if (path === '..' || path.startsWith('../')) return null
+  const root = source.load(path)
+  return root === null ? null : { root, source: { ...source, path } }
+}
+
+function extractSchemaPropertyKeys(refs: RefResolver, doc: SpecDocument, schema: unknown, depth = 0): string[] {
+  const at = refs.resolve(doc, schema)
+  if (!at) return []
   const keys = new Set<string>()
-  const props = asRecord(rec.properties)
+  const props = asRecord(at.node.properties)
   if (props) {
     for (const key of Object.keys(props)) {
       const clean = wireName(key)
@@ -48,10 +114,10 @@ function extractSchemaPropertyKeys(root: Record<string, unknown>, schema: unknow
     }
   }
   for (const combiner of ['allOf', 'oneOf', 'anyOf']) {
-    const list = rec[combiner]
+    const list = at.node[combiner]
     if (!Array.isArray(list) || depth >= 3) continue
     for (const item of list) {
-      for (const key of extractSchemaPropertyKeys(root, item, depth + 1)) keys.add(key)
+      for (const key of extractSchemaPropertyKeys(refs, at.doc, item, depth + 1)) keys.add(key)
     }
   }
   return [...keys]
@@ -70,20 +136,27 @@ function swaggerConsumes(root: Record<string, unknown>, op: Record<string, unkno
   return typeof first === 'string' ? first : 'application/json'
 }
 
-function extractOperationBody(root: Record<string, unknown>, op: Record<string, unknown>): DeclaredOperationBody {
-  const reqBody = resolveRef(root, op.requestBody)
-  const content = asRecord(reqBody?.content)
-  if (content) {
+/** Request body of `op`, which `doc` declares; `root` is the entry document (its `consumes` is the default). */
+function extractOperationBody(
+  refs: RefResolver,
+  root: Record<string, unknown>,
+  doc: SpecDocument,
+  op: Record<string, unknown>,
+): DeclaredOperationBody {
+  const reqBody = refs.resolve(doc, op.requestBody)
+  const content = asRecord(reqBody?.node.content)
+  if (reqBody && content) {
     const mediaType = ['application/json', 'application/x-www-form-urlencoded'].find(m => asRecord(content[m]))
       ?? Object.keys(content)[0]
-    const keys = mediaType === undefined ? [] : extractSchemaPropertyKeys(root, asRecord(content[mediaType])?.schema)
+    const media = mediaType === undefined ? null : asRecord(content[mediaType])
+    const keys = extractSchemaPropertyKeys(refs, reqBody.doc, media?.schema)
     if (mediaType !== undefined && keys.length) return { keys, location: bodyParamLocationOfMediaType(mediaType) }
   }
   if (Array.isArray(op.parameters)) {
     for (const item of op.parameters) {
-      const rec = resolveRef(root, item)
-      if (rec?.in === 'body') {
-        const keys = extractSchemaPropertyKeys(root, rec.schema)
+      const param = refs.resolve(doc, item)
+      if (param?.node.in === 'body') {
+        const keys = extractSchemaPropertyKeys(refs, param.doc, param.node.schema)
         if (keys.length) return { keys, location: bodyParamLocationOfMediaType(swaggerConsumes(root, op)) }
       }
     }
@@ -213,23 +286,47 @@ export function isDeclaredRoutePathKey(rawPath: string): boolean {
   return DECLARED_PATH_KEY_RE.test(rawPath)
 }
 
-/** Declared operations of ONE parsed OpenAPI / Swagger document (same `$ref` / body-key primitives as the catalog). */
-export function declaredSpecDocumentOperations(root: Record<string, unknown>): DeclaredSpecDocumentOperation[] {
+/** Declared operations of one document, and how many of the `$ref`s they reach resolve to nothing. */
+export interface DeclaredSpecDocumentRead {
+  readonly operations: readonly DeclaredSpecDocumentOperation[]
+  /** Distinct unresolvable `$ref`s: each may hide a path item, parameter or body the document declares. */
+  readonly unresolvedPathRefs: number
+}
+
+/** Declared operations of ONE parsed document with no repo around it (same reader as {@link readDeclaredSpecDocument}). */
+export function declaredSpecDocumentOperations(root: Record<string, unknown>): readonly DeclaredSpecDocumentOperation[] {
+  return readDeclaredSpecDocument(root, { kind: 'single_document' }).operations
+}
+
+/** Read one OpenAPI / Swagger document, following the local and relative-file `$ref`s `source` can resolve. */
+export function readDeclaredSpecDocument(
+  root: Record<string, unknown>,
+  source: SpecDocumentSource,
+): DeclaredSpecDocumentRead {
   const out: DeclaredSpecDocumentOperation[] = []
+  const refs = new RefResolver()
   const { basePrefix } = resolveOpenApiServerMount(root)
-  for (const [rawPath, rawItem] of Object.entries(asRecord(root.paths) ?? {})) {
-    // A Path Item may be a local `$ref` (OpenAPI 3.1 `components/pathItems`): read the operations it points at.
-    const pathItem = resolveRef(root, rawItem)
-    if (!isDeclaredRoutePathKey(rawPath) || !pathItem) continue
+  // `paths` itself may be split out (`paths: { $ref: ./paths.yaml }`).
+  const paths = refs.resolve({ root, source }, root.paths)
+  for (const [rawPath, rawItem] of Object.entries(paths?.node ?? {})) {
+    if (!paths || !isDeclaredRoutePathKey(rawPath)) continue
+    // A Path Item may be a `$ref` (OpenAPI 3.1 `components/pathItems`, or its own file): read what it points at.
+    const item = refs.resolve(paths.doc, rawItem)
+    if (!item) continue
+    const { doc, node: pathItem } = item
     const routePath = joinOpenApiBasePrefix(basePrefix, rawPath)
     for (const [rawMethod, rawOp] of Object.entries(pathItem)) {
       const method = rawMethod.toUpperCase()
-      const op = asRecord(rawOp)
-      if (!isHttpOperationMethodKey(rawMethod.toLowerCase()) || !op) continue
+      if (!isHttpOperationMethodKey(rawMethod.toLowerCase())) continue
+      // Splitting tools also reference single operations (`get: { $ref: ./get-user.yaml }`).
+      const at = refs.resolve(doc, rawOp)
+      if (!at) continue
+      const op = at.node
       const params: DeclaredSpecParam[] = []
-      for (const list of [pathItem.parameters, op.parameters]) {
-        for (const item of Array.isArray(list) ? list : []) {
-          const rec = resolveRef(root, item)
+      for (const scope of [item, at]) {
+        const list = scope.node.parameters
+        for (const entry of Array.isArray(list) ? list : []) {
+          const rec = refs.resolve(scope.doc, entry)?.node
           const name = typeof rec?.name === 'string' ? wireName(rec.name) : ''
           const location = typeof rec?.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, rec.in)
             ? DECLARED_PARAM_LOCATIONS[rec.in] : undefined
@@ -238,10 +335,10 @@ export function declaredSpecDocumentOperations(root: Record<string, unknown>): D
       }
       const security = op.security !== undefined ? op.security : root.security
       const securitySchemes = [...new Set((Array.isArray(security) ? security : []).flatMap(s => Object.keys(asRecord(s) ?? {})))]
-      const body = extractOperationBody(root, op)
+      const body = extractOperationBody(refs, root, at.doc, op)
       const bodyFields = { bodyKeys: body.keys, bodyLocation: body.location }
       out.push({ rawPath, routePath, method, params, ...bodyFields, securitySchemes })
     }
   }
-  return out
+  return { operations: out, unresolvedPathRefs: refs.unresolved.size }
 }

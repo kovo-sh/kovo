@@ -13,6 +13,7 @@
  * It imports no tier's verdict, gate or store (`scripts/static-invariants/tier3-source-evidence-isolation.mts`): the
  * caller passes its brief and submission handling in, and settles the returned end itself.
  */
+import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
 import {
@@ -88,25 +89,25 @@ export function reviewEvent(
 
 /** One pass's own wall: its signal aborts at the registered wall, at the run's abort, or when the pass ends. */
 export interface ReviewWall {
-  readonly signal: AbortSignal
+  readonly signal: Phase2AbortSignal
   readonly deadlineMs: number
   readonly end: () => void
 }
 
 /** Start the review's one wall now. */
 export function openReviewWall(
-  graph: Pick<ReviewerSession['graph'], 'signal' | 'runtime'>,
+  parent: Pick<ReviewerSession['graph'], 'runtime'> & { readonly signal: Phase2AbortSignal },
   maxWallMs: number,
 ): ReviewWall {
   const wall = new AbortController()
-  const deadlineMs = graph.runtime.wallNow() + maxWallMs
-  const timer = graph.runtime.schedule(
+  const deadlineMs = parent.runtime.wallNow() + maxWallMs
+  const timer = parent.runtime.schedule(
     maxWallMs,
     () => wall.abort(new Error('Post-loop review wall budget exhausted')),
     'ref',
   )
   return {
-    signal: AbortSignal.any([graph.signal, wall.signal]),
+    signal: brandPhase2AbortSignal(AbortSignal.any([parent.signal, wall.signal])),
     deadlineMs,
     end: () => {
       timer.dispose()
@@ -136,7 +137,7 @@ export interface ReviewPassWindow {
   /** The pinned intake commit the pass resolves citations at. */
   readonly repo: PinnedRepo
   readonly leadCount: number
-  readonly signal: AbortSignal
+  readonly signal: Phase2AbortSignal
   readonly deadlineMs: number
   readonly maxWallMs: number
 }
@@ -269,7 +270,7 @@ export interface AttorneyKovoRunCall {
   /** The review pass wall's epoch deadline: the round's wall clock and the adjudicator egress run limit. */
   readonly passDeadlineMs: number
   /** The review pass wall's own signal: the adjudicator egress aborts on it (`signal` is this conversation's). */
-  readonly passSignal: AbortSignal
+  readonly passSignal: Phase2AbortSignal
   readonly nowMs: () => number
 }
 

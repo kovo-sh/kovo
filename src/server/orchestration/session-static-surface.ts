@@ -154,6 +154,7 @@ export function buildSessionStaticSurface(
     routeIrTruncated: (routeIrStage.value?.truncated.length ?? 0) > 0,
     // Counts-only walk coverage (`emptyReason` tells a no-spec-file repo from a degraded walk); null when degraded.
     routeIrCoverage: routeIrStage.value?.coverage ?? null,
+    routeIrUnresolvedPathRefs: routeIrStage.value?.diagnostics.unresolvedPathRefs ?? null,
     sdlOperations: surface.diskSdlOperations.length,
     sdlTruncated: sdlStage.value?.truncated ?? false,
     ...labProvisioningCounts(lab),

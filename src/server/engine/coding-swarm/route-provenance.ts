@@ -8,7 +8,7 @@
  *     (`unprobedRoutesByOriginOf`), so a reader tells a repo or source spelling from one the live deployment showed.
  */
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
-import { operationTemplateOf } from './prove-rejection-disposition.ts'
+import { operationTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import type { UnprobedRoutesByOrigin } from './root-route-probe-coverage.ts'
 import { assertNever } from './seam-contracts.ts'

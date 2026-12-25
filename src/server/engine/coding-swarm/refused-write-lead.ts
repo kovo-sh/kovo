@@ -6,6 +6,7 @@
  * later method-exact confirmation settles it. Raw method + route shape + host fork fact only (no verdict, no gate); an
  * identical refusal is deduplicated by the board's lead key.
  */
+import { parseCanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type {
@@ -150,7 +151,9 @@ export function refusedWriteLeadSink(
     refusedWrite(method, routeShape, fork) {
       frontier.register(method, routeShape)
       if (board.isDisposed()) return counter('board.refused_write_after_dispose')
-      const anchor = { route: `${method} ${routeShape}`, oracle: null }
+      const route = parseCanonicalOperationKey(`${method} ${routeShape}`)
+      if (route === null) throw new Error(`refused write '${routeShape}' is not a rooted path`)
+      const anchor = { route, oracle: null }
       const post = board.postLead(
         workerId,
         routeShape,

@@ -24,7 +24,7 @@ import { stripNamedSecrets } from './exchange-custody-helpers.ts'
 import type { LiveRunGraph } from './live-bootstrap.ts'
 
 export interface EgressDispatchScope {
-  readonly host: Pick<LiveRunGraph, 'storage' | 'broker' | 'signal'>
+  readonly host: Pick<LiveRunGraph, 'storage' | 'broker'> & { readonly signal: AbortSignal }
   readonly run: { readonly id: string }
   readonly assignmentId: string
   readonly grant: Grant

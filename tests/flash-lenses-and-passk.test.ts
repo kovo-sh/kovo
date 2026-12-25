@@ -6,6 +6,7 @@
  *   2. When one attempt of a group confirms, the host posts an `attempt_group` fact to the running siblings and Root.
  *   3. `finish_scan` stays ungated (`FINISH-SCAN-POLICY: a`): no attempt / lead state holds it.
  */
+import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -155,7 +156,7 @@ describe('pass@k attempt slots', () => {
     const { spawn, board, launched } = harness()
     board.postNote('w9', 'plain note')
     board.postLead('w9', 'src/items', 'owner check skipped', {
-      route: 'GET /items/1',
+      route: operationKey('GET /items/1'),
       oracle: 'bola',
     })
     board.postLead('w9', 'src/items', 'free-text hunch')

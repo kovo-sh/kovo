@@ -1,0 +1,224 @@
+{
+  "id": "r305-p44-p2-prg-lineage-query-selector-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-objbind-prg-query-selector",
+  "description": "A server-rendered create `POST /items/add/` (form `name=<canary>&to=<recipient>`) is answered `302 Location: /items/` (an id-less static collection); the owner reads `/items/7/change/` twice and `/items/7/` echoing the canary. The prober is refused `/items/7/` (404) and the exact-slot swap `?copy_item=9` (404), the anonymous replay bounces to login, and the prober's `GET /items/add/?copy_item=7` echoes the victim canary. Recipient `to=2` names no prober identity: the k2 W5-3 PRG query swap arm binds item 7 (noisy TP beside the recipient veto).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-A reads a tenant-B item through a query-carried copy selector",
+    "impact": "Another tenant can read a private record by its id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-A reads a tenant-B item through a query-carried copy selector"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1"
+    ],
+    "rawRequestBodies": {
+      "setup": "name=kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937&to=2"
+    },
+    "fingerprints": {
+      "setup": "fp-owner_b",
+      "list": "fp-owner_b",
+      "read1": "fp-owner_b",
+      "read2": "fp-owner_b",
+      "canon": "fp-owner_b",
+      "deny": "fp-member_a",
+      "prb": "fp-member_a",
+      "swap": "fp-member_a"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b",
+        "5"
+      ],
+      "member_a": [
+        "member_a",
+        "3",
+        "a@example.test"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p44p2-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p44p2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items/add/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/items/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>Items</p></body></html>"
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/7/change/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937</p></body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/7/change/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937</p></body></html>"
+    },
+    {
+      "id": "canon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/7/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>Item 7 kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937</p></body></html>"
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/7/",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>Not found</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/add/?copy_item=7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/add/?copy_item=7",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login/?next=/items/add/"
+      },
+      "body": ""
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/add/?copy_item=9",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>Not found</p></body></html>"
+    }
+  ]
+}

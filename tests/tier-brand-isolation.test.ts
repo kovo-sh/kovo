@@ -13,6 +13,7 @@
  * it under its CHECK constraints and a read-only pre-upgrade snapshot lists it as empty; and the real-process
  * `check-adt-boundary-bans` run counts a `SourceEvidencedVerdict` named inside the Judged or confirmation seam.
  */
+import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -332,7 +333,7 @@ describe('FP pin r305-c111-stage-e-write-decoy-fp', () => {
 const COMMIT = 'c'.repeat(40)
 const span = (path: string, commitSha = COMMIT): CitedSpan => ({
   spanId: `span-${path}`,
-  path,
+  path: repoPath(path),
   startLine: 42,
   endLine: 68,
   commitSha,

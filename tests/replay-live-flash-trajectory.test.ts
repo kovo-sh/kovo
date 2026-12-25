@@ -5,6 +5,7 @@
  * `--fail-on-regression`); corrupt / truncated inputs are counted, never fabricated; and the judge pass runs end to
  * end with the `$0` stub and with an argv attorney subprocess.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -302,7 +303,7 @@ describe('replay-live-flash-trajectory', { concurrency: true }, () => {
       cli(t, ['--run-dir', root, '--judge-mode', 'stub']),
       cli(t, ['--run-dir', root, '--judge-mode', 'argv', '--repo', repo]),
     ])
-    const pin = await pinRepoIntake(repo, tmpdir(), new AbortController().signal)
+    const pin = await pinRepoIntake(repo, tmpdir(), livePhase2Signal())
     assert.equal(pin.kind, 'pinned')
     const stub = (cites: Parameters<typeof stubAttorney>[0]) =>
       replay({

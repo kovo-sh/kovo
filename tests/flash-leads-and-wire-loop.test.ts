@@ -8,6 +8,7 @@
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones post once with a `--from r<N>` handle (host
  *      `wire_fact` lead + durable source lead), and `proveDispositionOf` verdicts retire them run-wide.
  */
+import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -112,7 +113,7 @@ describe('D1–D7 lead pipeline', () => {
     assert.equal(again.event.seq, first.event.seq)
     assert.ok(counters.includes('board.lead_duplicate'))
     const routed = board.postLead('w9', 'src/billing', 'refund lacks tenant scope', {
-      route: 'post /refunds/42',
+      route: operationKey('post /refunds/42'),
       oracle: null,
     })
     assert.equal(routed.kind, 'posted', 'a different route is a different lead')

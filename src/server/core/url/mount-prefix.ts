@@ -4,12 +4,9 @@
  * the root `GET /` redirect. Pure literal-segment arithmetic: no regex, no framework vocabulary, no config parser.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import {
-  isPlaceholderSegment,
-  normalizeRouteShape,
-  type NumericMount,
-} from '../coverage/obligation-priority.ts'
+import { normalizeRouteShape, type NumericMount } from '../coverage/obligation-priority.ts'
 import { isNumericSegment } from './id-segment-shape.ts'
+import { isPlaceholderSegment } from './route-template.ts'
 
 /**
  * One piece of base-prefix evidence: a live non-404 same-origin path shape, an attested persona auth pathname, the

@@ -313,8 +313,10 @@ export function buildV9LiveSeam(
   }
   const v9Transport = createV9BrokerTransport(egress)
   // The Tier 2 adjudicator's own run limit and read scope; budget, breaker and fact log stay the scan's.
-  const v9AdjudicatorTransportOf = (deadline: RunDeadline, signal: AbortSignal) =>
-    createV9AdjudicatorTransport(egress, deadlineMs, deadline, signal)
+  const v9AdjudicatorTransportOf: V9Option7ExecutionSeam['v9AdjudicatorTransportOf'] = (
+    deadline,
+    signal,
+  ) => createV9AdjudicatorTransport(egress, deadlineMs, deadline, signal)
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
   // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
   const workerShellPool: WorkerShellPool | null = host.backend

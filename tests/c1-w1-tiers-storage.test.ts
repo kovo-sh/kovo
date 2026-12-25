@@ -5,6 +5,7 @@
  *   - rows recorded before the `exported_tier` column (or in a read-only pre-upgrade store) export as Tier 2;
  *   - seam `loadRunReviewedLeads` -> SARIF / `leads.json` / `summary.json` / RPC agree, and Tier 2 / 3 alone exit 0.
  */
+import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -82,7 +83,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
           kind: 'verified',
           span: {
             spanId: 'span-1',
-            path: 'src/notes.ts',
+            path: repoPath('src/notes.ts'),
             startLine: 3,
             endLine: 9,
             commitSha: 'c'.repeat(40),

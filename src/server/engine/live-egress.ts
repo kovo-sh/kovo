@@ -2,6 +2,7 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
+import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import { egressUniverseOf, feedDisposableObjects } from './live-egress-disposable.ts'
 import {
@@ -162,7 +163,10 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly hopCustody: HopCustody
 }
 export interface V9EgressCtx {
-  readonly host: LiveRunGraph
+  /** The run graph on the signal of the phase this egress serves (the scan's own, or the review's). */
+  readonly host: Omit<LiveRunGraph, 'signal'> & {
+    readonly signal: Phase1AbortSignal | Phase2AbortSignal
+  }
   readonly run: Run
   readonly assignmentId: string
   readonly grant: Grant
@@ -215,7 +219,9 @@ function graphqlMountIndexOf(
 const hasHeaderCI = (h: Readonly<Record<string, string>>, targetLower: string): boolean =>
   Object.keys(h).some(k => k.toLowerCase() === targetLower)
 
-type RunLimitHost = Pick<LiveRunGraph, 'signal' | 'storage' | 'runtime'>
+type RunLimitHost = Pick<V9EgressCtx['host'], 'storage' | 'runtime'> & {
+  readonly signal: AbortSignal
+}
 /**
  * The run deadline an egress hop enforces: a fixed epoch-ms deadline, or a live accessor (e.g. the turn driver's
  * provider-stall-credited `effectiveDeadlineMs`) re-read on every check so credited stalls extend the egress horizon.

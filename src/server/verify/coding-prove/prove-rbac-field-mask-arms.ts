@@ -10,6 +10,7 @@
  *     the exact target around the probe; only a missing after read is sent. Behind a redacted mask (`****ab`) the
  *     prober's own post-probe read of the target is sent too, unless the round already holds one.
  */
+import { NO_FRAMING_HEADERS } from '../../core/http/framing-headers.ts'
 import type { IntraTenantRbacInput } from '../../kernel/index.ts'
 import {
   resolveWriteFieldMaskPremise,
@@ -64,7 +65,7 @@ async function readAs(
     brokeredReadRequest({
       origin: target.origin,
       pathAndQuery: target.pathAndQuery,
-      framingHeaders: [],
+      framingHeaders: NO_FRAMING_HEADERS,
       credKey,
       timeoutMs,
     }),

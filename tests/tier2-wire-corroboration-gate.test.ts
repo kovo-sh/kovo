@@ -7,6 +7,7 @@
  *   3. a CSRF `403` is no peer denial (FC-9);
  *   4. a rejection the wire cannot carry further keeps its ordinary `REJECTED` verdict, hint and recipe.
  */
+import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -178,7 +179,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   }
   const span = {
     spanId: 'x',
-    path: 'src/a.ts',
+    path: repoPath('src/a.ts'),
     startLine: 1,
     endLine: 1,
     commitSha: 'c',

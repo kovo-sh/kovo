@@ -12,6 +12,7 @@
  *   6. Hostile loopback target (prompt injection, 302 loops, gzip bomb, slowloris, NUL / invalid UTF-8, metadata /
  *      loopback redirects) through RequestBroker + the production seam's CodingProveHost + policy-corroboration.
  */
+import { livePhase2Signal } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -1446,7 +1447,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     writeFileSync(join(repoDir, 'server.js'), `// notes handler\n${handler}\n`)
     writeFileSync(join(repoDir, 'README.md'), '# Notes\nEvery note is private to its tenant.\n')
     writeFileSync(join(repoDir, '.env'), 'TOKEN=synthetic\n')
-    const pin = await pinRepoIntake(repoDir, pinDir, new AbortController().signal)
+    const pin = await pinRepoIntake(repoDir, pinDir, livePhase2Signal())
     assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
     try {
       const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, pin.repo, decoded.reply.citations)

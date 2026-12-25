@@ -93,6 +93,11 @@ export interface RouteIRTruncation {
 export interface RouteIRDiagnostics {
   /** Documents carrying an OpenAPI / Swagger version marker that did not parse into a `paths` document. */
   readonly parseFailures: number
+  /**
+   * Distinct `$ref`s, per document, that the declared operations reach but nothing resolves: a missing pointer, a URL,
+   * a file outside the walk (out of root, symlink, over a ceiling), or any file reference of an in-memory document.
+   */
+  readonly unresolvedPathRefs: number
 }
 
 /**

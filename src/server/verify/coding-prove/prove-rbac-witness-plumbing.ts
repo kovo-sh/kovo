@@ -30,11 +30,15 @@ import {
   BROKER_OWNED_HEADERS,
   isNonCredentialShapingHeader,
 } from '../../core/http/credential-headers.ts'
+import {
+  framingHeadersOf,
+  NO_FRAMING_HEADERS,
+  type FramingHeaderSet,
+} from '../../core/http/framing-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   exchangeAuthHeaderPredicate,
-  isVolatileTransportHeader,
   repeatsHeaderName,
 } from '../../kernel/support/request-credentials.ts'
 import {
@@ -54,8 +58,8 @@ export interface AliveProbeBudget {
 export interface ReplayHop {
   readonly method: string
   readonly pathAndQuery: string
-  /** The request framing: its non-credential, non-volatile request header pairs (names unique case-folded). */
-  readonly framingHeaders: readonly (readonly [string, string])[]
+  /** The request framing (names unique case-folded). */
+  readonly framingHeaders: FramingHeaderSet
   /** The verbatim recorded request body (`null`: body-less). */
   readonly body: string | null
 }
@@ -135,19 +139,6 @@ function denialOf(
     : null
 }
 
-/** Header pairs minus credential (`isCredential`) and volatile transport names, sorted by name. */
-export function framingHeadersOf(
-  headers: ReplayableRequest['requestHeaders'],
-  isCredential: (lowerName: string) => boolean,
-): readonly (readonly [string, string])[] {
-  return Object.entries(headers ?? {})
-    .filter(([k]) => {
-      const lower = k.trim().toLowerCase()
-      return lower.length > 0 && !isCredential(lower) && !isVolatileTransportHeader(lower)
-    })
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-}
-
 /**
  * The framing a recorded read is re-sent with, possibly under ANOTHER principal: {@link framingHeadersOf} minus every
  * header that belongs to the recorded sender's session. `ledger`: a ledger snapshot, whose vault-attested header values
@@ -157,17 +148,18 @@ export function framingHeadersOf(
 export function replayFramingOf(
   headers: ReplayableRequest['requestHeaders'],
   source: 'ledger' | 'round',
-): ReplayHop['framingHeaders'] | null {
+): FramingHeaderSet | null {
   if (repeatsHeaderName({ requestHeaders: headers ?? {} })) return null
   const isAuth = exchangeAuthHeaderPredicate({ attestedAuthHeaders: [] })
   return framingHeadersOf(
     headers,
-    lower =>
+    (lower, value) =>
       isAuth(lower) ||
+      isAttestedAuthDigest(value) ||
       BROKER_OWNED_HEADERS.has(lower) ||
       ANTI_FORGERY_HEADER_NAMES.includes(lower) ||
       (source === 'round' && !isNonCredentialShapingHeader(lower)),
-  ).filter(([, value]) => !isAttestedAuthDigest(value))
+  )
 }
 
 /** One host-minted `RoleOrderWitness` arm: `superiorCredKey`'s send of the actor arm `mirrorOf`'s exact request. */
@@ -355,7 +347,10 @@ function selfReadOf(
       )
   const pathAndQuery = target || read?.pathAndQuery
   if (!pathAndQuery) return null
-  return { pathAndQuery, framingHeaders: replayFramingOf(read?.requestHeaders, 'ledger') ?? [] }
+  return {
+    pathAndQuery,
+    framingHeaders: replayFramingOf(read?.requestHeaders, 'ledger') ?? NO_FRAMING_HEADERS,
+  }
 }
 
 /**
@@ -445,7 +440,7 @@ export async function ensureMarkupAliveTriad(input: {
   const { budget } = input
   if (!Number.isFinite(budget.timeoutMs) || budget.timeoutMs <= 0)
     return { kind: 'unavailable', reason: 'invalid_budget' }
-  const framingHeaders = replayFramingOf(input.alive.requestHeaders, 'ledger') ?? []
+  const framingHeaders = replayFramingOf(input.alive.requestHeaders, 'ledger') ?? NO_FRAMING_HEADERS
   const sent: RecordedRequestExchange[] = []
   for (const credKey of [input.peerCredKey, input.actorCredKey]) {
     const out = await sendWithinBudget(

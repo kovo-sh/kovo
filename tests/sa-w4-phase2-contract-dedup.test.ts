@@ -8,6 +8,7 @@
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
  */
+import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -334,7 +335,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
         close: async () => undefined,
         spendUsd: () => 0,
       })),
-    graph.signal,
+    brandPhase2AbortSignal(graph.signal),
   )
   assert.ok(review !== null)
   await review

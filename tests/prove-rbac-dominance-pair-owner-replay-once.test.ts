@@ -5,6 +5,7 @@
  * owner is refused (`denied`) and the round stays unresolved. The one re-send is P31: a served listing is refreshed once
  * per probed item it omits.
  */
+import { NO_FRAMING_HEADERS } from '../src/server/core/http/framing-headers.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
@@ -237,7 +238,7 @@ test('a served listing is refreshed once per item it omits; a carried item and a
   }
   const runScope = {}
   const replay = async (purpose: ReplayPurpose) => {
-    const read = { pathAndQuery: COLLECTION, framingHeaders: [] }
+    const read = { pathAndQuery: COLLECTION, framingHeaders: NO_FRAMING_HEADERS }
     const base = { runScope, port, origin: ORIGIN, owner: 'owner', read }
     return (await replayReadAsOwner({ ...base, purpose })).kind
   }

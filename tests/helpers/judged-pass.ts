@@ -3,6 +3,7 @@
  * (`startPostLoopReview`: plan, pin the intake once, run, release): the external model is the only thing a caller
  * replaces.
  */
+import { brandPhase2AbortSignal } from '../../src/server/core/lifecycle/phase-signals.ts'
 import { startPostLoopReview } from '../../src/server/orchestration/run-session-close.ts'
 import {
   startTier2JudgedPass,
@@ -29,5 +30,5 @@ export const runJudgedPass = (
       confirmedOperations: createConfirmedOperationLedger(),
     },
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
-    session.graph.signal,
+    brandPhase2AbortSignal(session.graph.signal),
   )

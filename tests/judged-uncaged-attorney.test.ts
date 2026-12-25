@@ -8,6 +8,8 @@
  *      `HEAD` moved mid-call never verify; comment / Markdown lines are rejected; code, YAML and annotations verify;
  *   4. a Judged verdict is persisted only to `policy_corroborated_assessments` with `ciExitPolicy === 0`.
  */
+import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { bothRoles } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
@@ -88,7 +90,7 @@ function commit(repo: string, message: string): void {
 }
 
 const pinned = async (repo: string): Promise<PinnedRepo> => {
-  const pin = await pinRepoIntake(repo, tmpdir(), new AbortController().signal)
+  const pin = await pinRepoIntake(repo, tmpdir(), livePhase2Signal())
   assert.equal(pin.kind, 'pinned')
   return (pin as Extract<typeof pin, { kind: 'pinned' }>).repo
 }
@@ -199,7 +201,7 @@ function judgedSession(
           return storage.event(id, kind, message, detail)
         },
       }),
-      signal: new AbortController().signal,
+      signal: brandPhase1AbortSignal(new AbortController().signal),
       backend: null,
       profiles: [],
     },

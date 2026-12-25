@@ -5,6 +5,7 @@
  * stand-ins are the outer model edge (a scripted attorney / checker reply) and the outer wire edge (the live
  * adjudicator's recorded responses). Each seal has a positive twin, so none holds by refusing everything.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
@@ -99,7 +100,7 @@ function committed(dir: string, files: Readonly<Record<string, string>>): string
 }
 
 async function pinned(t: TestContext, root: string, pins: string): Promise<PinnedRepo> {
-  const pin = await pinRepoIntake(root, pins, new AbortController().signal)
+  const pin = await pinRepoIntake(root, pins, livePhase2Signal())
   assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
   t.after(() => releaseRepoIntake(pin))
   return pin.repo
@@ -375,7 +376,7 @@ async function explore(adjudicator: PostWorkerAdjudicator): Promise<string> {
     leadId: 'lead-1',
     signal: new AbortController().signal,
     passDeadlineMs: Date.now() + 5_000,
-    passSignal: new AbortController().signal,
+    passSignal: livePhase2Signal(),
   })
 }
 
