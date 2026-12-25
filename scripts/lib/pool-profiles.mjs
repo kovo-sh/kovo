@@ -19,6 +19,8 @@
  *    `podman_rootless_delegated` node (never rootful); `trusted_rootful` kinds build repo-owned images and may use
  *    rootful Docker; `none` kinds need no container runtime (`kvm-cert` isolates in KVM VMs).
  *    `yieldsGateNodes` kinds never share a node with a live merge-gate lease (pool-gate-core-reserve `gateBusyRefusal`).
+ *    `cpuFloor` kinds never wait for CPU headroom alone: with every node short of it, they are placed on the least
+ *    loaded node whose other admission rules all pass (pool-cpu-floor.mts, decision reason `floor`).
  *  - LEASE_TTL_MS: cross-process placement lease TTL for EVERY job kind (pool-leases.json; dead owner trees
  *    are pruned sooner, live owners renew via `renewPlacementLease`).
  *  - DEFAULT_POOL: `local` (interactive desktop) + the three headless workers (kovo-worker-1..3): only the
@@ -53,6 +55,7 @@ const profile = (cores, burstCores, ramGb, caps = {}) =>
     headlessOnly: false,
     sandbox: 'none',
     yieldsGateNodes: false,
+    cpuFloor: false,
     ...caps,
   })
 
@@ -67,9 +70,10 @@ export const JOB_PROFILES = Object.freeze({
   /**
    * The merge train's own landing checks (kernel-check-offload R3-05 checks, merge-train-regen-registry row tools):
    * typecheck-sized, but placed in the `merge-gate` workload class (pool-admission-order `workloadClassOf`) so a
-   * landing's 2-core check is never held behind the gates it is landing between.
+   * landing's 2-core check is never held behind the gates it is landing between. `cpuFloor`: those gates are what
+   * saturates the pool, so a check that lacks only CPU headroom runs on the least loaded node instead of waiting.
    */
-  'merge-train-check': profile(2, 4, 8),
+  'merge-train-check': profile(2, 4, 8, { cpuFloor: true }),
   /** Builds the repo-owned kovo-worker image (trusted source; rootful Docker allowed). */
   'docker-build': profile(6, 8, 8, {
     requiresDocker: true,

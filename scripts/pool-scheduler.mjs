@@ -84,6 +84,7 @@ import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
 import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mts'
 import { formatCpuPressureRank } from './lib/pool-cpu-pressure-rank.mts'
+import { placeOnFloor } from './lib/pool-cpu-floor.mts'
 import { formatGateRank, idlePreferredGateNodes, rankGateRemotes } from './lib/pool-gate-rank.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
@@ -534,6 +535,8 @@ export function roleAdmittedNodes(nodes, jobKind) {
  * ahead of static checks (pool-admission-order, applied per node inside pool-headroom `selectNodeForProfile`).
  * `opts.priority` (fleet lane, default `normal`): a `critical` coding-worker / pre-enqueue-check / worker-gate pick
  * takes the P0 preemption path (lib/pool-scheduler-priority.mts `criticalPlacement`).
+ * A `cpuFloor` kind (`merge-train-check`) whose whole capable set lacks only CPU headroom is placed on the least loaded
+ * such node, reason `floor` (lib/pool-cpu-floor.mts), instead of waiting.
  */
 export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode = {}, opts = {}) {
   const { requiredCap, priority = 'normal', gateDemand = null, ...p0Rest } = opts
@@ -572,7 +575,7 @@ export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode
   // none admits (spill) or each already runs a gate (a concurrent sharded gate spreads, lib/pool-gate-rank.mts).
   const first = idlePreferredGateNodes(roles.preferred, inflightByNode)
   const roleFirst = first.length > 0 && first.length < capable.length ? decide(first) : null
-  const d = roleFirst?.action === 'place' ? roleFirst : decide(capable)
+  const d = roleFirst?.action === 'place' ? roleFirst : placeOnFloor(decide(capable), capable)
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 
