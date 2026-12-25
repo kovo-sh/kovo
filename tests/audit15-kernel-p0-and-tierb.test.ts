@@ -155,7 +155,8 @@ describe('Audit 15 finding 3: a ceiling-cut flatten credits no delta (A1) @kerne
   const wide = (extraLeading: boolean): Record<string, unknown> => {
     const o: Record<string, unknown> = {}
     if (extraLeading) o.aaa_note = 'benign added field'
-    for (let i = 0; i < KERNEL_JSON_WALK_MAX_NODES - 2; i++) o[`f${String(i).padStart(4, '0')}`] = 'v'
+    for (let i = 0; i < KERNEL_JSON_WALK_MAX_NODES - 2; i++)
+      o[`f${String(i).padStart(4, '0')}`] = 'v'
     o.is_admin = false
     return o
   }
