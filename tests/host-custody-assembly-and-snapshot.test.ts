@@ -137,16 +137,20 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const tokens = [inert.token, live.token, unsent.token]
     const before = port.snapshot(tokens, facts)
     assert.equal((await fetch(live.value)).status, 200)
+    const heldOf = (snapshot: typeof before, token: string) => {
+      const read = snapshot.custodyOf(token)
+      return read.kind === 'held' ? read.custody : assert.fail(read.reason)
+    }
     for (const t of [inert.token, live.token])
-      assert.equal(before.custodyOf(t)?.observedUntilMs, before.capturedAtMs)
+      assert.equal(heldOf(before, t).observedUntilMs, before.capturedAtMs)
     assert.deepEqual(before.callbacksOn(tokens), [], 'a snapshot never changes')
-    assert.deepEqual(before.custodyOf(live.token)?.hits, [])
+    assert.deepEqual(heldOf(before, live.token).hits, [])
     const after = port.snapshot(tokens, facts)
     assert.deepEqual(
       after.callbacksOn(tokens).map(c => c.token),
       [live.token],
     )
-    assert.equal(after.custodyOf(unsent.token), null, 'an unsent mint has no carrier custody')
+    assert.deepEqual(after.custodyOf(unsent.token), { kind: 'absent', reason: 'never_sent' })
     assert.throws(() => after.callbacksOn(['never-in-the-round']), /outside its round/)
   })
 
@@ -158,8 +162,8 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
     const log = trace(runId, inert.value, live.value)
     const watch = port.snapshot([], log.orderedExchanges()).custodyOf(live.token)
-    assert.ok(watch !== null)
-    assert.ok(watch.observedUntilMs >= Date.now() + BROKER_SKEW_MS - 1_000)
+    assert.ok(watch.kind === 'held')
+    assert.ok(watch.custody.observedUntilMs >= Date.now() + BROKER_SKEW_MS - 1_000)
   })
 })
 

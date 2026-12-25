@@ -38,6 +38,7 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { tokenShapeAlphabet } from '../../kernel/support/anti-abuse-readback-control.ts'
 import {
   foreignTokenLike,
+  readbackArmIds,
   sendCookieAblatedReadbackBracket,
 } from './prove-anti-abuse-readback-control.ts'
 import type { AntiAbuseDriveArm } from './prove-anti-abuse-wire-custody.ts'
@@ -155,7 +156,9 @@ async function driveRound(params: FormLoginDriveInput): Promise<FormLoginDriveRe
   const preflight = await sendSessionReadback(params, pre, jarA, null)
   if (typeof preflight === 'string') return fail(preflight)
   const { bracket, carrier } = preflight
-  if (bracket === null || carrier === null) return fail('no_ablation_refused_carrier')
+  // A carrier whose bracket send failed was never judged: that is not a route that refused no ablation.
+  if (bracket === null || carrier === null)
+    return fail(preflight.sendFailed ? 'ablation_send_failed' : 'no_ablation_refused_carrier')
   count('preflight_passed')
   const burst: AntiAbuseDriveArm[] = []
   let lastSentAt = 0
@@ -189,6 +192,8 @@ interface SessionReadbackRound {
   readonly bracket: DriveReadbackBracket | null
   readonly carrier: string | null
   readonly armIds: readonly string[]
+  /** Some carrier's bracket arm failed to send (its ablation was never observed). */
+  readonly sendFailed: boolean
 }
 
 /**
@@ -221,28 +226,32 @@ async function sendSessionReadback(
     cookieHeaderPairs(headerCI(sentCookie, 'cookie'), false).map(p => p.trim()),
   )
   const armIds: string[] = [readback.exchangeId]
+  let sendFailed = false
   for (const c of minted) {
     if ((!preflight && c.name !== carrier) || !carried.has(`${c.name}=${c.value}`)) continue
-    const ids = await sendCookieAblatedReadbackBracket({
+    const { negativeControl, livenessReplay } = await sendCookieAblatedReadbackBracket({
       core,
       state,
       readback,
       carrier: c,
       carrierJar: jar,
     })
-    for (const id of [ids.negativeControl, ids.livenessReplay]) if (id !== null) armIds.push(id)
-    if (ids.negativeControl === null || ids.livenessReplay === null) continue
+    armIds.push(...readbackArmIds(negativeControl), ...readbackArmIds(livenessReplay))
+    if (negativeControl.kind !== 'sent' || livenessReplay.kind !== 'sent') {
+      sendFailed ||= [negativeControl, livenessReplay].some(a => a.kind === 'send_failed')
+      continue
+    }
     const bracket = {
       readback: readback.exchangeId,
-      negativeControl: ids.negativeControl,
-      livenessReplay: ids.livenessReplay,
+      negativeControl: negativeControl.exchangeId,
+      livenessReplay: livenessReplay.exchangeId,
     }
-    if (!preflight) return { bracket, carrier: c.name, armIds }
-    const refused = statusOf(state, ids.negativeControl)
-    if ((refused === 401 || refused === 403) && isOk(statusOf(state, ids.livenessReplay)))
-      return { bracket, carrier: c.name, armIds }
+    if (!preflight) return { bracket, carrier: c.name, armIds, sendFailed }
+    const refused = statusOf(state, bracket.negativeControl)
+    if ((refused === 401 || refused === 403) && isOk(statusOf(state, bracket.livenessReplay)))
+      return { bracket, carrier: c.name, armIds, sendFailed }
   }
-  return { bracket: null, carrier: null, armIds }
+  return { bracket: null, carrier: null, armIds, sendFailed }
 }
 
 /**

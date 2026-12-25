@@ -49,7 +49,7 @@ async function drainWithPending(pending: (settles: number) => number | null) {
     ...{ port, armMints: arms },
     probeOrigin: 'https://app-a.example',
     drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
-    capture: () => ({ callbacks: [] }),
+    capture: () => ({ kind: 'captured', watch: { callbacks: [] } }),
     settle: { run: () => ++settles, pendingMs: s => pending(s) },
   })
   assert.equal(out.kind, 'drained')

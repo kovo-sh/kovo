@@ -7,7 +7,8 @@
  * 2. Liveness replay: the readback resent verbatim with the real token, sent only after the control landed.
  * The kernel (`kernel/support/anti-abuse-readback-control.ts`) re-verifies both byte-for-byte and requires a typed
  * credential denial of the control and the same principal-naming `ok` on the replay. A readback whose credential
- * cannot be swapped, or a failed send, hands the kernel a `null` arm (body-token liveness never credits).
+ * cannot be swapped, or a failed send, is its own {@link ReadbackArm} kind and never an exchange the kernel could credit
+ * (body-token liveness never credits).
  */
 import { randomInt } from 'node:crypto'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
@@ -17,6 +18,7 @@ import {
   replayExchangeWithHostCookieSwap,
   replayRequestOf,
 } from './prove-control-replay.ts'
+import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -39,11 +41,21 @@ export function foreignTokenLike(token: string): string {
   return out
 }
 
-/** The readback's one credential token: a bearer `authorization` or one custody header carrier (else `null`). */
+/** The readback's credential token slot, or why no single token can be swapped. */
+type CredentialTokenRead =
+  | { readonly kind: 'token'; readonly token: string }
+  | { readonly kind: 'unswappable'; readonly reason: ReadbackUnswappable }
+
+const unswappable = (reason: ReadbackUnswappable): CredentialTokenRead => ({
+  kind: 'unswappable',
+  reason,
+})
+
+/** The readback's one credential token: a bearer `authorization` or one custody header carrier. */
 function credentialTokenOf(
   headers: Readonly<Record<string, string>>,
   custody: ObservedAuthCustodyFacts,
-): string | null {
+): CredentialTokenRead {
   const carriers = new Set(
     custody.authLifecycleNamespaces.flatMap(n =>
       n.startsWith('header:') ? [n.slice('header:'.length).toLowerCase()] : [],
@@ -57,10 +69,12 @@ function credentialTokenOf(
       const sp = value.indexOf(' ')
       if (sp > 0 && value.slice(0, sp).toLowerCase() === 'bearer')
         tokens.push(value.slice(sp + 1).trim())
-      else return null
+      else return unswappable('authorization_not_bearer')
     } else if (carriers.has(name)) tokens.push(value)
   }
-  return tokens.length === 1 && tokens[0] ? tokens[0] : null
+  const [token, ...others] = tokens
+  if (!token) return unswappable('no_credential_token')
+  return others.length > 0 ? unswappable('several_credential_tokens') : { kind: 'token', token }
 }
 
 /** `token` sits exactly once in exactly one raw request header and nowhere else (target, body) on the request. */
@@ -75,28 +89,71 @@ function tokenOnlyInSlot(readback: RecordedProveExchange, token: string): boolea
   )
 }
 
-/** The recorded bracket arm ids (`null`: that arm was never sent or failed; the kernel then never credits). */
-export interface ReadbackBracketIds {
-  readonly negativeControl: string | null
-  readonly livenessReplay: string | null
-}
-const UNSENT: ReadbackBracketIds = Object.freeze({ negativeControl: null, livenessReplay: null })
+/** Why a readback's credential has no swappable slot (nothing is sent). */
+export type ReadbackUnswappable =
+  | 'authorization_not_bearer'
+  | 'no_credential_token'
+  | 'several_credential_tokens'
+  | 'no_shape_alike_token'
+  | 'token_outside_its_slot'
 
-/** Sends one bracket arm; its recorded exchange id, or `null` on a counted failed send. */
+/** One bracket arm as the host sent it: only `sent` names a recorded exchange. */
+export type ReadbackArm =
+  | { readonly kind: 'sent'; readonly exchangeId: string }
+  | { readonly kind: 'send_failed'; readonly cause: 'transport' | 'error' }
+  | { readonly kind: 'unsent'; readonly reason: ReadbackUnswappable | 'negative_control_failed' }
+
+/** The readback's two bracket arms, in host order. */
+export interface ReadbackBracket {
+  readonly negativeControl: ReadbackArm
+  readonly livenessReplay: ReadbackArm
+}
+
+/** The recorded exchange ids an arm contributes (none unless it was sent). */
+export function readbackArmIds(arm: ReadbackArm): readonly string[] {
+  switch (arm.kind) {
+    case 'sent':
+      return [arm.exchangeId]
+    case 'send_failed':
+    case 'unsent':
+      return []
+    default:
+      return assertNever(arm, 'ReadbackArm')
+  }
+}
+
+const unsentBracket = (reason: ReadbackUnswappable): ReadbackBracket => ({
+  negativeControl: { kind: 'unsent', reason },
+  livenessReplay: { kind: 'unsent', reason },
+})
+
+/** Sends the liveness replay only after the negative control landed. */
+async function bracketAfter(
+  negativeControl: ReadbackArm,
+  sendLiveness: () => Promise<ReadbackArm>,
+): Promise<ReadbackBracket> {
+  const livenessReplay: ReadbackArm =
+    negativeControl.kind === 'sent'
+      ? await sendLiveness()
+      : { kind: 'unsent', reason: 'negative_control_failed' }
+  return { negativeControl, livenessReplay }
+}
+
+/** Sends one bracket arm: its recorded exchange, or the counted send failure. */
 async function sendArm(
   arm: 'negative_control' | 'liveness_replay',
   send: () => Promise<RecordedProveExchange>,
   onCounter: ((name: string) => void) | undefined,
-): Promise<string | null> {
+): Promise<ReadbackArm> {
   try {
     const sent = await send()
     onCounter?.(`coding_prove.anti_abuse.readback_${arm}.sent`)
-    return sent.exchangeId
+    return { kind: 'sent', exchangeId: sent.exchangeId }
   } catch (err: unknown) {
     // Counted, never silent: the kernel sees no such arm and the readback never credits (fail closed).
-    const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-    onCounter?.(`coding_prove.anti_abuse.readback_${arm}.send_failed.${kind}`)
-    return null
+    const cause = err instanceof ProveHttpTransportError ? 'transport' : 'error'
+    onCounter?.(`coding_prove.anti_abuse.readback_${arm}.send_failed.${cause}`)
+    return { kind: 'send_failed', cause }
   }
 }
 
@@ -106,26 +163,25 @@ export async function sendReadbackBracket(
   custody: ObservedAuthCustodyFacts,
   replay: ReadbackReplay,
   onCounter: ((name: string) => void) | undefined,
-): Promise<ReadbackBracketIds> {
-  const token = credentialTokenOf(readback.requestHeaders, custody)
-  const foreign = token === null ? token : foreignTokenLike(token)
-  if (
-    token === null ||
-    foreign === null ||
-    foreign === token ||
-    !tokenOnlyInSlot(readback, token)
-  ) {
+): Promise<ReadbackBracket> {
+  const refuse = (reason: ReadbackUnswappable): ReadbackBracket => {
     onCounter?.('coding_prove.anti_abuse.readback_negative_control.unswappable')
-    return UNSENT
+    return unsentBracket(reason)
   }
+  const slot = credentialTokenOf(readback.requestHeaders, custody)
+  if (slot.kind === 'unswappable') return refuse(slot.reason)
+  const { token } = slot
+  const foreign = foreignTokenLike(token)
+  if (foreign === token) return refuse('no_shape_alike_token')
+  if (!tokenOnlyInSlot(readback, token)) return refuse('token_outside_its_slot')
   const negative = await sendArm(
     'negative_control',
     () => replay(readback, [[token, foreign]]),
     onCounter,
   )
-  if (negative === null) return UNSENT
-  const liveness = await sendArm('liveness_replay', () => replay(readback, []), onCounter)
-  return { negativeControl: negative, livenessReplay: liveness }
+  return bracketAfter(negative, () =>
+    sendArm('liveness_replay', () => replay(readback, []), onCounter),
+  )
 }
 
 /** The session-cookie readback of a host form-login drive: the readback and the jar its carrier cookie rides. */
@@ -146,17 +202,17 @@ export interface CookieAblationReadback {
  * `carrierJar` with ONLY the carrier cookie's value swapped (in its own `Cookie` slot) for a host-minted shape-alike
  * stand-in; 2. liveness replay: the readback resent verbatim on `carrierJar`. Both record the raw outbound `Cookie`
  * on their fact (`raw_cookie` custody). A carrier with no shape-alike stand-in, a broker-refused swap or a failed send
- * hands the kernel a `null` arm (the carrier never credits).
+ * is its own {@link ReadbackArm} kind (the carrier never credits).
  */
 export async function sendCookieAblatedReadbackBracket(
   params: CookieAblationReadback,
-): Promise<ReadbackBracketIds> {
+): Promise<ReadbackBracket> {
   const { core, state, readback, carrier, carrierJar } = params
   const onCounter = core.onCounter
   const foreign = foreignTokenLike(carrier.value)
   if (foreign === carrier.value) {
     onCounter?.('coding_prove.anti_abuse.cookie_ablation.unswappable')
-    return UNSENT
+    return unsentBracket('no_shape_alike_token')
   }
   const negative = await sendArm(
     'negative_control',
@@ -174,15 +230,15 @@ export async function sendCookieAblatedReadbackBracket(
     },
     onCounter,
   )
-  if (negative === null) return UNSENT
-  const liveness = await sendArm(
-    'liveness_replay',
-    () =>
-      dispatchOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback, []), {
-        sessionKey: carrierJar,
-        cookieCustody: { kind: 'raw_cookie' },
-      }),
-    onCounter,
+  return bracketAfter(negative, () =>
+    sendArm(
+      'liveness_replay',
+      () =>
+        dispatchOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback, []), {
+          sessionKey: carrierJar,
+          cookieCustody: { kind: 'raw_cookie' },
+        }),
+      onCounter,
+    ),
   )
-  return { negativeControl: negative, livenessReplay: liveness }
 }

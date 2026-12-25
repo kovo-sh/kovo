@@ -14,7 +14,12 @@ import {
 } from '../../kernel/fact-graph/builder.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { ANY_UNIVERSE, originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
-import { isNonMutatingHop, matchedFact, projectKernelExchange } from './prove-prior-run-grants.ts'
+import {
+  isNonMutatingHop,
+  matchedFact,
+  projectKernelExchange,
+  type RunFactMatch,
+} from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { mayWrite } from './prove-twin-freshness.ts'
@@ -88,9 +93,10 @@ export function preWriteReadsOf(
   probe: RecordedProveExchange,
 ): readonly Fact[] {
   const factLog = evidenceFactLog(evidence)
-  const probeFact = factLog && matchedFact(factLog, probe)
-  if (!factLog || !probeFact) return []
-  const { seq } = runWriteFrontierOf(factLog, probeFact)
+  if (!factLog) return []
+  const match = matchedFact(factLog, probe)
+  if (match.kind !== 'matched') return []
+  const { seq } = runWriteFrontierOf(factLog, match.fact)
   return factLog.orderedExchanges().filter(f => f.seq <= seq && isCleanServedGet(f, probe.origin))
 }
 
@@ -102,6 +108,14 @@ export type SchemaRunCustody =
   | { readonly kind: 'own_read' | 'prior_sighting' }
   | { readonly kind: 'unattested'; readonly detail: string }
 
+const unmatchedDetail = (
+  hop: string,
+  match: Exclude<RunFactMatch, { readonly kind: 'matched' }>,
+): string =>
+  match.kind === 'unrecorded'
+    ? `the ${hop} is not on the run fact log`
+    : `the ${hop} disagrees with its run fact on ${match.field}`
+
 export function schemaRunCustodyOf(
   evidence: ProveEvidenceBinding,
   ex: RecordedProveExchange,
@@ -110,9 +124,11 @@ export function schemaRunCustodyOf(
   const unattested = (detail: string): SchemaRunCustody => ({ kind: 'unattested', detail })
   const factLog = evidenceFactLog(evidence)
   if (!factLog) return unattested('no run fact log attests what the run wrote before it')
-  const [own, probeFact] = [matchedFact(factLog, ex), matchedFact(factLog, probe)]
-  if (!own || !probeFact)
-    return unattested('the schema read or the probe is not on the run fact log')
+  const read = matchedFact(factLog, ex)
+  if (read.kind !== 'matched') return unattested(unmatchedDetail('schema read', read))
+  const probed = matchedFact(factLog, probe)
+  if (probed.kind !== 'matched') return unattested(unmatchedDetail('probe', probed))
+  const [own, probeFact] = [read.fact, probed.fact]
   const frontier = runWriteFrontierOf(factLog, probeFact)
   if (own.seq <= frontier.seq) return { kind: 'own_read' }
   const sighted = preWriteReadsOf(evidence, probe).some(

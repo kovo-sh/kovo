@@ -20,7 +20,10 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import '../src/server/storage/oob-relay.ts'
-import { escalateOobArms } from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import {
+  escalateOobArms,
+  type OobArmMint,
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { planOobEscalation } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -30,7 +33,6 @@ import {
   createProveHostKernel,
   type InternalSentinelPort,
   type ProveOobCarrier,
-  type ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import {
@@ -228,9 +230,10 @@ function fakeEscalation(sentinel: InternalSentinelPort, verdicts: ProveOobRoundA
   const port = {
     internalSentinel: () => sentinel,
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
-    mint: (carrier: ProveOobCarrier): ProveOobMint => {
+    mint: (carrier: ProveOobCarrier): OobArmMint => {
       minted.push(carrier)
-      return { token: `tok${minted.length}`, carrier, value: `http://broker/${carrier}` }
+      const mint = { token: `tok${minted.length}`, carrier, value: `http://broker/${carrier}` }
+      return { kind: 'minted', mint }
     },
     replay: async () => true,
     attest: async () => verdicts.shift() ?? assert.fail('unexpected attest'),

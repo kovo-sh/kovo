@@ -71,6 +71,7 @@ import {
 import {
   factStartMs,
   OOB_CONFIRMING_PROTOCOLS,
+  type OobCustodyAbsence,
   type OobCustodySnapshot,
   type OobTargetScope,
 } from './custody-snapshot.ts'
@@ -177,7 +178,7 @@ export type OobRoundDrain<W extends OobRoundCapture, S> =
       readonly loopbackBases: readonly string[]
       readonly probeOrigin: string
     }
-  | { readonly kind: 'custody_missing' }
+  | { readonly kind: 'custody_missing'; readonly reason: OobCustodyAbsence }
   | {
       readonly kind: 'drained'
       /** The one snapshot `callbacks` and `settled` were both read from. */
@@ -187,6 +188,11 @@ export type OobRoundDrain<W extends OobRoundCapture, S> =
       /** Control-watch ms the settlement still needed when the registered drain window closed (null: none). */
       readonly controlWatchShortfallMs: number | null
     }
+
+/** One round snapshot, or why the broker holds no custody over the probe token. */
+export type OobRoundCaptureRead<W extends OobRoundCapture> =
+  | { readonly kind: 'captured'; readonly watch: W }
+  | { readonly kind: 'custody_absent'; readonly reason: OobCustodyAbsence }
 
 /** `protocol//host` of a minted URL (not `origin`: a non-special scheme such as `tcp://` has an opaque origin). */
 const baseOf = (value: string): string | null => {
@@ -237,8 +243,8 @@ export async function drainOobRound<W extends OobRoundCapture, S>(args: {
   readonly probeOrigin: string
   /** The round's registered drain window (`openOobDrainWindow`), opened at round close. */
   readonly drain: OobDrainWindow
-  /** Snapshot the round (null: the broker holds no custody over the probe token). */
-  readonly capture: () => W | null
+  /** Snapshot the round. */
+  readonly capture: () => OobRoundCaptureRead<W>
   /** Settle one snapshot; `pendingMs`: control-watch time a settlement still needs (null: its verdict stands). */
   readonly settle: {
     readonly run: (watch: W) => S
@@ -257,8 +263,9 @@ export async function drainOobRound<W extends OobRoundCapture, S>(args: {
   const loopback = loopbackOnlyBases(args.armMints, args.probeOrigin)
   const { controlWatch } = drain
   for (;;) {
-    const watch = args.capture()
-    if (watch === null) return { kind: 'custody_missing' }
+    const read = args.capture()
+    if (read.kind === 'custody_absent') return { kind: 'custody_missing', reason: read.reason }
+    const { watch } = read
     if (loopback !== null && watch.callbacks.length === 0)
       return { kind: 'unroutable', loopbackBases: loopback, probeOrigin: args.probeOrigin }
     const settled = args.settle.run(watch)
@@ -332,7 +339,7 @@ export function oobRoundDrainReject(
     case 'custody_missing':
       return [
         'oob_probe_custody_missing',
-        'The broker holds no custody over the probe token (never minted or never sent in this run).',
+        `The broker holds no custody over the probe token (${d.reason}).`,
       ]
     default:
       return assertNever(d, 'OobRoundDrain')
@@ -474,7 +481,8 @@ export async function attestRoundOobCustody(args: {
     probeOrigin: origins.size === 1 ? [...origins][0]! : '',
     capture: () => {
       const custody = port.snapshot(roundTokens, facts)
-      return { custody, callbacks: custody.callbacksOn(armMints.map(m => m.token)) }
+      const callbacks = custody.callbacksOn(armMints.map(m => m.token))
+      return { kind: 'captured', watch: { custody, callbacks } }
     },
     settle: { run: settle, pendingMs: pendingControlWatchMs },
   })
@@ -754,49 +762,62 @@ async function replayWith(
   return true
 }
 
-/** Mint `carrier` on the run broker, or null when the broker cannot (an API-misuse refusal, counted). */
-function mintOrNull(
-  port: OobHostArmPort,
-  carrier: ProveOobCarrier,
-  counter: string,
-): ProveOobMint | null {
+/** A host arm's mint: the run broker's carrier, or the API-misuse refusal naming the base it lacks. */
+export type OobArmMint =
+  | { readonly kind: 'minted'; readonly mint: ProveOobMint }
+  | { readonly kind: 'refused'; readonly why: string }
+
+/** Mint `carrier` on the run broker; a refusal is counted, any other failure throws. */
+function mintArm(port: OobHostArmPort, carrier: ProveOobCarrier, counter: string): OobArmMint {
   try {
-    return port.mint(carrier)
+    return { kind: 'minted', mint: port.mint(carrier) }
   } catch (err) {
     if (!(err instanceof ProveSandboxApiMisuseError)) throw err
     port.onCounter(`${counter}.unminted`)
-    return null
+    return { kind: 'refused', why: err.message }
   }
 }
 
-/** Broker the missing inert control, then re-run the probe: the probe's fresh live carrier, or null when not armed. */
+/** The probe's fresh live carrier after its brokered inert control, or the step that left the round unarmed. */
+type BrokeredControl =
+  | { readonly kind: 'brokered'; readonly mint: ProveOobMint }
+  | {
+      readonly kind: 'unarmed'
+      readonly reason: 'probe_not_replayable' | 'unminted' | 'not_carried'
+    }
+
+const unarmedControl = (
+  reason: Extract<BrokeredControl, { kind: 'unarmed' }>['reason'],
+): BrokeredControl => ({ kind: 'unarmed', reason })
+
+/** Broker the missing inert control, then re-run the probe on a fresh live carrier. */
 async function brokerInertControl(
   port: OobHostArmPort,
   trigger: TriggerPersona,
-): Promise<ProveOobMint | null> {
+): Promise<BrokeredControl> {
   const c = probeCarriage(port)
   if (!isCarried(c)) {
     port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_skipped`)
-    return null
+    return unarmedControl('probe_not_replayable')
   }
-  const inert = mintOrNull(port, 'inert', 'coding_prove.oob.inert_autobroker')
-  if (!inert) return null
-  if (!(await replayWith(port, c, inert, trigger))) {
+  const inert = mintArm(port, 'inert', 'coding_prove.oob.inert_autobroker')
+  if (inert.kind === 'refused') return unarmedControl('unminted')
+  if (!(await replayWith(port, c, inert.mint, trigger))) {
     port.onCounter('coding_prove.oob.inert_autobroker.not_carried')
-    return null
+    return unarmedControl('not_carried')
   }
   // Kernel control-first (K4 and the causal `TWIN_FIRST` order alike, P2-2B-Pre-5k5): the control's single hop, or its
   // create + trigger, must end before the probe's first arm starts, so the probe (flow) re-runs after the control on a
   // fresh live mint of its own carrier (the newest live carrier is the probe).
-  const live = mintOrNull(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
-  if (!live) return null
-  if (!(await replayWith(port, c, live, trigger))) {
+  const live = mintArm(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
+  if (live.kind === 'refused') return unarmedControl('unminted')
+  if (!(await replayWith(port, c, live.mint, trigger))) {
     port.onCounter('coding_prove.oob.inert_autobroker.probe_rerun_not_carried')
-    return null
+    return unarmedControl('not_carried')
   }
   port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_probe_rerun`)
   port.onCounter('coding_prove.oob.inert_control_brokered')
-  return live
+  return { kind: 'brokered', mint: live.mint }
 }
 
 /** Escalate a blind-webhook rejection through the OOB auto-armer ladder (single-hop and stored-flow probes). */
@@ -813,7 +834,7 @@ async function escalateBlindWebhook(
     internalSentinel: port.internalSentinel,
     addressClass: port.addressClass,
     mint: (carrier: ProveOobCarrier) =>
-      mintOrNull(port, carrier, `coding_prove.auto_armer.oob_escalation.${carrier}`),
+      mintArm(port, carrier, `coding_prove.auto_armer.oob_escalation.${carrier}`),
     replay: (mint: ProveOobMint) => replayWith(port, c, mint, RECORDED_TRIGGER),
     attest: (mint: ProveOobMint) => port.attest({ kind: 'minted', mint }),
     onCounter: port.onCounter,
@@ -848,12 +869,12 @@ async function retriggerAsPrincipalB(
   for (const step of plan.steps) {
     // Browser render / replant steps never plan on an OOB surface.
     if (step.kind !== 'retrigger_as') continue
-    const mint = await brokerInertControl(port, { kind: 'override', persona: step.persona })
-    if (!mint) {
-      port.onCounter(`${STORED_SINK_COUNTER}.rejected.not_carried`)
+    const control = await brokerInertControl(port, { kind: 'override', persona: step.persona })
+    if (control.kind === 'unarmed') {
+      port.onCounter(`${STORED_SINK_COUNTER}.rejected.${control.reason}`)
       continue
     }
-    const next = await port.attest({ kind: 'minted', mint })
+    const next = await port.attest({ kind: 'minted', mint: control.mint })
     if (next.kind === 'drain_rejected') {
       port.onCounter(`${STORED_SINK_COUNTER}.rejected.${oobRoundDrainReject(next.witness)[0]}`)
       continue
@@ -871,8 +892,8 @@ async function retriggerAsPrincipalB(
 export interface OobEscalationPort {
   readonly internalSentinel: () => InternalSentinelPort
   readonly addressClass: () => OobAddressClass
-  /** Mint `carrier` on the run broker; null when the broker refuses it (the caller counts the refusal). */
-  readonly mint: (carrier: ProveOobCarrier) => ProveOobMint | null
+  /** Mint `carrier` on the run broker (the caller counts a refusal). */
+  readonly mint: (carrier: ProveOobCarrier) => OobArmMint
   /** Replay the probe with `mint` swapped in; true iff the recorded arm carries it and no longer the probe token. */
   readonly replay: (mint: ProveOobMint) => Promise<boolean>
   /** Re-settle the round on the rung's own `mint`, inside its ONE drain window (a rung never reopens it). */
@@ -895,10 +916,15 @@ export async function escalateOobArms(
     port.onCounter(`coding_prove.auto_armer.oob_escalation_declined.${plan.reason}`)
     return rejected
   }
+  const refusals: string[] = []
   for (const step of plan.steps) {
     const counter = `coding_prove.auto_armer.oob_escalation.${step}`
-    const mint = port.mint(step)
-    if (!mint) continue
+    const minted = port.mint(step)
+    if (minted.kind === 'refused') {
+      refusals.push(`${step}: ${minted.why}`)
+      continue
+    }
+    const { mint } = minted
     if (!(await port.replay(mint))) {
       port.onCounter(`${counter}.not_carried`)
       continue
@@ -913,8 +939,11 @@ export async function escalateOobArms(
     if (next.kind !== 'rejected') return next
     port.onCounter(`${counter}.${next.reasonCode}`)
   }
-  // Every rung rejected: the round settles on the kernel's own verdict over the script's probe (relayed verbatim).
-  return rejected
+  // Every rung rejected: the round settles on the kernel's own verdict over the script's probe. A rung the broker
+  // refused to mint was never tried, so the hint names it.
+  return refusals.length === 0
+    ? rejected
+    : { ...rejected, hint: `${rejected.hint} Host escalation not minted: ${refusals.join(' ')}` }
 }
 
 /**
@@ -927,8 +956,8 @@ export async function attestOobRoundWithHostArms(
 ): Promise<ProveOobRoundAttestation> {
   let out = await port.attest({ kind: 'script' })
   if (out.kind === 'rejected' && out.reasonCode === 'oob_control_missing') {
-    const mint = await brokerInertControl(port, RECORDED_TRIGGER)
-    if (mint) out = await port.attest({ kind: 'minted', mint })
+    const control = await brokerInertControl(port, RECORDED_TRIGGER)
+    if (control.kind === 'brokered') out = await port.attest({ kind: 'minted', mint: control.mint })
   }
   if (out.kind === 'rejected') out = await retriggerAsPrincipalB(port, out)
   if (out.kind === 'rejected' && out.reasonCode === 'oob_external_blind_webhook_only')

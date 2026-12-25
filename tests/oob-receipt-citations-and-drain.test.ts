@@ -353,7 +353,10 @@ function oobArmsRound(
     hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1),
     targetScope: OOB_DIRECT_TARGET,
     carriersIn: value => [CONTROL, LIVE].filter(t => value.includes(t)),
-    custodyOf: token => custody[token] ?? null,
+    custodyOf: token => {
+      const held = custody[token]
+      return held ? { kind: 'held', custody: held } : { kind: 'absent', reason: 'not_minted' }
+    },
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
     listenerDropsBetween: () => [],
   }
@@ -430,7 +433,9 @@ async function drainWith(
     drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
     capture: () => {
       captures++
-      return custody === 'held' ? { callbacks: callbacksOn(armMints.map(m => m.token)) } : null
+      return custody === 'held'
+        ? { kind: 'captured', watch: { callbacks: callbacksOn(armMints.map(m => m.token)) } }
+        : { kind: 'custody_absent', reason: 'never_sent' }
     },
     settle: { run: () => 'settled', pendingMs: () => null },
   })
@@ -525,7 +530,7 @@ describe('round-close OOB drain', () => {
   it('no broker custody over the probe token rejects oob_probe_custody_missing after the drain', async () => {
     const fake = fakePort(tokens => tokens.map(t => cb(t, 1)))
     const { out } = await drainWith(fake, LOOPBACK_ARMS, 'http://127.0.0.1:3000', 'missing')
-    assert.deepEqual(out, { kind: 'custody_missing' })
+    assert.deepEqual(out, { kind: 'custody_missing', reason: 'never_sent' })
     assert.equal(
       out.kind === 'custody_missing' && oobRoundDrainReject(out)[0],
       'oob_probe_custody_missing',
@@ -571,7 +576,10 @@ describe('round-close OOB drain: lab scope and the one re-settle loop', () => {
         ...{ port, armMints: LOOPBACK_ARMS },
         ...{
           probeOrigin: 'http://127.0.0.1:3000',
-          capture: () => ({ callbacks: callbacksOn(['tok-p', 'tok-c']) }),
+          capture: () => ({
+            kind: 'captured',
+            watch: { callbacks: callbacksOn(['tok-p', 'tok-c']) },
+          }),
         },
         drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
         settle: { run: () => ++runs, pendingMs },
@@ -757,7 +765,8 @@ describe('peerAttestation wiring into oob_custody arms', () => {
       OOB_DIRECT_TARGET,
     ).custodyOf(token)
     // No capture bound cut any of these hits: each echo scan read the whole callback.
-    assert.deepEqual(custody?.hits, [
+    assert.ok(custody.kind === 'held')
+    assert.deepEqual(custody.custody.hits, [
       { protocol: 'http', receivedAtMs: 10, peerAttestation: forged, echoScan: 'whole' },
       { protocol: 'http', receivedAtMs: 11, echoScan: 'whole' },
       { protocol: 'http', receivedAtMs: 12, peerAttestation: ATTESTED, echoScan: 'whole' },

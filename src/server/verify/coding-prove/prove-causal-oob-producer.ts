@@ -282,13 +282,18 @@ export function settleOobCustodyCausal(
 export type OobRoundCausalSettlement =
   | {
       readonly kind: 'unarmed'
-      readonly reason: OobCausalUnarmedReason | 'probe_carrier_unbound'
+      readonly reason: OobCausalUnarmedReason | 'probe_carrier_unbound' | 'probe_custody_absent'
     }
   | {
       readonly kind: 'settled'
       readonly request: OobCustodyCausalRequest
       readonly result: CausalProofFacadeResult
     }
+
+/** The one mint a round exchange carries, or why it binds none. */
+type OobCarrierRead =
+  | { readonly kind: 'bound'; readonly carrier: OobCausalCarrier }
+  | { readonly kind: 'not_selected' | 'exchange_unrecorded' | 'no_mint' | 'several_mints' }
 
 /**
  * P2-2B-5: the round's ONE authoritative OOB verdict. Maps the assembled round (its probe / inert control carriers,
@@ -315,24 +320,40 @@ export function settleRoundOobCausal(
   },
 ): OobRoundCausalSettlement {
   const { custody, facts, settled } = round
-  const carrierOf = (exchangeId: string | undefined, inert: boolean) => {
+  const carrierOf = (exchangeId: string | undefined, inert: boolean): OobCarrierRead => {
+    if (exchangeId === undefined) return { kind: 'not_selected' }
     const fact = facts.find(f => f.exchangeId === exchangeId)
+    if (!fact) return { kind: 'exchange_unrecorded' }
     const own = round.mints.filter(m => (m.carrier === 'inert') === inert)
-    const [m, ...more] = fact ? carriedMints(own, fact) : []
-    return fact && m && more.length === 0
-      ? { canary: brokerCanaryOf(m.token), token: m.token, exchangeId: fact.exchangeId }
-      : null
+    const [m, ...more] = carriedMints(own, fact)
+    if (!m) return { kind: 'no_mint' }
+    if (more.length > 0) return { kind: 'several_mints' }
+    const carrier = { canary: brokerCanaryOf(m.token), token: m.token, exchangeId }
+    return { kind: 'bound', carrier }
   }
-  const probe = carrierOf(settled.input.probe.exchangeId, false)
-  if (probe === null) {
-    opts.onCounter?.('coding_prove.oob.causal.unarmed.probe_carrier_unbound')
-    return { kind: 'unarmed', reason: 'probe_carrier_unbound' }
+  const unarmedRound = (
+    reason: Extract<OobRoundCausalSettlement, { kind: 'unarmed' }>['reason'],
+  ): OobRoundCausalSettlement => {
+    opts.onCounter?.(`coding_prove.oob.causal.unarmed.${reason}`)
+    return { kind: 'unarmed', reason }
   }
-  const control = carrierOf(settled.input.inertControl?.exchangeId, true)
+  const probeRead = carrierOf(settled.input.probe.exchangeId, false)
+  if (probeRead.kind !== 'bound') return unarmedRound('probe_carrier_unbound')
+  const probe = probeRead.carrier
+  const controlRead = carrierOf(settled.input.inertControl?.exchangeId, true)
+  // A selected control that binds no single inert mint is still no control to the kernel, but never a silent one.
+  if (controlRead.kind !== 'bound' && controlRead.kind !== 'not_selected')
+    opts.onCounter?.(`coding_prove.oob.causal.control_unbound.${controlRead.kind}`)
+  const control = controlRead.kind === 'bound' ? controlRead.carrier : null
   const l = settled.lineage
   const tokens = [probe.token, ...(control ? [control.token] : [])]
-  // The watch closes at the snapshot's instant on the broker's receipt clock (`unarmed: watch_untimed` without custody).
-  const watchUntilMs = custody.custodyOf(probe.token)?.observedUntilMs ?? Number.NaN
+  // The watch closes at the snapshot's instant on the broker's receipt clock; without custody nothing was watched.
+  const watched = custody.custodyOf(probe.token)
+  if (watched.kind === 'absent') return unarmedRound('probe_custody_absent')
+  const watchUntilMs = watched.custody.observedUntilMs
+  const boundary = oobBoundaryEvidenceOf(round, probe, control)
+  if (boundary.kind === 'receipt_unrecognized')
+    opts.onCounter?.('coding_prove.oob.causal.boundary_receipt_unrecognized')
   const arming = buildOobCustodyCausalRequest({
     ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
     wireAuthCustody: round.wireAuthCustody,
@@ -349,12 +370,10 @@ export function settleRoundOobCausal(
     addressClass: attestOobAddressClass(custody.addressClass()),
     externalBase: attestOobExternalBase(custody.addressClass()),
     targetScope: custody.targetScope,
-    boundary: oobBoundaryEvidenceOf(round, probe, control),
+    // A lookalike receipt kind fails the whole boundary closed (never re-read as another tier).
+    boundary: boundary.kind === 'sealed' ? boundary.evidence : { kind: 'external_blind' },
   })
-  if (arming.kind === 'unarmed') {
-    opts.onCounter?.(`coding_prove.oob.causal.unarmed.${arming.reason}`)
-    return { kind: 'unarmed', reason: arming.reason }
-  }
+  if (arming.kind === 'unarmed') return unarmedRound(arming.reason)
   const result = settleOobCustodyCausal(opts.causalCore, arming)
   opts.onCounter?.(oobCausalCounterOf(result, arming.request.callback.boundary.kind))
   return { kind: 'settled', request: arming.request, result }
@@ -398,6 +417,11 @@ type BrokerReceipt = Extract<
   { readonly kind: 'broker_custody' }
 >['sentinelReceipts'][number]
 
+/** The sealed boundary evidence, or a broker receipt whose kind the closed set does not name. */
+type OobBoundaryRead =
+  | { readonly kind: 'sealed'; readonly evidence: OobBoundaryEvidence }
+  | { readonly kind: 'receipt_unrecognized' }
+
 function oobBoundaryEvidenceOf(
   round: {
     readonly facts: readonly Readonly<HostExchangeFact>[]
@@ -406,10 +430,10 @@ function oobBoundaryEvidenceOf(
   },
   probe: OobCausalCarrier,
   control: OobCausalCarrier | null,
-): OobBoundaryEvidence {
+): OobBoundaryRead {
   const input = round.settled.input
   const b = input.boundary
-  if (b === null || b === undefined) return { kind: 'external_blind' }
+  if (b === null || b === undefined) return { kind: 'sealed', evidence: { kind: 'external_blind' } }
   const tokenOf = (t: string): string =>
     t === input.probe.token
       ? probe.token
@@ -427,8 +451,7 @@ function oobBoundaryEvidenceOf(
   }
   const sentinels = (b.imdsReceipts ?? []).map(receiptOf)
   const rb = b.readback ? receiptOf(b.readback.receipt) : undefined
-  // A lookalike receipt kind fails the whole boundary closed (never re-read as another tier).
-  if (rb === null || sentinels.some(r => r === null)) return { kind: 'external_blind' }
+  if (rb === null || sentinels.some(r => r === null)) return { kind: 'receipt_unrecognized' }
   // Every host-recorded readback ref after the probe pairs to it (`afterReadBodies` round order).
   const at = round.facts.findIndex(f => f.exchangeId === probe.exchangeId)
   const refs = new Set(round.readbackRefs)
@@ -437,7 +460,7 @@ function oobBoundaryEvidenceOf(
     .filter(f => at >= 0 && refs.has(f.exchangeId))
     .map(f => f.exchangeId)
   const d = b.directInternalControl
-  return {
+  const evidence: OobBoundaryEvidence = {
     kind: 'broker_custody',
     runId: input.runId,
     spentTokens: [...(input.consumedTokens ?? [])],
@@ -461,4 +484,5 @@ function oobBoundaryEvidenceOf(
         }
       : { kind: 'none' },
   }
+  return { kind: 'sealed', evidence }
 }

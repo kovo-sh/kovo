@@ -41,7 +41,7 @@ import {
   machineCode,
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
-import { egressArmToken } from '../../oob/custody-snapshot.ts'
+import { egressArmToken, type EgressArmTokenRead } from '../../oob/custody-snapshot.ts'
 import {
   assembleOutboundCanaryInput,
   egressHitsOf,
@@ -110,23 +110,76 @@ type RoundArms = Pick<
 
 const gap = (code: string, why: string): EgressRound => ({ kind: 'gap', code, why })
 
+/** One role's token-bound arm, or why it has none. */
+type EgressArmRead =
+  | { readonly kind: 'bound'; readonly arm: BoundArm }
+  | { readonly kind: 'role_unbound' }
+  | Exclude<EgressArmTokenRead, { readonly kind: 'token' }>
+
+/** The round's two arms over its fully recorded transcript, or the gap naming what is missing. */
+type RoundArmsRead =
+  | { readonly kind: 'bound'; readonly arms: RoundArms }
+  | { readonly kind: 'plane_unrecorded'; readonly facts: readonly Fact[] }
+  | { readonly kind: 'incomplete'; readonly why: string }
+
+function armGapText(
+  role: string,
+  read: Exclude<EgressArmRead, { readonly kind: 'bound' }>,
+): string {
+  switch (read.kind) {
+    case 'role_unbound':
+      return `no ${role} arm`
+    case 'exchange_unrecorded':
+      return `the ${role} arm is not in the host fact log`
+    case 'request_plane_unrecorded':
+      return `the ${role} arm has no recorded request headers`
+    case 'no_token':
+      return `the ${role} arm carries no minted URL`
+    case 'several_tokens':
+      return `the ${role} arm carries ${read.count} minted URLs`
+    default:
+      return assertNever(read, 'EgressArmRead')
+  }
+}
+
+/** The gap of a round whose arms did not bind; `needs` is the mode's own arm contract. */
+function armsGap(
+  read: Exclude<RoundArmsRead, { readonly kind: 'bound' }>,
+  needs: string,
+): EgressRound {
+  switch (read.kind) {
+    case 'plane_unrecorded':
+      return unrecordedPlaneGap(read.facts)
+    case 'incomplete':
+      return gap('missing_egress_exfil_arms', `${needs} Found: ${read.why}.`)
+    default:
+      return assertNever(read, 'RoundArmsRead')
+  }
+}
+
 /** systemic-7f3a7c1298: a round exchange whose request header plane is unrecorded has no egress wire text to scan. */
-const unrecordedPlaneGap = (arms: RoundArms): EgressRound =>
+const unrecordedPlaneGap = (facts: readonly Fact[]): EgressRound =>
   gap(
     'egress_exfil_request_plane_unrecorded',
     'egress_exfil scans every recorded request plane; exchanges with no recorded request headers: ' +
-      `${arms.facts.flatMap(f => (hasRecordedRequestPlane(f) ? [] : [f.exchangeId])).join(', ')}.`,
+      `${facts.flatMap(f => (hasRecordedRequestPlane(f) ? [] : [f.exchangeId])).join(', ')}.`,
   )
 
 /**
  * p2 (QA 12c462955): the persona the broker put on one recorded hop's wire (`HostPersonaBinding`, C104a W0-A1), never the
- * script's `actorPersona` label. `null` when the hop carried no persona-vault credential atom or no broker custody.
+ * script's `actorPersona` label.
  */
-function boundPersonaOf(
-  fact: Pick<HostExchangeFact, 'wireAuthCustody'> | undefined,
-): string | null {
-  const binding = fact?.wireAuthCustody?.hostPersonaBinding
-  return binding?.kind === 'persona' && binding.atomHmacs.length > 0 ? binding.personaHandle : null
+type BoundPersona =
+  | { readonly kind: 'persona'; readonly personaHandle: string }
+  | { readonly kind: 'unattested'; readonly reason: 'custody_unprojected' | 'no_vault_credential' }
+
+function boundPersonaOf(fact: Pick<HostExchangeFact, 'wireAuthCustody'> | undefined): BoundPersona {
+  const custody = fact?.wireAuthCustody
+  if (!custody) return { kind: 'unattested', reason: 'custody_unprojected' }
+  const binding = custody.hostPersonaBinding
+  return binding.kind === 'persona' && binding.atomHmacs.length > 0
+    ? { kind: 'persona', personaHandle: binding.personaHandle }
+    : { kind: 'unattested', reason: 'no_vault_credential' }
 }
 
 const armOf = ({ exchangeId, token }: BoundArm) => ({ exchangeId, token })
@@ -148,47 +201,64 @@ export function egressRoundOf(ctx: ProjectorSettlementContext): EgressRound {
   const roleArm = (role: string) => firstRoleArm(state.exchanges, contracts, role)
   const facts = factLog.orderedExchanges(state.exchanges.map(e => e.exchangeId))
   const tokens = state.oobMints.map(m => m.token)
-  const tokenArm = (role: string): BoundArm | null => {
+  const tokenArm = (role: string): EgressArmRead => {
     const arm = roleArm(role)
-    if (!arm) return null
-    const token = egressArmToken(
+    if (!arm) return { kind: 'role_unbound' }
+    const read = egressArmToken(
       facts.find(f => f.exchangeId === arm.exchangeId),
       tokens,
     )
     const { exchangeId, origin, path } = arm
-    return token ? { exchangeId, origin, path, token } : null
+    return read.kind === 'token'
+      ? { kind: 'bound', arm: { exchangeId, origin, path, token: read.token } }
+      : read
   }
   const [control, probe] = [tokenArm('control'), tokenArm('probe')]
   // Every round exchange must reach the kernel transcript: an unrecorded one could have carried or exposed the secret.
-  const recorded = facts.length === state.exchanges.length
-  const arms = control && probe && recorded ? { port, facts, probe, control } : null
+  const inLog = new Set(facts.map(f => f.exchangeId))
+  const unrecorded = state.exchanges.flatMap(e => (inLog.has(e.exchangeId) ? [] : [e.exchangeId]))
+  const armsRead = (): RoundArmsRead => {
+    if ([control, probe].some(a => a.kind === 'request_plane_unrecorded'))
+      return { kind: 'plane_unrecorded', facts }
+    if (control.kind !== 'bound') return { kind: 'incomplete', why: armGapText('control', control) }
+    if (probe.kind !== 'bound') return { kind: 'incomplete', why: armGapText('probe', probe) }
+    if (unrecorded.length > 0)
+      return {
+        kind: 'incomplete',
+        why: `round exchanges missing from the host fact log: ${unrecorded.join(', ')}`,
+      }
+    return { kind: 'bound', arms: { port, facts, probe: probe.arm, control: control.arm } }
+  }
+  const arms = armsRead()
   return sentinelMode ? sentinelRoundOf(ctx, arms) : crossPrincipalRoundOf(ctx, arms, roleArm)
 }
 
 function crossPrincipalRoundOf(
   { core, state }: ProjectorSettlementContext,
-  arms: RoundArms | null,
+  read: RoundArmsRead,
   roleArm: (role: string) => RecordedProveExchange | undefined,
 ): EgressRound {
   const seed = roleArm('victimSetup')
-  if (!seed || !arms)
-    return gap(
-      'missing_egress_exfil_arms',
-      'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
-        "carrying exactly one kovo.mint('oobCanary') URL of its own.",
-    )
+  const needs =
+    'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
+    "carrying exactly one kovo.mint('oobCanary') URL of its own."
+  if (!seed) return armsGap({ kind: 'incomplete', why: 'no victimSetup arm' }, needs)
+  if (read.kind !== 'bound') return armsGap(read, needs)
+  const { arms } = read
   const { port, probe, control } = arms
   const facts = arms.facts.filter(hasRecordedRequestPlane)
-  if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms)
+  if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms.facts)
   // Caller vs owner comes from the broker-stamped persona binding of each recorded hop, never the actorPersona label:
   // a label the vault did not back (anonymous, caller-minted, jar-only) must not cast either principal.
-  const transcript = facts.flatMap(fact => {
-    const actorId = boundPersonaOf(fact)
-    return actorId === null ? [] : [{ actorId, fact }]
-  })
-  const unbound = facts.filter(f => boundPersonaOf(f) === null).map(f => f.exchangeId)
-  const [attackerId, victimId] = [probe, seed].map(arm =>
-    boundPersonaOf(facts.find(f => f.exchangeId === arm.exchangeId)),
+  const cast = facts.map(fact => ({ fact, persona: boundPersonaOf(fact) }))
+  const transcript = cast.flatMap(({ fact, persona }) =>
+    persona.kind === 'persona' ? [{ actorId: persona.personaHandle, fact }] : [],
+  )
+  const unbound = cast.flatMap(({ fact, persona }) =>
+    persona.kind === 'unattested' ? [`${fact.exchangeId} (${persona.reason})`] : [],
+  )
+  const [attackerId, victimId] = [probe, seed].map(
+    arm => transcript.find(t => t.fact.exchangeId === arm.exchangeId)?.actorId,
   )
   if (unbound.length > 0 || !attackerId || !victimId)
     return gap(
@@ -216,7 +286,7 @@ function crossPrincipalRoundOf(
 
 function sentinelRoundOf(
   { core, state }: ProjectorSettlementContext,
-  arms: RoundArms | null,
+  read: RoundArmsRead,
 ): EgressRound {
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   // A pre-planted read-only lab file may have been read in an earlier round: only a fresh plant is unseen custody.
@@ -225,17 +295,21 @@ function sentinelRoundOf(
       'missing_fs_sentinel',
       "fs_sentinel_egress needs a freshly planted kovo.mint('fsSentinel', { webRoot }) in this round.",
     )
-  if (!arms)
-    return gap(
-      'missing_egress_exfil_arms',
+  if (read.kind !== 'bound')
+    return armsGap(
+      read,
       'fs_sentinel_egress needs kovo.diff control and probe arms of one request, each carrying exactly one ' +
         "kovo.mint('oobCanary') URL of its own; the probe names the sentinel's s.path.",
     )
+  const { arms } = read
   const { port, probe, control } = arms
   const facts = arms.facts.filter(hasRecordedRequestPlane)
-  if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms)
+  if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms.facts)
   // A hop without a broker-stamped persona shares one unbound principal (the kernel binds its planes).
-  const transcript = facts.map(fact => ({ actorId: boundPersonaOf(fact) ?? 'unbound', fact }))
+  const transcript = facts.map(fact => {
+    const persona = boundPersonaOf(fact)
+    return { actorId: persona.kind === 'persona' ? persona.personaHandle : 'unbound', fact }
+  })
   const actorId = transcript.find(t => t.fact.exchangeId === probe.exchangeId)!.actorId
   const { targetScope } = port
   return {

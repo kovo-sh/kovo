@@ -91,6 +91,18 @@ export interface HostOobCarrierCustody {
   }
 }
 
+/** Why the collector holds no custody over a token (each one fails closed; none reads as target silence). */
+export type OobCustodyAbsence =
+  | 'not_minted'
+  | 'request_plane_unrecorded'
+  | 'never_sent'
+  | 'send_untimed'
+
+/** One token's collector custody, or the named reason there is none. */
+export type HostOobCustodyRead =
+  | { readonly kind: 'held'; readonly custody: HostOobCarrierCustody }
+  | { readonly kind: 'absent'; readonly reason: OobCustodyAbsence }
+
 /** One broker-attested secret-serving receipt (never the raw secret: only its sha256). */
 export interface HostOobBoundaryReceipt {
   readonly kind: string
@@ -107,8 +119,8 @@ export interface HostOobCollectorCustody {
   readonly consumedTokens?: ReadonlySet<string>
   /** Host-minted carrier tokens appearing in one request-plane value, left to right. */
   readonly carriersIn: (value: string) => readonly string[]
-  /** Custody over one carrier, or null when the collector never minted it for this run. */
-  readonly custodyOf: (token: string) => HostOobCarrierCustody | null
+  /** Custody over one carrier, or why the collector holds none. */
+  readonly custodyOf: (token: string) => HostOobCustodyRead
   /** Host-verified address class of the external callback / internal sentinel bases (blind `internal_hit` premise). */
   readonly addressClass: () => OobAddressClass
   /** The run's host-attested OOB target scope: a `lab` callback admits only from a live target container. */
@@ -341,6 +353,8 @@ export async function awaitBrokerCallbacks(
   return value
 }
 
+const absent = (reason: OobCustodyAbsence): HostOobCustodyRead => ({ kind: 'absent', reason })
+
 /** One token's broker records as captured. */
 interface CapturedToken {
   readonly found: boolean
@@ -403,33 +417,44 @@ export function hostOobCollectorFromBroker(
       }),
     custodyOf: token => {
       const c = captured.get(token)
-      if (!c || c.role === null || !c.found) return null
+      if (!c || c.role === null || !c.found) return absent('not_minted')
       // An unrecorded request plane may have sent the token at any time: its send window is unattested.
-      if (session.some(f => carries(f, token) === null)) return null
-      const sent = session
-        .filter(f => carries(f, token) === true)
-        .map(factStartMs)
-        .filter(Number.isSafeInteger)
-      if (sent.length === 0) return null
+      if (session.some(f => carries(f, token) === null)) return absent('request_plane_unrecorded')
+      const carriedBy = session.filter(f => carries(f, token) === true)
+      if (carriedBy.length === 0) return absent('never_sent')
+      const sent = carriedBy.map(factStartMs).filter(Number.isSafeInteger)
+      if (sent.length === 0) return absent('send_untimed')
       return {
-        role: c.role,
-        issuedAtMs: Math.min(...sent),
-        sends: sent.length,
-        observedUntilMs: capturedAtMs,
-        hits: c.hits,
-        receipts: c.receipts,
-        ...(c.redirectSentinel ? { redirectSentinel: c.redirectSentinel } : {}),
+        kind: 'held',
+        custody: {
+          role: c.role,
+          issuedAtMs: Math.min(...sent),
+          sends: sent.length,
+          observedUntilMs: capturedAtMs,
+          hits: c.hits,
+          receipts: c.receipts,
+          ...(c.redirectSentinel ? { redirectSentinel: c.redirectSentinel } : {}),
+        },
       }
     },
   }
 }
 
-/** The one minted token an `egress_exfil` arm carries (`null`: none or several, never a guess). */
+/** The minted token an `egress_exfil` arm carries, or why it names no single one (never a guess). */
+export type EgressArmTokenRead =
+  | { readonly kind: 'token'; readonly token: string }
+  | { readonly kind: 'exchange_unrecorded' | 'request_plane_unrecorded' | 'no_token' }
+  | { readonly kind: 'several_tokens'; readonly count: number }
+
 export function egressArmToken(
   f: Readonly<HostExchangeFact> | undefined,
   tokens: readonly string[],
-) {
-  if (!f || f.requestHeaders === null) return null
-  const carried = tokens.filter(t => carries(f, t) === true)
-  return carried.length === 1 ? carried[0]! : null
+): EgressArmTokenRead {
+  if (!f) return { kind: 'exchange_unrecorded' }
+  if (f.requestHeaders === null) return { kind: 'request_plane_unrecorded' }
+  const [token, ...others] = tokens.filter(t => carries(f, t) === true)
+  if (token === undefined) return { kind: 'no_token' }
+  return others.length > 0
+    ? { kind: 'several_tokens', count: others.length + 1 }
+    : { kind: 'token', token }
 }

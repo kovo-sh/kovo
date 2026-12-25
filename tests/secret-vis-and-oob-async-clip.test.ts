@@ -273,7 +273,10 @@ function runOob(s: OobScenario) {
     ...(s.graceMs !== undefined ? { graceMs: s.graceMs } : {}),
     targetScope: OOB_DIRECT_TARGET,
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
-    custodyOf: token => custody[token] ?? null,
+    custodyOf: token => {
+      const held = custody[token]
+      return held ? { kind: 'held', custody: held } : { kind: 'absent', reason: 'not_minted' }
+    },
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
     listenerDropsBetween: () => [],
   }

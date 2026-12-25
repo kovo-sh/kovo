@@ -28,6 +28,7 @@ import {
   type OobSentinelReceipt,
   type OobTriggerEvidence,
 } from '../../../kernel/support/oob-custody-trigger.ts'
+import { assertNever } from '../../../run-status.ts'
 import {
   factEndMs,
   factStartMs,
@@ -319,8 +320,15 @@ function carriersOf(
 ): Carrier[] {
   return requestSlots(fact).flatMap(([slot, value]) =>
     collector.carriersIn(value).flatMap(token => {
-      const custody = collector.custodyOf(token)
-      return custody ? [{ fact, token, slot, role: custody.role, custody }] : []
+      const read = collector.custodyOf(token)
+      switch (read.kind) {
+        case 'held':
+          return [{ fact, token, slot, role: read.custody.role, custody: read.custody }]
+        case 'absent':
+          return []
+        default:
+          return assertNever(read, 'HostOobCustodyRead')
+      }
     }),
   )
 }
