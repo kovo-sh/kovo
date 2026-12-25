@@ -389,15 +389,27 @@ function derivedSanitizedView(input: TenancyCanaryInput): string | null {
     )
     .map(factOf)
     .filter(f => f.isReadOperation && servedOwnerRead(f))
-    .map(f => (vid === null ? null : recordView(responseLeaf(f), vid)))
+    .map(f => ({ f, view: vid === null ? null : recordView(responseLeaf(f), vid) }))
   // Each owner response view is aligned to the setup body; a view whose alignment names another body root is ignored.
-  const setupEcho = { data: anchorData, served: responseLeaf(af) }
-  const echoes = [setupEcho, ...reads].flatMap(v => {
-    const r = v && alignedRoots(setupJson, v.data, canary)
-    return r && r[0] === roots[0] ? [servedAt(v.served, v.data, r[1])] : []
+  const setupEcho = { f: af, view: { data: anchorData, served: responseLeaf(af) } }
+  const echoes = [setupEcho, ...reads].flatMap(({ f, view }) => {
+    const r = view && alignedRoots(setupJson, view.data, canary)
+    return r && r[0] === roots[0] ? [{ f, at: servedAt(view.served, view.data, r[1]) }] : []
   })
   const derived = servedAt(responseLeaf(pf), probeData, roots[1])
-  return derived && strippedOwnerField(roots[0], derived, echoes, canary) ? anchor.exchangeId : null
+  if (!derived) return null
+  // A view served beside an error proves which fields it served, never that a blank is every caller's (the field may
+  // have failed to resolve): the clean views are also judged alone, so an errored view only ever adds a rejection.
+  const clean = echoes.filter(e => !servedBesideRefusal(e.f))
+  const stripped = [echoes, clean].some(views =>
+    strippedOwnerField(
+      roots[0],
+      derived,
+      views.map(e => e.at),
+      canary,
+    ),
+  )
+  return stripped ? anchor.exchangeId : null
 }
 /** Post-verdict veto on a confirmed seeded read (baseline-id reads and write / delete modes pass through unchanged). */
 export function sanitizedSubsetVeto<V extends { confirmed: boolean; mode: string; reason: string }>(

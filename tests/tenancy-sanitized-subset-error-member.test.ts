@@ -176,3 +176,36 @@ test('derived clone: an error member the owner supplied and is served back count
     confirmed(derived(field), `${key} copied`)
   }
 })
+
+test('derived clone: an owner read served beside an error never proves a field is blank for every caller', () => {
+  const setup = { name: 'quarterly-report', region: 'eu-west', description: CANARY }
+  const post = (path: string, body: unknown): Req => ({ method: 'POST', path, body })
+  const derived = (cloned: object, echo: object): TenancyCanaryInput =>
+    inputOf(
+      ex(
+        'create',
+        1,
+        OWNER,
+        201,
+        { id: 'tpl_a1', name: setup.name, description: CANARY },
+        post(LIST, setup),
+      ),
+      ex(
+        'prb',
+        5,
+        MEMBER,
+        201,
+        { id: 'tpl_a9', ...setup, ...cloned },
+        post(`${PATH}/clone`, {}),
+      ),
+      [ex('owner_read', 3, OWNER, 200, { id: 'tpl_a1', ...setup, ...echo })],
+    )
+  for (const blank of [null, '']) {
+    for (const key of ['errors', 'Errors'])
+      rejected(
+        derived({ region: blank }, { region: null, [key]: LOG }),
+        `${key}: the owner's field failed to resolve`,
+      )
+    confirmed(derived({ region: blank }, { region: null }), 'a clean owner read serves the same blank')
+  }
+})
