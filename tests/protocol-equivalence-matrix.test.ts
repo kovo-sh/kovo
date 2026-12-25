@@ -319,7 +319,8 @@ function assertConfirmed({ out, oobEvents, custodies }: CellRun, cls: VulnClass)
   }
 }
 
-describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurrency: true }, () => {
+// Four cells at once: all 48 share one event loop, and a starved cell outlives the app's own 2 s egress timeout.
+describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurrency: 4 }, () => {
   for (const protocol of PROTOCOLS)
     for (const cls of CLASSES) {
       const cell = `${protocol.name} x ${cls.name}`
