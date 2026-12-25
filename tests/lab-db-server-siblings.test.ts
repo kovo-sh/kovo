@@ -9,7 +9,8 @@
  *   - startup plant (`lab-db-plant-startup.ts`): a MySQL / MariaDB server whose `*_DATABASE` holds no table is planted
  *     in its sibling database through the same expander (never a `no_tables` skip);
  *   - discovery gaps (`lab-db-anchor.ts` -> `lab-db-scope-kovo.ts` -> fork discovery): a MySQL server declaring a login
- *     but no `MYSQL_DATABASE` is a typed gap that refuses the fork instead of vanishing.
+ *     but no `MYSQL_DATABASE`, whose catalog cannot be listed, is a typed gap that refuses the fork instead of vanishing
+ *     (`r5-nk-lab-mysql-discovery.test.ts` covers the listed one).
  * Synthetic names only.
  */
 import assert from 'node:assert/strict'
@@ -193,19 +194,25 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
   })
 })
 
-describe('a MySQL server declaring a login but no MYSQL_DATABASE refuses the fork', () => {
+describe('a MySQL server without MYSQL_DATABASE whose catalog cannot be listed refuses the fork', () => {
   for (const env of [
     [`MYSQL_ROOT_PASSWORD=${ROOT_PW}`],
     ['MYSQL_USER=app', 'MYSQL_PASSWORD=lab-app-pw'],
   ]) {
     it(`${env.map(e => e.split('=')[0]).join(' + ')}`, async () => {
-      const { exec } = lab({ ...MARIADB_11, env, sql: () => assert.fail('no SQL') })
+      const { exec } = lab({
+        ...MARIADB_11,
+        env,
+        sql: (_sql, argv) => {
+          throw new Error(`Command failed: docker ${argv.join(' ')}\nERROR 1045 (28000): Access denied`)
+        },
+      })
       const scope = { kind: 'kovo_lab', runId: 'run-a' } as const
       const found = await discoverKovoLabDbConnections(exec, scope, signal)
       assert.deepEqual(found.conns, [])
       assert.equal(found.gaps.length, 1)
       assert.equal(found.gaps[0]!.reason, 'db_unreachable')
-      assert.match(found.gaps[0]!.detail, /declared without a DATABASE/)
+      assert.match(found.gaps[0]!.detail, /^mysql@kovo-lab-db-: databases: .*Access denied/s)
       for (const secret of [ROOT_PW, 'lab-app-pw'])
         assert.ok(!found.gaps[0]!.detail.includes(secret), 'value-free detail')
       const fork = await discoverLabForkLiveDbs(exec, scope, signal)

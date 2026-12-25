@@ -47,7 +47,11 @@ import {
   type DbPlantRefusal,
   type DbSchemaGraph,
 } from './db-plant.ts'
-import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
+import {
+  catalogDatabaseConnections,
+  connKey,
+  expandServerSiblingDatabases,
+} from './lab-db-server-siblings.ts'
 import { randomSequenceFloorBase, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
 import {
   discoverSqliteFiles,
@@ -359,7 +363,8 @@ function sqliteFiles(meta: ContainerMeta): string[] {
 
 /**
  * Every DB connection a lab container's metadata names, plus the SQLite files found in its writable mounts / working
- * directory (env placeholder paths resolve against those); each is verified later by catalog introspection.
+ * directory (env placeholder paths resolve against those); a MySQL / MariaDB server whose env names no database yields
+ * every database its catalog lists (none listed: a `db_unreachable` gap). Each is verified later by catalog introspection.
  */
 export async function candidateConnections(
   meta: ContainerMeta,
@@ -376,8 +381,11 @@ export async function candidateConnections(
       if (server.kind === 'connection') conns.push(server.conn)
       else if (server.kind === 'refused')
         gaps.push({ reason: 'secret_file_refused', detail: `${engine}@${at}: ${server.detail}` })
-      else if (server.kind === 'unattested')
-        gaps.push({ reason: 'db_unreachable', detail: `${engine}@${at}: ${server.detail}` })
+      else if (server.kind === 'catalog_login') {
+        const listed = await catalogDatabaseConnections(server.conn, exec, signal)
+        if (listed.kind === 'listed') conns.push(...listed.conns)
+        else gaps.push({ reason: 'db_unreachable', detail: `${engine}@${at}: ${listed.detail}` })
+      }
     } catch (err) {
       signal.throwIfAborted()
       const detail = `${engine}@${at}: secret file unreadable: ${errText(err)}`
@@ -600,6 +608,7 @@ export async function runLabDbPlantStartup(
     databases.push(report)
     return report
   }
+  const candidates = new Set(conns.map(connKey))
   for (const conn of conns) {
     const primary = await plantOne(conn)
     if (primary === 'unreachable') continue
@@ -608,7 +617,9 @@ export async function runLabDbPlantStartup(
     // app schema may live in another database of the same server (the one sibling expander; sqlite has none).
     const siblings = await expandServerSiblingDatabases([conn], exec, signal)
     for (const gap of siblings.gaps) unreachableDb(gap)
-    for (const sibling of siblings.conns) if (sibling !== conn) await plantOne(sibling)
+    // A sibling that is itself a candidate has its own turn in this loop.
+    for (const sibling of siblings.conns)
+      if (!candidates.has(connKey(sibling))) await plantOne(sibling)
   }
   if (databases.length === 0) {
     const scanned = `${containers} container(s) in compose project ${found.project}`
