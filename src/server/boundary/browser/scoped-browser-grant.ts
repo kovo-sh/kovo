@@ -2,7 +2,7 @@
  * `ScopedBrowser` grant binder: binds the run `Grant` (narrowed to the approved origins) to a hardware-bounded
  * `BrowserPort` lease pool and projects each rendered visit into the secret-free `RuntimeBrowserVisitResult`
  * shape (`visitPage` / `runSession`). Every request still rides the broker-proxied `ScopedBrowser` (scope policy,
- * wire placeholders, C-8 attestor); this module only owns lease lifetime and the credential-free projection.
+ * C-8 attestor); this module only owns lease lifetime and the credential-free projection.
  */
 import { availableParallelism } from 'node:os'
 
@@ -40,9 +40,6 @@ import type {
   LivePageSession,
 } from './scoped-browser-live-page-types.ts'
 import { scrubDocumentLoad } from './wire-tap-document-load.ts'
-
-/** Opaque wire-vault placeholders (`BROWSER_PLACEHOLDER_MARKER` family) are handles, never script-visible. */
-const WIRE_PLACEHOLDER_RE = /kovo_ph_(?:ck|auth|hdr)_[0-9a-f]+/g
 
 /** Visit options of the bound grant: the runtime options plus an optional caller-minted C-8 attestation nonce. */
 export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
@@ -313,8 +310,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
   const base = options.grant
   const grant: Grant = { ...base, canRead: origin => allowed.has(origin) && base.canRead(origin) }
   const secrets = [...(base.personas ? personaSecrets(base.personas) : []), ...(base.secrets ?? [])]
-  const scrub = (text: string) =>
-    redactExactValues(text, secrets).replace(WIRE_PLACEHOLDER_RE, '[redacted]')
+  const scrub = (text: string) => redactExactValues(text, secrets)
   const width =
     options.maxConcurrent ??
     resolveHostComputePoolConcurrency(availableParallelism()).maxConcurrency

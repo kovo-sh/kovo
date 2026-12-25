@@ -142,8 +142,9 @@ export interface CappedBodyRead {
  * bytes losslessly (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
  * premature close. With `wholeBodyMaxBytes` it reads on past `cap` and hands the whole body over as `wholeBytes`; the
  * capture itself stays the same cut prefix. A body in an unsupported content coding settles as an empty cut capture (its
- * `content-encoding` header kept): unreadable bytes are never evidence. A streaming body (`text/event-stream`, NDJSON)
- * takes the bounded capture ({@link readBoundedStreamBody}).
+ * `content-encoding` header kept): unreadable bytes are never evidence. A charset mislabeled as a coding (`utf-8`) names
+ * no transform, so its body reads as sent. A streaming body (`text/event-stream`, NDJSON) takes the bounded capture
+ * ({@link readBoundedStreamBody}).
  */
 export function readCappedResponseBody(read: CappedBodyRead): void {
   const decoding = responseBodyDecoding(read.headers['content-encoding'])

@@ -6,28 +6,23 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { BrowserMirrorCookie, JarCookieEntry } from './broker-jar-types.ts'
+import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { cookieHeaderPairs, jarCookieRidesToOrigin } from './broker-hop-cookies.ts'
 import { recordedCookieDomain, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 
+/** A cookie's stored path: an absolute `Path` verbatim (`/app/` never reaches `/app`), else the default path. */
 export function normalizeCookiePath(rawPath: string | undefined, requestPathname: string): string {
-  if (rawPath && rawPath.startsWith('/')) {
-    return rawPath.length > 1 && rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath
-  }
-  const idx = requestPathname.lastIndexOf('/')
-  if (idx <= 0) return '/'
-  return requestPathname.slice(0, idx)
+  return cookieCodec.defaultPath(rawPath, requestPathname)
 }
 
 export function parseSetCookieHeaderEntries(
   headers: IncomingHttpHeaders,
   requestUrl: URL,
 ): Array<{ action: 'set' | 'delete'; entry: JarCookieEntry }> {
-  const raw = headers['set-cookie']
-  if (!raw) return []
   const out: Array<{ action: 'set' | 'delete'; entry: JarCookieEntry }> = []
   const now = Date.now()
-  for (const line of Array.isArray(raw) ? raw : [raw]) {
+  for (const line of custodySetCookieLines(headers['set-cookie'])) {
     const parsed = cookieCodec.parseSetCookie(line, requestUrl, now)
     if (!parsed) continue
     const { name, value, hostOnly, domain, secure, httpOnly, expiresAt } = parsed
@@ -35,10 +30,12 @@ export function parseSetCookieHeaderEntries(
     // Host-only keys stay scoped to the issuing origin (port included); Domain keys are
     // shared across in-scope subdomains (`app.` <-> `api.`) inside the same session jar.
     const scopeKey = hostOnly ? `host:${requestUrl.origin}` : `domain:${domain}`
+    // A CHIPS cookie and an unpartitioned one of the same name are two cookies (a clear of one keeps the other).
+    const partition = parsed.partitioned ? '\0partitioned' : ''
     out.push({
       action: parsed.expired ? 'delete' : 'set',
       entry: {
-        key: `${scopeKey}\0${path}\0${name}`,
+        key: `${scopeKey}\0${path}\0${name}${partition}`,
         origin: requestUrl.origin,
         domain,
         hostOnly,
@@ -111,7 +108,7 @@ export function browserMirrorCookiesOf(
       secure: entry.secure && isTrustworthyCookieOrigin(parsed),
       httpOnly: false,
       sameSite: sameSite === 'strict' ? 'Strict' : sameSite === 'none' ? 'None' : 'Lax',
-      ...(entry.expiresAt !== undefined ? { expires: Math.floor(entry.expiresAt / 1000) } : {}),
+      ...(entry.expiresAt !== undefined ? { expires: entry.expiresAt } : {}),
     })
   }
   return out

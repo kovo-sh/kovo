@@ -794,7 +794,9 @@ test('F11: every refused peer carries its exact host rank relation to the actor'
     const text = projectDefenseCaseFile(doc)
     assert.ok(!text.includes('equal/higher-rank persona'), 'the heading claims no rank')
     const relation = doc.observedDenials[0]?.refusedRank
-    assert.ok(text.includes(`status=403 rank_vs_actor=${relation}\n`))
+    // Only the actor's own refusal is attested; a peer relation compares operator config ranks and says so.
+    const token = relation === 'self' ? 'rank_vs_actor' : 'unverified_config_rank_vs_actor'
+    assert.ok(text.includes(`status=403 ${token}=${relation}\n`))
     return relation
   }
   assert.deepEqual(['viewer_a', 'member_a2', 'editor_a', 'custom_a', 'member_a'].map(relationOf), [

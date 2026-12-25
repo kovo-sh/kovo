@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { renderRecordedBody } from '../src/server/core/http/body-observation.ts'
-import { recordedRequestBody } from '../src/server/engine/live-wire-body.ts'
+import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { sealOfflineSnapshotForTests } from '../src/server/kernel/evidence-view/seal.ts'
 import type { EvidenceView, SealInput } from '../src/server/kernel/evidence-view/types.ts'
 import {

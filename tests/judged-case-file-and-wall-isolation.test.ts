@@ -490,7 +490,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const actorParty = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
   for (const d of doc.observedDenials) assert.equal(d.refused.party.tenant, actorParty.tenant)
   assert.deepEqual(
-    doc.observedDenials.map(d => d.refused.party.role).sort(),
+    doc.observedDenials.map(d => d.refused.party.unverifiedConfigRole).sort(),
     ['member', 'member', 'member', 'viewer'],
     'the viewer refusal carries its own role and rank for the attorney to weigh',
   )
@@ -518,7 +518,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
       ),
     }
     return docOf(acting, ladder)
-      .observedDenials.map(d => d.refused.party.role)
+      .observedDenials.map(d => d.refused.party.unverifiedConfigRole)
       .sort()
   }
   for (const role of ranks)
@@ -527,7 +527,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
       [...ranks].sort(),
       `${role}: every same-tenant rank, no other tenant`,
     )
-  const owner = doc.exchanges.find(x => x.party.role === 'owner')!.party
+  const owner = doc.exchanges.find(x => x.party.unverifiedConfigRole === 'owner')!.party
   const del = doc.observedDenials.find(
     d => d.operation.startsWith('DELETE ') && d.outcome === 'refused',
   )!
@@ -548,13 +548,13 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   )
   assert.match(list.served.party.tenant, /^T\d+$/)
   assert.notEqual(list.served.party.tenant, doc.actor === 'none' ? '' : doc.actor.tenant)
-  assert.equal(list.served.party.role, 'viewer')
+  assert.equal(list.served.party.unverifiedConfigRole, 'viewer')
 
   const text = projectDefenseCaseFile(doc)
   assert.match(text, /^observed denials \(host-recorded wire, same origin;/m)
   assert.match(
     text,
-    /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys\?page=2" status=401 rank_vs_actor=self$/m,
+    /^ {4}refused: persona=P\d+ tenant=T\d+ unverified_config_role=member unverified_config_rank=\d+ path="\/api\/orgs\/org-a\/api-keys\?page=2" status=401 rank_vs_actor=self$/m,
   )
   for (const leak of [
     ...[...PERSONAS.values()].map(p => p.roleLabel),

@@ -57,7 +57,6 @@ import {
   resolveVisitTimeoutMs,
   validateVisitTarget,
 } from './scoped-browser-visit-validation.ts'
-import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from './ws-connect-permits.ts'
 import type { PlaywrightContext } from './scoped-browser-types.ts'
@@ -261,7 +260,6 @@ export async function openIsolatedLivePage(
       ),
     browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
-  const wireVault = new BrowserWirePlaceholderVault()
   const scrub = (text: string): string => req.scrub(redact(text, secrets))
   // C-8 live execution witness + script-surface taint ledger, armed with the round's latest `browserExecNonce`.
   const witness = new LiveExecAttestation({
@@ -339,7 +337,6 @@ export async function openIsolatedLivePage(
         seal: () => witness.sealBeforeClose(),
         abortLifetime: () => lifetime.abort(new DOMException('live page closed', 'AbortError')),
         flushState: () => {
-          wireVault.clear()
           wsTap.flush()
         },
         closeContext: async () => {
@@ -367,7 +364,6 @@ export async function openIsolatedLivePage(
           tier,
           allowLocalLab,
           assetScope,
-          wireVault,
           getBlockedOrigins: () => blockedOrigins,
           labVendor,
           requestGuard: req.requestGuard,
@@ -378,7 +374,7 @@ export async function openIsolatedLivePage(
       },
       dispose: opened => opened.close(),
     })
-    // A launch / context failure lands in this `try`: `close()` releases the proxy, vault and arm jar.
+    // A launch / context failure lands in this `try`: `close()` releases the proxy and arm jar.
     const hardened = await acquireUnderSignal(signal, {
       acquire: () =>
         host.newContext(scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page')),

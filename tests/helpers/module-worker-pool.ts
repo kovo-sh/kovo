@@ -4,6 +4,7 @@
  * its own test and per-test budget. Every worker loads the module (and so the kernel graph) once and serves chunks
  * until the pool closes; a worker that errors, exits or is aborted fails its chunk loudly (never a silent pass).
  */
+import { flushCompileCache } from 'node:module'
 import { availableParallelism } from 'node:os'
 import { Worker } from 'node:worker_threads'
 
@@ -79,6 +80,9 @@ export class ModuleWorkerPool<Req, Res> {
   }
 
   #spawn(): Worker {
+    // The caller usually loaded `moduleUrl`'s graph itself; Node persists its compiled modules only at exit, so write
+    // them out before the first worker (a `terminate()`d worker never persists its own: each would compile them cold).
+    if (this.#live.size === 0) flushCompileCache()
     const boot = `const { parentPort, workerData } = require('node:worker_threads')
 const mod = import(workerData.module)
 parentPort.on('message', async req => parentPort.postMessage(await (await mod)[workerData.exportName](req)))`

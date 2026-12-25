@@ -152,6 +152,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
           grant,
           actorTenant: null,
           onRecordedUnadmitted: () => undefined,
+          onWireBodyRecorded: () => undefined,
         })
       : await broker.executeHttp(brokerRequest, grant, signal).then(
           response => (

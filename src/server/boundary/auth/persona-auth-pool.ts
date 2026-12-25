@@ -218,7 +218,7 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     }
     if (!next.length) return
     this.dropStaleLocalCookies()
-    // One canonical jar identity (`Domain=.App.Example` and `app.example` are one scope), the same key `merge` uses.
+    // One canonical jar identity (case-folded scope, host-only apart from `Domain`), the same key `merge` uses.
     const replaced = new Set(next.map(cookieCodec.jarKey))
     this.localCookies = [
       ...this.localCookies.filter(existing => !replaced.has(cookieCodec.jarKey(existing))),

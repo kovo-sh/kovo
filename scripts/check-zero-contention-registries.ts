@@ -185,6 +185,24 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     remediation:
       'batch per-commit / per-file child processes into one call instead of exempting the check',
   },
+  {
+    id: 'round-side-channel-weakmaps',
+    file: 'scripts/static-invariants/no-round-side-channel-weakmap.mts',
+    kind: 'array_literal_elements',
+    anchor: 'RETIRING',
+    ceiling: 12,
+    remediation:
+      'put the fact on the round / exchange record itself instead of pinning a new identity-keyed WeakMap',
+  },
+  {
+    id: 'round-memo-weakmaps',
+    file: 'scripts/static-invariants/no-round-side-channel-weakmap.mts',
+    kind: 'array_literal_elements',
+    anchor: 'ROUND_MEMOS',
+    ceiling: 21,
+    remediation:
+      'put the fact on the round / exchange record itself instead of pinning a new identity-keyed WeakMap',
+  },
 ]
 
 type RegistryReport =

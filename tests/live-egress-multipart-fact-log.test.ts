@@ -1,6 +1,6 @@
 /**
  * KFIX-2B-MULTIPART-EGRESS-RFC2046: a live `kovo.http(..., { multipart })` upload's fact log carries the broker's own
- * `content-type: multipart/form-data; boundary=...` and the RFC 2046 envelope it framed (`live-wire-body.ts`
+ * `content-type: multipart/form-data; boundary=...` and the RFC 2046 envelope it framed (`broker-wire-body.ts`
  * `factWireRequestHeaders` + `recordedRequestBody`), so `decodeRequestArgsMeta` decodes the stored write and its `200`
  * folds to a credited `ok` (`served(p, write)`). A binary file part stays a content digest (never raw bytes); a wire
  * with no declared boundary records digests only and fails closed. Pure, in-process, no network.
@@ -17,7 +17,7 @@ import {
   brokerBodyFields,
   factWireRequestHeaders,
   recordedRequestBody,
-} from '../src/server/engine/live-wire-body.ts'
+} from '../src/server/boundary/transport/broker-wire-body.ts'
 import type { PersonaRoutingAttestation } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'

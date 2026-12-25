@@ -35,7 +35,7 @@ import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/br
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { EgressDeniedError, EgressGateway, classifyAddress, classifyDetailedAddress, createLoopbackProxy, createPinnedLookup, egressFetch, egressRawHttp1, isMetadataOrLinkLocalAddress, isPublicIpAddress } from '../src/server/boundary/egress/gateway.ts'
-import { ScopedBrowser, originLockInitScript } from '../src/server/boundary/browser/scoped-browser.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { buildChromiumLaunchArgs } from '../src/server/boundary/browser/launch.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { providerOptionsFor, type ProviderOptionsForInput } from '../src/server/provider-runtime-policy.ts'
@@ -444,7 +444,6 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
         if (host === '169.254.169.254') return ['169.254.169.254']
         return ['10.0.0.5']
       },
-      transformRequestHeaders: (_url, headers) => ({ ...headers, cookie: 'injected_session=1' }),
       transformResponseHeaders: (_url, headers) => {
         const next = { ...headers }
         delete next['set-cookie']
@@ -468,14 +467,14 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
 
     const authHeaders = { 'proxy-authorization': proxy.authorizationHeader }
 
-    // 1) Allowed HTTP request goes through pinned IP with request/response header hooks applied
+    // 1) Allowed HTTP request goes through pinned IP with the response header hook applied
     const allowedRes = await sendProxyHttpRequest(proxy.port, `http://allowed.local:${httpTarget.port}/hello`, {
       ...authHeaders,
       cookie: 'client_cookie=0',
     })
     assert.equal(allowedRes.status, 200)
     assert.equal(allowedRes.body, `ok:allowed.local:${httpTarget.port}:/hello`)
-    assert.equal(seenCookieHeaders[0], 'injected_session=1', 'transformRequestHeaders hook must run before forwarding')
+    assert.equal(seenCookieHeaders[0], 'client_cookie=0', 'the request Cookie is forwarded unchanged')
     assert.equal(allowedRes.headers['set-cookie'], undefined, 'transformResponseHeaders hook must strip Set-Cookie')
 
     // 2) Cloud metadata HTTP request refused even when allowOrigin returns true and allowLocalLab is true
@@ -536,11 +535,11 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
 })
 
 // ---------------------------------------------------------------------------
-// 5. ScopedBrowser Loopback Proxy + Origin-Locked Storage Hydration
+// 5. ScopedBrowser Loopback Proxy
 // ---------------------------------------------------------------------------
 
-describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hydration', () => {
-  test('wires EgressGateway loopback proxy into Playwright contexts and origin-locks storage hydration', async t => {
+describe('ScopedBrowser: EgressGateway loopback proxy', () => {
+  test('wires EgressGateway loopback proxy into Playwright contexts and scrubs persona secrets', async t => {
     const labEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => labEnv[Symbol.dispose]())
 
@@ -549,7 +548,6 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
     assert.ok(launchArgs.includes('--proxy-bypass-list=<-loopback>'))
 
     const contextOptionsSeen: Array<Record<string, unknown>> = []
-    const initScriptsSeen: string[] = []
     const liveProxyChecks: Array<{ metaStatus: string; offScopeStatus: string }> = []
 
     const target = await startLocalHttpServer(t, (_req, res) => {
@@ -573,9 +571,7 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
           liveProxyChecks.push({ metaStatus: meta.statusLine, offScopeStatus: offScope.statusLine })
         }
         return {
-          addInitScript: async script => {
-            initScriptsSeen.push(typeof script === 'string' ? script : script.toString())
-          },
+          addInitScript: async () => undefined,
           addCookies: async () => undefined,
           route: async () => undefined,
           routeWebSocket: async () => undefined,
@@ -637,14 +633,10 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
     })
     t.after(() => scoped.close())
 
-    // Test visitPage with an unguarded initScript in sessionBundle -> must be origin-locked!
     const visit = await scoped.visitPage({
       requestGuard: UNGUARDED_REQUESTS,
       origin: targetOrigin,
       pathAndQuery: '/app',
-      sessionBundle: {
-        initScript: 'window.localStorage.setItem("auth_tok", "hydrated");',
-      },
     }, grant, AbortSignal.timeout(10_000))
 
     assert.equal(contextOptionsSeen.length, 1)
@@ -657,21 +649,9 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
     assert.match(liveProxyChecks[0]!.metaStatus, /^HTTP\/1\.1 403 /)
     assert.match(liveProxyChecks[0]!.offScopeStatus, /^HTTP\/1\.1 403 /)
 
-    // Storage hydration script is strictly origin-locked to targetOrigin
-    const storageInit = initScriptsSeen.find(s => s.includes('auth_tok'))
-    assert.ok(storageInit, 'storage hydration init script must be installed')
-    assert.ok(
-      storageInit.includes(`window.location.origin !== ${JSON.stringify(targetOrigin)}`),
-      'storage hydration script must enforce window.location.origin === targetOrigin',
-    )
-
     // EgressSanitizer scrubbed secretToken from BrowserVisitResult
     const serialized = JSON.stringify(visit)
     assert.equal(serialized.includes(secretToken), false, 'BrowserVisitResult must scrub secrets via EgressSanitizer')
-
-    // Standalone helper check
-    const locked = originLockInitScript('window.localStorage.setItem("k","v")', 'https://app.example')
-    assert.ok(locked.includes('window.location.origin !== "https://app.example"'))
   })
 })
 

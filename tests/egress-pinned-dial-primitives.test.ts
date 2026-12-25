@@ -165,6 +165,7 @@ describe('fetch-shaped dials: bodiless statuses and content codings', () => {
     '/stacked': { status: 200, coding: 'deflate, gzip', body: gzipSync(deflateSync(TOKEN)) },
     '/raw-deflate': { status: 200, coding: 'deflate', body: deflateRawSync(TOKEN) },
     '/denied': { status: 401, coding: 'br', body: brotliCompressSync(DENIED) },
+    '/charset': { status: 200, coding: 'UTF-8', body: Buffer.from(TOKEN) },
     '/unknown': { status: 200, coding: 'gzip, x-unknown', body: gzipSync(TOKEN) },
     '/unknown-empty': { status: 200, coding: 'x-unknown', body: Buffer.alloc(0) },
     '/cut': { status: 200, coding: 'gzip', body: gzipSync(TOKEN).subarray(0, -6) },
@@ -233,6 +234,12 @@ describe('fetch-shaped dials: bodiless statuses and content codings', () => {
       const denied = await get('/denied')
       assert.equal(denied.status, 401)
       assert.equal(await denied.text(), DENIED)
+    })
+
+    test(`${name}: a charset mislabeled as a content coding leaves the body as sent`, async () => {
+      const res = await get('/charset')
+      assert.equal(await res.text(), TOKEN)
+      assert.equal(res.headers.get('content-encoding'), 'UTF-8')
     })
 
     test(`${name}: rejects unknown codings, cut streams and bodies that expand past the limit`, async () => {

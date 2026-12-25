@@ -2142,7 +2142,6 @@
   "tests/scoped-browser-probe-effect-signal.test.ts": 200,
   "tests/scoped-browser-proxy-cleanup.test.ts": 200,
   "tests/scoped-browser-render-boundary.test.ts": 100,
-  "tests/scoped-browser-session-bundle-budgets.test.ts": 100,
   "tests/scoped-browser-session-set-input-files.test.ts": 400,
   "tests/scoped-browser-settle-deadline.test.ts": 200,
   "tests/scoped-browser-ws-tap.test.ts": 400,

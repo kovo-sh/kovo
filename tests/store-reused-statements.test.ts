@@ -112,3 +112,62 @@ test('a warm run() read and event append compile no SQL', t => {
     [],
   )
 })
+
+/** The lists one wake pass reads for a run: `Store` calls the liveness check and the runnable scan make. */
+const wakePassLists = (store: ReturnType<typeof openRun>['store'], id: string) => ({
+  assignments: store.workerList(id),
+  steps: store.listChainSteps(id, store.run(id).goalRevision),
+  members: store.listBoardMembers(id),
+  requests: store.listApprovalRequests(id),
+  leases: store.listApprovalLeases(id),
+  running: store.runnable().map(r => r.id),
+})
+
+test('warm wake-pass lists see every later write, only of their own run and goal revision', t => {
+  const { store, id } = openRun(t)
+  const { projectId } = store.run(id)
+  const other = store.createRun(
+    newRun.parse({ requestId: randomUUID(), projectId, goal: 'Assess app-a again' }),
+  )
+  const before = wakePassLists(store, id)
+  assert.deepEqual([before.assignments.length, before.running], [1, []])
+  store.updateRun(id, { status: 'running' })
+  const run = store.run(id)
+  store.makeWorker(run, 'investigation', run.candidates[0], 'Second', 'Verify')
+  store.addChainStep(run, { title: 'Step', hypothesis: 'h', targetAssetIds: [] })
+  store.upsertBoardMember(run, { handle: 'scout', role: 'specialist' })
+  store.grantApprovalLease(run, {
+    origin: ORIGIN,
+    method: 'PATCH',
+    pathAndQuery: '/api/profile',
+    sourceApprovalId: randomUUID(),
+    expiresInMs: 60_000,
+  })
+  const after = wakePassLists(store, id)
+  assert.equal(after.assignments.length, 2)
+  assert.equal(after.steps.length, before.steps.length + 1)
+  const handles = (lists: typeof after) => lists.members.map(m => m.handle)
+  assert.ok(!handles(before).includes('scout'))
+  assert.deepEqual(handles(after).sort(), [...handles(before), 'scout'].sort())
+  assert.equal(after.leases.length, 1)
+  assert.deepEqual(after.running, [id])
+  assert.deepEqual(
+    store.listChainSteps(id).map(s => s.id),
+    after.steps.map(s => s.id),
+  )
+  assert.deepEqual(store.listChainSteps(id, run.goalRevision + 1), [])
+  assert.deepEqual([store.workerList(other.id), store.listApprovalLeases(other.id)], [[], []])
+})
+
+test('a warm wake pass compiles no list SQL', t => {
+  const { store, id } = openRun(t)
+  wakePassLists(store, id)
+  const prepare = t.mock.method(DatabaseSync.prototype, 'prepare')
+  wakePassLists(store, id)
+  const lists =
+    /from "(assignments|chain_steps|board_members|approval_requests|approval_leases|runs)"/
+  assert.deepEqual(
+    prepare.mock.calls.map(c => String(c.arguments[0])).filter(sql => lists.test(sql)),
+    [],
+  )
+})

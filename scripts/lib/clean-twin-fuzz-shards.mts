@@ -2,9 +2,12 @@
  * The clean-twin fuzzer's single-mutator lane on the worker pool (`clean-twin-worker-pool.mts`): every fixture of the
  * run (twin-cell scenario seeds, corpus causal seeds, `--input` subjects) is fuzzed by `fuzzCleanTwins` with the one
  * subject evaluator {@link evaluateFuzzSubject}, split into contiguous fixture shards and merged back in fixture order,
- * so the report is identical to one `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` call. The seeds only some mutators
+ * so the report is identical to one `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` call; a subject several corpus files
+ * record is judged once and reported under each of them. The seeds only some mutators
  * turn into a clean twin, or only a re-sealing evaluator can judge, are fuzzed apart ({@link fuzzScopedSeeds}).
  */
+import { serialize } from 'node:v8'
+
 import {
   settleQueryDifferentialRound,
   type SqlContainmentRound,
@@ -42,7 +45,7 @@ import {
   type FuzzVerdict,
   mutatorCategoryOf,
 } from './clean-twin-mutator.mts'
-import { type CleanTwinPool, shardRanges } from './clean-twin-worker-pool.mts'
+import { type CleanTwinPool, PoolJobThrew, shardRanges } from './clean-twin-worker-pool.mts'
 
 const kernel = createKernel()
 
@@ -106,17 +109,57 @@ export function mergeFuzzReports(shards: readonly FuzzReport[]): FuzzReport {
   }
 }
 
-/** `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` on `pool`, one job per contiguous fixture shard. */
+/** The exact bytes a worker receives for `subject` (key order included); an unclonable one throws as its job would. */
+function subjectBytes(subject: FuzzSubject): string {
+  try {
+    return serialize(subject).toString('latin1')
+  } catch (err) {
+    throw new PoolJobThrew(`unclonable job: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+/**
+ * `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` on `pool`, one job per contiguous shard of the DISTINCT subjects: the
+ * mutators and the kernel are pure functions of the subject alone, so a byte-identical subject (several corpus files
+ * record one pin) has one result, repeated in the report under every fixture that carries it.
+ */
 export async function runFuzzShards(
   pool: CleanTwinPool,
   fixtures: readonly FuzzFixture[],
 ): Promise<FuzzReport> {
-  const shards = await Promise.all(
-    shardRanges(fixtures.length, pool.size).map(r =>
-      pool.submit({ kind: 'fuzz', fixtures: fixtures.slice(r.from, r.to) }),
+  const labels = new Map<string, string>()
+  const distinct: FuzzFixture[] = []
+  const labelOf = fixtures.map(({ subject }) => {
+    const bytes = subjectBytes(subject)
+    const known = labels.get(bytes)
+    if (known !== undefined) return known
+    const label = String(distinct.length)
+    labels.set(bytes, label)
+    distinct.push({ fixture: label, subject })
+    return label
+  })
+  const judged = mergeFuzzReports(
+    await Promise.all(
+      shardRanges(distinct.length, pool.size).map(r =>
+        pool.submit({ kind: 'fuzz', fixtures: distinct.slice(r.from, r.to) }),
+      ),
     ),
   )
-  return mergeFuzzReports(shards)
+  const perFixture = <T extends { readonly fixture: string }>(rows: readonly T[]): T[] => {
+    const byLabel = Map.groupBy(rows, r => r.fixture)
+    return fixtures.flatMap(({ fixture }, i) =>
+      (byLabel.get(labelOf[i]!) ?? []).map(row => ({ ...row, fixture })),
+    )
+  }
+  const applied = perFixture(judged.applied)
+  return {
+    fixtures: fixtures.length,
+    skippedBaselines: perFixture(judged.skippedBaselines),
+    appliedCount: applied.length,
+    applied,
+    skipped: perFixture(judged.skipped),
+    counterexamples: perFixture(judged.counterexamples),
+  }
 }
 
 /** One seed set fuzzed apart from the all-mutator shards: its own mutators and evaluator. */

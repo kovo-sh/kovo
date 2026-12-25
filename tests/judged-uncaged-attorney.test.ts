@@ -331,7 +331,10 @@ describe('2. blind case file', () => {
       text,
       new RegExp(`^operation: POST ${ROTATE_TEMPLATE.replace(/[{}]/g, '\\$&')}#`, 'm'),
     )
-    assert.match(text, /^actor: persona=P\d tenant=T1 role=member rank=2$/m)
+    assert.match(
+      text,
+      /^actor: persona=P\d tenant=T1 unverified_config_role=member unverified_config_rank=2$/m,
+    )
     assert.match(text, /^counterparty: none$/m)
     const row = strippedSnapshotRow()
     for (const banned of [

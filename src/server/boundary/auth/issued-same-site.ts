@@ -6,7 +6,7 @@
  * exact value, one issued with diverging attributes, or one whose jar attribute disagrees with the wire stays
  * unattested.
  */
-import { canonicalCookieDomain } from '../../core/http/cookie-scope.ts'
+import { cookieSlotDomain } from '../../core/http/cookie-scope.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import type { PersonaCookieRecord } from '../custody/vault.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
@@ -18,11 +18,9 @@ type JarCookie = Pick<
   'name' | 'value' | 'domain' | 'path' | 'sameSite' | 'issuedSameSite'
 >
 
-/** One stored cookie value: jar slot (name, scope, path) plus value. Browsers store a single-label `Domain` host-only. */
+/** One stored cookie value: jar slot (name, scope, path) plus value. */
 function storedCookieKey(cookie: Pick<JarCookie, 'name' | 'value' | 'domain' | 'path'>): string {
-  const domain = canonicalCookieDomain(cookie.domain)
-  const shared = cookie.domain.startsWith('.') && domain.includes('.')
-  return JSON.stringify([cookie.name, shared ? `.${domain}` : domain, cookie.path, cookie.value])
+  return JSON.stringify([cookie.name, cookieSlotDomain(cookie.domain), cookie.path, cookie.value])
 }
 
 /**

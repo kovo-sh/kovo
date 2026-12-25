@@ -115,9 +115,14 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 const git = (repo: PinnedRepo, args: readonly string[]): Buffer =>
   gitRun(['--git-dir', repo.gitDir, ...args])
 
+/** `source`: the commit's own tree names no such regular file (`commit`), or a git call failed (`git_fault`). */
 type BlobRead =
   | { readonly kind: 'read'; readonly bytes: Buffer }
-  | { readonly kind: 'rejected'; readonly reason: 'not_a_committed_file' | 'blob_over_ceiling' }
+  | {
+      readonly kind: 'rejected'
+      readonly reason: 'not_a_committed_file' | 'blob_over_ceiling'
+      readonly source: 'commit' | 'git_fault'
+    }
 
 /** The committed regular-file blob at `<intakeHeadSha>:<path>`, read from git (never the working tree). */
 function readBlobFromGit(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
@@ -125,12 +130,12 @@ function readBlobFromGit(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
   try {
     entry = git(repo, ['ls-tree', '-z', repo.intakeHeadSha, '--', path]).toString('utf8')
   } catch {
-    return { kind: 'rejected', reason: 'not_a_committed_file' }
+    return { kind: 'rejected', reason: 'not_a_committed_file', source: 'git_fault' }
   }
   const [meta, name] = (entry.endsWith('\0') ? entry.slice(0, -1) : entry).split('\t')
   const [mode, type] = (meta ?? '').split(' ')
   if (name !== path || type !== 'blob' || (mode !== '100644' && mode !== '100755'))
-    return { kind: 'rejected', reason: 'not_a_committed_file' }
+    return { kind: 'rejected', reason: 'not_a_committed_file', source: 'commit' }
   try {
     return {
       kind: 'read',
@@ -138,7 +143,8 @@ function readBlobFromGit(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
     }
   } catch (err) {
     const over = (err as NodeJS.ErrnoException).code === 'ENOBUFS'
-    return { kind: 'rejected', reason: over ? 'blob_over_ceiling' : 'not_a_committed_file' }
+    const reason = over ? 'blob_over_ceiling' : 'not_a_committed_file'
+    return { kind: 'rejected', reason, source: 'git_fault' }
   }
 }
 
@@ -148,7 +154,10 @@ function readBlobFromGit(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
  */
 const blobsOfPin = new WeakMap<PinnedRepo, Map<string, BlobRead>>()
 
-/** `readBlobFromGit`, once per pin and path. A rejected read is never kept: its cause may be a transient git fault. */
+/**
+ * `readBlobFromGit`, once per pin and path. A path the commit's own tree does not hold is as immutable as a blob, so its
+ * rejection is kept too; a rejection by a failed git call never is: its cause may be transient.
+ */
 function readCommittedBlob(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
   const blobs = blobsOfPin.get(repo) ?? new Map<string, BlobRead>()
   blobsOfPin.set(repo, blobs)
@@ -156,7 +165,7 @@ function readCommittedBlob(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
   const known = blobs.get(key)
   if (known !== undefined) return known
   const blob = readBlobFromGit(repo, path)
-  if (blob.kind === 'read') blobs.set(key, blob)
+  if (blob.kind === 'read' || blob.source === 'commit') blobs.set(key, blob)
   return blob
 }
 

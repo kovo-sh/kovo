@@ -77,6 +77,7 @@ describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
       grant: { personas: [], secrets: [] },
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     } as unknown as Parameters<typeof sendBrokerProveHop>[0])
     assert.deepEqual(factLog.getExchange('hop-1')?.csrfWireBinding, CSRF)
   })
@@ -93,6 +94,7 @@ describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
       grant: { personas: [], secrets: [] },
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     } as unknown as Parameters<typeof sendBrokerProveHop>[0])
     assert.equal(factLog.getExchange('hop-2')?.csrfWireBinding, undefined)
   })

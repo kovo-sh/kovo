@@ -20,7 +20,7 @@ import {
   encodeWireMultipart,
   type WireMultipartPart,
 } from '../src/server/core/http/multipart-rfc2046.ts'
-import { recordedRequestBody } from '../src/server/engine/live-wire-body.ts'
+import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { decodeMultipartEnvelope } from '../src/server/protocol/codecs/multipart-envelope.ts'
 import { REQUEST_BODY_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { listenDisposable } from './helpers/disposable.ts'

@@ -127,10 +127,7 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     t.after(() => pool.close())
     const plain: WarmAffinity = { kind: 'plain' }
     const run = (file: string, affinity: WarmAffinity = plain, timeoutMs = 60_000) =>
-      pool.run({ file, extraEnv: {}, timeoutMs, affinity, gate: { kind: 'untraced' } }).then(r => {
-        assert.equal(r.kind, 'ran', 'an untraced warm file always runs')
-        return r as Extract<typeof r, { kind: 'ran' }>
-      })
+      pool.run({ file, extraEnv: {}, timeoutMs, affinity, gate: { kind: 'untraced' } })
     const probes = () =>
       readFileSync(log, 'utf8')
         .trim()

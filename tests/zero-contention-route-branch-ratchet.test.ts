@@ -19,6 +19,7 @@ const SHIPPED = [
   'scripts/static-invariants/no-script-bloat.mts',
   'scripts/lib/static-check-spawn-meter.mts',
   'scripts/static-invariants/static-check-findings-cache.mts',
+  'scripts/static-invariants/no-round-side-channel-weakmap.mts',
   `${CP}/oracle-spec-compile.ts`,
 ]
 const TABLES = [

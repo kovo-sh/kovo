@@ -69,7 +69,8 @@ export function applyPlan(repo: SweptRepo, plan: readonly Verdict[], now: number
 
     const beacons = new Map<string, string | null>()
     const unplantable: string[] = []
-    let needsHelper = false
+    // A repo that already has the helper gets the current copy; an identical one is no change.
+    let needsHelper = files.has(BEACON_HELPER)
     for (const verdict of plan) {
       if (verdict.state === 'due' || verdict.beacon === 'none') continue
       const text = files.get(verdict.path)!

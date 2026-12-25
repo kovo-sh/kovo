@@ -9,7 +9,7 @@
  *
  * Redaction is fail-closed and layered on top of the WireTap's own scrub: values of credential-bearing header names
  * (`SENSITIVE_HTTP_HEADER_RE`) are replaced wholesale, and every string field passes the caller's exact-value scrub
- * (persona credential needles + wire-vault placeholders) before a byte reaches disk. A write failure is never
+ * (persona credential needles) before a byte reaches disk. A write failure is never
  * swallowed: it is held and rethrown by {@link BrowserScratchVisit.close}, so a visit never reports a partial file
  * as complete.
  *
@@ -72,7 +72,7 @@ export interface BrowserScratchTarget {
 }
 
 export interface BrowserScratchVisitOptions {
-  /** Exact-value scrub (persona credential needles, wire-vault placeholders) applied to every string field. */
+  /** Exact-value scrub (persona credential needles) applied to every string field. */
   readonly scrub: (text: string) => string
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }

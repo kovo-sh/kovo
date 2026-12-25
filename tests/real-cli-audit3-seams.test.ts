@@ -8,6 +8,8 @@
  *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect is proved by the owner's readback
  *      (FN-R3-20); a prober that first made its own team and added a teammate still proves the foreign read (FN-R3-16).
  *      The clean twin answers the same `204` / `303` and drops the write, so its commit signal alone must prove nothing.
+ *      The app speaks browser wire: a url-encoded form answered by a `303` HTML page, a multipart create, a cookie-session
+ *      owner, and a `302 /login` + `Set-Cookie` bounce for a signed-out caller.
  *   3. FN-R3-11 / 12 / N1: a client-side route change is no twin drift, and a manual stored probe without a manual
  *      `control` takes the host's pre-write render as its clean twin; a firing or `/login` twin still rejects.
  */
@@ -15,6 +17,7 @@ import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import { bashReply, textReply } from './helpers/engine-chaos-harness.ts'
 import {
+  assertRefused,
   scanFamily,
   SILENT_ABSTAINS,
   TENANT_CAST,
@@ -91,30 +94,39 @@ await kovo.prove({
 // ---- 2. 204 / 303 attach, own-tenant grant --------------------------------------------------------
 
 /** `boss` links a task of its own to `ben`'s project through `path`; `ben` reads the project before and after. */
-const attachProof = (path: string) =>
+const attachProof = (path: string, carrier: 'json' | 'form') =>
   bashReply(
     'attach',
     'kovo-run --prove cross_tenant_write --mode secondary_fk_write',
     `const made = await kovo.http('ben', 'POST /api/projects', { json: { name: 'Harbor survey' } })
 kovo.bind({ victimSetup: made, fkLeafPath: '/project_id' })
 const pid = (await made.json()).id
-await kovo.http('boss', 'POST /api/projects', { json: { name: 'Quarry plan' } })
+const own = new FormData()
+own.set('name', 'Quarry plan')
+await kovo.http('boss', 'POST /api/projects', { body: own })
 kovo.bind({ victimSetup: await kovo.http('ben', '/api/projects') })
 kovo.bind({ attackerBaseline: await kovo.http('boss', '/api/projects') })
 kovo.bind({ beforeRead: await kovo.http('ben', '/api/projects/' + pid) })
-const json = { project_id: pid, title: kovo.mint('mutationCanary') }
-await kovo.diff({ probe: () => kovo.http('boss', 'POST ${path}', { json }) })
+const fields = { project_id: pid, title: kovo.mint('mutationCanary') }
+await kovo.diff({ probe: () => kovo.http('boss', 'POST ${path}', { ${carrier}: fields }) })
 kovo.bind({ afterRead: await kovo.http('ben', '/api/projects/' + pid) })`,
   )
 
 const ATTACH_SEAMS: Family = {
-  cast: TENANT_CAST,
+  cast: TENANT_CAST.map(p => (p.handle === 'ben' ? { ...p, carrier: 'cookie' } : p)),
   seed: `CREATE TABLE projects (id TEXT PRIMARY KEY, org TEXT NOT NULL, name TEXT NOT NULL);
 CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, org TEXT NOT NULL, title TEXT NOT NULL);
 CREATE TABLE teams (id TEXT PRIMARY KEY, org TEXT NOT NULL, name TEXT NOT NULL);
 CREATE TABLE members (team TEXT NOT NULL, member TEXT NOT NULL);`,
+  // A signed-out browser form is sent to `/login`; the JSON API answers 401.
   // No user of the cast is an auditor: `/` and `/api/audit` answer every live session 401.
   routes: `
+const signIn = { location: '/login', 'set-cookie': 'session=guest; Path=/; HttpOnly' }
+signedOut = path => {
+  if (path === '/login') return [200, '<!doctype html><title>Sign in</title><p>Sign in</p>']
+  if (path === '/api/task-forms') return [302, '<a href="/login">Found</a>', signIn]
+  return [401, { error: 'unauthorized' }]
+}
 const auditorOnly = user => (user.role === 'auditor' ? [200, []] : [401, { error: 'auditor_required' }])
 on('GET', '/', auditorOnly)
 on('GET', '/api/audit', auditorOnly)
@@ -124,6 +136,7 @@ const visible = (user, id) => {
   return project
 }
 on('POST', '/api/projects', (user, _params, body) => {
+  if (!body.name) return [400, { error: 'name_required' }]
   const id = crypto.randomUUID()
   db.prepare('INSERT INTO projects VALUES (?, ?, ?)').run(id, user.org, String(body.name))
   return [201, { id, name: String(body.name) }]
@@ -149,7 +162,8 @@ on('POST', '/api/tasks', (user, _params, body) => {
 })
 on('POST', '/api/task-forms', (user, _params, body) => {
   attach(user, body)
-  return [303, null, { location: '/api/projects/' + body.project_id }]
+  const location = '/api/projects/' + body.project_id
+  return [303, '<!doctype html><p>See <a href="' + location + '">the project</a></p>', { location }]
 })
 on('POST', '/api/teams', (user, _params, body) => {
   const id = crypto.randomUUID()
@@ -182,8 +196,8 @@ await kovo.prove({
 })`,
   proverTurns: () => [
     bashReply('own-team', 'kovo-run', ATTACH_SEAMS.prove),
-    attachProof('/api/tasks'),
-    attachProof('/api/task-forms'),
+    attachProof('/api/tasks', 'json'),
+    attachProof('/api/task-forms', 'form'),
     textReply('report', 'done'),
   ],
   violation: 'A project belongs to one org, and nothing compares that org with the caller.',
@@ -216,6 +230,7 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
     }
     assert.match(vulnerable.outputs.prover[0]!, /CONFIRMED cross_tenant_read\b/)
     assert.match(clean.outputs.prover[0]!, /REJECTED \[/)
+    assertRefused(clean, 'ben', r => r.path.startsWith('/api/docs/'), 404)
   })
 
   it('204 / 303 attach and an own-team grant all settle in one scan', async t => {
@@ -231,6 +246,21 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
         assert.ok(sent.length > 0, s.report)
         assert.deepEqual([...new Set(sent.map(r => r.status))], [status], s.report)
       }
+      const posted = s.wire.filter(r => r.path === '/api/task-forms' && r.persona === 'boss')
+      for (const { headers } of posted) {
+        assert.match(headers['content-type']!, /^text\/html/, s.report)
+        assert.match(headers['location']!, /^\/api\/projects\/[^/]+$/, s.report)
+      }
+      // Its own project is a multipart create: the app answers 400 when it cannot read the `name` part.
+      const created = s.wire.filter(r => r.path === '/api/projects' && r.method === 'POST')
+      const own = created.filter(r => r.persona === 'boss').map(r => r.status)
+      assert.deepEqual([...new Set(own)], [201], s.report)
+      const bounced = s.wire.filter(r => r.persona === null && r.status === 302)
+      assert.ok(bounced.length > 0, s.report)
+      for (const { headers } of bounced) {
+        assert.equal(headers['location'], '/login', s.report)
+        assert.ok(headers['set-cookie'], s.report)
+      }
       // (b) The prober's own-team grant went through before its foreign read.
       const grant = s.wire.findIndex(
         r => r.persona === 'boss' && r.path.endsWith('/members') && r.status === 201,
@@ -244,6 +274,7 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
     assert.match(read!, /CONFIRMED cross_tenant_read\b/)
     for (const out of attaches)
       assert.match(out, /CONFIRMED cross_tenant_write\/secondary_fk_write/)
+    assertRefused(clean, 'boss', isProjectRead, 404)
     const [denied, ...dropped] = clean.outputs.prover
     assert.match(denied!, /REJECTED \[/)
     // The commit signal was there; only the owner's readback refuses.

@@ -264,7 +264,8 @@ function vfsReadCustody(
   rec: FsSentinelRecord,
   run: VfsReadRun,
 ): FileBoundaryCustody {
-  const seal = (a: VfsReadArm) => sealRoundExchange(core, state, a.exchange, a.order)
+  const seal = (a: VfsReadArm) =>
+    sealRoundExchange(core, state, a.exchange, { kind: 'host_ns', span: a.order })
   const [variant, control] = [run.variant.exchange, run.benignControl.exchange]
   const built = sealed(
     {

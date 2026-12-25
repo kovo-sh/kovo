@@ -8,8 +8,8 @@ import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
+import { kernelBodySourceOf, kernelOrderOf, kernelWireCoreOf } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { attestedAuthHeadersOf, wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -61,22 +61,16 @@ export function roundFactExchanges(
   const factLog = evidenceFactLog(core.evidence)
   const out = state.exchanges.map(ex => {
     const fact = factLog?.getExchange(ex.exchangeId)
+    const wire = kernelWireCoreOf(ex, kernelBodySourceOf(fact))
     return {
-      exchangeId: ex.exchangeId,
-      seq: ex.seq,
-      origin: ex.origin,
-      method: ex.method,
+      ...wire,
       pathAndQuery: ex.pathAndQuery,
       actorPersona: ex.actorPersona,
-      status: ex.status,
-      requestHeaders: fact ? { ...fact.requestHeaders } : ex.requestHeaders,
       // The hop's broker-attested credential header names (caller auth + persona vault, names only): a vault-injected
       // custom header is the principal's credential, never non-credential header-plane drift between two principals.
       attestedAuthHeaders: attestedAuthHeadersOf(fact),
-      requestBody: fact?.rawRequestBody ?? ex.requestBody ?? null,
-      responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
-      responseBody: fact?.rawResponseBody ?? ex.responseBody,
-      ...roundHostOrder(state, ex.exchangeId),
+      requestBody: wire.requestBody ?? null,
+      ...kernelOrderOf({ kind: 'round_tick', state }, ex.exchangeId),
       wireAuthCustody: wireAuthCustodyPlane(factLog, fact, core.onCounter),
       armIdentity: recordedArmIdentityOf(fact),
     }

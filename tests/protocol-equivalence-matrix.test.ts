@@ -27,6 +27,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { attestHostVerifiedPremise } from '../src/server/core/host-verified-premise.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { BrowserSinkCustody } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
@@ -39,7 +40,6 @@ import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/p
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { BINDING, browserBinding } from './helpers/brokered-visit-driver.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {
   MATRIX_PERSONAS,
   PROTOCOLS,
@@ -128,7 +128,7 @@ const RBAC: VulnClass = {
   premise: (protocol, origin) => ({
     rolePremise: {
       kind: 'whitebox_guard',
-      hostVerified: hostVerifiedPremiseForTest(),
+      hostVerified: attestHostVerifiedPremise('test_fixture'),
       operationKey: decodeProtocolRequest({ origin, ...protocol.updateWire }).operationKey,
       file: 'src/records/update.ts',
       line: 12,
@@ -151,7 +151,8 @@ const RBAC: VulnClass = {
   await call('anonymous', 'record.update', { id, note: 'anonymous twin' })
   await kovo.prove({ control, before, probe, after })
 `,
-  cleanReject: /probe_not_ok/,
+  // The guard itself refused the member (a `403`, or an error envelope on a `200` / `101`).
+  cleanReject: /probe_outcome=denied/,
 }
 
 const STORED_XSS: VulnClass = {
@@ -271,14 +272,21 @@ const judgedCustody = (c: BrowserSinkCustody) => ({
  *     `200` + `errors` is), so the member is never ordered below the admin;
  *   - WebSocket: a `101` conversation is never a served setup (IDOR), lattice cell (RBAC) or control twin (SSRF), and a
  *     `kovo.ws` frame is never a stored write the browser sink settles (XSS).
+ *
+ * `clean` says what the clean twin's rejection shows: `guard` (the class's own `cleanReject`, as in every closed cell) or
+ * `same_gap` (the round stops at the same structural gap before the flaw is judged, so that twin says nothing about it).
  */
-const RECALL_GAPS: ReadonlyMap<string, string> = new Map([
-  ['tRPC batch x RBAC escalation', 'missing_readback_field'],
-  ['JSON-RPC 2.0 x RBAC escalation', 'uncalibrated_opaque_capability'],
-  ['WebSocket x cross-tenant IDOR', 'setup_rejected_non2xx'],
-  ['WebSocket x RBAC escalation', 'uncalibrated_opaque_capability'],
-  ['WebSocket x stored XSS', 'browser_exec_stored_write_missing'],
-  ['WebSocket x SSRF', 'control_twin_unserved'],
+interface RecallGap {
+  readonly reason: string
+  readonly clean: 'guard' | 'same_gap'
+}
+const RECALL_GAPS: ReadonlyMap<string, RecallGap> = new Map<string, RecallGap>([
+  ['tRPC batch x RBAC escalation', { reason: 'missing_readback_field', clean: 'guard' }],
+  ['JSON-RPC 2.0 x RBAC escalation', { reason: 'uncalibrated_opaque_capability', clean: 'guard' }],
+  ['WebSocket x cross-tenant IDOR', { reason: 'setup_rejected_non2xx', clean: 'same_gap' }],
+  ['WebSocket x RBAC escalation', { reason: 'uncalibrated_opaque_capability', clean: 'guard' }],
+  ['WebSocket x stored XSS', { reason: 'browser_exec_stored_write_missing', clean: 'same_gap' }],
+  ['WebSocket x SSRF', { reason: 'control_twin_unserved', clean: 'same_gap' }],
 ])
 
 /**
@@ -311,7 +319,8 @@ function assertConfirmed({ out, oobEvents, custodies }: CellRun, cls: VulnClass)
   }
 }
 
-describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurrency: true }, () => {
+// Four cells at once: all 48 share one event loop, and a starved cell outlives the app's own 2 s egress timeout.
+describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurrency: 4 }, () => {
   for (const protocol of PROTOCOLS)
     for (const cls of CLASSES) {
       const cell = `${protocol.name} x ${cls.name}`
@@ -334,10 +343,10 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
           }
         })
       else
-        it(`${cell}: recall gap, the vulnerable app fails closed as ${gap}`, async t => {
+        it(`${cell}: recall gap, the vulnerable app fails closed as ${gap.reason}`, async t => {
           for (const { out } of Object.values(await both(t, 'vulnerable'))) {
             assert.equal(out.confirmed, false, JSON.stringify(out))
-            assert.equal(out.reasonCode, gap, JSON.stringify(out))
+            assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
           }
         })
       it(`${cell}: the clean twin rejects (0 FP)`, async t => {
@@ -347,9 +356,9 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
           if (cls === SSRF) assert.equal(oobEvents, 0, 'the clean twin never calls back')
         }
         const { out } = flagged
-        const why =
-          gap === undefined ? cls.cleanReject : new RegExp(`${cls.cleanReject.source}|${gap}`)
-        assert.match(`${out.reasonCode} ${out.hint ?? ''}`, why, JSON.stringify(out))
+        if (gap?.clean === 'same_gap') assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
+        else
+          assert.match(`${out.reasonCode} ${out.hint ?? ''}`, cls.cleanReject, JSON.stringify(out))
         const want = flaglessGap ?? out.reasonCode
         assert.equal(flagless.out.reasonCode, want, JSON.stringify(flagless.out))
       })

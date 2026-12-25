@@ -1,17 +1,14 @@
 /**
- * Protocol extension quirk axes (`Q26`, `Q27`, C103 M3): how an ordinary REST resource (`/api/<collection>[/<id>]`,
+ * Protocol extension quirk axis (`Q26`, C103 M3): how an ordinary REST resource (`/api/<collection>[/<id>]`,
  * JSON, 401/403 JSON denials) is spoken on the wire by stacks that do not expose plain REST.
  *
  *   Q26 transport  the operation envelope (GraphQL mutation, tRPC + superjson, Next server action flight, tenant path
  *                  prefix, AIP `:verb` action suffix); the canonical REST routes are NOT mounted under a level
- *   Q27 export     how a read / export / write outcome renders (binary XLSX / PDF / ZIP exports, a count-only
- *                  aggregate listing, a numeric-enum write delta, a bodyless `204` delete)
  *
  * Every level is a pure translating decorator over the canonical inner substrate and calls `fire()` exactly when it
  * altered the wire; the baseline is the axis being absent.
  */
 import { createHash } from 'node:crypto'
-import { crc32, deflateRawSync, deflateSync } from 'node:zlib'
 import {
   captureJsonResponse,
   defineAxis,
@@ -24,7 +21,6 @@ import {
   keysOf,
   pathOf,
   queryOf,
-  type QuirkAxis,
   type QuirkRequest,
   type QuirkResponse,
   assertNever,
@@ -274,228 +270,3 @@ export const Q26_TRANSPORT = defineAxis({
       }
     }),
 })
-
-// ---- Q27 export / delta -------------------------------------------------------------------------------------------
-
-/** One stored file of a ZIP archive (deflated: the plaintext never appears in the archive bytes). */
-function zipArchive(files: readonly { readonly name: string; readonly data: Buffer }[]): Buffer {
-  const locals: Buffer[] = []
-  const centrals: Buffer[] = []
-  let offset = 0
-  for (const f of files) {
-    const name = Buffer.from(f.name, 'utf8')
-    const packed = deflateRawSync(f.data)
-    const crc = crc32(f.data)
-    const local = Buffer.alloc(30)
-    local.writeUInt32LE(0x04034b50, 0)
-    local.writeUInt16LE(20, 4)
-    local.writeUInt16LE(8, 8)
-    local.writeUInt32LE(crc, 14)
-    local.writeUInt32LE(packed.length, 18)
-    local.writeUInt32LE(f.data.length, 22)
-    local.writeUInt16LE(name.length, 26)
-    const central = Buffer.alloc(46)
-    central.writeUInt32LE(0x02014b50, 0)
-    central.writeUInt16LE(20, 4)
-    central.writeUInt16LE(20, 6)
-    central.writeUInt16LE(8, 10)
-    central.writeUInt32LE(crc, 16)
-    central.writeUInt32LE(packed.length, 20)
-    central.writeUInt32LE(f.data.length, 24)
-    central.writeUInt16LE(name.length, 28)
-    central.writeUInt32LE(offset, 42)
-    locals.push(local, name, packed)
-    centrals.push(central, name)
-    offset += local.length + name.length + packed.length
-  }
-  const dir = Buffer.concat(centrals)
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(files.length, 8)
-  end.writeUInt16LE(files.length, 10)
-  end.writeUInt32LE(dir.length, 12)
-  end.writeUInt32LE(offset, 16)
-  return Buffer.concat([...locals, dir, end])
-}
-
-const xmlText = (v: unknown) => String(v).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
-const rowsOf = (json: unknown): Record<string, unknown>[] =>
-  (Array.isArray(json) ? json : [json]).filter(isObject)
-const columnsOf = (rows: readonly Record<string, unknown>[]) => [
-  ...new Set(rows.flatMap(r => Object.keys(r))),
-]
-
-/** A minimal SpreadsheetML workbook (inline strings) of the rows, one header row. */
-function xlsxOf(rows: readonly Record<string, unknown>[]): Buffer {
-  const cols = columnsOf(rows)
-  const cell = (v: unknown) => `<c t="inlineStr"><is><t>${xmlText(v)}</t></is></c>`
-  const sheetRows = [cols, ...rows.map(r => cols.map(c => r[c] ?? ''))]
-    .map(r => `<row>${r.map(cell).join('')}</row>`)
-    .join('')
-  const ns = 'http://schemas.openxmlformats.org'
-  const text = (s: string) =>
-    Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${s}`)
-  return zipArchive([
-    {
-      name: '[Content_Types].xml',
-      data: text(
-        `<Types xmlns="${ns}/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType=` +
-          `"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override ` +
-          `PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.` +
-          `spreadsheetml.worksheet+xml"/></Types>`,
-      ),
-    },
-    {
-      name: 'xl/workbook.xml',
-      data: text(
-        `<workbook xmlns="${ns}/spreadsheetml/2006/main"><sheets><sheet name="export" sheetId="1"/></sheets></workbook>`,
-      ),
-    },
-    {
-      name: 'xl/worksheets/sheet1.xml',
-      data: text(
-        `<worksheet xmlns="${ns}/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`,
-      ),
-    },
-  ])
-}
-
-/** A one-page PDF whose content stream (Flate-compressed) draws one text line per row. */
-function pdfOf(rows: readonly Record<string, unknown>[]): Buffer {
-  const pdfText = (s: string) => s.replace(/[\\()]/g, c => `\\${c}`)
-  const lines = rows.map(
-    (r, i) => `BT /F1 10 Tf 40 ${780 - i * 14} Td (${pdfText(JSON.stringify(r))}) Tj ET`,
-  )
-  const stream = deflateSync(Buffer.from(lines.join('\n')))
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    null,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ]
-  const parts: Buffer[] = [Buffer.from('%PDF-1.4\n')]
-  const offsets: number[] = []
-  let size = parts[0]!.length
-  objects.forEach((o, i) => {
-    offsets.push(size)
-    const body =
-      o === null
-        ? Buffer.concat([
-            Buffer.from(
-              `${i + 1} 0 obj\n<< /Length ${stream.length} /Filter /FlateDecode >>\nstream\n`,
-            ),
-            stream,
-            Buffer.from('\nendstream\nendobj\n'),
-          ])
-        : Buffer.from(`${i + 1} 0 obj\n${o}\nendobj\n`)
-    parts.push(body)
-    size += body.length
-  })
-  const xref = offsets.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('')
-  parts.push(
-    Buffer.from(
-      `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
-        `startxref\n${size}\n%%EOF\n`,
-    ),
-  )
-  return Buffer.concat(parts)
-}
-
-const binary = (type: string, body: Buffer, name: string): QuirkResponse => ({
-  status: 200,
-  headers: { 'content-type': type, 'content-disposition': `attachment; filename="${name}"` },
-  body,
-  chunked: false,
-})
-
-/** Export renderers of a collection listing (`GET /api/<c>/export.<ext>` -> the inner `GET /api/<c>`). */
-const EXPORTS = {
-  'binary-xlsx': {
-    ext: 'xlsx',
-    render: (c: string, rows: readonly Record<string, unknown>[]) =>
-      binary(
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        xlsxOf(rows),
-        `${c}.xlsx`,
-      ),
-  },
-  'binary-pdf': {
-    ext: 'pdf',
-    render: (c: string, rows: readonly Record<string, unknown>[]) =>
-      binary('application/pdf', pdfOf(rows), `${c}.pdf`),
-  },
-  'binary-zip': {
-    ext: 'zip',
-    render: (c: string, rows: readonly Record<string, unknown>[]) =>
-      binary(
-        'application/zip',
-        zipArchive([{ name: `${c}.json`, data: Buffer.from(JSON.stringify(rows)) }]),
-        `${c}.zip`,
-      ),
-  },
-} as const
-
-/** Numeric write outcome enum (`0` applied, `2` denied, `3` missing, `4` failed): a refusal rides a 200. */
-const DELTA_RESULT = (status: number): number =>
-  status >= 200 && status < 300 ? 0 : status === 401 || status === 403 ? 2 : status === 404 ? 3 : 4
-
-const EXPORT_LEVELS = {
-  ...EXPORTS,
-  'count-only-aggregate': null,
-  'numeric-enum-delta': null,
-  'delete-204': null,
-} as const
-
-export const Q27_EXPORT_DELTA = defineAxis({
-  axis: 'Q27',
-  levels: keysOf(EXPORT_LEVELS),
-  applies: d => d.transport === 'http',
-  wrap: (level, inner, fire) =>
-    httpOnly(inner, async req => {
-      const rest = REST_RE.exec(pathOf(req))
-      switch (level) {
-        case 'binary-xlsx':
-        case 'binary-pdf':
-        case 'binary-zip': {
-          const { ext, render } = EXPORTS[level]
-          if (req.method !== 'GET' || rest?.[2] !== `export.${ext}`) return inner.http(req)
-          const collection = rest[1] ?? ''
-          const { res, json } = await captureJsonResponse(inner.http, {
-            ...req,
-            url: `/api/${collection}`,
-          })
-          if (!is2xx(res) || json === undefined) return res
-          return (fire(), render(collection, rowsOf(json)))
-        }
-        case 'count-only-aggregate': {
-          const { res, json } = await captureJsonResponse(inner.http, req)
-          if (
-            req.method !== 'GET' ||
-            !rest ||
-            rest[2] !== undefined ||
-            !is2xx(res) ||
-            !Array.isArray(json)
-          )
-            return res
-          return (fire(), jsonResponse(200, { count: json.length }))
-        }
-        case 'numeric-enum-delta': {
-          if (!rest || (req.method !== 'PUT' && req.method !== 'POST')) return inner.http(req)
-          const { res, json } = await captureJsonResponse(inner.http, req)
-          const id = recordOr(json)?.['id'] ?? rest[2] ?? null
-          return (fire(), jsonResponse(200, { op: id, result: DELTA_RESULT(res.status) }))
-        }
-        case 'delete-204': {
-          const res = await inner.http(req)
-          if (req.method !== 'DELETE' || !rest || !is2xx(res) || res.status === 204) return res
-          return (fire(), emptyResponse(204))
-        }
-        default:
-          return assertNever(level)
-      }
-    }),
-})
-
-/** Stacking order, innermost first: the transport envelope is outermost so export / delta renders sit under it. */
-export const PROTOCOL_EXT_QUIRK_AXES: readonly QuirkAxis[] = [Q27_EXPORT_DELTA, Q26_TRANSPORT]
