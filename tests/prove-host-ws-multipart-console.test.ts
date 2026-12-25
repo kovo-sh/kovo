@@ -728,7 +728,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
         kind: 'bound',
         send: (persona, req, quiesce, exchangeId, round) => {
           assert.equal(quiesce.kind, 'hop_lease', 'an explore kovo.ws hop holds no round lease')
-          return sendWebsocket(persona, req, { kind: 'hop_lease' }, exchangeId, round)
+          return sendWebsocket(persona, req, { kind: 'hop_lease' }, exchangeId, round, null)
         },
       },
     })
@@ -802,6 +802,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
         { kind: 'hop_lease' },
         'run-seam-ws:aborted:ws1',
         'explore:2',
+        null,
       ),
     )
     assert.equal(lb.dials.length, 1)

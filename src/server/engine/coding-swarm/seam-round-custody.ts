@@ -52,8 +52,8 @@ export interface SeamRoundCustody {
 function seamWebsocketPort(st: SeamKernelState, leases: RoundLeases | null): ProveWebsocketPort {
   const ws = st.seam.v9WebSocketTransport ?? null
   if (!ws) return { kind: 'unavailable', reason: 'seam_websocket_transport_absent' }
-  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId, round) =>
-    ws(persona, req, roundHopAdmission(quiesce, leases, 'kovo.ws'), exchangeId, round)
+  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId, round, forkDial) =>
+    ws(persona, req, roundHopAdmission(quiesce, leases, 'kovo.ws'), exchangeId, round, forkDial)
   return { kind: 'bound', send }
 }
 

@@ -184,8 +184,8 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     switch (ws.kind) {
       case 'bound': {
         const inner = ws.send
-        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId, round) => {
-          const res = await inner(persona, req, quiesce, eventId, round)
+        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId, round, forkDial) => {
+          const res = await inner(persona, req, quiesce, eventId, round, forkDial)
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
           answered(persona, res.upgradeStatus, res.connected)
@@ -309,13 +309,15 @@ export function brokerRetestWebsocketPort(input: {
     return out
   }
   const B = RUNTIME_PROVE_WS_BUDGETS
-  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId, round) => {
+  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId, round, forkDial) => {
     if (quiesce.kind === 'round_lease') {
       throw new ProveWsRequestError(
         'unavailable',
         'kovo.ws: the retest broker holds no round lease',
       )
     }
+    if (forkDial !== null)
+      throw new ProveWsRequestError('unavailable', 'kovo.ws: a retest dials no lab fork')
     const actor =
       persona !== null && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA ? persona : null
     const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? B.defaultTimeoutMs, B.maxTimeoutMs))

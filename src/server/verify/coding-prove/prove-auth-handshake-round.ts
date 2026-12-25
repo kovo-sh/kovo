@@ -56,14 +56,20 @@ import {
   bindRoundSecretCustody,
   type SecretPlaceholderCustody,
 } from './prove-secret-placeholders.ts'
-import { CANONICAL_DIAL } from './prove-fork-round-ledger.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { assertCanonicalUniverse, hopCustodyOf } from './prove-fork-universe.ts'
+import {
+  assertCanonicalUniverse,
+  forkDialWireOf,
+  hopCustodyOf,
+  hopDialOf,
+  recordForkScope,
+  ROUND_DIAL,
+} from './prove-fork-universe.ts'
 import type { UserLoginTarget } from './prove-actor-surface.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 
@@ -233,23 +239,25 @@ export function openRoundAuthHandshake(
     req: RoundlessHttpRequest,
     extraSecrets: readonly string[],
   ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
-    // A handshake hop never rides a fork dial: one still in flight when the round entered its fork scope would sign in
-    // on the LIVE target and record a live exchange in a forked round, so it fails closed before its wire hop.
+    // A sign-in stays on the live target: one still in flight when the round entered its fork scope would record a
+    // live exchange in a forked round, so it fails closed before its wire hop.
     assertCanonicalUniverse(state, 'user.loginAs')
     const origin = new URL(req.url).origin
+    // The hop's one dial: its quiesce lane, custody, socket and recorded fork scope all read it.
+    const dial = await hopDialOf(core, state, origin, ROUND_DIAL, req.method ?? 'GET')
     const quiesce = await roundHopQuiesceOf(
       core,
       state,
       origin,
       state.signal,
       FRESH_JAR_GENERATION_HOP,
-      CANONICAL_DIAL,
+      dial,
     )
     const lease = quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}
     // The hop rides its round's custody: an explore round's handshake is shared recon (never silently `isolated_prove`).
-    const hopCustody = hopCustodyOf(core, state.explore, { kind: 'canonical' })
+    const hopCustody = hopCustodyOf(core, state.explore, dial)
     const round = { kind: 'round', session: state.session } as const
-    const hop = { ...req, round, caller: state.caller, ...lease, hopCustody }
+    const hop = { ...req, round, caller: state.caller, ...lease, hopCustody, ...forkDialWireOf(dial) }
     const sentOrder = handshakeHopTick(state)
     const res = await core.sendFn(sendAs, hop, state.signal)
     const secrets = new Set([...handshakeSecrets(), ...extraSecrets])
@@ -258,6 +266,7 @@ export function openRoundAuthHandshake(
       ...{ persona: actor, req, res },
       ...{ sentOrder, doneOrder, secrets },
     })
+    recordForkScope(state, ref.exchangeId, { dial })
     ledgerIds.add(ref.exchangeId)
     return { res, ref }
   }
@@ -291,7 +300,15 @@ export function openRoundAuthHandshake(
         const own = await ledgerSend(generation, persona, { ...read, session: sessionKey }, minted)
         return { anonControl: anon.ref, minted: own.ref }
       }
-      const login = await vaultOf(core).loginPersona(persona, sessionKey, state.caller, liveness)
+      const dial = await hopDialOf(core, state, core.targetOrigin, ROUND_DIAL, 'POST')
+      const { forkDial = null } = forkDialWireOf(dial)
+      const login = await vaultOf(core).loginPersona(
+        persona,
+        sessionKey,
+        state.caller,
+        liveness,
+        forkDial,
+      )
       // A session the wire denied is released here: it never registers, so round teardown never sees it.
       if (login.kind === 'wire_auth_denied') core.wire.endSession(sessionKey)
       if (login.kind !== 'minted' && login.kind !== 'mint_unconfirmed') return login

@@ -20,7 +20,13 @@ import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import { CANONICAL_DIAL } from './prove-fork-round-ledger.ts'
+import {
+  hopDialOf,
+  recordForkScope,
+  ROUND_DIAL,
+  type HopDial,
+  type HopDialSource,
+} from './prove-fork-universe.ts'
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import {
@@ -84,13 +90,7 @@ export async function runProveWebsocket(
   const args = snapshotRealmInput(scriptArgs, 'args', NO_REALM_HANDLES, wsMisuse) as unknown[]
   const input = normalizeProveWsCall(...args) // (persona, req) | ({ persona?, ... }); misuse fails closed
   // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
-  let persona: string
-  try {
-    persona = dispatchPersonaOf(core, state, input.persona ?? ANONYMOUS_PERSONA, 'canonical_only')
-  } catch (err) {
-    const code = hostReasonCodeOf(err) ?? 'unknown_persona'
-    throw new ProveHttpTransportError(`kovo.ws: ${(err as Error).message}`, `ws_${code}`)
-  }
+  const persona = wsPersonaOf(core, state, input.persona ?? ANONYMOUS_PERSONA, 'round_dial')
   let req: ReturnType<typeof planProveWebsocket>
   let wsSend: CodingProveWsSend
   try {
@@ -104,13 +104,24 @@ export async function runProveWebsocket(
     if (err instanceof ProveWsRequestError) core.onCounter?.(`coding_prove.ws.${err.code}`)
     throw err
   }
+  const dial = await wsHopDialOf(core, state, req.origin, ROUND_DIAL)
+  // An explore hop on the shared live target re-checks its persona on the recon lane (`kovo.http` parity).
+  if (state.explore && dial.kind === 'canonical')
+    wsPersonaOf(core, state, persona, 'canonical_only')
   let res: Awaited<ReturnType<CodingProveWsSend>>
   let sentOrder = 0
   const exchangeId = nextWsExchangeId(core, state)
   try {
-    const quiesce = await wsQuiesceOf(core, state, req.origin)
+    const quiesce = await wsQuiesceOf(core, state, req.origin, dial)
     sentOrder = nextHostTick(state)
-    res = await wsSend(req.persona ?? null, req, quiesce, exchangeId, state.session)
+    res = await wsSend(
+      req.persona ?? null,
+      req,
+      quiesce,
+      exchangeId,
+      state.session,
+      wsForkDialOf(dial),
+    )
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
     throw proveSendFailureOf(err, 'ws')
@@ -120,12 +131,42 @@ export async function runProveWebsocket(
     state,
     persona,
     input,
-    { exchangeId, req, res, sentOrder },
+    { exchangeId, req, res, sentOrder, dial },
     usedHandles,
   )
-  state.wsLedger.inputs.set(recorded.exchangeId, { ...input, persona })
+  state.wsLedger.inputs.set(recorded.exchangeId, { input: { ...input, persona }, dial })
   return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state), recorded.exchangeId)
 }
+
+/** The conversation's persona on `plane`; an unknown or reserved one fails closed as a structured `ws_*` error. */
+function wsPersonaOf(
+  core: ProveHostCore,
+  state: RoundState,
+  persona: string,
+  plane: Parameters<typeof dispatchPersonaOf>[3],
+): string {
+  try {
+    return dispatchPersonaOf(core, state, persona, plane)
+  } catch (err) {
+    const code = hostReasonCodeOf(err) ?? 'unknown_persona'
+    throw new ProveHttpTransportError(`kovo.ws: ${(err as Error).message}`, `ws_${code}`)
+  }
+}
+
+/** The universe one conversation dials, captured once: its quiesce lane, socket, run fact and fork scope all read it. */
+async function wsHopDialOf(
+  core: ProveHostCore,
+  state: RoundState,
+  origin: string,
+  source: HopDialSource,
+): Promise<HopDial> {
+  const dial = await hopDialOf(core, state, origin, source, WS_METHOD)
+  if (dial.kind === 'fork') core.onCounter?.('coding_prove.fork.ws_hop_dialed')
+  return dial
+}
+
+/** The transport's fork dial of `dial` (`null`: the live target). */
+const wsForkDialOf = (dial: HopDial) => (dial.kind === 'fork' ? dial.fork : null)
 
 /**
  * A round's next `kovo.ws` exchange id, minted BEFORE the send: the transport records the conversation's one run fact
@@ -142,6 +183,7 @@ interface SettledWsConversation {
   readonly res: Awaited<ReturnType<CodingProveWsSend>>
   /** BH83: host order stamp taken when the conversation was handed to the transport. */
   readonly sentOrder: number
+  readonly dial: HopDial
 }
 
 /**
@@ -155,7 +197,7 @@ function recordWebsocketExchange(
   state: RoundState,
   persona: string,
   input: CodingProveWsInput,
-  { exchangeId, req, res, sentOrder }: SettledWsConversation,
+  { exchangeId, req, res, sentOrder, dial }: SettledWsConversation,
   usedHandles: ReadonlySet<string>,
 ): RecordedRoundExchange {
   refuseUnattestedConversation(core, persona, res)
@@ -168,7 +210,7 @@ function recordWebsocketExchange(
   // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
   // id is always host-minted and the header is dropped from the recorded view.
   const rawHeaders = Object.entries(input.headers ?? {}).map(([k, v]) => [k, String(v)] as const)
-  return commitRoundExchange(core, state, {
+  const recorded = commitRoundExchange(core, state, {
     channel: 'ws',
     exchangeId,
     persona,
@@ -208,6 +250,8 @@ function recordWebsocketExchange(
       usedHandles: [...usedHandles],
     }),
   })
+  recordForkScope(state, recorded.exchangeId, { dial })
+  return recorded
 }
 
 /**
@@ -251,7 +295,7 @@ export async function sendWsAnonReplay(
     core.onCounter?.('coding_prove.anon_control_failed.ws_unplanned')
     return
   }
-  const { persona: actor, role: _role, headers, ...conversation } = planned
+  const { persona: actor, role: _role, headers, ...conversation } = planned.input
   const stripped = scriptAnonReplayHeaders(core, actor ?? ANONYMOUS_PERSONA, headers ?? {})
   const input: CodingProveWsInput = {
     ...conversation,
@@ -272,15 +316,17 @@ export async function sendWsAnonReplay(
       ...(framing ? { headers: framing } : {}),
     }
     const exchangeId = nextWsExchangeId(core, state)
-    const quiesce = await wsQuiesceOf(core, state, origin)
+    // The control meets the state its probe met: it inherits the probe's dial, never the round's current one.
+    const dial = await wsHopDialOf(core, state, origin, { kind: 'inherit', dial: planned.dial })
+    const quiesce = await wsQuiesceOf(core, state, origin, dial)
     const sentOrder = nextHostTick(state)
-    const res = await wsSend(null, req, quiesce, exchangeId, state.session)
+    const res = await wsSend(null, req, quiesce, exchangeId, state.session, wsForkDialOf(dial))
     recordWebsocketExchange(
       core,
       state,
       ANONYMOUS_PERSONA,
       input,
-      { exchangeId, req, res, sentOrder },
+      { exchangeId, req, res, sentOrder, dial },
       new Set(),
     )
   } catch (err) {
@@ -299,12 +345,13 @@ async function wsQuiesceOf(
   core: ProveHostCore,
   state: RoundState,
   origin: string,
+  dial: HopDial,
 ): Promise<ProveHopQuiesce> {
   const signal = effectiveRoundSignal(state.signal)
   if (signal.aborted) {
     throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
   }
-  return roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP, CANONICAL_DIAL)
+  return roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP, dial)
 }
 
 /** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */

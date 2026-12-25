@@ -399,7 +399,7 @@ class V9WebSocketRefused extends Error {
 export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTransport {
   const broker: V9WebSocketCapableBroker = e.host.broker
   const B = RUNTIME_PROVE_WS_BUDGETS
-  return async (persona, req, quiesce, exchangeId, round) => {
+  return async (persona, req, quiesce, exchangeId, round, forkDial) => {
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
     const actor = persona && persona !== 'anonymous' ? persona : null
     if (actor && !e.grant.personas?.has(actor)) {
@@ -412,7 +412,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
       const signal = AbortSignal.any([e.host.signal, deadline.signal])
       e.metrics.probesSent += 1
       res = await sendRecordedWsConversation(
-        wsConversationCustody(e, actor, exchangeId),
+        wsConversationCustody(e, actor, exchangeId, forkDial),
         { ...req, originHeader: req.originHeader ?? req.origin },
         sent =>
           viaHostBreaker(e, sent.origin, () =>
@@ -432,7 +432,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
               maxFrames: B.maxFrames,
               maxBytes: B.maxBytes,
               timeoutMs,
-              quiesce,
+              ...{ quiesce, forkDial },
             }),
           ),
       )
