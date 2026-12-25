@@ -120,13 +120,16 @@ describe('prerequisite_omission protocol_state sub-oracle (@kernel)', () => {
     assert.equal(bad({ transcript: null }), 'prerequisite_omission_missing_transcript')
   })
 
-  it('the k2 core imports only k0-k2 modules (no k3 peer oracle code)', () => {
+  it('the k2 core imports only k0-k2 and rank-1 core / protocol modules (no k3 peer oracle code)', () => {
     const src = readFileSync(
       new URL('../src/server/kernel/support/protocol-state-prerequisite.ts', import.meta.url),
       'utf8',
     )
     const specifiers = [...src.matchAll(/from '([^']+)'/g)].map(m => m[1]!)
     assert.ok(specifiers.length > 0)
-    for (const s of specifiers) assert.ok(!s.includes('/oracles/') && !s.startsWith('../../'), s)
+    const belowKernel = (s: string) =>
+      s.startsWith('../../protocol/') || s.startsWith('../../core/')
+    for (const s of specifiers)
+      assert.ok(!s.includes('/oracles/') && (!s.startsWith('../../') || belowKernel(s)), s)
   })
 })
