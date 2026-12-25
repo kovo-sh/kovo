@@ -10,9 +10,8 @@
  *  - operator limits only: the loop ends on the operator budget, timeout, abort signal, an accepted recipe, or a turn
  *    in which the model issues no tool call. There is no turn, phase, or retry cap. A tool-less settle that leaves a
  *    draft plus recorded steps no clean-room replay has judged since their last change is finalized by the host
- *    ({@link settleFinalize}: the same clean-room path as `propose_recipe`, outcome appended); otherwise the first
- *    settle with neither an accepted recipe nor a verified seeding need is answered once with {@link settleNudge}
- *    (appended, never rewriting history) so the run ends with a recipe or a structured `declare_need`.
+ *    ({@link settleFinalize}: the same clean-room path as `propose_recipe`, outcome appended); any
+ *    other tool-less settle ends the run (`needs_declared` after a verified need, else `ended_without_recipe`).
  *
  * Every observation passes through `seed-symbolic-recorder.ts` (host-minted AND app-issued values registered as
  * needles before the text is returned). A proposed recipe is accepted ONLY after the clean-room gate: the injected
@@ -46,7 +45,6 @@ import {
   type SeedExploreObservation,
   type SeedRecipeDraft,
   type SeedSymbolicRecorder,
-  seedingNeedCategories,
   renderSeedingNeeds,
   verifyNeedEvidence,
 } from './seed-symbolic-recorder.ts'
@@ -143,7 +141,6 @@ export type SeedSynthCounter =
   | 'seed.synthesize.needs_declared'
   | 'seed.synthesize.clean_replay_drift'
   | 'seed.synthesize.clean_replay_verified'
-  | 'seed.synthesize.settle_nudges'
   | 'seed.synthesize.settle_finalizes'
 
 export type SeedSynthesisOutcome =
@@ -216,7 +213,6 @@ const declareNeedArgs = z
   .object({
     reason: z.string().trim().min(1),
     fileLine: z.string().min(1),
-    category: z.enum(seedingNeedCategories),
     unblockAction: z.string().trim().min(1),
   })
   .strict()
@@ -269,7 +265,6 @@ const SEED_SYNTH_TOOL_SPECS: {
     parameters: objectSchema({
       reason: nonEmptyString,
       fileLine: nonEmptyString,
-      category: { type: 'string', enum: [...seedingNeedCategories] },
       unblockAction: nonEmptyString,
     }),
   },
@@ -326,11 +321,7 @@ async function cleanRoomGate(
   const stack = await port.bootFresh({ recipeText, signal })
   try {
     const state = await applySeedRecipe({ ...stack.applyInput, recipeText, signal })
-    // Synthesis never probes cross-tenant reads: the gate only proves the seeded state itself.
-    const report = await verifySeededState(state, {
-      kind: 'skip',
-      reason: 'synthesis clean-room gate',
-    })
+    const report = await verifySeededState(state)
     assertRecipeSecretFree(JSON.parse(recipeText) as unknown)
     return { kind: 'verified', recipeText, report }
   } catch (err) {
@@ -495,35 +486,6 @@ async function dispatchTool(
 
 // ------------------------------------------------------------------------------------------------ loop
 
-const SETTLE_NUDGE_TAIL =
-  'Or call declare_need with <path>:<line> evidence for the prerequisite that blocks seeding. A further turn ' +
-  'without a tool call ends the run.'
-
-/**
- * Appended once after a tool-less settle that left nothing unjudged (see {@link settleFinalizeDue}) and produced
- * neither a recipe nor a verified seeding need. With recorded steps it names the exact `propose_recipe` call (every
- * recorded step id, in recording order) and the drift site the last clean-room replay stopped at.
- */
-function settleNudge(recorder: SeedSymbolicRecorder, loop: LoopState): string {
-  const stepIds = recorder.stepIds()
-  const head = 'SETTLED_WITHOUT_TOOL_CALL: no recipe was accepted and no seeding need was declared.'
-  const drift = loop.lastDriftSite
-  if (stepIds.length === 0 || loop.draft === null) {
-    const next = 'Before stopping, call propose_recipe (set_draft / run_step first as needed).'
-    return JSON.stringify({ hostNudge: `${head} ${next} ${SETTLE_NUDGE_TAIL}` })
-  }
-  const replayState =
-    drift === null
-      ? 'No clean-room replay has verified the recorded steps.'
-      : `The last clean-room replay drifted (${drift.reason} at ${drift.path}); repair it with set_draft / run_step.`
-  const next =
-    `Then call propose_recipe ${JSON.stringify({ stepIds })} — drop exploratory ids the recipe does not need; it ` +
-    'compiles the draft plus those steps and replays them on a fresh stack.'
-  return recorder.redact(
-    JSON.stringify({ hostNudge: `${head} ${replayState} ${next} ${SETTLE_NUDGE_TAIL}` }),
-  )
-}
-
 /**
  * A tool-less settle is the model's "done": when it leaves recipe work (a draft plus recorded steps) that no
  * clean-room replay has judged since its last change, that work is submitted as-is instead of being discarded.
@@ -609,7 +571,6 @@ export async function synthesizeSeedRecipe(
       'seed.synthesize.needs_declared': 0,
       'seed.synthesize.clean_replay_drift': 0,
       'seed.synthesize.clean_replay_verified': 0,
-      'seed.synthesize.settle_nudges': 0,
       'seed.synthesize.settle_finalizes': 0,
     },
     revision: 0,
@@ -684,11 +645,6 @@ export async function synthesizeSeedRecipe(
         const content = await settleFinalize(input, recorder, loop, draft, signal)
         messages.push({ role: 'user', content })
         if (loop.accepted !== null) outcome = acceptedOutcome(input, loop.accepted)
-        continue
-      }
-      if (loop.counters['seed.synthesize.settle_nudges'] === 0 && recorder.needs().length === 0) {
-        loop.counters['seed.synthesize.settle_nudges'] = 1
-        messages.push({ role: 'user', content: settleNudge(recorder, loop) })
         continue
       }
       // A settle after a verified declare_need is the structured "cannot automate" exit, not a silent stop.

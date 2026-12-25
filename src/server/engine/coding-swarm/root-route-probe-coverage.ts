@@ -8,8 +8,8 @@
  *   - `notFoundOnlyRoutes`: explored `METHOD /template`s whose every sighting answered HTTP 404, with the persona
  *     strata that sent them (`SwarmRouteLedger.probeCoverage`);
  *   - `liveRoutes`: every explored `METHOD /template` answered `2xx` / `3xx`, with its first concrete `2xx` path;
- *   - `thrashRoutes`: kernel prove operations (`METHOD /template oracle`) settled non-confirmed more than once and never
- *     confirmed, most attempts first (`ProveThrashTally`).
+ *   - `thrashRoutes`: prove operations (`METHOD /template oracle`) the kernel judged non-confirmed more than once
+ *     (`kernel_open` / `not_applicable`, never a round it did not judge) and never confirmed, most attempts first (`ProveThrashTally`).
  */
 import type { ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -21,7 +21,7 @@ export interface NotFoundOnlyRoute {
   readonly strata: readonly string[]
 }
 
-/** One prove operation's non-confirmed settled attempts (never confirmed so far). */
+/** One prove operation's kernel-judged non-confirmed attempts (never confirmed so far). */
 export interface ThrashRoute {
   readonly op: string
   readonly nonConfirming: number
@@ -55,7 +55,7 @@ export interface RouteProbeCoverage extends RouteLedgerProbeCoverage {
   readonly thrashRoutes: readonly ThrashRoute[]
 }
 
-/** Run-scoped tally of non-confirmed kernel proves per operation (fed by every non-dry-run `runProofScript`). */
+/** Run-scoped tally of kernel-judged, non-confirmed proves per operation (fed by every non-dry-run `runProofScript`). */
 export class ProveThrashTally {
   private readonly nonConfirming = new Map<string, number>()
   private readonly confirmed = new Set<string>()
@@ -67,18 +67,19 @@ export class ProveThrashTally {
         this.confirmed.add(d.operationKey)
         return
       case 'not_applicable':
+      case 'kernel_open':
+        this.nonConfirming.set(d.operationKey, (this.nonConfirming.get(d.operationKey) ?? 0) + 1)
+        return
       case 'no_round':
       case 'host_unarmed':
-      case 'kernel_open':
       case 'transient':
-        this.nonConfirming.set(d.operationKey, (this.nonConfirming.get(d.operationKey) ?? 0) + 1)
         return
       default:
         assertNever(d.kind, 'ProveDispositionKind')
     }
   }
 
-  /** Operations settled non-confirmed more than once and never confirmed: most attempts first, ties in op order. */
+  /** Operations judged non-confirmed more than once and never confirmed: most attempts first, ties in op order. */
   routes(): ThrashRoute[] {
     return [...this.nonConfirming]
       .filter(([op, n]) => n > 1 && !this.confirmed.has(op))

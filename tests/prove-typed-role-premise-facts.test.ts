@@ -30,6 +30,7 @@ const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
   writeDenialRoutes: [],
   autoGuardUnresolved: null,
   peerPivot: null,
+  crossTenantPivot: null,
   aliveProbe: { kind: 'not_probed' },
   ...over,
 })

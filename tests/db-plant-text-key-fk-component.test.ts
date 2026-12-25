@@ -63,7 +63,7 @@ function world(specs: Readonly<Record<string, Spec>>): {
       return { lo: keys[0] ?? null, hi: keys.at(-1) ?? null }
     })
   }
-  return { graph: { engine: 'sqlite', tables, rowPolicies: [] }, keyBounds, reads }
+  return { graph: { engine: 'sqlite', tables }, keyBounds, reads }
 }
 
 const fk = (column: string, refTable: string): DbForeignKey => ({

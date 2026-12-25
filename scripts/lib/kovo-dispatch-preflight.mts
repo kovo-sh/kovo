@@ -14,6 +14,7 @@
 import { isLocalCliModel } from './dispatch-agy.mts'
 import { LOCAL_POOL_DISABLED_FIX_HINT, localPoolDisabledMessage } from './dispatch-local-lock.mts'
 import { SIGNOFF_ORIGIN_FIX_HINT } from './kovo-dispatch-signoff.mts'
+import { dagLeaseOf } from './raw-facts-brief-gate.mts'
 
 export const PREFLIGHT_ERROR_CODES = [
   'ARGV_INVALID',
@@ -92,6 +93,7 @@ export interface DispatchPreflightPorts {
       readonly allowAll: boolean
       readonly isClaudeJob: (job: PreflightJob) => boolean
       readonly readFile: (path: string) => string
+      readonly leaseOf: (job: PreflightJob) => readonly string[]
     },
   ) => { readonly ok: boolean; readonly jobs: readonly BriefLintJobResult[] }
   readonly readFile: (path: string) => string
@@ -344,6 +346,7 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
     allowAll: opts.allowRawSecurityTerms === true,
     isClaudeJob: job => ports.runModels(job, opts).some(m => !isLocalCliModel(m)),
     readFile: readText,
+    leaseOf: dagLeaseOf(opts.dag),
   })
   errors.push(...lint.jobs.flatMap(lintErrors))
   if (errors.length) return { ok: false, errors }

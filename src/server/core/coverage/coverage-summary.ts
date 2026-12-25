@@ -3,9 +3,8 @@
  * snapshot, with a fail-closed snapshot validator.
  *
  * Coverage is reported as per-outcome / per-tier counts plus the open frontier, never a composite score. The snapshot
- * carries every obligation (terminal outcomes are the exact-signature `$0` witness cache), every seeded surface, the
- * source-module frontier, and the black-box saturation state. Worker claims, parks, and stall marks are process-local
- * and are deliberately NOT persisted: a resumed run starts with every non-terminal obligation claimable again.
+ * carries every obligation (terminal outcomes are the exact-signature `$0` witness cache), every seeded surface, and
+ * the source-module frontier.
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state.
  */
@@ -19,13 +18,7 @@ import type {
   ResumedObligationState,
   RuntimeCoverageSummary,
 } from '../ports/kovo-scan-runtime.ts'
-import type {
-  BlackBoxSaturationSnapshot,
-  BlackBoxSaturationStats,
-  SaturationEdge,
-} from './blackbox-saturation.ts'
-import type { SourceModuleRank } from './source-map-frontier.ts'
-import { byString, orderObligationsByDiversity } from './obligation-priority.ts'
+import { byString } from './obligation-priority.ts'
 import { coverageObligationKey } from './prove-outcome-classifier.ts'
 
 /** Where an obligation came from (seed source, post-confirm expansion, or an ad-hoc worker attempt signature). */
@@ -55,18 +48,15 @@ export interface CoverageSurface {
 /** One `$0` source-map module (white-box frontier); `inspected` flips on passive `recordSourceInspection`. */
 export interface CoverageSourceModule {
   readonly rel: string
-  readonly tier: ObligationTier
   readonly inspected: boolean
 }
 
 export interface CoverageLedgerSnapshot {
   readonly version: 1
   readonly whiteBox: boolean
-  readonly dynamicDiscovery: boolean
   readonly obligations: readonly LedgerObligation[]
   readonly surfaces: readonly CoverageSurface[]
   readonly sourceModules: readonly CoverageSourceModule[]
-  readonly saturation: BlackBoxSaturationSnapshot
   /** Seeds dropped because their signature had no valid exact key (fail-closed seeding telemetry). */
   readonly seedsRejected: number
   /** Seeds skipped as static assets by the shared structural extension classifier (exclusion telemetry). */
@@ -74,13 +64,12 @@ export interface CoverageLedgerSnapshot {
 }
 
 export interface CoverageSummary extends RuntimeCoverageSummary {
+  readonly whiteBox: boolean
   readonly sourceModules: {
     readonly total: number
     readonly inspected: number
-    /** Uninspected modules, best tier first (the white-box framework-blind-spot frontier). */
+    /** Uninspected modules, sorted by repo-relative path (the white-box framework-blind-spot frontier). */
     readonly uninspected: readonly CoverageSourceModule[]
-    /** Uninspected handler-shaped modules block completion (white-box scan). */
-    readonly gatesCompletion: boolean
     /** Directories (each module's parent, `./` for the repo root) holding >= 1 inspected module. */
     readonly dirsTouched: number
     /** Distinct directories holding the tracked modules. */
@@ -89,7 +78,6 @@ export interface CoverageSummary extends RuntimeCoverageSummary {
     readonly untouchedDirs: readonly string[]
   }
   readonly expansions: { readonly variantSweep: number }
-  readonly blackBox: BlackBoxSaturationStats | null
   readonly seedsRejected: number
   readonly staticAssetSeedsSkipped: number
 }
@@ -114,7 +102,7 @@ export interface CoverageActor {
 }
 
 /** Structural subset of `ResponseDiscoveryEdge` (black-box response frontier extractor). */
-export interface DiscoveryEdgeSeed extends SaturationEdge {
+export interface DiscoveryEdgeSeed {
   readonly origin: string | null
   readonly pathTemplate: string | null
   readonly method: string | null
@@ -214,11 +202,6 @@ export const routeKey = (origin: string, method: string, pathTemplate: string) =
   JSON.stringify([origin, method, pathTemplate])
 export const normalizeRel = (p: string): string => p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
 
-export function moduleTier(m: SourceModuleRank): ObligationTier {
-  if (m.routeRegistrations > 0) return 0
-  return m.pathLiteralCalls > 0 ? 1 : 2
-}
-
 export const isTerminalOutcome = (o: ObligationOutcome): boolean =>
   o === 'confirmed' || o === 'enforced_control' || o === 'not_applicable'
 
@@ -269,29 +252,24 @@ export interface LedgerFrontier extends OpenFrontierSnapshot {
   readonly blocked: readonly LedgerObligation[]
 }
 
+const byTierThenKey = (a: LedgerObligation, b: LedgerObligation): number =>
+  a.tier - b.tier || byString(a.key, b.key)
+
 /**
  * `open` + `transient_error` are owed an attempt; `blocked_missing_prereq` waits for a prerequisite. Both lists are
- * best tier first and route-family interleaved within a tier (`orderObligationsByDiversity`).
+ * sorted by `(tier, key)`.
  */
 export function openFrontierOf(obligations: Iterable<LedgerObligation>): LedgerFrontier {
-  const all = [...obligations]
   const pending: LedgerObligation[] = []
   const blocked: LedgerObligation[] = []
-  for (const o of all) {
+  for (const o of obligations) {
     if (o.outcome === 'open' || o.outcome === 'transient_error') pending.push(o)
     else if (o.outcome === 'blocked_missing_prereq') blocked.push(o)
   }
-  return {
-    pending: orderObligationsByDiversity(pending, all),
-    blocked: orderObligationsByDiversity(blocked, all),
-  }
+  return { pending: pending.sort(byTierThenKey), blocked: blocked.sort(byTierThenKey) }
 }
 
-export function summarizeCoverage(
-  snapshot: CoverageLedgerSnapshot,
-  yieldDecision: RuntimeCoverageSummary['yieldDecision'],
-  blackBox: BlackBoxSaturationStats | null,
-): CoverageSummary {
+export function summarizeCoverage(snapshot: CoverageLedgerSnapshot): CoverageSummary {
   const byOutcome = outcomeCounts()
   const byTier = { 0: outcomeCounts(), 1: outcomeCounts(), 2: outcomeCounts() }
   let variantSweep = 0
@@ -302,18 +280,17 @@ export function summarizeCoverage(
   }
   const uninspected = snapshot.sourceModules
     .filter(m => !m.inspected)
-    .sort((a, b) => a.tier - b.tier || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
+    .sort((a, b) => byString(a.rel, b.rel))
   return {
     obligations: snapshot.obligations.length,
     byOutcome,
     byTier,
-    yieldDecision,
+    whiteBox: snapshot.whiteBox,
     frontier: openFrontierOf(snapshot.obligations),
     sourceModules: {
       total: snapshot.sourceModules.length,
       inspected: snapshot.sourceModules.length - uninspected.length,
       uninspected,
-      gatesCompletion: sourceModulesGateCompletion(snapshot),
       dirsTouched: new Set(
         snapshot.sourceModules.filter(m => m.inspected).map(m => sourceDirOf(m.rel)),
       ).size,
@@ -324,7 +301,6 @@ export function summarizeCoverage(
       ),
     },
     expansions: { variantSweep },
-    blackBox,
     seedsRejected: snapshot.seedsRejected,
     staticAssetSeedsSkipped: snapshot.staticAssetSeedsSkipped,
   }
@@ -335,13 +311,6 @@ export function sourceDirOf(rel: string): string {
   const slash = rel.lastIndexOf('/')
   return slash < 0 ? './' : rel.slice(0, slash + 1)
 }
-
-/**
- * Framework-blind-spot rule: a white-box scan must inspect its handler modules. No static route table is seeded (it
- * carries no live parameter shape), so no route count can stand in for reading the handlers.
- */
-export const sourceModulesGateCompletion = (s: Pick<CoverageLedgerSnapshot, 'whiteBox'>): boolean =>
-  s.whiteBox
 
 // ---- fail-closed snapshot validation -------------------------------------------------------------------------
 
@@ -406,29 +375,14 @@ function parseSourceModule(v: unknown): CoverageSourceModule {
   if (!isRecord(v)) fail('source module row is not an object')
   return {
     rel: str(v.rel, 'module rel'),
-    tier: tierOf(v.tier),
     inspected: bool(v.inspected, 'module inspected'),
   }
 }
 
-/** Row shape only; species / source semantics are re-validated by `BlackBoxSaturationEstimator.fromSnapshot`. */
-function parseSaturation(v: unknown): BlackBoxSaturationSnapshot {
-  if (!isRecord(v) || v.version !== 1) fail('saturation must be a version-1 snapshot')
-  const species = rows(v.species, 'saturation species').map(row => {
-    const [name, sources] = Array.isArray(row) ? row : fail('saturation species row')
-    return [
-      str(name, 'saturation species name'),
-      rows(sources, 'saturation sources').map(src => str(src, 'saturation source')),
-    ] as const
-  })
-  return {
-    version: 1,
-    species,
-    replaysIgnored: count(v.replaysIgnored, 'saturation replaysIgnored'),
-  }
-}
-
-/** Validate an untrusted (JSON-parsed) snapshot; throws on an unknown version or any malformed row. */
+/**
+ * Validate an untrusted (JSON-parsed) snapshot; throws on an unknown version or any malformed row. Fields older
+ * snapshots carried for the removed rankers (module `tier`, `saturation`, `dynamicDiscovery`) are ignored.
+ */
 export function parseCoverageLedgerSnapshot(input: unknown): CoverageLedgerSnapshot {
   if (!isRecord(input)) fail('not an object')
   if (input.version !== 1) {
@@ -440,11 +394,9 @@ export function parseCoverageLedgerSnapshot(input: unknown): CoverageLedgerSnaps
   return {
     version: 1,
     whiteBox: bool(input.whiteBox, 'whiteBox'),
-    dynamicDiscovery: bool(input.dynamicDiscovery, 'dynamicDiscovery'),
     obligations,
     surfaces: rows(input.surfaces, 'surfaces').map(parseSurface),
     sourceModules: rows(input.sourceModules, 'sourceModules').map(parseSourceModule),
-    saturation: parseSaturation(input.saturation),
     seedsRejected: count(input.seedsRejected, 'seedsRejected'),
     // Absent in snapshots written before the counter existed (a resumed run starts it at 0).
     staticAssetSeedsSkipped:

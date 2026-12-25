@@ -168,7 +168,7 @@ describe('typed topology / slot pivot facts', () => {
       probe,
     ]
     const pivot = {
-      gap: 'cross_tenant_denial_not_role_premise',
+      gap: 'cross_tenant_denial_observed',
       oracle: 'cross_tenant_write',
       mode: 'delete',
     } as const

@@ -8,6 +8,7 @@ import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
 import { withoutInventoryLines } from './merge-gate-phases.mts'
 import { redact } from './log-redact.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { neutralizeBriefWording } from './worker-brief-neutral.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
 
@@ -48,6 +49,8 @@ export function buildOrphanRepairBrief(
     xs.length ? [`${label}:`, ...xs.map(x => `- ${x}`), ''] : []
   const brief = [
     `# Orphan auto-repair: ${entry.branch} (stream ${entry.stream}) @ ${entry.sha}`,
+    '',
+    generatedRawFactsLine('repair'),
     '',
     `The merge train marked this branch \`${entry.status}\` and no live dispatcher owns the stream.`,
     `Reason: ${summary || '(none recorded)'}`,

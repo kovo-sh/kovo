@@ -6,9 +6,10 @@
  * Refused as a live effect:
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
  *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
- *   - `own_object_disclosed`: the only host mint in the served body is the actor's own, or the owner's anchor write
- *     assigned one of the actor's host-attested identifiers (`to=<actor id>`, `prober-recipient.ts`): the object was
- *     addressed to the actor. A non-authz claim never rests on who may access the object;
+ *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
+ *     actor's own, or the owner's anchor write assigned one of the actor's host-attested identifiers (`to=<actor id>`,
+ *     `prober-recipient.ts`): the object was addressed to the actor. A non-authz claim never rests on who may access
+ *     the object, so its mints are not classified at all;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
  *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead; or
  *     any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
@@ -19,7 +20,8 @@
  *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
  *     (`unified-intake.ts`) can argue the sealed lead from source alone without arguing past a veto.
  * Otherwise the probe carries one `SealedEffectWitness`:
- *   - `disclosure` (a whole read body with non-empty leaves) or `state_delta` (below): reviewed as Tier 2;
+ *   - `disclosure` (a whole served body with non-empty leaves: a read's, or any probe's when its non-authz route claims
+ *     an effect in the answer itself, `effectPlane: 'response'`) or `state_delta` (below): reviewed as Tier 2;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it.
@@ -36,6 +38,7 @@ import {
   type SealedDbEffectPort,
   type SealedEffectWitness,
 } from '../../core/ports/sealed-effect-witness.ts'
+import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -212,6 +215,44 @@ function readbackDeltaOf(
   return null
 }
 
+/** The whole served body of a `2xx` as a disclosure; `null`: cut, undecodable or without a leaf. */
+function disclosureOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): Extract<SealedEffectWitness, { kind: 'disclosure' }> | null {
+  if (!isServedStatus(probe.status) || carriesBrokerCutMark(probe.responseHeaders)) return null
+  const projected = responseLeavesOf(probe)
+  if (projected.kind !== 'json' && projected.kind !== 'markup') return null
+  const { leaves } = projected
+  if (leaves.size === 0) return null
+  return {
+    kind: 'disclosure',
+    probeExchangeId: probe.exchangeId,
+    mint: disclosedMintOf(snapshot, probe, leaves),
+    leafCount: leaves.size,
+  }
+}
+
+/** Whose host mint the body carries: a question only an access-control / tenancy claim rests on. */
+function disclosedMintOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  leaves: ReadonlyMap<string, string>,
+): Extract<SealedEffectWitness, { kind: 'disclosure' }>['mint'] {
+  if (anonVetoScopeOf(snapshot) === 'non_authz') return 'none'
+  const request = requestTextOf(probe)
+  const mints = [...mintsOf(snapshot, probe)].filter(([value]) =>
+    leafCarries(leaves, value, undefined),
+  )
+  if (mints.some(([v, c]) => c === 'counterparty' && !request.includes(v.toLowerCase())))
+    return 'counterparty'
+  return mints.some(([, c]) => c === 'own') ? 'own' : 'none'
+}
+
+/** A non-authz claim whose effect is the probe's own answer: no row change is needed, and none refutes it. */
+const claimsResponseEffect = (snapshot: KernelInputSnapshotV1): boolean =>
+  anonVetoScopeOf(snapshot) === 'non_authz' && routeEffectPlaneOf(snapshot.oracle) === 'response'
+
 /** What the recorded wire alone shows the probe obtained (`null`: it was refused, or answered nothing). */
 export function wireEffectOf(
   snapshot: KernelInputSnapshotV1,
@@ -222,27 +263,14 @@ export function wireEffectOf(
   if (!decodedRequestOf(probe).isReadOperation) {
     // A Post-Redirect-Get answer is how a form write succeeds; any other non-2xx landed nothing.
     if (!isServedStatus(status) && status !== 302 && status !== 303) return null
+    const answered = claimsResponseEffect(snapshot) ? disclosureOf(snapshot, probe) : null
+    if (answered !== null) return answered
     const changed = readbackDeltaOf(snapshot, probe)
     return changed === null
       ? served
       : { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
   }
-  if (!isServedStatus(status)) return null
-  if (carriesBrokerCutMark(probe.responseHeaders)) return served
-  const projected = responseLeavesOf(probe)
-  if (projected.kind !== 'json' && projected.kind !== 'markup') return served
-  const { leaves } = projected
-  if (leaves.size === 0) return served
-  const request = requestTextOf(probe)
-  const mints = [...mintsOf(snapshot, probe)].filter(([value]) =>
-    leafCarries(leaves, value, undefined),
-  )
-  const mint = mints.some(([v, c]) => c === 'counterparty' && !request.includes(v.toLowerCase()))
-    ? 'counterparty'
-    : mints.some(([, c]) => c === 'own')
-      ? 'own'
-      : 'none'
-  return { kind: 'disclosure', probeExchangeId, mint, leafCount: leaves.size }
+  return isServedStatus(status) ? (disclosureOf(snapshot, probe) ?? served) : null
 }
 
 /** An `explore_unproved` read reaches a reviewer only beside a cited peer denial on the same object. */

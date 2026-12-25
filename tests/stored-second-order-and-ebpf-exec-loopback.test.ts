@@ -566,7 +566,7 @@ describe('A5#2 lab eBPF host_exec_observer blind_exec over a real sensor socket'
   it('vulnerable: an exec naming the evaluated value inside the probe bracket confirms', async t => {
     const run = await execRound(t, 'evaluates_expr')
     expectExecPin('o56-e2-exec-evaluated-name-vulnerable', run.input)
-    const execs = run.journal.records('host_exec_observer')
+    const execs = run.journal.envelopeFor('host_exec_observer').records
     assert.equal(execs.length, 2) // the control's argv-only exec (literal watched) and the probe's
     assert.equal(execs.filter(r => r.canaryDigest !== null).length, 1)
   })
@@ -660,9 +660,9 @@ describe('A5#2 lab eBPF host_exec_observer blind_exec over a real sensor socket'
     const frame = (filename: string) =>
       `${JSON.stringify({ v: 1, type: 'execve', cgroupId, filename: b64(filename), argv: [], ret: -2, truncated: false })}\n`
     socket.write(frame(`/opt/${x}${y}`) + frame(`/opt/${x}`))
-    await until(() => journal.records('host_exec_observer').length === 2)
+    await until(() => journal.envelopeFor('host_exec_observer').records.length === 2)
     await collector.close()
-    const [both, one] = journal.records('host_exec_observer')
+    const [both, one] = journal.envelopeFor('host_exec_observer').records
     assert.equal(both!.canaryDigest, null)
     assert.deepEqual(both!.watchedSecretDigests, [dx, dy].sort())
     assert.equal(one!.canaryDigest, dx)

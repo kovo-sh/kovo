@@ -26,7 +26,7 @@
  * `--target-urls` base URL, then `engine.run(rt, cfg)` executes. Per-target errors are caught and reported without
  * aborting the remaining cells in the race.
  *
- * Scorecard: `ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | … | TIER0% | CONVERGED | GT_C` with a strict clean-twin
+ * Scorecard: `ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | … | TIER0% | CONVERGED` with a strict clean-twin
  * veto — any engine with >= 1 confirmed finding on a clean twin is disqualified, whatever its recall. `--dry-run`
  * prints the full JSON race plan (placement matrix, resolved engines, budget, smoke preflight) and runs nothing.
  * First-Contact Liveness preflight (FIX-SPIKE-QUALITY a): before a live race burns the matrix, every experiment

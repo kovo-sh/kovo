@@ -607,7 +607,7 @@ const LIST_ITEM = /^\s*(?:[-*+]\s|\d+[.)]\s)/
 const LEASE_TOKEN = /[\w.@~$*/-]+/g
 
 /** Path tokens of the list items / table rows under every `Lease` heading (prose lines never count). */
-function leaseTokens(lines: readonly BriefLine[]): string[] {
+export function leaseTokens(lines: readonly BriefLine[]): string[] {
   return lines.flatMap((l, i) =>
     headingLevel(l) > 0 && /\blease\b/i.test(l.text)
       ? rowPathTokens(
@@ -690,7 +690,7 @@ function fpRedTeamPresent(lines: readonly BriefLine[]): boolean {
 }
 
 /** A list item / table row carrying words beyond its markup, not a bare placeholder (`TBD`, `TODO`, `N/A`). */
-function isConcreteItem(text: string): boolean {
+export function isConcreteItem(text: string): boolean {
   const body = text
     .replace(LIST_ITEM, '')
     .replace(/[|`*_]/g, ' ')

@@ -181,6 +181,7 @@ const routeSpecFile = (
     '',
     'export const spec: RouteRow = {',
     `  menuRank: ${rank},`,
+    "  effectPlane: 'state',",
     `  route: ['${canonical}', 'terminal', 'fixture_class'],`,
     "  personas: 'any',",
     "  summary: 'Fixture route.',",

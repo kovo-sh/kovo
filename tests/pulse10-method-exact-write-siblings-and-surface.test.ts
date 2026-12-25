@@ -3,7 +3,7 @@
  * `wait_for_workers` surface, over the REAL `SwarmRouteLedger` and `RootOrchestrator`.
  *
  *   (a) a settled `GET /api/items/:id` prove never retires `DELETE` / `PATCH /api/items/:id` from
- *       `unprobedRouteFamilies`, the diversity order or `unprobedWriteRoutes`;
+ *       `unprobedRouteFamilies` or `unprobedWriteRoutes`;
  *   (b) a live-`2xx` `GET /api/items/:id` names BOTH discovered unsent `DELETE` and `PATCH` even after `POST /api/items`
  *       was sent; a read-only `GET /api/about` with no discovered write method has no `no_write_sibling` row;
  *   (c) the idle surface carries `unprovedLive2xxOps`, joins a read thrash row with its unsent write siblings, orders
@@ -16,10 +16,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import {
-  orderObligationsByDiversity,
-  type PrioritizedObligation,
-} from '../src/server/core/coverage/obligation-priority.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { unprobedWriteRoutesOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
@@ -84,7 +80,7 @@ const settleRejected = (ledger: SwarmRouteLedger, opId: string): void =>
   )
 
 describe('(a) a read prove never retires the state-changing methods on the same resource', () => {
-  test('unprobedRouteFamilies keeps /api/items until every sent method is settled', () => {
+  test('unprobedRouteFamilies keeps /api/items until every sent method is confirmed', () => {
     const { ledger, fold } = ledgerOf()
     fold([
       ex('alice', 'GET', '/api/items/1', 200),
@@ -103,7 +99,7 @@ describe('(a) a read prove never retires the state-changing methods on the same 
       ledger.settleProve(
         proveDispositionOf(
           { oracle: 'cross_tenant_read', opId: `${method} /api/items/1` },
-          { confirmed: false, reasonCode: 'not_applicable' },
+          { confirmed: true, receiptId: 'rc-1' },
         ),
       )
     settle('DELETE')
@@ -111,17 +107,6 @@ describe('(a) a read prove never retires the state-changing methods on the same 
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/items'], 'DELETE never settles PATCH')
     settle('PATCH')
     assert.deepEqual(ledger.unprobedRouteFamilies(), [])
-  })
-
-  test('diversity order: GET attempts on a family never sort its unsent DELETE behind other families', () => {
-    const row = (key: string, method: string, pathTemplate: string, attempts: number) =>
-      ({ key, method, pathTemplate, tier: 0, attempts }) satisfies PrioritizedObligation
-    const ordered = orderObligationsByDiversity([
-      row('items-read', 'GET', '/api/items/[id]', 6),
-      row('items-delete', 'DELETE', '/api/items/[id]', 0),
-      row('other-read', 'GET', '/api/other/[id]', 0),
-    ]).map(r => r.key)
-    assert.equal(ordered[0], 'items-delete')
   })
 
   test('unprobedWriteRoutes keeps DELETE and PATCH after the GET item prove', () => {

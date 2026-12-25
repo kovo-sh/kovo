@@ -9,6 +9,7 @@ const EXPORT_ARMS = ['plant', 'sourceReadBefore', 'exportTrigger', 'sourceReadAf
 export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
+  effectPlane: 'state',
   menuRank: 145,
   personas: 'cross_tenant',
   route: ['exported_artifact_download', 'missing_authentication', 'auth_bypass'],

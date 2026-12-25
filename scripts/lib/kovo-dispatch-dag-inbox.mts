@@ -47,6 +47,7 @@ import {
 } from './kovo-dispatch-job-validate.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
+import { dagLeaseOf } from './raw-facts-brief-gate.mts'
 
 type Env = Record<string, string | undefined>
 type UsageErrorCtor = new (message: string) => Error
@@ -127,7 +128,11 @@ const { leaseGlobsOverlap } = (await import(sibling('./kovo-dispatch-greening.mj
 const brief = (await import(sibling('../check-worker-brief.mjs'))) as {
   lintDispatchJobs(
     jobs: readonly DagJob[],
-    o: { allowAll: boolean; isClaudeJob: (j: DagJob) => boolean },
+    o: {
+      allowAll: boolean
+      isClaudeJob: (j: DagJob) => boolean
+      leaseOf: (j: DagJob) => readonly string[]
+    },
   ): BriefLintResult
   formatBriefLintFailure(job: BriefLintResult['jobs'][number]): string
 }
@@ -656,6 +661,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
   const lint = brief.lintDispatchJobs(jobs, {
     allowAll: args.allowRawSecurityTerms,
     isClaudeJob: j => host.runModels(j).some(m => !isLocalCliModel(m)),
+    leaseOf: dagLeaseOf(plan.nodes),
   })
   if (!lint.ok) {
     for (const j of lint.jobs.filter(r => r.status === 'fail' || r.status === 'unreadable'))

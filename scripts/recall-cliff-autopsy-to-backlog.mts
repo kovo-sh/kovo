@@ -48,6 +48,7 @@ import {
 import type { AddAction, BacklogItem } from './lib/coord-backlog.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { writeGeneratedBrief } from './lib/log-redact.mts'
+import { generatedRawFactsLine } from './lib/raw-facts-justification.mts'
 import { RECALL_FUNNEL_SNAPSHOT, readRecallFunnelSnapshot } from './recall-cliff-detector.mts'
 import type { RecallFunnelSnapshot } from './recall-cliff-detector.mts'
 import { WORKER_SELF_CHECK_VERIFICATION_LINE } from './lib/worker-self-check-contract.mts'
@@ -266,6 +267,8 @@ function renderBrief(item: BacklogItem, cliff: Cliff, rank: number): string {
     `The latest recall-flywheel cycle ranks \`${cliff.mode}\` as recall cliff #${rank}: ${cliff.bugsLost} fixture ` +
       `bug(s) lost, ${pct(cliff.share)} of missed. Strengthen the owning universal primitive in the lease so this ` +
       'funnel hop stops losing bugs on every framework: no app-specific patch, wordlist or heuristic table.',
+    '',
+    generatedRawFactsLine('backlog'),
     '',
     '## Context',
     `- ${stageGuidance(cliff.stage)}`,

@@ -84,6 +84,8 @@ const brief = (lease: readonly string[], mustNotExist: readonly object[]) =>
   [
     '# Stream: retire old helper',
     '',
+    'Raw-Facts / Subtraction: deletes the old helper.',
+    '',
     '## Strictly Scoped File Lease',
     ...lease.map(p => `- \`${p}\``),
     '',

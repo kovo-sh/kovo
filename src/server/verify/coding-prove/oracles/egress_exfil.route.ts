@@ -5,6 +5,7 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: false,
+  effectPlane: 'state',
   menuRank: 170,
   personas: 'cross_tenant',
   route: ['egress_exfil', 'egress_exfil', 'cross_tenant_exfiltration'],

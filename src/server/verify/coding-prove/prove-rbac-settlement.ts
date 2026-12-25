@@ -83,9 +83,8 @@ import {
   withRejectFacts,
   type RbacAliveProbeFact,
   type RoundRejectFacts,
-  type TopologyPivot,
 } from './prove-reject-facts-types.ts'
-import { tenancyTopologyGapOf } from './prove-tenancy-reject-facts.ts'
+import { crossTenantDenialPivotOf } from './prove-tenancy-reject-facts.ts'
 import type {
   RolePremiseGapFacts,
   RolePremisePeerPivot,
@@ -147,8 +146,8 @@ export interface ProveRbacSettlementResult {
   readonly reasonCode: string
   readonly hint?: string | undefined
   /**
-   * Typed facts carried as the rejection witness: the premise gap a `missing_role_restriction_premise` hint renders,
-   * the tenancy pivot of a `cross_tenant_denial_not_role_premise` reject, or a misordered control's missing leg.
+   * Typed facts carried as the rejection witness: the premise gap a `missing_role_restriction_premise` hint renders
+   * (with its advisory peer / cross-tenant pivots), or a misordered control's missing leg.
    */
   readonly facts?: RoundRejectFacts | undefined
   readonly citations?: RoundExecutionResult['citations']
@@ -179,19 +178,6 @@ function quiesceOnce(
     held.set(key, quiesce)
     return quiesce
   }
-}
-
-const CROSS_TENANT_DENIAL_CODE = 'cross_tenant_denial_not_role_premise'
-
-/** The tenancy route + mode of a probe whose only denial witness was cross-tenant (decoded read, DELETE, else write). */
-function crossTenantPivotOf(probe: {
-  readonly method: string
-  readonly isReadOperation: boolean
-}): TopologyPivot {
-  const gap = CROSS_TENANT_DENIAL_CODE
-  if (probe.isReadOperation) return { gap, oracle: 'cross_tenant_read', mode: 'read' }
-  const mode = probe.method.toUpperCase() === 'DELETE' ? 'delete' : 'write'
-  return { gap, oracle: 'cross_tenant_write', mode }
 }
 
 /**
@@ -698,6 +684,10 @@ export async function settleProveIntraTenantRbac(
           )
         : null
       if (pivot) onCounter('coding_prove.rbac.peer_write_pivot')
+      // Advisory only: tenancy isolation is no role premise, so the pivot rides inside the gap and never replaces it.
+      const crossTenantPivot = allowGap ? crossTenantDenialPivotOf(recorded, probeOp) : null
+      if (crossTenantPivot)
+        onCounter(`coding_prove.rbac.topology_pivot.${crossTenantPivot.pivot.oracle}`)
       // The premise gap's typed facts: the hint renders exactly these, the rejection facts carry them (never the prose).
       const gap: RolePremiseGapFacts | null = allowGap
         ? {
@@ -710,14 +700,10 @@ export async function settleProveIntraTenantRbac(
             ...writeDenial,
             autoGuardUnresolved: null,
             peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
+            crossTenantPivot,
             aliveProbe,
           }
         : null
-      const topology =
-        code === CROSS_TENANT_DENIAL_CODE
-          ? tenancyTopologyGapOf(recorded, probe, crossTenantPivotOf(probeOp))
-          : null
-      if (topology) onCounter(`coding_prove.rbac.topology_pivot.${topology.pivot.oracle}`)
       return {
         confirmed: false,
         pathTemplate: resolvedPath,
@@ -728,9 +714,7 @@ export async function settleProveIntraTenantRbac(
               facts: gap,
               intentReview: recordIntentReviewCell(probe, resolvedPath, onCounter),
             }
-          : topology
-            ? { facts: topology }
-            : {}),
+          : {}),
         ...(verdict.citations ? { citations: verdict.citations } : {}),
         // W0C: the kernel's typed missing control (role-denial witness + member-alive, or the afterRead).
         ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),

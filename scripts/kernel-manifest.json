@@ -466,6 +466,7 @@
     "src/server/kernel/support/tenancy-host-minted.ts",
     "src/server/kernel/support/tenancy-html-response-plane.ts",
     "src/server/kernel/support/tenancy-inert-role-shell.ts",
+    "src/server/kernel/support/tenancy-own-tenant-grant.ts",
     "src/server/kernel/support/tenancy-prg-node-binding.ts",
     "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
     "src/server/kernel/support/tenancy-record-id-keys.ts",
@@ -6886,6 +6887,18 @@
     },
     {
       "file": "src/server/kernel/support/tenancy-inert-role-shell.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-own-tenant-grant.ts",
       "reasons": [
         "call_graph_reachable"
       ],

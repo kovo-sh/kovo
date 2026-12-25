@@ -21,13 +21,13 @@ import {
   LAB_FS_SENTINEL_FILE_ENV,
   loadLabFsSentinelFromEnv,
   readLabFsSentinelDescriptor,
-  writeLabFsSentinelDescriptor,
 } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import {
   buildLabFsSentinelMountArgs,
   labFsSentinelHostView,
 } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { writeLabFsSentinelDescriptor } from './helpers/fs-sentinel-descriptor.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

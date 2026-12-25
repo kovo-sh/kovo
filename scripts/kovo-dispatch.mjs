@@ -135,6 +135,7 @@ import { applyPathPreflight, indexTrackedFiles, listTrackedFiles } from './lib/d
 import { applyFileSizePreflight, buildPromoteCommand, ensureTargetBranch, fastMergeOntoTarget } from './lib/kovo-dispatch-helpers.mjs'
 import { classifySyntheticHandoff, formatTargetBranchPlan, readFreshHandoff, repoLineCounter } from './lib/kovo-dispatch-helpers.mjs'
 import { recordCooldownLease, retryPlacementLadder, targetBranchProblem, targetLockDir } from './lib/kovo-dispatch-helpers.mjs'
+import { dagLeaseOf } from './lib/raw-facts-brief-gate.mts'
 import { ALLOW_RAW_SECURITY_TERMS_FLAG, formatBriefLintFailure, lintDispatchJobs } from './check-worker-brief.mjs'
 import { runDispatchValidate, VALIDATE_FLAG } from './lib/kovo-dispatch-validate.mts'
 import { applyDagSignoffOrigin, createDispatchSignoffs, recordAuditDeliveries } from './lib/kovo-dispatch-signoff.mts'
@@ -2218,7 +2219,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
     // Lint for the model(s) that actually run: a codex job carrying an Opus spill variant gets the Claude rules too.
     const isClaudeJob = (job) => dispatchRunModels(job, opts, env).some((m) => !isLocalCliModel(m))
-    briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms, isClaudeJob })
+    briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms, isClaudeJob, leaseOf: dagLeaseOf(opts.dag) })
     // A stale agy-nodes.json (> 45 min) is re-probed once (single flight, 15 min cooldown) before Gemini placement.
     const placesAgy = !opts.dryRun && briefLint.ok && opts.jobs.some((j) => isAgyModel(j.model))
     await refreshStaleAgyNodesForDispatch({ env, placesAgy, say })

@@ -59,6 +59,15 @@ export type IsolationClaim =
   | { readonly kind: 'plant_scoped' }
   | { readonly kind: 'origin_bound' }
 
+/**
+ * Where the effect a route claims shows:
+ * - `response`: in the probe's own answer (an evaluated expression, a flipped result set, a granted header, a delay),
+ *   whatever the method. Whether a row changed says nothing about it. Only a non-AuthZ route may declare it.
+ * - `state`: in what the probe left behind or let through (a write, a session, a file, a callback, a stored sink), and
+ *   for every AuthZ route.
+ */
+export type RouteEffectPlane = 'response' | 'state'
+
 /** One per-oracle route row: `route` = `[canonical, settlement, kernelVulnClass]`. */
 export interface RouteRow {
   /**
@@ -75,6 +84,8 @@ export interface RouteRow {
    * file / header boundary, OOB custody) — the swarm's non-AuthZ tally; AuthZ routes declare `false`.
    */
   readonly nonAuthz: boolean
+  /** Where the effect the route claims shows (see {@link RouteEffectPlane}). */
+  readonly effectPlane: RouteEffectPlane
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
   readonly sealedAs?: string
   readonly aliases?: readonly string[]

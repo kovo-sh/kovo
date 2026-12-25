@@ -414,24 +414,21 @@ function cleanTwinOf(
   sourceArm: HostOrderArm,
   sourceIndex: number,
 ): BrowserAttestationRecord | undefined {
-  const navPage = executingPageOf(nav)
-  if (navPage === null) return undefined
-  return twins.find(t => {
-    const twinPage = executingPageOf(t)
-    return (
+  if (executingPageOf(nav) === null) return undefined
+  return twins.find(
+    t =>
       t.navigationId !== nav.navigationId &&
       navigationSilent(t) &&
       !silentUnsettled(t) &&
       !carriesNonceOf(t, mint) &&
-      twinPage !== null &&
-      storedTwinParityDrift(nav, navPage, t, twinPage, mint.nonce) === null &&
+      executingPageOf(t) !== null &&
+      storedTwinParityDrift(nav, t, mint.nonce) === null &&
       strictlyBeforeByHostOrder(
         { span: hostSpanOf(t.startedAtMs, t.endedAtMs) },
         sourceArm,
         () => sourceIndex >= 0 && t.priorExchangeCount <= sourceIndex,
-      )
-    )
-  })
+      ),
+  )
 }
 
 /**

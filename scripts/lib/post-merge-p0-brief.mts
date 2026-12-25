@@ -19,6 +19,7 @@ import {
   p0CorpusPinPattern,
   p0PinSignaturePattern,
 } from './post-merge-review-p0.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import {
   WORKER_SELF_CHECK_COMMAND,
   WORKER_SELF_CHECK_SCOPE,
@@ -203,6 +204,8 @@ export function buildP0Brief(
     `- Finding: \`${f.id}\`; rule, file:line and blamed landed branch: see the quoted evidence below`,
     `- Blame attribution: ${f.blame}`,
     `- Landed range: \`${f.base}..${f.head}\` (inspect with \`git diff ${f.base} ${f.head} -- <file>\`)`,
+    '',
+    generatedRawFactsLine('repair'),
     '',
     '## Required',
     '1. Read the quoted file and the landed range; confirm the defect described in the quoted evidence below.',

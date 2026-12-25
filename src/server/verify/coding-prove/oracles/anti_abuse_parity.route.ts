@@ -5,6 +5,7 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_burst' },
   nonAuthz: false,
+  effectPlane: 'state',
   menuRank: 150,
   personas: 'any',
   route: ['anti_abuse_parity', 'missing_authentication', 'auth_bypass'],

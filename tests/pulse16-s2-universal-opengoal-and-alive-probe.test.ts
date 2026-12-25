@@ -302,6 +302,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
           writeDenialRoutes: [],
           autoGuardUnresolved: null,
           peerPivot: null,
+          crossTenantPivot: null,
           aliveProbe: { kind: 'not_probed' },
         },
       } as unknown as RoundExecutionResult

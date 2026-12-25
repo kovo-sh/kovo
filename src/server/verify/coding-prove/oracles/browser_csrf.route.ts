@@ -9,6 +9,7 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
+  effectPlane: 'state',
   menuRank: 255,
   personas: 'any',
   route: ['browser_csrf', 'terminal', 'csrf'],

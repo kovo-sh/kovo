@@ -4,14 +4,10 @@ import { describe, test } from 'node:test'
 import {
   HostCoverageLedger,
   type CoverageActor,
-  type CoverageWorkItem,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import {
-  computeObligationRiskScore,
   extractApiNamespace,
   extractRouteFamily,
-  orderObligationsByDiversity,
-  type PrioritizedObligation,
 } from '../src/server/core/coverage/obligation-priority.ts'
 import { hasStaticAssetExtension } from '../src/server/core/discovery/harvest-route-class.ts'
 import {
@@ -25,12 +21,11 @@ const ANON: CoverageActor = { role: 'anonymous', authenticated: false }
 const MEMBER: CoverageActor = { role: 'member', authenticated: true }
 
 const FAMILY_SET = ['authz', 'tenancy']
-const newLedger = (opts: { dynamicDiscovery?: boolean } = {}): HostCoverageLedger =>
+const newLedger = (): HostCoverageLedger =>
   new HostCoverageLedger({
     actors: [ANON, MEMBER],
     oracleFamiliesFor: () => FAMILY_SET,
     whiteBox: true,
-    dynamicDiscovery: opts.dynamicDiscovery ?? false,
   })
 
 /** Guarded route (anonymous actor => tier 0 even for a GET); `[x]` segments carry a path slot. */
@@ -70,16 +65,9 @@ const API_ROUTES: RegisteredRoute[] = [
   route('PATCH', '/api/v2/management/responses/[responseId]'),
   route('GET', '/api/v2/management/contacts/bulk'),
 ]
-const FAMILIES = new Set(API_ROUTES.map(r => extractRouteFamily(r.pathTemplate, undefined)))
 
 const seed = (ledger: HostCoverageLedger, routes: readonly RegisteredRoute[]): number =>
   registerRoutes(ledger, { origin: ORIGIN, actors: [ANON, MEMBER], families: FAMILY_SET }, routes)
-
-const claimedObligation = (w: CoverageWorkItem | undefined) => {
-  assert.equal(w?.kind, 'obligation')
-  if (w?.kind !== 'obligation') throw new Error('unreachable')
-  return w.obligation
-}
 
 describe('static build assets never become coverage obligations', () => {
   test('coverage seeding uses the shared structural extension classifier (no path-word mounts)', () => {
@@ -111,7 +99,7 @@ describe('static build assets never become coverage obligations', () => {
   })
 
   test('black-box discovery seeding skips static assets but keeps real API paths', () => {
-    const ledger = newLedger({ dynamicDiscovery: true })
+    const ledger = newLedger()
     ledger.observeDiscoveryEdges([
       discoveryEdge(ORIGIN, 'GET', '/_next/static/chunks/main-abc.js'),
       discoveryEdge(ORIGIN, 'POST', '/api/v1/users/foo.bar'),
@@ -154,7 +142,7 @@ describe('static build assets never become coverage obligations', () => {
   })
 })
 
-describe('route family, namespace, and structural risk', () => {
+describe('route family and namespace', () => {
   test('object-id segments collapse into the resource family; namespaces stratify API versions', () => {
     assert.equal(extractRouteFamily(`${V1}/surveys/[surveyId]`, undefined), `${V1}/surveys`)
     assert.equal(extractRouteFamily(`${V1}/surveys`, undefined), `${V1}/surveys`)
@@ -170,108 +158,33 @@ describe('route family, namespace, and structural risk', () => {
     assert.equal(extractApiNamespace('/graphql', undefined), '/graphql')
     assert.equal(extractApiNamespace('/', undefined), '/')
   })
-
-  test('parameterized / mutating routes outrank collection GETs; path words carry no risk', () => {
-    const risk = (method: string, pathTemplate: string) =>
-      computeObligationRiskScore({ method, pathTemplate })
-    assert.ok(risk('PUT', `${V1}/surveys/[id]`) > risk('GET', `${V1}/surveys/[id]`))
-    assert.ok(risk('GET', `${V1}/surveys/[id]`) > risk('GET', `${V1}/surveys`))
-    assert.ok(risk('POST', `${V1}/surveys`) > risk('GET', `${V1}/surveys`))
-    assert.equal(risk('GET', `${V1}/surveys`), risk('GET', '/settings/profile'))
-    assert.equal(risk('PATCH', '/graphql'), risk('PATCH', '/settings/profile'))
-  })
 })
 
-describe('the ledger work order spreads across route families', () => {
-  test('the head of the work list spans every family before any family repeats', () => {
+describe('the rendered frontier is ordered by (tier, key) only', () => {
+  test('attempt history and registration order never reorder rows', () => {
+    const routes = [...API_ROUTES, route('GET', '/public/page')]
     const ledger = newLedger()
-    seed(ledger, API_ROUTES)
-    assert.ok(FAMILIES.size >= 10)
-    const head = ledger
-      .openWork()
-      .slice(0, FAMILIES.size)
-      .map(w => claimedObligation(w))
-    const families = head.map(o => extractRouteFamily(o.pathTemplate, undefined))
-    assert.equal(new Set(families).size, FAMILIES.size, 'one row per route family')
-    // The first two rows already span both API versions (namespace stratification).
-    assert.notEqual(
-      extractApiNamespace(head[0]!.pathTemplate, undefined),
-      extractApiNamespace(head[1]!.pathTemplate, undefined),
-    )
-    // Within each family the listed row is a top-risk (parameterized and/or mutating) one: a collection GET is
-    // only listed first when its family has nothing else.
-    for (const o of head) {
-      const familyRisks = ledger
-        .frontier()
-        .pending.filter(
-          p =>
-            extractRouteFamily(p.pathTemplate, undefined) ===
-            extractRouteFamily(o.pathTemplate, undefined),
-        )
-        .map(p => computeObligationRiskScore(p))
-      assert.equal(computeObligationRiskScore(o), Math.max(...familyRisks))
-    }
-    ledger.dispose()
-  })
-
-  test('a single worker advancing through settles rotates families round-robin by attempt history', () => {
-    const ledger = newLedger()
-    seed(ledger, API_ROUTES)
-    const seen: string[] = []
-    for (let i = 0; i < FAMILIES.size; i++) {
-      const o = claimedObligation(ledger.openWork()[0])
-      seen.push(extractRouteFamily(o.pathTemplate, undefined))
-      ledger.settle(o.key, 'enforced_control', 'denied', null)
-    }
-    assert.equal(
-      new Set(seen).size,
-      FAMILIES.size,
-      'no family is re-hit before every family is tried',
-    )
-    ledger.dispose()
-  })
-
-  test('the rendered frontier interleaves families within a tier and keeps tier order', () => {
-    const ledger = newLedger()
-    seed(ledger, [...API_ROUTES, route('GET', '/public/page')])
-    const pending = ledger.frontier().pending
-    const head = pending
-      .slice(0, FAMILIES.size)
-      .map(o => extractRouteFamily(o.pathTemplate, undefined))
-    assert.equal(new Set(head).size, FAMILIES.size)
-    const tiers = pending.map(o => o.tier)
+    const reversed = newLedger()
+    seed(ledger, routes)
+    seed(reversed, [...routes].reverse())
+    const order = (l: HostCoverageLedger) => l.frontier().pending.map(o => [o.tier, o.key] as const)
+    const before = order(ledger)
+    assert.equal(before.length, routes.length * 2 * FAMILY_SET.length, 'every row is listed')
     assert.deepEqual(
-      tiers,
-      [...tiers].sort((a, b) => a - b),
+      before,
+      [...before].sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)),
     )
-    const items = ledger.openWork().flatMap(w => (w.kind === 'obligation' ? [w.obligation] : []))
-    assert.equal(
-      new Set(items.slice(0, FAMILIES.size).map(o => o.pathTemplate)).size,
-      FAMILIES.size,
+    assert.deepEqual(order(reversed), before)
+    ledger.settle(before[0]![1], 'open', 'no_diff', null)
+    assert.deepEqual(order(ledger), before, 'an attempted open row keeps its place')
+    ledger.settle(before[1]![1], 'blocked_missing_prereq', 'no_attacker_tenant', null)
+    ledger.settle(before[2]![1], 'enforced_control', 'denied', null)
+    assert.deepEqual(order(ledger), [before[0], ...before.slice(3)])
+    assert.deepEqual(
+      ledger.frontier().blocked.map(o => o.key),
+      [before[1]![1]],
     )
     ledger.dispose()
-  })
-
-  test('orderObligationsByDiversity is deterministic and tier-first', () => {
-    const row = (
-      key: string,
-      method: string,
-      pathTemplate: string,
-      tier: 0 | 1 | 2 = 0,
-      attempts = 0,
-    ): PrioritizedObligation => ({ key, method, pathTemplate, tier, attempts })
-    const rows = [
-      row('a', 'GET', '/api/v1/a'),
-      row('b', 'DELETE', '/api/v1/a/[id]'),
-      row('c', 'GET', '/api/v1/b/[id]'),
-      row('d', 'POST', '/api/v1/c', 1),
-    ]
-    assert.deepEqual(orderObligationsByDiversity([]), [])
-    const ordered = orderObligationsByDiversity(rows).map(r => r.key)
-    assert.deepEqual(ordered, ['b', 'c', 'a', 'd'])
-    assert.deepEqual(
-      orderObligationsByDiversity([...rows].reverse()).map(r => r.key),
-      ordered,
-    )
+    reversed.dispose()
   })
 })

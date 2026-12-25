@@ -69,6 +69,7 @@ function brief(
   const parts = [
     '# Stream: feat-widget (`DESIGN-JAM-WIDGET: a`)',
     '## Goal\nship the widget',
+    'Raw-Facts / Subtraction: deletes the old widget host code.',
     o.drop === 'gate0' ? '' : (o.gate0 ?? GATE0),
     o.drop === 'iface' ? '' : IFACE,
     o.drop === 'fanout' ? '' : FANOUT,

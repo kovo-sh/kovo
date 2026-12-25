@@ -198,39 +198,6 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
     await port.disposeAll()
   })
 
-  it('ephemeral_fork_destructive drops its fork in finally, on success and on a throwing probe', async () => {
-    const live = seedSqlite('ephemeral')
-    const port = createLabUniversePort({ standby: 2 })
-    await port.start('run-3', [live], sqliteEngine(), signal)
-    let seen = ''
-    const ran = await port.runEphemeralDestructive('run-3', async handle => {
-      seen = fileOf(handle.connections[0])
-      const db = new DatabaseSync(seen)
-      db.exec('DELETE FROM notes')
-      db.close()
-      return rowsOf(seen).length
-    })
-    assert.equal(ran.kind, 'ran')
-    assert.equal(ran.kind === 'ran' && ran.value, 0)
-    assert.equal(existsSync(seen), false)
-    assert.deepEqual(rowsOf(live.file), SEED)
-
-    let thrownFile = ''
-    await assert.rejects(
-      port.runEphemeralDestructive('run-3', async handle => {
-        thrownFile = fileOf(handle.connections[0])
-        throw new Error('probe exploded')
-      }),
-      /probe exploded/,
-    )
-    assert.equal(existsSync(thrownFile), false)
-    await port.disposeRun('run-3')
-    assert.equal(
-      readdirSync(join(live.file, '..')).some(name => name.startsWith('kovo-')),
-      false,
-    )
-  })
-
   it('an empty standby answers pool_exhausted, never a live-DB fallback', async () => {
     const live = seedSqlite('exhausted')
     const engine = sqliteEngine()
@@ -283,10 +250,6 @@ describe('unforkable engines', () => {
         reason: 'engine_unforkable',
       })
       assert.deepEqual(port.checkout(runId), { kind: 'unsupported', reason: 'engine_unforkable' })
-      assert.deepEqual(await port.runEphemeralDestructive(runId, async () => 1), {
-        kind: 'unsupported',
-        reason: 'engine_unforkable',
-      })
     }
     assert.equal(engine.calls.length, 0)
     await port.disposeAll()

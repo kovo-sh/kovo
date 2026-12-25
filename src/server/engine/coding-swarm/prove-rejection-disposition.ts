@@ -4,8 +4,9 @@
  * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a gap (`no_round`,
  * `host_unarmed` or `kernel_open`: `proveGapKindOf`) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
  * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing);
- * a flagless `kovo.prove(...)` confirmation keys on its receipt's attested probe method + path template + dispatch
- * query, and a flagless rejection on its `decisive.probe` (host-anchored probe only, never a positional fallback). The
+ * a confirmation keys on its receipt's attested probe method + path template + dispatch query, and a rejection on its
+ * `decisive.probe` (host-anchored probe only, never a positional fallback); the prove's `--op` names the operation only
+ * when the host attests none. The
  * attested method and dispatch are the hop tap's own (`request-dispatch-identity.ts`), so a settlement names the very
  * operation the route ledger sighted (`POST /index.php?action=x`, an override `POST` as `DELETE`).
  * A key keeps its protocol operation (`POST /graphql#gql:query:me`), so a verdict on one multiplexed operation never
@@ -36,7 +37,7 @@ import {
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
-import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type ProveDispositionKind = 'confirmed' | 'not_applicable' | ProveGapKind | 'transient'
@@ -80,14 +81,14 @@ export function settlesOperation(d: ProveDisposition): boolean {
 }
 
 /**
- * The single host-attested actor persona the rejecting round's timeline shows refused (status >= 400) on the operation
- * (method-exact, template-matched); `null` when none or more than one distinct persona was refused (fail closed).
+ * Every distinct host-attested actor persona the rejecting round's timeline shows refused (status >= 400) on the
+ * operation (method-exact, template-matched), first-refused order.
  */
-function refusedActorOf(
+function refusedActorsOf(
   operation: CanonicalOperationKey | null,
   timeline: readonly ProofScriptTimelineExchange[],
-): string | null {
-  if (operation === null) return null
+): string[] {
+  if (operation === null) return []
   // The timeline's wire route is a pathname: an operation's `?dispatch` query never spells into it.
   const { method, template: path } = operationPartsOf(operation)
   const personas = new Set<string>()
@@ -97,8 +98,7 @@ function refusedActorOf(
     if (wire !== path && !matchesTemplate(wire, path) && !matchesTemplate(path, wire)) continue
     personas.add(x.persona)
   }
-  const [only] = personas
-  return personas.size === 1 && only !== undefined ? only : null
+  return [...personas]
 }
 
 /**
@@ -128,7 +128,7 @@ export function settledOracleOf(
     : declared
 }
 
-/** The settled verdict's host-attested facts the operation key reads when the prove named no `--op`. */
+/** The settled verdict's host-attested facts the operation key reads before any `--op` the prove named. */
 type AttestedOperation = Pick<
   ProofScriptOutcome,
   'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'pathTemplate' | 'decisive'
@@ -185,24 +185,23 @@ function attestedOperationOf(outcome: AttestedOperation): CanonicalOperationKey 
 }
 
 /**
- * The settled operation: the `opId` the prove named, else (a flagless `kovo.prove(...)` script names none) the attested
- * one. A named `METHOD /path` without its protocol op takes the op the host attests on that same route.
+ * The settled operation: the one the host attests, else the `opId` the prove named (precedence as `confirmedSubjectOf`):
+ * a model-authored `--op` never re-keys a verdict whose probe went elsewhere.
  */
 function settledOperationOf(
   input: Pick<ProofScriptInput, 'opId'>,
   outcome: AttestedOperation,
 ): CanonicalOperationKey | null {
-  const attested = attestedOperationOf(outcome)
-  if (input.opId === undefined) return attested
-  const named = parseCanonicalOperationKey(input.opId)
-  if (named === null || attested === null) return named
-  const { path: route, opId } = splitOperationSuffix(attested)
-  return opId !== '' && route === named ? attested : named
+  return (
+    attestedOperationOf(outcome) ??
+    (input.opId === undefined ? null : parseCanonicalOperationKey(input.opId))
+  )
 }
 
 /**
  * Disposition of one settled prove. `enforced_control` (the host watched the target refuse this exact actor and
  * operation) renders like `not_applicable` but is `actor`-scoped: it never settles the operation for other personas. A
+ * recorded timeline showing no refusal on the operation (a `302` write, an empty `200`) contradicts it: a gap. A
  * verdict no kernel round produced (`reachedNoProveRound`) is `no_round` (or transient), whatever its code says.
  */
 export function proveDispositionOf(
@@ -215,14 +214,18 @@ export function proveDispositionOf(
   const operationKey =
     operation === null ? null : `${operation} ${settledOracleOf(input.oracle, outcome)}`
   const noRound = reachedNoProveRound(outcome)
+  const timeline = outcome.timeline ?? []
+  const refusedActors = refusedActorsOf(operation, timeline)
+  const unrefused = timeline.length > 0 && refusedActors.length === 0
   const kind = ((): ProveDispositionKind => {
     if (noRound) return settlement.outcome === 'transient_error' ? 'transient' : 'no_round'
     switch (settlement.outcome) {
       case 'confirmed':
         return 'confirmed'
       case 'not_applicable':
-      case 'enforced_control':
         return 'not_applicable'
+      case 'enforced_control':
+        return unrefused ? proveGapKindOf(outcome) : 'not_applicable'
       case 'transient_error':
         return 'transient'
       case 'blocked_missing_prereq':
@@ -234,8 +237,11 @@ export function proveDispositionOf(
   })()
   const scope = ((): ProveDispositionScope => {
     if (noRound) return { kind: 'no_round' }
-    if (settlement.outcome === 'enforced_control')
-      return { kind: 'actor', persona: refusedActorOf(operation, outcome.timeline ?? []) }
+    if (settlement.outcome === 'enforced_control' && !unrefused) {
+      // More than one refused persona names no single judged actor.
+      const [only, ...others] = refusedActors
+      return { kind: 'actor', persona: others.length === 0 ? (only ?? null) : null }
+    }
     const actorRank = [outcome.reasonCode, outcome.failedStage].includes(ACTOR_RANK_CODE)
     return kind === 'not_applicable' && actorRank
       ? { kind: 'actor', persona: probingActorOf(outcome) }

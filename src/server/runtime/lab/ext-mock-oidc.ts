@@ -14,7 +14,7 @@
  * Consent (c66 W0-C): the host mints one-time consent tickets bound to exactly one `persona <-> sub` pair
  * ({@link MockOidcProvider.issueConsentTicket}); `/authorize?login_hint=<ticket>` redeems one exactly once. A raw
  * registered-subject `login_hint` still works but is stamped `legacy_hint`, and an unknown / replayed ticket is
- * refused rather than falling back to the auto-consent subject. Every code, token, and userinfo response is appended
+ * refused, and no hint at all is `login_required`. Every code, token, and userinfo response is appended
  * to the secret-free issuance ledger (`ext-oidc-issuance-ledger.ts`) with that consent provenance.
  *
  * One lab, one ledger: a provider that answers under another issuer in the same lab (`lab-idp.ts`: Google, Microsoft)
@@ -102,14 +102,14 @@ const grantSchema = z.discriminatedUnion('kind', [
 ])
 type OidcGrant = z.infer<typeof grantSchema>
 
-const oidcStateSchema = z.strictObject({
+/** Strips unknown keys: state files written before the auto-consent subject was removed still carry one. */
+const oidcStateSchema = z.object({
   issuer: z.url(),
   tokenLifetimeSec: z.number().int().positive(),
   grantBudgetBytes: z.number().int().positive(),
   signingJwk: z.looseObject({ kty: z.literal('RSA'), n: z.string(), e: z.string(), d: z.string() }),
   subjects: z.array(z.tuple([z.string().min(1), claimsSchema])),
   clients: z.array(clientSchema),
-  autoConsentSubject: z.string().nullable(),
   grants: z.array(grantSchema),
   grantsEvicted: z.number().int().nonnegative(),
   /** Outstanding one-time consent tickets (sha256 only; at most one per persona). */
@@ -229,7 +229,6 @@ export class MockOidcProvider {
       ...input,
       subjects: [],
       clients: [],
-      autoConsentSubject: null,
       grants: [],
       grantsEvicted: 0,
       consentTickets: [],
@@ -274,7 +273,6 @@ export class MockOidcProvider {
   /** Host-only: drop a subject; its outstanding codes and refresh grants stop working immediately. */
   removeSubject(sub: string): void {
     this.#state.subjects = this.#state.subjects.filter(([existing]) => existing !== sub)
-    if (this.#state.autoConsentSubject === sub) this.#state.autoConsentSubject = null
     this.#state.consentTickets = this.#state.consentTickets.filter(t => t.sub !== sub)
   }
 
@@ -330,13 +328,6 @@ export class MockOidcProvider {
     this.#state.clients = []
     for (const client of clients) this.upsertClient(client)
     for (const [sub, claims] of subjects) this.upsertSubject(sub, claims)
-  }
-
-  /** Host-only: subject `/authorize` consents as immediately (overridden by a consent ticket or registered hint). */
-  setAutoConsentSubject(sub: string | null): void {
-    if (sub !== null && this.#claimsOf(sub) === null)
-      throw new Error(`oidc: auto-consent subject ${sub} is not registered`)
-    this.#state.autoConsentSubject = sub
   }
 
   snapshot(): OidcProviderState {
@@ -507,16 +498,13 @@ export class MockOidcProvider {
           },
         }
     }
-    const sub = this.#state.autoConsentSubject
-    if (sub === null)
-      return {
-        ok: false,
-        refusal: {
-          error: 'login_required',
-          error_description: 'no auto-consent subject configured',
-        },
-      }
-    return { ok: true, sub, consent: { kind: 'auto_consent', persona: null }, ticketSha256: null }
+    return {
+      ok: false,
+      refusal: {
+        error: 'login_required',
+        error_description: 'no login_hint names a registered subject',
+      },
+    }
   }
 
   /** Appends one secret-free record to the issuance ledger (bounded by the capture budget, oldest evicted). */
