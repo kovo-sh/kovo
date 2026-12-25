@@ -11,7 +11,8 @@
  * guards then judge an accurate manifest instead of a deferred one.
  *
  *   - Main (and `--promote-main`, whose landing is a main merge) is never touched: `strict-main`, no regen, no deferral.
- *   - A `fence: 'none'` row (the kernel manifest) whose generator gives no pass fails closed (`failed`).
+ *   - A `fence: 'none'` row (the kernel manifest) whose generator gives no pass fails closed: `failed` when it named a
+ *     verdict (exit 1), `infra_fault` when it never did (unplaced, spawn error, timeout, kill; the train's `toolFail`).
  *   - A `fence: 'shrink-only'` row (a ratchet baseline) keeps the branch's copy when the generator refuses or its output
  *     grows over the pre-regen / target copy beyond what the target TREE itself measures (ratchet-regen-fence.mts
  *     `ratchetRegenVerdictOverBaseTree`, merge-train-manifest-conflict.mts `measureBaseTree`): the gate judges it as
@@ -32,8 +33,10 @@ import {
   measureBaseTree,
   regenTriggeredBy,
   runGeneratedJsonRegen,
+  toolFail,
   trackedRegenRows,
 } from './merge-train-manifest-conflict.mts'
+import type { FaultOutcome } from './merge-infra-verdict.mts'
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
 import { ratchetRegenVerdictOverBaseTree } from './ratchet-regen-fence.mts'
 
@@ -41,13 +44,15 @@ type Env = Record<string, string | undefined>
 
 /**
  * `strict-main`: a main target (nothing regenerated); `fresh`: no row was stale or the generators changed nothing;
- * `committed`: the host commit `sha` carries `paths`; `failed`: fail closed (the row never reaches its gate).
+ * `committed`: the host commit `sha` carries `paths`; `failed`: fail closed (the row never reaches its gate);
+ * `infra_fault`: fail closed too, but the generator named no verdict on the branch (retried, never blamed).
  */
 export type TargetManifestRegen =
   | { readonly kind: 'strict-main' }
   | { readonly kind: 'fresh' }
   | { readonly kind: 'committed'; readonly sha: string; readonly paths: readonly string[] }
   | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'infra_fault'; readonly reason: string }
 
 export interface TargetManifestRegenInput {
   /** The integration ref the branch lands on (`preflightReviewBase(job)`). */
@@ -90,13 +95,13 @@ function staleRows(wt: string, target: string, env: Env): readonly GeneratedJson
   return scoped.filter(r => changed.some(c => regenTriggeredBy(r, c)))
 }
 
-/** Run one row's generator in `wt`; a kept shrink-only copy is restored. -> null, or the fail-closed reason. */
+/** Run one row's generator in `wt`; a kept shrink-only copy is restored. -> null, or the typed failure. */
 function regenRow(
   wt: string,
   row: GeneratedJsonRegen,
   target: string,
   i: TargetManifestRegenInput,
-) {
+): FaultOutcome | null {
   const file = join(wt, row.path)
   const pre = readFileSync(file, 'utf8')
   const out = runGeneratedJsonRegen(row, wt, i.env, i.say)
@@ -105,8 +110,7 @@ function regenRow(
     i.say(`${PREFIX}_KEPT path=${row.path} reason=${JSON.stringify(why)}`)
     return null
   }
-  if (row.fence === 'none')
-    return out.kind === 'passed' ? null : `${row.path}: generator ${out.kind}: ${out.detail}`
+  if (row.fence === 'none') return toolFail(out)
   if (out.kind !== 'passed') return keep(`generator ${out.kind}: ${out.detail}`)
   try {
     const v = ratchetRegenVerdictOverBaseTree(
@@ -143,7 +147,11 @@ export function regenTargetManifests(i: TargetManifestRegenInput): TargetManifes
       const problem = regenRow(wt, row, i.target, i)
       if (problem !== null) {
         git(wt, ['checkout', 'HEAD', '--', ...paths], i.env)
-        return failed(problem)
+        if (problem.kind === 'violation')
+          return failed(`${row.path}: generator failed: ${problem.note}`)
+        const reason = `${row.path}: generator named no verdict (${problem.fault}): ${problem.detail}`
+        i.say(`${PREFIX}_INFRA_FAULT target=${i.target} ${reason}`)
+        return { kind: 'infra_fault', reason: `manifest regen: ${reason}` }
       }
     }
     const dirty = git(wt, ['diff', '--name-only', '-z', '--', ...paths], i.env)

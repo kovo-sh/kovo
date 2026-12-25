@@ -266,7 +266,8 @@ describe('no-commits outcome', () => {
       const log = join(f.root, 'job.log')
       writeFileSync(
         log,
-        `[kovo-dispatch] RESULT b64=${Buffer.from(resultText).toString('base64')}\n`,
+        `[kovo-dispatch] RESULT b64=${Buffer.from(resultText).toString('base64')}\n` +
+          '[kovo-dispatch] DONE status=clean exit=0 stream=feat\n',
       )
       const r = spawnSync(
         process.execPath,
