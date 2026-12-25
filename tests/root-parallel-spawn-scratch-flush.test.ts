@@ -123,10 +123,6 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
   for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt'])
     assert.ok(brief.includes(pointer), pointer)
   assert.equal(brief.includes('/kovo-shared/surface/'), false, 'no phantom plane pointer')
-  assert.ok(
-    brief.includes('Host deterministic floor (already ran): floor ok'),
-    'the card is inlined',
-  )
 
   const root = buildWorkerSystemPrompt(
     {

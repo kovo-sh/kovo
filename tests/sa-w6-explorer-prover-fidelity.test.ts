@@ -387,7 +387,7 @@ describe('F-16: authentication and principal splits', () => {
     ])
   })
 
-  it('role gating posts its raw principal split, beside an anonymous denial's own', t => {
+  it('role gating posts its raw principal split, beside the anonymous denial split', t => {
     const gated = [ex('root', 200), ex('alice', 403), ex('bob', 403)]
     assert.deepEqual(folded(t, gated).kinds(), ['principal_split'])
     assert.deepEqual(folded(t, [ex('anon', 401), ...gated]).kinds(), [

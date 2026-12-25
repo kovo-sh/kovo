@@ -172,11 +172,7 @@ describe('renderRootFooterDelta runway', () => {
     const first = renderRootFooterDelta(footer('$4.56 (76%) / 890s', 0), FRESH_ROOT_FOOTER)
     assert.equal(first.text, 'left=$4.56 (76%) / 890s active_children=0 idle_worker_slots=1')
     const same = renderRootFooterDelta(footer('$4.56 (76%) / 890s', 0), first.state)
-    assert.equal(
-      same.text,
-      'left=$4.56 (76%) / 890s',
-      'an unchanged runway still rides the delta',
-    )
+    assert.equal(same.text, 'left=$4.56 (76%) / 890s', 'an unchanged runway still rides the delta')
     const moved = renderRootFooterDelta(footer('$3.10 (52%) / 600s', 2), same.state)
     assert.equal(moved.text, 'left=$3.10 (52%) / 600s active_children=2')
     assert.equal(

@@ -130,7 +130,8 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   // The footer right after the `kovo-run` bash turn, the worker still running.
   const next = progress.find(c => c.includes(' unassigned_leads=1 '))
   assert.ok(next, progress.join('\n---\n'))
-  assert.match(next, / idle_worker_slots=0 /)
+  assert.match(progress[0]!, / idle_worker_slots=0 /)
+  assert.doesNotMatch(next, /idle_worker_slots/, 'an unchanged fact is not repeated')
   assert.match(next, / live_routes=2 /)
   assert.ok(!next.includes('\n'), 'counts only: no lead or route row')
   const kv = guard.telemetry()

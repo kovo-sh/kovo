@@ -376,10 +376,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(appended(rootTurns, 1).includes(footer(1)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
     // After a session's first footer only the runway and changed facts ride the line (DJ-BL5 delta footer).
-    assert.match(
-      appended(rootTurns, 2),
-      / · left=\S+ \(\d+%\) \/ \S+ source_modules=3\/4$/,
-    )
+    assert.match(appended(rootTurns, 2), / · left=\S+ \(\d+%\) \/ \S+ source_modules=3\/4$/)
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
     assertRootKvPrefix(seen)
   })

@@ -160,7 +160,7 @@ async function runToAbort(runScratchDir: string | null) {
 const coverageOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as RouteCoverageFacts
 
 describe('no-workspace runs', () => {
-  test('no persistent scratch: only route-coverage.json survives, with the run's sends', async () => {
+  test('no persistent scratch: only route-coverage.json survives, with every send', async () => {
     const r = await runToAbort(null)
     assert.match(r.childRead, /"liveRoutes"/, 'the child read the Root plane by host path')
     assert.ok(existsSync(r.coverageFile), 'the spill the footer names survives teardown')
