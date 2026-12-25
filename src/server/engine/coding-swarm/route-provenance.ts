@@ -63,18 +63,13 @@ export const specShapesOf = (discovered: DiscoveredRoutes): ReadonlySet<string> 
     ),
   )
 
-/** The unprobed routes by the origin that named each, ledger order (an origin with none is absent). */
-export function unprobedRoutesByOriginOf(
+/** The unprobed routes (all `discovered` keys) by the origin that named each, ledger order; one with none is absent. */
+export const unprobedRoutesByOriginOf = (
   unprobedRoutes: readonly string[],
   discovered: DiscoveredRoutes,
-): UnprobedRoutesByOrigin {
-  const out: Partial<Record<DiscoveredRouteOrigin, string[]>> = {}
-  for (const op of unprobedRoutes) {
-    const origin = discovered.get(op)
-    if (origin !== undefined) (out[origin] ??= []).push(op)
-  }
-  return out
-}
+): UnprobedRoutesByOrigin => ({
+  ...Object.groupBy(unprobedRoutes, op => discovered.get(op)!),
+})
 
 /**
  * A persona's boundary stratum: `tenant=<t>,role=<r>` from the attested roster, `anonymous` for an unauthenticated

@@ -131,11 +131,7 @@ describe('declared-spec routes stay verbatim beside the live mount', () => {
 
   test('mounted browser frames never rewrite or absorb a declared route', () => {
     const { ledger } = seeded()
-    const wire = [
-      'GET /ctx/api/v1/items',
-      'GET /ctx/api/v1/items/:id',
-      'GET /ctx/api/v1/users',
-    ]
+    const wire = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/items/:id', 'GET /ctx/api/v1/users']
     foldWireIndex(ledger, wire)
     const coverage = ledger.coverage()
     assert.deepEqual(coverage.unprobedRoutes, [...MAP, ...wire])
