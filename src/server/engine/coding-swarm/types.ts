@@ -218,10 +218,7 @@ export type SwarmGateStopReason =
   | 'run_end'
 
 /** How the run body ended when no stop gate tripped (`unGatedStopReason`). */
-export type SwarmBodyStopReason =
-  | 'engine_error'
-  | 'root_empty_response'
-  | 'finished'
+export type SwarmBodyStopReason = 'engine_error' | 'root_empty_response' | 'finished'
 
 /** The run's ONE recorded stop reason (`coding_swarm.stop.<reason>`): a gate's first trip or the body end. */
 export type SwarmStopReason = Exclude<SwarmGateStopReason, 'run_end'> | SwarmBodyStopReason

@@ -9,9 +9,7 @@ import { describe, it } from 'node:test'
 import { runSettleGraceMs } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  RunStopGate,
-} from '../src/server/engine/coding-swarm/run-stop-gate.ts'
+import { RunStopGate } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const T0 = 1_700_000_000_000

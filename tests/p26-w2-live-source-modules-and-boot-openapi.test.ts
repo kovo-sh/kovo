@@ -268,9 +268,7 @@ describe('attach mode boot facts', () => {
       healthPath: '/app-ctx/actuator/health',
       observedColdBootMs: 0,
     })
-    assert.ok(
-      argvs.some(a => a.includes('c-app-a') && a.includes('{{json .Config.Healthcheck}}')),
-    )
+    assert.ok(argvs.some(a => a.includes('c-app-a') && a.includes('{{json .Config.Healthcheck}}')))
   })
 
   it('a booted lab or a remote origin is not attached: no engine read, nothing recorded', async () => {

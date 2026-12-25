@@ -168,9 +168,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
       if (e.kind === 'finding.verified') verifiedAt.push(runtime.wallNow())
     })
     const topology = { approvedHosts: () => 1, mountedRepos: () => 0, explicitOverride: 2 }
-    await runtime.run(() =>
-      runRunSession(graph, run, createLlmTurnSource(topology)),
-    )
+    await runtime.run(() => runRunSession(graph, run, createLlmTurnSource(topology)))
     unsubscribe()
     const rows = (sql: string): Row[] => storage.client.prepare(sql).all(runId) as Row[]
     const events = storage.eventsAfter(runId, 0, 10_000)

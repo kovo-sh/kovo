@@ -264,5 +264,4 @@ describe('(c) no-workspace runs', () => {
     assert.ok(!files.some(f => f.includes('/w1/shared/') || f.includes('/coordinator/shared/')))
     assert.equal(coverageOf(r.coverageFile).thrashRoutes[0]?.nonConfirming, 2)
   })
-
 })

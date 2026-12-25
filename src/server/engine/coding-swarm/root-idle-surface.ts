@@ -94,9 +94,7 @@ export class UnprobedWriteRouteDeltas {
     )
     const before = this.frontier.get(kind)
     this.frontier.set(kind, new Set(rows.map(r => r.op)))
-    const added = rows
-      .filter(r => before?.has(r.op) !== true)
-      .map(({ kind: _kind, ...row }) => row)
+    const added = rows.filter(r => before?.has(r.op) !== true).map(({ kind: _kind, ...row }) => row)
     return { total: rows.length, added }
   }
 

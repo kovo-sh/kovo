@@ -46,10 +46,7 @@ import { HOST_MARKER_RE } from '../../verify/coding-prove/support/host-persona-d
 import { assertNever } from './seam-contracts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { readCodeGraphSummary } from './code-graph-plane.ts'
-import {
-  authMountPrefixesOf,
-  routeShapeKeyOf,
-} from './route-mount-prefix.ts'
+import { authMountPrefixesOf, routeShapeKeyOf } from './route-mount-prefix.ts'
 import {
   APP_PRELUDE_FILE,
   CODE_GRAPH_HEADS_FILE,
@@ -409,9 +406,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     i.observed.filter(l => l.record.source === 'declared'),
     routes,
   )
-  const head = [title, personas, livePrefixes, topology, declaredOnly]
-    .filter(Boolean)
-    .join('\n')
+  const head = [title, personas, livePrefixes, topology, declaredOnly].filter(Boolean).join('\n')
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
   // The plane's code-graph summary once its build finished (white-box; absent while pending or after a failed build).

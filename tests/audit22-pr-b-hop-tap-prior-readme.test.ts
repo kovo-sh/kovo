@@ -19,9 +19,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import {
-  type ExploreScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { type ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
@@ -210,7 +208,7 @@ function scriptedRoot(calls: readonly (readonly [string, object])[]) {
 }
 
 describe('(b) + (c) engine E2E over the live seam', () => {
-  test('prior names floor and proof hops; no mint leaks; the KV prefix only grows', async () => {
+  test('prior names explore and proof hops; no mint leaks; the KV prefix only grows', async () => {
     const rt = await seamRuntime()
     const { llm, requests } = scriptedRoot([
       ['bash', { command: 'kovo-run', stdin: EXPLORE }],
@@ -240,10 +238,9 @@ describe('(b) + (c) engine E2E over the live seam', () => {
         .join('\n')
     const priorLines = (text: string) => text.split('\n').filter(l => l.startsWith('prior: '))
 
-    // Round 1: the floor drew /api/reports before it; nothing had drawn /api/notes/:id.
+    // Round 1: the host sent nothing before it, so nothing had drawn any of its routes.
     const first = outputOf(0)
-    assert.equal(priorLines(first).length, 1, first)
-    assert.match(priorLines(first)[0]!, /^prior: GET \/api\/reports \(.*alice 200 floor:floor.*\)$/)
+    assert.deepEqual(priorLines(first), [], first)
 
     // Round 2, after the proof: its hops were tapped off the wire and fold onto the explored route.
     const notes = priorLines(outputOf(2)).find(l => l.includes('/api/notes/'))

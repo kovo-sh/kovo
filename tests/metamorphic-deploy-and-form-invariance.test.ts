@@ -188,10 +188,7 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
           mounted.explored.notFoundOnlyRoutes.map(r => r.op),
           [`GET ${NOTES}`],
         )
-        assert.deepEqual(mounted.proved.unprobedRoutes, [
-          ...mounted.boot.unprobedRoutes,
-          ...SERVED,
-        ])
+        assert.deepEqual(mounted.proved.unprobedRoutes, [...mounted.boot.unprobedRoutes, ...SERVED])
         assert.deepEqual(liveBelow(mounted, MOUNTS[1]), liveBelow(root, MOUNTS[0]))
       }
 

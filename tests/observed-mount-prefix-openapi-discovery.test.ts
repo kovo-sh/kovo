@@ -59,7 +59,6 @@ describe('core mount-prefix inference', () => {
       ['/svc/api', '/app-ctx/api/v1/auth', '/web'],
     )
   })
-
 })
 
 describe('mounted spec probe plan', () => {
@@ -87,7 +86,6 @@ describe('mounted spec probe plan', () => {
     )
     assert.equal(new Set(plan.directPaths).size, plan.directPaths.length)
   })
-
 })
 
 /** One Phase-0 runtime discovery pass over a loopback broker serving `served` (404 elsewhere) with their `Link`s. */

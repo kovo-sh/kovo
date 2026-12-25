@@ -31,7 +31,10 @@ import {
   type CountersCheckpointDetail,
 } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import { stopReasonOf } from '../src/server/engine/coding-swarm/types.ts'
-import type { MinimalSwarmRuntime, SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'

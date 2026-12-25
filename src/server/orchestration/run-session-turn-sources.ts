@@ -104,8 +104,7 @@ export function createNullTurnSource(engine: KovoEngine = codingSwarmEngine): Tu
     kind: 'null',
     worker: {
       title: 'Kovo Swarm (no model bound)',
-      objective:
-        'Fail closed: the coding swarm has no path without a model profile.',
+      objective: 'Fail closed: the coding swarm has no path without a model profile.',
     },
     prepare: (_graph, run) => run,
     async drive(session) {

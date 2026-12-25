@@ -132,7 +132,6 @@ describe('coding swarm multi-origin persona scope', () => {
     )
     await bridge.close()
   })
-
 })
 
 describe('seam LLM port reasoning', () => {

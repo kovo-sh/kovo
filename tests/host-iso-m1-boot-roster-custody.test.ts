@@ -140,7 +140,11 @@ describe('recon lane custody', () => {
     // No prove lane at all: the pool tops the floor up (an implied-pool lifecycle without a declared policy too).
     const pool: ResolvedPersona = { ...grantPersona('q1', 'shared_any', 'round_owned_disposable') }
     delete (pool as { custody?: PersonaCustodyPolicy }).custody
-    assert.deepEqual(reconIdsOf([grantPersona('r1', 'recon_only'), pool]), ['anonymous', 'q1', 'r1'])
+    assert.deepEqual(reconIdsOf([grantPersona('r1', 'recon_only'), pool]), [
+      'anonymous',
+      'q1',
+      'r1',
+    ])
   })
 
   it('a summary without declared custody is shared_any and always boots', () => {

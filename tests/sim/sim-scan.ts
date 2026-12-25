@@ -461,9 +461,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
     }
     if (options.virtualDateNow) Date.now = runtime.wallNow
     const startedMs = performance.now()
-    await runtime.run(() =>
-      runRunSession(graph, run, createLlmTurnSource(topology)),
-    )
+    await runtime.run(() => runRunSession(graph, run, createLlmTurnSource(topology)))
     const elapsedRealMs = performance.now() - startedMs
     unsubscribe()
     const end = terminalOf(events)
