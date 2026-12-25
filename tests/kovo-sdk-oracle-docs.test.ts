@@ -23,7 +23,6 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   KOVO_SDK_DOCS,
-  kovoRunHelpOf,
   renderKovoRunDiscoveryLine,
   renderKovoRunHelp,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
@@ -52,6 +51,7 @@ import {
   ROUTE_ORACLE_SPECS,
 } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 /** Every LLM-facing text the run renders: SDK docs, topic docs, plane README, tool schemas, preamble, help. */
 function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
@@ -494,14 +494,10 @@ describe('/kovo-sdk/oracles/<oracle>.md per-oracle contracts', () => {
   })
 
   it('any --help (scoped or not) answers the one global help that points at the per-oracle docs', () => {
-    const global = kovoRunHelpOf(['--help'])
-    assert.ok(global !== null && global.exitCode === 0)
-    assert.match(global.text, /\/kovo-sdk\/oracles\/<oracle>\.md/)
-    assert.deepEqual(
-      kovoRunHelpOf(['--oracle', 'cross_tenant_read', '--mode', 'read', '--help']),
-      global,
-    )
-    assert.equal(kovoRunHelpOf(['--prove', 'cross_tenant_read']), null)
+    assert.match(renderKovoRunHelp(), /\/kovo-sdk\/oracles\/<oracle>\.md/)
+    for (const argv of [['--help'], ['--oracle', 'cross_tenant_read', '--mode', 'read', '--help']])
+      kovoRunCommandOf('help', argv)
+    kovoRunCommandOf('prove', ['--prove', 'cross_tenant_read'])
   })
 })
 

@@ -9,7 +9,7 @@ import type {
   RbacPremiseQuery,
   RbacPremiseQueryResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { KOVO_RUN_EXIT, type KovoRunArgs } from './kovo-run-render.ts'
+import { KOVO_RUN_EXIT, type KovoRunPremiseCommand } from './kovo-run-render.ts'
 
 const usage = (why: string): { readonly usage: string } => ({
   usage: `kovo-run: ${why}. Run: kovo-run --help`,
@@ -34,24 +34,24 @@ const isMethodToken = (m: string): boolean =>
 
 /** The typed premise query of a parsed `--premise` argv, or the usage text to return (exit 2, nothing sent). */
 export function premiseQueryOf(
-  args: KovoRunArgs & { readonly premise: string },
+  { operation, persona }: KovoRunPremiseCommand,
   script: string | undefined,
 ): RbacPremiseQuery | { readonly usage: string } {
   if (script !== undefined)
     return usage('--premise takes no script (the query sends no request); drop the heredoc / stdin')
-  if (args.as === undefined)
+  if (persona === null)
     return usage('--premise needs --as <persona> (the configured persona the query probes as)')
-  const tokens = whitespaceTokens(args.premise)
+  const tokens = whitespaceTokens(operation)
   const [method, target] = tokens
   if (tokens.length !== 2 || method === undefined || target === undefined || !isMethodToken(method))
     return usage(
-      `--premise needs '<METHOD> <path>', e.g. 'DELETE /api/items/1' (got '${args.premise}')`,
+      `--premise needs '<METHOD> <path>', e.g. 'DELETE /api/items/1' (got '${operation}')`,
     )
   return {
     kind: 'operation',
     method: method.toUpperCase(),
     target,
-    persona: args.as.trim(),
+    persona: persona.trim(),
   }
 }
 

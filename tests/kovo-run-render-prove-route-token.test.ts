@@ -4,8 +4,9 @@
 // crash the worker lane.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { formatProveHeader } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const REJECTED: readonly (readonly string[])[] = [
   ['--prove', 'intra_tenant_rbac/role_swap'],
@@ -21,9 +22,13 @@ const REJECTED: readonly (readonly string[])[] = [
 describe('kovo-run --prove route token', () => {
   for (const argv of REJECTED) {
     it(`rejects ${JSON.stringify(argv)} as a usage error`, () => {
-      const parsed = parseKovoRunArgv(argv)
+      const parsed = parseKovoRunCommand(argv)
       assert.equal(typeof parsed, 'string', `parsed: ${JSON.stringify(parsed)}`)
-      const doc = JSON.parse(parsed as string) as Record<string, unknown>
+      assert.match(String(parsed), /^kovo-run: .*--prove.* Run: kovo-run --help$/s)
+      const doc = JSON.parse(parseKovoRunCommand([...argv, '--json']) as string) as Record<
+        string,
+        unknown
+      >
       assert.equal(doc['confirmed'], false)
       assert.equal(doc['error'], 'usage_error')
       assert.match(String(doc['usageError']), /--prove/)
@@ -31,8 +36,8 @@ describe('kovo-run --prove route token', () => {
   }
 
   it('names the --mode spelling for an <oracle>/<mode> route', () => {
-    const doc = JSON.parse(parseKovoRunArgv(['--prove', 'x_oracle/y_mode']) as string)
-    assert.match(String(doc.usageError), /kovo-run --prove x_oracle --mode y_mode/)
+    const usage = parseKovoRunCommand(['--prove', 'x_oracle/y_mode'])
+    assert.match(String(usage), /kovo-run --prove x_oracle --mode y_mode/)
   })
 
   it('every accepted route renders a round-tripping header', () => {
@@ -41,10 +46,8 @@ describe('kovo-run --prove route token', () => {
       ['--prove', 'a', '--mode', 'm'],
       ['--prove', 'a', '--mode', 'm/n'],
     ]) {
-      const parsed = parseKovoRunArgv(argv)
-      assert.equal(typeof parsed, 'object', String(parsed))
-      const { prove, mode } = parsed as Exclude<typeof parsed, string>
-      const h = { kind: 'confirmed', oracle: prove!, mode: mode ?? null, round: 1 } as const
+      const { oracle, mode } = kovoRunCommandOf('prove', argv)
+      const h = { kind: 'confirmed', oracle, mode, round: 1 } as const
       assert.doesNotThrow(() => formatProveHeader(h))
     }
   })

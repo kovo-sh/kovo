@@ -213,22 +213,6 @@
         ]
       }
     ],
-    "src/server/boundary/egress/gateway.ts": [
-      {
-        "symbol": "egressFetch",
-        "binding": "stripped",
-        "uses": [
-          "stripped[k] ="
-        ]
-      },
-      {
-        "symbol": "egressFetch",
-        "binding": "nextHeaders",
-        "uses": [
-          "nextHeaders[k] ="
-        ]
-      }
-    ],
     "src/server/boundary/egress/sanitizer.ts": [
       {
         "symbol": "EgressSanitizer.sanitizeHttpHeadersWithMatcher",
@@ -542,27 +526,6 @@
         "binding": "args",
         "uses": [
           "args[k] ="
-        ]
-      }
-    ],
-    "src/server/engine/coding-swarm/kovo-run-render.ts": [
-      {
-        "symbol": "parseKovoRunArgvOrWhy",
-        "binding": "out",
-        "uses": [
-          "out[f]",
-          "out[f]",
-          "out[name]",
-          "out[name] =",
-          "out[name] =",
-          "out[name] ="
-        ]
-      },
-      {
-        "symbol": "parseKovoRunArgvOrWhy",
-        "binding": "args",
-        "uses": [
-          "args[ARG_KEY[f]] ="
         ]
       }
     ],

@@ -382,12 +382,11 @@ async function closeScan(
           void storage.event(runId, kind, message, { ...detail }),
       },
     } as unknown as MinimalSwarmRuntime,
-    hostPlane,
+    plane: hostPlane,
     board,
     workerId: 'w1',
     area: 'src',
     role: { kind: 'child', brief: 'read handlers' },
-    scratchDir: tmpdir(),
     ledger: { sourceRoutes },
   })
   input.leads({
