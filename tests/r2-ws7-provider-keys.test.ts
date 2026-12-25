@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
+import { soloModelProfile } from './helpers/solo-model-profile.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { sanitizeProviderStream, sanitizeProviderValue } from '../src/server/runtime/llm/provider-stream.ts'
@@ -503,12 +504,14 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
       directory: dir,
       sessionId: 'ws7-live-scrub-session',
       requestId: 'ws7-live-scrub-req',
-      settings: {
-        endpoint: `http://127.0.0.1:${port}/v1`,
-        model: 'mock-h8',
-        protocol: 'responses',
-        key: 'sk-h8-local-fixture-key-1234',
-      },
+      profiles: [
+        soloModelProfile({
+          endpoint: `http://127.0.0.1:${port}/v1`,
+          model: 'mock-h8',
+          protocol: 'responses',
+          key: 'sk-h8-local-fixture-key-1234',
+        }),
+      ],
       scenario: 'coordinator',
       roleAffinity: 'fast',
       thinkingLevel: 'off',
