@@ -7,7 +7,8 @@
  * per file under `scripts/`, `src/`, and `worker/`:
  *   - TS/JS (parsed, comments ignored): a call with adjacent string-literal args `'.config', 'kovo'`, or a
  *     string/template literal containing `.config/kovo`;
- *   - shell: a non-comment line containing `.config/kovo`.
+ *   - shell: a non-comment line containing `.config/kovo`, except the exact generated stale-watch beacon line
+ *     (`isShellBeacon`): it is append-only, honors KOVO_STATE_DIR and is off under `node --test`.
  * A file above its baseline count (unlisted = 0) fails (exit 1). `--update-baseline` only shrinks the baseline:
  * it refuses while any file grew, so it can never admit a new direct join. Route new readers through the resolver.
  *
@@ -17,6 +18,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
+import { isShellBeacon } from './lib/stale-sweep-beacon.mts'
 
 const TAG = 'check-state-dir-reads'
 const BASELINE_REL = 'scripts/state-dir-reads-baseline.json'
@@ -75,7 +77,7 @@ export function countCodeHits(text: string, fileName: string): number {
 export function countShellHits(text: string): number {
   let hits = 0
   for (const line of text.split('\n')) {
-    if (line.trimStart().startsWith('#')) continue
+    if (line.trimStart().startsWith('#') || isShellBeacon(line)) continue
     if (line.includes(STATE_ROOT_TEXT)) hits += 1
   }
   return hits
