@@ -11,7 +11,8 @@
  *  - the `anon_denied` negative control: the round's credential-free `unauthControl` arm;
  *  - the probe's bounded effect: a write carrying exactly one host delta mint (`typedDeltaEffectOf`; a write without
  *    one is the named miss `delta_mint_missing`), or (2B-Pre-2k2) a read probe's `baseline_private_leaf_read` of the
- *    `baseline` arm, withheld from both denied controls;
+ *    `baseline` arm, withheld from both denied controls. The shared protocol decoder, never the HTTP method, classes the
+ *    probe (a `POST /graphql` query is a read), exactly as the kernel's `privateLeafStage` re-checks it;
  *  - header repetition seals: a case-folded repeated request header on the probe or the control is ambiguous (a
  *    first-wins server may read the other copy), so no carrier is derived from it.
  * Every producer miss is an explicit `unarmed` reason (the round is refused, never confirmed); only the kernel settles.
@@ -21,7 +22,6 @@
  */
 import { createHash } from 'node:crypto'
 import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
-import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import {
   captureIdpIssuanceLedger,
   idpIssuanceReadLabel,
@@ -34,6 +34,7 @@ import {
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import { isReadOperationRequest } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /**
@@ -133,7 +134,7 @@ export function buildJwtOauthBypassCausalRequest(
   if (repeatsHeaderName(probe) || repeatsHeaderName(invalidControl))
     return unarmed('header_name_repeated')
   const named = new Set(Object.values(arms).map(a => a.exchangeId))
-  const effect = isBodilessReadMethod(probe.method.toUpperCase())
+  const effect = isReadOperationRequest(probe)
     ? ({ kind: 'armed', effect: privateLeafRead(round, arms, named) } as const)
     : typedDeltaEffectOf(round, probe, new Set([...named].filter(id => id !== baseline.exchangeId)))
   if (effect.kind === 'not_applicable') return unarmed('delta_mint_missing')
