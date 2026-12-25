@@ -41,6 +41,12 @@ import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../support/typed-outcome.ts'
 import { percentDecoded, unauthControlDenied } from '../support/unauth-denial-parity.ts'
+import {
+  REDEMPTION_REJECTS,
+  redeemsOwnObject,
+  scalarLeaves,
+  type RequestReading,
+} from '../support/credential-redemption-own-value.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
@@ -505,6 +511,8 @@ const NOT_JSON: unique symbol = Symbol('not-json')
 interface ArmPlanes {
   /** Decoded request wire body: raw JSON, else a single-reading urlencoded form; `undefined` = no body sent. */
   readonly request: unknown
+  /** Raw request wire body (`''` = no body sent). */
+  readonly requestText: string
   /** Decoded response JSON; `NOT_JSON` = observed non-JSON text. */
   readonly response: unknown
 }
@@ -541,18 +549,20 @@ function planesOf(x: ProtocolReadArm): ArmPlanes | null {
   const response = 'kind' in json ? NOT_JSON : view.read(json)
   const req = view.rawBodyText(r, 'request')
   if ('kind' in req)
-    return req.suffix === 'envelope_absent' ? { request: undefined, response } : null
+    return req.suffix === 'envelope_absent'
+      ? { request: undefined, requestText: '', response }
+      : null
   const text = view.read(req)
-  if (text.trim() === '') return { request: undefined, response }
+  if (text.trim() === '') return { request: undefined, requestText: '', response }
   const reqWalk = view.walkPayload(r, 'request', null)
   // A walked body holds no repeated key, so the reviewed decode leaf's single reading is the wire's; a scalar is none.
   if (reqWalk.kind !== 'unwalked') {
     const request = H.asJson(text)
-    return request === undefined ? null : { request, response }
+    return request === undefined ? null : { request, requestText: text, response }
   }
   if (reqWalk.fact.suffix !== 'json_malformed') return null
   const form = sealedForm(view, r, text)
-  return form === UNOBSERVED ? null : { request: form, response }
+  return form === UNOBSERVED ? null : { request: form, requestText: text, response }
 }
 
 /** Credit-side service: a whole `2xx` (never a per-item `207`) and an observed raw response with no failure envelope. */
@@ -878,6 +888,9 @@ export function evaluateForcedSessionInvalidation(
 
 // ===== credential_redemption =====
 
+const CR_REJECTS = { ...OPERATION_REJECTS, ...REDEMPTION_REJECTS } as const
+type CrCode = keyof typeof CR_REJECTS
+
 export interface CredentialRedemptionInput {
   /** Leaf of the redemption request body carrying the redeemed secret. */
   readonly secretLeafPath: H.JsonPath
@@ -903,81 +916,6 @@ export interface CredentialRedemptionInput {
   readonly transcript: readonly LifecycleArm[]
 }
 
-const CR_REJECTS = {
-  ...OPERATION_REJECTS,
-  target_mismatch: ['same_route_controls', 'A control ran a different route than the probe.'],
-  malformed_paths: [
-    'secret_and_credential_paths',
-    'Secret / credential leaf paths missing or malformed.',
-  ],
-  actor_unattested: [
-    'actor_session_custody',
-    'The baseline and leaking write are not one attested session.',
-  ],
-  anon_control_has_session: ['anonymous_control', 'The anonymous control presented a credential.'],
-  redemption_not_anonymous: [
-    'credential_free_redemption',
-    'A redemption arm presented a credential.',
-  ],
-  probe_registered_principal: [
-    'redeemed_credential_only',
-    'A redeemed-credential probe rode a persona session.',
-  ],
-  redemption_twin_mismatch: ['redemption_twins', 'The redemption arms are not one operation.'],
-  ordering: ['custody_order', 'Arms are not in sealed host order.'],
-  baseline_not_denied: [
-    'actor_denied_baseline',
-    "The actor's own session was not denied the operation.",
-  ],
-  anon_control_not_denied: ['anonymous_denied_control', 'The anonymous control was not denied.'],
-  leak_write_failed: ['served_leaking_write', "The actor's write was not served."],
-  secret_unobserved: [
-    'observed_secret_leaf',
-    'A redeemed secret leaf is missing, short or unobserved.',
-  ],
-  secret_not_leaked: [
-    'secret_in_leak_response',
-    "A redeemed secret is absent from the actor's write response.",
-  ],
-  secret_not_server_generated: [
-    'server_generated_secret',
-    'A redeemed secret was on the wire before the leak.',
-  ],
-  redeemed_own_value: [
-    'foreign_credential',
-    'The redemption names a value the actor chose in its write.',
-  ],
-  own_redemption_unbound: [
-    'own_credential_twin',
-    'The own-credential redemption names no value the actor chose.',
-  ],
-  wrong_secret_twin_mismatch: [
-    'secret_leaf_twin',
-    'The wrong-secret control is not the redemption modulo the secret.',
-  ],
-  wrong_secret_accepted: ['wrong_secret_refused', 'The wrong-secret control was not refused.'],
-  redemption_refused: ['served_redemption', 'A redemption was not served.'],
-  credential_unobserved: [
-    'minted_credential',
-    'A redemption minted no distinct observed credential.',
-  ],
-  probe_lacks_credential: [
-    'probe_presents_minted_credential',
-    'A probe did not present its minted credential.',
-  ],
-  own_credential_reaches_probe: [
-    'own_credential_denied',
-    "The actor's own redeemed credential was not denied.",
-  ],
-  intervening_mutation: [
-    'zero_intervening_mutations',
-    'Uncited mutation between the own and leaked probes.',
-  ],
-  missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
-  probe_rejected: ['served_probe', 'The probe was not served.'],
-} as const
-type CrCode = keyof typeof CR_REJECTS
-
 /** A string leaf at `path` of a decoded plane, long enough to be no guessable literal; else `null`. */
 function secretLeaf(plane: unknown, path: H.JsonPath): string | null {
   const r = H.readPath(plane === NOT_JSON ? undefined : plane, path)
@@ -985,16 +923,18 @@ function secretLeaf(plane: unknown, path: H.JsonPath): string | null {
   return v.length >= MIN_REDEEMED_SECRET_CHARS ? v : null
 }
 
-/** Every non-blank string leaf of a decoded request wire body (the values the actor chose), depth-bounded. */
-function chosenStrings(payload: unknown, out: string[], depth: number): readonly string[] {
-  if (typeof payload === 'string' && payload.trim() !== '') out.push(payload)
-  else if (payload && typeof payload === 'object' && depth < 12)
-    for (const v of Object.values(payload)) chosenStrings(v, out, depth + 1)
-  return out
-}
+/** `x`'s request as {@link redeemsOwnObject} reads it. */
+const requestReading = (x: ProtocolReadArm, planes: ArmPlanes): RequestReading => ({
+  pathAndQuery: x.pathAndQuery,
+  headerValues: Object.values(x.requestHeaders ?? {}),
+  text: planes.requestText,
+  payload: planes.request,
+})
 
 /** One credential-free redemption leg: its secret and minted credential, or the failing code. */
-type Leg = { readonly secret: string; readonly credential: string } | CrCode
+type Leg =
+  | { readonly secret: string; readonly credential: string; readonly request: RequestReading }
+  | CrCode
 
 function redemptionLeg(x: ProtocolReadArm, sp: H.JsonPath, cp: H.JsonPath, leaked: unknown): Leg {
   const planes = planesOf(x)
@@ -1006,7 +946,7 @@ function redemptionLeg(x: ProtocolReadArm, sp: H.JsonPath, cp: H.JsonPath, leake
   const credential = secretLeaf(planes.response, cp)
   return credential === null || credential === secret
     ? 'credential_unobserved'
-    : { secret, credential }
+    : { secret, credential, request: requestReading(x, planes) }
 }
 
 export function evaluateCredentialRedemption(
@@ -1075,8 +1015,15 @@ export function evaluateCredentialRedemption(
   }
   // R3-05: the leaked leg names no value the actor chose (its own object's grant), the own leg names one: the actor's
   // own grant from the same response is the differential control the leaked credential must out-reach.
-  const chosen = chosenStrings(leakPlanes.request, [], 0)
-  if (chosen.some(v => H.requestCarries(redeem, v))) return fail('redeemed_own_value', ev)
+  // c60-35db53de21: an own object named by path segment, query value or JSON number counts too.
+  const chosen = scalarLeaves(leakPlanes.request)
+    .filter(v => typeof v === 'string')
+    .filter(v => v.trim() !== '')
+  if (
+    chosen.some(v => H.requestCarries(redeem, v)) ||
+    redeemsOwnObject(requestReading(leak, leakPlanes), leakPlanes.response, leg, own)
+  )
+    return fail('redeemed_own_value', ev)
   const named = chosen.filter(v => v.trim().length >= MIN_REDEEMED_SECRET_CHARS)
   if (!named.some(v => H.requestCarries(ownRedeem, v))) return fail('own_redemption_unbound', ev)
   const wrongPlanes = planesOf(wrong)
