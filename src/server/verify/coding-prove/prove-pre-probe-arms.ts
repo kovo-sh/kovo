@@ -8,7 +8,8 @@
  *   readback of its `Location` (`prove-prg-owner-readback.ts`);
  * - `owner_baseline_read`: a tenancy `write` / `delete` probe whose owner created the entity in-round but never read it:
  *   the owner's untagged read of it, ahead of every control (`prove-owner-baseline-read.ts`); a tenancy `read` probe
- *   whose owner create answered `2xx` without the canary: the owner's untagged read of the probe's exact target;
+ *   whose owner create answered `200` / `201` with the probed id but not the canary: the owner's untagged read of the
+ *   probe's exact target;
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
  *   for an owner object held as a `victimCanary` mint, an adopted-value binding or an operator `grant_seed`
  *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
@@ -34,8 +35,10 @@ import {
 } from '../../core/http/method-semantics.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isProactiveNegotiationHeader } from '../../kernel/support/negotiation-binding.ts'
+import { requestPathSegments } from '../../kernel/support/object-address.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
+import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import {
   restParentOf,
@@ -59,7 +62,7 @@ import {
 import { dbBracketWindowOpen, readMissingBaseline } from './prove-owner-baseline-read.ts'
 import { readPrgCreatedLocation } from './prove-prg-owner-readback.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
-import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
+import { isHttp2xx, isTenantAttributedActor, requestTargetsOf } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import type { ProveWireBody } from './prove-http-body.ts'
@@ -161,12 +164,40 @@ function ownerReadTarget(state: RoundState, hop: PreProbeHop, owner: string): bo
     .some(e => isHttp2xx(e.status) && `${e.origin}${e.pathAndQuery}` === hop.resolvedHref)
 }
 
+/** Whether the recorded JSON response of `e` holds one of `values` as an exact string / number leaf, under any key. */
+function servesValue(
+  e: RoundState['exchanges'][number],
+  values: ReadonlySet<string>,
+): 'served' | 'absent' | 'unreadable' {
+  let served = false
+  const walk = walkJsonBfs(e.responseJson, node => {
+    served = Object.values(node).some(
+      v => (typeof v === 'string' || typeof v === 'number') && values.has(String(v)),
+    )
+    return served
+  })
+  if (served) return 'served'
+  return walk.exhausted ? 'unreadable' : 'absent'
+}
+
+/** The non-empty values the probe addresses (path segments, query values) that `create` did not send itself. */
+function addressedBeyond(
+  hop: PreProbeHop,
+  create: RoundState['exchanges'][number],
+): ReadonlySet<string> {
+  const sent = new Set(requestTargetsOf(create))
+  const segments = requestPathSegments(hop.resolvedUrl.pathname) ?? []
+  return new Set([...segments, ...Object.values(hop.query)].filter(v => v !== '' && !sent.has(v)))
+}
+
 /**
  * The owner's own read of a tenancy `read` probe's exact target, sent before the probe: a create that sent the canary
- * and answered `2xx` without it proves nothing about the object it made until its owner reads it back, and a readback
+ * and answered `200` / `201` with the server-minted id the probe addresses, but without the canary, proves nothing about the object it made until its owner reads it back, and a readback
  * after the probe cannot anchor it. The owner persona's credentials come from the broker; of the probe's headers only
  * its content negotiation is copied. Nothing is sent without exactly one owner create, when the owner already read the
- * target, or while the DB bracket is open. The kernel alone decides whether the read binds.
+ * target, or while the DB bracket is open. A `202` create only promises an object, so the script must show it
+ * materialized; a create that returned no probed id, or an id an owner read already showed, leaves the binding to that
+ * read (`adopt_get_fallback`). The kernel alone decides whether the read binds.
  */
 async function readNonEchoingCreate(
   core: ProveHostCore,
@@ -182,12 +213,19 @@ async function readNonEchoingCreate(
   const [create] = creates
   if (create === undefined || creates.length > 1) return
   const owner = create.actorPersona
-  if (owner === hop.persona || !isTenantAttributedActor(create) || !isHttp2xx(create.status)) return
+  if (owner === hop.persona || !isTenantAttributedActor(create)) return
+  if (create.status !== 200 && create.status !== 201) return
   const sent = state.canaries.filter(
     c => c.kind === 'victimCanary' && create.usedHandles.includes(c.handle),
   )
   if (sent.length === 0 || sent.some(c => create.responseBody.includes(c.plaintext))) return
   if (ownerReadTarget(state, hop, owner)) return
+  const probed = addressedBeyond(hop, create)
+  if (servesValue(create, probed) !== 'served') return
+  const ownerReads = state.exchanges.filter(
+    e => e.actorPersona === owner && isReplaySafeReadMethod(e.method) && isHttp2xx(e.status),
+  )
+  if (ownerReads.some(e => servesValue(e, probed) !== 'absent')) return
   if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
   const method = canonicalMethod(hop.method)
   const url = hop.resolvedHref

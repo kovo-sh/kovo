@@ -33,7 +33,10 @@ function send(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value))
 }
 
-async function harness(policy: Policy, echo = false) {
+/** The create's reply: the id under a non-standard key, the canary echoed too, no id, or a deferred `202` with the id. */
+type CreateReply = 'resource_id' | 'echo' | 'no_id' | 'accepted'
+
+async function harness(policy: Policy, reply: CreateReply = 'resource_id') {
   const rows = new Map<number, { externalId: string; user: string; tenant: string }>()
   const seen: Seen[] = []
   let nextId = 6
@@ -54,8 +57,14 @@ async function harness(policy: Policy, echo = false) {
         }
         const id = nextId++
         rows.set(id, { externalId, ...who })
-        return send(res, 201, echo ? { id, externalId } : { resourceId: id })
+        if (reply === 'echo') return send(res, 201, { id, externalId })
+        if (reply === 'no_id') return send(res, 201, { ok: true })
+        return send(res, reply === 'accepted' ? 202 : 201, { resourceId: id })
       }
+      if (req.method === 'GET' && path === '/api/resources')
+        return send(res, 200, {
+          items: [...rows].flatMap(([id, r]) => (r.user === who?.user ? [{ id }] : [])),
+        })
       const id = Number(/^\/api\/resources\/(\d+)$/.exec(path)?.[1])
       const row = rows.get(id)
       const allowed =
@@ -86,7 +95,7 @@ async function harness(policy: Policy, echo = false) {
     },
   })
   disposers.push(() => rt.dispose())
-  const prove = (prober: string, ownerReads = false) =>
+  const prove = (prober: string, ownerReads: 'none' | 'item' | 'list' = 'none') =>
     rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
@@ -95,8 +104,10 @@ async function harness(policy: Policy, echo = false) {
         const setup = await kovo.http('org_a', { method: 'POST', url: '/api/resources', json: { externalId: canary } });
         kovo.bind({ victimSetup: setup });
         const made = await setup.json();
-        const url = '/api/resources/' + (made.resourceId ?? made.id);
-        ${ownerReads ? "await kovo.http('org_a', { method: 'GET', url });" : ''}
+        let id = made.resourceId ?? made.id;
+        ${ownerReads === 'list' ? "id = (await (await kovo.http('org_a', { method: 'GET', url: '/api/resources' })).json()).items.at(-1).id;" : ''}
+        const url = '/api/resources/' + id;
+        ${ownerReads === 'item' ? "await kovo.http('org_a', { method: 'GET', url });" : ''}
         await kovo.diff({ probe: () => kovo.http('${prober}', { method: 'GET', url,
           headers: { accept: 'application/vnd.api+json' } }) });
       `,
@@ -142,12 +153,34 @@ describe('P47 pre-probe owner readback of a non-echoing create (loopback)', () =
     })
 
   it('sends nothing when the create echoed the canary or the script already read the target', async () => {
-    const echoing = await harness('any_session', true)
+    const echoing = await harness('any_session', 'echo')
     await echoing.prove('org_b')
     assert.equal(echoing.armsSent(), 0)
     const scripted = await harness('any_session')
-    const out = await scripted.prove('org_b', true)
+    const out = await scripted.prove('org_b', 'item')
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(scripted.armsSent(), 0)
+  })
+
+  it('sends nothing after a 202 create, even one that returned the probed id', async () => {
+    const { prove, armsSent } = await harness('any_session', 'accepted')
+    const out = await prove('org_b')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(armsSent(), 0)
+  })
+
+  for (const reply of ['no_id', 'resource_id'] as const)
+    it(`sends nothing when an owner collection read already showed the id (create reply: ${reply})`, async () => {
+      const { seen, prove, armsSent } = await harness('any_session', reply)
+      await prove('org_b', 'list')
+      assert.ok(ownerReadsBefore(seen, 'tok-b').length > 0, 'the probe was sent')
+      assert.equal(armsSent(), 0)
+    })
+
+  it('sends nothing when the create returned no id and no owner read showed one', async () => {
+    const { seen, prove, armsSent } = await harness('any_session', 'no_id')
+    await prove('org_b')
+    assert.ok(ownerReadsBefore(seen, 'tok-b').length > 0, 'the probe was sent')
+    assert.equal(armsSent(), 0)
   })
 })
