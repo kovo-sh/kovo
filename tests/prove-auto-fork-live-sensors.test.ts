@@ -18,7 +18,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   LOOPBACK_RUN_ID,
@@ -110,7 +110,13 @@ async function labHostOf(
         return {
           kind: 'forked',
           fork: {
-            ...{ forkId, origin, dbSnapshots: NO_FORK_DB, warmReset: NO_WARM_RESET },
+            ...{
+              forkId,
+              origin,
+              dbSnapshots: NO_FORK_DB,
+              warmReset: NO_WARM_RESET,
+              isAlive: FORK_ALIVE,
+            },
             fsSentinel: { kind: 'not_mounted' },
             dispose: async () => void disposed.push(forkId),
           },

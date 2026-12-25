@@ -391,6 +391,11 @@ export type ProvePlaneCapturePort =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
+/** Whether a fork's containers run now (the lab's `ForkVitality`, structurally). */
+export type ProveForkVitality =
+  | { readonly kind: 'alive' }
+  | { readonly kind: 'dead'; readonly container: string; readonly detail: string }
+
 /**
  * One checked-out fork as the prove host sees it: the lab's `LabForkUniverse` structurally, declared here so the
  * strict-scope prove host never imports the lab runtime (`lab-fork-coordinator.ts` and its container launch graph).
@@ -410,6 +415,8 @@ export interface ProveForkUniverse {
   readonly dbSnapshots: ProveDbSnapshotPort
   /** Puts THIS fork's own databases back under its running app; `unbound` when nothing can (it then goes cold). */
   readonly warmReset: WarmPodResetPort
+  /** Whether every container THIS fork runs on still runs; rejects when the engine gives no answer. */
+  isAlive(signal: AbortSignal): Promise<ProveForkVitality>
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }

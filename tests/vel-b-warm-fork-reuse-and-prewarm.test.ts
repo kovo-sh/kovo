@@ -43,9 +43,12 @@ import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-p
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveForkUniverse,
+  ProveForkUniversePort,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -123,7 +126,7 @@ const replaying: PortOf = file => {
   )
 }
 
-function lab(t: TestContext, portOf: PortOf) {
+function lab(t: TestContext, portOf: PortOf, isAlive: ProveForkUniverse['isAlive'] = FORK_ALIVE) {
   const forks = { checkedOut: [] as string[], disposed: [] as string[], files: [] as string[] }
   const counters: string[] = []
   const forkUniverse: ProveForkUniversePort = {
@@ -149,6 +152,7 @@ function lab(t: TestContext, portOf: PortOf) {
             ...{ forkId, origin, fsSentinel: { kind: 'not_mounted' } },
             dbSnapshots: bindLabDbSnapshotPort({ exec, connections }),
             warmReset: portOf(file),
+            isAlive,
             dispose: async () => void forks.disposed.push(forkId),
           },
         }
@@ -207,6 +211,52 @@ describe('a round that only drifted its fork DB is reset and reused', () => {
     assert.equal(l.count('explore_db_attested_unchanged'), 1)
     assert.equal(l.count('explore_pod_reset'), 3, 'an unchanged DB is never reset')
     await l.host.closeExploreForks()
+    assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
+  })
+})
+
+describe('a fork that idled between rounds is reused only when its containers still run', () => {
+  const dead = { kind: 'dead', container: 'fork-db', detail: 'container is exited' } as const
+  const cases: readonly (readonly [string, ProveForkUniverse['isAlive'], string])[] = [
+    ['died', async () => dead, 'explore_idle_dead'],
+    [
+      'cannot be read',
+      () => Promise.reject(new Error('Cannot connect to the Docker daemon')),
+      'explore_idle_unread',
+    ],
+  ]
+  for (const [name, isAlive, counter] of cases)
+    it(`a fork that ${name} is disposed and the next round gets a fresh one`, async t => {
+      const l = lab(t, () => NO_WARM_RESET, isAlive)
+      await l.explore('/health')
+      assert.deepEqual(l.forks.disposed, [], 'kept idle')
+      await l.explore('/health')
+      assert.equal(l.forks.checkedOut.length, 2)
+      assert.deepEqual(l.forks.disposed, [l.forks.checkedOut[0]])
+      assert.equal(l.count(counter), 1)
+      assert.equal(l.count('explore_reused'), 0)
+      await l.host.closeExploreForks()
+      assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
+    })
+
+  it('a run close during the read ends it and awaits the teardown of the fork', async t => {
+    let asked = (): void => {}
+    const reading = new Promise<void>(resolve => (asked = resolve))
+    const l = lab(
+      t,
+      () => NO_WARM_RESET,
+      signal =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          asked()
+        }),
+    )
+    await l.explore('/health')
+    const round = l.explore('/health')
+    await reading
+    await l.host.closeExploreForks()
+    assert.equal(l.forks.disposed[0], l.forks.checkedOut[0])
+    await round
     assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
   })
 })

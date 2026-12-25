@@ -20,7 +20,7 @@ import {
   bindRecordedEvidence,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   attestedPersonas,
@@ -123,7 +123,7 @@ async function proveChain(t: TestContext, twin: Twin, lab: Lab, script: string) 
         return {
           kind: 'forked',
           fork: {
-            ...{ forkId, origin: universe.origin, warmReset: NO_WARM_RESET },
+            ...{ forkId, origin: universe.origin, warmReset: NO_WARM_RESET, isAlive: FORK_ALIVE },
             dbSnapshots: { kind: 'unavailable', reason: 'no_fork_db' },
             fsSentinel: { kind: 'not_mounted' },
             dispose: async () => void disposed.push(forkId),
