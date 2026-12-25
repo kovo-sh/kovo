@@ -146,6 +146,7 @@ export async function scanGrantRowsOf(
     omittedTables: [...omitted]
       .sort(byText)
       .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' })),
+    fkEdges: [],
   }
 }
 
