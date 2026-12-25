@@ -28,7 +28,9 @@ import { Execution } from '../src/server/execution.ts'
 import { buildInlineVerifyFeedback } from '../src/server/replay-feedback.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
-import { LinuxWorkerBackend, formatWorkerFailure } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { formatWorkerFailure } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
+import { BoundedDockerStderr } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import type { Assignment, Run } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -369,15 +371,21 @@ test('M1 precision: BFLA gate feeds the verdict and survives feedback enrichment
 // Worker reliability: real Docker cause surfaced + failed containers removed
 // ============================================================================
 
-test('M1 worker reliability: docker failures report the real cause and never the bare image hint', async (t) => {
-  const withDetail = formatWorkerFailure('docker: Error response from daemon: No such image: kovo-missing:v5\nsecond line', 125)
-  assert.match(withDetail, /No such image/)
-  assert.match(withDetail, /exit 125/)
-  assert.match(withDetail, /Build the local worker image/)
-  assert.ok(withDetail.length <= 520)
-  const bare = formatWorkerFailure('', 1)
-  assert.match(bare, /exit 1/)
-  assert.match(bare, /Build the local worker image/)
+test('M1 worker reliability: docker failures report the real cause under the caller prefix and mark truncation', async (t) => {
+  const stderrOf = (text: string) => {
+    const stderr = new BoundedDockerStderr()
+    stderr.push(Buffer.from(text))
+    return stderr
+  }
+  const detail = ['docker: Error response from daemon: No such image: kovo-missing:v5', 'b', 'c', 'd'].join('\n')
+  assert.equal(formatWorkerFailure('Worker failed', stderrOf(detail), 125), `Worker failed (exit 125): ${detail}`)
+  assert.equal(formatWorkerFailure('Worker failed', stderrOf(''), 1), 'Worker failed (exit 1)')
+  assert.equal(formatWorkerFailure('Worker failed', stderrOf(''), null), 'Worker failed (terminated)')
+  const flood = stderrOf('x'.repeat(8 * 1024 + 5))
+  assert.equal(
+    formatWorkerFailure('Worker failed', flood, 1),
+    `Worker failed (exit 1): ${'x'.repeat(8 * 1024)} [stderr truncated: 5 bytes dropped]`,
+  )
 
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v5-worker-'))
   const storage = new Store(dir)

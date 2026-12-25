@@ -2,7 +2,7 @@
  * Worker backend split contract (Council 15): `worker-backend.ts` stays the single public facade over the
  * `worker-backend-{types,docker,helpers,exec,session}.ts` mechanism modules.
  *
- *  1. The facade's runtime export surface is exactly the pre-split monolith's (no symbol dropped or added).
+ *  1. The facade's runtime export surface is exactly the pinned list (no symbol dropped or added).
  *  2. Facade env-default functions read the live host environment at call time; explicit `env` still wins.
  *  3. The auto-pull gate runs before image-reference validation (opt-out stays a zero-Docker no-op).
  *  4. A cold `LinuxWorkerBackend` session round-trips over the NDJSON stdio channel and is reaped on close.
@@ -18,30 +18,21 @@ import { describe, it } from 'node:test'
 import * as facade from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   LinuxWorkerBackend,
-  WarmWorkerPool,
   classifyOwnerLiveness,
   dockerHost,
   ensureWorkerImageAvailable,
-  warmPoolCapacity,
-  warmWorkersEnabled,
   workerAutoPullEnabled,
   type DockerRunner,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { workerNamespace } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { withEnv } from './helpers/with-env.ts'
 
-const PRE_SPLIT_VALUE_EXPORTS = [
+const FACADE_VALUE_EXPORTS = [
   'BoundedLineDecoder',
   'DEFAULT_FOREIGN_OWNER_TTL_MS',
   'DEFAULT_MAX_STAGE_BYTES',
-  'DEFAULT_MAX_STAGE_DEPTH',
   'DEFAULT_MAX_STAGE_FILES',
-  'DOCKER_VERIFY_MAX_CEILING',
-  'DOCKER_VERIFY_RAM_GB_PER_SLOT',
-  'DockerVerifySemaphore',
   'LinuxWorkerBackend',
-  'MAX_ACTIVE_WARM_POOLS',
-  'MAX_WARM_POOL_CAPACITY',
   'MAX_WORKER_LINE_BYTES',
   'RepoStagingQuotaExceededError',
   'WORKER_OWNER_PID_LABEL',
@@ -49,17 +40,13 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'WORKER_OWNER_START_TIME_LABEL',
   'WORKER_POOL_INSTANCE_LABEL',
   'WORKER_SESSION_LABEL',
-  'WarmWorkerPool',
   'WorkerOutputStreamError',
   'classifyOwnerLiveness',
-  'computeDockerVerifyHardwareCap',
   'currentPidNamespace',
   'dockerCliRunner',
   'dockerEnv',
   'dockerHost',
-  'ensureRpcMountReadable',
   'ensureWorkerImageAvailable',
-  'formatWorkerFailure',
   'installLiveExitHooks',
   'isOwnerPidAlive',
   'prepareReposMount',
@@ -71,11 +58,8 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'shellExecRequestSchema',
   'shellExecResultSchema',
   'stageReadableReposTree',
-  'warmPoolCapacity',
-  'warmWorkersEnabled',
   'workerAutoPullEnabled',
   'workerContainerCreateArgs',
-  'workerOptionsSignature',
   'workerProcessSessionId',
 ]
 
@@ -146,38 +130,28 @@ function hermeticSessionDocker() {
 }
 
 describe('worker-backend split facade', () => {
-  it('re-exports exactly the pre-split runtime surface', () => {
-    assert.deepEqual(Object.keys(facade).sort(), [...PRE_SPLIT_VALUE_EXPORTS].sort())
+  it('re-exports exactly the pinned runtime surface', () => {
+    assert.deepEqual(Object.keys(facade).sort(), [...FACADE_VALUE_EXPORTS].sort())
     assert.equal(typeof LinuxWorkerBackend.prototype.openSession, 'function')
     assert.equal(typeof LinuxWorkerBackend.prototype.reclaimInactive, 'function')
-    assert.equal(typeof WarmWorkerPool.prototype.take, 'function')
   })
 
   it('env-default functions read the live host environment; an explicit env still wins', () => {
     {
       using _env = withEnv({
         DOCKER_HOST: 'tcp://localhost:2375',
-        KOVO_WARM_WORKERS: '0',
-        KOVO_WARM_SLOTS: '5',
         KOVO_WORKER_AUTO_PULL: 'yes',
       })
       assert.equal(dockerHost(), 'tcp://localhost:2375')
-      assert.equal(warmWorkersEnabled(), false)
-      assert.equal(warmPoolCapacity(), 5)
       assert.equal(workerAutoPullEnabled(), true)
       assert.equal(
         dockerHost({ DOCKER_HOST: 'unix:///run/user/1000/docker.sock' }),
         'unix:///run/user/1000/docker.sock',
       )
-      assert.equal(warmPoolCapacity({ KOVO_WARM_SLOTS: '99' }), facade.MAX_WARM_POOL_CAPACITY)
     }
     using _env = withEnv({
-      KOVO_WARM_WORKERS: undefined,
-      KOVO_WARM_SLOTS: undefined,
       KOVO_WORKER_AUTO_PULL: undefined,
     })
-    assert.equal(warmWorkersEnabled(), true)
-    assert.equal(warmPoolCapacity(), 1)
     assert.equal(workerAutoPullEnabled(), false)
   })
 
@@ -201,10 +175,8 @@ describe('worker-backend split facade', () => {
     const backend = new LinuxWorkerBackend({
       dockerRunner: docker.runner,
       sessionSpawner: docker.spawner,
-      maxConcurrentVerifyContainers: 1,
     })
     t.after(() => backend.closeWarmPool())
-    assert.equal(backend.dockerVerifyHardwareCap, 1)
     const session = await backend.openSession(
       '11111111-1111-4111-8111-111111111111',
       new AbortController().signal,
@@ -219,14 +191,7 @@ describe('worker-backend split facade', () => {
     )
     await session.close()
     assert.ok(docker.removed.includes(name), 'the cold session container is removed on close')
-    assert.deepEqual(backend.containerStats(), {
-      created: 1,
-      reused: 0,
-      sessions: 1,
-      coldSessions: 1,
-      idle: 0,
-      capacity: 0,
-    })
+    assert.deepEqual(backend.containerStats(), { created: 1 })
     await assert.rejects(
       session.shellExec!({ command: 'true' }, new AbortController().signal),
       /closed/,

@@ -327,15 +327,6 @@ export function recordRunAssignmentMetrics(
     turnLatencyP50: turnSummary.p50,
     turnLatencyP90: turnSummary.p90,
     containersLaunched: containers?.created ?? 0,
-    containersReused: containers?.reused ?? 0,
-    containerSessions: containers?.sessions ?? 0,
-    coldContainerSessions: containers?.coldSessions ?? 0,
-    idleWarmContainers: containers?.idle ?? 0,
-    warmCapacity: containers?.capacity ?? 0,
-    containerReuseHitRate:
-      containers && containers.sessions > 0
-        ? Math.round((containers.reused / containers.sessions) * 1000) / 1000
-        : 0,
     warmPoolPolicyRotations: ctx.warmPoolPolicyRotationsByRun.get(runId) ?? 0,
     wallClockRotations: ctx.wallClockRotationsByRun.get(runId) ?? 0,
     ...(ctx.proofObligationByRun.has(runId)
@@ -364,8 +355,7 @@ export function recordRunAssignmentMetrics(
       `${metrics.turnsPerAssignment} turn(s)/assignment, ${metrics.providerStallTurns} stall turn(s) / ` +
       `${metrics.providerStallRetries} bounded retry(ies) / ${metrics.providerStallTimeouts} no-token timeout(s) ` +
       `(${(metrics.providerStallWallSavedMs / 1000).toFixed(1)}s saved), ` +
-      `${metrics.containersLaunched} container launch(es) / ${metrics.containersReused} reuse(s) ` +
-      `(${(metrics.containerReuseHitRate * 100).toFixed(0)}% hit rate, ${metrics.idleWarmContainers}/${metrics.warmCapacity} idle).`,
+      `${metrics.containersLaunched} container launch(es).`,
     { ...metrics },
   )
   return metrics

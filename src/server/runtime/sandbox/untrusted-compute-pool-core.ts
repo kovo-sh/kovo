@@ -1,10 +1,8 @@
 /**
- * `UntrustedComputePool`: bounded `worker_threads` / `child_process.fork` pool with hard wall-clock
+ * `UntrustedComputePool`: bounded `worker_threads` pool with hard wall-clock
  * termination, bounded concurrency and queue depth, and body-size admission control.
  */
-import { fork, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 import { Worker, type ResourceLimits } from 'node:worker_threads'
 import { resolveAppAsset } from '../app-paths.ts'
 import { ComposeParseError } from '../../compose-parse.ts'
@@ -23,7 +21,6 @@ import {
   UntrustedComputeQueueFullError,
   UntrustedComputeTimeoutError,
   UntrustedComputeWorkerError,
-  type UntrustedComputeIsolation,
   type UntrustedComputePoolOptions,
   type UntrustedTaskKind,
   type UntrustedTaskOptions,
@@ -42,9 +39,7 @@ interface PendingTask {
 }
 
 interface PoolWorkerSlot {
-  isolation: UntrustedComputeIsolation
-  worker?: Worker
-  child?: ChildProcess
+  readonly worker: Worker
   busy: boolean
   tasksCompleted: number
   retired: boolean
@@ -120,10 +115,10 @@ function reconstructWorkerError(errInfo: ComputeWorkerTaskError): Error {
 }
 
 /** Structured telemetry for isolate faults that no in-flight task owns (idle-slot errors, failed terminations). */
-function reportSlotFault(event: string, isolation: UntrustedComputeIsolation, err: unknown): void {
+function reportSlotFault(event: string, err: unknown): void {
   const detail =
     err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }
-  console.warn(`[untrusted-compute-pool] ${event} ${JSON.stringify({ isolation, ...detail })}`)
+  console.warn(`[untrusted-compute-pool] ${event} ${JSON.stringify(detail)}`)
 }
 
 export class UntrustedComputePool {
@@ -133,7 +128,6 @@ export class UntrustedComputePool {
   readonly maxPayloadBytes: number
   readonly resourceLimits: ResourceLimits
   readonly maxTasksPerWorker: number
-  readonly isolation: UntrustedComputeIsolation
   private readonly workerEntry: URL | string
   private readonly workerData: unknown
   private readonly slots = new Set<PoolWorkerSlot>()
@@ -157,7 +151,6 @@ export class UntrustedComputePool {
       MAX_UNTRUSTED_PAYLOAD_BYTES_CAP,
     )
     this.maxTasksPerWorker = clampInt(options.maxTasksPerWorker, 100, 1, 10_000)
-    this.isolation = options.isolation === 'process' ? 'process' : 'thread'
     this.workerEntry =
       options.workerEntry ?? resolveAppAsset('src/server/parser-worker-entry.ts', import.meta.url)
     this.workerData = options.workerData
@@ -277,44 +270,12 @@ export class UntrustedComputePool {
     while (this.idle.length > 0) {
       const candidate = this.idle.pop()!
       if (!candidate.retired && this.slots.has(candidate)) {
-        if (
-          candidate.isolation === 'process' &&
-          (!candidate.child || !candidate.child.connected || candidate.child.killed)
-        ) {
-          this.retireSlot(candidate)
-          continue
-        }
         candidate.busy = true
         return candidate
       }
     }
     if (this.slots.size >= this.maxConcurrency) {
       return null
-    }
-    if (this.isolation === 'process') {
-      const entryPath =
-        this.workerEntry instanceof URL ? fileURLToPath(this.workerEntry) : this.workerEntry
-      const maxOldSpaceMb = Math.max(
-        128,
-        this.resourceLimits.maxOldGenerationSizeMb ??
-          DEFAULT_WORKER_RESOURCE_LIMITS.maxOldGenerationSizeMb,
-      )
-      const child = fork(entryPath, [], {
-        execArgv: [`--max-old-space-size=${maxOldSpaceMb}`],
-        // Strip host process.env so untrusted child processes never have access to host secrets.
-        env: {},
-        serialization: 'advanced',
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      })
-      const slot: PoolWorkerSlot = {
-        isolation: 'process',
-        child,
-        busy: true,
-        tasksCompleted: 0,
-        retired: false,
-      }
-      this.attachSlotLifecycle(slot, child)
-      return slot
     }
     const worker = new Worker(this.workerEntry, {
       resourceLimits: this.resourceLimits,
@@ -324,13 +285,12 @@ export class UntrustedComputePool {
       ...(this.workerData !== undefined ? { workerData: this.workerData } : {}),
     })
     const slot: PoolWorkerSlot = {
-      isolation: 'thread',
       worker,
       busy: true,
       tasksCompleted: 0,
       retired: false,
     }
-    this.attachSlotLifecycle(slot, worker)
+    this.attachSlotLifecycle(slot)
     return slot
   }
 
@@ -339,67 +299,27 @@ export class UntrustedComputePool {
    * idle (e.g. a late async throw after the task replied) retires that slot instead of escaping as an unhandled
    * `'error'` event that would crash the host process. Busy-slot errors stay owned by `dispatchToSlot`.
    */
-  private attachSlotLifecycle(slot: PoolWorkerSlot, handle: Worker | ChildProcess): void {
+  private attachSlotLifecycle(slot: PoolWorkerSlot): void {
     this.slots.add(slot)
-    handle.once('exit', () => {
+    slot.worker.once('exit', () => {
       slot.retired = true
       this.slots.delete(slot)
       const idleIdx = this.idle.indexOf(slot)
       if (idleIdx >= 0) this.idle.splice(idleIdx, 1)
     })
-    handle.on('error', (err: Error) => {
+    slot.worker.on('error', (err: Error) => {
       if (slot.busy || slot.retired) return
-      reportSlotFault('idle_worker_error', slot.isolation, err)
+      reportSlotFault('idle_worker_error', err)
       this.retireSlot(slot)
     })
   }
 
-  private unrefSlot(slot: PoolWorkerSlot): void {
-    if (slot.worker) {
-      slot.worker.unref()
-    } else if (slot.child) {
-      slot.child.unref()
-      ;(slot.child as unknown as { channel?: { unref?: () => void } }).channel?.unref?.()
+  private async terminateSlot(slot: PoolWorkerSlot): Promise<void> {
+    try {
+      await slot.worker.terminate()
+    } catch (err) {
+      reportSlotFault('worker_terminate_failed', err)
     }
-  }
-
-  private refSlot(slot: PoolWorkerSlot): void {
-    if (slot.worker) {
-      slot.worker.ref()
-    } else if (slot.child) {
-      slot.child.ref()
-      ;(slot.child as unknown as { channel?: { ref?: () => void } }).channel?.ref?.()
-    }
-  }
-
-  private terminateSlot(slot: PoolWorkerSlot): Promise<unknown> {
-    if (slot.worker) {
-      return slot.worker.terminate().catch((err: unknown) => {
-        reportSlotFault('worker_terminate_failed', slot.isolation, err)
-      })
-    }
-    if (slot.child) {
-      const child = slot.child
-      if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
-      return new Promise<void>(resolve => {
-        let done = false
-        const finish = () => {
-          if (done) return
-          done = true
-          clearTimeout(fallback)
-          resolve()
-        }
-        child.once('exit', finish)
-        const fallback = setTimeout(finish, 250)
-        fallback.unref?.()
-        try {
-          child.kill('SIGKILL')
-        } catch {
-          finish()
-        }
-      })
-    }
-    return Promise.resolve()
   }
 
   private retireSlot(slot: PoolWorkerSlot): void {
@@ -417,15 +337,14 @@ export class UntrustedComputePool {
       this.closed ||
       slot.retired ||
       !this.slots.has(slot) ||
-      slot.tasksCompleted >= this.maxTasksPerWorker ||
-      (slot.isolation === 'process' && (!slot.child || !slot.child.connected || slot.child.killed))
+      slot.tasksCompleted >= this.maxTasksPerWorker
     ) {
       this.retireSlot(slot)
       this.drainQueue()
       return
     }
     slot.busy = false
-    this.unrefSlot(slot)
+    slot.worker.unref()
     this.idle.push(slot)
     this.drainQueue()
   }
@@ -441,7 +360,7 @@ export class UntrustedComputePool {
       }
       if (nextTask.signal?.aborted) {
         slot.busy = false
-        this.unrefSlot(slot)
+        slot.worker.unref()
         this.idle.push(slot)
         nextTask.reject(new UntrustedComputeAbortedError())
         continue
@@ -451,7 +370,7 @@ export class UntrustedComputePool {
   }
 
   private dispatchToSlot(slot: PoolWorkerSlot, task: PendingTask): void {
-    this.refSlot(slot)
+    slot.worker.ref()
     let settled = false
 
     const onMessage = (raw: unknown) => {
@@ -480,7 +399,7 @@ export class UntrustedComputePool {
       task.reject(new UntrustedComputeWorkerError(err.message))
     }
 
-    const onThreadExit = (code: number) => {
+    const onExit = (code: number) => {
       if (settled) return
       settled = true
       cleanupListeners()
@@ -488,30 +407,6 @@ export class UntrustedComputePool {
       this.drainQueue()
       task.reject(
         new UntrustedComputeWorkerError(`Worker thread exited unexpectedly with code ${code}.`),
-      )
-    }
-
-    const onProcessExit = (code: number | null, sig: NodeJS.Signals | null) => {
-      if (settled) return
-      settled = true
-      cleanupListeners()
-      this.retireSlot(slot)
-      this.drainQueue()
-      task.reject(
-        new UntrustedComputeWorkerError(
-          `Worker process exited unexpectedly (code=${code ?? 'null'}, signal=${sig ?? 'none'}).`,
-        ),
-      )
-    }
-
-    const onProcessDisconnect = () => {
-      if (settled) return
-      settled = true
-      cleanupListeners()
-      this.retireSlot(slot)
-      this.drainQueue()
-      task.reject(
-        new UntrustedComputeWorkerError('Worker process IPC channel disconnected unexpectedly.'),
       )
     }
 
@@ -526,17 +421,9 @@ export class UntrustedComputePool {
 
     const cleanupListeners = () => {
       clearTimeout(timer)
-      if (slot.worker) {
-        slot.worker.off('message', onMessage)
-        slot.worker.off('error', onError)
-        slot.worker.off('exit', onThreadExit)
-      }
-      if (slot.child) {
-        slot.child.off('message', onMessage)
-        slot.child.off('error', onError)
-        slot.child.off('exit', onProcessExit)
-        slot.child.off('disconnect', onProcessDisconnect)
-      }
+      slot.worker.off('message', onMessage)
+      slot.worker.off('error', onError)
+      slot.worker.off('exit', onExit)
       if (task.signal) task.signal.removeEventListener('abort', onAbort)
     }
 
@@ -544,23 +431,16 @@ export class UntrustedComputePool {
       if (settled) return
       settled = true
       cleanupListeners()
-      // Hard wall-clock termination: destroy the isolate/process so infinite loops/ReDoS cannot linger.
+      // Hard wall-clock termination: destroy the isolate so infinite loops/ReDoS cannot linger.
       this.retireSlot(slot)
       this.drainQueue()
       task.reject(new UntrustedComputeTimeoutError(task.kind, task.timeoutMs))
     }, task.timeoutMs)
     timer.unref?.()
 
-    if (slot.worker) {
-      slot.worker.on('message', onMessage)
-      slot.worker.once('error', onError)
-      slot.worker.once('exit', onThreadExit)
-    } else if (slot.child) {
-      slot.child.on('message', onMessage)
-      slot.child.once('error', onError)
-      slot.child.once('exit', onProcessExit)
-      slot.child.once('disconnect', onProcessDisconnect)
-    }
+    slot.worker.on('message', onMessage)
+    slot.worker.once('error', onError)
+    slot.worker.once('exit', onExit)
     if (task.signal) {
       if (task.signal.aborted) {
         onAbort()
@@ -575,19 +455,7 @@ export class UntrustedComputePool {
       payload: task.payload,
     }
     try {
-      if (slot.worker) {
-        slot.worker.postMessage(request)
-      } else if (slot.child) {
-        slot.child.send(request, err => {
-          if (err && !settled) {
-            settled = true
-            cleanupListeners()
-            this.retireSlot(slot)
-            this.drainQueue()
-            task.reject(new UntrustedComputeWorkerError(err.message))
-          }
-        })
-      }
+      slot.worker.postMessage(request)
     } catch (err) {
       if (!settled) {
         settled = true

@@ -5,7 +5,6 @@ import {
 } from '../sandbox/container-supervisor.ts'
 import type {
   LabContainerStore,
-  LabReclaimResult,
   LabRecoveryResult,
   PersistedLabContainerRef,
 } from '../sandbox/container-supervisor.ts'
@@ -40,13 +39,11 @@ import {
   rebuildLabWithPatch,
 } from './lab-seed-orchestrator.ts'
 
-/** Compose socket-proxy service host (README topology: `DOCKER_HOST=tcp://docker-proxy:2375`). */
-const COMPOSE_DOCKER_PROXY_HOST = 'docker-proxy'
-
 /**
- * Typed refusal: the local lab needs Docker verbs (networks, volumes, image builds) that the
- * compose `docker-proxy` allowlist denies (`NETWORKS/VOLUMES/BUILD: "0"`), so it must run against
- * a host Docker daemon. Thrown up front instead of failing mid-boot on a proxy 403.
+ * Typed refusal: the local lab needs Docker verbs (networks, volumes, image builds) that a socket
+ * proxy (compose `docker-proxy`: `NETWORKS/VOLUMES/BUILD: "0"`) denies, so it runs only against a local
+ * `unix:///` daemon socket (the `lab` role of `container-engine-runner.ts` admits nothing else). Thrown up
+ * front instead of failing mid-boot.
  */
 export class LabRequiresHostDockerError extends Error {
   readonly code = 'LAB_REQUIRES_HOST_DOCKER'
@@ -54,18 +51,12 @@ export class LabRequiresHostDockerError extends Error {
 
   constructor(dockerHost: string) {
     super(
-      `Local-lab app runner requires a host Docker daemon, but DOCKER_HOST (${dockerHost}) targets the compose ` +
-        'docker-proxy, whose allowlist denies the network/volume/build verbs the lab needs (LAB_REQUIRES_HOST_DOCKER).',
+      `Local-lab app runner requires a host Docker daemon on a local unix:/// socket, but DOCKER_HOST is ` +
+        `${dockerHost} (the lab needs network/volume/build verbs a socket proxy denies; LAB_REQUIRES_HOST_DOCKER).`,
     )
     this.name = 'LabRequiresHostDockerError'
     this.dockerHost = dockerHost
   }
-}
-
-/** True when `DOCKER_HOST` is a TCP/HTTP endpoint on the compose `docker-proxy` service host. */
-export function dockerHostTargetsComposeProxy(dockerHost: string | null): boolean {
-  const host = dockerHost?.trim().match(/^(?:tcp|https?):\/\/(?:[^@/?#]*@)?([^/:?#]+)/i)?.[1]
-  return host?.toLowerCase() === COMPOSE_DOCKER_PROXY_HOST
 }
 
 function assertLocalLabEnvironment(environment: string): void {
@@ -92,13 +83,13 @@ export function assertLocalLabAllowed(environment: string): void {
 }
 
 /**
- * Gate for paths that launch lab containers (networks, volumes, image builds). Refuses the compose
- * `docker-proxy` before (and regardless of) the KOVO_ALLOW_LOCAL_LAB opt-in: the proxy cannot serve the lab.
+ * Gate for paths that launch lab containers (networks, volumes, image builds). Refuses every
+ * non-`unix:///` DOCKER_HOST before (and regardless of) the KOVO_ALLOW_LOCAL_LAB opt-in.
  */
 export function assertLabRunnerAllowed(environment: string): void {
   assertLocalLabEnvironment(environment)
   const { dockerHost } = resolveSafetyConfig()
-  if (dockerHost && dockerHostTargetsComposeProxy(dockerHost))
+  if (dockerHost !== null && !dockerHost.startsWith('unix:///'))
     throw new LabRequiresHostDockerError(dockerHost)
   assertLocalLabOptIn()
 }
@@ -484,13 +475,6 @@ export abstract class LabRunnerBase {
       },
       signal,
     )
-  }
-
-  reclaimPersisted(
-    containers: ReadonlyArray<PersistedLabContainerRef>,
-    storage?: LabContainerStore,
-  ): Promise<LabReclaimResult> {
-    return this.supervisor.reclaimPersisted(containers, storage)
   }
 
   recover(runId: string, storage?: LabContainerStore): Promise<LabRecoveryResult> {

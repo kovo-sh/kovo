@@ -1,14 +1,12 @@
 /**
  * Runtime lifecycle / resource-cleanup guards (the aborted-Phase-0 completion guard lives in
- * `phase0-root-probe-loopback.test.ts`): the verify semaphore permit survives a repo-staging throw, a stale request can never release or escalate another request's half-open probe,
+ * `phase0-root-probe-loopback.test.ts`): a repo-staging throw leaves no tracked
+ * session container behind, a stale request can never release or escalate another request's half-open probe,
  * and a session-op timeout drops its abort listener.
  */
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter, getEventListeners } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
 import {
@@ -51,29 +49,38 @@ function silentSessionDocker() {
 }
 
 describe('runtime lifecycle + sandbox resource cleanup', () => {
-  test('an RPC-mounted session open releases its verify permit when repo staging throws', async t => {
+  test('a session open drops its container tracking when repo staging throws', async t => {
     using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })
     class StagingThrowsBackend extends LinuxWorkerBackend {
+      get trackedContainers(): number {
+        return this.activeContainers.size
+      }
       protected override acquireReposForCall(): never {
         throw new Error('repo staging failed')
       }
     }
     const { runner, spawner } = silentSessionDocker()
+    const calls: string[][] = []
     const backend = new StagingThrowsBackend({
-      dockerRunner: runner,
+      dockerRunner: async (args, signal) => {
+        calls.push(args)
+        return runner(args, signal)
+      },
       sessionSpawner: spawner,
-      maxConcurrentVerifyContainers: 1,
     })
     t.after(() => backend.closeWarmPool())
-    const rpcMountDir = mkdtempSync(join(tmpdir(), 'kovo-permit-rpc-'))
-    t.after(() => rmSync(rpcMountDir, { recursive: true, force: true }))
     for (let i = 0; i < 2; i += 1) {
       await assert.rejects(
-        backend.openSession('asgn-permit', new AbortController().signal, { rpcMountDir }),
+        backend.openSession('asgn-staging', new AbortController().signal),
         /repo staging failed/,
       )
-      assert.equal(backend.verifySemaphoreStats.activeCount, 0, 'permit released after throw')
+      assert.equal(backend.trackedContainers, 0, 'the container name is untracked after the throw')
     }
+    assert.equal(
+      calls.some(args => args[1] === 'create'),
+      false,
+      'no container is created without its repos',
+    )
   })
 
   test('a stale pre-quarantine failure cannot release or escalate the active half-open probe', async () => {

@@ -89,10 +89,7 @@ test('KOVO_HOST_SCRATCH_DIR translates per-session container paths without expos
 
   const ipcDir = prepareSessionScratchDir('sess-alpha', 'ipc', env)
   const reposDir = prepareSessionScratchDir('sess-alpha', 'repos', env)
-  const rpcDir = prepareSessionScratchDir('sess-alpha', 'rpc', env)
   writeFileSync(join(reposDir, 'index.ts'), 'export const a = 1\n', { mode: 0o644 })
-  writeFileSync(join(rpcDir, 'token'), 'tok\n', { mode: 0o444 })
-  writeFileSync(join(rpcDir, 'context.json'), '{}', { mode: 0o444 })
 
   const args = workerContainerCreateArgs({
     image: 'ghcr.io/kovo-sh/kovo-worker:latest',
@@ -100,14 +97,13 @@ test('KOVO_HOST_SCRATCH_DIR translates per-session container paths without expos
     assignmentId: randomUUID(),
     runLabel: 'dood-bind',
     ipcDir,
-    options: { reposDir, rpcMountDir: rpcDir },
+    options: { reposDir },
     env,
   })
 
   const mounts = extractMounts(args)
   assert.deepEqual(mounts, [
     'type=bind,source=/var/lib/kovo/scratch/sess-alpha/repos,target=/repos,readonly',
-    'type=bind,source=/var/lib/kovo/scratch/sess-alpha/rpc,target=/kovo-rpc,readonly',
     'type=bind,source=/var/lib/kovo/scratch/sess-alpha/ipc,target=/kovo-ipc',
   ])
 })
@@ -221,7 +217,6 @@ test('LinuxWorkerBackend.run stages repos & IPC in isolated per-session scratch 
     KOVO_CONTAINER_SCRATCH_DIR: scratchRoot,
     KOVO_WORKER_SCRATCH_VOLUME: 'kovo_scratch',
     KOVO_HOST_SCRATCH_DIR: undefined,
-    KOVO_WARM_WORKERS: '0',
   })
   t.after(() => env[Symbol.dispose]())
 
@@ -395,7 +390,6 @@ test('LinuxWorkerBackend uses KOVO_WORKER_IMAGE env and deduplicates auto-pull a
   const env = withEnv({
     KOVO_WORKER_IMAGE: 'ghcr.io/kovo-sh/kovo-worker:v1.2.3',
     KOVO_WORKER_AUTO_PULL: '1',
-    KOVO_WARM_WORKERS: '0',
   })
   t.after(() => env[Symbol.dispose]())
   const imagesSeen: string[] = []

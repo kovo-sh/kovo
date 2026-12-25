@@ -35,34 +35,14 @@ export class UntrustedComputeAbortedError extends Error {
   }
 }
 
-/**
- * Pool lane a task runs on:
- * - `thread`: bounded `worker_threads` isolate with the default parser limits;
- * - `process`: disposable `child_process.fork` worker (native parsers);
- * - `host-compute`: post-ProgramGraph scanners (larger heap, 10s default deadline). The runtime serves no
- *   host-compute task kinds itself, so a host-compute route always names its worker entry.
- */
-export type ComputeTaskLane = 'thread' | 'process' | 'host-compute'
-
-interface ComputeTaskRouteBase {
+/** Where a task runs: a bounded `worker_threads` isolate with the default parser limits. */
+export interface ComputeTaskRoute {
+  readonly lane: 'thread'
+  /** App-root-relative worker entry serving the task kind; omitted = the runtime's own parser entry. */
+  readonly workerEntry?: string
   /** `graph` admits repository-sized bodies up to the pool hard cap; default is the standard budget. */
   readonly payloadBudget?: 'standard' | 'graph'
 }
-
-export type ComputeTaskRoute =
-  | (ComputeTaskRouteBase & {
-      readonly lane: 'thread' | 'process'
-      /** App-root-relative worker entry serving the task kind; omitted = the runtime entry of the lane. */
-      readonly workerEntry?: string
-    })
-  | (ComputeTaskRouteBase & {
-      readonly lane: 'host-compute'
-      /** App-root-relative worker entry serving the task kind (required: the runtime serves none of these kinds). */
-      readonly workerEntry: string
-    })
-
-/** A route that names its app-root-relative worker entry (served by its own admitted pool). */
-export type RoutedComputeTaskRoute = ComputeTaskRoute & { readonly workerEntry: string }
 
 export interface ComputePoolPort {
   run<TResult>(
@@ -135,31 +115,19 @@ async function answerComputeTask(
 }
 
 /**
- * Worker-side task loop shared by every untrusted-compute worker entry. Serves `worker_threads`
- * messages when running as a worker isolate and, with `ipc: true`, disposable `child_process.fork`
- * IPC messages (`R2-H-23`) when running as a forked child. No-op on the host main thread.
+ * Worker-side task loop shared by every untrusted-compute worker entry: serves `worker_threads` messages when
+ * running as a worker isolate. No-op on the host main thread.
  */
 export function serveComputeWorkerTasks(
   execute: (kind: string, payload: unknown) => Promise<unknown>,
-  options: { serializeError?: (err: unknown) => ComputeWorkerTaskError; ipc?: boolean } = {},
+  options: { serializeError?: (err: unknown) => ComputeWorkerTaskError } = {},
 ): void {
   const serializeError = options.serializeError ?? serializeComputeWorkerError
-  if (!isMainThread && parentPort) {
-    const port = parentPort
-    port.on('message', (msg: ComputeWorkerTaskRequest) => {
-      void answerComputeTask(msg, execute, serializeError).then(response =>
-        port.postMessage(response),
-      )
-    })
-    return
-  }
-  if (options.ipc && isMainThread && typeof process.send === 'function') {
-    process.on('message', (raw: unknown) => {
-      const msg = raw as ComputeWorkerTaskRequest | null | undefined
-      if (!msg || typeof msg.id !== 'string' || typeof msg.kind !== 'string') return
-      void answerComputeTask(msg, execute, serializeError).then(response => {
-        if (process.connected) process.send?.(response)
-      })
-    })
-  }
+  if (isMainThread || !parentPort) return
+  const port = parentPort
+  port.on('message', (msg: ComputeWorkerTaskRequest) => {
+    void answerComputeTask(msg, execute, serializeError).then(response =>
+      port.postMessage(response),
+    )
+  })
 }

@@ -97,15 +97,10 @@ test(
       rmSync(wsDirB, { recursive: true, force: true })
     })
 
-    let backendA: LinuxWorkerBackend
-    let session: Awaited<ReturnType<LinuxWorkerBackend['openSession']>>
     const assignmentId = randomUUID()
     const sessionAbort = new AbortController()
-    {
-      using _env = withEnv({ KOVO_WARM_WORKERS: '0' })
-      backendA = new LinuxWorkerBackend({ workspace: { id: 'ws-a', directory: wsDirA } })
-      session = await backendA.openSession(assignmentId, sessionAbort.signal)
-    }
+    const backendA = new LinuxWorkerBackend({ workspace: { id: 'ws-a', directory: wsDirA } })
+    const session = await backendA.openSession(assignmentId, sessionAbort.signal)
     t.after(() => session.close())
 
     // Verify container host config & zero network reachability to Docker bridge gateway

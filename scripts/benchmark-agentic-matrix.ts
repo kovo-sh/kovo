@@ -99,8 +99,6 @@ export interface MatrixArgs {
   minFreeMemGb?: number
   /** Pause launching cells at/above this many running cell workers (default 16). */
   maxActiveWorkers?: number
-  /** Best-effort warm session container per cell (`KOVO_WARM_WORKERS=0` disables). */
-  warmWorkers?: boolean
   /** Route model traffic through the loopback gate (global stream cap + 429 AIMD). */
   modelGate?: boolean
   /** Global concurrent model-stream ceiling across all cells (default 28). */
@@ -314,7 +312,7 @@ export function parseMatrixArgs(
   const known = new Set([
     'apps', 'seeds', 'modes', 'budget-usd', 'max-duration-ms', 'concurrency',
     'out-dir', 'data-dir', 'no-llm', 'verifier', 'keep-data-dirs', 'smoke',
-    'timeout-ms', 'min-free-gb', 'max-workers', 'no-warm-workers',
+    'timeout-ms', 'min-free-gb', 'max-workers',
     'no-model-gate', 'max-inflight-streams',
     'held-out', 'certify', 'allow-burned-dev', 'ledger', 'no-ledger', 'exposed-seeds', 'help',
   ])
@@ -405,7 +403,6 @@ export function parseMatrixArgs(
   const maxActiveWorkers = stringFlag('max-workers') === undefined
     ? (Number(env.KOVO_MATRIX_MAX_WORKERS) >= 1 ? Math.floor(Number(env.KOVO_MATRIX_MAX_WORKERS)) : DEFAULT_MAX_ACTIVE_WORKERS)
     : parsePositiveInt(stringFlag('max-workers')!, '--max-workers', 256)
-  const warmWorkers = !boolFlag('no-warm-workers') && !envFlagDisabled(env, 'KOVO_WARM_WORKERS')
   const modelGate = !boolFlag('no-model-gate') && !envFlagDisabled(env, 'KOVO_MODEL_GATE')
   const maxInFlightStreams = stringFlag('max-inflight-streams') === undefined
     ? defaultMaxInFlightStreams(env)
@@ -476,7 +473,6 @@ export function parseMatrixArgs(
     childTimeoutMs,
     minFreeMemGb,
     maxActiveWorkers,
-    warmWorkers,
     modelGate,
     maxInFlightStreams,
     allowBurnedDev,
@@ -600,12 +596,12 @@ function childEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Per-cell environment: a stable docker cell label, a cell-private data dir, a unique run
- * label and the warm-worker escape hatch. Cells never share a data dir or a run label.
+ * Per-cell environment: a stable docker cell label, a cell-private data dir and a unique run
+ * label. Cells never share a data dir or a run label.
  */
 export function cellEnv(
   cell: MatrixCell,
-  args: Pick<MatrixArgs, 'dataDir' | 'outDir' | 'warmWorkers' | 'modelGate' | 'dataDirOverrides'>
+  args: Pick<MatrixArgs, 'dataDir' | 'outDir' | 'modelGate' | 'dataDirOverrides'>
     & Partial<Pick<MatrixArgs, 'noLlm' | 'credentialsDirOverride'>>,
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
@@ -613,7 +609,6 @@ export function cellEnv(
   const env = childEnv(base)
   env.KOVO_CELL_ID = id
   env.KOVO_RUN_LABEL = id
-  env.KOVO_WARM_WORKERS = args.warmWorkers === false ? '0' : '1'
   if (!args.modelGate) env.KOVO_MODEL_GATE = '0'
   if (!args.noLlm && args.modelGate !== false && (args.dataDirOverrides?.[cell.label] || args.dataDir)) {
     env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -1008,7 +1003,6 @@ Flags:
   --timeout-ms <n>        hard child kill (default: max-duration + 5 min)
   --min-free-gb <n>       pause new cells below this MemAvailable (default: ${DEFAULT_MIN_FREE_MEM_GB})
   --max-workers <n>       pause new cells at this many running cell workers (default: ${DEFAULT_MAX_ACTIVE_WORKERS})
-  --no-warm-workers       disable the per-cell warm session container pool
   --no-model-gate         bypass the loopback gate (no global stream cap / 429 AIMD)
   --max-inflight-streams  global concurrent model streams (default: 28, env KOVO_MODEL_MAX_STREAMS)
   --help                  show this help
@@ -1273,7 +1267,6 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         maxDurationMs: args.maxDurationMs, concurrency: args.concurrency, noLlm: args.noLlm,
         verifier: args.verifier, smoke: args.smoke, dataDir: args.dataDir ?? null,
         allowBurnedDev: Boolean(args.allowBurnedDev),
-        warmWorkers: args.warmWorkers !== false,
         maxInFlightStreams: args.maxInFlightStreams ?? 28,
         minFreeMemGb: args.minFreeMemGb ?? DEFAULT_MIN_FREE_MEM_GB,
         maxActiveWorkers: args.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS,

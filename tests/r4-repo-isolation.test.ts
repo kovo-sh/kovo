@@ -83,198 +83,114 @@ function writeTestPat(dir: string): string {
   return patPath
 }
 
-function makeFakeSessionSpawner(onStop?: Map<string, () => void>) {
-  const started: string[] = []
-  const spawner = (name: string): ChildProcess => {
-    started.push(name)
-    const emitter = new EventEmitter() as EventEmitter & {
-      stdin: PassThrough
-      stdout: PassThrough
-      stderr: PassThrough
-      kill: () => boolean
-    }
-    emitter.stdin = new PassThrough()
-    emitter.stdout = new PassThrough()
-    emitter.stderr = new PassThrough()
-    let closed = false
-    const finish = () => {
-      if (closed) return
-      closed = true
-      emitter.emit('close', 0)
-    }
-    emitter.kill = () => { finish(); return true }
-    onStop?.set(name, finish)
-    return emitter as unknown as ChildProcess
-  }
-  return { spawner, started }
+/** Attached session CLI that only exits (on `kill`). */
+function fakeSessionSpawner(): ChildProcess {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: () => child.emit('close', 0),
+  })
+  return child as unknown as ChildProcess
 }
 
-function makeDockerStub(onStop?: Map<string, () => void>) {
-  const states = new Map<string, { status: string; instance: string; mountDir?: string }>()
+function makeDockerStub() {
+  const mounts = new Map<string, string | undefined>()
   const created: Array<{ name: string; mountDir?: string; contentAtCreate?: string }> = []
   const startedSnapshots: Array<{ name: string; mountDir?: string; content?: string }> = []
 
-  const runner: DockerRunner = async (args, _signal, input) => {
+  const runner: DockerRunner = async args => {
     const verb = args[0] === 'container' ? args[1] : args[0]
     if (verb === 'create') {
       const name = args[args.indexOf('--name') + 1]!
-      const instArg = args.find(a => a.startsWith('dev.kovo.pool_instance=')) ?? ''
-      const instance = instArg.slice('dev.kovo.pool_instance='.length)
       const mountArg = args.find(a => a.includes('target=/repos,readonly')) ?? ''
       const match = /^type=bind,source=([^,]+),target=\/repos,readonly$/.exec(mountArg)
       const mountDir = match?.[1]
       const markerPath = mountDir ? join(mountDir, 'acme', 'app', 'handler.ts') : ''
       const contentAtCreate = markerPath && existsSync(markerPath) ? readFileSync(markerPath, 'utf8') : undefined
-      states.set(name, { status: 'created', instance, mountDir })
+      mounts.set(name, mountDir)
       created.push({ name, mountDir, contentAtCreate })
       return 'created'
     }
-    if (verb === 'inspect') {
-      const name = args[args.length - 1]!
-      const entry = states.get(name)
-      if (!entry) throw new Error(`No such container: ${name}`)
-      const fmtIdx = args.indexOf('-f')
-      const fmt = fmtIdx >= 0 ? args[fmtIdx + 1] ?? '' : ''
-      if (fmt.includes('\\t')) return `${entry.status}\t${entry.instance}\n`
-      return `${entry.status}\n`
-    }
-    if (verb === 'stop') {
-      const name = args[args.length - 1]!
-      const entry = states.get(name)
-      if (entry) entry.status = 'exited'
-      onStop?.get(name)?.()
-      return ''
-    }
     if (verb === 'start') {
       const name = args[args.length - 1]!
-      const entry = states.get(name)
-      const markerPath = entry?.mountDir ? join(entry.mountDir, 'acme', 'app', 'handler.ts') : ''
+      const mountDir = mounts.get(name)
+      const markerPath = mountDir ? join(mountDir, 'acme', 'app', 'handler.ts') : ''
       const content = markerPath && existsSync(markerPath) ? readFileSync(markerPath, 'utf8') : undefined
-      startedSnapshots.push({ name, mountDir: entry?.mountDir, content })
+      startedSnapshots.push({ name, mountDir, content })
       return JSON.stringify({ exitCode: 0, stdout: content ?? 'ok', stderr: '', outputs: {} })
-    }
-    if (verb === 'rm') {
-      for (const arg of args.slice(args.indexOf('--force') + 1)) states.delete(arg)
-      return ''
     }
     return ''
   }
-  return { runner, created, startedSnapshots, states }
+  return { runner, created, startedSnapshots }
 }
 
-async function waitFor(predicate: () => boolean, label: string, timeoutMs = 3_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (predicate()) return
-    await new Promise(resolve => setTimeout(resolve, 10))
-  }
-  assert.fail(`Timed out waiting for: ${label}`)
-}
-
-test('R4-H-8: overlapping concurrent policies and host re-sync never mount Run A stale snapshot for Run B', async t => {
+test('R4-H-8: overlapping runs and host re-sync never mount Run A stale snapshot for Run B', async t => {
   const work = makeTempDir(t, 'kovo-r4-h8-concurrent-')
   const reposDir = join(work, 'repos')
   const appFile = join(reposDir, 'acme', 'app', 'handler.ts')
   mkdirSync(join(reposDir, 'acme', 'app'), { recursive: true, mode: 0o755 })
   writeFileSync(appFile, 'export const state = "VULNERABLE_V1"\n', { mode: 0o644 })
 
-  const stopHooks = new Map<string, () => void>()
-  const docker = makeDockerStub(stopHooks)
-  const { spawner, started } = makeFakeSessionSpawner(stopHooks)
-
+  const docker = makeDockerStub()
   const backend = new LinuxWorkerBackend({
     workspace: { id: 'ws-r4-h8', directory: work },
     cell: 'cell-r4-h8',
     dockerRunner: docker.runner,
-    sessionSpawner: spawner,
+    sessionSpawner: fakeSessionSpawner,
   })
   t.after(() => backend.close())
 
   const runA = `run-a-${randomUUID().slice(0, 8)}`
   const runB = `run-b-${randomUUID().slice(0, 8)}`
-  const policyA = `${runA}:mounts1`
-  const policyB = `${runB}:mounts1`
 
-  // 1. Run A installs warm policy and stages VULNERABLE_V1 snapshot.
-  backend.setWarmPoolPolicy(policyA, { reposDir })
-  await waitFor(() => backend.getWarmPoolStats(policyA)?.idle === 1, 'Run A warm pool ready')
-  const runAContainer = docker.created[0]!.name
+  // 1. Run A opens a session and stages the VULNERABLE_V1 snapshot.
+  const sessA = await backend.openSession('asgn-sess-a', AbortSignal.timeout(5_000), { reposDir, runId: runA })
   const runASnapDir = docker.created[0]!.mountDir!
   assert.equal(docker.created[0]!.contentAtCreate, 'export const state = "VULNERABLE_V1"\n')
 
-  // 2. Host repo is re-synced with the fix (FIXED_V2) while Run A is active.
+  // 2. Host repo is re-synced with the fix (FIXED_V2) while Run A is active; Run B stages its own snapshot.
   writeFileSync(appFile, 'export const state = "FIXED_V2"\n', { mode: 0o644 })
-
-  // 3. Run B installs its warm policy and stages FIXED_V2 snapshot.
-  backend.setWarmPoolPolicy(policyB, { reposDir })
-  await waitFor(() => backend.getWarmPoolStats(policyB)?.idle === 1, 'Run B warm pool ready')
-  const runBContainer = docker.created[1]!.name
+  const sessB = await backend.openSession('asgn-sess-b', AbortSignal.timeout(5_000), { reposDir, runId: runB })
   const runBSnapDir = docker.created[1]!.mountDir!
   assert.notEqual(runBSnapDir, runASnapDir)
   assert.equal(docker.created[1]!.contentAtCreate, 'export const state = "FIXED_V2"\n')
 
-  // 4. Run A touches setWarmPoolPolicy again so backend-global activeWarmPoolPolicy flips back to Run A.
-  backend.setWarmPoolPolicy(policyA, { reposDir })
-
-  // 5. Run B backend.run() MUST mount Run B's FIXED_V2 snapshot.
-  const runResB = await backend.run(
-    { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
-    AbortSignal.timeout(5_000),
-    { reposDir, runId: runB },
-  )
-  assert.equal(runResB.stdout, 'export const state = "FIXED_V2"\n')
-  assert.equal(docker.startedSnapshots.at(-1)?.mountDir, runBSnapDir)
-
-  // 6. Run B openSession with runId (without warmPoolPolicy) MUST take Run B's warm container, NOT Run A's!
-  const sessB = await backend.openSession('asgn-sess-b', AbortSignal.timeout(5_000), { reposDir, runId: runB })
-  assert.equal(started.at(-1), runBContainer, 'Run B openSession must use Run B warm container, never Run A')
-  assert.notEqual(started.at(-1), runAContainer)
+  // 3. One-shot runs of either run keep reading that run's own immutable snapshot.
+  for (const [runId, stdout, mountDir] of [
+    [runB, 'export const state = "FIXED_V2"\n', runBSnapDir],
+    [runA, 'export const state = "VULNERABLE_V1"\n', runASnapDir],
+  ] as const) {
+    const result = await backend.run(
+      { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
+      AbortSignal.timeout(5_000),
+      { reposDir, runId },
+    )
+    assert.equal(result.stdout, stdout)
+    assert.equal(docker.startedSnapshots.at(-1)?.mountDir, mountDir)
+  }
+  await sessA.close()
   await sessB.close()
-
-  // 7. Mismatched { runId: runB, warmPoolPolicy: policyA } MUST NOT take Run A's container or snapshot!
-  const sessMismatch = await backend.openSession('asgn-mismatch', AbortSignal.timeout(5_000), {
-    reposDir,
-    runId: runB,
-    warmPoolPolicy: policyA,
-  })
-  assert.notEqual(started.at(-1), runAContainer, 'mismatched runId vs warmPoolPolicy must never acquire Run A container')
-  assert.equal(docker.created.at(-1)?.mountDir, runBSnapDir, 'mismatched call resolves snapshot from explicit runId=runB')
-  await sessMismatch.close()
-
-  // 8. Run A backend.run() STILL reads Run A's own immutable VULNERABLE_V1 snapshot.
-  const runResA = await backend.run(
-    { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
-    AbortSignal.timeout(5_000),
-    { reposDir, runId: runA },
-  )
-  assert.equal(runResA.stdout, 'export const state = "VULNERABLE_V1"\n', 'Run A retains its own immutable V1 snapshot')
-  assert.equal(docker.startedSnapshots.at(-1)?.mountDir, runASnapDir)
 })
 
-test('R4-H-8: omitted runId and warmPoolPolicy fail closed by staging a private single-call snapshot instead of using activeWarmPoolPolicy', async t => {
+test('R4-H-8: an omitted runId fails closed by staging a private single-call snapshot instead of another run lease', async t => {
   const work = makeTempDir(t, 'kovo-r4-h8-failclosed-')
   const reposDir = join(work, 'repos')
   const appFile = join(reposDir, 'acme', 'app', 'handler.ts')
   mkdirSync(join(reposDir, 'acme', 'app'), { recursive: true, mode: 0o755 })
   writeFileSync(appFile, 'export const state = "VULNERABLE_V1"\n', { mode: 0o644 })
 
-  const stopHooks = new Map<string, () => void>()
-  const docker = makeDockerStub(stopHooks)
-  const { spawner, started } = makeFakeSessionSpawner(stopHooks)
-
+  const docker = makeDockerStub()
   const backend = new LinuxWorkerBackend({
     workspace: { id: 'ws-r4-h8-fc', directory: work },
     cell: 'cell-r4-h8-fc',
     dockerRunner: docker.runner,
-    sessionSpawner: spawner,
+    sessionSpawner: fakeSessionSpawner,
   })
   t.after(() => backend.close())
 
   const runA = `run-a-${randomUUID().slice(0, 8)}`
-  const policyA = `${runA}:mounts1`
-  backend.setWarmPoolPolicy(policyA, { reposDir })
-  await waitFor(() => backend.getWarmPoolStats(policyA)?.idle === 1, 'Run A warm pool ready')
-  const runAContainer = docker.created[0]!.name
+  const sessA = await backend.openSession('asgn-sess-a', AbortSignal.timeout(5_000), { reposDir, runId: runA })
   const runASnapDir = docker.created[0]!.mountDir!
 
   // Update host repo to V2 after Run A staged V1.
@@ -291,16 +207,16 @@ test('R4-H-8: omitted runId and warmPoolPolicy fail closed by staging a private 
   assert.notEqual(runPrivateMount, runASnapDir)
   assert.equal(existsSync(runPrivateMount), false, 'private single-call snapshot cleaned up after run()')
 
-  // 2. openSession() omitting runId & warmPoolPolicy MUST bypass Run A's warm pool and stage a private V2 snapshot.
+  // 2. openSession() omitting runId MUST stage a private V2 snapshot.
   const sessNoRun = await backend.openSession('asgn-norun-sess', AbortSignal.timeout(5_000), { reposDir })
   const sessPrivateMount = docker.created.at(-1)?.mountDir!
-  assert.notEqual(started.at(-1), runAContainer, 'omitted-runId openSession must never take Run A warm container')
   assert.notEqual(sessPrivateMount, runASnapDir, 'omitted-runId openSession must stage a private snapshot')
   assert.equal(docker.created.at(-1)?.contentAtCreate, 'export const state = "FIXED_V2"\n')
   assert.equal(existsSync(sessPrivateMount), true, 'private snapshot stays live while session is open')
   await sessNoRun.close()
   assert.equal(existsSync(sessPrivateMount), false, 'private snapshot cleaned up when session closes')
   assert.equal(existsSync(runASnapDir), true, 'Run A snapshot remains intact')
+  await sessA.close()
 })
 
 test('R4-H-8: production callers thread explicit runId into verifyBaselineJob', async () => {

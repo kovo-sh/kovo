@@ -3,14 +3,15 @@
  *  1. Tool-call malformed/truncated JSON preservation (`SseToolCallArgTracker`): stops silent
  *     `'{}'` erasure and returns an explicit parse diagnostic (`TOOL_CALL_ARGS_ERROR_PREFIX`)
  *     without leaking secrets.
- *  2. Concurrent-worker `warmPools` map safety in `LinuxWorkerBackend` during `openSession` / LRU eviction.
+ *  2. Idle per-run `/repos` snapshots are bounded and a leased snapshot is never evicted.
  *  3. Ephemeral `derive_evidence` SQLite write hygiene (`shouldPersistDeriveEvidenceArtifact`
  *     skips ephemeral shell reads while persisting materialized `/work/*` and >12 KiB spilled outputs).
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -29,15 +30,6 @@ function makeTempDir(t: { after(fn: () => void | Promise<void>): void }, prefix 
   const dir = mkdtempSync(join(tmpdir(), prefix))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 3_000, label = 'condition'): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (predicate()) return
-    await new Promise(resolve => setTimeout(resolve, 10))
-  }
-  assert.ok(predicate(), `Timed out waiting for ${label} after ${timeoutMs}ms`)
 }
 
 // ============================================================================
@@ -117,117 +109,52 @@ describe('Q1.1: Malformed/truncated tool-call JSON diagnostic preservation', () 
 })
 
 // ============================================================================
-// 2. Warm-pool isolation keying & concurrent openSession map safety
+// 2. Per-run repo snapshot retention
 // ============================================================================
 
-describe('Q1.2: Warm-pool concurrent openSession safety', () => {
-  test('LinuxWorkerBackend concurrent workers never evict active warmPools entries mid-openSession and recycle cleanly', async t => {
-    const root = makeTempDir(t, 'kovo-q1-concurrent-pool-')
-    const repoA = join(root, 'repo-a')
-    mkdirSync(repoA, { mode: 0o700 })
-    writeFileSync(join(repoA, 'app.ts'), 'export const x = 1\n', { mode: 0o600 })
+describe('Q1.2: per-run repo snapshot retention', () => {
+  test('idle run snapshots are evicted oldest first past the bound; a leased snapshot never is', async t => {
+    const root = makeTempDir(t, 'kovo-q1-snapshots-')
+    const reposDir = join(root, 'repo-a')
+    mkdirSync(reposDir, { mode: 0o700 })
+    writeFileSync(join(reposDir, 'app.ts'), 'export const x = 1\n', { mode: 0o600 })
 
-    const states = new Map<string, string>()
-    const created: string[] = []
-    const removed: string[] = []
-    const stopHooks = new Map<string, () => void>()
-    let releaseSlowInspect: (() => void) | undefined
-    let slowInspectTriggered = false
-
-    const runner: DockerRunner = async args => {
-      const verb = args[0] === 'container' ? args[1] : args[0]
-      if (verb === 'create') {
-        const name = args[args.indexOf('--name') + 1]!
-        states.set(name, 'created')
-        created.push(name)
-        return ''
+    const mounts: string[] = []
+    const dockerRunner: DockerRunner = async args => {
+      if (args[1] === 'create') {
+        const mount = args.find(a => a.includes('target=/repos,readonly')) ?? ''
+        mounts.push(/^type=bind,source=([^,]+),/.exec(mount)?.[1] ?? '')
       }
-      if (verb === 'inspect') {
-        const name = args[args.length - 1]!
-        if (!slowInspectTriggered && name === created[0]) {
-          slowInspectTriggered = true
-          await new Promise<void>(resolve => { releaseSlowInspect = resolve })
-        }
-        return `${states.get(name) ?? 'missing'}\n`
-      }
-      if (verb === 'stop') {
-        const name = args[args.length - 1]!
-        states.set(name, 'exited')
-        stopHooks.get(name)?.()
-        return ''
-      }
-      if (verb === 'rm') {
-        for (const arg of args.slice(2)) {
-          if (arg.startsWith('-')) continue
-          states.delete(arg)
-          removed.push(arg)
-        }
-        return ''
-      }
-      return ''
+      return args[1] === 'start'
+        ? JSON.stringify({ exitCode: 0, stdout: '', stderr: '', outputs: {} })
+        : ''
     }
-
-    const spawner = (name: string): ChildProcess => {
-      const emitter = new EventEmitter() as EventEmitter & {
-        stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: () => boolean
-      }
-      emitter.stdin = new PassThrough()
-      emitter.stdout = new PassThrough()
-      emitter.stderr = new PassThrough()
-      let closed = false
-      const finish = () => {
-        if (closed) return
-        closed = true
-        emitter.emit('close', 0)
-      }
-      emitter.kill = () => { finish(); return true }
-      stopHooks.set(name, finish)
-      return emitter as unknown as ChildProcess
+    const sessionSpawner = (): ChildProcess => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: () => child.emit('close', 0),
+      })
+      return child as unknown as ChildProcess
     }
+    const backend = new LinuxWorkerBackend({ dockerRunner, sessionSpawner })
+    t.after(() => backend.close())
+    const signal = AbortSignal.timeout(20_000)
 
-    const backend = new LinuxWorkerBackend({
-      workspace: { id: 'ws-q1-conc', directory: root },
-      cell: 'q1-conc-cell',
-      dockerRunner: runner,
-      sessionSpawner: spawner,
-      maxWarmPools: 2,
-    })
-    t.after(() => backend.closeWarmPool())
-    backend.setWarmCapacity(2)
+    const leased = await backend.openSession('asgn-leased', signal, { reposDir, runId: 'run-leased' })
+    for (let i = 0; i < 17; i += 1) {
+      const job = { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] }
+      await backend.run(job, signal, { reposDir, runId: `run-${i}` })
+    }
+    assert.equal(new Set(mounts).size, 18, 'every run stages its own snapshot')
+    assert.equal(existsSync(mounts[0]!), true, 'the oldest snapshot is leased, so it is never evicted')
+    assert.equal(existsSync(mounts[1]!), false, 'the oldest idle snapshot is evicted')
+    assert.equal(existsSync(mounts.at(-1)!), true, 'the newest idle snapshot is retained')
 
-    const policyA = 'run-a:mounts1'
-    const policyB = 'run-b:mounts1'
-    const policyC = 'run-c:mounts1'
-
-    backend.setWarmPoolPolicy(policyA, { reposDir: repoA })
-    await waitFor(() => backend.getWarmPoolStats(policyA)?.idle === 2, 2_000, 'run-a warm capacity 2')
-
-    backend.setWarmPoolPolicy(policyB, { reposDir: repoA })
-    await waitFor(() => backend.getWarmPoolStats(policyB)?.idle === 2, 2_000, 'run-b warm capacity 2')
-
-    // Start Worker A1 mid-openSession (paused inside take()/inspect) AND Worker B1 active on policyB.
-    const openA1Promise = backend.openSession('asgn-a1', AbortSignal.timeout(5_000), { reposDir: repoA, warmPoolPolicy: policyA })
-    await waitFor(() => slowInspectTriggered && Boolean(releaseSlowInspect), 2_000, 'A1 paused mid-openSession')
-    const sessB1 = await backend.openSession('asgn-b1', AbortSignal.timeout(5_000), { reposDir: repoA, warmPoolPolicy: policyB })
-
-    // Installing Run C while BOTH Run A (mid-openSession) and Run B (active session) are live MUST NOT
-    // delete either active slot from warmPools!
-    backend.setWarmPoolPolicy(policyC, { reposDir: repoA })
-    await waitFor(() => backend.getWarmPoolStats(policyC)?.idle === 2, 2_000, 'run-c warm ready')
-    assert.ok(backend.getWarmPoolStats(policyA), 'active mid-openSession Run A pool must NOT be evicted')
-    assert.ok(backend.getWarmPoolStats(policyB), 'active Run B pool must NOT be evicted')
-
-    // Concurrently open a second worker on policyA while A1 finishes openSession.
-    const openA2Promise = backend.openSession('asgn-a2', AbortSignal.timeout(5_000), { reposDir: repoA, warmPoolPolicy: policyA })
-    releaseSlowInspect!()
-    const [sessA1, sessA2] = await Promise.all([openA1Promise, openA2Promise])
-    assert.equal(backend.containerStats().coldSessions, 0, 'both concurrent workers on policyA hit warm pool')
-
-    // Closing both Run A sessions recycles containers cleanly, and excess idle pool is now reclaimed to maxWarmPools.
-    await sessA1.close()
-    await sessA2.close()
-    assert.equal(backend.activeWarmPoolCount, 2, 'once idle, excess pool count trims back to maxWarmPools=2')
-    await sessB1.close()
+    await leased.close()
+    await backend.close()
+    assert.deepEqual(mounts.filter(dir => existsSync(dir)), [], 'close() retires every snapshot')
   })
 })
 

@@ -8,21 +8,19 @@
  *   1. a >48 KiB `--session` `shell_exec` response (JSON-escaped control bytes) spills to the host-mounted
  *      `/kovo-ipc` dir and is hydrated with size + SHA-256 verification (then unlinked); tampered and symlinked
  *      pointers fail closed;
- *   2. warm-pool `close()` resets scratch in-band (`shutdown{resetScratch}`), empties the host IPC
- *      dir and recycles the container;
- *   3. the legacy `docker container cp` fallback parses an archive with the same invariants.
+ *   2. a spilled pointer without a mounted host IPC dir is refused with a typed error.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
 import { LinuxWorkerBackend, type DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { readArchivedIpcRef, readMountedIpcRef } from '../src/server/runtime/sandbox/worker-ipc.ts'
+import { readMountedIpcRef } from '../src/server/runtime/sandbox/worker-ipc.ts'
 
 const BRIDGE = join(import.meta.dirname, '..', 'worker', 'bridge.ts')
 
@@ -30,15 +28,6 @@ function tempDir(t: { after(fn: () => void): void }, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
-}
-
-async function waitFor(check: () => boolean, label: string, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (check()) return
-    await new Promise(resolve => setTimeout(resolve, 10))
-  }
-  throw new Error(`timed out waiting for ${label}`)
 }
 
 function mountSource(args: string[], target: string): string | undefined {
@@ -192,45 +181,7 @@ describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)'
     assert.deepEqual(docker.execCalls(), [], 'zero docker exec calls')
   })
 
-  test('warm-pool close() resets scratch in-band, empties the host IPC dir, and recycles the container', async t => {
-    const docker = execForbiddenDocker()
-    const scratchRoot = tempDir(t, 'kovo-fake-tmpfs-')
-    const { spawner, attached } = realBridgeSpawner(docker, { KOVO_SCRATCH_RESET_ROOT: scratchRoot })
-    const backend = new LinuxWorkerBackend({
-      workspace: { id: 'ws-zero-exec-warm', directory: tempDir(t, 'kovo-ws-') },
-      cell: `cell-zx-${randomUUID().slice(0, 8)}`,
-      dockerRunner: docker.runner,
-      sessionSpawner: spawner,
-    })
-    t.after(() => backend.closeWarmPool())
-    backend.setWarmPoolPolicy('run-zx:gen1')
-    await waitFor(() => backend.warmPoolStats?.idle === 1, 'warm pool ready')
-
-    const s1 = await backend.openSession('asgn-warm-1', AbortSignal.timeout(20_000), { warmPoolPolicy: 'run-zx:gen1', runId: 'run-zx' })
-    const warmName = attached[0]!
-    const ipcDir = mountSource(docker.createArgs.get(warmName)!, '/kovo-ipc')!
-    writeFileSync(join(scratchRoot, 'leftover.txt'), 'previous assignment scratch')
-    writeFileSync(join(scratchRoot, '.hidden'), 'dot file')
-    mkdirSync(join(scratchRoot, 'kovo-inputs-x'))
-    writeFileSync(join(ipcDir, `${randomUUID()}.json`), '{"stale":true}')
-    await s1.close()
-
-    assert.deepEqual(readdirSync(scratchRoot), [], 'bridge wiped the container scratch in-band before exiting')
-    assert.deepEqual(readdirSync(ipcDir), [], 'host /kovo-ipc dir is emptied on recycle')
-    assert.equal(backend.warmPoolStats?.idle, 1, 'container is recycled, not discarded')
-    assert.ok(docker.calls.some(args => args[1] === 'stop' && args.includes(warmName)), 'container stopped (tmpfs discarded)')
-
-    const s2 = await backend.openSession('asgn-warm-2', AbortSignal.timeout(20_000), { warmPoolPolicy: 'run-zx:gen1', runId: 'run-zx' })
-    assert.equal(attached[1], warmName, 'the recycled container serves the next assignment')
-    assert.equal(backend.containerStats().reused, 1)
-    const res = await s2.shellExec!({ command: 'echo ok' }, AbortSignal.timeout(20_000))
-    assert.equal(res.truncated ? res.head : res.stdout, 'ok\n')
-    await s2.close()
-    assert.equal(docker.calls.some(args => args[1] === 'rm' && args.includes(warmName)), false, 'never discarded')
-    assert.deepEqual(docker.execCalls(), [], 'zero docker exec calls')
-  })
-
-  test('readMountedIpcRef / readArchivedIpcRef enforce path, size and SHA-256 invariants', async t => {
+  test('readMountedIpcRef enforces the mount, path, size and SHA-256 invariants', t => {
     const dir = tempDir(t, 'kovo-ipc-unit-')
     const text = JSON.stringify({ ok: true, payload: 'p'.repeat(70_000) })
     const sha256 = createHash('sha256').update(text).digest('hex')
@@ -243,16 +194,10 @@ describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)'
     writeFileSync(join(dir, name), text)
     assert.throws(() => readMountedIpcRef(dir, { path: `/kovo-ipc/${name}`, bytes: Buffer.byteLength(text) - 1, sha256 }), /size mismatch/)
 
-    // Legacy fallback: `docker container cp <c>:/tmp/kovo-ipc/<uuid>.json -` (archive API, allowed with EXEC=0).
-    const legacy = tempDir(t, 'kovo-ipc-legacy-')
-    writeFileSync(join(legacy, name), text)
-    const tar = spawnSync('tar', ['-cf', '-', '-C', legacy, name])
-    assert.equal(tar.status, 0)
-    const seen: string[][] = []
-    const runner = async (args: string[]) => { seen.push(args); return tar.stdout.toString('utf8') }
-    const hydrated = await readArchivedIpcRef('kovo-legacy', { path: `/tmp/kovo-ipc/${name}`, bytes: Buffer.byteLength(text), sha256 }, AbortSignal.timeout(5_000), runner)
-    assert.equal((hydrated as { payload: string }).payload.length, 70_000)
-    assert.deepEqual(seen, [['container', 'cp', `kovo-legacy:/tmp/kovo-ipc/${name}`, '-']])
-    await assert.rejects(readArchivedIpcRef('kovo-legacy', { path: `/tmp/kovo-ipc/${name}`, bytes: Buffer.byteLength(text), sha256: 'f'.repeat(64) }, AbortSignal.timeout(5_000), runner), /checksum mismatch/)
+    // No mounted host dir (the session already released it): refused, never read from anywhere else.
+    assert.throws(
+      () => readMountedIpcRef(undefined, { path: `/kovo-ipc/${name}`, bytes: Buffer.byteLength(text), sha256 }),
+      { code: 'WORKER_IPC_MOUNT_MISSING' },
+    )
   })
 })

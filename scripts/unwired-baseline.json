@@ -63,6 +63,13 @@
     "src/server/boundary/egress/gateway-race-barrier.ts::executeSynchronizedBurst",
     "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+    "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
+    "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
+    "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_NAME",
+    "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_SOCKET_ENV",
+    "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_SOCKET_NAME",
+    "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
+    "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
@@ -162,6 +169,48 @@
       "owner": "djbl-s4-delete-audit-syntax",
       "ticket": "djbl-s5-retire-static-role-premise-projection",
       "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
+      "owner": "heuristic-purge-s2-b2",
+      "ticket": "S2-B2-KERNEL-VERIFY-RPC-WIRE-NAMES",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
+      "owner": "heuristic-purge-s2-b2",
+      "ticket": "S2-B2-KERNEL-VERIFY-RPC-WIRE-NAMES",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_NAME",
+      "owner": "heuristic-purge-s2-b2",
+      "ticket": "S2-B2-KERNEL-VERIFY-RPC-WIRE-NAMES",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_SOCKET_ENV",
+      "owner": "heuristic-purge-s2-b2",
+      "ticket": "S2-B2-KERNEL-VERIFY-RPC-WIRE-NAMES",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_SOCKET_NAME",
+      "owner": "heuristic-purge-s2-b2",
+      "ticket": "S2-B2-KERNEL-VERIFY-RPC-WIRE-NAMES",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
+      "owner": "heuristic-purge-s2-b2",
+      "ticket": "S2-B2-KERNEL-VERIFY-RPC-WIRE-NAMES",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
+      "owner": "heuristic-purge-s2-b2",
+      "ticket": "S2-B2-KERNEL-VERIFY-RPC-WIRE-NAMES",
+      "expires": "2027-01-31"
     }
   ]
 }

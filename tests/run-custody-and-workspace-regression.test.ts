@@ -771,7 +771,7 @@ describe('immutable repo snapshots', () => {
     return patPath
   }
 
-  function makeFakeSessionSpawner(onStop?: Map<string, () => void>) {
+  function makeFakeSessionSpawner() {
     const started: string[] = []
     const spawner = (name: string): ChildProcess => {
       started.push(name)
@@ -791,13 +791,12 @@ describe('immutable repo snapshots', () => {
         emitter.emit('close', 0)
       }
       emitter.kill = () => { finish(); return true }
-      onStop?.set(name, finish)
       return emitter as unknown as ChildProcess
     }
     return { spawner, started }
   }
 
-  function makeDockerStub(onStop?: Map<string, () => void>) {
+  function makeDockerStub() {
     const states = new Map<string, { status: string; instance: string }>()
     const createMounts: string[] = []
     const calls: string[][] = []
@@ -827,7 +826,6 @@ describe('immutable repo snapshots', () => {
         const name = args[args.length - 1]!
         const entry = states.get(name)
         if (entry) entry.status = 'exited'
-        onStop?.get(name)?.()
         return ''
       }
       if (verb === 'start') {
@@ -840,15 +838,6 @@ describe('immutable repo snapshots', () => {
       return ''
     }
     return { runner, createMounts, calls }
-  }
-
-  async function waitFor(predicate: () => boolean, label: string, timeoutMs = 3_000): Promise<void> {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      if (predicate()) return
-      await new Promise(resolve => setTimeout(resolve, 10))
-    }
-    assert.fail(`Timed out waiting for: ${label}`)
   }
 
   test('prepareReposMount ALWAYS stages an isolated snapshot even on clean 0o755/0o644 repos and strips .git, .env, node_modules, and symlinks', t => {
@@ -871,7 +860,6 @@ describe('immutable repo snapshots', () => {
     try {
       assert.equal(preparedClean.staged, true, 'clean 0o755/0o644 repo must ALWAYS return staged: true')
       assert.notEqual(preparedClean.mountDir, realpathSync(cleanRepo))
-      assert.equal(preparedClean.excludedCount, 0)
       assert.equal(readFileSync(join(preparedClean.mountDir, 'src', 'app.ts'), 'utf8'), 'export const clean = true\n')
       assert.equal(statSync(preparedClean.mountDir).mode & 0o005, 0o005)
       assert.equal(statSync(join(preparedClean.mountDir, 'src', 'app.ts')).mode & 0o004, 0o004)
@@ -964,14 +952,10 @@ describe('immutable repo snapshots', () => {
     const reposDir = join(work, 'repos')
     mkdirSync(join(reposDir, 'acme', 'api'), { recursive: true, mode: 0o755 })
     writeFileSync(join(reposDir, 'acme', 'api', 'server.ts'), 'export const rev = 1\n', { mode: 0o644 })
-    const rpcDir = join(work, 'rpc')
-    mkdirSync(rpcDir, { recursive: true, mode: 0o755 })
 
-    // Part A: Warm pool enabled — warm worker + concurrent cold worker + Layer-1 rpcMountDir worker all share ONE snapshot.
-    const stopHooks = new Map<string, () => void>()
-    const docker = makeDockerStub(stopHooks)
-    const { spawner } = makeFakeSessionSpawner(stopHooks)
-
+    // Part A: concurrent workers of one run share ONE snapshot, which outlives an eviction until the last lease ends.
+    const docker = makeDockerStub()
+    const { spawner } = makeFakeSessionSpawner()
     const backend = new LinuxWorkerBackend({
       workspace: { id: 'ws-snap-reuse', directory: work },
       cell: 'cell-snap-reuse',
@@ -981,43 +965,26 @@ describe('immutable repo snapshots', () => {
     t.after(() => backend.close())
 
     const runId = `run-${randomUUID().slice(0, 8)}`
-    const policy = `${runId}:mounts1`
-    backend.setWarmPoolPolicy(policy, { reposDir })
-    await waitFor(() => backend.getWarmPoolStats(policy)?.idle === 1, 'warm pool container prewarmed')
-
-    assert.equal(docker.createMounts.length, 1)
+    const s1 = await backend.openSession('asgn-w1', AbortSignal.timeout(5_000), { runId, reposDir })
+    const s2 = await backend.openSession('asgn-w2', AbortSignal.timeout(5_000), { runId, reposDir })
+    assert.equal(docker.createMounts.length, 2)
     const sharedSnapshotDir = docker.createMounts[0]!
     assert.notEqual(sharedSnapshotDir, realpathSync(reposDir))
-    assert.equal(existsSync(sharedSnapshotDir), true)
+    assert.equal(docker.createMounts[1], sharedSnapshotDir, 'a concurrent worker in the same run reuses the per-run snapshot')
 
-    // Worker 1 takes warm container; Worker 2 opens concurrently (cold create) + Worker 3 opens with rpcMountDir (cold bypass).
-    const s1 = await backend.openSession('asgn-w1', AbortSignal.timeout(5_000), { warmPoolPolicy: policy, reposDir })
-    const s2 = await backend.openSession('asgn-w2', AbortSignal.timeout(5_000), { warmPoolPolicy: policy, reposDir })
-    const s3 = await backend.openSession('asgn-w3-rpc', AbortSignal.timeout(5_000), { warmPoolPolicy: policy, reposDir, rpcMountDir: rpcDir })
-
-    assert.equal(docker.createMounts.length, 3, 'warm prewarm + cold concurrent + cold rpc sessions created')
-    assert.equal(docker.createMounts[1], sharedSnapshotDir, 'concurrent cold worker in same run must reuse single per-run snapshot')
-    assert.equal(docker.createMounts[2], sharedSnapshotDir, 'rpcMountDir worker in same run must reuse single per-run snapshot')
-
-    // Delete live host repo while all 3 workers are active -> shared snapshot stays 100% intact.
+    // Delete live host repo while both workers are active -> shared snapshot stays 100% intact.
     rmSync(reposDir, { recursive: true, force: true })
     assert.equal(readFileSync(join(sharedSnapshotDir, 'acme', 'api', 'server.ts'), 'utf8'), 'export const rev = 1\n')
 
     // Evict run while workers are still active -> cleanup MUST defer until the last active lease releases!
     await backend.evictRunWarmPool(runId)
     assert.equal(existsSync(sharedSnapshotDir), true, 'evictRunWarmPool must defer snapshot removal while sessions are active')
-
     await s1.close()
-    assert.equal(existsSync(sharedSnapshotDir), true, 'snapshot stays alive while s2 & s3 hold leases')
+    assert.equal(existsSync(sharedSnapshotDir), true, 'snapshot stays alive while s2 holds a lease')
     await s2.close()
-    assert.equal(existsSync(sharedSnapshotDir), true, 'snapshot stays alive while s3 holds lease')
-    await s3.close()
     assert.equal(existsSync(sharedSnapshotDir), false, 'snapshot is deleted immediately once final active lease releases')
 
-    // Part B: Warm pool disabled (KOVO_WARM_WORKERS=0) — two runs remain isolated; same runId shares one snapshot across openSession & run().
-    const warmEnv = withEnv({ KOVO_WARM_WORKERS: '0' })
-    t.after(() => warmEnv[Symbol.dispose]())
-
+    // Part B: two runs remain isolated; same runId shares one snapshot across openSession & run().
     const reposDir2 = join(work, 'repos-cold')
     mkdirSync(join(reposDir2, 'acme', 'web'), { recursive: true, mode: 0o755 })
     writeFileSync(join(reposDir2, 'acme', 'web', 'main.ts'), 'export const cold = true\n', { mode: 0o644 })

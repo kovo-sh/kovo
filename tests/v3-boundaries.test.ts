@@ -130,8 +130,8 @@ test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 
   const reposMount = (inspect.Mounts as Array<{ Destination: string; RW: boolean }>).find(m => m.Destination === '/repos')
   assert.ok(reposMount, '/repos must be mounted')
   assert.equal(reposMount.RW, false, '/repos must be read-only')
-  // Session mounts = repos + host-owned PTC/IPC plumbing, each with the manifest's RW policy (no extra host paths).
-  const sessionMounts = [MOUNTS.repos, MOUNTS.ptc, MOUNTS.ipc].map(m => [m.target, !m.readonly]).sort()
+  // Session mounts = repos + host-owned IPC plumbing, each with the manifest's RW policy (no extra host paths).
+  const sessionMounts = [MOUNTS.repos, MOUNTS.ipc].map(m => [m.target, !m.readonly]).sort()
   const actualMounts = (inspect.Mounts as Array<{ Destination: string; RW: boolean }>).map(m => [m.Destination, m.RW]).sort()
   assert.deepEqual(actualMounts, sessionMounts, 'only manifest session mounts may be bind-mounted')
 

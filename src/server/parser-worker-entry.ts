@@ -82,6 +82,4 @@ function serializeWorkerError(err: unknown): ComputeWorkerTaskError {
   return serializeComputeWorkerError(err)
 }
 
-// Serves `worker_threads` isolates and disposable `child_process.fork` IPC children (`R2-H-23`),
-// which isolate native crashes (e.g. SIGSEGV) and OOMs completely from the host Kovo process.
-serveComputeWorkerTasks(executeTask, { serializeError: serializeWorkerError, ipc: true })
+serveComputeWorkerTasks(executeTask, { serializeError: serializeWorkerError })

@@ -53,13 +53,6 @@ export interface AssignmentThroughputMetrics {
   turnLatencyP50: number
   turnLatencyP90: number
   containersLaunched: number
-  containersReused: number
-  containerSessions: number
-  coldContainerSessions: number
-  idleWarmContainers: number
-  warmCapacity: number
-  /** `containersReused / containerSessions` (0..1); how often a session took a warm container. */
-  containerReuseHitRate: number
   /** Warm pools retired because the run/tenant/credential-generation policy changed. */
   warmPoolPolicyRotations: number
   /** Clean bounded worker rotations enforced when an assignment hit its hard `wallClockMs` deadline. */
