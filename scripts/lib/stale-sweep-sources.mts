@@ -93,41 +93,28 @@ export function readRepo(path: string): SweptRepo {
   }
 }
 
-export interface BeaconLanding {
-  readonly commit: string
-  readonly landedAt: number
-  /** A later first-parent commit of `main` touched the script. */
-  readonly changedSince: boolean
-}
-
-/** When each beaconed script's beacon reached the first-parent history of `main`, from git alone. */
-export function beaconLandings(
-  repo: SweptRepo,
-  paths: readonly string[],
-): Map<string, BeaconLanding> {
+/**
+ * When each beaconed script's clock started, from the first-parent history of `main` alone: the landing of its beacon or
+ * the last change to the script, whichever is later. A beacon git cannot date has no entry.
+ */
+export function watchStarts(repo: SweptRepo, paths: readonly string[]): Map<string, number> {
   if (paths.length === 0) return new Map()
-  const newest = (pick: readonly string[]): Map<string, { commit: string; at: number }> => {
+  const newest = (pick: readonly string[]): Map<string, number> => {
     const log = git(repo.root, [
       ...['log', '--first-parent', '--diff-merges=first-parent', '--no-renames', '--name-only'],
-      ...['-z', '--format=%x01%H %ct', ...pick, repo.head, '--', ...paths],
+      ...['-z', '--format=%x01%ct', ...pick, repo.head, '--', ...paths],
     ]).toString('utf8')
-    const out = new Map<string, { commit: string; at: number }>()
+    const out = new Map<string, number>()
     for (const record of log.split('\x01').slice(1)) {
-      const [head = '', ...names] = record.split('\0')
-      const [commit = '', seconds] = head.trim().split(' ')
+      const [seconds, ...names] = record.split('\0')
       for (const name of names.map(n => n.replace(/^\n/, '')))
-        if (name && !out.has(name)) out.set(name, { commit, at: Number(seconds) * 1000 })
+        if (name && !out.has(name)) out.set(name, Number(seconds) * 1000)
     }
     return out
   }
   const landed = newest([`-S${BEACON_TAG}`])
   const touched = newest([])
-  return new Map(
-    [...landed].map(([path, { commit, at }]) => [
-      path,
-      { commit, landedAt: at, changedSince: touched.get(path)?.commit !== commit },
-    ]),
-  )
+  return new Map([...landed].map(([path, at]) => [path, Math.max(at, touched.get(path) ?? at)]))
 }
 
 export interface SystemSources {
