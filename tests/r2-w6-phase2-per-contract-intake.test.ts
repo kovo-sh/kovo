@@ -16,6 +16,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -259,7 +260,7 @@ test('the live run threads the class from the sink and the store into the review
         close: async () => undefined,
         spendUsd: () => 0,
       })),
-    graph.signal,
+    brandPhase2AbortSignal(graph.signal),
   )
   assert.ok(review !== null)
   await review
