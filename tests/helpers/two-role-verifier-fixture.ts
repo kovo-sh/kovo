@@ -691,7 +691,12 @@ export async function openTwoRoleRun(
             a,
           ),
       })
-      sources.bind({ repoRoot: repoDir, plane: hostPlane, routeLedger })
+      sources.bind({
+        repoRoot: repoDir,
+        plane: hostPlane,
+        routeLedger,
+        spillRouteCoverage: () => {},
+      })
       const emitters = new Map<string, SourceLeadEmitter>()
       const emitterOf = (workerId: string): SourceLeadEmitter => {
         const emitter =

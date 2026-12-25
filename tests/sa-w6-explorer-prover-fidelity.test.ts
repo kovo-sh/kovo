@@ -91,7 +91,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
   const { ledger } = routeLedger()
   const sourceRoutes = new SourceRouteSink()
   const plane = { hostDir, mountedAt: '/kovo-shared' }
-  sourceRoutes.bind({ repoRoot, plane, routeLedger: ledger })
+  sourceRoutes.bind({ repoRoot, plane, routeLedger: ledger, spillRouteCoverage: () => {} })
   const cuts: number[] = []
   const board = new SwarmBoard(n => void cuts.push(n))
   const emitter = new SourceLeadEmitter({

@@ -197,7 +197,7 @@ describe('board acquittals', () => {
       onAnomaly: () => {},
     })
     const plane = { hostDir: join(repoRoot, 'shared'), mountedAt: '/kovo-shared' }
-    sources.bind({ repoRoot, plane, routeLedger })
+    sources.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
     const rows: LeadWireRow[] = []
     const host = boardLeadHost({
       repoRoot: () => repoRoot,

@@ -90,7 +90,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     ],
     onAnomaly: a => postWireFactLead(sink, a),
   })
-  sourceRoutes.bind({ repoRoot: root, plane: hostPlane, routeLedger })
+  sourceRoutes.bind({ repoRoot: root, plane: hostPlane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
   const run = (workerId: string, ...argv: string[]) => {
     const emitter =
