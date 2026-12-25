@@ -24,7 +24,7 @@ export interface EnvelopeStubs {
   readonly armIdentityOf: (exchangeId: string) => SealedHopPlanes['armIdentity']
 }
 
-const UNSTAMPED_HOPS: EnvelopeStubs = {
+export const UNSTAMPED_HOPS: EnvelopeStubs = {
   hostOrder: () => ({ sentOrder: null, doneOrder: null }),
   wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
   armIdentityOf: NO_ARM_IDENTITY,

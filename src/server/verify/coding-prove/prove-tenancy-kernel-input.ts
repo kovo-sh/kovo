@@ -117,9 +117,9 @@ export function tenancyBindingLedgerOf(
       plaintext: victimCanary,
       readback: plantedReadback.exchangeId,
     })
-  const byteBodies = round.exchanges.filter(e => e.wireRequestBody !== undefined).length
-  if (byteBodies > 0 && claims.some(c => c.kind === 'id_lineage' || c.kind === 'planted_row_custody'))
-    core.onCounter?.(LEDGER_WIRE_BODY_SCANNED, byteBodies)
+  const sealedBodies = round.exchanges.filter(e => e.wireRequestBody !== undefined).length
+  if (sealedBodies > 0 && claims.some(c => c.kind === 'id_lineage' || c.kind === 'planted_row_custody'))
+    core.onCounter?.(LEDGER_WIRE_BODY_SCANNED, sealedBodies)
   return sealHostBindingLedger({ kind: 'live', source: { round, personas }, claims })
 }
 

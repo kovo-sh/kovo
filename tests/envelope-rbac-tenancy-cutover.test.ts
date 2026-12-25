@@ -6,6 +6,16 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import {
+  newSettlementPlan,
+  type JudgePort,
+} from '../src/server/verify/coding-prove/projector/sealed-settlement.ts'
+import {
+  settleProveIntraTenantRbac,
+  type ProveRbacSettlementDeps,
+} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   ROUND_ENVELOPE_SEALED,
@@ -16,7 +26,13 @@ import {
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { LEDGER_WIRE_BODY_SCANNED } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
-import { bearerArmIdentityStamp, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import {
+  bearerArmIdentityStamp,
+  boundRoleWitnessTestPort,
+  NO_SMALL_DOMAIN_K6,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
+import { stubRoundEnvelope, UNSTAMPED_HOPS } from './helpers/stub-round-envelope.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -57,6 +73,82 @@ test('an injected witness carries the planes sealed with the round; one the seal
   )
   assert.throws(() => sealedWitnessPlanesOf(sealRoundEnvelope(core, state), 'prior'), /prior/)
   assert.throws(() => sealedFactReader(envelope)('prior'), /outside the sealed round envelope/)
+})
+
+test('each RBAC judgment seals the round in its own turn: custody refuted after the last send reaches the kernel', async () => {
+  const hop = (id: string, seq: number, actor: string, status: number, roleTag?: string) =>
+    ({
+      ...{ exchangeId: id, seq, origin: ORIGIN, method: 'GET', status, query: {} },
+      ...{ path: '/api/audit', pathAndQuery: '/api/audit', requestHeaders: {} },
+      ...{ responseHeaders: { 'content-type': 'application/json' }, responseBody: '{"id":"a1"}' },
+      ...{ responseJson: { id: 'a1' }, usedHandles: [], actorPersona: actor },
+      actorTenant: actor === 'anonymous' ? null : 'org-a',
+      actorRole: actor === 'anonymous' ? null : actor === 'ada' ? 'admin' : 'member',
+      credentialFingerprint: actor === 'anonymous' ? null : `fp-${actor}`,
+      ...(roleTag ? { roleTag } : {}),
+    }) as unknown as RecordedProveExchange
+  const exchanges = [
+    hop('ctl', 1, 'ada', 200, 'privilegedControl'),
+    hop('anon', 2, 'anonymous', 401),
+    hop('prb', 3, 'mia', 200, 'probe'),
+  ]
+  const infoOf = (id: string) => ({
+    ...{ id, tenant: id === 'anonymous' ? null : 'org-a' },
+    role: id === 'ada' ? 'admin' : 'member',
+  })
+  let reason: 'fact_log_unbound' | 'exchange_unrecorded' = 'fact_log_unbound'
+  let seals = 0
+  const seen: unknown[] = []
+  const kernel = createKernel()
+  const deps: ProveRbacSettlementDeps = {
+    kernel,
+    personas: [infoOf('ada'), infoOf('mia')],
+    personaInfoOf: infoOf,
+    credentialFingerprintOf: p => `fp-${p}`,
+    roleWitnesses: boundRoleWitnessTestPort(() => []),
+    ensureAnonControl: async () => undefined,
+    scriptGuardAnchor: null,
+    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
+    onCounter: () => undefined,
+    factLogSeqOf: () => null,
+    memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
+    smallDomainK6: NO_SMALL_DOMAIN_K6,
+    originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test' }),
+    sealEnvelope: (_onCounter, witnessIds) => {
+      seals++
+      const wireAuthCustodyOf = () => ({ kind: 'unprojected' as const, reason })
+      return stubRoundEnvelope(exchanges, { ...UNSTAMPED_HOPS, wireAuthCustodyOf }, witnessIds)
+    },
+  }
+  const port: JudgePort = {
+    kernel: {
+      ...kernel,
+      evaluateIntraTenantRbac: input => {
+        seen.push((input.probeExchange as { wireAuthCustody?: unknown }).wireAuthCustody)
+        return kernel.evaluateIntraTenantRbac(input)
+      },
+    },
+    kernelSnapshots: deps.kernelSnapshots,
+    onCounter: undefined,
+  }
+  const judge = await settleProveIntraTenantRbac(
+    newSettlementPlan(port),
+    deps,
+    exchanges,
+    { oracle: 'intra_tenant_rbac', script: '' },
+    undefined,
+    undefined,
+    [],
+  )
+  assert.equal(seals, 0, 'preparation holds no envelope across its sends')
+  assert.equal(judge(port).confirmed, false)
+  reason = 'exchange_unrecorded'
+  judge(port)
+  assert.equal(seals, 2)
+  assert.deepEqual(seen, [
+    { kind: 'unprojected', reason: 'fact_log_unbound' },
+    { kind: 'unprojected', reason: 'exchange_unrecorded' },
+  ])
 })
 
 const PERSONAS: readonly LoopbackPersona[] = [

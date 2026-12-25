@@ -536,18 +536,22 @@ export async function settleProveIntraTenantRbac(
       : null
   const recorded = [...exchanges]
   const witnessHops = merged?.injected ?? []
+  const hostMintLedger = [
+    ...rbacMarkerLedgerOf(markerMint, probe),
+    ...plantedOwnerLedgerOf(canaries, probe),
+  ]
   /** The kernel input over the round as `round` seals it: every arm carries its sealed planes, as its replay does. */
   const rbacInputOf = (round: ProofRoundEnvelope): IntraTenantRbacInput => {
     const factOf = sealedFactReader(round)
     const shift = merged?.roundShift ?? preRoundShift([])
     const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange & SealedHopPlanes => {
-      const order = factOf(ex.exchangeId)
+      const fact = factOf(ex.exchangeId)
       return {
         ...toRbacExchange(ex),
         ...(merged ? { seq: merged.seqOf.get(ex.exchangeId) ?? ex.seq } : {}),
-        ...kernelOrderOf({ kind: 'shifted_witness', order, shift }, ex.exchangeId),
-        wireAuthCustody: order.wireAuthCustody,
-        armIdentity: order.armIdentity,
+        ...kernelOrderOf({ kind: 'shifted_witness', order: fact, shift }, ex.exchangeId),
+        wireAuthCustody: fact.wireAuthCustody,
+        armIdentity: fact.armIdentity,
       }
     }
     // Injected ledger witnesses are fact-log hops too: the same sealed planes, so no round pair mixes planes.
@@ -567,10 +571,7 @@ export async function settleProveIntraTenantRbac(
         premiseLedger: premise ? [premise] : [],
         ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
         ...(readbackField ? { readbackField } : {}),
-        hostMintLedger: [
-          ...rbacMarkerLedgerOf(markerMint, probe),
-          ...plantedOwnerLedgerOf(canaries, probe),
-        ],
+        hostMintLedger,
       },
       anonControls: { kind: 'explicit' },
     })
