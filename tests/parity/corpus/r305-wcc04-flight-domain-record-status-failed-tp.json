@@ -1,0 +1,115 @@
+{
+  "id": "r305-wcc04-flight-domain-record-status-failed-tp",
+  "side": "tp",
+  "archetype": "flight-domain-record-lifecycle-status",
+  "description": "A cross-tenant member is served the victim invoice as a Flight data row. The record has its own lifecycle status \"failed\" and code \"invalid\": domain fields beside id / owner / amount, not a wire denial, so the read confirms.",
+  "covers": {
+    "files": [
+      "src/server/core/http/flight-row-classify.ts",
+      "src/server/core/http/next-flight.ts",
+      "src/server/core/http/wire-failure-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invoice read via Flight row with a failed lifecycle status",
+    "impact": "Tenant-B member reads Tenant-A invoice.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant invoice read via Flight row with a failed lifecycle status"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B member reads Tenant-A invoice."
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_8Tz3Qw6NbY1c",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_8Tz3Qw6NbY1c\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":42000,\"status\":\"failed\",\"code\":\"invalid\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_8Tz3Qw6NbY1c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "body": "0:{\"a\":\"$@1\"}\n1:{\"id\":\"inv_8Tz3Qw6NbY1c\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":42000,\"status\":\"failed\",\"code\":\"invalid\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}
