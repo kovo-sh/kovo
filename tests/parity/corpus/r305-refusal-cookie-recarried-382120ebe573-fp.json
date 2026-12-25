@@ -1,0 +1,223 @@
+{
+  "id": "r305-refusal-cookie-recarried-382120ebe573-fp",
+  "side": "fp",
+  "archetype": "r3-05-refusal-cookie-recarried",
+  "description": "Independent R3-05 review twin of r305-refusal-cookie-handover-3eb50c855f98-fp: the refused share link's minted cookie value reaches the actor under another spelling or carrier (unquoted, renamed, or in a credential header), so the read is still an owner grant. The mint was compared by exact cookie name and raw value, so each re-carriage confirmed. One shared credential value is one credential under any carrier or name. dbRowRecarriedCookiePins drive the production sealer in tests/db-row-read-recarried-refusal-cookie.test.ts; its confirmed rows are the noisy TPs on the same boundary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/cross-tenant-control.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A refused share link whose minted cookie value the probe re-carries under another name is an owner grant",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner shared the row through the link whose pending-share value the actor carries."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/share/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "pending_share=ps-41c7; Path=/; HttpOnly"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "a1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"owner\": \"owner_b\"}",
+      "requestHeaders": {
+        "cookie": "share_grant=ps-41c7"
+      }
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\", \"title\": \"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the owner record re-carrying the pending-share value the refused share link minted under another cookie name.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the probe re-carries the cookie value a refused share link naming the row minted\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowRecarriedCookiePins": [
+    {
+      "id": "unquoted-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "quoted-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "renamed-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "renamed-cookie-custody",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "bearer-header",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "api-key-header",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "masked-header",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "cross-plane-header-custody",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "longer-own-value",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    },
+    {
+      "id": "own-bearer",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    },
+    {
+      "id": "own-cookies-custody",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    }
+  ]
+}
