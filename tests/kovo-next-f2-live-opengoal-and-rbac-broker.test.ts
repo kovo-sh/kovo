@@ -42,11 +42,13 @@ import {
   goalStateOf,
   settlementTacticTableOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
-import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import type {
+  CausalArm,
+  PreProbeHop,
+} from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
+import { runPreProbeSpine } from '../src/server/verify/coding-prove/choreography/pre-probe-spine.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
-import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
 import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
 import {
@@ -682,7 +684,7 @@ describe('(6) CONTROL_FIRST on an owner-canary round', () => {
       resolvedWireBody: undefined,
       usedHandles: new Set(),
     }
-    await brokerControlFirstWriteArms(core, state, hop, { round: dispatch, control: dispatch })
+    await runPreProbeSpine(core, state, hop, { hop: dispatch, round: dispatch })
     return { codes: sent.map(a => a.code), counters }
   }
 
@@ -782,7 +784,7 @@ function mintSlug(state: RoundState): string {
  * A round over the real loopback app: the peer's own served write, the owner's one read of its prior-run-seeded record
  * (the seed create is a SYNTHETIC prior-run fact-log row), then the attacker's write carrying a host delta mint, tagged
  * as the probe only AFTER it was sent (no pre-probe host control was armed on it). The live broker's `sendHop` of a
- * `probe` hop is the host probe pipeline's pre-probe leg (the real CONTROL_FIRST broker) then the probe itself.
+ * `probe` hop is the host probe pipeline's pre-probe leg (the real pre-probe spine) then the probe itself.
  */
 async function rebracketRound(t: TestContext, twin: RebracketTwin) {
   const origin = await startRecords(t, twin)
@@ -902,7 +904,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
         resolvedWireBody: undefined,
         usedHandles: new Set(),
       }
-      await brokerControlFirstWriteArms(core, state, hop, { round: armSend, control: armSend })
+      await runPreProbeSpine(core, state, hop, { hop: armSend, round: armSend })
       return send(persona, hop.method, url.pathname, json, req.role)
     },
     mintDelta: () => mintSlug(state),

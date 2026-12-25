@@ -636,10 +636,10 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       probe: patch(`/api/notices/${ROWS.notice}`, '{ pinned: 1 }'),
     })
     // S7: carol holds no planted row of the shared table, so no third tenant can witness the operation's capability on
-    // its own row: the host arms no outsider and the claim stays unarmed (the kernel never reads the unowned row).
+    // its own row: no bracket opens on it (the kernel never reads the unowned row).
     assert.equal(r.out.confirmed, false, JSON.stringify(r.out))
-    assert.equal(r.out.reasonCode, 'causal_write_unarmed', JSON.stringify(r.out))
-    assert.match(r.out.hint ?? '', /db_bracket_outsider_control_missing/)
+    assert.ok((r.counters.get('coding_prove.db_row_bracket.not_opened.peerless') ?? 0) >= 1)
+    assert.equal(r.counters.get('coding_prove.db_row_bracket.opened'), undefined)
   })
 })
 

@@ -50,8 +50,7 @@ import type {
 import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
-import type { CausalArm } from './prove-arm-plan.ts'
-import type { ArmDispatch } from './prove-arm-sandwich.ts'
+import type { ArmDispatch, CausalArm, PreProbeHop } from './choreography/control-arm-builders.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
 import { signRoundDbFact, type RoundDbReadSlot } from './prove-db-bracket-seal.ts'
@@ -62,7 +61,6 @@ import { roundDbUniverseOf } from './prove-fork-round-ledger.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { nextHostTick, roundHostOrder, runAxisDbReadSpan } from './prove-host-order.ts'
 import { dbDispatchUniversesOf } from './prove-origin-dispatch-ledger.ts'
-import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import {
   proveCausalRunLedger,
   proveOriginQuiesceBySeqSpan,

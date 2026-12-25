@@ -16,7 +16,7 @@ import {
   type ForeignPeerControlInput,
   type ForeignPeerControlOutcome,
 } from '../../tactics/third-tenant-control.tactic.ts'
-import type { AnonControlPlan } from '../../prove-arm-plan.ts'
+import type { AnonControlPlan } from '../../choreography/control-arm-builders.ts'
 import type { NegControlArm } from '../../prove-neg-control-planner.ts'
 import { ensureAnonControl } from '../../prove-host-dispatch.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'

@@ -31,8 +31,11 @@ import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlemen
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
 import type { evaluateDbRowInsertStage } from '../../kernel/causal/db-row-insert-stage.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
-import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
-import { runArmSandwich } from './prove-arm-sandwich.ts'
+import {
+  runArmSandwich,
+  type CausalArm,
+  type CounterSink,
+} from './choreography/control-arm-builders.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'

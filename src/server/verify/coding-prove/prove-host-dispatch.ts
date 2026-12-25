@@ -1,6 +1,6 @@
 /**
  * Prove-host wire dispatch (`layer: verify`): one brokered `kovo.http` exchange (mint substitution on
- * egress, scope pinning, custody stamping, round recording, host pre-probe causal arms via `brokerPreProbeArms` on a
+ * egress, scope pinning, custody stamping, round recording, host pre-probe causal arms via `runPreProbeSpine` on a
  * `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
@@ -81,12 +81,17 @@ import { brokerHopPreWindow, sealDbBracketOnProbeArrival } from './prove-host-di
 import type { PreparedExchange, SentExchange } from './prove-prepared-exchange.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
-import type { ControlFirstDispatch } from './prove-control-first-arms.ts'
+import type { PreProbeLanes } from './choreography/pre-probe-spine.ts'
+import {
+  ANY_ANON_CONTROL,
+  type AnonControlPlan,
+  type ArmDispatch,
+  type CausalArm,
+} from './choreography/control-arm-builders.ts'
 import {
   captureRenderSweepTwinsBeforeWrite,
   roundRenderSweepOf,
 } from './prove-browser-exec-settlement.ts'
-import type { ArmDispatch } from './prove-arm-sandwich.ts'
 import {
   roundEphemeralJarSessionKey,
   type RoundEphemeralJarClass,
@@ -100,7 +105,6 @@ import {
   acquireSurfaceCsrfPreWindow,
   anonControlJarOf,
 } from './choreography/csrf-surface-custody.ts'
-import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
 import { custodyMintsOf, type RoundState } from './prove-round-state.ts'
 import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
@@ -714,22 +718,6 @@ function hostAnonControlArmDispatch(
 }
 
 /**
- * The CONTROL_FIRST arm sends of a probe hop (`kovo.http` or a claimed page probe alike): persona arms (owner re-reads,
- * the third-tenant peer) on the round's own jar, where the personas' sessions live; the anonymous control on the
- * isolated `control` jar ({@link hostAnonControlArmDispatch}).
- */
-export function hostControlFirstDispatch(
-  core: ProveHostCore,
-  state: RoundState,
-  dialSource: HopDialSource,
-): ControlFirstDispatch {
-  return {
-    round: hostArmDispatch(core, state, 'round', dialSource),
-    control: hostAnonControlArmDispatch(core, state, dialSource),
-  }
-}
-
-/**
  * The round's pre-probe arm sends: an anonymous arm on the isolated `control` jar ({@link hostAnonControlArmDispatch}),
  * a persona arm on `personaJar` (the round's own jar for a `kovo.http` hop; a live page round's `control` jar).
  */
@@ -743,6 +731,17 @@ export function hostPreProbeArmDispatch(
   const persona = hostArmDispatch(core, state, personaJar, dialSource)
   return arm => (arm.persona === ANONYMOUS_PERSONA ? anon(arm) : persona(arm))
 }
+
+/** The pre-probe spine's lanes for a probe hop whose own persona arms ride `personaJar`. */
+export const hostPreProbeLanes = (
+  core: ProveHostCore,
+  state: RoundState,
+  personaJar: 'round' | RoundEphemeralJarClass,
+  dialSource: HopDialSource,
+): PreProbeLanes => ({
+  hop: hostPreProbeArmDispatch(core, state, personaJar, dialSource),
+  round: hostPreProbeArmDispatch(core, state, 'round', dialSource),
+})
 
 /**
  * The post-probe (or delete's pre-probe) anonymous control of one recorded probe. A `kovo.ws` probe's control is an

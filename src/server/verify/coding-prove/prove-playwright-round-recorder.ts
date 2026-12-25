@@ -22,8 +22,8 @@
  * (`prove-diff.ts`). Hook 1 (`beforeSend`): the first state-changing hop a `kovo.diff` probe phase claims
  * (`claimDiffProbeHop`, shared with the dispatcher's script hops) IS the round's probe (a browser hop carries no script
  * role field: its phase is its role), so the staged slots bind and the round's host-brokered pre-probe arms
- * (`brokerPreProbeArms`, e.g. a tenancy delete's same-object anonymous control, then the canary-less tenancy write's
- * CONTROL_FIRST arms, `brokerControlFirstWriteArms`, exactly as a `kovo.http` probe hop) are sent on the credential-free
+ * (`runPreProbeSpine`, e.g. a tenancy delete's same-object anonymous control and the canary-less tenancy write's
+ * CONTROL_FIRST arms, exactly as a `kovo.http` probe hop) are sent on the credential-free
  * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis. Every
  * unsafe page hop first warms that `control` jar (`acquireSurfaceCsrfPreWindow`, the very warm-up a `kovo.http` hop
  * runs), so an anonymous arm presents the anonymous principal's own anti-forgery pair, never the prober's.
@@ -64,11 +64,10 @@ import {
   noteDiffArmUnrecordedPageHop,
   recordDiffArmPageHop,
 } from './prove-diff.ts'
-import { hostControlFirstDispatch, hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
+import { hostPreProbeLanes } from './prove-host-dispatch.ts'
 import { commitRoundExchange, onRoundJarRotated } from './prove-round-exchange-ledger.ts'
 import { nextHostTick } from './prove-host-order.ts'
-import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
-import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
+import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
 import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
 import {
   drainPageCreateLanding,
@@ -193,21 +192,13 @@ async function beforeProbePageHop(
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = { ...request, role: 'probe' }
   // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms (`s2PostProbe` is read at settlement for a page probe).
-  const control = hostPreProbeArmDispatch(core, state, 'control', inherit)
+  const lanes = hostPreProbeLanes(core, state, 'control', inherit)
   // CONTROL_FIRST parity with a `kovo.http` probe hop: a canary-less tenancy write / delete page probe gets the same
-  // pre-probe anonymous / third-tenant controls and owner re-reads (persona arms on the round jar, where the personas'
+  // pre-probe anonymous / third-tenant controls and owner reads (`lanes.round`: the round jar, where the personas'
   // sessions live: the claimed page itself rides its probe phase's fork), so its settlement never exits
   // `control_first_anon_missing` for want of them.
-  const arms = async (): Promise<void> => {
-    await brokerPreProbeArms(core, state, pre, control)
-    await brokerControlFirstWriteArms(
-      core,
-      state,
-      pre,
-      hostControlFirstDispatch(core, state, inherit),
-    )
-  }
-  await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP, dial)
+  const arms = (): Promise<void> => runPreProbeSpine(core, state, pre, lanes)
+  await bracketDbRowPreWindow(core, state, pre, signal, arms, lanes.hop, UNPLANTED_HOP, dial)
 }
 
 /** The round tap a live page of `state` living on `page` binds (`jar: 'round'`). */

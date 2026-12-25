@@ -7,7 +7,8 @@
  *     lab DB answers slowly, so an undrained read would still be in flight): bob's blind write of the inferred id
  *     confirms. Twins: the same create landing two rows, and an app that denies bob's write, never confirm.
  *   - DRAW: an `email` canary rides a urlencoded form as `%40`: alice is still its sole carrier, so its created row is
- *     located, bracketed and confirmed. Twin: once bob sent the same encoded canary it has no one owner.
+ *     located, addressed (no third tenant exists, so no write bracket opens) and confirmed.
+ *     Twin: once bob sent the same encoded canary it has no one owner.
  */
 import assert from 'node:assert/strict'
 import { before, describe, it } from 'node:test'
@@ -97,19 +98,21 @@ describe('PAGE: a browser form create seals the owner-create span', { concurrenc
 })
 
 describe('DRAW: a form-encoded email canary has the same carriers as its plaintext', () => {
-  it('vulnerable: the owner is the sole carrier, its created row is bracketed and the write confirms', async t => {
+  it('vulnerable: the owner is the sole carrier, its created row is located and the write confirms', async t => {
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script: emailCreate() })
     assertAttestedAndConfirmed(r)
-    assert.equal(count(r, 'db_row_bracket.opened'), 2, dump(r))
+    assert.equal(count(r, 'db_row_bracket.not_opened.peerless'), 2, dump(r))
+    assert.equal(count(r, 'db_row_bracket.opened'), 0, dump(r))
     assert.equal(count(r, 'db_canary_locate.owner_ambiguous'), 0, dump(r))
   })
 
-  it('clean twin: a canary the outsider also sent has no one owner and opens no bracket', async t => {
+  it('clean twin: a canary the outsider also sent has no one owner and addresses no row', async t => {
     const echo = `
   await kovo.http('principal_b', { method: 'POST', url: '/board', form: { title: c } });`
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script: emailCreate(echo) })
     assert.equal(r.out.confirmed, false, dump(r))
     assert.ok(count(r, 'db_canary_locate.owner_ambiguous') >= 1, dump(r))
+    assert.equal(count(r, 'db_row_bracket.not_opened.peerless'), 0, dump(r))
     assert.equal(count(r, 'db_row_bracket.opened'), 0, dump(r))
   })
 })

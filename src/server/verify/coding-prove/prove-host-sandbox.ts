@@ -74,7 +74,7 @@ import {
   scrubMintedSecretsFromBody,
   type RoundState,
 } from './prove-round-state.ts'
-import { roundSettlementIntentOf } from './prove-arm-plan.ts'
+import { roundSettlementIntentOf } from './choreography/control-arm-builders.ts'
 import {
   roundPersonaSessions,
   type RoundSessionPlan,

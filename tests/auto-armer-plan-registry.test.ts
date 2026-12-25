@@ -19,7 +19,7 @@ import {
   resolveAutoArmerPlan,
 } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
 import type { SettlementArm } from '../src/server/verify/coding-prove/auto-armer/types.ts'
-import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import {
   newRoundOrderClock,
   nextHostTick,

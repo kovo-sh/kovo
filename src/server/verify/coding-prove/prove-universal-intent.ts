@@ -17,9 +17,12 @@
 import { normStr } from '../../kernel/support/tenant-identity.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { HopSettlementIntent, TenancyHopMode } from './prove-arm-plan.ts'
+import type {
+  HopSettlementIntent,
+  PreProbeHop,
+  TenancyHopMode,
+} from './choreography/control-arm-builders.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'

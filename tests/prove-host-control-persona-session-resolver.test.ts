@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`) pin for `systemic-18f66e4d29` (2): a host-synthesized persona control on the round jar
- * (`sendHostControl` via `hostControlFirstDispatch(...).round`) rides the round's ONE per-persona session resolver
+ * (`sendHostControl` via `hostPreProbeLanes(...).round`) rides the round's ONE per-persona session resolver
  * (`state.personaSessionOf`), never the raw `state.session`. In a session-ending temporal-revocation round the shared
  * revoker `owner` rides the plain round jar (`r1:1`) while the round session is the subject's upstream login
  * (`upstream-login:r1:1`). Clean twins: a session-preserving round keeps `r1:1` for every persona, and an anonymous
@@ -8,13 +8,13 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import type { CausalArm } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { ROUND_DIAL } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   dispatchPreparedExchange,
-  hostControlFirstDispatch,
+  hostPreProbeLanes,
   prepareExchange,
 } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
@@ -77,14 +77,14 @@ test('a revoker host control rides state.personaSessionOf, not the divergent rou
   const jar = `r1:1@${h.core.roundNamespace}`
   assert.equal(h.state.session, `upstream-login:${jar}`)
   assert.equal(h.state.personaSessionOf('owner'), jar)
-  await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).round(arm('owner'))
+  await hostPreProbeLanes(h.core, h.state, 'round', ROUND_DIAL).round(arm('owner'))
   assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: jar })
 })
 
 test('clean twin: a session-preserving round control keeps the one round jar', async () => {
   const h = harness(undefined)
   await subjectReadsFirst(h)
-  await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).round(arm('owner'))
+  await hostPreProbeLanes(h.core, h.state, 'round', ROUND_DIAL).round(arm('owner'))
   const jar = `r1:1@${h.core.roundNamespace}`
   assert.equal(h.state.session, jar)
   assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: jar })
@@ -93,7 +93,7 @@ test('clean twin: a session-preserving round control keeps the one round jar', a
 test('clean twin: an anonymous control stays on its isolated ephemeral control jar', async () => {
   const h = harness('temporal_revocation')
   await subjectReadsFirst(h)
-  await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).control(arm('anonymous'))
+  await hostPreProbeLanes(h.core, h.state, 'round', ROUND_DIAL).hop(arm('anonymous'))
   const anon = h.sessions.filter(s => s.persona === 'anonymous')
   assert.ok(anon.length > 0, JSON.stringify(h.sessions))
   for (const s of anon) {

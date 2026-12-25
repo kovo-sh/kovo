@@ -1,11 +1,9 @@
 /**
  * pmr-aef68a1add9b (<5s, `$0`): a canary-less tenancy `delete` round has ONE pre-probe anonymous control.
  *
- * The pre-probe broker (`delete_anon_control`, `prove-pre-probe-arms.ts`) and the CONTROL_FIRST broker
- * (`prove-control-first-arms.ts`) both run on the same probe hop. When the round holds a victim custody premise (here a
- * persona's host-attested `seedMarkers`) AND a third-tenant peer control is armed, both scopes overlap: the
- * CONTROL_FIRST broker must adopt the pre-probe broker's exchange (same arm, same demand key), never send a second
- * unauthenticated destructive replay under its own code.
+ * A victim custody premise (here a persona's host-attested `seedMarkers`) and an armed third-tenant peer control each
+ * demand the delete's anonymous control. The pre-probe spine (`choreography/pre-probe-spine.ts`) plans it once: never a
+ * second unauthenticated destructive replay, under this or any other code.
  *
  * Loopback: real `RequestBroker`, real `HostFactLog`, untouched kernel.
  */
@@ -164,7 +162,7 @@ const steps = (trace: readonly string[] | undefined) =>
   (trace ?? []).map(line => line.split(' ').slice(1, 4).join(' '))
 
 describe('CONTROL_FIRST delete round: one anonymous control owner (pmr-aef68a1add9b)', () => {
-  it('adopts the pre-probe delete_anon_control instead of sending a second anonymous DELETE', async t => {
+  it('sends exactly one anonymous DELETE when both demands hold', async t => {
     const { out, counters } = await proveDelete(t)
     const trace = steps(out.trace)
     assert.equal(counters.get('coding_prove.control_first.armed'), 1, JSON.stringify(out.trace))
@@ -174,7 +172,8 @@ describe('CONTROL_FIRST delete round: one anonymous control owner (pmr-aef68a1ad
       `exactly one anonymous destructive replay: ${JSON.stringify(out.trace)}`,
     )
     assert.equal(counters.get('coding_prove.causal_arm.delete_anon_control.sent'), 1)
-    assert.equal(counters.get('coding_prove.causal_arm.delete_anon_control.adopted'), 1)
+    assert.equal(counters.get('coding_prove.anon_control.pre_probe'), 1)
+    assert.equal(counters.get('coding_prove.causal_arm.delete_anon_control.adopted'), undefined)
     assert.equal(counters.get('coding_prove.causal_arm.control_first_anon.sent'), undefined)
     // The single anonymous control still precedes the third-tenant peer control and the probe.
     const anon = trace.indexOf('anonymous [anon] DELETE')

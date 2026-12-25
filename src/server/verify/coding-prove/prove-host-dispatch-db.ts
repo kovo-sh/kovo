@@ -10,7 +10,8 @@
  * A fork-dialed hop runs its arms and opens no bracket (`snapshotPortOn`: the lab DB port reads the live DB only).
  * Never branches on a route, table or column.
  */
-import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
+import type { PreProbeHop } from './choreography/control-arm-builders.ts'
+import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
 import {
   bracketDbCreatePreWindow,
   sealDbCreateBracketOnArrival,
@@ -24,9 +25,8 @@ import {
 } from './prove-db-row-bracket.ts'
 import type { HopDial, HopDialSource } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { hostControlFirstDispatch, hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
+import { hostPreProbeLanes } from './prove-host-dispatch.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
-import { brokerPreProbeArms, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -38,8 +38,8 @@ export interface HopDbPreWindow {
 }
 
 /**
- * The hop's host pre-probe legs: the round's pre-probe causal arms (on the round's jar; the anonymous ones on the
- * isolated `control` jar) and its CONTROL_FIRST write arms, run inside the DB bracket's pre-window when one opens on
+ * The hop's host pre-probe legs: the round's pre-probe spine (persona arms on the round's jar, the anonymous ones on the
+ * isolated `control` jar), run inside the DB bracket's pre-window when one opens on
  * this hop (DJ-DBDIFF G1: the bracket's own anonymous replay rides the control jar, its third-tenant peer the round's).
  */
 export async function brokerHopPreWindow(
@@ -52,28 +52,15 @@ export async function brokerHopPreWindow(
 ): Promise<HopDbPreWindow> {
   // Every arm rides the hop's own universe, never the one the round ledger points at when the arm is sent.
   const inherit: HopDialSource = { kind: 'inherit', dial }
-  const arms = async (): Promise<void> => {
-    await brokerPreProbeArms(
-      core,
-      state,
-      pre,
-      hostPreProbeArmDispatch(core, state, 'round', inherit),
-    )
-    await brokerControlFirstWriteArms(
-      core,
-      state,
-      pre,
-      hostControlFirstDispatch(core, state, inherit),
-    )
-  }
-  const bracketArms = hostPreProbeArmDispatch(core, state, 'round', inherit)
+  const lanes = hostPreProbeLanes(core, state, 'round', inherit)
+  const arms = (): Promise<void> => runPreProbeSpine(core, state, pre, lanes)
   const write = await bracketDbRowPreWindow(
     core,
     state,
     pre,
     signal,
     arms,
-    bracketArms,
+    lanes.round,
     plant,
     dial,
   )

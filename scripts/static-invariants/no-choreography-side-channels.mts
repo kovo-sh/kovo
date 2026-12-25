@@ -3,7 +3,7 @@
  * (`RoundState.choreography`), and a round's transcript has one writer.
  *
  * Under `src/server/verify/coding-prove`:
- *   - a choreography module (`choreography/**`, `prove-arm-sandwich.ts`, `prove-rbac-alive-send.ts`) constructs no
+ *   - a choreography module (`choreography/**`, `prove-rbac-alive-send.ts`) constructs no
  *     `WeakMap` / `WeakSet`, whatever its key: `no-round-side-channel-weakmap.mts` can only see keys typed as a round;
  *   - `<round>.exchanges` is filled, appended to or edited in `choreography/transcript-overlay.ts` alone. A row written
  *     past it reaches the settling candidate's view but not the round's transcript (or the reverse), so a control one
@@ -18,10 +18,7 @@ import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const SCOPE = 'src/server/verify/coding-prove'
 const WRITER = `${SCOPE}/choreography/transcript-overlay.ts`
-const CHOREOGRAPHY: readonly string[] = [
-  `${SCOPE}/prove-arm-sandwich.ts`,
-  `${SCOPE}/prove-rbac-alive-send.ts`,
-]
+const CHOREOGRAPHY: readonly string[] = [`${SCOPE}/prove-rbac-alive-send.ts`]
 const MUTATORS: ReadonlySet<string> = new Set([
   'push',
   'pop',
@@ -92,7 +89,7 @@ function check(ctx: RepoInvariantContext): string[] {
 const CLEAN = {
   [WRITER]:
     'export const put = (round, e) => { round.exchanges.push(e); round.exchanges[0] = e }\n',
-  [`${SCOPE}/prove-arm-sandwich.ts`]:
+  [`${SCOPE}/choreography/control-arm-builders.ts`]:
     'export const reset = (round) => round.choreography.armDemands.clear()\n',
   // Reads, a copy that is sorted, and a memo outside the choreography modules (the round-memo rule owns those).
   [`${SCOPE}/reader.ts`]:

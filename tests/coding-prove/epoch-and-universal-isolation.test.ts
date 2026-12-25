@@ -22,11 +22,11 @@ import {
   liveSettlementBrokerPorts,
   settlementBrokersOf,
 } from '../../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
-import type { CausalArm } from '../../src/server/verify/coding-prove/prove-arm-plan.ts'
 import {
   resetSandwichLedger,
   runArmSandwich,
-} from '../../src/server/verify/coding-prove/prove-arm-sandwich.ts'
+  type CausalArm,
+} from '../../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
   CANDIDATE_TAGS_ISOLATED,

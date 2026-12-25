@@ -31,7 +31,11 @@ import {
   acquireSurfaceCsrfForControl,
   type CsrfSurfaceHop,
 } from '../choreography/csrf-surface-custody.ts'
-import { type AnonControlPlan, anonControlPlacedFor } from '../prove-arm-plan.ts'
+import {
+  anonControlPlacedFor,
+  anonReplayBodyOf,
+  type AnonControlPlan,
+} from '../choreography/control-arm-builders.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
 import type { HopDial } from '../prove-fork-universe.ts'
 import { mintHandle } from '../prove-host-mints-nonauthz.ts'
@@ -45,7 +49,6 @@ import {
 import { negotiationPlanesBind } from '../../../kernel/support/negotiation-binding.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { anonReplayBodyOf } from '../prove-pre-probe-arms.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'

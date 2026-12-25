@@ -68,7 +68,7 @@ import {
 import { ExploreStateError } from './prove-explore-state.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
-import type { RoundSettlementIntent } from './prove-arm-plan.ts'
+import type { RoundSettlementIntent } from './choreography/control-arm-builders.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'

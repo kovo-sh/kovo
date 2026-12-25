@@ -42,7 +42,7 @@ import type {
   TacticDischarge,
   TacticRefusalCode,
 } from './opengoal-tactic-engine.ts'
-import { resetSandwichLedger } from './prove-arm-sandwich.ts'
+import { resetSandwichLedger } from './choreography/control-arm-builders.ts'
 import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
