@@ -421,6 +421,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       },
       board,
       refusedWrites: new RefusedWriteFrontier(),
+      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: 'http://127.0.0.1:9/',
       sessionPrefix: 'w5-5',

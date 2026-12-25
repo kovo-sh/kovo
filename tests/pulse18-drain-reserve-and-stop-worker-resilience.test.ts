@@ -25,6 +25,7 @@ import {
   hardStopCappedDeadlineMs,
 } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   SwarmWorkerPool,
@@ -287,6 +288,7 @@ function settlementPool(deadlineMs: () => number | null) {
     llm,
     board,
     refusedWrites: new RefusedWriteFrontier(),
+    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: `${ORIGIN}/`,
     sessionPrefix: 'run-pulse18-e2',
