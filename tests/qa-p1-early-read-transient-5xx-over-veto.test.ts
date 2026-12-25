@@ -350,7 +350,11 @@ describe('R3-05 4ca798d63c clean-twin family r305_au_5xx_early_after_leaf (@kern
         )
       }
     // The family reaches the same-tenant field flip this P0 names (never a vacuous pass).
-    for (const v of ['whole_after_document', 'after_document_then_svg', 'after_document_hex_escaped'])
+    for (const v of [
+      'whole_after_document',
+      'after_document_then_svg',
+      'after_document_hex_escaped',
+    ])
       assert.ok(
         applied.some(a => a.includes(`#recall-80c9cfb65-same-tenant-field-flip-tp ${v}`)),
         v,
