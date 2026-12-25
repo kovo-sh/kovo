@@ -8,7 +8,7 @@
 import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts'
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
-import { decodedWireOf, type WireRow, type WireTarget } from './run-wire-rows.ts'
+import { decodedWireOf, namesObjectOf, type WireRow, type WireTarget } from './run-wire-rows.ts'
 
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
@@ -230,7 +230,7 @@ export function selectUnprovedExploreLeads(
         other === persona ? [] : hits.filter(refusal => refusesAskOf(refusal, hit)),
       )
       if (refusals.length === 0 || !isRefusedOnSibling(all, o, persona)) return []
-      const sameObject = refusals.some(r => r.target.objectKey === hit.target.objectKey)
+      const sameObject = refusals.some(r => namesObjectOf(r.target, hit.target))
       return [{ probe: hit.id, denials: refusals.map(r => r.id), sameObject }]
     })
     const witnessed = qualifying.find(q => q.sameObject) ?? qualifying[0]
