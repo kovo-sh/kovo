@@ -6,7 +6,7 @@
  *  2. Facade env-default functions read the live host environment at call time; explicit `env` still wins.
  *  3. The auto-pull gate runs before image-reference validation (opt-out stays a zero-Docker no-op).
  *  4. A cold `LinuxWorkerBackend` session round-trips over the NDJSON stdio channel and is reaped on close.
- *  5. Both reapers (owner-scoped `removeInactive` + stale sweep) switch on the 3-way `OwnerLiveness` verdict: `alive`
+ *  5. Both sweeps (owner-scoped + stale) apply the 3-way `OwnerLiveness` verdict: `alive`
  *     is spared, `dead` is reaped, `foreign_ns` waits for the foreign-owner TTL (never read as alive or dead).
  */
 import assert from 'node:assert/strict'

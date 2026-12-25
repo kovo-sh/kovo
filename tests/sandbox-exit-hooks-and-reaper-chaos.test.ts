@@ -136,17 +136,23 @@ describe('one exit pass reaps worker and lab containers', () => {
       assert.equal(ended.mounts.length, 2, 'the session mounts /kovo-ipc and a staged /repos')
       const worker = ended.argv.join('\n').match(/kovo-[a-f0-9-]{36}/)?.[0]
       assert.ok(worker, ended.stderr)
-      assert.deepEqual(ended.argv.toSorted(), [
-        `container rm --force --volumes ${worker} | mounted=2`,
-        'container rm --force --volumes proxy-a app-a | mounted=2',
-        `container stop --time 0 ${worker}`,
-        'container stop --time 0 proxy-a app-a',
-      ].toSorted())
+      assert.deepEqual(
+        ended.argv.toSorted(),
+        [
+          `container rm --force --volumes ${worker} | mounted=2`,
+          'container rm --force --volumes proxy-a app-a | mounted=2',
+          `container stop --time 0 ${worker}`,
+          'container stop --time 0 proxy-a app-a',
+        ].toSorted(),
+      )
       assert.ok(
         ended.argv.indexOf(`container stop --time 0 ${worker}`) <
           ended.argv.indexOf(`container rm --force --volumes ${worker} | mounted=2`),
       )
-      assert.deepEqual(ended.mounts.filter(dir => existsSync(dir)), [])
+      assert.deepEqual(
+        ended.mounts.filter(dir => existsSync(dir)),
+        [],
+      )
     })
   }
 })
