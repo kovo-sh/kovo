@@ -142,7 +142,9 @@ for (const tier of ['opus-cyber', 'fable-cyber']) {
       promptFile: '/p',
       labels: {},
     })
-    assert.equal(argv[argv.indexOf('--model') + 1], tier)
+    // An opus-cyber job's worker runs on the version-named tier of its claude-opus-5-6 pin.
+    const workerTier = tier === 'opus-cyber' ? 'opus-cyber-56' : tier
+    assert.equal(argv[argv.indexOf('--model') + 1], workerTier)
     assert.equal(argv[argv.indexOf('--expected-model') + 1], expected)
   })
 }

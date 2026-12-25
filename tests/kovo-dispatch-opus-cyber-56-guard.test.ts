@@ -65,8 +65,8 @@ describe('opus-cyber-56 research-only seat', () => {
     assert.ok(CYBER_MODELS.includes(OPUS_CYBER_56_MODEL))
     for (const m of ['opus', 'fable', OPUS_CYBER_MODEL, OPUS_CYBER_56_MODEL, 'claude-opus-5-6'])
       assert.notEqual(cyberTierFor(m), OPUS_CYBER_56_MODEL)
-    // The opus-cyber hop keeps its own tier for every expected model: the seat is explicit-only.
-    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-opus-5-6'), OPUS_CYBER_MODEL)
+    // Escalation never names the seat, but a 5-6 session's worker runs on the version-named custody tier.
+    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-opus-5-6'), OPUS_CYBER_56_MODEL)
     assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-sonnet-5-5'), OPUS_CYBER_MODEL)
     const ready = () => true
     assert.equal(

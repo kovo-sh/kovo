@@ -114,7 +114,7 @@ function cyberHop(t: TestContext, custodyModel: string, key = 'KOVO_CYBER_OPUS56
 
 test('the cyber hop argv pins the expected reviewer model', () => {
   const argv = buildReviewerArgv({ worktree: '/w', promptFile: '/p', model: 'opus-cyber' })
-  assert.equal(argv[argv.indexOf('--model') + 1], 'opus-cyber')
+  assert.equal(argv[argv.indexOf('--model') + 1], 'opus-cyber-56')
   assert.equal(argv[argv.indexOf('--expected-model') + 1], KERNEL_REVIEW_MODEL)
   assert.equal(KERNEL_REVIEW_MODEL, 'claude-opus-5-6')
   // Regular Opus keeps the same pin.

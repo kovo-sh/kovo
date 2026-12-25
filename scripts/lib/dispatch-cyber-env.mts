@@ -16,7 +16,7 @@ export const FABLE_CYBER_MODEL = 'fable-cyber'
  * The research-only OPUS56-REDTEAM-SEAT, on the same model and custody pin as `opus-cyber`: it
  * proxies NO plain alias (`base: null`), so the exit-42 hop (`cyberTierFor` / `cyberHopTier`) never names it, and
  * dispatch admits it only for `--mode research --allow-proactive-cyber` without kernel lanes
- * (dispatch-proactive-cyber.mts).
+ * (dispatch-proactive-cyber.mts). Pinned `opus-cyber` hops run under this worker tier (`cyberTierPinning`).
  */
 export const OPUS_CYBER_56_MODEL = 'opus-cyber-56'
 export const CYBER_ENV_MISSING_REASON = 'cyber-env-missing'
@@ -78,14 +78,16 @@ export const cyberBaseModel = (model: string): string | null =>
 export const cyberTierFor = (model: string): string | null =>
   CYBER_MODELS.find(m => CYBER_TIERS[m].base !== null && CYBER_TIERS[m].base === model) ?? null
 /**
- * The cyber tier whose custody runs a session pinned to `expectedModel` when the hop named `tier`: `tier` itself
- * when it defaults to that model (`opus-cyber` for `claude-opus-5-6`), else the tier that does. A model no tier
- * defaults to keeps `tier`, so its custody pin still decides (`proxy-model-mismatch` on any other model).
+ * The cyber tier whose custody runs a session pinned to `expectedModel` when the hop named `tier`. The version-named
+ * tier (`base: null`) wins, so every `claude-opus-5-6` session (coding worker and R3-05 reviewer hop alike) runs as
+ * `opus-cyber-56`. A model no tier defaults to keeps `tier`, so its custody pin still decides (`proxy-model-mismatch`
+ * on any other model).
  */
-export const cyberTierPinning = (tier: string, expectedModel: string): string =>
-  isCyberModel(tier) && CYBER_TIERS[tier].defaultModel !== expectedModel
-    ? (CYBER_MODELS.find(m => CYBER_TIERS[m].defaultModel === expectedModel) ?? tier)
-    : tier
+export const cyberTierPinning = (tier: string, expectedModel: string): string => {
+  if (!isCyberModel(tier)) return tier
+  const pinned = CYBER_MODELS.filter(m => CYBER_TIERS[m].defaultModel === expectedModel)
+  return pinned.find(m => CYBER_TIERS[m].base === null) ?? pinned[0] ?? tier
+}
 /** The one exit-42 trigger (`classifySyntheticHandoff` verdict) that takes the Tier-1.5 hop. */
 export const CYBER_HOP_REASON = 'genuine-safety-stop'
 /**
