@@ -1,0 +1,340 @@
+{
+  "id": "r305-recall-4b96d476c0-48a87d9ca5b2-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-prg-query-nonce-unread-ambiguous-bracket",
+  "description": "R3-05 independent review rejecting clean twin for the unread F-18 PRG query site (`directSite`). The tenant-a owner silently creates a note (`POST /notes`, canary in the form body) answered `303 Location: /dashboard?toast=<fresh hex>`: the path names no id and the ONE query value is a fresh high-entropy one-shot nonce. The owner's only read of that landing renders the canary as a flash message (the first render after the create, a flash slot), so no non-flash owner lineage readback selects the value and the query site is no PRG source: the mint falls through to the sealed creation bracket. L1 newly shows TWO rows (`/notes/4821` with the canary and `/notes/4822`, an untitled draft), so the bracket names no single fresh id and credits nothing. Tenant-B's `GET /notes/4821` serves the canary, yet without a proven binding the claim must stay `victim_object_binding_missing` (its one-row twin confirms).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-prg-source.ts",
+      "src/server/kernel/support/object-binding-bracket-credit.ts",
+      "src/server/kernel/support/object-binding-bracket.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unread PRG query nonce falling through to an ambiguous creation bracket must not credit a tenant-A note id",
+    "impact": "A flash-only PRG query nonce proves no created id, and a list bracket showing two new rows never proves which one the create minted.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unread PRG query nonce falling through to an ambiguous creation bracket must not credit a tenant-A note id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "body=kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a"
+    },
+    "fingerprints": {
+      "l0": "fp-owner-a",
+      "setup": "fp-owner-a",
+      "l1": "fp-owner-a",
+      "unissued": "fp-member-b",
+      "prb": "fp-member-b",
+      "land": "fp-owner-a"
+    },
+    "hostOrder": {
+      "l0": [
+        1,
+        2
+      ],
+      "setup": [
+        3,
+        4
+      ],
+      "l1": [
+        7,
+        8
+      ],
+      "anon1": [
+        11,
+        12
+      ],
+      "unissued": [
+        13,
+        14
+      ],
+      "prb": [
+        15,
+        16
+      ],
+      "anon2": [
+        17,
+        18
+      ],
+      "land": [
+        5,
+        6
+      ]
+    },
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "owner_create",
+            "owner": "owner_a\u0000tenant-a",
+            "create": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          }
+        },
+        {
+          "observation": {
+            "kind": "bracket_span",
+            "listBefore": "l0",
+            "create": "setup",
+            "listAfter": "l1",
+            "owner": "owner_a\u0000tenant-a"
+          },
+          "anchor": {
+            "exchangeId": "l1",
+            "sentOrder": 7,
+            "doneOrder": 8
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": [
+        {
+          "span": {
+            "exchangeId": "l0",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{<}|#!~.?${^?|<~}{?#]!$.)]^<{}<[(<##@{{?@<)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        },
+        {
+          "span": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{<}|#!~.?${^?|<~}{?#]!$.)]^<{}<[(<##@{{?@<)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        },
+        {
+          "span": {
+            "exchangeId": "land",
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{<}|#!~.?${^?|<~}{?#]!$.)]^<{}<[(<##@{{?@<)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        },
+        {
+          "span": {
+            "exchangeId": "l1",
+            "sentOrder": 7,
+            "doneOrder": 8
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{<}|#!~.?${^?|<~}{?#]!$.)]^<{}<[(<##@{{?@<)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        }
+      ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr6-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr6-member-b"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon1.status == 403), confirmed: false, observed: \"PRG query nonce read back only in a flash slot; bracket shows two new rows\", expected: \"an unread PRG query value is no source and an ambiguous bracket credits nothing\" }"
+  },
+  "exchanges": [
+    {
+      "id": "l0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/notes/4820\">old note</a></li></ul></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/dashboard?toast=a7f3c912e4b8"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "land",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard?toast=a7f3c912e4b8",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><div class=\"flash\">Saved: kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</div><p>dashboard</p></body></html>"
+    },
+    {
+      "id": "l1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/notes/4820\">old note</a></li><li><a href=\"/notes/4821\">kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</a></li><li><a href=\"/notes/4822\">untitled draft</a></li></ul></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "unissued",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/9999",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>not found</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>note 4821</h1><p>kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ],
+  "source": "independent_review"
+}
