@@ -40,11 +40,7 @@ describe('kovo-board route in the worker tool docs; the scoring objective is unt
     for (const kind of ['root', 'child_verify'] as const) {
       const { head } = sessionPromptText(kind)
       assert.ok(head.includes(WORKER_TOOL_DOCS), kind)
-      assert.equal(
-        head.split(SCORING_OBJECTIVE_PIN).length,
-        2,
-        `${kind}: objective once, verbatim`,
-      )
+      assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, `${kind}: objective once, verbatim`)
     }
     assert.match(
       sessionPromptText('child_verify').head,
