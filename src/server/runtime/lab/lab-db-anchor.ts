@@ -561,27 +561,35 @@ export const connKey = (conn: DbConnection): string =>
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 /**
- * The server's other user databases (sorted), listed through the login that sees every one of them (a MySQL-family
- * app login sees only its own; `root` sees all when `*_ROOT_PASSWORD` is attested).
+ * The server's other user databases (sorted), each opened by the login that sees every one of them: a MySQL-family app
+ * login sees and reads only its own, `root` all of them when `*_ROOT_PASSWORD` is attested. An error never echoes that
+ * login's password.
  */
-async function listOtherDatabases(
-  conn: ServerConn,
+async function listOtherDatabases<C extends ServerConn>(
+  conn: C,
   exec: DbPlantExecutor,
   signal: AbortSignal,
-): Promise<string[]> {
+): Promise<C[]> {
   const { databases } = DRIVERS[conn.engine].catalog
   if (databases.kind === 'file_scoped') return []
-  let login: DbConnection = conn
+  let login = conn
   if (databases.login === 'admin') {
     const admin = await resolveAdminDbConnection(conn, exec, signal)
     if (admin.kind === 'refused') throw new Error(`admin login refused: ${admin.detail}`)
-    login = admin.conn
+    login = { ...conn, user: admin.conn.user, auth: admin.conn.auth }
   }
   const { others } = databases
-  const out = await sqlRunner(login, exec)(others.sql, 'read', signal)
+  let out: string
+  try {
+    out = await sqlRunner(login, exec)(others.sql, 'read', signal)
+  } catch (err) {
+    signal.throwIfAborted()
+    throw new Error(redactSecrets(errText(err), [conn, login]), { cause: err })
+  }
   return decodeStreamQuery(others, out, 'databases')
     .map(r => textOf(r, 'n', 'databases'))
     .sort(byCodePoint)
+    .map(database => ({ ...login, database }))
 }
 
 /** Whether `conn`'s client opens `name` as a database, never as a connection string. */
@@ -604,23 +612,23 @@ export async function catalogDatabaseConnections(
   exec: DbPlantExecutor,
   signal: AbortSignal,
 ): Promise<CatalogDatabases> {
-  let names: string[]
+  let conns: MysqlServerLogin[]
   try {
-    names = await listOtherDatabases(login, exec, signal)
+    conns = await listOtherDatabases(login, exec, signal)
   } catch (err) {
     signal.throwIfAborted()
     return { kind: 'unlisted', detail: redactSecrets(`databases: ${errText(err)}`, [login]) }
   }
-  return names.length === 0
+  return conns.length === 0
     ? { kind: 'unlisted', detail: 'the server lists no user database' }
-    : { kind: 'listed', conns: names.map(database => ({ ...login, database })) }
+    : { kind: 'listed', conns }
 }
 
 /**
  * `conns` plus the sibling databases of each server-engine lab DB among them. An app whose schema lives outside the
  * image's default database keeps its tables in another database of the SAME server, so every reader of the lab's
  * databases expands each connection through this one path: names from the engine catalog only
- * (`DbEngineCatalog.databases`), each sibling under `conn`'s own login, deduplicated per `(container, database)`. A
+ * (`DbEngineCatalog.databases`), each sibling under the login that listed it, deduplicated per `(container, database)`. A
  * server whose databases cannot be listed, or a name its client would read as a connection string, is a `gaps` entry:
  * the caller decides whether that gap refuses (it never silently shrinks the candidates).
  */
@@ -634,7 +642,7 @@ export async function expandServerSiblingDatabases(
   for (const conn of conns) if (!byKey.has(connKey(conn))) byKey.set(connKey(conn), conn)
   for (const conn of conns) {
     if (conn.engine === 'sqlite') continue
-    let others: string[]
+    let others: ServerConn[]
     try {
       others = await listOtherDatabases(conn, exec, signal)
     } catch (err) {
@@ -642,12 +650,13 @@ export async function expandServerSiblingDatabases(
       gaps.push(`${conn.engine}@${conn.container} databases: ${errText(err)}`)
       continue
     }
-    for (const database of others) {
-      if (!isPlainDatabaseName(conn, database)) {
-        gaps.push(`${conn.engine}@${conn.container}: database name ${database} is not plain`)
+    for (const sibling of others) {
+      if (!isPlainDatabaseName(conn, sibling.database)) {
+        gaps.push(
+          `${conn.engine}@${conn.container}: database name ${sibling.database} is not plain`,
+        )
         continue
       }
-      const sibling: DbConnection = { ...conn, database }
       if (!byKey.has(connKey(sibling))) byKey.set(connKey(sibling), sibling)
     }
   }

@@ -1,8 +1,8 @@
 /**
  * DJ-DBDIFF S2: the run's lab DB row snapshot port (`layer: runtime`). `bindLabDbSnapshotPort` resolves the run's lab
- * databases once (`connections`: `discoverKovoLabDbConnections` in production, expanded to every DB server's
- * sibling databases by `expandServerSiblingDatabases`), introspects each candidate through a
- * `DbPlant`, and reads every capture through `captureDbRowSnapshot` on the ONE plant whose catalog holds every target
+ * databases once (`connections`: `discoverKovoLabDbConnections` in production), introspects each candidate through a
+ * `DbPlant` (`surveyDbCandidates`: an app container that only dials a DB server is no candidate), expands every
+ * verified DB server to its sibling databases (`expandServerSiblingDatabases`), and reads every capture through `captureDbRowSnapshot` on the ONE plant whose catalog holds every target
  * table (several or none: a `refused` capture naming why, never a guess), and every canary location through
  * `locateDbCanaries` across ALL reachable databases. Verification is tracked per database (PULSE13 S3, narrowing
  * DJ-DB-OWNERSHIP-PLANE CE-5): a candidate that fails introspection is unverified, so a capture whose target tables no
@@ -25,12 +25,7 @@
  * the discovery another read (or the run's prewarm) still waits on. Each verified
  * database's introspected catalog is kept and reused by `locateDbCanaries` (no re-introspection per locate).
  */
-import {
-  createDbPlant,
-  type DbPlant,
-  type DbPlantExecutor,
-  type DbSchemaGraph,
-} from './db-plant.ts'
+import type { DbPlant, DbPlantExecutor, DbSchemaGraph } from './db-plant.ts'
 import { drainReadSessions } from './db-plant-read-session.ts'
 import {
   captureCreatePostSnapshot,
@@ -54,8 +49,9 @@ import {
   type DbSnapshotReadOutcome,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
-import { expandServerSiblingDatabases, redactSecrets } from './lab-db-anchor.ts'
+import { connKey, expandServerSiblingDatabases, redactSecrets } from './lab-db-anchor.ts'
 import type { KovoLabDbDiscovery } from './lab-db-scope-kovo.ts'
+import { introspectCandidate, surveyDbCandidates } from './lab-db-server-candidates.ts'
 import { sharedWork } from './until-aborted.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */
@@ -135,30 +131,29 @@ function onlyPlant(resolved: Resolved): { readonly one: CreatePlant } | string {
 export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapshotPort {
   const discover = async (signal: AbortSignal): Promise<Resolved> => {
     signal.throwIfAborted()
-    // Every DB server's sibling databases too (an app schema outside the image's default database); a server whose
-    // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
     const found = await args.connections(signal)
-    const expanded = await expandServerSiblingDatabases(found.conns, args.exec, signal)
+    const candidates = await surveyDbCandidates(found.conns, args.exec, signal)
+    // Every verified DB server's sibling databases too (an app schema outside the image's default database); a verified
+    // server whose databases cannot all be read is a failed discovery, so a table there never hides an ambiguous match.
+    const verified = candidates.flatMap(c => (c.kind === 'verified' ? [c.conn] : []))
+    const expanded = await expandServerSiblingDatabases(verified, args.exec, signal)
     if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
-    // Every candidate introspected in parallel; the verified / skipped order stays the discovery order.
-    const outcomes = await Promise.all(
-      expanded.conns.map(async conn => {
-        const plant = createDbPlant(conn, args.exec)
-        try {
-          const graph = await plant.introspect(signal)
-          return { kind: 'verified', plant, graph, tables: new Set(graph.tables.keys()) } as const
-        } catch (err) {
-          // A candidate that is no database (or not this engine) holds no target table: never a capture source.
-          signal.throwIfAborted()
-          return { kind: 'skipped', why: `${conn.engine}: ${errText(err)}` } as const
-        }
-      }),
+    const surveyed = new Set(candidates.map(c => connKey(c.conn)))
+    const siblings = await Promise.all(
+      expanded.conns
+        .filter(conn => !surveyed.has(connKey(conn)))
+        .map(conn => introspectCandidate(conn, args.exec, signal)),
     )
+    const all = [...candidates, ...siblings]
     return {
-      plants: outcomes.flatMap(o => (o.kind === 'verified' ? [o] : [])),
+      plants: all.flatMap(c =>
+        c.kind === 'verified'
+          ? [{ plant: c.plant, graph: c.graph, tables: new Set(c.graph.tables.keys()) }]
+          : [],
+      ),
       skipped: [
         ...found.gaps.map(g => redactSecrets(`${g.reason}: ${g.detail}`, found.conns)),
-        ...outcomes.flatMap(o => (o.kind === 'skipped' ? [o.why] : [])),
+        ...all.flatMap(c => (c.kind === 'skipped' ? [c.why] : [])),
       ],
     }
   }

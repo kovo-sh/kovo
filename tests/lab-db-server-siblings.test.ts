@@ -4,7 +4,7 @@
  *     ships only `mariadb`, so one-shot SQL (`db-plant.ts`), persistent read sessions (`db-plant-read-session.ts`) and
  *     sibling listing all resolve `mariadb` by ONE cached `--version` probe, and no rung answering throws;
  *   - sibling databases (`lab-db-anchor.ts`): `information_schema.SCHEMATA` listed through the admin login,
- *     system schemas excluded in the catalog query, sorted host-side, each sibling keeping the app login, and a
+ *     system schemas excluded in the catalog query, sorted host-side, each sibling opened by that admin login, and a
  *     failed query or refused admin `_FILE` secret is a gap (never silently fewer candidates);
  *   - startup plant (`lab-db-plant-startup.ts`): a MySQL / MariaDB server whose `*_DATABASE` holds no table is planted
  *     in its sibling database through the same expander (never a `no_tables` skip);
@@ -154,7 +154,7 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
     return rowLines(names.map(n => ({ n })))
   }
 
-  it('lists siblings via root, sorted host-side, each keeping the app login, deduplicated', async () => {
+  it('lists siblings via root, sorted host-side, each opened by root, deduplicated', async () => {
     const { exec } = lab({
       ...MARIADB_11,
       env: [`MYSQL_ROOT_PASSWORD=${ROOT_PW}`, 'MYSQL_DATABASE=appdb', 'MYSQL_USER=app'],
@@ -164,7 +164,14 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
     assert.deepEqual(out.gaps, [])
     assert.deepEqual(
       out.conns.map(c => (c.engine === 'sqlite' ? c.file : [c.database, c.user, c.auth])),
-      ['appdb', 'Zeta', 'audit', 'reports'].map(d => [d, 'app', APP.auth]),
+      [
+        ['appdb', 'app', APP.auth],
+        ...['Zeta', 'audit', 'reports'].map(d => [
+          d,
+          'root',
+          { kind: 'password_env', password: ROOT_PW },
+        ]),
+      ],
     )
   })
 
