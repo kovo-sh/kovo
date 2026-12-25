@@ -10,6 +10,10 @@ import {
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import {
+  UNSPECIFIED_CLASS,
+  factScopeOf,
+} from '../../verify/policy-corroboration/verdict-facts-shared.ts'
+import {
   leadStateLabel,
   unroutedLeadHint,
   type AcquittalOffer,
@@ -155,17 +159,22 @@ function postBoardLead(
   if (packet !== null) sources.followLead(e.seq, packet)
   const area = e.kind === 'note' && e.audience === 'lead' ? e.targetArea : targetArea
   const verified = packet === null ? '' : ` (${anchor} verified)`
+  const reviewed = `; reviewed_as=${reviewedAsOf(oracle)}`
   const next =
     route === null
       ? `; no route yet: name its request with kovo-board attach ${e.seq} --route 'METHOD /path'`
       : registerLeadRoute(sources, workerId, route, packet)
   return kind === 'posted'
-    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${next}` }
+    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${reviewed}${next}` }
     : {
         exitCode: 0,
         text: `lead already on the board as #${e.seq} (same area, route and text; not re-posted)`,
       }
 }
+
+/** The scope the source review will read a lead in: a raw fact for the poster, never a reason to refuse the lead. */
+const reviewedAsOf = (oracle: string | null): string =>
+  oracle === null ? `${factScopeOf(UNSPECIFIED_CLASS)} (no --oracle)` : factScopeOf(oracle)
 
 const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
   const { method, path } = splitLeadOperationKey(route)

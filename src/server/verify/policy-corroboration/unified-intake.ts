@@ -73,6 +73,7 @@ import {
 } from './thin-wire-effect.ts'
 import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
 import {
+  UNSPECIFIED_CLASS,
   factScopeOf,
   answersQuestion,
   asksSameQuestion,
@@ -554,8 +555,6 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
   }
 }
 
-/** The class of a board lead that names no oracle (the word the case file uses for an unstated mode). */
-const UNSPECIFIED_CLASS = 'unspecified'
 const classOfPost = ({ oracle }: BoardLeadPost): string => oracle ?? UNSPECIFIED_CLASS
 
 type PostGroup = readonly [BoardLeadPost, ...BoardLeadPost[]]
