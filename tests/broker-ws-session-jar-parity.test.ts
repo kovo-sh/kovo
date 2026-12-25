@@ -164,16 +164,20 @@ test('clean twin: an anonymous upgrade of the round carries no cookie', OPTS, as
 })
 
 for (const first of ['http', 'ws'] as const) {
-  test(`an upstream-login round opens its socket on its own login (${first} first)`, OPTS, async t => {
-    const run = await openRun(t)
-    const round = upstreamLoginSessionKey(ROUND)
-    if (first === 'http') await run.http('/api/items', round)
-    const res = await run.ws('alice', round)
-    assert.equal(res.upgradeStatus, 101)
-    assert.equal(run.last(), `sid=${ISOLATED}`)
-    assert.ok(!JSON.stringify(res).includes(ISOLATED), 'redacted')
-    await run.http('/api/items', round)
-    assert.equal(run.last(), `sid=${ISOLATED}`)
-    assert.equal(run.logins(), 1, 'both transports share one login')
-  })
+  test(
+    `an upstream-login round opens its socket on its own login (${first} first)`,
+    OPTS,
+    async t => {
+      const run = await openRun(t)
+      const round = upstreamLoginSessionKey(ROUND)
+      if (first === 'http') await run.http('/api/items', round)
+      const res = await run.ws('alice', round)
+      assert.equal(res.upgradeStatus, 101)
+      assert.equal(run.last(), `sid=${ISOLATED}`)
+      assert.ok(!JSON.stringify(res).includes(ISOLATED), 'redacted')
+      await run.http('/api/items', round)
+      assert.equal(run.last(), `sid=${ISOLATED}`)
+      assert.equal(run.logins(), 1, 'both transports share one login')
+    },
+  )
 }

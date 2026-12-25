@@ -6,38 +6,40 @@
  * Split out of `broker-ws.ts`. `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { Grant } from './broker.ts'
-import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merge.ts'
+import { mergeHopCookies } from './broker-hop-cookie-merge.ts'
 import { BrokerHttpBase } from './broker-http.ts'
 import { pinnedJarSecrets } from './broker-jar-snapshot.ts'
 import { BrokerDenied, type BrokerHttpRequest } from './broker-types.ts'
 import type { BrokerWebsocketSend } from './broker-ws.ts'
 import { wsRoundCustodyOf } from './broker-ws-prewire.ts'
 
+/** Validated host-owned credential headers, by lowercased name. */
+export type HostCredentialHeaders = ReadonlyMap<string, string>
+
 /**
  * Host-owned credential headers (vault persona frames) are not caller headers: they may carry
  * Authorization/Cookie, so they skip the forbidden-caller-header check, but they are still
  * canonicalized and wire-syntax validated (RFC 7230 token names, no CR/LF/NUL, no case dupes).
  */
-export function canonicalizeHostCredentialHeaders(
-  headers: Record<string, string>,
-): Record<string, string> {
-  const out: Record<string, string> = {}
+export function hostCredentialHeadersOf(headers: NonNullable<HeaderBag>): HostCredentialHeaders {
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(headers)) {
     const name = k.toLowerCase()
-    if (!isHttpToken(k) || hasFieldValueCtl(v) || Object.prototype.hasOwnProperty.call(out, name)) {
+    if (!isHttpToken(k) || hasFieldValueCtl(v) || out.has(name)) {
       throw new BrokerDenied('Invalid persona credential header.')
     }
-    out[name] = v
+    out.set(name, v)
   }
   return out
 }
 
 /** The host-owned credentials of one upgrade, and where each came from. */
 export interface WsUpgradeCredentials {
-  /** Lowercased credential headers, the merged `Cookie` included. */
-  readonly headers: Record<string, string>
+  /** The merged `Cookie` included. */
+  readonly headers: HostCredentialHeaders
   readonly vaultCookieNames: readonly string[]
   readonly jarCookieNames: readonly string[]
   /** The session label of the jar the upgrade rides (`null`: no jar). */
@@ -53,7 +55,7 @@ export interface WsUpgradeCredentials {
  * credential-free control of its probe.
  */
 const NO_WS_CREDENTIALS: WsUpgradeCredentials = Object.freeze({
-  ...{ headers: {}, vaultCookieNames: [], jarCookieNames: [], session: null, isolated: false },
+  ...{ headers: new Map(), vaultCookieNames: [], jarCookieNames: [], session: null, isolated: false },
   secrets: [],
 })
 
@@ -99,21 +101,22 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
       secrets,
     )
     const jar = this.getOrCreateSessionJar(hop, grant)
-    const { cookie, ...headers } = canonicalizeHostCredentialHeaders(
-      login.personaHeaders ?? vaultHeaders,
-    )
+    const headers = new Map(hostCredentialHeadersOf(login.personaHeaders ?? vaultHeaders))
     const jarCookies = [...(jar?.cookies.values() ?? [])]
     const { binding } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
-      ...{ personaCookieRaw: cookie, persona: grant.personas?.get(personaHandle), login },
+      ...{ personaCookieRaw: headers.get('cookie'), persona: grant.personas?.get(personaHandle), login },
       // A browser never attaches a `SameSite=Strict` cookie to an upgrade a cross-site page opens.
       ...{ url, isCrossOriginHop: req.originAttestation?.kind === 'host_minted_cross_site' },
       activeMethod: 'GET',
     })
+    const cookie = [...binding.mergedCookies].map(([k, v]) => `${k}=${v}`).join('; ')
+    if (cookie === '') headers.delete('cookie')
+    else headers.set('cookie', cookie)
     const sent = new Set(binding.jarCookieNames)
     secrets.push(...pinnedJarSecrets(jarCookies.filter(e => sent.has(e.cookie.name))))
     return {
-      headers: { ...headers, ...cookieHeaderOf(binding) },
+      headers,
       vaultCookieNames: binding.vaultCookieNames,
       jarCookieNames: binding.jarCookieNames,
       session: jar?.session ?? null,
@@ -122,8 +125,3 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     }
   }
 }
-
-const cookieHeaderOf = ({ mergedCookies }: HopCookieBinding): { cookie?: string } =>
-  mergedCookies.size === 0
-    ? {}
-    : { cookie: [...mergedCookies].map(([k, v]) => `${k}=${v}`).join('; ') }

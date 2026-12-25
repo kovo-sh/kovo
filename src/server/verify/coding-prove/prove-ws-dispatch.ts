@@ -110,14 +110,7 @@ export async function runProveWebsocket(
   try {
     const quiesce = await wsQuiesceOf(core, state, req.origin)
     sentOrder = nextHostTick(state)
-    res = await wsSend(
-      req.persona ?? null,
-      req,
-      quiesce,
-      exchangeId,
-      state.session,
-      state.caller,
-    )
+    res = await wsSend(req.persona ?? null, req, quiesce, exchangeId, state.session, state.caller)
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
     throw proveSendFailureOf(err, 'ws')

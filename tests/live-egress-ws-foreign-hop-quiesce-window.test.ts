@@ -11,7 +11,10 @@
 import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
-import { RUN_SESSION_CALLER, type RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
+import {
+  RUN_SESSION_CALLER,
+  type RuntimeRoundCaller,
+} from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'

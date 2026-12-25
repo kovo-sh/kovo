@@ -256,15 +256,6 @@
         ]
       }
     ],
-    "src/server/boundary/transport/broker-ws.ts": [
-      {
-        "symbol": "canonicalizeHostCredentialHeaders",
-        "binding": "out",
-        "uses": [
-          "out[name] ="
-        ]
-      }
-    ],
     "src/server/boundary/transport/canary-broker-callback.ts": [
       {
         "symbol": "normalizeIncomingHeaders",

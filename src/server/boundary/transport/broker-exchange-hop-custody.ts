@@ -15,11 +15,7 @@ import { DERIVED_JWT_HANDLE_ADMITTED_EVENT } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import {
-  resolveJarKey,
-  type SessionJar,
-  type StoredCsrfToken,
-} from './broker-jar.ts'
+import { resolveJarKey, type SessionJar, type StoredCsrfToken } from './broker-jar.ts'
 import {
   BrokerDenied,
   type BrokerHttpRequest,

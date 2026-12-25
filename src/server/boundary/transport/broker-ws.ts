@@ -36,7 +36,7 @@ import {
 import { brokerDialOf } from './live-egress-judge.ts'
 import {
   BrokerWsCredentialBase,
-  canonicalizeHostCredentialHeaders,
+  hostCredentialHeadersOf,
   type WsUpgradeCredentials,
 } from './broker-ws-upgrade-credentials.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
@@ -521,7 +521,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
               personaHandle,
             )
           : undefined
-        if (vaultHeaders) canonicalizeHostCredentialHeaders(vaultHeaders) // malformed: refused before any scope opens
+        if (vaultHeaders) hostCredentialHeadersOf(vaultHeaders) // malformed: refused before any scope opens
         effectiveOriginHeader = req.originHeader ?? cleanHeaders.origin ?? initialOrigin
         if (hasFieldValueCtl(effectiveOriginHeader))
           deny(initialOrigin, 'Invalid WebSocket Origin header.')
@@ -582,7 +582,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           vaultHeaders,
         )
         secrets.push(...credentials.secrets)
-        wsHeaders = { ...cleanHeaders, ...credentials.headers }
+        wsHeaders = { ...cleanHeaders, ...Object.fromEntries(credentials.headers) }
       },
       'rate-limit-lease': async ctx => {
         const custody = wsRoundCustodyOf(req.custody)
@@ -675,7 +675,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             runKey: wsScopeRunKey,
             url,
             outboundHeaders: wsHeaders,
-            hostAddedHeaderNames: Object.keys(credentials.headers),
+            hostAddedHeaderNames: [...credentials.headers.keys()],
             vaultCookieNames: credentials.vaultCookieNames,
             jarCookieNames: credentials.jarCookieNames,
             personaHandle: personaHandle ?? null,
