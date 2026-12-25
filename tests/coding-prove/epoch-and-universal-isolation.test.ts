@@ -458,7 +458,11 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
     (code === 'prober_listing' ? url.pathname === BASE : url.pathname.startsWith(`${BASE}/`))
 
   /** One read round whose probe demands `code`, with `replies` answering that refuter's reads in turn (then the app). */
-  async function arms(t: TestContext, code: Code, replies: readonly (number | 'drop_connection')[]) {
+  async function arms(
+    t: TestContext,
+    code: Code,
+    replies: readonly (number | 'drop_connection')[],
+  ) {
     const wire = { armed: false, reads: 0 }
     const app = itemsApp(BASE, false, req => {
       if (!wire.armed || !isRefuterRead(code, req)) return null
