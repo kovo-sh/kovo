@@ -106,7 +106,10 @@ describe('--prove CLI usage errors: one text line, or one JSON document under --
   const withJson = (argv: readonly string[]) => [...argv, '--json']
   const assertTextLine = (out: unknown, why: RegExp) => {
     assert.ok(typeof out === 'string' && out.startsWith('kovo-run: '), String(out))
-    assert.ok(!out.includes('\n') && !out.includes('{ "') && out.endsWith('Run: kovo-run --help'), out)
+    assert.ok(
+      !out.includes('\n') && !out.includes('{ "') && out.endsWith('Run: kovo-run --help'),
+      out,
+    )
     assert.match(out, why)
   }
 

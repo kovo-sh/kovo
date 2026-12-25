@@ -293,7 +293,7 @@ const isHelpFlag = (a: string): boolean => a === '--help' || a === '-h'
 function parseKovoRunCommandOrWhy(rawArgv: readonly string[]): KovoRunCommand | string {
   if (rawArgv.some(isHelpFlag)) return { kind: 'help' }
   const argv = withOracleAlias(rawArgv)
-  const out: Partial<Record<KovoRunFlag, string>> = {}
+  const out = new Map<KovoRunFlag, string>()
   let inline: string | undefined
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
@@ -307,57 +307,58 @@ function parseKovoRunCommandOrWhy(rawArgv: readonly string[]): KovoRunCommand | 
     const eq = a.indexOf('=')
     const name = eq < 0 ? a.slice(2) : a.slice(2, eq)
     if (!isKovoRunFlag(name)) return `unknown flag '--${name}'`
-    if (out[name] !== undefined) return `--${name} given twice`
+    if (out.has(name)) return `--${name} given twice`
     if (KOVO_RUN_FLAG_SPEC[name].arg === null) {
       if (eq >= 0) return `--${name} takes no value`
-      out[name] = ''
+      out.set(name, '')
       continue
     }
     if (name === 'prove' && eq < 0 && isBareProve(argv[i + 1])) {
-      out[name] = UNIVERSAL_PROVE_ORACLE // bare `--prove`: the universal witness-gated set settlement
+      out.set(name, UNIVERSAL_PROVE_ORACLE) // bare `--prove`: the universal witness-gated set settlement
       continue
     }
     const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
     if (value === undefined || value.trim() === '') return `--${name} needs a value`
     if (value.startsWith('--') || value === KOVO_RUN_INLINE_FLAG)
       return flagShapedValueError(name, value)
-    out[name] = value
+    out.set(name, value)
   }
-  const mode = kovoRunModeOf(new Set(Object.keys(out) as KovoRunFlag[]))
+  const mode = kovoRunModeOf(new Set(out.keys()))
   if (inline !== undefined && mode === 'premise') return '-e is an explore / --prove script source'
   // A flagless script run explores OR settles an inline `kovo.prove(...)` (its AST routes it): its proof-only flags are
   // checked against that route by `kovoRunRouteUsageError`, never refused before the script is read.
   const deferred = (f: KovoRunFlag): boolean =>
     mode === 'explore' && kovoRunFlagAllowsMode(f, 'prove')
-  const stray = (Object.keys(out) as KovoRunFlag[]).find(
-    f => !kovoRunFlagAllowsMode(f, mode) && !deferred(f),
-  )
+  const stray = [...out.keys()].find(f => !kovoRunFlagAllowsMode(f, mode) && !deferred(f))
   if (stray !== undefined) return strayKovoRunFlagReason(stray, mode)
-  if (out.premise !== undefined)
-    return { kind: 'premise', operation: out.premise, persona: out.as ?? null }
-  const args = out.args === undefined ? null : parseArgsJson(out.args)
+  const premise = out.get('premise')
+  if (premise !== undefined)
+    return { kind: 'premise', operation: premise, persona: out.get('as') ?? null }
+  const argsJson = out.get('args')
+  const args = argsJson === undefined ? null : parseArgsJson(argsJson)
   if (typeof args === 'string') return args
-  const parentReceiptIds = parentReceiptIdsOf(out['parent-receipt'])
+  const parentReceiptIds = parentReceiptIdsOf(out.get('parent-receipt'))
   if (typeof parentReceiptIds === 'string') return parentReceiptIds
-  const timeoutMs = timeoutMsOf(out['timeout-ms'])
+  const timeoutMs = timeoutMsOf(out.get('timeout-ms'))
   if (typeof timeoutMs === 'string') return timeoutMs
   const run = {
     inline: inline ?? null,
     args,
     timeoutMs,
-    json: out.json !== undefined,
-    mode: out.mode ?? null,
-    from: out.from ?? null,
-    op: out.op ?? null,
-    path: out.path ?? null,
-    hypothesis: out.hypothesis ?? null,
-    dryRun: out['dry-run'] !== undefined,
+    json: out.has('json'),
+    mode: out.get('mode') ?? null,
+    from: out.get('from') ?? null,
+    op: out.get('op') ?? null,
+    path: out.get('path') ?? null,
+    hypothesis: out.get('hypothesis') ?? null,
+    dryRun: out.has('dry-run'),
     parentReceiptIds,
   }
-  if (out.prove === undefined) return { kind: 'script', ...run }
-  if (out.prove === UNIVERSAL_PROVE_ORACLE && run.mode !== null)
+  const oracle = out.get('prove')
+  if (oracle === undefined) return { kind: 'script', ...run }
+  if (oracle === UNIVERSAL_PROVE_ORACLE && run.mode !== null)
     return "--mode names one oracle's contract: pass it with --prove <oracle> --mode <mode>"
-  return proveRouteWhy(out.prove, run.mode) ?? { kind: 'prove', oracle: out.prove, ...run }
+  return proveRouteWhy(oracle, run.mode) ?? { kind: 'prove', oracle, ...run }
 }
 
 /** The first proof-only flag (grammar order) a flagless script run carried, `undefined` when none. */

@@ -29,7 +29,10 @@ import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { kovoRunRouteOf, parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  kovoRunRouteOf,
+  parseKovoRunCommand,
+} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { codingSwarmCallScheduling } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -38,9 +41,7 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import {
-  scriptCallsKovoProve,
-} from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
+import { scriptCallsKovoProve } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import {
   kovoUserApi,
   type KovoUsers,

@@ -92,7 +92,14 @@ describe('the retired argument-less --premise CLI', () => {
     assert.equal(isZeroEgressKovoRun(['--premise']), false)
     assert.match(
       String(
-        parseKovoRunCommand(['--premise', 'DELETE /a', '--as', 'm', '--guard-anchor', 'src/a.ts:3']),
+        parseKovoRunCommand([
+          '--premise',
+          'DELETE /a',
+          '--as',
+          'm',
+          '--guard-anchor',
+          'src/a.ts:3',
+        ]),
       ),
       /unknown flag '--guard-anchor'/,
     )

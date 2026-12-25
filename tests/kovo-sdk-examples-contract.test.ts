@@ -15,9 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import ts from 'typescript-v6'
-import {
-  KOVO_SDK_DOCS,
-} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'

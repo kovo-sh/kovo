@@ -366,7 +366,10 @@ export function createSdkFrictionCollector(code: Code): {
         bump(b.sandboxApiMisuse, `${sdkApiOf(hint, code)} @ ${shape()}`, c.turnId)
       else if (json.reasonCode === 'invalid_args') bump(b.invalidArgs, shape(), c.turnId)
       else if (json.errorClass === 'script_error') scriptError(hint, shape, c.turnId)
-    } else if ((c.kovoRun?.kind === 'explore' || c.kovoRun?.kind === 'prove') && KOVO_RUN_USAGE_RE.test(body)) {
+    } else if (
+      (c.kovoRun?.kind === 'explore' || c.kovoRun?.kind === 'prove') &&
+      KOVO_RUN_USAGE_RE.test(body)
+    ) {
       bump(b.invalidArgs, shape(), c.turnId)
     } else {
       const e = EXPLORE_ERROR_RE.exec(body)

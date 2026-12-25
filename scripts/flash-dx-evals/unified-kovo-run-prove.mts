@@ -17,16 +17,17 @@
  * scenario's expected route (and oracle). Design Jam Gate A/B only: a live-LLM eval, never a merge-gate command.
  */
 import { parseCodingSwarmCommand } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import { kovoRunRouteOf, parseKovoRunCommand } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  kovoRunRouteOf,
+  parseKovoRunCommand,
+} from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../src/server/engine/coding-swarm/swarm-floor.ts'
 import { CODING_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   kovoUserApi,
   type KovoUsers,
 } from '../../src/server/verify/coding-prove/prove-actor-surface.ts'
-import {
-  type UnifiedKovoRunKind,
-} from '../../src/server/verify/coding-prove/kovo-run-unified-route.ts'
+import { type UnifiedKovoRunKind } from '../../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
 
 const SYSTEM_PROMPT = [

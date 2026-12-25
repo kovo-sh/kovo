@@ -29,7 +29,10 @@ import { after, before, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { attestHostVerifiedPremise } from '../src/server/core/host-verified-premise.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { kovoRunRouteOf, parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  kovoRunRouteOf,
+  parseKovoRunCommand,
+} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { BrowserSinkCustody } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import '../src/server/storage/oob-relay.ts'

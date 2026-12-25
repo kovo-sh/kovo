@@ -44,7 +44,10 @@ describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
 
   it('parses a positive integer in explore and prove mode and refuses anything else', () => {
     assert.equal(parsed(['--timeout-ms', '90000']).timeoutMs, 90_000)
-    assert.equal(kovoRunCommandOf('prove', ['--prove', 'x', '--timeout-ms=45000']).timeoutMs, 45_000)
+    assert.equal(
+      kovoRunCommandOf('prove', ['--prove', 'x', '--timeout-ms=45000']).timeoutMs,
+      45_000,
+    )
     assert.equal(parsed([]).timeoutMs, null)
     for (const bad of ['abc', '0', '-5', '1.5']) {
       const err = parseKovoRunCommand(['--timeout-ms', bad])
@@ -57,7 +60,10 @@ describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
     const counters: string[] = []
     const count = (n: string) => void counters.push(n)
     const now = () => 1_000_000
-    assert.deepEqual(kovoRunTimeoutInput(parsed([]), () => null, now, count), {})
+    assert.deepEqual(
+      kovoRunTimeoutInput(parsed([]), () => null, now, count),
+      {},
+    )
     assert.deepEqual(
       kovoRunTimeoutInput(parsed(['--timeout-ms', '90000']), () => null, now, count),
       {
