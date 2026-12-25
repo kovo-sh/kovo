@@ -13,7 +13,7 @@ import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
 import { AttachLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../../src/server/runtime/lab/lab-universe-pool.ts'
-import { listenDisposable } from './disposable.ts'
+import { fromTest, listenDisposable } from './disposable.ts'
 import { loopbackApp, withForkIngress } from './fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './pg-fork-server-engine.ts'
@@ -110,7 +110,7 @@ export async function attachedStack(
     calls.push([...args])
     return opts.around === undefined ? answer(args) : opts.around(args, () => answer(args), signal)
   }
-  const ingress = withForkIngress(engineCli, loopbackApp(health.port))
+  const ingress = withForkIngress(fromTest(t), engineCli, loopbackApp(health.port))
   const { docker } = ingress
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())

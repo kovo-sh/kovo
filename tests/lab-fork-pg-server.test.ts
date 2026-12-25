@@ -40,6 +40,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket } from './helpers/fork-ingress-engine.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
@@ -616,8 +617,7 @@ test('a clone that never accepts connections fails the start at the deadline (fa
 async function exposable(t: TestContext, h: ReturnType<typeof harness>, forkNetwork: string) {
   const proxyDir = mkdtempSync(join(tmpdir(), 'kfxp-'))
   t.after(() => rmSync(proxyDir, { recursive: true, force: true }))
-  const socket = serveForkSocket(proxyDir, CANNED_OK)
-  t.after(socket.close)
+  const socket = await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const container = 'kovo-lab-fork-0011aabbccdd'
   await h.io.docker(['run', '-d', '--name', container, '--network', forkNetwork], signal())
   const lifetime = openForkLifetime('kovo_fork_a', async () => ({ kind: 'gone', faults: [] }))

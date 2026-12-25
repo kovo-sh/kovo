@@ -35,6 +35,7 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
@@ -277,7 +278,7 @@ async function routerHarness(
     calls.push(args)
     return engine.answer(args) ?? ''
   }
-  const { docker } = withForkIngress(engineCli, CANNED_OK)
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -290,7 +291,7 @@ async function routerHarness(
     updatedAt: Date.now(),
     pid: process.pid,
   })
-  t.after(serveForkSocket(proxyDir, CANNED_OK).close)
+  await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const started: LabUniverseMembers[] = []
   const drops: string[] = []
   const handle: LabUniverseForkHandle = {

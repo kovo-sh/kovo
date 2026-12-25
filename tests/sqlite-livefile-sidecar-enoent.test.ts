@@ -52,7 +52,7 @@ import {
   withForkIngress,
   loopbackApp,
 } from './helpers/fork-ingress-engine.ts'
-import { listenDisposable } from './helpers/disposable.ts'
+import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
@@ -176,7 +176,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
     if (args[4] === '{{json .NetworkSettings.Networks}}') return JSON.stringify({ [NETWORK]: {} })
     return ''
   })
-  const { docker } = withForkIngress(engineCli, loopbackApp(port))
+  const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new AttachLabForks({
@@ -203,6 +203,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
   const mountArgs = ['--mount', LIVE_MOUNT]
   const engine = pgForkEngine({ network: NETWORK, servers: [], primary: { ...PRIMARY, mountArgs } })
   const { docker } = withForkIngress(
+    fromTest(t),
     b.edge(args => engine.answer(args) ?? ''),
     CANNED_OK,
   )
@@ -223,7 +224,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     proxyDir: '',
   })
   supervisor.persistState(RUN)
-  t.after(serveForkSocket(b.dir, CANNED_OK).close)
+  await serveForkSocket(fromTest(t), b.dir, CANNED_OK)
   const template: LabForkTemplate = {
     runArgs: {
       ...{ containerName: PRIMARY.name, networkName: NETWORK, runId: RUN, serviceName: 'app' },

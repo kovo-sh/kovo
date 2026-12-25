@@ -29,6 +29,7 @@ import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-e
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -97,7 +98,7 @@ async function bootedRun(
       return engine.answer(argv) ?? siblings(argv) ?? assert.fail(argv.join(' '))
     },
   }
-  const { docker } = withForkIngress(engineCli, CANNED_OK)
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -110,8 +111,7 @@ async function bootedRun(
     updatedAt: Date.now(),
     pid: process.pid,
   })
-  const ingress = serveForkSocket(proxyDir, CANNED_OK)
-  t.after(ingress.close)
+  const ingress = await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
     disposeRun: async () => {},
     start: () => assert.fail('a Postgres universe never starts the warm DB pool'),

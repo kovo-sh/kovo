@@ -21,7 +21,7 @@ import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { listenDisposable } from './helpers/disposable.ts'
+import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -93,7 +93,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
       return JSON.stringify({ 'app-a_backend': {} })
     return ''
   }
-  const { docker } = withForkIngress(engineCli, loopbackApp(port))
+  const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
   const stateDir = mkdtempSync(join(tmpdir(), 'kuid-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const universe = createLabUniversePort({ standby: 1 })

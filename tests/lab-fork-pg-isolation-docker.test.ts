@@ -31,6 +31,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { AttachRunIngress, exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
@@ -101,7 +102,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     calls.push([...args])
     return engine.answer(args) ?? ''
   }
-  const ingress = withForkIngress(engineCli, CANNED_OK)
+  const ingress = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const { docker } = ingress
   const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '' }
   const stateDir = scratchDir(t, 'kfpi-')

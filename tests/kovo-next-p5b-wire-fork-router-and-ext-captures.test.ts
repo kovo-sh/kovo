@@ -374,7 +374,7 @@ async function routerHarness(
     calls.push(args)
     return engine.answer(args) ?? ''
   }
-  const { docker } = withForkIngress(engineCli, CANNED_OK)
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -388,8 +388,11 @@ async function routerHarness(
     pid: process.pid,
   })
   // Stub `fork.sock` (the real script is proven above): records each preamble + the target it resolves, answers 200.
-  const ingress = serveForkSocket(proxyDir, opts.tls ? loopbackApp(opts.tls.port) : CANNED_OK)
-  t.after(ingress.close)
+  const ingress = await serveForkSocket(
+    fromTest(t),
+    proxyDir,
+    opts.tls ? loopbackApp(opts.tls.port) : CANNED_OK,
+  )
   // ONE `S_0` per Postgres universe (its frozen server): the warm DB pool is never started nor checked out.
   const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
     disposeRun: async () => {},

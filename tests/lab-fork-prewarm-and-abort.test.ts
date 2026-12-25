@@ -1,5 +1,5 @@
 /**
- * DJ-S0 prewarm: one shared fork run state (`lab-fork-run-state.ts`) under both routers, its depth-1 standby, and the
+ * DJ-S0 prewarm: one shared fork pool (`lab-fork-pool.ts`) under both adapters, its depth-1 standby, and the
  * warm pool's abort / double-drop fixes (hermetic, no Docker). The REAL `createLabUniversePort` pool freezes and
  * mints REAL SQLite files (`node:sqlite`; container paths are host temp paths); every other container verb is a
  * scripted CLI edge, and each fork's health probe crosses a real loopback socket.
@@ -37,7 +37,7 @@ import {
   withForkIngress,
   loopbackApp,
 } from './helpers/fork-ingress-engine.ts'
-import { listenDisposable } from './helpers/disposable.ts'
+import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
@@ -213,7 +213,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     }
     return engineOf.answer(args) ?? ''
   }
-  const { docker } = withForkIngress(engineCli, CANNED_OK)
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -226,7 +226,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     updatedAt: Date.now(),
     pid: process.pid,
   })
-  t.after(serveForkSocket(proxyDir, CANNED_OK).close)
+  await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const universe = createLabUniversePort({ standby: 2 })
   t.after(() => universe.disposeAll())
   const sqlite = sqliteExec(execCalls)
@@ -305,8 +305,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
-  const launched = (): string[] =>
-    calls.filter(isForkRun).map(nameOf)
+  const launched = (): string[] => calls.filter(isForkRun).map(nameOf)
   function reaped(name: string): boolean {
     return calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name))
   }
@@ -595,6 +594,7 @@ const ORIGIN = 'http://127.0.0.1:18080'
  * SQLite execs; the live network holds only the primary (`network inspect`), so the fork's bridge carries no peer.
  */
 function attachEngine(
+  t: TestContext,
   dataDir: string,
   forkHostPort: number,
   gate: { hold: boolean; parked: number },
@@ -645,7 +645,7 @@ function attachEngine(
     if (verb === 'run') return `${'d'.repeat(64)}\n`
     return ''
   }
-  const { docker } = withForkIngress(run as DockerRunner, loopbackApp(forkHostPort))
+  const { docker } = withForkIngress(fromTest(t), run as DockerRunner, loopbackApp(forkHostPort))
   return { calls, docker, exec: { run } satisfies DbPlantExecutor }
 }
 
@@ -655,7 +655,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   const live = seedLive(dataDir)
   const health = await listenDisposable(t, (_req, res) => res.end('ok'))
   const gate = { hold: false, parked: 0 }
-  const engine = attachEngine(dataDir, health.port, gate)
+  const engine = attachEngine(t, dataDir, health.port, gate)
   const universe = createLabUniversePort({ standby: 2 })
   t.after(() => universe.disposeAll())
   const supervisor = new ContainerSupervisor({

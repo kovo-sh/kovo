@@ -492,16 +492,16 @@ class ProcessContainerEngine implements ContainerEngine {
       }
     }
     container.state = 'running'
-    if (container.name.startsWith('kovo-lab-attachproxy-')) this.#serveForks(container)
+    if (container.name.startsWith('kovo-lab-attachproxy-')) await this.#serveForks(container)
     else await this.#boot(container)
     return { code: 0, stdout: `${container.id}\n`, stderr: '' }
   }
 
   /** An attach run's proxy: `fork.sock` in its mounted dir, relaying to the containers on the networks it joined. */
-  #serveForks(proxy: Container): void {
+  async #serveForks(proxy: Container): Promise<void> {
     const dir = proxy.mounts.find(m => m.target === '/kovo-proxy')?.hostDir
     if (dir === undefined) throw new EngineRefusal(`${proxy.name} mounts no proxy dir`)
-    proxy.ingress = serveForkSocket(dir, target => {
+    proxy.ingress = await serveForkSocket(this.#host, dir, target => {
       const [address, port] = target.split(':')
       const app = [...this.#containers.values()].find(c =>
         [...c.networks].some(([net, ip]) => ip === address && proxy.networks.has(net)),
@@ -608,7 +608,7 @@ class ProcessContainerEngine implements ContainerEngine {
   async #stop(ref: string, remove: boolean): Promise<void> {
     const container = this.#container(ref)
     await container.process?.killGroup('SIGKILL')
-    container.ingress?.close()
+    await container.ingress?.close()
     if (container.sessionPid !== null) {
       try {
         process.kill(container.sessionPid, 'SIGKILL')

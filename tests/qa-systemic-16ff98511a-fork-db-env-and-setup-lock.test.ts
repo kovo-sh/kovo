@@ -29,6 +29,7 @@ import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-boote
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -138,7 +139,7 @@ async function routerHarness(
     if (args[0] === 'run' && args.includes('dev.kovo.role=fork')) await opts.dockerRun()
     return engine.answer(args) ?? ''
   }
-  const { docker } = withForkIngress(engineCli, CANNED_OK)
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -151,7 +152,7 @@ async function routerHarness(
     updatedAt: Date.now(),
     pid: process.pid,
   })
-  t.after(serveForkSocket(proxyDir, CANNED_OK).close)
+  await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const startSignals: AbortSignal[] = []
   // A Postgres universe has ONE `S_0` (its frozen servers): the warm DB pool is never started nor checked out.
   const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {

@@ -9,9 +9,11 @@
  * `fork-<id>.target` decides whether it goes anywhere.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { connect, createServer, type Socket } from 'node:net'
+import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
+import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
+import { listenDisposableStream } from '../../src/server/runtime/disposable-handles.ts'
 import { LAB_FORK_SOCKET_FILE } from '../../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues } from './pg-fork-server-engine.ts'
@@ -31,22 +33,21 @@ export const loopbackApp = (port: number): ForkAppServer => ({
 export interface ForkSocketServer {
   /** One `FORK <id> -> <host>:<port>` per relayed connection. */
   readonly routed: string[]
-  close(): void
+  close(): Promise<void>
 }
 
 /** What a proxy dials for one `<host>:<port>` a target file names; `undefined` when nothing listens there. */
 export type ForkTargetDial = (target: string) => ForkAppServer | undefined
 
-/** Bind `<proxyDir>/fork.sock` now (a listening pipe is bound synchronously) and relay every fork to its app. */
-export function serveForkSocket(
+/** Bind `<proxyDir>/fork.sock` until `host` ends (or `close`) and relay every fork to its app. */
+export async function serveForkSocket(
+  host: TeardownHost,
   proxyDir: string,
   app: ForkAppServer | ForkTargetDial,
-): ForkSocketServer {
+): Promise<ForkSocketServer> {
   const routed: string[] = []
-  const open = new Set<Socket>()
-  const server = createServer({ allowHalfOpen: true }, client => {
-    open.add(client)
-    client.on('close', () => open.delete(client)).on('error', () => client.destroy())
+  const onConnection = (client: Socket): void => {
+    client.on('error', () => client.destroy())
     let head = Buffer.alloc(0)
     const onData = (chunk: Buffer): void => {
       head = Buffer.concat([head, chunk])
@@ -63,16 +64,10 @@ export function serveForkSocket(
       relay(client, head.subarray(end + 1), dialed)
     }
     client.on('data', onData)
-  })
-  server.listen({ path: join(proxyDir, LAB_FORK_SOCKET_FILE) })
-  server.unref()
-  return {
-    routed,
-    close: () => {
-      server.close()
-      for (const socket of open) socket.destroy()
-    },
   }
+  const socketPath = join(proxyDir, LAB_FORK_SOCKET_FILE)
+  const listener = await listenDisposableStream(host, onConnection, { socketPath })
+  return { routed, close: () => listener.close() }
 }
 
 function relay(client: Socket, first: Buffer, app: ForkAppServer): void {
@@ -99,14 +94,18 @@ export interface ForkIngressEngine {
   /** The connections every attach proxy relayed, in order. */
   routed(): readonly string[]
   /** A container dies under its run: the engine still lists it, `exited`, and a proxy serves nothing any more. */
-  kill(container: string): void
+  kill(container: string): Promise<void>
 }
 
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
 const VITALITY_FORMAT = '{{.Name}}\t{{.State.Status}}'
 
 /** `inner` plus the attach runs' proxies; every fork they reach is answered by `app`. */
-export function withForkIngress(inner: DockerRunner, app: ForkAppServer): ForkIngressEngine {
+export function withForkIngress(
+  host: TeardownHost,
+  inner: DockerRunner,
+  app: ForkAppServer,
+): ForkIngressEngine {
   const proxies: string[][] = []
   const served = new Map<string, ForkSocketServer>()
   const state = new Map<string, 'removed' | 'exited'>()
@@ -134,7 +133,7 @@ export function withForkIngress(inner: DockerRunner, app: ForkAppServer): ForkIn
       const [mount = ''] = flagValues(args, '--mount')
       const dir = /source=([^,]+),target=\/kovo-proxy/.exec(mount)?.[1]
       if (dir === undefined) throw new Error(`the attach proxy mounts no proxy dir: ${mount}`)
-      const server = serveForkSocket(dir, app)
+      const server = await serveForkSocket(host, dir, app)
       routed.push(server.routed)
       served.set(nameOf(args), server)
       return `${nameOf(args)}-id\n`
@@ -143,7 +142,7 @@ export function withForkIngress(inner: DockerRunner, app: ForkAppServer): ForkIn
     if (args[0] === 'container' && args[1] === 'rm') {
       const name = args.at(-1) ?? ''
       state.set(name, 'removed')
-      served.get(name)?.close()
+      await served.get(name)?.close()
     }
     return answered
   }
@@ -152,9 +151,9 @@ export function withForkIngress(inner: DockerRunner, app: ForkAppServer): ForkIn
     proxies,
     holders,
     routed: () => routed.flat(),
-    kill: name => {
+    kill: async name => {
       state.set(name, 'exited')
-      served.get(name)?.close()
+      await served.get(name)?.close()
     },
   }
 }

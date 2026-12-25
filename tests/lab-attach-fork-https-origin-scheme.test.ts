@@ -20,6 +20,7 @@ import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -97,7 +98,11 @@ async function forksOverTls(
     signal?.throwIfAborted()
     return answer(args)
   }
-  const ingress = withForkIngress(engineCli, { kind: 'loopback', host: bind, port: forkPort })
+  const ingress = withForkIngress(fromTest(t), engineCli, {
+    kind: 'loopback',
+    host: bind,
+    port: forkPort,
+  })
   const { docker } = ingress
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())

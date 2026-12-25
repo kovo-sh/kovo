@@ -1,5 +1,5 @@
 /**
- * The frozen `S_0` forkability of a run's target (`lab-s0-forkability.ts`, `lab-fork-run-state.ts`): the real survey,
+ * The frozen `S_0` forkability of a run's target (`lab-s0-forkability.ts`, `lab-fork-pool.ts`): the real survey,
  * run state and routers over a real `docker` child process (`helpers/sealed-egress-docker-shim.ts`), which refuses
  * every `run` / `create`, so an attestation that started a trial container could not pass.
  *

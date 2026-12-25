@@ -397,11 +397,7 @@ const finishRun: Grammar['finish'] = (parsed, role, fail) => {
 }
 
 const RUN = grammar(
-  [
-    ...CONTAINER_SPEC_ROWS,
-    ['--detach', BOOL, 'd'],
-    ['--volumes-from', VOLUMES_FROM],
-  ],
+  [...CONTAINER_SPEC_ROWS, ['--detach', BOOL, 'd'], ['--volumes-from', VOLUMES_FROM]],
   false,
   finishRun,
 )

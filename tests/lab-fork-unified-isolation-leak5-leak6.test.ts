@@ -161,7 +161,7 @@ async function booted(
     await opts.before?.(args)
     return engine.answer(args) ?? ''
   }
-  const { docker } = withForkIngress(engineCli, CANNED_OK)
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   supervisor.registerActiveRun(RUN, await activeState(t))
   const now = Date.now()
@@ -175,7 +175,7 @@ async function booted(
       pid: process.pid,
     },
   })
-  t.after(serveForkSocket(proxyDir, CANNED_OK).close)
+  await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const exec = { run: (argv: readonly string[]) => docker([...argv]) }
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
@@ -333,7 +333,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
       return JSON.stringify({ [ATTACH_NETWORK]: {} })
     return ''
   }
-  const ingress = withForkIngress(args => run(args), loopbackApp(health.port))
+  const ingress = withForkIngress(fromTest(t), args => run(args), loopbackApp(health.port))
   const { docker } = ingress
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const universe = createLabUniversePort({ standby: 1 })

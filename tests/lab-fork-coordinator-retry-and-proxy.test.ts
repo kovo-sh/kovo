@@ -50,7 +50,7 @@ test('one proxy serves every fork of the run, and a dead one is replaced by the 
   const first = forkOf(await h.port.fork(SIGNAL()))
   forkOf(await h.port.fork(SIGNAL()))
   assert.equal(h.ingress.proxies.length, 1)
-  h.ingress.kill(nameOfRun(h.ingress.proxies[0] ?? []))
+  await h.ingress.kill(nameOfRun(h.ingress.proxies[0] ?? []))
   await assert.rejects(fetch(first.origin), 'nothing is behind the dead proxy')
   const third = forkOf(await h.port.fork(SIGNAL()))
   assert.equal(h.ingress.proxies.length, 2)
