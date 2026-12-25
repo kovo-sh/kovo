@@ -4,7 +4,8 @@
  * From the run's recorded `broker_exchanges` (`listRunBrokerOriginRows`), every host-credentialed exchange is joined to
  * exactly one of the run's routes (`session.routes`, same origin + method, `matchesTemplate`; among several matching
  * templates the one with the most literal segments wins, as in any router; a path matching none, or tied between
- * equally literal templates, is dropped, fail closed). Per `(origin, method, routeTemplate)` and per refused persona,
+ * equally literal DIFFERENT routes, is dropped, fail closed; two spellings of one route, `{param}` and `:id`, are one
+ * route: `routeIdentityOf`). Per `(origin, method, routeTemplate)` and per refused persona,
  * EVERY distinct 401/403/404 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
  * its operation input, and an early refusal of an unrelated object id never hides a later refusal of the probed
  * object), each paired with the first 2xx a DIFFERENT persona received for the SAME object on that route template (row
@@ -21,6 +22,7 @@ import type { PublicPersona } from '../../domain/persona.ts'
 import type { BrokerExchangeOriginLike } from '../core/dedup/origin-policy.ts'
 import { erasedRoute, matchesTemplate } from '../core/url/route-shape.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
+import { splitOperationSuffix, withOperationSuffix } from '../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type {
   ObservedDenialFact,
@@ -51,22 +53,45 @@ const isServed = (status: number): boolean => status >= 200 && status < 300
 const originOf = (raw: string | null | undefined): string | null =>
   typeof raw === 'string' && URL.canParse(raw) ? new URL(raw).origin : null
 
-/** Literal (non-placeholder) segments of a template: the router precedence rank. */
-const literalSegments = (template: string): number =>
-  erasedRoute(template)
-    .split('/')
-    .filter(seg => seg !== '' && seg !== '{id}').length
+/** One declared spelling of a route. */
+interface DeclaredRoute {
+  readonly template: string
+  /** `routeIdentityOf(template)`: equal for every spelling of the same route. */
+  readonly identity: string
+  /** Literal (non-placeholder) segments: the router precedence rank. */
+  readonly rank: number
+}
 
-/** The single most literal matching template, or `null` (no match, or a tie: ambiguous, fail closed). */
-function routeTemplateOf(templates: ReadonlySet<string> | undefined, path: string): string | null {
-  let best: string | null = null
-  let bestRank = -1
+/**
+ * The route a template names, whatever its placeholder spelling (`/items/{itemId}` is `/items/:id`). A dispatch query
+ * and a protocol opId (`/graphql#gql:query:me`) stay part of it: operations sharing one URL are different routes, and a
+ * recorded row carries no body to tell them apart.
+ */
+function routeIdentityOf(template: string): string {
+  const { path, opId } = splitOperationSuffix(template)
+  const query = path.indexOf('?')
+  return withOperationSuffix(
+    `${erasedRoute(path)}${query === -1 ? '' : path.slice(query)}`,
+    opId,
+  )
+}
+
+const declaredRouteOf = (template: string): DeclaredRoute => ({
+  template,
+  identity: routeIdentityOf(template),
+  rank: erasedRoute(template)
+    .split('/')
+    .filter(seg => seg !== '' && seg !== '{id}').length,
+})
+
+/** The single most literal matching route, or `null` (no match, or two routes tie: ambiguous, fail closed). */
+function routeOf(routes: readonly DeclaredRoute[], path: string): DeclaredRoute | null {
+  let best: DeclaredRoute | null = null
   let tied = false
-  for (const t of templates ?? []) {
-    if (!matchesTemplate(t, path)) continue
-    const rank = literalSegments(t)
-    if (rank > bestRank) [best, bestRank, tied] = [t, rank, false]
-    else if (rank === bestRank) tied = true
+  for (const r of routes) {
+    if (!matchesTemplate(r.template, path)) continue
+    if (best === null || r.rank > best.rank) [best, tied] = [r, false]
+    else if (r.rank === best.rank && r.identity !== best.identity) tied = true
   }
   return tied ? null : best
 }
@@ -80,6 +105,7 @@ const pathOf = (pathAndQuery: string): string => {
 interface RouteGroup {
   readonly origin: string
   readonly method: string
+  /** The declared spelling the group's first row matched. */
   readonly routeTemplate: string
   /** Every distinct refused exchange per persona handle (`pathAndQuery` + status; broker record order). */
   readonly refused: Map<string, Map<string, ObservedExchangeFact>>
@@ -96,14 +122,14 @@ interface OriginDenial {
 export function observedDenialIndexOf(
   input: ObservedDenialIndexInput,
 ): (lead: ObservedDenialLead) => readonly ObservedDenialFact[] {
-  const templatesByOp = new Map<string, Set<string>>()
+  const routesByOp = new Map<string, DeclaredRoute[]>()
   for (const r of input.routes) {
     const origin = originOf(r.origin)
     if (origin === null) continue
     const key = `${origin} ${r.method.toUpperCase()}`
-    const set = templatesByOp.get(key) ?? new Set<string>()
-    set.add(r.pathTemplate)
-    templatesByOp.set(key, set)
+    const declared = routesByOp.get(key) ?? []
+    declared.push(declaredRouteOf(r.pathTemplate))
+    routesByOp.set(key, declared)
   }
   const personaOf = (handle: string): KisPersona => {
     const p = input.personas.get(handle)
@@ -121,12 +147,12 @@ export function observedDenialIndexOf(
     if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue
     const method = row.method.toUpperCase()
     const path = row.pathAndQuery
-    const routeTemplate = routeTemplateOf(templatesByOp.get(`${origin} ${method}`), pathOf(path))
-    if (routeTemplate === null) continue
-    const key = `${origin} ${method} ${routeTemplate}`
+    const route = routeOf(routesByOp.get(`${origin} ${method}`) ?? [], pathOf(path))
+    if (route === null) continue
+    const key = `${origin} ${method} ${route.identity}`
     let group = groups.get(key)
     if (group === undefined) {
-      group = { origin, method, routeTemplate, refused: new Map(), served: new Map() }
+      group = { origin, method, routeTemplate: route.template, refused: new Map(), served: new Map() }
       groups.set(key, group)
     }
     const fact: ObservedExchangeFact = { persona: personaOf(handle), path, status }
