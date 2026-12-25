@@ -20,7 +20,7 @@ import {
   type RbacPremiseQuery,
   type RbacPremiseQueryResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { closeSettledRound, type DecisiveProof, type DecisiveSlot } from './prove-host-gap.ts'
+import { type DecisiveProof, type DecisiveSlot } from './prove-host-gap.ts'
 import { preflightScriptFactsOf } from './prove-ts-typecheck.ts'
 import { freshPeerTenancyProofOf, queryRbacPremiseOnHost } from './prove-authz-peer-retarget.ts'
 import {
@@ -344,8 +344,7 @@ export class CodingProveHost {
       nextSessionSeq: () => ++this.sessionSeq,
       scriptPhase: runRoundScriptPhase,
       // Every proof round settles through the shared settlement core (sys-contract-canary 5d pin).
-      settle: async (core, state, input, used) =>
-        closeSettledRound(core, state, input, await settleRound(core, state, input, used)),
+      settle: (core, state, input, used) => settleRound(core, state, input, used),
     }
     this.defaultRoundTimeoutMs = Math.max(
       DEFAULT_PROVE_ROUND_TIMEOUT_MS,

@@ -475,7 +475,6 @@ async function judgeRun(
     snapshotOf: (_lead, witness) =>
       witness.kind === 'sealed' ? (snapshots.get(witness.kisSnapshotId) ?? null) : null,
     observedDenialsOf: () => [], // replayed capsules carry no run broker exchanges
-    personaLabelOf: () => null, // replayed capsules carry no operator persona labels
     record: () => undefined, // replay is read-only: the summary carries every judged count
     attorney: judge.attorney,
     liveness: LEXICAL_SPAN_LIVENESS,

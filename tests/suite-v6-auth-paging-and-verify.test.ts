@@ -46,7 +46,6 @@ import {
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
@@ -376,7 +375,7 @@ describe('v6-auth', () => {
     assert.ok(clones.every(clone => clone.headersFor(appOrigin)?.Cookie === 'app_sid=app-cookie-value-1234567890'))
     const generations = clones.map(clone => clone.generation)
     const outcomes = await Promise.all(clones.map(clone => clone.reportUnauthorized()))
-    assert.deepEqual(outcomes, ['refreshed', 'refreshed', 'refreshed'])
+    assert.deepEqual(outcomes, ['refreshed', 'already-fresh', 'already-fresh'])
     assert.equal(upstreamCalls, 1, 'one upstream refresh for three sibling clones')
     assert.equal(pool.refreshCount('bundle_user'), 1)
     for (const [index, clone] of clones.entries()) {
@@ -924,9 +923,7 @@ describe('v6-verifier-harden', () => {
     return verifyReplaySpec({
       spec,
       broker: new RequestBroker({ rejectUnauthorized: false }),
-      backend: new LocalJqBackend(),
       grant: grantFor(origin),
-      browser: browser as never,
       signal: AbortSignal.timeout(30_000),
     })
   }
@@ -1540,7 +1537,6 @@ describe('v6-verify-loop', () => {
       const result = await verifyReplaySpec({
         spec,
         broker: new RequestBroker(),
-        backend: new LocalJqBackend(),
         grant: grantFor(origin),
         signal: AbortSignal.timeout(30_000),
       })

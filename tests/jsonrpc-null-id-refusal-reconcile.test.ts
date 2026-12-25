@@ -33,10 +33,13 @@ const invalidNullId = {
 }
 
 describe('JSON-RPC id:null refusal keeps its decode through reply-id reconciliation', () => {
-  test('HTTP 403 + id:null refusal reads denied (http_403), not error', () => {
+  test('HTTP 403 + id:null refusal reads denied (HTTP status), not error', () => {
     const d = reply(http(probe), forbiddenNullId, 403)
     assert.equal(d.outcome, 'denied')
-    assert.equal(d.outcome === 'denied' ? d.denialReason : undefined, 'http_403')
+    assert.deepEqual(d.outcome === 'denied' ? d.denial : undefined, {
+      kind: 'forbidden',
+      basis: 'http_status',
+    })
   })
 
   test('WS 403 + id:null refusal reads denied, not error', () => {

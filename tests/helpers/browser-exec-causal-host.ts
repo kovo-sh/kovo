@@ -13,7 +13,7 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../../src/server/core/ports/kernel-host-ports.ts'
-import { bindRecordedExchangeId } from '../../src/server/boundary/browser/wire-tap-document-load.ts'
+import { bindRecordedExchangeId } from '../../src/server/boundary/browser/browser-session-hydration.ts'
 import type { BrokerExchangeResult } from '../../src/server/boundary/transport/broker.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import {

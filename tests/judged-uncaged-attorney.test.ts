@@ -321,7 +321,6 @@ describe('2. blind case file', () => {
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed }),
       observedDenials: [],
-      personaLabelOf: () => null,
     })
 
   test('hard-strips verifier hints and loaded labels; neutral slots; single-actor counterparty is none', () => {
@@ -332,10 +331,7 @@ describe('2. blind case file', () => {
       text,
       new RegExp(`^operation: POST ${ROTATE_TEMPLATE.replace(/[{}]/g, '\\$&')}#`, 'm'),
     )
-    assert.match(
-      text,
-      /^actor: persona=P\d tenant=T1 unverified_config_role=member unverified_config_rank=2$/m,
-    )
+    assert.match(text, /^actor: persona=P\d config_tenant=T1$/m)
     assert.match(text, /^counterparty: none$/m)
     const row = strippedSnapshotRow()
     for (const banned of [

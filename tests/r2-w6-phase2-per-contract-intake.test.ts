@@ -63,7 +63,6 @@ const decide = (oracles: readonly (string | null)[], source: Partial<SourceRevie
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      personaLabelOf: () => null,
       source: {
         ...NO_SOURCE_FACTS,
         approvedOrigins: [ORIGIN],

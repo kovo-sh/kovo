@@ -28,7 +28,6 @@ import {
 } from '../src/server/proof-receipt.ts'
 import type { ImpactStep, ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -463,7 +462,6 @@ test('M0: legacy http_chain replay is retired and sends no requests on a real re
   const origin = `http://127.0.0.1:${port}`
   const grant = makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) })
   const broker = new RequestBroker({ rejectUnauthorized: false })
-  const backend = new LocalJqBackend()
   const signal = AbortSignal.timeout(20_000)
 
   // The retired legacy jq `http_chain` VM fails closed: it never executes and never confirms.
@@ -487,7 +485,7 @@ test('M0: legacy http_chain replay is retired and sends no requests on a real re
       { id: 'a1', role: 'control', description: 'Read after', expectedStatus: 200, request: { origin, method: 'GET', pathAndQuery: '/api/invoices/42', followRedirects: false } },
     ],
   } as unknown as DeclarativeReplaySpec
-  const legacy = await verifyReplaySpec({ spec: legacySpec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
+  const legacy = await verifyReplaySpec({ spec: legacySpec, broker, grant, signal, envelopeTrust: 'host_persisted' })
   assert.equal(legacy.verdict, 'dismissed')
   assert.equal(legacy.outcome.confirmed, false)
   assert.equal(legacy.outcome.reason, RETIRED_LEGACY_SPEC_REASON)

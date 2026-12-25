@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
+import type { DenialEvidence } from '../src/server/protocol/operation-types.ts'
 
 const RSC_GET = Object.freeze({
   origin: 'https://app.example.test',
@@ -27,7 +28,7 @@ interface Fixture {
   readonly status: number
   readonly body: string
   readonly outcome: 'ok' | 'denied' | 'error'
-  readonly denialReason?: string
+  readonly denial?: DenialEvidence
 }
 
 const FIXTURES: readonly Fixture[] = [
@@ -37,28 +38,28 @@ const FIXTURES: readonly Fixture[] = [
     status: 200,
     body: '0:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}\n',
     outcome: 'denied',
-    denialReason: 'rsc_auth_denial',
+    denial: { kind: 'forbidden', basis: 'rsc_auth_denial' },
   },
   {
     name: '401 fallback digest',
     status: 200,
     body: '0:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;401"}\n',
     outcome: 'denied',
-    denialReason: 'rsc_auth_denial',
+    denial: { kind: 'unauthenticated', basis: 'rsc_auth_denial' },
   },
   {
     name: 'login redirect digest',
     status: 200,
     body: '0:E{"digest":"NEXT_REDIRECT;replace;/login?next=%2Fdashboard;307;"}\n',
     outcome: 'denied',
-    denialReason: 'auth_redirect',
+    denial: { kind: 'unauthenticated', basis: 'auth_redirect' },
   },
   {
     name: 'denial row after page rows',
     status: 200,
     body: `${PAGE}3:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}\n`,
     outcome: 'denied',
-    denialReason: 'rsc_auth_denial',
+    denial: { kind: 'forbidden', basis: 'rsc_auth_denial' },
   },
   {
     name: 'not-found digest',
@@ -92,7 +93,7 @@ for (const fx of FIXTURES) {
     })
     assert.equal(decoded.transport, 'rest')
     assert.equal(decoded.outcome, fx.outcome)
-    assert.equal(decoded.denialReason, fx.denialReason)
+    assert.deepEqual(decoded.outcome === 'denied' ? decoded.denial : undefined, fx.denial)
     if (decoded.outcome !== 'ok') assert.equal(decoded.dataPayload, undefined)
   })
 }
@@ -109,13 +110,15 @@ test('RSC over REST: the clean page carries its decoded payload; parameters on t
 
 test('RSC over REST: non-2xx and non-Flight responses keep the REST status / envelope mapping', () => {
   const forbidden = decodeProtocolResponse(RSC_GET, { status: 403, headers: FLIGHT, body: PAGE })
-  assert.deepEqual([forbidden.outcome, forbidden.denialReason], ['denied', 'http_403'])
+  assert.ok(forbidden.outcome === 'denied')
+  assert.deepEqual(forbidden.denial, { kind: 'forbidden', basis: 'http_status' })
   const redirect = decodeProtocolResponse(RSC_GET, {
     status: 307,
     headers: { location: '/login' },
     body: '',
   })
-  assert.deepEqual([redirect.outcome, redirect.denialReason], ['denied', 'auth_redirect'])
+  assert.ok(redirect.outcome === 'denied')
+  assert.deepEqual(redirect.denial, { kind: 'unauthenticated', basis: 'auth_redirect' })
   const json = decodeProtocolResponse(RSC_GET, {
     status: 200,
     headers: { 'content-type': 'application/json' },

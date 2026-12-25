@@ -46,8 +46,9 @@ import type { HardenedBrowserContextOptions } from './launch.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { WireTapBrokerScope } from './wire-tap.ts'
-import { wireHref } from './cdp-nav-request-listener.ts'
-import { field, openCdpEventSession } from './subresource-initiator-tally.ts'
+import { wireHref } from './wire-tap-nav-ledger.ts'
+import { hostCdpSessionOf } from './browser-witness-cdp.ts'
+import { cdpObj, type CdpJson } from './browser-witness-wire-ledger.ts'
 
 /** Structural Playwright `Request` members the navigation fact is read from. */
 export interface NavigationRequestFacts {
@@ -305,10 +306,10 @@ export class DocumentNavigationLog {
   /** Follow the root page's commits and same-document routes; without a CDP session no route is ever recorded. */
   async attach(page: { context(): unknown }): Promise<void> {
     try {
-      const session = await openCdpEventSession(page.context(), page)
+      const session = await hostCdpSessionOf(page.context(), page)
       if (session === null) return
-      session.on('Page.frameNavigated', params => this.#onCommitted(field(params, 'frame')))
-      session.on('Page.navigatedWithinDocument', params => this.#onSameDocument(params))
+      session.on('Page.frameNavigated', params => this.#onCommitted(cdpObj(cdpObj(params).frame)))
+      session.on('Page.navigatedWithinDocument', params => this.#onSameDocument(cdpObj(params)))
       await session.send('Page.enable')
     } catch (err) {
       console.warn(
@@ -347,10 +348,9 @@ export class DocumentNavigationLog {
     )
   }
 
-  #onCommitted(frame: unknown): void {
-    if (field(frame, 'parentId') !== undefined) return
-    this.#mainFrameId = field(frame, 'id')
-    const url = field(frame, 'url')
+  #onCommitted({ id, parentId, url }: CdpJson): void {
+    if (parentId !== undefined) return
+    this.#mainFrameId = id
     const href = typeof url === 'string' ? wireHref(url) : null
     const document =
       href === null
@@ -360,9 +360,8 @@ export class DocumentNavigationLog {
     this.#current = document ?? null
   }
 
-  #onSameDocument(params: unknown): void {
-    const url = field(params, 'url')
-    if (typeof url !== 'string' || field(params, 'frameId') !== this.#mainFrameId) return
+  #onSameDocument({ frameId, url }: CdpJson): void {
+    if (typeof url !== 'string' || frameId !== this.#mainFrameId) return
     this.#current?.routes.push(Object.freeze({ url: this.#scrub(url) }))
   }
 }

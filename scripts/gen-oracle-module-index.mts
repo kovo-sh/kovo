@@ -15,12 +15,10 @@
  *     snake_case settlement arm (`<name>` with `-` -> `_`; `route-settlement-dispatch.ts` settles that arm there); it
  *     value-imports settlement modules only.
  *     The same file holds `GENERATED_PROJECTOR_SETTLEMENTS`: every custody builder `projector/builders/<name>.ts`
- *     (`export const settle: ProjectorSettle`) keyed the same way, for the arms settled through their pure projector;
+ *     (`export const settle: ProjectorSettle`) keyed the same way, for the arms settled through their pure builder;
  *     and `GENERATED_ARM_PREPARATIONS`: every host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`)
  *     of such an arm, the step that sends what its builder reads.
- *   - `oracles/generated-oracle-projectors.ts`: `GENERATED_ORACLE_PROJECTORS`, every DJBLH universal fact projector
- *     `oracles/<family>.projector.ts` keyed by family (sorted).
- * `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate all three.
+ * `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate both.
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
  * parallel oracle lanes never contend (the merge train regenerates the outputs on a conflict).
  *
@@ -33,7 +31,7 @@
  *     no other builder and no route settlement claims;
  *   - every entry of `preparations/` is a `<name>.ts` declaring exactly one top-level `export const prepare`, whose key no
  *     other preparation claims and one builder settles;
- *   - a directory named after a flat `<name>.settle.ts` / `<name>.variant.ts`, its family's `<name>.projector.ts` or its
+ *   - a directory named after a flat `<name>.settle.ts` / `<name>.variant.ts` or its
  *     arm's custody builder `projector/builders/<name>.ts` is that name's companion helper directory: only `*.obligation.ts`, `*.variant.ts`, `owner-binding.ts` and
  *     `reject-notes.ts` files;
  *   - a route row declares exactly one top-level `export const spec` initialized by an object literal whose
@@ -41,10 +39,6 @@
  *     and exactly one top-level `export const canSettle` (its universal set-settlement candidate predicate);
  *   - a v8 family candidate `<family>.candidate.ts` (`[a-z][a-z0-9_]*`, never a route row's name) declares exactly one
  *     top-level `export const canSettle` and one `export const roleSlots` (its family is checked at load);
- *   - a universal fact projector `<family>.projector.ts` (`[a-z][a-z0-9_]*`) declares exactly one top-level
- *     `export const projector = <builder>({ family: '<family>', ... })`, `<builder>` one of `PROJECTOR_BUILDERS`
- *     (`defineSlotProjector`, `defineIdSlotProjector`, `defineGraphProjector`), whose `family` literal is its file
- *     name.
  * `GENERATED_ARM_SETTLEMENTS` merges both settlement indexes into the exhaustive `ArmSettlementTable`: an arm neither
  * one claims is a tsc error.
  *
@@ -66,12 +60,9 @@ const BUILDERS_DIR_REL = 'src/server/verify/coding-prove/projector/builders'
 const PREPARATIONS_DIR_REL = 'src/server/verify/coding-prove/preparations'
 const SPECS_FILE = 'generated-oracle-specs.ts'
 const SETTLEMENTS_FILE = 'generated-oracle-settlements.ts'
-const PROJECTORS_FILE = 'generated-oracle-projectors.ts'
 const SPECS_REL = `${ORACLES_DIR_REL}/${SPECS_FILE}`
 const SETTLEMENTS_REL = `${ORACLES_DIR_REL}/${SETTLEMENTS_FILE}`
-const PROJECTORS_REL = `${ORACLES_DIR_REL}/${PROJECTORS_FILE}`
 const OWN_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const PROJECTOR_SUFFIX = '.projector.ts'
 const ROUTE_SPEC_SUFFIX = '.route.ts'
 const ROUTE_SETTLE_SUFFIX = '.settle.ts'
 const CANDIDATE_SUFFIX = '.candidate.ts'
@@ -110,8 +101,6 @@ export interface DiscoveredOracleIndex {
   readonly projectorSettlements: readonly DiscoveredRouteSettlement[]
   /** Host preparations `preparations/<file>` of projector-settled arms, sorted by key. */
   readonly preparations: readonly DiscoveredRouteSettlement[]
-  /** Universal fact projector families `oracles/<family>.projector.ts`, sorted. */
-  readonly projectors: readonly string[]
 }
 
 type DiscoveryResult =
@@ -178,41 +167,6 @@ function scanCandidate(rel: string, text: string): string[] {
   })
 }
 
-/**
- * The projector builders a `.projector.ts` may call (`projector/universal-fact-projector.ts`,
- * `projector/exchange-id-projector.ts`); `tests/djblh-w1a0-projector-builders.test.ts` pins it to their exports.
- */
-export const PROJECTOR_BUILDERS: readonly string[] = [
-  'defineGraphProjector',
-  'defineIdSlotProjector',
-  'defineSlotProjector',
-]
-
-/** The fail-closed reasons one universal fact projector `oracles/<family>.projector.ts` cannot be discovered. */
-function scanProjector(rel: string, family: string, text: string): string[] {
-  const decls = exportedConsts(parse(rel, text), 'projector')
-  if (decls.length !== 1)
-    return [
-      `${rel}: expected exactly one top-level \`export const projector\`, found ${decls.length}`,
-    ]
-  const init = decls[0]!.initializer
-  const call = init === undefined ? null : unwrapExpression(init)
-  const builder =
-    call !== null &&
-    ts.isCallExpression(call) &&
-    ts.isIdentifier(call.expression) &&
-    PROJECTOR_BUILDERS.includes(call.expression.text)
-  const spec = builder ? call.arguments[0] : undefined
-  const obj = spec === undefined ? null : unwrapExpression(spec)
-  const lit = obj !== null && ts.isObjectLiteralExpression(obj) ? propertyOf(obj, 'family') : null
-  return lit !== null && ts.isStringLiteral(lit) && lit.text === family
-    ? []
-    : [
-        `${rel}: \`projector\` must be \`define*Projector({ family: '${family}', ... })\` ` +
-          `(one of ${PROJECTOR_BUILDERS.join(', ')})`,
-      ]
-}
-
 /** The `menuRank` of one route row `oracles/<id>.route.ts` (or the fail-closed reasons it cannot be discovered). */
 function scanRouteSpec(rel: string, text: string): number | { errors: string[] } {
   const sf = parse(rel, text)
@@ -277,12 +231,11 @@ function scanSettlement(
   return { key: routeSettlementKey(name), file: entry }
 }
 
-/** Whether `oracles/<entry>/` is a companion helper directory (of a flat settle / variant, a projector or a custody builder). */
+/** Whether `oracles/<entry>/` is a companion helper directory (of a flat settle / variant or a custody builder). */
 function isHelperDir(rootDir: string, entry: string): boolean {
   return [
     `${ORACLES_DIR_REL}/${entry}${ROUTE_SETTLE_SUFFIX}`,
     `${ORACLES_DIR_REL}/${entry}${VARIANT_SUFFIX}`,
-    `${ORACLES_DIR_REL}/${routeSettlementKey(entry)}${PROJECTOR_SUFFIX}`,
     `${BUILDERS_DIR_REL}/${entry}.ts`,
   ].some(file => {
     const companion = join(rootDir, file)
@@ -337,24 +290,9 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   const routes: DiscoveredRouteSpec[] = []
   const candidates: string[] = []
   const routeSettlements: DiscoveredRouteSettlement[] = []
-  const projectors: string[] = []
   const errors: string[] = []
   for (const entry of readdirSync(oraclesDir).sort(byCodePoint)) {
-    if (entry === SPECS_FILE || entry === SETTLEMENTS_FILE || entry === PROJECTORS_FILE) continue
-    if (entry.endsWith(PROJECTOR_SUFFIX)) {
-      const id = entry.slice(0, -PROJECTOR_SUFFIX.length)
-      const rel = `${ORACLES_DIR_REL}/${entry}`
-      if (!isOracleName(id) || !statSync(join(oraclesDir, entry)).isFile()) {
-        errors.push(
-          `${rel}: projector is not a file named <lowercase [a-z][a-z0-9_]* family>.projector.ts`,
-        )
-        continue
-      }
-      const errs = scanProjector(rel, id, readFileSync(join(oraclesDir, entry), 'utf8'))
-      if (errs.length > 0) errors.push(...errs)
-      else projectors.push(id)
-      continue
-    }
+    if (entry === SPECS_FILE || entry === SETTLEMENTS_FILE) continue
     if (entry.endsWith(ROUTE_SPEC_SUFFIX)) {
       const id = entry.slice(0, -ROUTE_SPEC_SUFFIX.length)
       const rel = `${ORACLES_DIR_REL}/${entry}`
@@ -401,7 +339,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
     errors.push(
       `${ORACLES_DIR_REL}/${entry}: not a route spec (oracles/<id>.route.ts), v8 candidate ` +
         '(oracles/<id>.candidate.ts), route settlement (oracles/<name>.settle.ts), variant ' +
-        '(oracles/<name>.variant.ts), projector (oracles/<family>.projector.ts) or companion helper directory',
+        '(oracles/<name>.variant.ts) or companion helper directory',
     )
   }
   const projectorSettlements: DiscoveredRouteSettlement[] = []
@@ -425,7 +363,6 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   projectorSettlements.sort(byKey)
   preparations.sort(byKey)
   candidates.sort(byCodePoint)
-  projectors.sort(byCodePoint)
   errors.push(...claimErrors(routes, [...routeSettlements, ...projectorSettlements].sort(byKey)))
   for (const [i, { key, file }] of preparations.entries()) {
     if (preparations[i - 1]?.key === key)
@@ -449,7 +386,6 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
         routeSettlements,
         projectorSettlements,
         preparations,
-        projectors,
       }
 }
 
@@ -601,36 +537,12 @@ export function renderSettlementsIndex({
   ].join('\n')
 }
 
-/** The generated projector index source for a discovered projector set (pure; byte-stable for the same set). */
-export function renderProjectorsIndex({ projectors }: DiscoveredOracleIndex): string {
-  return [
-    ...GENERATED_HEADER,
-    '/** Every universal fact projector `oracles/<family>.projector.ts`, keyed by family (sorted). */',
-    ...projectors.map(f =>
-      importLine(`projector as ${f}_projector`, `./${f}${PROJECTOR_SUFFIX}`, false),
-    ),
-    '',
-    ...objectLiteral(
-      'ORACLE_PROJECTORS',
-      projectors.flatMap(f => entryLines(f, `${f}_projector`)),
-    ),
-    '',
-    '/** The auto-discovered projectors the live builders settle a `kovo.prove` round through. */',
-    'export const GENERATED_ORACLE_PROJECTORS = Object.freeze(ORACLE_PROJECTORS)',
-    '',
-    '/** Every oracle family a projector settles (derived from the discovered files, never hand-edited). */',
-    'export type OracleFamily = keyof typeof GENERATED_ORACLE_PROJECTORS',
-    '',
-  ].join('\n')
-}
-
 type Rendered = readonly { readonly path: string; readonly text: string }[]
 
 function renderAll(index: DiscoveredOracleIndex): Rendered {
   return [
     { path: SPECS_REL, text: renderSpecsIndex(index) },
     { path: SETTLEMENTS_REL, text: renderSettlementsIndex(index) },
-    { path: PROJECTORS_REL, text: renderProjectorsIndex(index) },
   ]
 }
 
@@ -644,7 +556,7 @@ function driftOf(rootDir: string, rendered: Rendered): GeneratedIndexDrift[] {
 
 /**
  * The zero-contention kind contract (`scripts/lib/zero-contention-kinds.mts`): freshness of every output the kind
- * declares (the three per-oracle indexes).
+ * declares (the two per-oracle indexes).
  */
 export async function checkGeneratedIndex(rootDir: string): Promise<GeneratedIndexCheck> {
   const found = discoverOracleModules(rootDir)
@@ -699,16 +611,13 @@ export async function main(argv: readonly string[], io: GeneratorIo = PROCESS_IO
     `routes: ${found.routes.length}; candidates: ${found.candidates.join(', ') || 'none'}; ` +
     `route settlements: ${found.routeSettlements.map(r => r.key).join(', ') || 'none'}; ` +
     `projector settlements: ${found.projectorSettlements.map(r => r.key).join(', ') || 'none'}; ` +
-    `preparations: ${found.preparations.map(r => r.key).join(', ') || 'none'}; ` +
-    `projectors: ${found.projectors.join(', ') || 'none'}`
+    `preparations: ${found.preparations.map(r => r.key).join(', ') || 'none'}`
   const regen = 'run "node scripts/gen-oracle-module-index.mts --write"'
   if (args.mode === 'write') {
     for (const r of rendered)
       if (drift.some(d => d.path === r.path))
         writeFileSync(join(args.rootDir, r.path), r.text, 'utf8')
-    io.stdout(
-      `oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} + ${PROJECTORS_REL} (${ids})\n`,
-    )
+    io.stdout(`oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} (${ids})\n`)
     return 0
   }
   const check = await checkGeneratedIndex(args.rootDir)

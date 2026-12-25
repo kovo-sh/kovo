@@ -40,7 +40,7 @@ import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import {
   verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
+import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
 import { hasTenancyPin, ownFkWitnessOf, pinRunGrantCustody, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'

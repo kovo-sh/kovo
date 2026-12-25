@@ -14,20 +14,15 @@ import {
   decodeProtocolResponse,
   type ProtocolRequestView,
 } from '../src/server/protocol/operation-ir.ts'
+import { codecRequestView } from './helpers/codec-request-view.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const MUTATION = { query: 'mutation { deleteUser(id: "u-2") { id } }' }
 const QUERY = { query: 'query { me { id } }' }
 const FORBIDDEN = { errors: [{ message: 'denied', extensions: { code: 'FORBIDDEN' } }] }
 
-const view = (bodyJson: unknown): ProtocolRequestView => ({
-  origin: 'http://app.test',
-  method: 'POST',
-  pathTemplate: '/graphql',
-  query: {},
-  headers: JSON_HDR,
-  bodyJson,
-})
+const view = (body: unknown): ProtocolRequestView =>
+  codecRequestView({ method: 'POST', pathTemplate: '/graphql', headers: JSON_HDR, body })
 const protoReq = (body: unknown) =>
   decodeProtocolRequest({ method: 'POST', path: '/graphql', headers: JSON_HDR, body })
 

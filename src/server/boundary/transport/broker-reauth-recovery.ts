@@ -14,16 +14,23 @@ import {
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
+import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerReauthHandler } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
 /**
- * `recovered`: retry with `rebuilt` persona headers (`null` = the persona's current credential). `unconfigured`: the
- * broker-wide re-auth has no replayable refresh for the persona. `aborted`: the caller signal or re-auth deadline
- * fired first. `failed`: declined (`errorClass` null) or threw (`errorClass` = its secret-free class).
+ * `recovered`: retry with `rebuilt` persona headers (`null` = the persona's current credential); `credential`: this
+ * recovery `rotated` the login, or the `current` one already postdates the rejected request. `unconfigured`: the
+ * broker-wide re-auth has no replayable refresh for the persona. `aborted`: the caller signal fired first, or the
+ * re-auth deadline did and the renewal runs on. `failed`: declined (`errorClass` null) or threw (`errorClass` = its
+ * secret-free class).
  */
 export type PersonaRecoveryOutcome =
-  | { readonly kind: 'recovered'; readonly rebuilt: Record<string, string> | null }
+  | {
+      readonly kind: 'recovered'
+      readonly rebuilt: Record<string, string> | null
+      readonly credential: 'rotated' | 'current'
+    }
   | { readonly kind: 'unconfigured' }
   | { readonly kind: 'aborted' }
   | { readonly kind: 'failed'; readonly errorClass: string | null }
@@ -32,17 +39,20 @@ export type PersonaRecoveryOutcome =
 export const NOT_RECOVERED: PersonaRecoveryOutcome = { kind: 'failed', errorClass: null }
 
 /** A recovery retrying with `rebuilt` persona headers (`null` = the persona's current credential). */
-export const recoveredWith = (rebuilt: Record<string, string> | null): PersonaRecoveryOutcome => ({
-  kind: 'recovered',
-  rebuilt,
-})
+export const recoveredWith = (
+  rebuilt: Record<string, string> | null,
+  credential: 'rotated' | 'current' = 'current',
+): PersonaRecoveryOutcome => ({ kind: 'recovered', rebuilt, credential })
 
 /** The handler's typed {@link ReauthOutcome} as a recovery (a refreshed credential is rebuilt by the caller). */
 function reauthRecovery(outcome: ReauthOutcome): PersonaRecoveryOutcome {
   switch (outcome.kind) {
     case 'refreshed':
+      return recoveredWith(null, 'rotated')
     case 'already_fresh':
-      return recoveredWith(null)
+      return recoveredWith(null, 'current')
+    case 'unchanged':
+      return NOT_RECOVERED
     case 'skipped':
       if (outcome.reason === 'no_handler') return { kind: 'unconfigured' }
       return outcome.reason === 'aborted' ? { kind: 'aborted' } : NOT_RECOVERED
@@ -73,16 +83,20 @@ export interface BrokerReauthCall {
   readonly personaHandle: string
   readonly runId: string | undefined
   readonly origin: string | undefined
+  readonly trigger: RefreshTrigger
   readonly signal: AbortSignal | undefined
   readonly surface: PersonaReauthSurface
 }
 
 /** Invoke the re-auth handler once: typed outcome, surfaced throw, or a propagated kill-switch trip. */
 export async function invokeBrokerReauth(call: BrokerReauthCall): Promise<PersonaRecoveryOutcome> {
-  const { handler, personaHandle, runId, origin, signal, surface } = call
+  const { handler, personaHandle, runId, origin, trigger, signal, surface } = call
   let outcome: ReauthOutcome
   try {
-    outcome = await handler(personaHandle, runId, origin, signal ? { signal } : {})
+    outcome = await handler(personaHandle, runId, origin, {
+      trigger,
+      ...(signal ? { signal } : {}),
+    })
   } catch (err) {
     if (err instanceof KillSwitchTrippedError) throw err
     const errorClass = reauthErrorClass(err)
@@ -111,6 +125,8 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   /** Where `isolatedKey` logs in (a fork session: its fork only, never the live target). */
   universe: LoginUniverse
   reauthHandler?: BrokerReauthHandler
+  /** Pool generation the rejected exchange's shared credential was built from. */
+  servedGeneration: CredentialGeneration
   /** Caller-bound exchange signal: the re-auth settles `aborted` once it (or the re-auth deadline) aborts. */
   callerSignal?: AbortSignal | undefined
   surface: PersonaReauthSurface
@@ -141,29 +157,31 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
     if (reminted.kind !== 'session') return NOT_RECOVERED
     const { headers, fresh, mintedAt } = reminted.lookup
     params.clearJarCookies(headers, fresh ? null : mintedAt)
-    return { kind: 'recovered', rebuilt: headers }
+    return recoveredWith(headers, 'rotated')
   }
   if (!reauthHandler) return NOT_RECOVERED
   if (callerSignal?.aborted) return { kind: 'aborted' }
-  const signal = brokerReauthSignal(callerSignal)
+  // The deadline only stops the waiting: the handler sees the caller's signal, and a slow re-login runs to its commit.
+  const waiting = brokerReauthSignal(callerSignal)
   const call = {
     handler: reauthHandler,
     personaHandle,
     runId: params.reauthRunId,
     origin: params.urlOrigin,
+    trigger: { kind: 'expiry', servedGeneration: params.servedGeneration } as const,
   }
   const settled = await settleBeforeAbort(
-    invokeBrokerReauth({ ...call, signal, surface: params.surface }),
-    signal,
+    invokeBrokerReauth({ ...call, signal: callerSignal, surface: params.surface }),
+    waiting,
   )
-  if (signal.aborted || settled.kind !== 'recovered')
-    return signal.aborted ? { kind: 'aborted' } : settled
+  if (waiting.aborted || settled.kind !== 'recovered')
+    return waiting.aborted ? { kind: 'aborted' } : settled
   const rebuilt = params.rebuildSharedHeaders()
   params.clearJarCookies(rebuilt, null)
-  return { kind: 'recovered', rebuilt }
+  return recoveredWith(rebuilt, settled.credential)
 }
 
-/** Abort signal bounding one broker-triggered re-auth: the caller's signal (when bound) plus the re-auth deadline. */
+/** Bound of one exchange's wait for a re-auth: the caller's signal (when bound) plus the re-auth deadline. */
 function brokerReauthSignal(callerSignal?: AbortSignal): AbortSignal {
   const deadline = AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS)
   return callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline

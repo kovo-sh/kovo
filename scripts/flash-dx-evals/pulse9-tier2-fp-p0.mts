@@ -61,7 +61,8 @@ const HARNESS_NOTE = [
   "application's committed source is inlined in the user message (each file under its repo-relative path, one",
   'numbered line per source line); cite those paths and line numbers. Instead of calling submit_verdict, reply',
   'with exactly ONE ```json block holding its arguments object (keys in this order: violationCase,',
-  'steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy, restrictionBasis, label, citations) and nothing after it.',
+  'steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy, restrictionBasis,',
+  'requirementBasis, label, citations) and nothing after it.',
 ].join('\n')
 
 /** Every committed file of `apps/<app>`, repo-relative, sorted, with numbered lines. */
@@ -102,7 +103,6 @@ function scenarioOf(item: G4Case, seed: number): Scenario {
     secrets: [],
     draw,
     observedDenials: [], // fixture items record no broker exchanges
-    personaLabelOf: () => null, // fixture items carry no operator persona labels
   })
   const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
   const offer: VerdictOffer = {

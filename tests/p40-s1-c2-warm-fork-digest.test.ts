@@ -24,7 +24,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -101,8 +101,14 @@ const forkDbPortOf = (files: readonly string[]) =>
           return row === undefined ? '' : String(Object.values(row)[0] ?? '')
         }),
     },
-    connections: async () =>
-      files.map((file, i) => ({ engine: 'sqlite' as const, container: `fork-db-${i}`, file })),
+    connections: async () => ({
+      conns: files.map((file, i) => ({
+        engine: 'sqlite' as const,
+        container: `fork-db-${i}`,
+        file,
+      })),
+      gaps: [],
+    }),
   })
 
 /** The fork's bound snapshot port (the binding always binds one). */
@@ -133,6 +139,7 @@ function lab(t: TestContext, stack: Stack) {
             origin,
             fsSentinel: { kind: 'not_mounted' },
             warmReset: NO_WARM_RESET,
+            isAlive: FORK_ALIVE,
             dbSnapshots,
             dispose,
           },

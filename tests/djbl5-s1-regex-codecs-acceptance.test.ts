@@ -15,8 +15,7 @@ import { describe, test } from 'node:test'
 import { scanSemanticSource } from '../scripts/check-no-semantic-regex.ts'
 import * as authDenialCodes from '../src/server/core/http/auth-denial-codes.ts'
 import * as nextFlight from '../src/server/core/http/next-flight.ts'
-import { GENERIC_FAILURE_TOKEN_RE as WIRE_FAILURE_TOKEN_RE } from '../src/server/core/http/wire-failure-token.ts'
-import * as multipart from '../src/server/protocol/codecs/multipart-envelope.ts'
+import * as multipart from '../src/server/protocol/multipart-envelope.ts'
 import * as rest from '../src/server/protocol/codecs/rest.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -72,39 +71,50 @@ describe('M3 / M4: REST 2xx message prose mints no denial', () => {
       // R3-05 veto monotonicity: a prose-only read answer is an untyped `error`, never served data.
       const read = rest200({ message })
       assert.equal(read.outcome, 'error', message)
-      assert.equal(read.denialReason, undefined, message)
       // A write's prose acknowledgement stays `ok` (its effect is proven by readback).
       const write = rest200({ message }, false)
       assert.equal(write.outcome, 'ok', message)
-      assert.equal(write.denialReason, undefined, message)
     }
     assert.equal(rest.classifyErrorText('You must be logged in to continue'), null)
   })
 
-  test('M4 clean twin: structured denial codes still deny with their code reason', () => {
+  test('M4 clean twin: structured denial codes still deny with their canonical code', () => {
     const coded = rest200({ error: { code: 'FORBIDDEN' } })
     assert.equal(coded.outcome, 'denied')
-    assert.equal(coded.denialReason, 'FORBIDDEN')
-    // A numeric HTTP-status `code` slot is structural: `denied` with its status reason.
+    assert.deepEqual(coded.denial, {
+      kind: 'forbidden',
+      basis: 'structured_code',
+      canonicalCode: 'FORBIDDEN',
+      isTableCode: true,
+    })
+    // A numeric HTTP-status `code` slot is structural: `denied` with its status hint.
     const status = rest200({ code: 403, message: 'denied' })
     assert.equal(status.outcome, 'denied')
-    assert.equal(status.denialReason, 'code_403')
+    assert.deepEqual(status.denial, {
+      kind: 'forbidden',
+      basis: 'structured_code',
+      canonicalCode: 'code_403',
+      isTableCode: false,
+    })
     // A non-status app error code with a message is opaque: `error`, never a denial.
     assert.equal(
       rest.decodeErrorEnvelope({ code: 40001, message: 'denied' }, 'envelope').kind,
       'opaque_error',
     )
-    // A whole-message table code is a denial reason the 401 / 403 partition reads back.
+    // A whole-message table code is a denial carrying its table kind.
     const message = rest200({ error: true, message: 'Session expired' })
-    assert.equal(message.denialReason, 'message:SESSION_EXPIRED')
-    assert.equal(rest.denialKindOfReason(message.denialReason), 'unauthenticated')
+    assert.ok(message.outcome === 'denied')
+    assert.deepEqual(message.denial, {
+      kind: 'unauthenticated',
+      basis: 'message_code',
+      canonicalCode: 'SESSION_EXPIRED',
+    })
   })
 })
 
 describe('split modules keep one table, one token grammar, one multipart decoder', () => {
   test('re-exports are the same bindings (no second copy)', () => {
     assert.equal(nextFlight.AUTH_DENIAL_CODE_KINDS, authDenialCodes.AUTH_DENIAL_CODE_KINDS)
-    assert.equal(rest.GENERIC_FAILURE_TOKEN_RE, WIRE_FAILURE_TOKEN_RE)
     assert.equal(rest.decodeMultipartEnvelope, multipart.decodeMultipartEnvelope)
     assert.equal(rest.multipartBoundaryOf, multipart.multipartBoundaryOf)
   })

@@ -92,11 +92,12 @@ export abstract class ContainerSupervisorRegistry {
 
   /**
    * Name `artifact` in the run's ledger and crash record BEFORE creating it (idempotent). Refuses (claiming nothing) a
-   * record that is unreadable or owned by another process, and a second live proxy dir.
+   * record that is unreadable or owned by another process, and a second live proxy dir. A disowned (pid 0) residual is
+   * adopted: its resources are carried forward under this owner, and disowned again with the run's last release.
    */
   claimArtifact(runId: string, artifact: RunArtifact): void {
     const prior = this.readClaimableRecord(runId)
-    if (prior && !this.isOwnRecord(prior))
+    if (prior && !isDisowned(prior) && !this.isOwnRecord(prior))
       throw new Error(`run ${runId} write-ahead record is owned by pid ${prior.pid}`)
     const held = this.ownedArtifacts(runId)
     const claims = [...held.filter(h => !isSameArtifact(h, artifact)), artifact]
@@ -124,7 +125,8 @@ export abstract class ContainerSupervisorRegistry {
 
   /**
    * Drop `artifact` from the ledger and crash record once it is gone; `retained` keeps it named for a retry, the exit
-   * reaper and recovery. A record left naming nothing is removed unless the run is booting or active.
+   * reaper and recovery. A record left naming nothing is removed unless the run is booting or active; one still naming a
+   * residual once this process no longer holds the run is disowned, so any process may recover or adopt it.
    */
   releaseArtifact(runId: string, artifact: RunArtifact, outcome: DockerRemovalOutcome): void {
     if (outcome === 'retained') return
@@ -133,7 +135,7 @@ export abstract class ContainerSupervisorRegistry {
     if (!record || !this.isOwnRecord(record)) return
     const rest = withoutArtifact(resourcesOf(record), artifact)
     if (resourcesEmpty(rest) && !this.ownsRun(runId)) removeLabRunRecord(this.stateDir, runId)
-    else this.writeOwnedRecord(runId, rest)
+    else this.writeSettledRecord(runId, rest)
   }
 
   /** Whether the run's ledger holds a claim (an attach-only run is live exactly while it does). */
@@ -501,6 +503,11 @@ function resourcesOf(record: LabRunRecord): LabRunResources {
     ...resources
   } = record
   return resources
+}
+
+/** Whether no process owns the record (pid 0, as `writeSettledRecord` stamps a residual); `recoverAll()` agrees. */
+function isDisowned(record: LabRunRecord): boolean {
+  return record.pid <= 0
 }
 
 function isSameArtifact(a: RunArtifact, b: RunArtifact): boolean {

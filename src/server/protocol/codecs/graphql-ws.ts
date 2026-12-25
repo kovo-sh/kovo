@@ -19,14 +19,17 @@
  */
 import type {
   CodecResponseDecode,
+  OutcomeFacts,
   GraphqlWsOperation,
   GraphqlWsSubprotocol,
   ProtocolRequestView,
   ProtocolResponseView,
 } from '../operation-types.ts'
 import { decodeGraphqlResponse } from './graphql.ts'
-import { decodeWsResponse, encodeWsFramesJson, wsTextFramesOf } from './jsonrpc-ws.ts'
-import { headerCI, isRecord, worstOutcome } from './rest.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { isRecord, worstFacts } from '../wire-error.ts'
+import { bodyJsonOf, bodyTextOf } from '../wire-payload.ts'
+import { decodeWsResponse, encodeWsFramesJson, isWsFramesEnvelope, wsTextFramesOf } from './ws.ts'
 
 export type { GraphqlWsOperation, GraphqlWsSubprotocol }
 
@@ -66,9 +69,6 @@ const SUBPROTOCOLS = Object.keys(GRAMMARS) as GraphqlWsSubprotocol[]
 const ERROR_TYPE = 'error'
 const COMPLETE_TYPE = 'complete'
 
-const isFramesEnvelope = (v: unknown): v is { frames: readonly unknown[] } =>
-  isRecord(v) && Array.isArray(v.frames) && Object.keys(v).length === 1
-
 /**
  * One recorded WS direction as JSON frame values, via the shared WS wire encoding (`encodeWsFramesJson`): `[]` for an
  * empty direction, `null` when any frame is not JSON.
@@ -84,7 +84,7 @@ function directionFrames(json: unknown, text: string | undefined): readonly unkn
           ? encodeWsFramesJson([text])
           : undefined
   if (encoded === undefined) return typeof text === 'string' && text.trim() !== '' ? null : []
-  if (isFramesEnvelope(encoded)) return encoded.frames
+  if (isWsFramesEnvelope(encoded)) return encoded.frames
   return wsTextFramesOf(encoded) === null ? [encoded] : null
 }
 
@@ -113,7 +113,7 @@ function declaredSubprotocols(req: ProtocolRequestView): readonly string[] | nul
  * of exactly one subprotocol (consistent with a declared `Sec-WebSocket-Protocol`) and >= 1 frame opens an operation.
  */
 export function decodeGraphqlWsFrame(req: ProtocolRequestView): GraphqlWsOperation | null {
-  const frames = directionFrames(req.bodyJson, req.bodyText)
+  const frames = directionFrames(bodyJsonOf(req.body), bodyTextOf(req.body))
   if (frames === null || frames.length === 0) return null
   const types = frames.map(frameTypeOf)
   const opened = SUBPROTOCOLS.filter(p => types.includes(GRAMMARS[p].operationType))
@@ -132,7 +132,8 @@ export function decodeGraphqlWsFrame(req: ProtocolRequestView): GraphqlWsOperati
   return { subprotocol, operationIds: ids }
 }
 
-const UNRECOGNIZED: CodecResponseDecode = { outcome: 'error', hasSubstantiveData: false }
+const ERROR: OutcomeFacts = Object.freeze({ outcome: 'error' })
+const UNRECOGNIZED: CodecResponseDecode = { ...ERROR, hasSubstantiveData: false }
 
 const executionResult = (payload: unknown): CodecResponseDecode =>
   decodeGraphqlResponse({ status: 200, headers: {}, json: payload })
@@ -140,13 +141,8 @@ const executionResult = (payload: unknown): CodecResponseDecode =>
 /** A GraphQL error list (`[GraphQLError]`, or one legacy error object): typed codes -> `denied`; never `ok`. */
 function errorListDecode(payload: unknown): CodecResponseDecode {
   const errors = Array.isArray(payload) ? payload : payload == null ? [] : [payload]
-  const d = executionResult({ errors })
   // `error` floor: an error frame never decodes `ok`, whatever the GraphQL codec makes of its payload.
-  return {
-    outcome: worstOutcome([d.outcome, 'error']),
-    ...(d.denialReason ? { denialReason: d.denialReason } : {}),
-    hasSubstantiveData: false,
-  }
+  return { ...worstFacts([executionResult({ errors }), ERROR]), hasSubstantiveData: false }
 }
 
 /** One server frame; `null` for frames that carry no operation outcome (chatter, own-operation `complete`). */
@@ -185,7 +181,7 @@ function answers(frame: unknown, g: Grammar, id: string): boolean {
  * operation was answered (e.g. the server closed the socket with an auth / error close code after `connection_init`, a
  * close code this view never carries). The `101` handshake alone is no operation outcome, so this is never `ok`.
  */
-const UNANSWERED: CodecResponseDecode = { outcome: 'error', hasSubstantiveData: false }
+const UNANSWERED: CodecResponseDecode = UNRECOGNIZED
 
 /**
  * Classify a GraphQL-over-WS server direction against its decoded request facts. The WS codec owns the upgrade: the
@@ -197,7 +193,10 @@ export function decodeGraphqlWsResponse(
   res: ProtocolResponseView,
   op: GraphqlWsOperation,
 ): CodecResponseDecode {
-  const handshake = decodeWsResponse({ status: res.status, headers: res.headers }, {})
+  const handshake = decodeWsResponse(
+    { status: res.status, headers: res.headers },
+    { kind: 'generic' },
+  )
   const frames = directionFrames(res.json, res.bodyText)
   const g = GRAMMARS[op.subprotocol]
   const ids = new Set(op.operationIds)
@@ -212,11 +211,8 @@ export function decodeGraphqlWsResponse(
           ...(op.operationIds.every(id => frames.some(f => answers(f, g, id))) ? [] : [UNANSWERED]),
         ]),
   ]
-  const outcome = worstOutcome(decoded.map(d => d.outcome))
-  const reason = decoded.find(d => d.outcome === outcome)?.denialReason
   return {
-    outcome,
-    ...(outcome === 'denied' ? { denialReason: reason ?? 'graphql_error' } : {}),
+    ...worstFacts(decoded),
     hasSubstantiveData: decoded.some(d => d.hasSubstantiveData),
     dataPayload: res.json ?? { frames: frames ?? [] },
   }

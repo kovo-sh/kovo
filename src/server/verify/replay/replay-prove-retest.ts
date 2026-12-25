@@ -316,7 +316,7 @@ export async function retestPersistedProveArtifact(
     sendWebsocket: recording.websocket(
       brokerRetestWebsocketPort({
         ...{ runId: loaded.runId, broker: params.broker, grant: params.grant },
-        ...{ factLog, tenantOf },
+        ...{ factLog, tenantOf, assignmentId: params.assignmentId ?? null },
       }),
     ),
     positiveControl: { kind: 'none', reason: 'replay_retest_no_unpatched_baseline' },

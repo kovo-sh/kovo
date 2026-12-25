@@ -12,27 +12,39 @@ import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
+  OperationFidelity,
+  OutcomeFacts,
   ProtocolRequestView,
   ProtocolResponseView,
-  SemanticOutcome,
 } from '../operation-types.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import {
+  authRedirectDecode,
   classifyErrorCode,
   classifyErrorObject,
-  headerCI,
-  isMessageReason,
+  codeFacts,
+  hitFacts,
   isRecord,
-  isSubstantive,
-  outcomeFromHttpStatus,
-  parseJsonLoose,
-} from './rest.ts'
+  statusFailureFacts,
+  statusFacts,
+  worstFacts,
+} from '../wire-error.ts'
+import {
+  bodyJsonOf,
+  bodyTextOf,
+  jsonValueOf,
+  lastQueryCopies,
+  PROTOCOL_DECODE_BUDGETS,
+  queryIsAmbiguous,
+  type QueryPlane,
+  queryValueOf,
+} from '../wire-payload.ts'
 import {
   decodeFormFields,
-  hasMediaType,
+  isSubstantive,
   multipartJsonField,
   parseMultipartFields,
   slotsFromRecord,
-  worstOutcome,
 } from './rest.ts'
 import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
 import { graphqlTokenSignature, setOwn } from '../../core/graphql/selection-tree.ts'
@@ -51,7 +63,6 @@ export interface GraphqlSlotInfo {
   readonly opId: string
   readonly type: GqlOpType | 'persisted'
   readonly rootSelections: readonly GraphqlSlotSelection[]
-  readonly normalizedQuery: string | null
   /** Injective persisted-id token (the opId segment, never a raw client id); `null` without a persisted extension. */
   readonly persistedHash: string | null
   /**
@@ -96,13 +107,13 @@ type PersistedId =
    */
   | { readonly kind: 'named'; readonly name: string }
 
-const MAX_BATCH = 32
+const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
 const SHA256_RE = /^[0-9a-f]{64}$/
 
 /** A record given inline or as a JSON-encoded string (GET query params); `undefined` otherwise. */
 function recordOrJson(v: unknown): Record<string, unknown> | undefined {
   if (isRecord(v)) return v
-  const parsed = typeof v === 'string' ? parseJsonLoose(v) : undefined
+  const parsed = typeof v === 'string' ? jsonValueOf(v) : undefined
   return isRecord(parsed) ? parsed : undefined
 }
 
@@ -247,6 +258,8 @@ interface ParsedGqlRequest {
   readonly isBatch: boolean
   readonly pairs: ReadonlyArray<SelectedOperation & { readonly env: GqlEnvelope }>
   readonly overflow: boolean
+  /** A URL document / operation selector conflicts with the body (or another copy of itself). */
+  readonly conflict: boolean
 }
 
 const GQL_CARRIER_KEYS = ['query', 'extensions'] as const
@@ -257,34 +270,38 @@ const UPLOAD_CARRIER_KEY = 'operations'
 
 /** URL-encoded / multipart form fields when they carry a GraphQL `query` / `extensions` field (`null` otherwise). */
 function formBodyEnvelope(req: ProtocolRequestView): Record<string, unknown> | null {
+  const text = bodyTextOf(req.body)
   const form =
-    typeof req.bodyText === 'string' &&
-    hasMediaType(req.headers, 'application/x-www-form-urlencoded')
-      ? req.bodyText
+    text !== undefined && hasMediaType(req.headers, 'application/x-www-form-urlencoded')
+      ? text
       : parseMultipartFields(req)
   if (form === null) return null
-  const { fields } = decodeFormFields(form, {})
+  const { fields } = decodeFormFields(form, null)
   return GQL_CARRIER_KEYS.some(k => Object.hasOwn(fields, k)) ? fields : null
 }
 
 /**
  * Servers disagree on URL `?query=` vs body precedence, so a URL GraphQL carrier beside a body envelope is ambiguous
  * unless it repeats the sole body document byte-for-byte (`merged`: URL params already folded into an `application/graphql` raw).
- * c60-0b80f552b8: a repeated URL key (`?query=a&query=b`) is folded last-wins in `req.query`, so it always conflicts.
+ * c60-0b80f552b8: a repeated URL key (`?query=a&query=b`) has no single reading, so it always conflicts.
  */
 function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: boolean): boolean {
-  if (req.hasDuplicateQueryKey === true) return true
-  const q = req.query.query
+  if (queryIsAmbiguous(req.query)) return true
+  const q = queryValueOf(req.query, 'query')
   const only = raws.length === 1 && isRecord(raws[0]) ? raws[0] : null
   if (typeof q === 'string' && only?.query !== q) return true
   // A URL `?extensions=` (persisted-query hash) beside a body document is a second document carrier.
-  if (typeof req.query.extensions === 'string') return true
+  if (queryValueOf(req.query, 'extensions') !== undefined) return true
   // URL-first servers pick the operation by the URL `?operationName=`: it must repeat the body's own selector. A raw
   // `application/graphql` body has no selector of its own (`merged` copied the URL one in), and servers disagree on
   // whether URL params apply to a POST body at all, so any URL selector beside it fails closed (c60-c0c7d377c8).
-  const name = req.query.operationName
+  const name = queryValueOf(req.query, 'operationName')
   return typeof name === 'string' && (merged || only?.operationName !== name)
 }
+
+/** The URL query as one raw envelope (last copy of each key; a differing repeat is judged by its own conflict rule). */
+const urlEnvelope = (q: QueryPlane): Record<string, unknown> =>
+  Object.fromEntries(lastQueryCopies(q))
 
 /** The raw URL envelope runs a GraphQL document or persisted operation (never a REST search `?query=` term). */
 function carriesGraphql(raw: Record<string, unknown>): boolean {
@@ -299,9 +316,9 @@ function carriesGraphql(raw: Record<string, unknown>): boolean {
  * only the last-wins fold (`?query=mutation{..}&query=<term>`: a first-wins server runs the mutation).
  */
 function urlOnlyCarrierConflicts(req: ProtocolRequestView): boolean {
-  return Object.entries(req.conflictingQueryCopies ?? {}).some(
-    ([k, copies]) =>
-      isUrlEnvelopeKey(k) && copies.some(v => carriesGraphql({ ...req.query, [k]: v })),
+  const url = urlEnvelope(req.query)
+  return [...req.query.conflictingKeys].some(
+    ([k, copies]) => isUrlEnvelopeKey(k) && copies.some(v => carriesGraphql({ ...url, [k]: v })),
   )
 }
 
@@ -315,24 +332,26 @@ const TRUNCATED_PAIR = {
 
 function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
   const ct = headerCI(req.headers, 'content-type').toLowerCase()
-  const bodyJson = multipartJsonField(req, 'operations') ?? req.bodyJson // multipart upload
+  const bodyJson = multipartJsonField(req, 'operations') ?? bodyJsonOf(req.body) // multipart upload
+  const bodyText = bodyTextOf(req.body)
   let raws: unknown[]
   // `application/graphql` raw documents fold URL params (operationName/variables) under the body document.
   // `application/graphql+json` / `-response+json` JSON bodies are envelopes; any other graphql-typed body is a raw document.
   const jsonEnv =
     ct.split(';')[0]!.trim() !== 'application/graphql' &&
     (isRecord(bodyJson) || Array.isArray(bodyJson))
-  const merged = ct.includes('application/graphql') && !jsonEnv && typeof req.bodyText === 'string'
+  const merged = ct.includes('application/graphql') && !jsonEnv && bodyText !== undefined
   const form = merged || jsonEnv ? null : formBodyEnvelope(req)
-  if (merged) raws = [{ ...req.query, query: req.bodyText }]
-  else if (Array.isArray(bodyJson)) raws = bodyJson.slice(0, MAX_BATCH)
+  if (merged) raws = [{ ...urlEnvelope(req.query), query: bodyText }]
+  else if (Array.isArray(bodyJson)) raws = bodyJson.slice(0, maxBatchItems)
   else if (isRecord(bodyJson)) raws = [bodyJson]
   // QA-78BB41BA2: a form/multipart body document is the body carrier; URL `?query=` never relabels it.
   else if (form) raws = [form]
   else
     raws =
-      typeof req.query.query === 'string' || typeof req.query.extensions === 'string'
-        ? [req.query]
+      queryValueOf(req.query, 'query') !== undefined ||
+      queryValueOf(req.query, 'extensions') !== undefined
+        ? [urlEnvelope(req.query)]
         : []
   const bodyCarrier = merged || jsonEnv || form !== null
   // A repeated or nested form carrier field, or an undecodable upload `operations` part beside one, never resolves to one document.
@@ -340,12 +359,13 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
     form &&
     (Object.hasOwn(form, UPLOAD_CARRIER_KEY) ||
       GQL_CARRIER_KEYS.some(k => Object.hasOwn(form, k) && typeof form[k] !== 'string'))
-  if (ambiguousForm) return { isBatch: false, pairs: [TRUNCATED_PAIR], overflow: false }
+  if (ambiguousForm)
+    return { isBatch: false, pairs: [TRUNCATED_PAIR], overflow: false, conflict: false }
   const envs = raws.map(envelopeOf)
   if (envs.length === 0) return null
   const isBatch = Array.isArray(bodyJson)
-  // Oversized batches (> MAX_BATCH) are never sliced as if complete: every slot fails closed.
-  const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
+  // Oversized batches (> maxBatchItems) are never sliced as if complete: every slot fails closed.
+  const overflow = Array.isArray(bodyJson) && bodyJson.length > maxBatchItems
   // Body + differing URL carrier: every slot is truncated and no slot stays a read (a body mutation keeps its opId).
   // c60-7b04425a97: a URL-only document under a repeated URL key (`?query=mutation{..}&query={..}`) was folded
   // last-wins while first-wins servers run the other copy: it never decodes to one document either. A byte-identical
@@ -363,12 +383,12 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
     return { pair, runsGraphql, decoded: op !== null || env.persisted.kind !== 'none' }
   })
   if (slots.every(s => s?.decoded === true))
-    return { isBatch, pairs: slots.map(s => s!.pair), overflow }
+    return { isBatch, pairs: slots.map(s => s!.pair), overflow, conflict }
   // c60-0a57c490b7: a JSON batch beside >= 1 real GraphQL member is the GraphQL endpoint's batch, never a REST body; each
   // non-envelope / undecodable member becomes a fail-closed truncated slot. A batch with no GraphQL member stays REST.
   if (!isBatch || !slots.some(s => s?.runsGraphql === true)) return null
   const pairs = slots.map(s => (s?.decoded === true ? s.pair : TRUNCATED_PAIR))
-  return { isBatch, pairs, overflow }
+  return { isBatch, pairs, overflow, conflict }
 }
 
 /** Per-slot GraphQL inspection for kernel binding (query/hash signature + resolved root fields). */
@@ -376,8 +396,6 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
   const parsed = parseGraphqlRequestView(req)
   if (!parsed) return null
   return parsed.pairs.map(({ env, op, multiOp, truncated, querySignature }) => {
-    const normalizedQuery =
-      typeof env.query === 'string' ? env.query.replace(/\s+/g, ' ').trim() : null
     const p = env.persisted
     const persistedHash = p.kind === 'none' || p.kind === 'named' ? null : persistedSegment(p)
     const opPart = multiOp ? `|op:${op?.name ?? ''}` : ''
@@ -392,7 +410,6 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
       opId: opIdOf(env, op),
       type: op ? op.type : 'persisted',
       rootSelections: op ? op.rootSelections : [],
-      normalizedQuery,
       persistedHash,
       persistedName: p.kind === 'named' ? p.name : null,
       canonicalSignature,
@@ -418,7 +435,7 @@ function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
 export function graphqlOverlapSets(
   slots: readonly GraphqlSlotInfo[],
   resJson: unknown,
-  side: 'anon' | 'probe',
+  side: 'public_candidate' | 'probe',
 ): { typed: Set<string>; anyField: Set<string>; persisted: Set<string> } {
   const typed = new Set<string>(),
     anyField = new Set<string>(),
@@ -433,7 +450,7 @@ export function graphqlOverlapSets(
     const dataSubsKeys = data
       ? Object.keys(data).filter(k => k !== '__typename' && isSubstantive(data[k]))
       : []
-    if (side === 'anon') {
+    if (side === 'public_candidate') {
       if (dataSubsKeys.length === 0) continue
       for (const sel of slot.rootSelections) {
         if (isSubstantive(data![sel.responseKey])) {
@@ -543,8 +560,23 @@ export function graphqlResponseHasTypedTargetDenial(
   return true
 }
 
+/** Why the decoded slots are no exact reading of the request (`exact` when they are). */
+function fidelityOf({ pairs, overflow, conflict }: ParsedGqlRequest): OperationFidelity {
+  if (overflow) return { kind: 'opaque', reason: 'batch_overflow' }
+  if (conflict) return { kind: 'opaque', reason: 'url_body_carrier_conflict' }
+  if (pairs.some(p => p.truncated)) return { kind: 'opaque', reason: 'graphql_truncated' }
+  const unidentified = pairs.some(
+    ({ op, env: { persisted: p } }) => op === null && (p.kind === 'none' || p.kind === 'hashless'),
+  )
+  return unidentified
+    ? { kind: 'opaque', reason: 'graphql_persisted_unidentified' }
+    : { kind: 'exact' }
+}
+
 /** Decode a GraphQL request; `null` when the request is not GraphQL-shaped. */
-export function decodeGraphqlRequest(req: ProtocolRequestView): CodecRequestMatch | null {
+export function decodeGraphqlRequest(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'graphql'> | null {
   const parsed = parseGraphqlRequestView(req)
   if (!parsed) return null
   const { isBatch, pairs, overflow } = parsed
@@ -558,7 +590,7 @@ export function decodeGraphqlRequest(req: ProtocolRequestView): CodecRequestMatc
     for (const [k, v] of Object.entries(vars)) setOwn(args, `${prefix}${k}`, v)
     argSlots.push(...slotsFromRecord(vars, location, prefix))
   })
-  // Overflow is never a read (tail may hide a write; cf. jsonrpc-ws), slots fail closed via `truncated`; hashed reads need GET + sha256.
+  // Overflow is never a read (tail may hide a write; cf. jsonrpc), slots fail closed via `truncated`; hashed reads need GET + sha256.
   const isReadOperation =
     !overflow &&
     pairs.every(p =>
@@ -569,41 +601,44 @@ export function decodeGraphqlRequest(req: ProtocolRequestView): CodecRequestMatc
     ? `gql:batch:[${subOperations.join('|')}]${overflow ? ':overflow' : ''}`
     : subOperations[0]!
   return {
+    transport: 'graphql',
+    isBatch,
+    subOperations,
+    overflow,
+    fidelity: fidelityOf(parsed),
     opId,
     isReadOperation,
-    ...(isBatch ? { isBatch: true, subOperations } : {}),
     args,
     argSlots,
   }
 }
 
 interface OneDecode {
-  readonly outcome: SemanticOutcome
-  readonly reason?: string
+  readonly facts: OutcomeFacts
   readonly substantive: boolean
   readonly data?: unknown
 }
 
 function decodeOne(result: unknown, status: number): OneDecode {
-  const httpBase = outcomeFromHttpStatus(status)
-  if (!isRecord(result))
-    return { outcome: httpBase === 'ok' ? 'error' : httpBase, substantive: false }
+  if (!isRecord(result)) return { facts: statusFailureFacts(status), substantive: false }
+  const wire = statusFacts(status)
   const data = isRecord(result.data) ? result.data : undefined
   const substantive = data !== undefined && Object.values(data).some(isSubstantive)
   const errors = Array.isArray(result.errors) ? result.errors : []
-  if (httpBase === 'denied') return { outcome: 'denied', reason: `http_${status}`, substantive }
-  const hits: Array<{ outcome: SemanticOutcome; reason: string }> = []
+  if (wire.outcome === 'denied') return { facts: wire, substantive }
+  const hits: OutcomeFacts[] = []
   for (const err of errors) {
     // Spring GraphQL / graphql-java `extensions.classification` (`UNAUTHORIZED`/`FORBIDDEN`/...) is a structured code.
     const cls =
-      isRecord(err) && isRecord(err.extensions)
-        ? classifyErrorCode(err.extensions.classification)
-        : null
-    const hit = cls
-      ? { outcome: cls, reason: String(err.extensions.classification).toUpperCase() }
-      : classifyErrorObject(err)
+      isRecord(err) && isRecord(err.extensions) ? err.extensions.classification : undefined
+    const coded = typeof cls === 'string' || typeof cls === 'number' ? classifyErrorCode(cls) : null
+    if (coded !== null) {
+      hits.push(codeFacts(coded, cls as string | number))
+      continue
+    }
+    const hit = classifyErrorObject(err)
     if (!hit) continue
-    if (isMessageReason(hit.reason)) {
+    if (hit.basis === 'text') {
       const root =
         isRecord(err) && Array.isArray(err.path) && typeof err.path[0] === 'string'
           ? err.path[0]
@@ -613,37 +648,28 @@ function decodeOne(result: unknown, status: number): OneDecode {
         data === undefined || (root !== undefined ? !isSubstantive(data[root]) : true)
       if (!targetEmpty) continue
     }
-    hits.push(hit)
+    hits.push(hitFacts(hit))
   }
-  if (hits.length > 0) {
-    const outcome = worstOutcome(hits.map(h => h.outcome))
-    return {
-      outcome,
-      reason: hits.find(h => h.outcome === outcome)!.reason,
-      substantive,
-      ...(data ? { data } : {}),
-    }
-  }
-  if (httpBase !== 'ok') return { outcome: httpBase, substantive }
-  if (errors.length > 0 && !substantive)
-    return { outcome: 'error', reason: 'unclassified_errors', substantive }
-  if (data === undefined) return { outcome: 'error', reason: 'missing_data', substantive: false }
-  return { outcome: 'ok', substantive, data }
+  if (hits.length > 0) return { facts: worstFacts(hits), substantive, ...(data ? { data } : {}) }
+  if (wire.outcome !== 'ok') return { facts: wire, substantive }
+  // Unclassified errors over an empty result, and a result without `data`, are no answer.
+  if ((errors.length > 0 && !substantive) || data === undefined)
+    return { facts: { outcome: 'error' }, substantive }
+  return { facts: wire, substantive, data }
 }
 
 /** Classify a GraphQL response (single or batched), fail-closed: unparseable 2xx bodies are `error`, never `ok`. */
 export function decodeGraphqlResponse(res: ProtocolResponseView): CodecResponseDecode {
-  const results = Array.isArray(res.json) ? res.json.slice(0, MAX_BATCH) : [res.json]
+  const redirect = authRedirectDecode(res)
+  if (redirect) return redirect
+  const results = Array.isArray(res.json) ? res.json.slice(0, maxBatchItems) : [res.json]
   const decoded = results.map(r => decodeOne(r, res.status))
   const payload = Array.isArray(res.json) ? decoded.map(d => d.data ?? null) : decoded[0]?.data
   // An oversized batch response floors at `error` (never `ok`): the tail went unclassified.
   if (results.length < (Array.isArray(res.json) ? res.json.length : 1))
-    decoded.push({ outcome: 'error', reason: 'batch_overflow', substantive: false })
-  const outcome = worstOutcome(decoded.map(d => d.outcome))
-  const reason = decoded.find(d => d.outcome === outcome)?.reason
+    decoded.push({ facts: { outcome: 'error' }, substantive: false })
   return {
-    outcome,
-    ...(outcome === 'denied' ? { denialReason: reason ?? 'graphql_error' } : {}),
+    ...worstFacts(decoded.map(d => d.facts)),
     hasSubstantiveData: decoded.some(d => d.substantive),
     ...(payload !== undefined ? { dataPayload: payload } : {}),
   }

@@ -221,6 +221,7 @@ describe('per-hop fork dial on the broker', () => {
           custody: {
             kind: 'run',
             runId: 'fork-dial-ws',
+            assignmentId: null,
             roundId: null,
             lane: null,
             allowSessionDestructive: false,

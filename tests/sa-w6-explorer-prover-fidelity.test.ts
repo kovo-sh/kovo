@@ -310,7 +310,6 @@ describe('F-15: one operation key from the prover to the board', () => {
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         secrets: [],
-        personaLabelOf: () => null,
         source: {
           ...NO_SOURCE_FACTS,
           approvedOrigins: [primary, second],

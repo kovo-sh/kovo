@@ -11,6 +11,7 @@
  * v8 family candidate (`oracles/<family>.candidate.ts`) settles with its marked arms under its kernel role fields
  * (`GENERATED_CANDIDATE_ROLE_SLOTS`, `prove-candidate-role-slots.ts`). Each candidate consumes its own copy of the
  * round's used canary plaintexts and fails alone when its own settlement send does; only the one confirmed oracle's additions are merged back.
+ * A phase deadline ends only the candidates still unjudged: a sibling's confirmation stands (`standingSettlement`).
  *
  * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`opengoal-tactic-engine.ts`): a pass
  * confirming NOTHING discharges a candidate's open goal through its live broker (`opengoal-settlement-brokers.ts`, each
@@ -95,6 +96,15 @@ export async function settleRound(
     })
     return settled.out
   }
+  // Only the ONE confirmed oracle's consumed plaintexts merge back (a rejected or ambiguous round consumes none).
+  const consume = (
+    out: RoundExecutionResult,
+    plaintexts: ReadonlyMap<string, ReadonlySet<string>>,
+  ): RoundExecutionResult => {
+    if (out.confirmed && out.witness?.kind === 'settled')
+      for (const p of plaintexts.get(out.witness.oracle) ?? []) usedPlaintexts.add(p)
+    return out
+  }
   // One universal pass over the round's CURRENT transcript (sealed facts and candidates re-derived on every pass).
   const pass = async () => {
     const facts = sealedRoundFactsOf(
@@ -106,6 +116,8 @@ export async function settleRound(
     // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
     const plaintexts = new Map<string, Set<string>>()
     const settledOf = new Map<string, SettledCandidate>()
+    // The results that settled while the phase ran: one an aborted send produced is never kept.
+    const judged = new Map<string, RoundExecutionResult>()
     const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
       .filter(([, canSettle]) => canSettle(facts))
       .map(([oracle]) => {
@@ -122,18 +134,30 @@ export async function settleRound(
           ? GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!
           : null
         const settle = async () => {
+          const signal = effectiveRoundSignal(state.signal)
           try {
-            return slots === null
-              ? await declared()
-              : await settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared)
+            const result =
+              slots === null
+                ? await declared()
+                : await settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared)
+            if (!signal.aborted) judged.set(oracle, result)
+            return result
           } catch (err) {
-            // An ended phase aborted the send: it ends the whole set, never one candidate.
-            effectiveRoundSignal(state.signal).throwIfAborted()
+            // An ended phase aborted the send: this pass stops here, never blaming one candidate's transport.
+            signal.throwIfAborted()
             return settlementTransportRejection(err, inferPathTemplate(input, state), onCounter)
           }
         }
         return { oracle, settle }
       })
+    state.standingSettlement = async ended => {
+      if (![...judged.values()].some(r => r.confirmed)) return null
+      const standing = candidates.map(({ oracle }) => ({
+        oracle,
+        settle: async () => judged.get(oracle) ?? ended,
+      }))
+      return consume(await settleUniversalSet(facts, standing, onCounter), plaintexts)
+    }
     // Several `kovo.prove` probes that no candidate admits: name the conflicting steps, never a missing oracle.
     const ambiguous =
       candidates.length === 0 && facts.proveCalls > 0 ? ambiguousProbeTagOf(state.exchanges) : null
@@ -153,11 +177,7 @@ export async function settleRound(
     pass,
     onCounter,
   })
-  const { out, plaintexts } = settled
-  // Only the ONE confirmed oracle's consumed plaintexts merge back (a rejected or ambiguous round consumes none).
-  if (out.confirmed && out.witness?.kind === 'settled')
-    for (const p of plaintexts.get(out.witness.oracle) ?? []) usedPlaintexts.add(p)
-  return out
+  return consume(settled.out, settled.plaintexts)
 }
 
 /**

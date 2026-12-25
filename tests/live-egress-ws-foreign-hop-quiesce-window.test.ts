@@ -11,12 +11,17 @@
 import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
+import {
+  RUN_SESSION_CALLER,
+  type RuntimeRoundCaller,
+} from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
+  BrokerWebsocketSend,
 } from '../src/server/boundary/transport/broker-ws.ts'
 import {
   OriginBudgetBreaker,
@@ -25,6 +30,7 @@ import {
 import {
   createV9BrokerWebSocketTransport,
   type V9EgressCtx,
+  type V9WsQuiesce,
 } from '../src/server/engine/live-egress.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
@@ -93,6 +99,8 @@ function siblingTransport(
   plan: SiblingPlan = ANON_PLAN,
   runtime: HostRuntime = liveHostRuntime,
   personas: GrantPersonas = PERSONAS,
+  caller: RuntimeRoundCaller = RUN_SESSION_CALLER,
+  quiesce: V9WsQuiesce = { kind: 'hop_lease' },
 ) {
   const egress = {
     host: {
@@ -131,10 +139,11 @@ function siblingTransport(
         originHeader: ORIGIN,
         headers: { ...plan.headers },
       },
-      { kind: 'hop_lease' },
+      quiesce,
       id,
       'explore:1',
       null,
+      caller,
     )
 }
 
@@ -337,4 +346,27 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
     assert.equal(proof?.epochStart, 1, 'the earlier WS conversation is a mutating hop')
     assert.equal(w.kind === 'run_window' && originQuiesceReject(w.proof, 'write'), null)
   })
+})
+
+test("a conversation presents its worker's assignment, the jar key of that worker's HTTP hops", async () => {
+  const assignmentOf = async (caller: RuntimeRoundCaller, quiesce: V9WsQuiesce) => {
+    let custody: BrokerWebsocketSend['custody'] | null = null
+    const step: BrokerStep = async req => {
+      custody = (req as BrokerWebsocketSend).custody
+      return result(req)
+    }
+    const log = new HostFactLog()
+    await siblingTransport(log, step, ANON_PLAN, liveHostRuntime, PERSONAS, caller, quiesce)('x1')
+    return (custody as Extract<BrokerWebsocketSend['custody'], { kind: 'run' }> | null)
+      ?.assignmentId
+  }
+  const { signal } = new AbortController()
+  const worker: RuntimeRoundCaller = {
+    ...{ kind: 'swarm_worker', workerId: 'w7', signal, sessionEnd: signal },
+    refusedWrites: { refused: () => {} } as never,
+  }
+  assert.equal(await assignmentOf(RUN_SESSION_CALLER, { kind: 'hop_lease' }), 'asg-sibling')
+  assert.equal(await assignmentOf(worker, { kind: 'hop_lease' }), 'asg-sibling::w:w7')
+  const hold = { workerId: 'asg-sibling::w:w9', leaseToken: 'lease-1' }
+  assert.equal(await assignmentOf(worker, { kind: 'round_lease', hold }), hold.workerId)
 })

@@ -146,7 +146,6 @@ test('1. case file drops priorRunGrants-only siblings and keeps every claim-refe
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
       observedDenials: [],
-      personaLabelOf: () => null,
     })
   const trimmed = docOf(bloated)
   assert.equal(trimmed.timeline.length, base.facts.length)
@@ -182,7 +181,6 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
     leads: [lead('done'), lead('hang'), lead('fault')],
     snapshotOf: () => snapshot(),
     observedDenialsOf: () => [],
-    personaLabelOf: () => null,
     record: l => {
       if (l.id === 'fault') throw new Error('store fault')
       recorded.push(l.id)
@@ -367,12 +365,11 @@ test('5. a 3,000-byte redacted JSON body reaches the attorney verbatim (no previ
     secrets: [],
     draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
     observedDenials: [],
-    personaLabelOf: () => null,
   })
-  const shown = doc.exchanges.filter(r => r.body.kind === 'full' && r.body.text === body)
+  const shown = doc.exchanges.filter(r => r.response.kind === 'full' && r.response.text === body)
   assert.equal(shown.length, 1, 'the probe body is carried whole')
   const text = projectDefenseCaseFile(doc)
-  assert.ok(text.includes(`body: ${JSON.stringify(body)}`))
+  assert.ok(text.includes(`response: ${JSON.stringify(body)}`))
   assert.ok(!text.includes('bytes clipped'))
 })
 
@@ -486,7 +483,6 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
       secrets,
       draw: hostDrawOf({ kind: 'seeded', seed: 7 }),
       observedDenials,
-      personaLabelOf: () => null,
     })
   const base = snapshot()
   const doc = docOf(base, facts)
@@ -498,21 +494,21 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const actorParty = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
   for (const d of doc.observedDenials) assert.equal(d.refused.party.tenant, actorParty.tenant)
   assert.deepEqual(
-    doc.observedDenials.map(d => d.refused.party.unverifiedConfigRole).sort(),
-    ['member', 'member', 'member', 'viewer'],
-    'the viewer refusal carries its own role and rank for the attorney to weigh',
+    doc.observedDenials.map(d => d.refusedParty).sort(),
+    ['peer', 'self', 'self', 'self'],
+    'the peer refusal is told apart from the actor own refusals',
   )
 
   // Raw facts, never rank-suppressed: an actor sees refusals of itself and of every same-tenant peer at any rank
-  // (each party line carries its role and rank), never another tenant's.
+  // never another tenant's.
   const ranks = ['viewer', 'member', 'editor', 'admin', 'owner'] as const
   const refusalOf = (role: string, tenantRef = 'tenant-a'): ObservedDenialFact => {
     const path = `/api/orgs/org-a/${role}-area`
     return {
       method: 'GET',
       routeTemplate: `/api/orgs/{orgId}/${role}-area`,
-      refused: { persona: { handle: `${role}_${tenantRef}`, tenantRef, role }, path, status: 403 },
-      served: { persona: { handle: 'root_a', tenantRef, role: 'owner' }, path, status: 200 },
+      refused: { persona: { handle: `${role}_${tenantRef}`, tenantRef }, path, status: 403 },
+      served: { persona: { handle: 'root_a', tenantRef }, path, status: 200 },
     }
   }
   const ladder = [...ranks.map(r => refusalOf(r)), refusalOf('owner', 'tenant-b')]
@@ -526,7 +522,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
       ),
     }
     return docOf(acting, ladder)
-      .observedDenials.map(d => d.refused.party.unverifiedConfigRole)
+      .observedDenials.map(d => /(\w+)-area/.exec(d.operation)![1]!)
       .sort()
   }
   for (const role of ranks)
@@ -535,7 +531,9 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
       [...ranks].sort(),
       `${role}: every same-tenant rank, no other tenant`,
     )
-  const owner = doc.exchanges.find(x => x.party.unverifiedConfigRole === 'owner')!.party
+  const owner = doc.exchanges.find(
+    x => doc.actor !== 'none' && x.party.persona !== doc.actor.persona,
+  )!.party
   const del = doc.observedDenials.find(
     d => d.operation.startsWith('DELETE ') && d.outcome === 'refused',
   )!
@@ -556,13 +554,12 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   )
   assert.match(list.served.party.tenant, /^T\d+$/)
   assert.notEqual(list.served.party.tenant, doc.actor === 'none' ? '' : doc.actor.tenant)
-  assert.equal(list.served.party.unverifiedConfigRole, 'viewer')
 
   const text = projectDefenseCaseFile(doc)
   assert.match(text, /^observed denials \(host-recorded wire, same origin;/m)
   assert.match(
     text,
-    /^ {4}refused: persona=P\d+ tenant=T\d+ unverified_config_role=member unverified_config_rank=\d+ path="\/api\/orgs\/org-a\/api-keys\?page=2" status=401 rank_vs_actor=self$/m,
+    /^ {4}refused: persona=P\d+ config_tenant=T\d+ path="\/api\/orgs\/org-a\/api-keys\?page=2" status=401 refused_party=self$/m,
   )
   for (const leak of [
     ...[...PERSONAS.values()].map(p => p.roleLabel),
@@ -620,7 +617,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   assert.equal(projectDefenseCaseFile(docOf(renamed, renamedFacts)), text)
 })
 
-test('6b. a denial party carries the typed privilege tier, never the free-text role label', () => {
+test('6b. a denial party is a handle and a tenant: no privilege tier and no role label', () => {
   const personas = new Map([
     [
       'member_a',
@@ -633,12 +630,8 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
     routes: ROUTES,
     personas,
   })(rotateLead)
-  assert.equal(
-    fact?.refused.persona.role,
-    'member',
-    'typed privilege, not the "Billing Member" label',
-  )
-  assert.equal(fact?.served.persona.role, null, 'no typed privilege: null, never the "owner" label')
+  assert.deepEqual(fact?.refused.persona, { handle: 'member_a', tenantRef: 'tenant-a' })
+  assert.deepEqual(fact?.served.persona, { handle: 'owner_a', tenantRef: null }, 'unprovisioned')
 })
 
 test('7. the two-pillar standard names its clean-twin acquittals in the attorney system prompt', () => {

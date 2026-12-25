@@ -45,7 +45,6 @@ import type { CitedSpan, PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
 import {
   spanClaimProbeOf,
-  unwiredSpanClaimOf,
   type SpanClaimCheck,
   type SpanClaimFinding,
   type SpanClaimProbe,
@@ -76,7 +75,7 @@ import {
   type JudgedAssessment,
 } from './verdict.ts'
 import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
-import { NO_RUN_AUTHORITY, type RunAuthority } from './state-pollution.ts'
+import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
 import {
   answersQuestion,
@@ -192,8 +191,6 @@ export interface Tier2JudgedPass {
   readonly effects: SealedEffectSource
   /** The run's own authority changes, which every witness is settled under (`NO_RUN_AUTHORITY`: no run is recorded). */
   readonly authority: RunAuthority
-  /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
-  readonly personaLabelOf: (handle: string) => string | null
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
   /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
   readonly onAbstain: (abstained: AbstainedOutcome) => void
@@ -314,6 +311,7 @@ type BriefedCase = {
       readonly kind: 'sealed_effect'
       readonly lead: StoredVerificationLead
       readonly question: ReviewedQuestion
+      readonly shownDenials: readonly string[]
       readonly effect: SealedEffectCase['effect']
       readonly bearing: SealedEffectCase['bearing']
     }
@@ -354,7 +352,7 @@ const sha256Of = (value: unknown): string =>
 
 /** Build every brief BEFORE any call (one draw sequence, sealed effects first: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
-  const { secrets, personaLabelOf } = pass
+  const { secrets } = pass
   let witnessesSettled = 0
   const candidates = selectUnifiedReviewCandidates(
     {
@@ -366,10 +364,8 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       },
       observedDenialsOf: pass.observedDenialsOf,
       effects: pass.effects,
-      // Required of every caller; a base-pinned replay grader older than the field replays capsules with no run around.
-      authority: pass.authority ?? NO_RUN_AUTHORITY,
+      authority: pass.authority,
       secrets,
-      personaLabelOf,
       source: pass.source,
     },
     draw,
@@ -393,11 +389,12 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         sourceCases.push(entry.case)
         break
       case 'review': {
-        const { lead, case: sealedCase, question } = entry
+        const { lead, case: sealedCase, question, shownDenials } = entry
         sealed.push({
           kind: 'sealed_effect',
           lead,
           question,
+          shownDenials,
           brief: briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) }),
           probe: spanClaimProbeOf(sealedCase.doc),
           effect: sealedCase.effect,
@@ -411,7 +408,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   }
   const sources = sourceCases.map((sourceCase): SourceBrief => {
     const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
-    const { caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw, personaLabelOf })
+    const { caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw })
     const leadId = sourceCase.subject.sourceLeadRef
     const system = sourceReviewerSystemPromptOf(offer.scope)
     const verdictTool = submitVerdictTool(offer)
@@ -459,10 +456,8 @@ async function checkSpanClaims(
   verified: readonly CitedSpan[],
   probe: SpanClaimProbe | null,
 ): Promise<SpanClaimFinding> {
-  const { spanClaims } = pass.attorney
-  if (!('verify' in spanClaims)) return unwiredSpanClaimOf(spanClaims, review)
   try {
-    return await spanClaims.verify(
+    return await pass.attorney.spanClaims.verify(
       {
         review,
         scope,
@@ -520,7 +515,7 @@ async function adjudicate(
 /** Settle one sealed effect, through the Tier 2 mint alone. */
 async function judge(
   pass: Tier2JudgedPass,
-  { lead, question, brief, probe, effect, bearing }: SealedBrief,
+  { lead, question, shownDenials, brief, probe, effect, bearing }: SealedBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
   const outcome = await adjudicate(pass, { brief, probe }, { kind: 'sealed_effect' }, count)
@@ -539,7 +534,7 @@ async function judge(
       const reply = outcome.kind === 'replied' ? outcome.reply : null
       const acquittalKey =
         verdict.reason === 'label_intentionally_open'
-          ? sealedAcquittalKeyOf(pass.repo.intakeHeadSha, lead, question)
+          ? sealedAcquittalKeyOf(pass.repo.intakeHeadSha, { lead, question, shownDenials })
           : null
       return abstain(pass, {
         kind: 'abstain',

@@ -34,7 +34,6 @@ import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -225,7 +224,6 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
 test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain specs with Zero LLM against local fixture servers', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-replay-v2-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const backend = new LinuxWorkerBackend({ workspace: { id: 'replay-v2', directory: dir } })
 
   let raceFixed = false
   let tokenUsed = false
@@ -401,15 +399,15 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   // Under R2-04 retest truthfulness, a retired spec that executed no control/probe arms and has no
   // buildable ProofReceipt MUST return 'inconclusive' (`receipt_unbuildable`), NEVER 'fixed'.
   const tier1Res = await verifyReplaySpec({
-    spec: raceSpec, broker, backend, grant: makeGrant({ tier: 1 }), signal: AbortSignal.timeout(15_000),
+    spec: raceSpec, broker, grant: makeGrant({ tier: 1 }), signal: AbortSignal.timeout(15_000),
   })
   assert.equal(tier1Res.verdict, 'dismissed')
   const raceRetired = await verifyReplaySpec({
-    spec: raceSpec, broker, backend, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
+    spec: raceSpec, broker, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
   })
   assert.equal(raceRetired.verdict, 'dismissed')
   const raceRetest = await retestReplaySpec({
-    spec: raceSpec, broker, backend, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
+    spec: raceSpec, broker, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
   })
   assert.equal(raceRetest.verdict, 'inconclusive')
   assert.equal((raceRetest.replay.evidencePayload.retestHealth as { failureReason?: string } | undefined)?.failureReason, 'receipt_unbuildable')
@@ -472,8 +470,6 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   const outOfScopeBrowserRes = await verifyReplaySpec({
     spec: browserSinkSpec,
     broker,
-    browser,
-    backend,
     grant: makeGrant({ tier: 2, canRead: o => o === appOrigin, personas }),
     signal: AbortSignal.timeout(20_000),
   })
@@ -484,8 +480,6 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   const browserRes = await verifyReplaySpec({
     spec: browserSinkSpec,
     broker,
-    browser,
-    backend,
     grant: tier2Grant,
     envelopeTrust: 'host_persisted',
     signal: AbortSignal.timeout(30_000),

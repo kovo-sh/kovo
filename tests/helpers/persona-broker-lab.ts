@@ -68,7 +68,7 @@ export function personaBrokerLab(
   opts: {
     readonly personas: readonly ResolvedPersona[]
     /** The app: answers every wire request (persona sends, liveness probes, anonymous controls). */
-    readonly route: (req: LabWireRequest) => LabWireReply
+    readonly route: (req: LabWireRequest) => LabWireReply | Promise<LabWireReply>
     readonly reauth?: BrokerReauthHandler
     /** Isolated (`session`-labelled) round logins; absent = the broker has no isolated minter. */
     readonly mintIsolatedSession?: MintIsolatedSessionHandler
@@ -107,7 +107,7 @@ export function personaBrokerLab(
         authorization: header('authorization'),
       }
       wire.push(req)
-      const reply = opts.route(req)
+      const reply = await opts.route(req)
       return {
         status: reply.status,
         headers: { 'content-type': 'application/json', ...reply.headers },

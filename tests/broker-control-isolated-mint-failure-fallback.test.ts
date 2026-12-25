@@ -26,6 +26,7 @@ import {
   PersonaAuthCustody,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
 
 const APP_ORIGIN = 'https://app.control-mint-failure.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -190,6 +191,7 @@ test(
         ...{ personaHandle: HANDLE, isolatedKey: 'session:a1:ctrl-arm' },
         isolatedSessions: new IsolatedSessionCache(),
         servedIsolated: { mintedAt: 1, deadSince: null },
+        servedGeneration: UNATTRIBUTED_GENERATION,
         mintIsolatedSession: mint,
         universe: CANONICAL_LOGIN,
         surface: { store: undefined, runKey: 'run-retry' },
@@ -223,6 +225,7 @@ test(
       ...{ template: '/api/items/control', method: 'GET', mutating: false, status: 401 },
       ...{ startedAt: 900, wireCookies: { sent: new Map(), jarAdopts: false } },
       callerAuthHeaders: [],
+      servedGeneration: UNATTRIBUTED_GENERATION,
     }
     new PersonaAuthCustody().isolatedRelogin(exchange, failed, host)
     const audited = events.find(e => e.kind === 'broker.isolated_relogin_mint_failed')

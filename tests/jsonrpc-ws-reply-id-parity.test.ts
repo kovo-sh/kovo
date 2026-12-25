@@ -20,6 +20,10 @@ const http = (body: unknown) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
+const rpcIds = (req: ReturnType<typeof ws>) =>
+  req.transport === 'ws' && req.framing.kind === 'jsonrpc_ws'
+    ? req.framing.calls.map(c => c.rpcIdKey)
+    : null
 const reply = (req: ReturnType<typeof ws>, json: unknown, status = 200) =>
   decodeProtocolResponse(req, { status, headers: {}, body: JSON.stringify(json) })
 
@@ -31,7 +35,7 @@ describe('JSON-RPC reply ids reconcile over WS exactly as over HTTP', () => {
     const req = ws([call('a', 1), call('b', 2)])
     assert.equal(req.transport, 'ws')
     assert.equal(req.opId, 'msg:jsonrpc:batch:a,b')
-    assert.deepEqual(req.rpcIds, ['1', '2'])
+    assert.deepEqual(rpcIds(req), ['1', '2'])
   })
 
   test('a short batch reply (call b unanswered) is error over HTTP and over WS', () => {
@@ -70,7 +74,7 @@ describe('c60-ba7be991d9: the one reply-id rule covers every WS JSON-RPC shape',
 
   test('a conversation carrying a JSON-RPC call reconciles its reply ids; id-less chatter and pushes answer nothing', () => {
     const conv = ws(frames(call('a', 1), { type: 'ping' }))
-    assert.deepEqual(conv.rpcIds, ['1'])
+    assert.deepEqual(rpcIds(conv), ['1'])
     const push = { jsonrpc: '2.0', id: 1, method: 'notify' }
     assert.equal(reply(conv, frames({ type: 'pong' }, answer(1)), 101).outcome, 'ok')
     assert.equal(reply(conv, frames({ type: 'pong' }, answer(2)), 101).outcome, 'error')

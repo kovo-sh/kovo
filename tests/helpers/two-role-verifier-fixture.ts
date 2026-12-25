@@ -71,7 +71,7 @@ import {
 import { livePhase2Signal } from './branded-seams.ts'
 import { listenDisposable } from './disposable.ts'
 import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
-import { NO_WARM_RESET } from './fork-db-ports.ts'
+import { FORK_ALIVE, NO_WARM_RESET } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import { factBoundBoard } from './swarm-board-test-factory.ts'
 import {
@@ -394,7 +394,10 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
               })
             },
           },
-          connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: fork.file }],
+          connections: async () => ({
+            conns: [{ engine: 'sqlite', container: 'lab-db', file: fork.file }],
+            gaps: [],
+          }),
         })
         return {
           kind: 'forked',
@@ -402,6 +405,7 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
             ...{ forkId, origin: fork.origin, dbSnapshots },
             fsSentinel: { kind: 'not_mounted' },
             warmReset: NO_WARM_RESET,
+            isAlive: FORK_ALIVE,
             dispose: async () => void (fork.disposed += 1),
           },
         }

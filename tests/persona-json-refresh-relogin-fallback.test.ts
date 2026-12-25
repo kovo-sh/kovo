@@ -13,6 +13,7 @@ import { test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { expiredAt } from './helpers/refresh-trigger.ts'
 
 const APP = 'https://app.refresh-relogin.example'
 
@@ -143,7 +144,7 @@ test('rejected JSON refresh grant falls back to a full credential login on reaut
     await startJsonPersonaRun(t, false)
   const before = currentBearer()
 
-  const outcome = await manager.requestReauthOutcome('bearer_member', undefined, runId)
+  const outcome = await manager.requestReauthOutcome('bearer_member', expiredAt(1), runId)
 
   assert.equal(counts.refresh, 1, 'the refresh grant is attempted first')
   assert.deepEqual(
@@ -172,7 +173,7 @@ test('rejected grant + failed relogin: one persona.refresh_failed per rejection,
     false,
   )
 
-  const outcome = await manager.requestReauthOutcome('bearer_member', undefined, runId)
+  const outcome = await manager.requestReauthOutcome('bearer_member', expiredAt(1), runId)
 
   assert.notDeepEqual(outcome, { kind: 'refreshed' }, 'both renewal paths were rejected')
   assert.equal(counts.refresh, 1)
@@ -195,7 +196,7 @@ test('clean twin: an accepted JSON refresh grant never triggers an extra login',
   )
   const before = currentBearer()
 
-  const outcome = await manager.requestReauthOutcome('bearer_member', undefined, runId)
+  const outcome = await manager.requestReauthOutcome('bearer_member', expiredAt(1), runId)
 
   assert.deepEqual(outcome, { kind: 'refreshed' })
   assert.equal(counts.refresh, 1)

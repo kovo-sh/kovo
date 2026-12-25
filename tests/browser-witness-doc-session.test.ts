@@ -3,6 +3,7 @@
  * stays recorded in wire order with its redirect chain, a `history.pushState` route is recorded beside the wire load and
  * never as a redirect, and an execution is judged on the document it ran in, not on the page's last one.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -218,6 +219,7 @@ describe('SPA routing over real Chromium (loopback app)', () => {
     if (gap !== null || runtime === null) return t.skip(gap ?? 'runtime unbound')
     const live = await runtime.openLivePage('viewer', {
       signal: new AbortController().signal,
+      universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: [NONCE],

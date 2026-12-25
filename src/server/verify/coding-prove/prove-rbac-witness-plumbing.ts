@@ -41,11 +41,8 @@ import {
   exchangeAuthHeaderPredicate,
   repeatsHeaderName,
 } from '../../kernel/support/request-credentials.ts'
-import {
-  decodeProtocolRequest,
-  decodeProtocolResponse,
-  isUnauthenticatedDenialReason,
-} from '../../protocol/operation-ir.ts'
+import { operationIsBatch } from '../../protocol/operation-calls.ts'
+import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { isConcreteIdValue } from '../inline/role-premise-coverage.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 
@@ -114,7 +111,7 @@ export function replayableReadOf(m: ReplayableRequest): ReplayableRead {
     headers: m.requestHeaders,
     body,
   })
-  return decoded.transport !== 'rest' && decoded.isReadOperation && decoded.isBatch !== true
+  return decoded.transport !== 'rest' && decoded.isReadOperation && !operationIsBatch(decoded)
     ? { kind: 'replayable', body }
     : { kind: 'not_replayable', reason: 'not_read' }
 }
@@ -134,7 +131,7 @@ function denialOf(
   // A REST 2xx is a served page whatever its prose; an unauthenticated envelope is no capability verdict.
   return res.transport !== 'rest' &&
     res.outcome === 'denied' &&
-    !isUnauthenticatedDenialReason(res.denialReason)
+    res.denial.kind !== 'unauthenticated'
     ? 'structured_2xx'
     : null
 }

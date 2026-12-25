@@ -126,7 +126,6 @@ function settle(round: Round): string {
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      personaLabelOf: () => null,
       source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 3 }),

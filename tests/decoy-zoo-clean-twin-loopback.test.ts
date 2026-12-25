@@ -302,7 +302,6 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           secrets: [],
           draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
           observedDenials,
-          personaLabelOf: () => null,
         })
         assert.deepEqual(
           doc.observedDenials,
@@ -334,7 +333,6 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           snapshotOf: (_, w) =>
             w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null,
           observedDenialsOf: denialsOf,
-          personaLabelOf: () => null,
           record: l => void recorded.push(l.id),
           attorney: {
             spanClaims: SCRIPTED_SPAN_CLAIMS,

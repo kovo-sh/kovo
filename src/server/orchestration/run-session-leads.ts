@@ -22,10 +22,8 @@ import type {
   VerificationLeadInput,
 } from '../storage/repos/verification-leads.ts'
 import { leadOrigin } from '../verify/leads/explore-lead-admission.ts'
-import {
-  confirmedOperationOfCapsule,
-  type LedgerOperation,
-} from '../verify/leads/lead-admission.ts'
+import { committedOperationsOf } from '../verify/leads/committed-confirmations.ts'
+import { confirmedProbeOfCapsule, type LedgerOperation } from '../verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
 import type { RunEvidence } from './run-evidence.ts'
 
@@ -96,9 +94,10 @@ const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, numbe
   Object.fromEntries([...counts].sort(([a], [b]) => a.localeCompare(b)))
 
 /**
- * What earlier sessions of a resumed run confirmed (the live ledger is in memory and ended with them): every sealed
- * capsule the kernel confirmed, for its own oracle, plus the operation of every lead a finding superseded, whose own
- * class is not the proved one. A capsule that fails to decode is skipped here: it fails the close's selection closed.
+ * What earlier sessions of a resumed run confirmed (the live ledger is in memory and ended with them): the operation of
+ * every receipt committed with a finding, plus that of every lead a finding superseded, whose own class is not the proved
+ * one. A confirmed capsule no committed receipt cites is one round of an unfinished proof: its operation stays open. A
+ * capsule that fails to decode is skipped here: it fails the close's selection closed.
  */
 export function priorConfirmedOperationsOf(
   storage: LiveRunGraph['storage'],
@@ -113,14 +112,19 @@ export function priorConfirmedOperationsOf(
       scope: { kind: 'any_oracle' },
       vulnClass: null,
     }))
+  // Only `FindingSink.confirm` writes a replay spec, in the finding's own transaction: a confirmed receipt is committed.
+  const receipts = storage
+    .listReplaySpecs(runId)
+    .flatMap(({ proofReceipt: p }) => (p?.verification?.confirmed === true ? [p.receipt] : []))
+  if (receipts.length === 0) return superseded
   const reader = storage.createKisExchangeReader(runId)
   try {
-    const proved = storage.listKernelInputSnapshots(runId).flatMap(row => {
+    const probes = storage.listKernelInputSnapshots(runId).flatMap(row => {
       if (row.outcome !== 'confirmed') return []
       const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
-      return (read.ok && confirmedOperationOfCapsule(read.snapshot)) || []
+      return (read.ok && confirmedProbeOfCapsule(read.snapshot)) || []
     })
-    return [...proved, ...superseded]
+    return [...receipts.flatMap(r => committedOperationsOf(r, probes)), ...superseded]
   } finally {
     reader.dispose()
   }

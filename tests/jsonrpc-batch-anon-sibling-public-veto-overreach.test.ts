@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { decodeJsonRpcResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { decodeJsonRpcResponse } from '../src/server/protocol/codecs/ws.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import { probedObjectServedAnonymously } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
@@ -86,7 +86,15 @@ describe('JSON-RPC batch: a public sibling served beside a refused target is no 
   test('the codec fold still reads any served item as substance (c60-0a80a4e2f2 unchanged)', () => {
     const d = decodeJsonRpcResponse(
       { status: 200, headers: JSON_CT, bodyText: ANON_REFUSED, json: JSON.parse(ANON_REFUSED) },
-      { rpcIds: ['1', '2'] },
+      {
+        overflowTotal: null,
+        calls: ['1', '2'].map(rpcIdKey => ({
+          kind: 'call' as const,
+          method: 'm',
+          opId: 'jsonrpc:m',
+          rpcIdKey,
+        })),
+      },
     )
     assert.notEqual(d.outcome, 'ok')
     assert.equal(d.hasSubstantiveData, true)

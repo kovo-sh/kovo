@@ -102,9 +102,6 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     return {
       spec,
       broker: this.broker,
-      browser: this.browser,
-      canaryBroker: this.canaryBroker,
-      backend: this.backend,
       ...(reposDir !== undefined ? { reposDir } : {}),
       grant,
       signal,

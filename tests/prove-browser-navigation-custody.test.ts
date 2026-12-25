@@ -25,7 +25,7 @@ import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transpo
 import {
   bindDocumentNavigation,
   documentLoadOf,
-} from '../src/server/boundary/browser/wire-tap-document-load.ts'
+} from '../src/server/boundary/browser/browser-session-hydration.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'

@@ -205,7 +205,7 @@ export class PersonaAuthLifecycle {
     x: PersonaRef,
     via: PersonaHealVia,
     t: Extract<PersonaAuthTransition, { kind: 'credential_healed' | 'isolated_healed' }>,
-    host: CustodyHost,
+    host: Pick<CustodyHost, 'event'>,
   ): number {
     const prev = this.state(x.personaKey)
     const next = this.apply(x.personaKey, t)

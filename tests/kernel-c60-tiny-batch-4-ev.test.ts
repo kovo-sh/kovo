@@ -167,7 +167,7 @@ describe('C60 tiny batch 4: mass premise request decode over raw wire bodies', (
   it('the raw wire body wins over a folded record (repeated key unobserved, raw batch is a batch)', () => {
     const clean = gqlArm(JSON.stringify(one), one)
     assert.ok(observedOp(clean))
-    assert.equal(decodeOp(clean).isBatch, undefined)
+    assert.equal(decodeOp(clean).isBatch, false)
     const repeated = `{"query":${JSON.stringify(other.query)},"query":${JSON.stringify(one.query)}}`
     assert.equal(observedOp(gqlArm(repeated, one)), null)
     assert.equal(decodeOp(gqlArm(JSON.stringify([one, other]), one)).isBatch, true)

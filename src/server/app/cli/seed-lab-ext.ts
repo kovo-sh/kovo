@@ -13,7 +13,9 @@ import { DEFAULT_UNPRIVILEGED_LAB_USER, LAB_PROXY_IMAGE_DEFAULT } from '../../la
 import type { LabExternalEndpoints } from '../../runtime/lab/lab-external-host.ts'
 import { validateLabRunId } from '../../runtime/lab/lab-proxy-relay.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from '../../runtime/lab/lab-proxy-spec.ts'
+import type { WorkerPortabilityPlan } from '../../runtime/sandbox/container-runtime-profile.ts'
 import type { ContainerSupervisor } from '../../runtime/sandbox/container-supervisor.ts'
+import { relayHostArgs } from '../../runtime/sandbox/worker-backend-portability.ts'
 
 /** The container-supervisor surface the container needs: argv runner, owner labels, removal. */
 export type SeedLabExtSupervisor = Pick<
@@ -27,7 +29,13 @@ const DOCKER_OBJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
 /** Start it on `network`; returns its teardown. A failed start leaves no container. */
 export async function startSeedLabExt(
   supervisor: SeedLabExtSupervisor,
-  input: { network: string; ext: LabExternalEndpoints; runId: string; signal: AbortSignal },
+  input: {
+    network: string
+    ext: LabExternalEndpoints
+    runId: string
+    portability: WorkerPortabilityPlan
+    signal: AbortSignal
+  },
 ): Promise<() => Promise<void>> {
   validateLabRunId(input.runId)
   if (!DOCKER_OBJECT_NAME.test(input.network))
@@ -48,7 +56,12 @@ export async function startSeedLabExt(
     name,
     network: input.network,
     dir,
-    user: DEFAULT_UNPRIVILEGED_LAB_USER,
+    hostArgs: bind =>
+      relayHostArgs(input.portability, {
+        user: DEFAULT_UNPRIVILEGED_LAB_USER,
+        bind,
+        access: 'foreign_uid_peer',
+      }),
     labels: {
       [LAB_LABELS.lab]: '1',
       [LAB_LABELS.run]: input.runId,

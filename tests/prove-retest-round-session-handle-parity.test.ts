@@ -18,7 +18,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
@@ -120,7 +119,6 @@ async function replayRetest(h: ReturnType<typeof harness>, artifact: PersistedPr
   return retestPersistedProveArtifact({
     spec: { kind: 'http_chain', origin: ORIGIN, steps: [] },
     broker: h.broker,
-    backend: {} as WorkerBackend,
     grant: h.grant,
     signal: AbortSignal.timeout(4_000),
     storage: { findingsRepo: { proveArtifact: () => row } } as unknown as Store,

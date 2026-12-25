@@ -40,7 +40,6 @@ import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { isCrossSiteSendableCsrfRequest } from '../src/server/proof-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { retestReplaySpec, verifyReplaySpec, type ReplayVerificationResult } from '../src/server/verify/replay/replay-verifier.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { startThreadCpuClock } from './helpers/cpu-time.ts'
 
@@ -241,7 +240,6 @@ test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScri
   t.after(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
 
   const broker = new RequestBroker({ rejectUnauthorized: false })
-  const backend = new LocalJqBackend()
   const grant = makeLabGrant(origin, { tier: 3 })
   const outOfScopeGrant = makeLabGrant(OTHER_ORIGIN, { tier: 3 })
   const signal = AbortSignal.timeout(10_000)
@@ -289,7 +287,6 @@ test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScri
   const untrustedRes = await verifyReplaySpec({
     spec: sqlBoolSpec,
     broker,
-    backend,
     grant,
     signal,
     envelopeTrust: 'untrusted',
@@ -315,7 +312,6 @@ test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScri
   const staticScopeRes = await verifyReplaySpec({
     spec: staticBase,
     broker,
-    backend,
     grant: outOfScopeGrant,
     signal,
   })
@@ -343,7 +339,6 @@ test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScri
       },
     },
     broker,
-    backend,
     grant,
     signal,
     envelopeTrust: 'untrusted',

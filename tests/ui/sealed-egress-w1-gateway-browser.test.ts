@@ -4,6 +4,7 @@
  * "0 live bytes" is always read off the target server, never off the judge.
  */
 import assert from 'node:assert/strict'
+import { RUN_SESSION_CALLER } from '../../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -1060,7 +1061,15 @@ describe('the seal of a multi-origin run', () => {
     if (deps.sendWebsocket.kind !== 'bound') return
     const conversation = { origin: app.origin, pathAndQuery: '/live', sendMessages: ['promote'] }
     await assert.rejects(
-      deps.sendWebsocket.send('admin', conversation, { kind: 'hop_lease' }, 'x1', 'r1:3', null),
+      deps.sendWebsocket.send(
+        'admin',
+        conversation,
+        { kind: 'hop_lease' },
+        'x1',
+        'r1:3',
+        null,
+        RUN_SESSION_CALLER,
+      ),
       BrokerDenied,
     )
     assert.equal(latch('r1:3'), 'ws_frame_shared_principal')

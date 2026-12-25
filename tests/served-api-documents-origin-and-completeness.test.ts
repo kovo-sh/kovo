@@ -291,5 +291,26 @@ describe('a redirected document belongs to the origin and path that served it', 
     assert.deepEqual(outside.sent, [])
     assert.deepEqual(endpoints, [])
     assert.equal(coverage.static_coverage, 'none')
+    assert.deepEqual(coverage.stops, [])
+  })
+
+  it('reads a later location after an earlier one redirects out of scope', async t => {
+    const sso = await app(t, { '/login': spec('/foreign') })
+    const web = await app(t, {
+      '/openapi.json': { redirect: `${sso.origin}/login` },
+      '/v3/api-docs': spec('/orders'),
+    })
+    const { coverage, endpoints } = await discover(t, { live: [web.origin] })
+    assert.deepEqual(sso.sent, [])
+    assert.deepEqual(endpoints, [`${web.origin} GET /orders`])
+    assert.deepEqual(coverage.stops, [])
+  })
+
+  it('still stops at the first location when the asked origin itself is out of scope', async t => {
+    const web = await app(t, { '/v3/api-docs': spec('/orders') })
+    const { coverage, endpoints } = await discover(t, { live: [web.origin], inScope: [] })
+    assert.deepEqual(web.sent, [])
+    assert.deepEqual(endpoints, [])
+    assert.deepEqual(coverage.stops, [{ origin: web.origin, reason: 'broker_denied' }])
   })
 })

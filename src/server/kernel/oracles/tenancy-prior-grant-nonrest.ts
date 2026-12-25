@@ -67,7 +67,7 @@ function procedureOf(f: FactExchange, key: string): string[] | null {
     case 'graphql': {
       // R3-05 review: the field path of the inline-arg key (`docs.share` of `docs.share.id`) only. A variable-rooted key
       // (`input.doc.id`) is a client-chosen name, never a namespace; ambiguous roots and batches fail closed.
-      if (f.opId.startsWith('gql:batch')) return null
+      if (f.isBatch) return null
       const roots = Object.keys(f.args).filter(k => key === k || key.startsWith(`${k}.`))
       return roots.length === 1 && roots[0]!.includes('.')
         ? roots[0]!.split('.').slice(0, -1)
@@ -77,8 +77,8 @@ function procedureOf(f: FactExchange, key: string): string[] | null {
       return f.pathTemplate.split('?', 1)[0]!.split('/').filter(Boolean)
     case 'trpc':
     case 'jsonrpc': {
-      const proc = f.opId.slice(f.opId.indexOf(':') + 1)
-      return /[,:\s]/.test(proc) ? null : proc.split(/[./]/).filter(Boolean)
+      const proc = f.procedure
+      return proc === null || proc.includes(':') ? null : proc.split(/[./]/).filter(Boolean)
     }
     case 'next-action':
     case 'ws':

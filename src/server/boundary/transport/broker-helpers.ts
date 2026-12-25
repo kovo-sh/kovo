@@ -16,7 +16,7 @@ import {
 } from '../../core/http/html-wire-codec.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
-import { multipartBoundaryOf } from '../../protocol/codecs/multipart-envelope.ts'
+import { multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { containsWebshellSignature } from '../../../replay-spec.ts'
 import type { CsrfCarrierHop } from './broker-jar-csrf.ts'

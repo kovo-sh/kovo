@@ -25,7 +25,7 @@ import {
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -132,6 +132,7 @@ async function exploreLab(t: TestContext) {
             origin: fork.origin,
             fsSentinel: { kind: 'not_mounted' },
             warmReset: NO_WARM_RESET,
+            isAlive: FORK_ALIVE,
             dbSnapshots: NO_FORK_DB,
             dispose: async () => {},
           },

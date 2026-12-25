@@ -40,7 +40,7 @@ import { resolveCompositeTerminalExchange } from '../src/server/composite-termin
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import { readBodyJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
 import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
+import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import {
   extractTenantMarkers,
   isVerifiedSessionGrant,
@@ -69,7 +69,6 @@ import {
   type SingleHopOracleRule,
 } from '../src/server/terminal-oracle-registry.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -986,7 +985,6 @@ test('path parity [verifyReplaySpec]: retired declarative jq VM fails closed and
     await new Promise<void>(resolveClose => server.close(() => resolveClose()))
   })
 
-  const backend = new LocalJqBackend()
   for (const c of corpus) {
     const grant = buildGrant(origin, c.personas)
     for (const perm of PERMUTATIONS) {
@@ -997,7 +995,6 @@ test('path parity [verifyReplaySpec]: retired declarative jq VM fails closed and
       const res = await verifyReplaySpec({
         spec,
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend,
         grant,
         // The case's own signal is the only clock: a fixed per-call timer can fire on a still-progressing loopback
         // replay under gate load and turn the expected retired/invalid rejection into an abort.

@@ -18,6 +18,7 @@ import type {
   ScopedLivePage,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
+import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveBrowserCustody } from './prove-browser.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
@@ -138,6 +139,7 @@ function boundUserPages(
         const seal = deps.custody.openWriteSeal()
         const live: HostScopedLivePage = await port.openLivePage(persona, {
           signal: deps.signal,
+          universe: CANONICAL_LOGIN,
           quiesceOf: HOP_LEASE_ONLY,
           requestGuard: seal.requestGuard,
           dialogNonces: deps.dialogNonces(),

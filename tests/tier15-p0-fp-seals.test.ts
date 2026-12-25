@@ -161,7 +161,6 @@ function caseOf(
     secrets: [],
     draw: hostDrawOf({ kind: 'seeded', seed: 15 }),
     observedDenials,
-    personaLabelOf: () => null,
   })
 }
 
@@ -344,8 +343,8 @@ test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collec
   ])
   const doc = caseOf(capsule(OPEN_WRITE), deleted, ARCHIVE_LEAD)
   assert.deepEqual(
-    doc.observedDenials.map(d => [d.outcome, d.objectRelation]),
-    [['not_found', 'probed_object']],
+    doc.observedDenials.map(d => [d.outcome, d.refusedParty]),
+    [['not_found', 'self']],
   )
   const text = projectDefenseCaseFile(doc)
   assert.ok(text.includes('not-found responses for the probed object'))
@@ -422,13 +421,8 @@ test('F5: a sibling-route refusal is never a control of an explore lead', () => 
     ['owner_a', '/api/billing/2', 200],
   ])
   const doc = caseOf(snapshot, sibling, readLead)
-  assert.deepEqual(
-    doc.observedDenials.map(d => d.objectRelation),
-    ['unrelated_object'],
-    'it reaches the attorney only under its own object relation',
-  )
-  const text = projectDefenseCaseFile(doc)
-  assert.ok(text.indexOf('/api/billing/2') > text.indexOf('observed denials of OTHER objects'))
+  assert.deepEqual(doc.observedDenials, [], 'a refusal of another object reaches no reader')
+  assert.ok(!projectDefenseCaseFile(doc).includes('/api/billing/2'))
 })
 
 test("F6: the prober's own marker read back is its own object, never a disclosure", () => {
@@ -772,7 +766,7 @@ test('F10: a conviction that admitted the access is open can never be flipped in
   }
   const converse = (...calls: readonly object[]) => {
     const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
-    return calls.map(args => submissions.submit(JSON.stringify(args)))
+    return calls.map(args => submissions.submit(1, JSON.stringify(args)))
   }
   for (const [admission, convictingValue] of [
     [{ platformGlobalAuthority: 'checked_and_held' }, 'bypassed_or_misapplied'],
@@ -802,28 +796,21 @@ test('F10: a conviction that admitted the access is open can never be flipped in
   })
 })
 
-test('F11: every refused peer carries its exact host rank relation to the actor', () => {
-  const relationOf = (who: string): string | undefined => {
+test('F11: a refusal says whether the actor itself was refused, never how a peer is ranked', () => {
+  const partyOf = (who: string): string | undefined => {
     const denials = denialsOf([
       [who, '/api/projects/7', 403],
       ['owner_a', '/api/projects/7', 200],
     ])
     const doc = caseOf(capsule(OPEN_WRITE), denials, ARCHIVE_LEAD)
+    const party = doc.observedDenials[0]?.refusedParty
     const text = projectDefenseCaseFile(doc)
-    assert.ok(!text.includes('equal/higher-rank persona'), 'the heading claims no rank')
-    const relation = doc.observedDenials[0]?.refusedRank
-    // Only the actor's own refusal is attested; a peer relation compares operator config ranks and says so.
-    const token = relation === 'self' ? 'rank_vs_actor' : 'unverified_config_rank_vs_actor'
-    assert.ok(text.includes(`status=403 ${token}=${relation}\n`))
-    return relation
+    assert.ok(text.includes(`status=403 refused_party=${party}\n`))
+    assert.doesNotMatch(text, /rank|role/)
+    return party
   }
-  assert.deepEqual(['viewer_a', 'member_a2', 'editor_a', 'custom_a', 'member_a'].map(relationOf), [
-    'lower',
-    'equal',
-    'higher',
-    'unknown',
-    'self',
-  ])
+  const refused = ['viewer_a', 'member_a2', 'editor_a', 'custom_a', 'member_a'].map(partyOf)
+  assert.deepEqual(refused, ['peer', 'peer', 'peer', 'peer', 'self'])
 })
 
 test('F12: a canary is counterparty data only when it is unreflected and in a decoded leaf', () => {

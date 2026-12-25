@@ -85,7 +85,7 @@ export type ReplyGapReason =
   | 'span_unverified'
 
 /** The reply's own gap (label, steelman, citations), or every citation verified. */
-export function replyGapOf(
+function ownGapOf(
   reply: DefenseAttorneyReply,
   checks: readonly SpanVerification[],
 ):
@@ -158,7 +158,7 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
     reason,
     detail,
   })
-  const own = replyGapOf(reply, checks)
+  const own = ownGapOf(reply, checks)
   // An acquittal keeps its own reason, whatever else the reply lacks.
   if (reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' && 'reason' in own)
     return gapOf(own.reason, own.detail)

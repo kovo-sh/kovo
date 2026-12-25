@@ -209,7 +209,6 @@ describe('2. one settlement per witness', () => {
           complete: true,
         }),
         ...{ observedDenialsOf: () => [], authority, effects: WIRE_ONLY, secrets: [] },
-        personaLabelOf: () => null,
         source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),
@@ -353,7 +352,7 @@ test('4. two source-only cases of one operation and question are argued once', a
           },
         }),
       },
-      ...{ personaLabelOf: () => null, record: () => assert.fail('nothing convicts') },
+      record: () => assert.fail('nothing convicts'),
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 1 }, secrets: [] },
       ...{ lanes, signal: new AbortController().signal },
     })

@@ -174,12 +174,7 @@ const notAfter = (c: Ctx, x: Ex, anchor: Ex): boolean => x !== anchor && !c.befo
  */
 const isBatched = (c: Ctx, f: FactExchange): boolean => {
   const b = c.req(f)
-  return (
-    b === null ||
-    Array.isArray(b.json) ||
-    f.opId.includes('batch:') ||
-    (f.transport === 'trpc' && f.pathTemplate.includes(','))
-  )
+  return b === null || Array.isArray(b.json) || f.isBatch
 }
 /**
  * Successful, non-denied, error-free response: any `error` / `errors` subtree (GraphQL partial data) fails closed, and

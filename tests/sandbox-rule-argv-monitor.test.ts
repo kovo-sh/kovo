@@ -17,6 +17,7 @@ import {
   type SandboxRuleRole,
   type SandboxRuleVerb,
 } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const IMAGE = 'node:24-bookworm-slim'
 
@@ -98,6 +99,7 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
     admits(
       'run',
       buildLabProxyRunArgs({
+        portability: ROOTFUL_DOCKER_PLAN,
         containerName: 'kovo-lab-proxy-abc',
         networkName: 'kovo-lab-run-abc',
         runId: 'run-1',

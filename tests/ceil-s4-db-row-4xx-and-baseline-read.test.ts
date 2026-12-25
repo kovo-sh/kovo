@@ -303,7 +303,10 @@ async function proveRecords(t: Pick<TestContext, 'after'>, twin: RecordsTwin, sc
   })
   const lab = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   assert.ok(lab.kind === 'bound')
   // Each proof round (alice's read of her own row opens it) starts on the seeded rows: reset off the wire, before `s0`.

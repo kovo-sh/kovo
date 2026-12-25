@@ -194,7 +194,7 @@ async function harness(t: TestContext) {
         abort: async code => assert.fail(`page hop aborted: ${code ?? 'aborted'}`),
         fulfill: async () => undefined,
       },
-      { addInitScript: async () => undefined, route: async () => undefined },
+      { route: async () => undefined },
       { classify: classifyBrowserHttpRequest, resolvePersona: resolvePersonaForBrowserRequest },
       {
         ...{ broker, grant, tier: 3, allowLocalLab: true, assetScope: undefined },
@@ -293,7 +293,7 @@ describe('fork hops under an active canonical exclusive hold', () => {
         ...{ sendMessages: [], maxFrames: 1, maxBytes: 1_024, timeoutMs: 300, secrets: [] },
         custody: {
           ...{ kind: 'run', runId: h.runId, roundId: null, lane: null },
-          ...{ allowSessionDestructive: false, forkDial: h.forkA },
+          ...{ assignmentId: null, allowSessionDestructive: false, forkDial: h.forkA },
         },
       },
       h.grant,

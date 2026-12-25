@@ -4,8 +4,9 @@
  *
  *   - a board lead's case file is the operation, the class it names and its claim text(s), quoted as unverified data;
  *   - a kernel-rejected lead's case file is the SAME blinded wire projection a sealed effect is argued on
- *     (`defenseCaseDocOf`: neutral persona tokens, scrubbed bodies), so no reject code or admit class can reach it. When
- *     the run itself changed a grant, role or the state under test, the raw events follow it as a host note.
+ *     (`defenseCaseDocOf`: neutral persona tokens, scrubbed bodies, the same observed denials), so no reject code or admit
+ *     class can reach it. When the run itself changed a grant, role or the state under test, the raw events follow it as a
+ *     host note.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -63,8 +64,6 @@ export const sourceReviewerSystemPromptOf = (scope: FactScope): string =>
 export interface SourceCaseContext {
   readonly secrets: readonly NamedSecret[]
   readonly draw: HostDraw
-  /** The host-sanitized operator `roleLabel` of a persona handle; `null` = none declared or withheld. */
-  readonly personaLabelOf: (handle: string) => string | null
 }
 
 /** What the reviewer reads, and the recorded probe the span-claim check compares it with. */
@@ -112,12 +111,11 @@ export function projectSourceCase(
     }
     case 'kernel_reject': {
       const doc = defenseCaseDocOf({
-        lead: origin.lead,
+        lead: origin.caseLead,
         snapshot: origin.snapshot,
         secrets: ctx.secrets,
         draw: ctx.draw,
-        observedDenials: [],
-        personaLabelOf: ctx.personaLabelOf,
+        observedDenials: origin.observedDenials,
       })
       const caseFile = [
         projectDefenseCaseFile(doc),

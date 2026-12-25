@@ -1,7 +1,7 @@
 /**
  * C-8 host execution attestor (`scoped-browser.ts` facade re-exports the runtime surface).
  *
- * Transport: one host-held CDP session per attached page (`page.context().newCDPSession(page)`) registers a
+ * Transport: the attached page's one host-held CDP session (`hostCdpSessionOf`, `browser-witness-cdp.ts`) registers a
  * host-minted raw `Runtime.addBinding` plus a main-world shim exposing the long binding (`name(nonce, sink)`) and the
  * 2-char tagged-template alias. Every call arrives as `Runtime.bindingCalled` carrying its `executionContextId`, which
  * is bound AT CALLBACK TIME to the context's `auxData.frameId` (`Runtime.executionContextCreated`). The invoking frame's
@@ -15,6 +15,7 @@
 import { randomBytes } from 'node:crypto'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../../core/budgets/run-safety-budgets-witness.ts'
+import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
 import { readBeforeAbort, unreadReasonOf } from './page-read-deadline.ts'
 import type {
   BrowserAttestTarget,
@@ -142,37 +143,17 @@ export class SettledNonceLedger {
 // Host CDP session + callback-time execution-context -> frame binding
 // ---------------------------------------------------------------------------------------------
 
-/** The host-held CDP session of an attached page; page scripts (any world) can never reach or answer it. */
-export interface HostCdpSession {
-  send(method: string, params?: Readonly<Record<string, unknown>>): Promise<unknown>
-  on(event: string, listener: (params: unknown) => void): void
-}
-
 /** Field of a CDP JSON object, `undefined` for a non-object. */
 function cdpField(raw: unknown, key: string): unknown {
   return typeof raw === 'object' && raw !== null ? Reflect.get(raw, key) : undefined
 }
 
-/**
- * Open the attached page's host-side CDP session (`page.context().newCDPSession(page)`). `null` when the page exposes
- * no CDP channel: the binding is then never installed (`attachToPage` returns false, fail closed).
- */
-async function openHostCdpSession(page: PlaywrightPage): Promise<HostCdpSession | null> {
+/** The attached page's one host CDP session; `null` (no channel, or a failed open) never installs the binding. */
+async function attachedPageSession(page: PlaywrightPage): Promise<HostCdpSession | null> {
   const contextOf: unknown = Reflect.get(page, 'context')
   if (typeof contextOf !== 'function') return null
-  const context: unknown = Reflect.apply(contextOf, page, [])
-  const open = cdpField(context, 'newCDPSession')
-  if (typeof open !== 'function') return null
   try {
-    const session: unknown = await Reflect.apply(open, context, [page])
-    const send = cdpField(session, 'send')
-    const on = cdpField(session, 'on')
-    if (typeof send !== 'function' || typeof on !== 'function') return null
-    return {
-      send: async (method, params) =>
-        Reflect.apply(send, session, params === undefined ? [method] : [method, params]),
-      on: (event, listener) => void Reflect.apply(on, session, [event, listener]),
-    }
+    return await hostCdpSessionOf(Reflect.apply(contextOf, page, []), page)
   } catch (err) {
     console.warn(
       `C-8 host CDP session unavailable: ${err instanceof Error ? err.message : String(err)}`,
@@ -648,7 +629,7 @@ export function createHostExecutionAttestor(options: {
     bindingName,
     shortBindingName,
     async attachToPage(page: PlaywrightPage): Promise<boolean> {
-      const session = await openHostCdpSession(page)
+      const session = await attachedPageSession(page)
       return session === null ? false : this.attachToCdp(session, 'page')
     },
     async attachToCdp(session: HostCdpSession, target: BrowserAttestTarget): Promise<boolean> {

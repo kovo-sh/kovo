@@ -55,7 +55,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   loopbackProveHost,
@@ -138,7 +138,10 @@ function sqlitePortOf(file: string, onQuery: () => void) {
         })
       },
     },
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
 }
 
@@ -161,6 +164,7 @@ async function proveInFork(t: TestContext, forkDb: boolean, body: string) {
           origin,
           fsSentinel: { kind: 'not_mounted' },
           warmReset: NO_WARM_RESET,
+          isAlive: FORK_ALIVE,
           dbSnapshots,
           dispose: async () => undefined,
         }
@@ -346,6 +350,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     origin: 'http://127.0.0.1:4202',
     fsSentinel: { kind: 'not_mounted' },
     warmReset: NO_WARM_RESET,
+    isAlive: FORK_ALIVE,
     dbSnapshots: NO_FORK_DB,
     dispose: async () => undefined,
   }

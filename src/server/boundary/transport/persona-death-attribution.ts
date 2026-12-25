@@ -305,7 +305,7 @@ export class PersonaDeathAttribution {
     runKey: string,
     deadHandle: string,
     killer: CookieKillSuspect,
-    host: CustodyHost,
+    host: Pick<CustodyHost, 'event'>,
   ): void {
     const key = `${runKey}\0${killer.method}\0${killer.template}`
     if (this.sharedRouteKills.has(key)) return

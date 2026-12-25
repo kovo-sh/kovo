@@ -294,18 +294,14 @@ describe('c60-7b04425a97: GraphQL codec and request-view residuals', () => {
       method: 'POST',
       body: JSON.stringify({ query: READ_DOC }),
     } as unknown as Parameters<typeof toRequestView>[0]
-    assert.equal(toRequestView(noTarget).hasDuplicateQueryKey, true)
+    assert.equal(toRequestView(noTarget).query.kind, 'unseen_target')
     assert.equal(decodeProtocolRequest(noTarget).isReadOperation, false)
     assert.equal(
-      toRequestView({ method: 'POST', path: '/graphql', body: '{}' }).hasDuplicateQueryKey,
-      undefined,
+      toRequestView({ method: 'POST', path: '/graphql', body: '{}' }).query.kind,
+      'exact',
     )
     const bodiless = { method: 'GET' } as unknown as Parameters<typeof toRequestView>[0]
-    assert.equal(
-      toRequestView(bodiless).hasDuplicateQueryKey,
-      undefined,
-      'a bodiless request keeps its view',
-    )
+    assert.equal(toRequestView(bodiless).query.kind, 'exact', 'a bodiless request keeps its view')
   })
 })
 

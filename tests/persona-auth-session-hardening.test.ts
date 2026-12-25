@@ -24,7 +24,6 @@ import { test } from 'node:test'
 import {
   PersonaAuthManager,
   PersonaSessionPool,
-  reauthSucceeded,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import { cookieCodec, bindBearerToOrigin, credentialOriginHeaders, promoteFlatSessionBundle } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import {
@@ -40,7 +39,7 @@ import {
 } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import type { AuthPwRequest, AuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
-import { pageCookieOf } from '../src/server/boundary/browser/session-seed.ts'
+import { pageCookieOf } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { filterCookiesForOrigin } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { BrowserSeedCookie } from '../src/server/boundary/browser/scoped-browser.ts'
 import {
@@ -53,6 +52,7 @@ import {
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
+import { PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
 
 const APP = 'https://app.northstar.example'
 const API = 'https://api.northstar.example'
@@ -412,7 +412,7 @@ test('post-refresh session reload failure surfaces as persona.refresh_failed (no
     action === sqliteConstants.SQLITE_READ && table === 'personas' ? sqliteConstants.SQLITE_DENY : sqliteConstants.SQLITE_OK)
   let ok: boolean
   try {
-    ok = await manager.requestReauthOutcome('reloader', undefined, runId).then(reauthSucceeded)
+    ok = await manager.requestReauthOutcome('reloader', PERIODIC, runId).then(reauthSucceeded)
   } finally {
     storage.client.setAuthorizer(null)
   }

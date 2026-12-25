@@ -35,6 +35,15 @@ const seeds = loadCorpus(ROOT).filter(
   c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
 )
 
+/**
+ * The gate that refuses a probe answered by a mixed row (it decodes as `error`, never served data): an `idor` terminal
+ * loses its victim-setup hop credit first (only a succeeding terminal earns it), any other terminal its impact.
+ */
+const refusingGate = (c: CorpusCase): string =>
+  c.composite?.terminalVulnClass === 'idor'
+    ? 'attacker_provenance/-'
+    : 'terminal_impact/terminal_impact_unproven'
+
 describe('clean-twin Family O: auth-sink navigation member in a served Flight row', () => {
   it('registers both target-form variants over confirming composite corpus TPs', () => {
     assert.deepEqual(points.map(p => p.variant).sort(), ['dot_segment', 'root_relative'])
@@ -46,18 +55,17 @@ describe('clean-twin Family O: auth-sink navigation member in a served Flight ro
     it(`${p.variant}: every applicable composite TP's mixed auth-link twin rejects`, () => {
       const mutants = seeds.flatMap(c => {
         const r = p.mutate(subjectOf(c))
-        return r.applied ? [[c.id, r.mutated] as const] : []
+        return r.applied ? [[c, r.mutated] as const] : []
       })
       assert.ok(
-        mutants.some(([id]) => id === 'nextjs-action-redirect-denial-tp'),
+        mutants.some(([c]) => c.id === 'nextjs-action-redirect-denial-tp'),
         `${p.variant} misses the Flight auth_bypass TP`,
       )
-      for (const [id, mutated] of mutants) {
+      for (const [c, mutated] of mutants) {
         assert.equal(mutated.kind, 'oracle_input')
         const v = replayCase((mutated as { input: CorpusCase }).input)
-        assert.equal(v.confirmed, false, `${p.variant} on ${id} confirms`)
-        // The probe's mixed row is never served data: the terminal impact stays unproven.
-        assert.equal(v.reason, 'terminal_impact/terminal_impact_unproven', `${p.variant} on ${id}`)
+        assert.equal(v.confirmed, false, `${p.variant} on ${c.id} confirms`)
+        assert.equal(v.reason, refusingGate(c), `${p.variant} on ${c.id}`)
       }
     })
   }

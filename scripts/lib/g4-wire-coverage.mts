@@ -96,7 +96,6 @@ export async function runG4GateBypassed(
       secrets: [],
       draw,
       observedDenials: g4ObservedDenialsOf(s.item),
-      personaLabelOf: () => null, // fixture cases carry no operator persona labels
     })
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
     const offer: VerdictOffer = {

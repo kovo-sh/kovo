@@ -151,13 +151,7 @@ test('flight decoder: error / denial / redirect / truncated streams never smuggl
 })
 
 test('next-action codec: dataPayload is the envelope-named row; amplified streams are never ok', () => {
-  const req: ProtocolRequestView = {
-    method: 'POST',
-    pathTemplate: '/billing',
-    query: {},
-    headers: { 'next-action': 'a1b2c3' },
-    origin: ORIGIN,
-  }
+  const req = { actionId: 'a1b2c3', origin: ORIGIN, headers: {} }
   const res = (bodyText: string): ProtocolResponseView => ({
     status: 200,
     headers: { 'content-type': FLIGHT },

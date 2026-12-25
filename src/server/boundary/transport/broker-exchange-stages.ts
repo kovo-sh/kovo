@@ -17,7 +17,9 @@ import {
   type SessionEndObservation,
   SUPERSEDED_JAR,
 } from './broker-session-generations.ts'
-import type { CustodyExchange } from './persona-auth-custody-types.ts'
+import type { CustodyExchange, RunPersonaCustodyBinding } from './persona-auth-custody-types.ts'
+import type { CustodyHost } from './persona-custody-host.ts'
+import type { PersonaPoolRotation } from '../auth/persona-auth-types.ts'
 import { sessionCookieEffect } from './persona-death-attribution.ts'
 import { deriveVaultSessionLifecycleRoutes } from '../auth/vault-auth-custody-facts.ts'
 import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
@@ -260,6 +262,45 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   /** Run-scoped session-end tripwire: dead jar generations + wire-attested session-end routes. */
   private readonly sessionEnds = new SessionEndTripwire()
 
+  /** Also syncs the run's shared-session state to every pool renewal, whoever asked for it (the timer included). */
+  override bindRunPersonaCustody(runId: string, binding: RunPersonaCustodyBinding): () => void {
+    const runKey = normalizeRunKey(runId)
+    const unbind = super.bindRunPersonaCustody(runId, binding)
+    const unobserve = binding.pool.observeRotations(
+      runKey === 'default' ? undefined : runKey,
+      rotation => {
+        if (this.authCustody.bindings.get(runKey) === binding)
+          this.syncPoolRotation(runKey, rotation)
+      },
+    )
+    return () => {
+      unobserve()
+      unbind()
+    }
+  }
+
+  /** ONE pool renewal: custody heals, the dead jar generation ends, and the jars drop the replaced login's cookies. */
+  private syncPoolRotation(runKey: string, rotation: PersonaPoolRotation): void {
+    const { handle, generation, session, trigger } = rotation
+    const personaKey = personaSessionKeeperKey(runKey, handle, null)
+    const event: CustodyHost['event'] = (kind, message, detail) => {
+      this.personaAuthTally.noteCustodyEvent(runKey, kind, detail)
+      this.options.storage?.event(runKey === 'default' ? null : runKey, kind, message, detail)
+    }
+    const jars = this.clearRotatedPersonaJars(runKey, handle, session)
+    this.sessionEnds.heal(runKey, personaLoginKey(personaKey, null), this.now())
+    const now = () => this.now()
+    this.authCustody.noteRotated({ runKey, handle, personaKey }, generation, { event, now })
+    event(
+      'broker.persona_auth.pool_rotation_synced',
+      `Persona "${handle}" credential rotated to generation ${generation}; custody and session jars synced.`,
+      {
+        ...{ persona: handle, generation, jars },
+        cause: trigger.kind === 'expiry' ? 'expiry' : trigger.reason,
+      },
+    )
+  }
+
   /** Per-run cleanup also releases the run's persona-keeper entries (the broker outlives runs). */
   override disposeRun(runId: string): void {
     super.disposeRun(runId)
@@ -320,6 +361,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         origin: s.url.origin,
         method,
         startedAt: s.started,
+        servedGeneration: s.prepared.servedGeneration,
       },
       personaKey: personaSessionKeeperKey(runKey, personaHandle, isolatedKey),
       pathAndQuery: `${s.url.pathname}${s.url.search}`,
@@ -389,11 +431,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
                 isolatedKey === null
                   ? null
                   : { mintedAt: s.effectivePersona.isolatedMintedAt, deadSince: killedBefore },
-              prepared: s.prepared, // request-time `personaServedGeneration` = the 401's re-auth dedup baseline
+              prepared: s.prepared, // request-time `servedGeneration` = the 401's re-auth dedup baseline
               urlOrigin: s.url.origin,
             })
             // A re-login minted the next jar generation: a session end's dead generation is healed from now on.
-            if (settled.kind === 'recovered') this.sessionEnds.heal(runKey, loginKey, this.now())
+            if (settled.kind === 'recovered' && settled.credential === 'rotated')
+              this.sessionEnds.heal(runKey, loginKey, this.now())
             return settled
           },
       initialOrigin: s.initialOrigin,
@@ -411,7 +454,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     // A recovery that kept the credential in the persona (stale generation, bundle carrier) retries on its current one.
     const current = recovery?.kind === 'recovered' && !recovery.rebuilt && shared && persona
     const rebuilt = current ? buildPersonaHeader(persona, s.initialOrigin) : null
-    return rebuilt ? { kind: 'recovered' as const, rebuilt: { ...rebuilt } } : recovery
+    return current && rebuilt ? { ...recovery, rebuilt: { ...rebuilt } } : recovery
   }
 
   /**

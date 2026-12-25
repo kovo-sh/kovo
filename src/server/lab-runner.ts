@@ -35,6 +35,7 @@ import {
   DEFAULT_LAB_BUILD_TIMEOUT_MS, DEFAULT_LAB_HEALTH_TIMEOUT_MS, labRunEvent, parseLabCompose, primaryDataBacking, proveLabRuntime,
   resolveLabBootEnv, resolveLabServiceResourceLimits,
 } from './runtime/lab/lab-runner-boot.ts'
+import { cachedWorkerPortabilityPlan } from './runtime/sandbox/worker-backend-portability.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import {
   LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, labServiceMemoryRequest,
@@ -589,6 +590,7 @@ export class LabRunner extends LabRunnerBase {
       // The sinkhole claims its pinned bridge address before any service container, which then names it with `--dns`.
       await this.wireSensors.arm(this.docker, {
         runId: params.runId, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,
+        portability: cachedWorkerPortabilityPlan(this.env),
         ownerLabels: this.supervisor.ownerExtraLabels(), signal: params.signal,
         onContainerNamed: name => writeAheadLabContainer(this.supervisor, params.runId, name),
         emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
@@ -649,6 +651,7 @@ export class LabRunner extends LabRunnerBase {
         proxyDir,
         image: proxyImage,
         user: containerUser,
+        portability: cachedWorkerPortabilityPlan(this.env),
         ingress: { kind: 'live_and_forks', targetHost: primaryLaunched.containerName, targetPort: internalPort },
         ownerLabels: this.supervisor.ownerExtraLabels(),
       }), params.signal, 'relay')

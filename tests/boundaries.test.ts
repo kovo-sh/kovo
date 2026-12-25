@@ -28,7 +28,6 @@ import {
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { Store } from '../src/server/store.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
@@ -556,7 +555,6 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
 // ============================================================================
 
 test('retires dns_takeover, tls_audit, and browser_dom fail-closed', { timeout: 30_000 }, async () => {
-  const backend = new LinuxWorkerBackend()
   const noopBroker = new RequestBroker({
     resolve: async () => [publicAddr],
     transport: async () => { throw new Error('retired legacy VM branch must never touch transport') },
@@ -595,7 +593,7 @@ test('retires dns_takeover, tls_audit, and browser_dom fail-closed', { timeout: 
       assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
     },
   ]) {
-    const res = await verifyReplaySpec({ spec, broker: noopBroker, backend, grant: makeGrant(), signal: AbortSignal.timeout(10_000) })
+    const res = await verifyReplaySpec({ spec, broker: noopBroker, grant: makeGrant(), signal: AbortSignal.timeout(10_000) })
     assert.equal(res.verdict, 'dismissed')
     assert.equal(res.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
     assert.equal(res.exchanges.length, 0)

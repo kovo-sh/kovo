@@ -253,7 +253,7 @@ describe('(3) the owner-create span reads under the round clock', () => {
       onCounter: (name: string) => void counters.push(name),
       dbSnapshots: bindLabDbSnapshotPort({
         exec: { run: () => Promise.reject(new Error('the live DB was read')) },
-        connections: async () => [],
+        connections: async () => ({ conns: [], gaps: [] }),
       }),
     }
     const canonicalOrigin = 'http://127.0.0.1:4201'

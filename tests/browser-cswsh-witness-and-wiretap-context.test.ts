@@ -50,7 +50,6 @@ async function tappedContext(): Promise<{
 }> {
   let handler: ((route: WireTapRoute) => Promise<void> | void) | null = null
   const context: WireTapContext = {
-    addInitScript: async () => undefined,
     route: async (_pattern, h) => {
       handler = h
     },

@@ -21,9 +21,8 @@ import type {
 } from './scoped-browser-live-page-types.ts'
 import type { LiveExecWitness } from './scoped-browser-live-attest.ts'
 import type { WireTapRoute } from './wire-tap.ts'
-import { tappedNavigationOf } from './wire-tap-document-load.ts'
-import { wireHref } from './cdp-nav-request-listener.ts'
-import type { RootNavAttempt, SubmitResponseFact } from './wire-tap-nav-ledger.ts'
+import { tappedNavigationOf } from './browser-session-hydration.ts'
+import { wireHref, type RootNavAttempt, type SubmitResponseFact } from './wire-tap-nav-ledger.ts'
 
 /**
  * Message-framing fields of the sealed response: the entry is fulfilled with the decoded body whole, so a recorded

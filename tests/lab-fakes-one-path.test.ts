@@ -48,6 +48,7 @@ import {
 } from './helpers/lab-idp-lab.ts'
 import { databaseAnswer, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const cli = (rel: string) => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', rel)).href)
@@ -611,6 +612,7 @@ describe('benchmark seeding starts the same container', () => {
       network: NETWORK,
       ext: { oidc: at('oidc'), smtp: at('smtp'), http: at('http') },
       runId: 'run-a',
+      portability: ROOTFUL_DOCKER_PLAN,
       signal: AbortSignal.timeout(5_000),
     }
     return { calls, supervisor, input }
@@ -685,7 +687,7 @@ describe('benchmark seeding starts the same container', () => {
       name: 'n',
       network: 'n',
       dir,
-      user: 'u',
+      hostArgs: () => [],
       labels: {},
     })
     const program = args.slice(args.lastIndexOf('--') + 3)

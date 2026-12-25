@@ -27,6 +27,8 @@ import { sealLabSensorEvent } from '../../boundary/transport/canary-broker-egres
 import type { LabSensorWatchedSecretHit } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
+import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
+import { relayHostArgs } from '../sandbox/worker-backend-portability.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
 import type { TapDrain } from './lab-tap-statement-log.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
@@ -303,7 +305,8 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
 /** In-container mount of the run's proxy handshake dir (where the host tap sockets live). */
 const TAP_SENSOR_MOUNT = '/kovo-proxy'
 
-function buildLabDbTapRunArgs(input: {
+/** Pure builder for the tap container argv (role `relay`). */
+export function buildLabDbTapRunArgs(input: {
   containerName: string
   runId: string
   networkName: string
@@ -314,6 +317,7 @@ function buildLabDbTapRunArgs(input: {
   upstreamContainer: string
   image: string
   user: string
+  portability: WorkerPortabilityPlan
   ownerLabels: Readonly<Record<string, string>>
 }): string[] {
   const user = assertValidNonRootNumericUser(input.user, 'kovo-db-tap user')
@@ -322,12 +326,16 @@ function buildLabDbTapRunArgs(input: {
   return [
     ...['run', '-d', '--pull=never', '--name', input.containerName, '--network', input.networkName],
     ...input.aliases.flatMap(alias => ['--network-alias', alias]),
-    ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
+    ...relayHostArgs(input.portability, {
+      user,
+      bind: `type=bind,source=${input.sensorDir},target=${TAP_SENSOR_MOUNT},readonly`,
+      access: 'owner_only',
+    }),
+    ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--read-only', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=16m'],
     ...['--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '64'],
     ...['--label', `${LAB_LABELS.lab}=1`, '--label', `${LAB_LABELS.run}=${input.runId}`],
     ...['--label', `${LAB_LABELS.role}=db-tap`, ...labOwnerLabelArgs(input.ownerLabels)],
-    ...['--mount', `type=bind,source=${input.sensorDir},target=${TAP_SENSOR_MOUNT},readonly`],
     ...['--', input.image, 'node', '-e', LAB_DB_TAP_SCRIPT],
     ...[String(input.port), input.upstreamContainer, String(input.port)],
     `${TAP_SENSOR_MOUNT}/${input.socketFile}`,
@@ -385,6 +393,7 @@ export async function startLabDbTap(
     readonly sensorDir: string
     readonly image: string
     readonly user: string
+    readonly portability: WorkerPortabilityPlan
     readonly ownerLabels: Readonly<Record<string, string>>
     readonly signal: AbortSignal | undefined
     readonly onContainerNamed: (containerName: string) => void

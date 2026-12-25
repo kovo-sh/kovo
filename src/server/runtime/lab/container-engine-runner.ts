@@ -23,8 +23,8 @@ import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
 
 /**
- * The engine CLI per role. Lab / relay argv speak the Docker CLI (its `--config <dir>` global option has no Podman
- * equivalent) over the Docker-compat API of whatever engine serves the local socket. Worker argv carry the
+ * The engine CLI per role. Lab argv speak the Docker CLI (its `--config <dir>` global option has no Podman equivalent)
+ * over the Docker-compat API of whatever engine serves the local socket. Relay and worker argv carry the
  * engine-specific identity plan (`--userns keep-id` exists only on Podman), so they run on the plan's engine CLI.
  */
 function engineCli(role: SandboxRuleRole, env: NodeJS.ProcessEnv): EngineCli {
@@ -35,7 +35,9 @@ function engineCli(role: SandboxRuleRole, env: NodeJS.ProcessEnv): EngineCli {
       if (!/^unix:\/\/\/[^/?#\r\n][^?#\r\n]*$/.test(cliEnv.DOCKER_HOST ?? '')) {
         throw new Error('Kovo LabRunner requires a local Docker Unix socket.')
       }
-      return { binary: 'docker', env: cliEnv }
+      return role === 'lab'
+        ? { binary: 'docker', env: cliEnv }
+        : workerEngineCli(cachedWorkerPortabilityPlan(env), cliEnv)
     case 'worker':
       return workerEngineCli(cachedWorkerPortabilityPlan(env), cliEnv)
     default:

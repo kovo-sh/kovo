@@ -33,7 +33,6 @@ import {
   runForkUniverseBinding,
 } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import type { WorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../src/server/store.ts'
 import {
   ProveArtifactValidationError,
@@ -72,17 +71,6 @@ interface RetestCliOptions {
 
 const USAGE =
   'Usage: kovo retest --artifact <path> --origin <url> [--personas <bundle.json>] [--finding-id <id>] [--local-lab] [--json]'
-
-/** A replay retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
-const NO_EXEC_BACKEND: WorkerBackend = {
-  supportsVerifyScript: false,
-  run: () => Promise.reject(new Error('kovo retest never reaches the worker exec boundary')),
-  openSession: () => Promise.reject(new Error('kovo retest never opens a worker session')),
-  // It creates no container and stages no snapshot, so lifecycle calls have nothing to release.
-  reclaimInactive: () => Promise.resolve(),
-  evictRunWarmPool: () => Promise.resolve(),
-  closeWarmPool: () => Promise.resolve(),
-}
 
 /** The retest process boots, attaches and forks no lab: its run is statically bound to none. */
 const CLI_RETEST_FORK_SCOPE: LabRunAttachScope = { kind: 'no_lab' }
@@ -221,7 +209,6 @@ async function retestInScratchStore(
     const retest = await retestReplaySpec({
       spec: null,
       broker,
-      backend: NO_EXEC_BACKEND,
       grant,
       signal,
       storage,

@@ -141,7 +141,10 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
   const clone = isolation.clones[0]?.container ?? assert.fail('no clone')
 
   const connections = [{ ...live, container: clone }]
-  const db = bindLabDbSnapshotPort({ exec, connections: async () => connections })
+  const db = bindLabDbSnapshotPort({
+    exec,
+    connections: async () => ({ conns: connections, gaps: [] }),
+  })
   const digest = async (): Promise<string> => {
     const read = db.kind === 'bound' ? await db.digestScope(signal) : assert.fail('unbound')
     return read.kind === 'attested' ? read.digest : assert.fail(JSON.stringify(read))

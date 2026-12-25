@@ -27,7 +27,7 @@ import type { AddressInfo } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { CdpNavRequestListener } from '../src/server/boundary/browser/cdp-nav-request-listener.ts'
+import { CdpNavRequestListener } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,

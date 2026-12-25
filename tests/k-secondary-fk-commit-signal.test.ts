@@ -14,7 +14,7 @@ import {
   correlateJsonRpcBatch,
   readJsonRpcCalls,
   sortedKeyJsonText,
-} from '../src/server/protocol/codecs/jsonrpc-reply-ids.ts'
+} from '../src/server/protocol/codecs/jsonrpc.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
 const PARITY = join(import.meta.dirname, 'parity')

@@ -14,8 +14,7 @@
  * and recorded as ONE shape-only Operation Ledger row keyed on its TRUE origin (`parsedUrl.origin`) for sent,
  * negotiated, denied, and broker-failed outcomes alike.
  *
- * The module also owns the router-history init script (`pushState` / `replaceState` / `hashchange` /
- * `popstate` capture) and the 64-bit {@link affordanceFingerprint} used as the ledger `stateId`.
+ * The 64-bit {@link affordanceFingerprint} of the issuing UI state is the ledger `stateId`.
  */
 import { randomUUID } from 'node:crypto'
 import type { CsrfBind } from '../../../replay-spec.ts'
@@ -47,18 +46,18 @@ import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
   variesOnCredentials, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
-import { jarMirrorSecrets, mirrorJarDelta, spendsPersonaRefresh } from './session-seed.ts'
 import {
   admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
-import { bindDocumentNavigation, tappedNavigationOf, type NavigationRequestFacts, type TappedNavigation } from './wire-tap-document-load.ts'
 import {
-  affordanceFingerprint, documentRedirectTarget, requestPageUrl, requestStateParts, routerTrailInitScript,
-} from './wire-tap-navigation.ts'
+  bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, spendsPersonaRefresh, tappedNavigationOf,
+  type NavigationRequestFacts, type TappedNavigation,
+} from './browser-session-hydration.ts'
+import { affordanceFingerprint, documentRedirectTarget, requestPageUrl, requestStateParts } from './wire-tap-navigation.ts'
 import { deniedRequestOf, syntheticSchemeOf, type DeniedRequest, type DenyReason } from './wire-tap-nav-ledger.ts'
 
-export { affordanceFingerprint, routerTrailInitScript } from './wire-tap-navigation.ts'
+export { affordanceFingerprint } from './wire-tap-navigation.ts'
 
 /** Per-visit ceiling for captured XHR/fetch JSON bodies used by route-map/navigation discovery. */
 const maxXhrBodyCharsPerVisit = 262_144
@@ -85,7 +84,6 @@ export interface WireTapRoute {
 }
 
 export interface WireTapContext {
-  addInitScript(script: string): Promise<void>
   route(url: string, handler: (route: WireTapRoute) => Promise<void> | void): Promise<void>
   addCookies?(cookies: BrowserSeedCookie[]): Promise<void>
   /** Playwright `BrowserContext.clearCookies`: one exact slot (jar-cleared cookie) or all (persona auth epoch rotated). */
@@ -437,7 +435,7 @@ function staticChunkCacheFor(grant: Grant, runId: string, create: boolean): Stat
   return cache
 }
 
-/** Persona-partitioned cache key: `(personaId, origin, url)`; one persona's chunk never serves another's page. */
+/** Cache key `(forkId, personaId, origin, url)`: no chunk serves another persona's page, or another lab fork's. */
 interface StaticChunkKey {
   readonly runId: string
   readonly entry: string
@@ -447,10 +445,10 @@ interface StaticChunkKey {
 function staticChunkKey(
   site: WireTapSite, req: TappedRequest, assetHydration: boolean, persona: string | undefined,
 ): StaticChunkKey | null {
-  const runId = site.brokerScope.runId
+  const { runId, forkDial } = site.brokerScope
   if (!runId || assetHydration || req.method !== 'GET' || req.resourceType !== 'script') return null
   if (req.url.origin !== site.pageOrigin) return null
-  return { runId, entry: JSON.stringify([persona ?? null, req.url.origin, req.url.href]) }
+  return { runId, entry: JSON.stringify([forkDial?.forkId ?? null, persona ?? null, req.url.origin, req.url.href]) }
 }
 
 function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: BrokerExchangeResult, page: PageResponse): void {
@@ -768,12 +766,10 @@ function withContextProvenance(site: WireTapSite | null, wireTapContextId: strin
 }
 
 /**
- * Install the router-history capture script and the ONE `context.route('**\/*')` handler for this context. Each install
- * mints one host-side `wireTapContextId` (never page-visible) that attributes this context's same-origin XHR/fetch.
+ * Install the ONE `context.route('**\/*')` handler for this context. Each install mints one host-side `wireTapContextId` (never page-visible) that attributes this context's same-origin XHR/fetch.
  */
 export async function installWireTap(context: WireTapContext, deps: WireTapDeps, resolveSite: () => WireTapSite | null): Promise<void> {
   const wireTapContextId = randomUUID()
-  await context.addInitScript(routerTrailInitScript)
   await context.route('**/*', route =>
     interceptBrowserRequest(route, context, deps, withContextProvenance(resolveSite(), wireTapContextId)))
 }

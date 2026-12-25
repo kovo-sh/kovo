@@ -176,7 +176,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'small-domain-host-planted-custody': 1,
   'small-domain-transition-host-wiring': 1,
   'storage-maintenance-staged-repos': 1,
-  'suite-v6-auth-paging-and-verify': 1,
   'swarm-floor-concrete-vault-and-preamble': 1,
   'swarm-prompt-persona-topology': 1,
   'temporal-revocation-extended-kinds': 1,
@@ -189,7 +188,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'transcript-ack-abort': 1,
   'transport-burst-and-login-scope': 1,
   'untrusted-compute-pool': 1,
-  'v7-cut3e-retire': 1,
   'verify-worker-persona-canaries': 1,
   'xff-ratelimit-prove-route': 1,
 }

@@ -22,7 +22,7 @@
  *   last success is quarantined; a death a single-session sibling re-mint explains is never self-brick.
  * - Carrier: an exchange with a caller-set credential header is never session evidence (`persona-caller-carrier.ts`).
  */
-import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
+import type { CredentialGeneration } from '../auth/persona-auth-types.ts'
 import { reauthErrorClass, type SessionExpiryReason } from '../auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -414,15 +414,32 @@ export class PersonaAuthCustody {
     return NOT_RECOVERED
   }
 
-  /**
-   * A broker-wide re-auth refreshed the persona: advance its generation (heals a degraded mark). A cookie kill observed
-   * since the last success is the death the refresh silently healed: its route is quarantined for every shared persona.
-   */
+  /** A broker-wide re-auth refreshed the persona (a pool-held one was already healed by its rotation). */
   noteRefreshed(x: CustodyExchange, host: CustodyHost): void {
+    if (this.poolOf(x) === null) this.noteRotated(x, null, host)
+  }
+
+  /**
+   * The shared login of `x` was renewed, whoever asked (an expiry, a detached caller's re-login, the periodic timer):
+   * advance its generation (heals a degraded mark). A cookie kill observed since the last success is the death the
+   * refresh silently healed: its route is quarantined for every shared persona.
+   */
+  noteRotated(
+    x: Pick<CustodyExchange, 'runKey' | 'personaKey' | 'handle'>,
+    poolGeneration: CredentialGeneration | null,
+    host: Pick<CustodyHost, 'event' | 'now'>,
+  ): void {
     const lastOk = this.lastOkSentAt.get(x.personaKey) ?? Number.NEGATIVE_INFINITY
     const killer = this.attribution.takeCookieKill(x.personaKey, lastOk)
     if (killer) this.attribution.quarantineSharedRoute(x.runKey, x.handle, killer, host)
-    this.healed(x, 'refresh', null, host)
+    this.healed(x, 'refresh', poolGeneration, host)
+  }
+
+  /** The bound pool holding `x`'s persona under its run (`null` = none). */
+  private poolOf(x: Pick<CustodyExchange, 'runKey' | 'handle'>) {
+    const pool = this.bindings.get(x.runKey)?.pool
+    const runId = x.runKey === 'default' ? undefined : x.runKey
+    return pool?.has(x.handle, runId) ? { pool, runId } : null
   }
 
   /**
@@ -658,12 +675,10 @@ export class PersonaAuthCustody {
     return secret
   }
 
-  /** A persona `2xx` proves the pool's current credential generation (resets its refresh-failure streak). */
-  private notePoolSuccess(x: Pick<CustodyExchange, 'runKey' | 'handle'>): void {
-    const pool = this.bindings.get(x.runKey)?.pool
-    const poolRunId = x.runKey === 'default' ? undefined : x.runKey
-    if (pool?.has(x.handle, poolRunId))
-      pool.noteSuccess(x.handle, pool.generation(x.handle, poolRunId), poolRunId)
+  /** A persona `2xx` proves the credential generation it carried (a superseded one never vouches for its successor). */
+  private notePoolSuccess(x: CustodyExchange): void {
+    const held = this.poolOf(x)
+    held?.pool.noteSuccess(x.handle, x.servedGeneration, held.runId)
   }
 
   /** Adopt `token` atomically: redaction first (fails closed), then the grant persona + every pool clone. */
@@ -676,12 +691,10 @@ export class PersonaAuthCustody {
   ): number {
     host.registerSecret(`persona:${x.handle}:adopted`, token)
     carrier.adopt(token)
-    const pool = this.bindings.get(x.runKey)?.pool
-    const poolRunId = x.runKey === 'default' ? undefined : x.runKey
-    const prev = pool?.has(x.handle, poolRunId) ? pool.session(x.handle, poolRunId) : null
-    const rotated = prev
-      ? (pool?.rotate(x.handle, adoptedSession(prev, token), poolRunId) ?? null)
-      : null
+    const held = this.poolOf(x)
+    const prev = held?.pool.session(x.handle, held.runId)
+    const rotated =
+      held && prev ? held.pool.rotate(x.handle, adoptedSession(prev, token), held.runId) : null
     return this.healed(x, via, rotated, host)
   }
 
@@ -689,7 +702,7 @@ export class PersonaAuthCustody {
     x: Pick<CustodyExchange, 'runKey' | 'personaKey' | 'handle'>,
     via: PersonaHealVia,
     poolGeneration: number | null,
-    host: CustodyHost,
+    host: Pick<CustodyHost, 'event' | 'now'>,
   ): number {
     const t = { kind: 'credential_healed', at: host.now(), poolGeneration } as const
     return this.lifecycle.heal(x, via, t, host)

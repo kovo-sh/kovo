@@ -123,8 +123,8 @@ function aggregateSnapshot(hops: readonly FrozenHop[]): KernelInputSnapshotV1 {
 const unrelatedRefusal = (template: string, path: string, status: number): ObservedDenialFact => ({
   method: 'GET',
   routeTemplate: template,
-  refused: { persona: { handle: 'viewer_a', role: 'viewer', tenantRef: 't-1' }, path, status },
-  served: { persona: { handle: 'admin_a', role: 'admin', tenantRef: 't-1' }, path, status: 200 },
+  refused: { persona: { handle: 'viewer_a', tenantRef: 't-1' }, path, status },
+  served: { persona: { handle: 'admin_a', tenantRef: 't-1' }, path, status: 200 },
 })
 
 /** Cross-route refusals of objects the aggregate probe never named. */
@@ -190,7 +190,6 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       snapshotOf: (_, w) =>
         w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
       observedDenialsOf: () => UNRELATED_REFUSALS,
-      personaLabelOf: () => null,
       record: l => void recorded.push(l.id),
       attorney: {
         spanClaims: SCRIPTED_SPAN_CLAIMS,

@@ -16,7 +16,7 @@ import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import { browserRoutesIn } from '../egress/wire-target.ts'
 import { openLabVendorRelay, withLabVendorRelay } from './lab-vendor-relay.ts'
-import { filterCookiesForOrigin } from './session-seed.ts'
+import { filterCookiesForOrigin } from './browser-session-hydration.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type {
   BrowserVisitRequest,

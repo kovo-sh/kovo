@@ -14,7 +14,6 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
-import { personaPrivileges } from '../../../domain/persona.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import {
   ANTI_FORGERY_HEADER_NAMES,
@@ -55,6 +54,7 @@ import {
 import type { WireTarget } from '../leads/run-wire-rows.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisPayloadOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
+import { sharesConfigRole } from '../replay/kis-config-roles.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {
   NonAuthzLeafDepthExceededError,
@@ -345,46 +345,30 @@ export function servesProbeAnonymously(
   return servesAnonymously(f) && !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot))
 }
 
-/** 1-based position in the typed privilege ladder; `null`: no provisioned role, or one outside the ladder. */
-export function privilegeRankOf(role: string | null): number | null {
-  const at = personaPrivileges.findIndex(p => p === role)
-  return at < 0 ? null : at + 1
-}
-
-/** The host-computed rank of another persona relative to the probe actor. */
-export type RankRelation = 'lower' | 'equal' | 'higher' | 'unknown'
-export function rankRelationOf(role: string | null, actorRole: string | null): RankRelation {
-  const [rank, actor] = [privilegeRankOf(role), privilegeRankOf(actorRole)]
-  if (rank === null || actor === null) return 'unknown'
-  if (rank === actor) return 'equal'
-  return rank < actor ? 'lower' : 'higher'
-}
-
 export interface Principal {
   readonly handle: string | null
   readonly tenant: string | null
-  readonly role: string | null
 }
 
-/** The principal of a fact: its own sealed tenant / role, else the capsule's provisioned persona row. */
+/** The principal of a fact: its own sealed tenant, else the capsule's provisioned persona row. */
 export function principalOf(snapshot: KernelInputSnapshotV1, f: KisFact): Principal {
   const row = snapshot.personas.find(p => p.handle === f.actorPersona)
   return {
     handle: f.actorPersona,
     tenant: f.actorTenant ?? row?.tenantRef ?? null,
-    role: f.actorRole ?? row?.role ?? null,
   }
 }
 
 /** Host-minted values of the capsule: two requests differing only by their mint name the same object. */
-function mintedValuesOf(snapshot: KernelInputSnapshotV1): string[] {
+export function mintedValuesOf(snapshot: KernelInputSnapshotV1): string[] {
   const { victimCanary, mutationCanary, readbackMarker } = snapshot.claims
   return [...snapshot.canaries.map(c => c.value), victimCanary, mutationCanary, readbackMarker]
     .filter((v): v is string => typeof v === 'string' && v !== '')
     .sort((a, b) => b.length - a.length)
 }
 
-function maskMinted(value: unknown, minted: readonly string[]): unknown {
+/** `value` with every host mint in its strings spelled `\0`. */
+export function maskMinted(value: unknown, minted: readonly string[]): unknown {
   if (typeof value === 'string') return minted.reduce((v, m) => v.replaceAll(m, '\0'), value)
   if (Array.isArray(value)) return value.map(v => maskMinted(v, minted))
   if (value === null || typeof value !== 'object') return value
@@ -421,17 +405,6 @@ export function probedObjectOf(snapshot: KernelInputSnapshotV1, f: KisFact): Pro
   const key = stableCanonicalJson(maskMinted(args, mintedValuesOf(snapshot)))
   return key === null ? { kind: 'path' } : { kind: 'args', key }
 }
-
-/** The exact object one recorded request reached: its concrete path, and what it names beyond that path. */
-export interface ExactTarget {
-  readonly path: string
-  readonly object: ProbedObject
-}
-
-export const exactTargetOf = (snapshot: KernelInputSnapshotV1, f: KisFact): ExactTarget => ({
-  path: f.path,
-  object: probedObjectOf(snapshot, f),
-})
 
 /**
  * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
@@ -650,9 +623,7 @@ export function isConfiguredEqual(
 ): boolean {
   const [them, actor] = [principalOf(snapshot, f), principalOf(snapshot, probe)]
   return (
-    them.tenant !== null &&
-    them.tenant === actor.tenant &&
-    rankRelationOf(them.role, actor.role) === 'equal'
+    them.tenant !== null && them.tenant === actor.tenant && sharesConfigRole(snapshot, f, probe)
   )
 }
 

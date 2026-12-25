@@ -126,7 +126,6 @@ test('the case-file timeline keeps the recorded query that selects the executed 
       secrets: [{ value: secret, placeholder: '[SECRET]' }],
       draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
       observedDenials: [],
-      personaLabelOf: () => null,
     })
   }
   // The open-by-design twin: the attorney weighs the `region=west` lookup branch the exchange actually executed.

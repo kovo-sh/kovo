@@ -11,7 +11,6 @@ import { decodeTrpcResponse, trpcProceduresOf } from '../src/server/protocol/cod
 import {
   decodeMultipartEnvelope,
   decodeProtocolRequest,
-  isUnauthenticatedDenialReason,
 } from '../src/server/protocol/operation-ir.ts'
 
 const JSON_CT = { 'content-type': 'application/json' }
@@ -139,15 +138,15 @@ test('TRPC-08 (R3-05): tRPC numeric error codes outrank English message text', (
   const decode = (json: unknown, isBatch = false) =>
     decodeTrpcResponse({ status: 200, headers: {}, json }, isBatch)
   // A -32001 / -32003 whose prose reads as not-found / validation stays a denial (was text-classified).
-  for (const [code, message, name, unauth] of [
-    [-32001, 'Document not found', 'UNAUTHORIZED', true],
-    [-32003, 'Validation failed', 'FORBIDDEN', false],
+  for (const [code, message, canonicalCode, kind] of [
+    [-32001, 'Document not found', 'UNAUTHORIZED', 'unauthenticated'],
+    [-32003, 'Validation failed', 'FORBIDDEN', 'forbidden'],
   ] as const) {
     const d = decode(err({ message, code }))
     assert.equal(d.outcome, 'denied', `${code}: ${message}`)
-    assert.equal(d.denialReason, `trpc_${name}`)
     // R3-05 review: `-32001` is tRPC UNAUTHORIZED -> an unauthenticated (401) denial, never an authenticated 403.
-    assert.equal(isUnauthenticatedDenialReason(d.denialReason), unauth, `${code} 401/403 split`)
+    const want = { kind, basis: 'structured_code', canonicalCode, isTableCode: true }
+    assert.deepEqual(d.denial, want, `${code} 401/403 split`)
   }
   // Inside a batch the denial is the worst outcome and is never masked by a sibling success.
   const batch = decode(
@@ -155,11 +154,17 @@ test('TRPC-08 (R3-05): tRPC numeric error codes outrank English message text', (
     true,
   )
   assert.equal(batch.outcome, 'denied')
-  // Clean twins: matching prose keeps its numeric outcome; structured `data.code` keeps its reason.
+  // Clean twins: matching prose keeps its numeric outcome; structured `data.code` keeps its code.
   assert.equal(decode(err({ message: 'Not found', code: -32004 })).outcome, 'not_found')
   assert.equal(decode(err({ message: 'Forbidden', code: -32004 })).outcome, 'not_found')
   const structured = decode(err({ message: 'x', code: -32001, data: { code: 'UNAUTHORIZED' } }))
-  assert.equal(structured.denialReason, 'UNAUTHORIZED')
+  assert.ok(structured.outcome === 'denied')
+  assert.deepEqual(structured.denial, {
+    kind: 'unauthenticated',
+    basis: 'structured_code',
+    canonicalCode: 'UNAUTHORIZED',
+    isTableCode: true,
+  })
   // An unmapped numeric code still falls back to message text, then to a plain error.
   assert.equal(decode(err({ message: 'Forbidden', code: -32603 })).outcome, 'denied')
   assert.equal(decode(err({ message: 'boom', code: -32603 })).outcome, 'error')

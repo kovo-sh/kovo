@@ -193,7 +193,6 @@ function checkRun(
         secrets: [],
         draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
         observedDenials: [], // replayed KIS rows carry no run broker exchanges
-        personaLabelOf: () => null, // replayed KIS rows carry no operator persona labels
       })
       return { doc, text: projectDefenseCaseFile(doc) }
     }
@@ -363,7 +362,6 @@ function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
       observedDenials: denialsOf(stored),
-      personaLabelOf: () => null,
     })
     if (projectDefenseCaseFile(doc).includes(needle)) admitted = true
     if (doc.observedDenials.length > 0) fabricated = true

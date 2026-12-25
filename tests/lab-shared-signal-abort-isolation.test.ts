@@ -50,7 +50,10 @@ function sqlite(name: string, schema: string): DbConnection {
 }
 
 function bound(connections: (signal: AbortSignal) => Promise<readonly DbConnection[]>) {
-  const port = bindLabDbSnapshotPort({ exec, connections })
+  const port = bindLabDbSnapshotPort({
+    exec,
+    connections: async signal => ({ conns: await connections(signal), gaps: [] }),
+  })
   return port.kind === 'bound' ? port : assert.fail('unbound port')
 }
 

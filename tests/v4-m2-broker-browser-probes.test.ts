@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -8,7 +7,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { promisify } from 'node:util'
 import {
   browserChainReplaySpecSchema,
   declarativeReplaySpecSchema,
@@ -29,13 +27,10 @@ import {
   verifyReceipt,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
-const exec = promisify(execFile)
 const appOrigin = 'https://app.m2test.example'
 
 async function httpFixture(
@@ -146,38 +141,6 @@ function makeSignedJwt(header: Record<string, unknown>, payload: Record<string, 
   return `${h}.${p}.${s}`
 }
 
-function createJqBackend(): WorkerBackend {
-  return stubWorkerBackend({
-    async run(job, signal) {
-      const dir = mkdtempSync(join(tmpdir(), 'kovo-m2-jq-'))
-      try {
-        for (const f of job.files) {
-          writeFileSync(join(dir, f.name.replace(/\//g, '_')), f.content, 'utf8')
-        }
-        const match = /^jq\s+'([\s\S]*)'\s+\/evidence\/replay-results\.json\s+>\s+\/work\/outcome\.json$/.exec(job.command.trim())
-        if (!match) {
-          return { exitCode: 1, stdout: '', stderr: `Unsupported command: ${job.command}`, outputs: {} as Record<string, string> }
-        }
-        const jqFilter = match[1].replaceAll("'\\''", "'")
-        const inputPath = join(dir, 'replay-results.json')
-        try {
-          const { stdout, stderr } = await exec('jq', [jqFilter, inputPath], { signal, timeout: job.timeoutMs ?? 15_000 })
-          return { exitCode: 0, stdout, stderr, outputs: { 'outcome.json': stdout } as Record<string, string> }
-        } catch (err) {
-          const e = err as { code?: number; stdout?: string; stderr?: string; message?: string }
-          return {
-            exitCode: typeof e.code === 'number' ? e.code : 2,
-            stdout: e.stdout ?? '',
-            stderr: e.stderr ?? e.message ?? 'jq failed',
-            outputs: {} as Record<string, string>,
-          }
-        }
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
-    },
-  })
-}
 
 // ============================================================================
 // M2.1: Session Jar Isolation, Bounds, Precedence & Scope Purge
@@ -368,7 +331,6 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
         assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.json.hasSid == true and .steps.p1.json.hasExtra == false), observed: "isolated", expected: "clean" }',
       } as unknown,
       broker,
-      backend: createJqBackend(),
       grant,
       signal: AbortSignal.timeout(30_000),
     })
@@ -776,7 +738,7 @@ async function assertBooleanCarrierRetired(
       paramName: loc === 'form' ? 'q' : 'id', paramLocation: loc, baselineValue: '1', quoteStyle: 'single',
       assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: "diff", expected: "none" }',
     },
-    broker, backend: createJqBackend(), grant, signal: sig,
+    broker, grant, signal: sig,
   })
   assert.equal(legacyRv.verdict, 'dismissed')
   assert.equal(legacyRv.outcome.reason, 'retired_legacy_spec_kind: use kovo_verify')
@@ -1028,7 +990,7 @@ test('M2.9 & M2.10 new probe classes and auth_protocol_proof OOB jku_x5u_canary'
         ],
         assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.canaryProof.probeTriggered == true and .canaryProof.controlTriggered == false), observed: "jku_oob", expected: "no fetch" }',
       } as unknown,
-      broker, canaryBroker: canary, backend: createJqBackend(), grant, signal: sig, runId,
+      broker, grant, signal: sig, runId,
     })
     // The retired auth_protocol_proof runner never confirms a blind jku canary fetch.
     assert.equal(authProof.verdict, 'dismissed')
@@ -1118,7 +1080,7 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
         ],
         assertionsJq: '{ controlPassed: true, confirmed: ((.telemetry.confirmed // false) == true), observed: "none", expected: "true" }',
       },
-      broker, backend: createJqBackend(), grant, signal: sig, storage: tmp.storage, runId, assignmentId,
+      broker, grant, signal: sig, storage: tmp.storage, runId, assignmentId,
     })
     assert.equal(rv.verdict, 'dismissed', JSON.stringify(rv.outcome))
   })

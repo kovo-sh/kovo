@@ -35,7 +35,6 @@ const deps: WireTapDeps = {
   resolvePersona: resolvePersonaForBrowserRequest,
 }
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }

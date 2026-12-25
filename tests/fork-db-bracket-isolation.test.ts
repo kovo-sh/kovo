@@ -31,7 +31,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
-import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -142,6 +142,7 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
           origin,
           fsSentinel: { kind: 'not_mounted' },
           warmReset: NO_WARM_RESET,
+          isAlive: FORK_ALIVE,
           dbSnapshots: NO_FORK_DB,
         } as const
         return { kind: 'forked', fork: { ...fork, dispose: async () => undefined } }
@@ -160,7 +161,10 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
         })
       },
     },
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: live.file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file: live.file }],
+      gaps: [],
+    }),
   })
   const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
     forkUniverse:
@@ -293,6 +297,7 @@ async function checkout(...answers: Answer[]) {
             ...fork,
             fsSentinel: { kind: 'not_mounted' },
             warmReset: NO_WARM_RESET,
+            isAlive: FORK_ALIVE,
             dbSnapshots: NO_FORK_DB,
             dispose,
           },

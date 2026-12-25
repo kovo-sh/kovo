@@ -326,12 +326,15 @@ export async function walkMountedSpecPlan<Hit, Stop>(
 }
 
 /**
- * A denial refuses only one path iff admission matched the path-prefix denylist rule. `explicit_denylist` alone is
- * ambiguous (an origin-wide denylist entry shares the reason code), so anything else fails closed and ends the walk.
+ * A denial refuses only one location iff the origin had already answered it (the redirect it named was refused, e.g.
+ * to an out-of-scope single sign-on host) or admission matched the path-prefix denylist
+ * rule. `explicit_denylist` alone is ambiguous (an origin-wide denylist entry shares the reason code), so any other
+ * pre-wire denial fails closed and ends the walk. An origin-wide revocation mid-exchange ends it at the next location.
  */
 const EXPLICIT_DENYLIST: AdmissionReasonCode = 'explicit_denylist'
 const isPathLevelDenial = (err: BrokerDenied): boolean =>
-  err.reasonCode === EXPLICIT_DENYLIST && err.matchedRule === EXPLICIT_DENYLIST_PATH_RULE
+  err.answered ||
+  (err.reasonCode === EXPLICIT_DENYLIST && err.matchedRule === EXPLICIT_DENYLIST_PATH_RULE)
 
 /**
  * Probe one origin: one walk per observed mount prefix (its ancestors included), so a document under one mount never hides
@@ -403,8 +406,8 @@ async function probeOrigin(
     } catch (err) {
       if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
       if (err instanceof BrokerCircuitOpen) return { kind: 'stop', reason: 'circuit_open' }
-      // A path-prefix operator denylist refuses only this location: skip it and keep walking the origin. Every other
-      // denial (origin denylist, scope, tier, kill switch, egress) is origin-wide or unscoped and ends the walk.
+      // A refused redirect or a path-prefix operator denylist refuses only this location: skip it and keep walking the
+      // origin. Every other denial (origin denylist, scope, tier, egress) is origin-wide or unscoped and ends the walk.
       if (err instanceof BrokerDenied) {
         return isPathLevelDenial(err) ? { kind: 'skip' } : { kind: 'stop', reason: 'broker_denied' }
       }

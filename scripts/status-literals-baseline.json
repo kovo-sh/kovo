@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generator": "scripts/check-status-literals.ts",
-  "total": 199,
+  "total": 192,
   "files": {
     "src/server/composite-receipt.ts": 12,
     "src/server/composite-terminal.ts": 3,
@@ -35,12 +35,13 @@
     "src/server/proof-kernel/control-legitimacy.ts": 7,
     "src/server/proof-kernel/publicness.ts": 2,
     "src/server/proof-receipt.ts": 13,
-    "src/server/protocol/codecs/jsonrpc-ws.ts": 7,
     "src/server/protocol/codecs/rest-envelope.ts": 2,
-    "src/server/protocol/codecs/rest.ts": 10,
-    "src/server/protocol/codecs/socketio.ts": 5,
+    "src/server/protocol/codecs/rest.ts": 4,
+    "src/server/protocol/codecs/socketio.ts": 1,
     "src/server/protocol/codecs/trpc.ts": 1,
+    "src/server/protocol/codecs/ws.ts": 2,
     "src/server/protocol/operation-ir.ts": 4,
+    "src/server/protocol/wire-error.ts": 8,
     "src/server/retry-governor.ts": 7,
     "src/server/v8-oracle-families.ts": 14,
     "src/server/v8-oracle-hydrate.ts": 9

@@ -8,6 +8,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { ReauthOutcome } from '../auth/session-liveness.ts'
+import type { RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
@@ -241,8 +242,9 @@ export interface BrokerHttpRequest {
   }) => void
 }
 
-/** Caller bounds for one persona re-auth (stale-generation dedup is the persona auth custody's generation check). */
+/** One persona re-auth: why it runs (an expiry names the generation the request carried) and the caller's bound. */
 export interface BrokerReauthOptions {
+  readonly trigger: RefreshTrigger
   signal?: AbortSignal
 }
 
@@ -252,9 +254,9 @@ export interface BrokerReauthOptions {
  */
 export type BrokerReauthHandler = (
   personaHandle: string,
-  runId?: string,
-  origin?: string,
-  options?: BrokerReauthOptions,
+  runId: string | undefined,
+  origin: string | undefined,
+  options: BrokerReauthOptions,
 ) => Promise<ReauthOutcome>
 
 export type { WireCredentialProvenance, WireCredentialSource }
@@ -574,11 +576,22 @@ export class BrokerDenied extends Error {
    * denial's scope where one `reasonCode` covers both a single path and a whole origin.
    */
   readonly matchedRule: string | undefined
+  #answered = false
   constructor(message: string, reasonCode?: string, matchedRule?: string) {
     super(message)
     this.name = 'BrokerDenied'
     this.reasonCode = reasonCode
     this.matchedRule = matchedRule
+  }
+
+  /** The target had answered a hop of this exchange before the refusal (e.g. the redirect it named was refused). */
+  get answered(): boolean {
+    return this.#answered
+  }
+
+  /** Monotonic: the exchange that propagates this refusal already holds a response. */
+  markAnswered(): void {
+    this.#answered = true
   }
 }
 

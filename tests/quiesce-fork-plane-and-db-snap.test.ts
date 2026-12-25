@@ -296,7 +296,10 @@ describe('owner-create pre read', () => {
             return row === undefined ? '' : String(Object.values(row)[0] ?? '')
           }),
       },
-      connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+      connections: async () => ({
+        conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+        gaps: [],
+      }),
     })
     assert.ok(port.kind === 'bound')
     const keys = async () => {

@@ -393,7 +393,6 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
       authority: NO_RUN_AUTHORITY,
       effects: SENSOR_SAW_MUTATION,
       secrets: [],
-      personaLabelOf: () => null,
       source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 5 }),
@@ -556,10 +555,10 @@ describe('write-side guard basis', () => {
     const source = { repo: {} as PinnedRepo, liveness: LEXICAL_SPAN_LIVENESS }
     for (const trap of ['narrower_dedicated_surface', 'other_operation_kind_only']) {
       const submissions = createVerdictSubmissions(brief, source)
-      const first = submissions.submit(JSON.stringify(conviction({ restrictionBasis: trap })))
+      const first = submissions.submit(1, JSON.stringify(conviction({ restrictionBasis: trap })))
       assert.ok(first.kind === 'rejected', trap)
       assert.match(first.toolResult, /That fact stands for this review/)
-      const second = submissions.submit(JSON.stringify(conviction()))
+      const second = submissions.submit(1, JSON.stringify(conviction()))
       assert.ok(second.kind === 'accepted' && second.invocation.kind === 'failed', trap)
       assert.match(second.invocation.detail, /^sticky_contradiction: /)
     }
@@ -588,7 +587,6 @@ function passOver(
     leads,
     snapshotOf: () => snapshot,
     observedDenialsOf: () => [],
-    personaLabelOf: () => null,
     record: lead => void recorded.push(lead.id),
     attorney,
     liveness: LEXICAL_SPAN_LIVENESS,

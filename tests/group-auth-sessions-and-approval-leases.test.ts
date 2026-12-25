@@ -35,7 +35,6 @@ import {
   PersonaAuthManager,
   PersonaSessionPool,
   scanJwtCandidatesLinear,
-  reauthSucceeded,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   buildPersonaHeader,
@@ -59,6 +58,7 @@ import { Store, STORE_SCHEMA_VERSION } from '../src/server/store.ts'
 import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { expiredAt, PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
 
 /** Await an event-driven promise, failing with `message` (instead of hanging) after `ms`. */
 async function raceDeadline<T>(promise: Promise<T>, message: string, ms = 5_000): Promise<T> {
@@ -1043,7 +1043,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     // Negative check: several 50ms refresher intervals pass with no further refresh fetch.
     await new Promise(r => setTimeout(r, 180))
     assert.equal(refreshFetchCalls, countAfterTrip, 'Refresher fetch count MUST remain zero after kill-switch trip')
-    assert.equal(await mgr.requestReauthOutcome('refresh_user', undefined, runId).then(reauthSucceeded), false)
+    assert.equal(await mgr.requestReauthOutcome('refresh_user', PERIODIC, runId).then(reauthSucceeded), false)
     assert.equal(refreshFetchCalls, countAfterTrip)
   })
 
@@ -1083,14 +1083,13 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     }, 'run-seq')
 
     // 1. Three sequential 401s observing gen 1 -> 1 refresh, next 2 already-fresh.
-    assert.equal(await pool.refresh('alice', 1, 'run-seq'), 'refreshed')
-    assert.equal(await pool.refresh('alice', 1, 'run-seq'), 'already-fresh')
-    assert.equal(await pool.refresh('alice', 1, 'run-seq'), 'already-fresh')
+    assert.equal(await pool.refresh('alice', expiredAt(1), 'run-seq'), 'refreshed')
+    assert.equal(await pool.refresh('alice', expiredAt(1), 'run-seq'), 'already-fresh')
+    assert.equal(await pool.refresh('alice', expiredAt(1), 'run-seq'), 'already-fresh')
     assert.equal(upstreamCalls, 1)
 
-    // 2. Sequential 401s omitting observedGeneration or observing current gen (2) inside pacing window -> STILL 1 upstream call.
-    assert.equal(await pool.refresh('alice', undefined, 'run-seq'), 'already-fresh')
-    assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'paced')
+    // 2. Sequential 401s observing current gen (2) inside pacing window -> STILL 1 upstream call.
+    assert.equal(await pool.refresh('alice', expiredAt(2), 'run-seq'), 'paced')
     assert.equal(upstreamCalls, 1)
 
     // 3. Generation 2 serves a success (so later 401s are not dead-refresh charges); advance past the pacing
@@ -1098,22 +1097,22 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     assert.equal(pool.noteSuccess('alice', 2, 'run-seq'), true)
     fakeNow += 6_000
     shouldFail = true
-    assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'failed') // failure #1 -> backoff 1000ms
+    assert.equal(await pool.refresh('alice', expiredAt(2), 'run-seq'), 'failed') // failure #1 -> backoff 1000ms
     assert.equal(upstreamCalls, 2)
-    assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'paced') // within 1000ms backoff
+    assert.equal(await pool.refresh('alice', expiredAt(2), 'run-seq'), 'paced') // within 1000ms backoff
     assert.equal(upstreamCalls, 2)
 
     fakeNow += 1_500
-    assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'failed') // failure #2 -> opens circuit (30_000ms)
+    assert.equal(await pool.refresh('alice', expiredAt(2), 'run-seq'), 'failed') // failure #2 -> opens circuit (30_000ms)
     assert.equal(upstreamCalls, 3)
     fakeNow += 5_000
-    assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'circuit-open')
+    assert.equal(await pool.refresh('alice', expiredAt(2), 'run-seq'), 'circuit-open')
     assert.equal(upstreamCalls, 3)
 
     // 4. After circuitOpenMs elapses, half-open probe succeeds and resets circuit cleanly!
     fakeNow += 30_000
     shouldFail = false
-    assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'refreshed')
+    assert.equal(await pool.refresh('alice', expiredAt(2), 'run-seq'), 'refreshed')
     assert.equal(upstreamCalls, 4)
     assert.equal(pool.session('alice', 'run-seq')?.value, 'tok_v5')
   })
@@ -1211,8 +1210,8 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     await raceDeadline(firstRefreshPost.promise, 'scheduled refresher tick never posted a refresh')
     assert.equal(seenRefreshTokens.length, 1)
     const reauths = Promise.all([
-      mgr.requestReauthOutcome('rot_user', 1, runId).then(reauthSucceeded),
-      mgr.requestReauthOutcome('rot_user', 1, runId).then(reauthSucceeded),
+      mgr.requestReauthOutcome('rot_user', expiredAt(1), runId).then(reauthSucceeded),
+      mgr.requestReauthOutcome('rot_user', expiredAt(1), runId).then(reauthSucceeded),
     ])
     refreshPostGate.resolve()
     const [r1, r2] = await reauths

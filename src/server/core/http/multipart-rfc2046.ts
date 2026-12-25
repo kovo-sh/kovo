@@ -4,7 +4,7 @@
  * is deterministic, so replacing or appending one part changes only that part's bytes on the wire.
  *
  * Refusals are data (`refused`), never a partial body: the boundary occurs in a part, a part header would be split, or
- * the framed body exceeds the registered `REQUEST_BODY_MAX_BYTES`. The decoder is `protocol/codecs/multipart-envelope.ts`.
+ * the framed body exceeds the registered `REQUEST_BODY_MAX_BYTES`. The decoder is `protocol/multipart-envelope.ts`.
  */
 import { REQUEST_BODY_MAX_BYTES } from '../budgets/request-body-budget.ts'
 

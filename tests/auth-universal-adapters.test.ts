@@ -360,7 +360,7 @@ test('imported: cookie/JWT custody, exp-scheduled refresh follows a re-import, e
   assert.equal(cookie.adapterUsed, 'imported')
   assert.equal(cookie.headerType, 'cookie')
   assert.equal(cookie.session?.value, 'sid=imp_7Gk2Lq9Xz4Vb8Nm3; theme=dark')
-  assert.equal(cookie.refresh, undefined, 'no JWT exp -> no refresh loop')
+  assert.equal(cookie.refreshIntervalSec, undefined, 'no JWT exp -> no refresh loop')
 
   const before = manager.custodyTelemetry()
   const live = jwt({ iat: nowSec() - 60, exp: nowSec() + 3540 })

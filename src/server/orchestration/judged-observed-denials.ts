@@ -34,13 +34,10 @@ import {
   denialOutcomeOf,
   isSameObjectDenial,
 } from '../verify/policy-corroboration/denial-object-binding.ts'
-import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
+import type { ReviewerPersona } from '../verify/policy-corroboration/blindness.ts'
 
-/**
- * The provisioned persona facts a denial party carries: the typed `privilege` tier + tenant (never a credential, and
- * never the free-text operator `roleLabel`): `KisPersona.role` is the typed privilege or `null` on every path.
- */
-type ProvisionedPersonaFacts = Pick<PublicPersona, 'privilege' | 'tenantRef'>
+/** The provisioned persona fact a denial party carries: its tenant (never a credential, a role or an operator label). */
+type ProvisionedPersonaFacts = Pick<PublicPersona, 'tenantRef'>
 
 interface ObservedDenialIndexInput {
   /** Read once, in broker record order. */
@@ -92,10 +89,10 @@ export function observedDenialIndexOf(
     declared.push(r.pathTemplate)
     routesByOp.set(key, declared)
   }
-  const personaOf = (handle: string): KisPersona => {
-    const p = input.personas.get(handle)
-    return { handle, role: p?.privilege ?? null, tenantRef: p?.tenantRef ?? null }
-  }
+  const personaOf = (handle: string): ReviewerPersona => ({
+    handle,
+    tenantRef: input.personas.get(handle)?.tenantRef ?? null,
+  })
   const groups = new Map<string, RouteGroup>()
   for (const row of input.rows) {
     const handle = row.personaHandle ?? null

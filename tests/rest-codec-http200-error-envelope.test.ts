@@ -65,7 +65,6 @@ describe('rest codec: HTTP 200 JSON error envelope', () => {
     ]) {
       const d = decode200(json)
       assert.equal(d.outcome, 'error', JSON.stringify(json))
-      assert.equal(d.denialReason, undefined)
       assert.equal(d.hasSubstantiveData, false)
       assert.equal(classifyErrorEnvelope(json)?.outcome, 'error')
     }
@@ -105,7 +104,12 @@ describe('rest codec: HTTP 200 JSON error envelope', () => {
   test('scalar tracing metadata (correlation_id / request_id / trace_id) keeps an error envelope bare', () => {
     const auth = decode200({ code: 401, msg: 'login required', correlation_id: 'abc-123' })
     assert.equal(auth.outcome, 'denied')
-    assert.equal(auth.denialReason, 'code_401')
+    assert.deepEqual(auth.denial, {
+      kind: 'unauthenticated',
+      basis: 'structured_code',
+      canonicalCode: 'code_401',
+      isTableCode: false,
+    })
     assert.equal(auth.hasSubstantiveData, false)
     assert.equal(auth.dataPayload, undefined)
     assert.equal(
@@ -124,7 +128,6 @@ describe('rest codec: HTTP 200 JSON error envelope', () => {
     const json = { code: 40082, msg: 'permission denied', correlation_id: 'abc-123' }
     const d = decode200(json)
     assert.equal(d.outcome, 'error')
-    assert.equal(d.denialReason, undefined)
     assert.equal(d.hasSubstantiveData, false)
     assert.equal(d.dataPayload, undefined)
   })

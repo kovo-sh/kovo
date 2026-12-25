@@ -1,0 +1,67 @@
+/**
+ * The ONE jar + vault cookie merge of a brokered hop (pure), shared by the HTTP hop (`bindHopCookies`) and the WebSocket
+ * upgrade (`bindWsUpgradeCredentials`), so both transports of one persona present the same session.
+ */
+import type { ResolvedBrokerPersonaHeaders } from '../../broker-session-isolation.ts'
+import type { ResolvedPersona } from '../custody/vault.ts'
+import {
+  mergeJarAndVaultCookieMaps,
+  moreSpecificCookiePath,
+  selectEligibleJarCookies,
+  selectVaultHopCookies,
+} from './broker-hop-cookies.ts'
+import { jarCookieSupersedesVault, personaVaultUpdatedAtMs } from './broker-jar-cookies.ts'
+import type { JarCookieEntry } from './broker-jar-types.ts'
+
+/** Jar + vault cookie merge result for one hop. */
+export interface HopCookieBinding {
+  mergedCookies: Map<string, string>
+  jarCookieNames: string[]
+  vaultCookieNames: string[]
+}
+
+export interface HopCookieMergeInput {
+  readonly jarCookies: readonly JarCookieEntry[]
+  /** When a re-auth last replaced the credential the jar pairs with (`0`: never). */
+  readonly jarVaultRefreshedAtMs: number
+  /** The persona credential's own `Cookie` header (`undefined`: none). */
+  readonly personaCookieRaw: string | undefined
+  readonly persona: ResolvedPersona | undefined
+  /** The login the hop rides: the shared persona session or an isolated one. */
+  readonly login: Pick<
+    ResolvedBrokerPersonaHeaders,
+    'isolatedKey' | 'isolatedCookieScopes' | 'isolatedMintedAt'
+  >
+  readonly url: URL
+  readonly isCrossOriginHop: boolean
+  readonly activeMethod: string
+}
+
+/**
+ * The vault credential wins over a colliding jar cookie unless the server rotated that very vault value since
+ * (`jarCookieSupersedesVault`). Both planes send only cookies whose path reaches `url`, and a vault cookie at a longer
+ * path is never superseded by a shorter-path jar entry (RFC 6265 §5.4).
+ */
+export function mergeHopCookies(input: HopCookieMergeInput): {
+  readonly binding: HopCookieBinding
+  readonly vaultCookies: Map<string, string>
+  readonly personaUpdatedAtMs: number
+} {
+  const { jarCookies, persona, login, url, isCrossOriginHop, activeMethod } = input
+  const vaultScopes =
+    login.isolatedKey === null
+      ? (persona?.session?.bundle?.cookies ?? [])
+      : login.isolatedCookieScopes
+  const vault = selectVaultHopCookies(input.personaCookieRaw, vaultScopes, url)
+  const personaUpdatedAtMs = Math.max(personaVaultUpdatedAtMs(persona), login.isolatedMintedAt)
+  const binding = mergeJarAndVaultCookieMaps({
+    jarCookieByName: selectEligibleJarCookies({
+      ...{ cookies: jarCookies, url, isCrossOriginHop, activeMethod },
+    }),
+    vaultCookies: vault.cookies,
+    supersedes: (entry, vaultVal) =>
+      !moreSpecificCookiePath(vault.pathByName.get(entry.cookie.name) ?? '/', entry.cookie.path) &&
+      jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, input.jarVaultRefreshedAtMs),
+  })
+  return { binding, vaultCookies: vault.cookies, personaUpdatedAtMs }
+}

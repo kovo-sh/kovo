@@ -95,7 +95,7 @@ function harness(steps: Step[], runHorizon: ProveRunHorizon) {
       assert.ok(pending, 'settle without a scripted verdict')
       const r = pending
       pending = null
-      return { result: r, hostGap: null }
+      return r
     },
   }
   const prove = async (timeoutMs: number): Promise<[ProveRoundAttempt, ProveRoundAttempt]> => {

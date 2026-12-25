@@ -3,6 +3,7 @@
  * pre-wire hop views the custody judges, and the degraded-reason projection of a recovery ADT.
  */
 import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
+import type { CredentialGeneration } from '../auth/persona-auth-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
@@ -28,7 +29,7 @@ export interface RunPersonaCustodyBinding {
   readonly reauth: ReadonlyMap<string, PersonaReauth>
   readonly pool: Pick<
     PersonaSessionPool,
-    'has' | 'session' | 'rotate' | 'generation' | 'noteSuccess'
+    'has' | 'session' | 'rotate' | 'noteSuccess' | 'observeRotations'
   >
 }
 
@@ -46,6 +47,8 @@ export interface CustodyExchange {
   readonly status: number
   /** Epoch ms the exchange was sent (a success sent after a suspect mutation clears the suspicion). */
   readonly startedAt: number
+  /** Pool generation of the shared credential the exchange carried. */
+  readonly servedGeneration: CredentialGeneration
   /** Session cookies the exchange sent + whether a session jar adopts its `Set-Cookie` (death attribution input). */
   readonly wireCookies: WireSessionCookies
   /** Caller-set credential headers beside the vault carrier (`persona-caller-carrier.ts`; never session evidence). */

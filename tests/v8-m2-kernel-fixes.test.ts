@@ -19,7 +19,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
+import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { analyzeCrossTenantTerminalEvidence, isReadOnlyDirectoryOrMetadataImpact } from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import { deriveHostDualTenantRawInput } from '../src/server/composite-terminal.ts'

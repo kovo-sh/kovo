@@ -17,6 +17,7 @@ import {
 } from '../src/server/boundary/auth/session-liveness.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
+import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
 
 const APP = 'https://app.example.test'
 const API = 'https://api.example.test'
@@ -205,7 +206,7 @@ test('a refreshed session rejected before any success backs off and eventually o
   const { pool, upstream } = deadRefreshPool(() => now)
   const clone = pool.clone('alice')
   assert.ok(clone)
-  const scheduledRefresh = () => pool.refresh('alice', undefined, undefined, { force: true })
+  const scheduledRefresh = () => pool.refresh('alice', PERIODIC)
 
   assert.equal(await clone.reportUnauthorized(), 'refreshed')
   for (let attempts = 1; attempts < 3; attempts += 1) {
@@ -229,7 +230,7 @@ test('noteSuccess on the current generation resets the dead-refresh streak; stal
   let now = 1_000_000
   const { pool, upstream } = deadRefreshPool(() => now)
   for (let i = 0; i < 10; i += 1) {
-    assert.equal(await pool.refresh('alice', pool.generation('alice')), 'refreshed')
+    assert.equal(await pool.refresh('alice', expiredAt(pool.generation('alice'))), 'refreshed')
     assert.equal(pool.noteSuccess('alice', pool.generation('alice') - 1), false)
     assert.equal(pool.noteSuccess('alice', pool.generation('alice')), true)
     now += 6_000
@@ -237,7 +238,7 @@ test('noteSuccess on the current generation resets the dead-refresh streak; stal
   assert.equal(upstream(), 10, 'sessions that prove themselves keep refreshing normally')
   // A forced periodic refresh is not an unauthorized report and is never charged.
   for (let i = 0; i < 5; i += 1) {
-    assert.equal(await pool.refresh('alice', undefined, undefined, { force: true }), 'refreshed')
+    assert.equal(await pool.refresh('alice', PERIODIC), 'refreshed')
     now += 6_000
   }
 })
@@ -269,12 +270,16 @@ test('re-registering a handle replaces the renewer, tenant, and listener; never 
   })
   pool.register('alice', { session: bearer('tok_new_identity'), allowlist: [APP] })
   assert.equal(pool.tenantId('alice'), null)
-  assert.equal(await pool.refresh('alice'), 'unknown', 'no renewer registered for the new identity')
+  assert.equal(
+    await pool.refresh('alice', expiredAt(2)),
+    'unknown',
+    'no renewer registered for the new identity',
+  )
   assert.equal(pool.session('alice')?.value, 'tok_new_identity')
 })
 
 test('unscoped handles that spell a run-scoped label never resolve another run entry', () => {
-  const pool = new PersonaSessionPool({ strictRunScope: true })
+  const pool = new PersonaSessionPool()
   pool.register('alice', { session: bearer('tok_run_b_alice'), allowlist: [APP] }, 'run-b')
   assert.equal(pool.has('run-b:alice'), false)
   assert.equal(pool.clone('run-b:alice'), null)

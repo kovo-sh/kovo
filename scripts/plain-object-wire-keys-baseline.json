@@ -256,15 +256,6 @@
         ]
       }
     ],
-    "src/server/boundary/transport/broker-ws.ts": [
-      {
-        "symbol": "canonicalizeHostCredentialHeaders",
-        "binding": "out",
-        "uses": [
-          "out[name] ="
-        ]
-      }
-    ],
     "src/server/boundary/transport/canary-broker-callback.ts": [
       {
         "symbol": "normalizeIncomingHeaders",
@@ -830,22 +821,6 @@
         "uses": [
           "outcomes[outcomeKey(o)]",
           "outcomes[outcomeKey(o)] ="
-        ]
-      }
-    ],
-    "src/server/verify/replay/composite-grant-helpers.ts": [
-      {
-        "symbol": "buildCompositeVerifyOptionsFromGrant",
-        "binding": "personaRoleLabels",
-        "uses": [
-          "personaRoleLabels[handle] ="
-        ]
-      },
-      {
-        "symbol": "buildCompositeVerifyOptionsFromGrant",
-        "binding": "personaOriginAllowlists",
-        "uses": [
-          "personaOriginAllowlists[handle] ="
         ]
       }
     ]

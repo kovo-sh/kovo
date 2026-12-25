@@ -54,7 +54,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/receipts/proof-receipt-4.ts': 1,
   'src/server/kernel/support/hydrate-4.ts': 1,
   'src/server/kernel/support/missing-authentication-anon-carriers.ts': 1,
-  'src/server/kernel/support/observed-operation.ts': 3,
   'src/server/kernel/support/signed-url-exchange.ts': 1,
   'src/server/kernel/support/tenant-nouns.ts': 1,
   'src/server/kernel/support/text-export-evidence.ts': 1,
@@ -70,26 +69,6 @@ const BODY_FIELDS: ReadonlySet<string> = new Set(['body', 'requestBody', 'respon
 const LAST_WINS_CODEC = 'asJson'
 /** The sealed three-state reading: an `asJson(body)` handed to it reads `unread` on a repeated key (not a re-parse). */
 const SEALED_READING = 'readStepJson'
-
-/**
- * Lossless reading primitives: a function that also reads the first-wins copy keeps EVERY parser reading of a repeated
- * key (`observed-operation.ts` `parserReadings`), so its last-wins parse beside it folds nothing away.
- */
-const LOSSLESS_READINGS: ReadonlySet<string> = new Set(['parseFirstWins'])
-
-/** The enclosing function of `n` also calls a lossless reading primitive (every parser reading is kept). */
-function keepsEveryReading(n: ts.Node): boolean {
-  const fn = scopeOf(n)
-  if (ts.isSourceFile(fn)) return false
-  const visit = (x: ts.Node): boolean => {
-    if (ts.isCallExpression(x)) {
-      const callee = unwrapExpression(x.expression)
-      if (ts.isIdentifier(callee) && LOSSLESS_READINGS.has(callee.text)) return true
-    }
-    return ts.forEachChild(x, visit) === true
-  }
-  return visit(fn)
-}
 
 /** Roots that hold the global `JSON` object (`globalThis.JSON.parse` is `JSON.parse`). */
 const GLOBAL_ROOTS: ReadonlySet<string> = new Set(['globalThis', 'self', 'window', 'global'])
@@ -347,7 +326,7 @@ function bareParses(sf: ts.SourceFile, imported: ReadonlyMap<string, number>): B
       const callee = unwrapExpression(n.expression),
         helper = ts.isIdentifier(callee) ? b.helpers.get(callee.text) : undefined
       const arg = helper === undefined ? decodedArg(n, b) : n.arguments[helper]
-      if (arg && readsBodyField(arg, b) && !keepsEveryReading(n)) bodyLines.push(lineOf(n))
+      if (arg && readsBodyField(arg, b)) bodyLines.push(lineOf(n))
     }
     ts.forEachChild(n, visit)
   }

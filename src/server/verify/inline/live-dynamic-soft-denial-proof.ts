@@ -79,7 +79,10 @@ function softSample(
     ...standing(principal, ex),
     // A redirect is what the protocol codec attests (`auth_redirect`: Next `x-action-redirect` / Flight redirect row),
     // never a header-name list; the kernel's own fact re-derivation (`assessFactSoftDenial`) stays the verdict.
-    ok2xx: ex.status >= 200 && ex.status < 300 && dRes.denialReason !== 'auth_redirect',
+    ok2xx:
+      ex.status >= 200 &&
+      ex.status < 300 &&
+      !(dRes.outcome === 'denied' && dRes.denial.basis === 'auth_redirect'),
     substantive: isSemanticSuccess(dRes) && dRes.hasSubstantiveData && body.trim().length > 0,
     // The kernel seals the recorded exchange itself: raw body text wins over the pre-parsed record.
     exchange: { ...ex, seq },

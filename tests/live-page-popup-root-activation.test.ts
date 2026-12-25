@@ -9,6 +9,7 @@
  *  Clean twin (0 FP): popup "Continue" -> opener navigates off-grant -> the root attempt is user-activated.
  *  Parity:            a root document that navigates its opener-less self off-grant with NO input stays unactivated.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -112,6 +113,7 @@ describe('popup input activates the lease root document (real Chromium, loopback
     if (runtime === null) throw new Error('runtime unbound')
     return runtime.openLivePage('viewer', {
       signal: new AbortController().signal,
+      universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: [],

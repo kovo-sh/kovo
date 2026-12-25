@@ -117,11 +117,6 @@
       "ARBITRARY-SLICE": 2,
       "COUNT-CAP-CONST": 2
     },
-    "src/server/protocol/codecs/graphql.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/protocol/codecs/jsonrpc-ws.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
-    "src/server/protocol/codecs/next-action.ts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 1 },
-    "src/server/protocol/codecs/rest.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/protocol/codecs/trpc.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/qa-anomalies.ts": { "COUNT-CAP-CONST": 5, "ALIASED-CAP-CONST": 1 },
     "src/server/redact.ts": { "COUNT-CAP-CONST": 6 },
     "src/server/remediation/github-repo-sync-git.ts": { "ALIASED-CAP-CONST": 1 },

@@ -65,7 +65,6 @@ const formPage = (token: string | undefined): string =>
   '<input type="text" name="bio" value="plain visible bio"></form></body></html>'
 
 const context: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 

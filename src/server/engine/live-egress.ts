@@ -399,7 +399,7 @@ class V9WebSocketRefused extends Error {
 export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTransport {
   const broker: V9WebSocketCapableBroker = e.host.broker
   const B = RUNTIME_PROVE_WS_BUDGETS
-  return async (persona, req, quiesce, exchangeId, round, forkDial) => {
+  return async (persona, req, quiesce, exchangeId, round, forkDial, caller) => {
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
     const actor = persona && persona !== 'anonymous' ? persona : null
     if (actor && !e.grant.personas?.has(actor)) {
@@ -418,6 +418,11 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
           viaHostBreaker(e, sent.origin, () =>
             executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
               ...{ runId: e.run.id, round },
+              // The jar key `toBrokerRequest` gives the round's HTTP hops: the held lease's worker, else the caller's.
+              assignmentId:
+                quiesce.kind === 'round_lease'
+                  ? quiesce.hold.workerId
+                  : workerAssignmentIdOf(e.assignmentId, caller),
               origin: sent.origin,
               path: sent.pathAndQuery,
               originHeader: sent.originHeader ?? sent.origin,

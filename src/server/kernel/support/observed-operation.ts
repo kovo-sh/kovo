@@ -7,33 +7,14 @@
 import {
   decodeMultipartEnvelope,
   decodeProtocolRequest,
-  type DecodedRequest,
+  type DecodedOperation,
 } from '../../protocol/operation-ir.ts'
-import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { protocolOperationsAgree } from './protocol-operation-agree.ts'
 import { normalizeHttpOrigin } from '../support/host-exchange-witness.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import type { RecordedRequest } from '../ir/transcript-entry.ts'
-
-/**
- * Codec sentinel opIds that name no observed operation: over-budget / ambiguous GraphQL documents, unidentified
- * persisted queries, unframeable or binary-only Engine.IO packets, opaque WebSocket frames, and batch overflow tails (GraphQL, JSON-RPC, Socket.IO). Two requests sharing one never bind.
- * Pinned against the live decoder in `tests/evidence-binding-matrix.test.ts`.
- */
-const OPAQUE_OPERATION_MARKERS: readonly string[] = [
-  'gql:truncated',
-  'gql:persisted:unknown',
-  'gql:persisted:invalid',
-  ']:overflow',
-  ',+overflow',
-  'engineio:malformed',
-  'engineio:oversized',
-  'engineio:binary',
-  'msg:unknown',
-]
-const isOpaqueOperation = (opId: string): boolean =>
-  opId === OVERSIZED_OP_ID || OPAQUE_OPERATION_MARKERS.some(marker => opId.includes(marker))
 
 export type { RecordedRequest }
 
@@ -119,7 +100,7 @@ function wireReadings(w: WireRequest): WireRequest[] | null {
   )
 }
 
-const codecDecode = (w: WireRequest): DecodedRequest =>
+const codecDecode = (w: WireRequest): DecodedOperation =>
   decodeProtocolRequest({
     origin: w.origin,
     method: w.method,
@@ -133,7 +114,7 @@ const codecDecode = (w: WireRequest): DecodedRequest =>
  * first-wins server may route on, or act on, the value the codec's last-wins fold shadowed), or when the wire readings of
  * a repeated query key, header name or urlencoded body key name different operations (QA-0B992CAB0 n9).
  */
-function observe(w: WireRequest): DecodedRequest | null {
+function observe(w: WireRequest): DecodedOperation | null {
   if (jsonCarriers(w).some(repeatsJsonKey)) return null
   const readings = wireReadings(w)
   if (readings === null) return null
@@ -143,7 +124,7 @@ function observe(w: WireRequest): DecodedRequest | null {
 }
 
 /** Decode a host-recorded request whose `requestBody` is its wire body. */
-export const requestOperation = (ex: RecordedRequest): DecodedRequest | null => {
+export const requestOperation = (ex: RecordedRequest): DecodedOperation | null => {
   const body = ex.requestBody
   return observe({
     origin: ex.origin,
@@ -173,7 +154,7 @@ export interface RecordedStepEntry {
  * check reads the wire text, which the host records in `requestBody` beside the folded `requestJson` exactly when it
  * repeats a key (BH67).
  */
-export const entryOperation = ({ origin, step }: RecordedStepEntry): DecodedRequest | null => {
+export const entryOperation = ({ origin, step }: RecordedStepEntry): DecodedOperation | null => {
   const { requestJson, requestBody } = step
   return observe({
     origin: origin ?? '',
@@ -185,15 +166,18 @@ export const entryOperation = ({ origin, step }: RecordedStepEntry): DecodedRequ
   })
 }
 
-/** A decoded request names an observed operation: it decoded and its opId is no codec sentinel. */
-export const isObservedOperation = (d: DecodedRequest | null): d is DecodedRequest =>
-  d !== null && !isOpaqueOperation(d.opId)
+/**
+ * A decoded request names an observed operation: the codec read the whole of it (`fidelity`). An over-budget, truncated,
+ * overflowing, unframeable or repeated-key request is `opaque`; two of them never bind, whatever their serialized key.
+ */
+export const isObservedOperation = (d: DecodedOperation | null): d is DecodedOperation =>
+  d?.fidelity.kind === 'exact'
 
 /** One origin: equal text, or equal after RFC 6454 normalisation (scheme / host case, default port). */
 const originOf = (o: string): string => normalizeHttpOrigin(o) ?? o
 
 /** Two observed operations agree: one transport, canonical operation key (REST: method + path template) and origin. */
-export function operationsAgree(a: DecodedRequest, b: DecodedRequest): boolean {
+export function operationsAgree(a: DecodedOperation, b: DecodedOperation): boolean {
   if (!protocolOperationsAgree(a, b)) return false
   return (
     a.transport === b.transport &&
@@ -229,60 +213,14 @@ const recordEntry = ({ origin, method, ...step }: RecordOperation): RecordedStep
 export const sameRecordOperation = (a: RecordOperation, b: RecordOperation): boolean =>
   sameEntryOperation(recordEntry(a), recordEntry(b))
 
-/** One JSON value, a repeated key keeping its FIRST value (the reading a first-wins server acts on). Throws on bad JSON. */
-function parseFirstWins(s: string): unknown {
-  let i = 0
-  const take = (re: RegExp): string => {
-    re.lastIndex = i
-    const m = re.exec(s)
-    if (!m) throw new SyntaxError('json')
-    i = re.lastIndex
-    return m[0]
-  }
-  const value = (): unknown => {
-    take(/\s*/y)
-    const open = s[i]
-    if (open !== '{' && open !== '[') return JSON.parse(take(/"(?:[^"\\]|\\.)*"|[-+.\w]+/y))
-    i += 1
-    const close = open === '{' ? '}' : ']',
-      obj = new Map<string, unknown>(),
-      arr: unknown[] = []
-    take(/\s*/y)
-    if (s[i] === close) i += 1
-    else
-      for (let sep = ','; sep !== close; sep = take(/\s*[,\]}]/y).trim()) {
-        if (sep !== ',') throw new SyntaxError('json')
-        if (open === '[') arr.push(value())
-        else {
-          const key = JSON.parse(take(/\s*"(?:[^"\\]|\\.)*"/y)) as string
-          take(/\s*:/y)
-          const v = value()
-          if (!obj.has(key)) obj.set(key, v)
-        }
-      }
-    return open === '{' ? Object.fromEntries(obj) : arr
-  }
-  const v = value()
-  take(/\s*/y)
-  if (i !== s.length) throw new SyntaxError('json')
-  return v
-}
-
 /**
- * The parser readings of a wire body: a JSON text that repeats a key reads as its last-wins (`JSON.parse`) and its
- * first-wins re-serialisation, neither of which repeats a key; any other body (or undecodable text) is its own only
+ * The parser readings of a wire body: a JSON text that repeats a key reads as its last-wins and its first-wins
+ * re-serialisation, neither of which repeats a key; any other body (or undecodable text) is its own only
  * reading. A caller whose differential under test is the repeated key binds every reading through
  * {@link sameRecordOperation}, so the operation must not depend on which copy a parser keeps.
  */
 export function parserReadings<T extends { readonly requestBody?: unknown }>(r: T): T[] {
-  const body = r.requestBody
-  if (typeof body !== 'string' || !repeatsJsonKey(body)) return [r]
-  try {
-    const last = JSON.stringify(JSON.parse(body)),
-      first = JSON.stringify(parseFirstWins(body))
-    return [last, first].map(requestBody => ({ ...r, requestBody }))
-  } catch {
-    // Undecodable text: the only reading is the raw body, which still repeats a key, so it binds nothing.
-    return [r]
-  }
+  const wire = typeof r.requestBody === 'string' ? parseWireJsonText(r.requestBody) : null
+  if (wire?.kind !== 'duplicate_key') return [r]
+  return [wire.lastWins, wire.firstWins].map(v => ({ ...r, requestBody: JSON.stringify(v) }))
 }

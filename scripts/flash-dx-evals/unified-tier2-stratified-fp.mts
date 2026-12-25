@@ -65,7 +65,6 @@ import {
   projectDefenseCaseFile,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
-import { submitTurnVerdict } from '../../src/server/verify/policy-corroboration/judged-turn-verdict-guard.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   maskedSpanText,
@@ -300,7 +299,6 @@ function screenCasesOf(
       secrets: [],
       draw,
       observedDenials: [], // corpus items record no broker exchanges
-      personaLabelOf: () => null, // corpus items carry no operator persona labels
     })
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
     return {
@@ -387,7 +385,7 @@ async function runTrial(
       submit: (turnToolCalls, raw) => {
         const call = arm.callOf(raw)
         if (call.kind === 'refuse') return { kind: 'rejected', toolResult: call.toolResult }
-        const checked = submitTurnVerdict(submissions, turnToolCalls, call.raw)
+        const checked = submissions.submit(turnToolCalls, call.raw)
         return checked.kind === 'accepted'
           ? { kind: 'accepted', end: { kind: 'accepted', invocation: checked.invocation } }
           : { kind: 'rejected', toolResult: arm.toolResultOf(checked.toolResult) }

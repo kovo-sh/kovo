@@ -35,6 +35,7 @@ import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-prox
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const RUN_ID = 'run-dos-a'
 const NETWORK = 'kovo-lab-rundos-0011aabb'
@@ -122,6 +123,7 @@ async function withSinkhole(
   const engine = fakeDocker([OWN])
   const witnesses: NetSinkholeWitness[] = []
   const sinkhole = await startLabNetSinkhole(engine.docker, {
+    portability: ROOTFUL_DOCKER_PLAN,
     runId: RUN_ID,
     networkName: NETWORK,
     subnet: '10.220.4.0/28',

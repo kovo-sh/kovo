@@ -121,7 +121,6 @@ function sourceCasesOf(
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      personaLabelOf: () => null, // fixture items carry no operator persona labels
       source: {
         boardLeads: (kind === 'board_lead' ? items : []).map(c => ({
           id: c.id,
@@ -169,7 +168,6 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
       const { caseFile } = projectSourceCase(sourceCase, {
         secrets: [],
         draw,
-        personaLabelOf: () => null, // fixture items carry no operator persona labels
       })
       const tool = submitVerdictTool(offer)
       scenarios.push({

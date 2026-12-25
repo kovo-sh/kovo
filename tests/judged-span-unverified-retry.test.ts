@@ -146,7 +146,7 @@ const scripted = (
         })
         for (const raw of script) {
           log.consumed += 1
-          const checked = submissions.submit(raw)
+          const checked = submissions.submit(1, raw)
           if (checked.kind === 'accepted') return checked.invocation
           log.toolResults.push(checked.toolResult)
         }

@@ -164,7 +164,6 @@ const grant: Grant = {
 }
 
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 

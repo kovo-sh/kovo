@@ -1,5 +1,5 @@
 /**
- * QA 7632aaa04: ONE per-frame reducer (`decodeWsFrameOutcome`, `jsonrpc-ws.ts`) behind every WS / JSON-RPC entry point.
+ * QA 7632aaa04: ONE per-frame reducer (`decodeWsFrameOutcome`, `codecs/ws.ts`) behind every WS / JSON-RPC entry point.
  *
  *  1. The same frame reads the same as a single reply, a multi-frame frame, a tuple member and a JSON-RPC batch item:
  *     a bare `{type:"pong"}` is chatter on every path, a top-level `ok:false` / `success:false` envelope fails on every
@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { jsonRpcCallMethods } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { operationCallIds, operationIsBatch } from '../src/server/protocol/operation-calls.ts'
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
@@ -33,6 +33,13 @@ const rpc = (body: unknown, headers: Record<string, string> = {}) =>
   })
 const reply = (req: ReturnType<typeof ws>, json: unknown, status = 200) =>
   decodeProtocolResponse(req, { status, headers: {}, body: JSON.stringify(json) })
+/** The method of every decoded JSON-RPC call (`null` = an undecodable member), read off the closed union. */
+const methodsOf = (req: ReturnType<typeof rpc>): readonly (string | null)[] => {
+  assert.equal(req.transport, 'jsonrpc')
+  return req.transport === 'jsonrpc'
+    ? req.calls.map(c => (c.kind === 'call' ? c.method : null))
+    : []
+}
 const WS_REQ = ws({ type: 'subscribe', room: 'r1' })
 const call = (method: string, id: number) => ({ jsonrpc: '2.0', id, method, params: { n: id } })
 
@@ -124,8 +131,9 @@ describe('folds fail closed', () => {
     const req = rpc([call('a', 1), { id: 2, method: 'b' }])
     assert.equal(req.transport, 'jsonrpc')
     assert.equal(req.opId, 'jsonrpc:batch:a,+invalid')
-    assert.deepEqual(req.subOperations, ['jsonrpc:a', 'jsonrpc:+invalid'])
-    assert.equal(jsonRpcCallMethods(req.subOperations!), null)
+    assert.equal(operationIsBatch(req), true)
+    assert.deepEqual(operationCallIds(req), ['jsonrpc:a', 'jsonrpc:+invalid'])
+    assert.deepEqual(methodsOf(req), ['a', null])
     const d = reply(req, [{ jsonrpc: '2.0', id: 1, result: { id: 7 } }])
     assert.equal(d.transport, 'jsonrpc')
     assert.equal(d.outcome, 'error')
@@ -158,8 +166,11 @@ describe('branded op ids: no wire token forges the `:` delimiter', () => {
     assert.equal(single.opId, 'jsonrpc:batch\\:a')
     assert.equal(batch.opId, 'jsonrpc:batch:a')
     assert.notEqual(single.operationKey, batch.operationKey)
-    assert.deepEqual(jsonRpcCallMethods([single.opId]), ['batch:a'])
-    assert.equal(jsonRpcCallMethods([batch.opId]), null)
+    assert.deepEqual(methodsOf(single), ['batch:a'])
+    assert.deepEqual(methodsOf(batch), ['a'])
+    assert.deepEqual([operationIsBatch(single), operationIsBatch(batch)], [false, true])
+    assert.deepEqual(operationCallIds(single), [single.opId])
+    assert.deepEqual(operationCallIds(batch), ['jsonrpc:a'])
   })
 
   test('a frame typed `jsonrpc:a` never aliases the JSON-RPC call `a` over WS', () => {
@@ -181,7 +192,7 @@ describe('branded op ids: no wire token forges the `:` delimiter', () => {
     assert.equal(rpc(call('chat.send', 1)).opId, 'jsonrpc:chat.send')
     assert.equal(rpc([call('a', 1), call('b', 2)]).opId, 'jsonrpc:batch:a,b')
     assert.equal(ws({ type: 'subscribe' }).opId, 'msg:subscribe')
-    assert.deepEqual(jsonRpcCallMethods(['jsonrpc:a.b', 'jsonrpc:c']), ['a.b', 'c'])
+    assert.deepEqual(methodsOf(rpc([call('a.b', 1), call('c', 2)])), ['a.b', 'c'])
   })
 })
 

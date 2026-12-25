@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import { pageSeedOf } from '../src/server/boundary/browser/session-seed.ts'
+import { pageSeedOf } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import {
   HOP_LEASE_ONLY,
   interceptBrowserRequest,

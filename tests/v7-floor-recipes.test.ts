@@ -8,7 +8,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { RETIRED_LEGACY_SPEC_REASON, retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 
 const ORIGIN = 'https://app.example.invalid'
@@ -58,11 +57,9 @@ test('legacy floor race_burst recipe is retired from registries and persisted re
     recipe: legacyEnvelope,
   }
 
-  const backend = new LinuxWorkerBackend()
   const verified = await verifyReplaySpec({
     spec: legacySpec,
     broker,
-    backend,
     grant,
     signal: AbortSignal.timeout(5_000),
     envelopeTrust: 'host_persisted',
@@ -75,7 +72,6 @@ test('legacy floor race_burst recipe is retired from registries and persisted re
   const retested = await retestReplaySpec({
     spec: legacySpec,
     broker,
-    backend,
     grant,
     signal: AbortSignal.timeout(5_000),
     envelopeTrust: 'host_persisted',

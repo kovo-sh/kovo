@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import {
   bindDocumentNavigation,
   documentLoadOf,
-} from '../src/server/boundary/browser/wire-tap-document-load.ts'
+} from '../src/server/boundary/browser/browser-session-hydration.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 
 const APP = 'http://127.0.0.1:4100'

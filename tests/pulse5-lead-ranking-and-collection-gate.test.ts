@@ -113,12 +113,12 @@ const SIBLING_DENIAL: ObservedDenialFact = {
   method: 'GET',
   routeTemplate: '/api/orgs/{id}/members',
   refused: {
-    persona: { handle: 'member_a', role: 'member', tenantRef: 'tenant-a' },
+    persona: { handle: 'member_a', tenantRef: 'tenant-a' },
     path: `/api/orgs/${RESTRICTED_OBJECT}/members`,
     status: 403,
   },
   served: {
-    persona: { handle: 'owner_a', role: 'owner', tenantRef: 'tenant-a' },
+    persona: { handle: 'owner_a', tenantRef: 'tenant-a' },
     path: `/api/orgs/${RESTRICTED_OBJECT}/members`,
     status: 200,
   },
@@ -161,7 +161,6 @@ async function pass(
     leads: [storedLead],
     snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
     observedDenialsOf: () => denials,
-    personaLabelOf: () => null,
     record: () => undefined,
     attorney: {
       spanClaims: SCRIPTED_SPAN_CLAIMS,

@@ -18,7 +18,7 @@
  */
 import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { creditReading, parseWireJsonText } from '../core/json/wire-json.ts'
-import { isRecord } from './codecs/rest.ts'
+import { isRecord } from './wire-error.ts'
 
 /** One reassembled client data message. */
 export interface WsClientMessage {

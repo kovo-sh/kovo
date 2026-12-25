@@ -22,6 +22,7 @@ import {
 import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
 
 function session(token: string): MintedPersonaSession {
   return { headers: { Authorization: `Bearer ${token}` } } as unknown as MintedPersonaSession
@@ -69,15 +70,15 @@ test('persona refresh flight: a joined run never inherits another run abort as i
   try {
     const ctrlA = new AbortController()
     // Run A's periodic refresher starts the upstream flight.
-    const outcomeA = pool.refresh('p1', undefined, runA, { force: true, signal: ctrlA.signal })
+    const outcomeA = pool.refresh('p1', PERIODIC, runA, { signal: ctrlA.signal })
     // Run B hits a 401 and reauths (its own signal is live and never aborted) -> joins A's flight.
     const ctrlB = new AbortController()
-    const outcomeB = pool.refresh('p1', pool.generation('p1', runB), runB, { signal: ctrlB.signal })
+    const outcomeB = pool.refresh('p1', expiredAt(1), runB, { signal: ctrlB.signal })
     // Run A ends and stops its refreshers.
     ctrlA.abort(new Error(`Persona refreshers stopped for run ${runA}.`))
     releaseUpstream()
 
-    assert.equal(await outcomeA, 'failed', 'run A itself was cancelled')
+    assert.equal(await outcomeA, 'aborted', 'run A itself was cancelled')
     assert.equal(ctrlB.signal.aborted, false)
     const b = await outcomeB
     assert.equal(
@@ -91,7 +92,7 @@ test('persona refresh flight: a joined run never inherits another run abort as i
       'run B must not emit persona.refresh_failed for run A abort',
     )
     // No backoff was charged to B's entry: an immediate follow-up refresh is not paced / circuit-open.
-    const follow = await pool.refresh('p1', pool.generation('p1', runB), runB, { force: true })
+    const follow = await pool.refresh('p1', PERIODIC, runB)
     assert.equal(follow, 'refreshed', 'run B entry must carry no failure backoff from run A abort')
   } finally {
     releaseUpstream()

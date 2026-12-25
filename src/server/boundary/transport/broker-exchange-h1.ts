@@ -469,6 +469,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           const refreshedPrepared = {
             ...s.prepared,
             secrets: this.collectRequestSecrets(req, grant),
+            ...(refreshed.rebuilt
+              ? { servedGeneration: this.servedGenerationOf(grant, s.personaHandle) }
+              : {}),
           }
           ctx.result = await this.executePreparedHttp(refreshedPrepared, req, grant, s.signal, {
             ...options,
