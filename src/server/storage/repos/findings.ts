@@ -17,7 +17,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm'
 import type { Finding, OwaspCategory } from '../../../domain.ts'
-import type { FindingProvenance } from '../../../report-summary.ts'
 import type { OriginPolicy } from '../../core/dedup/composite-chain-dedup.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
 import {
@@ -25,11 +24,6 @@ import {
   extractCoverageEvidenceMetadata, mergeRouteCoverageStatuses, normalizeOriginForCoverage,
   normalizeRouteForCoverage, validateRecordCoverageContractInput,
 } from '../../coverage-category.ts'
-import {
-  operatorSeverityOverrides, operatorTriageStatuses, type FindingQueryFilter,
-  type OperatorSeverityOverride, type OperatorTriage, type OperatorTriageStatus, type RunFindingRollup,
-  type TriagedFinding,
-} from '../../core/dedup/finding-codec.ts'
 import { redact, redactHeaders, type NamedSecret, type SecretMatch } from '../../redact.ts'
 import * as tables from '../schema.ts'
 /** Structural twin of the broker's `BrokerRequestBodyProjection` (storage never imports the boundary layer). */
@@ -42,7 +36,6 @@ import {
   type Run,
 } from '../store-session.ts'
 import { type FactFilter, type EndpointFilter } from './findings-queries.ts'
-import { isConfirmedFloorFinding } from './findings-mutations.ts'
 import { FindingsInventoryRepository } from './findings-inventory.ts'
 import { upsertChainFindingWith } from './findings-chain-upsert.ts'
 import {
@@ -53,24 +46,6 @@ import type { FindingsFacadeHost } from './findings-host.ts'
 import {
   loadFindingProveArtifact, recordFindingProveArtifact, type FindingProveArtifactRow,
 } from './finding-prove-artifacts.ts'
-export { listProtectedExchangeIdsForRun, type PruneExchangesWithProtectionOptions } from './findings-queries.ts'
-export { isConfirmedFloorFinding } from './findings-mutations.ts'
-export {
-  patchProposalReviewStatuses, type PatchProposalReviewInput, type PatchProposalReviewStatus, type TriageFindingInput,
-} from './findings-remediation.ts'
-
-export { operatorTriageStatuses, operatorSeverityOverrides, type OperatorTriageStatus, type OperatorSeverityOverride, type OperatorTriage, type TriagedFinding, type FindingQueryFilter, type RunFindingRollup }
-
-/** Derive replay/retest envelope trust strictly from confirmed floor rows (never pending proposals). */
-export function floorEnvelopeTrustForFinding(
-  row: {
-    provenance?: FindingProvenance | null
-    status?: Finding['status'] | null
-    finding?: Pick<Finding, 'status'> | null
-  } | null | undefined,
-): 'host_persisted' | 'untrusted' {
-  return isConfirmedFloorFinding(row) ? 'host_persisted' : 'untrusted'
-}
 
 export class FindingsRepository extends FindingsInventoryRepository {
   // --- Persisted coding-prove artifacts (additive sidecar; historical findings have none) ---
