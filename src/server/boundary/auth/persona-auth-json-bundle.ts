@@ -14,7 +14,7 @@ export type JsonLoginReplayProbe = (
   cookies: PersonaCredentialBundle | undefined,
 ) => Promise<{ status: number; body: string } | null>
 
-export function buildJsonBearerSession(
+function buildJsonBearerSession(
   token: string,
   refreshToken: string | null,
   scrubTokens: readonly string[],
@@ -30,6 +30,54 @@ export function buildJsonBearerSession(
       ? { bundle: { ...bundle, headers: { ...bundle.headers, Authorization: `Bearer ${token}` } } }
       : {}),
   }
+}
+
+/** A cookie session over its scoped jar (domain/path/Secure/expiry): `value` stays as the flat legacy view. */
+function buildJsonCookieSession(
+  bundle: PersonaCredentialBundle,
+  priorScrubTokens: readonly string[],
+): MintedPersonaSession {
+  const cookies = new Map((bundle.cookies ?? []).map(({ name, value }) => [name, value]))
+  return {
+    headerType: 'cookie',
+    value: cookieCodec.serializeCookieHeader(cookies),
+    adapterUsed: 'json',
+    scrubTokens: [...new Set([...extractScrubbableCookieMapNeedles(cookies), ...priorScrubTokens])],
+    bundle,
+  }
+}
+
+/** What an accepted refresh response handed back: its `Set-Cookie` lines and the tokens read from its body. */
+export interface JsonRefreshRotation {
+  readonly headers: Headers
+  readonly url: URL
+  readonly accessToken: string | null
+  readonly refreshToken: string | null
+}
+
+/**
+ * The session after an accepted refresh: rotated `Set-Cookie` records overlay the held jar (deletions included). A
+ * bearer session needs a new access token and a cookie session a new cookie; without it the refresh fails closed.
+ */
+export function rotateJsonSession(
+  current: MintedPersonaSession,
+  rotation: JsonRefreshRotation,
+): MintedPersonaSession {
+  const rotated = cookieCodec.readSetCookie(rotation.headers, rotation.url)
+  const bundle = rotated.length ? cookieCodec.merge(current.bundle, rotated) : current.bundle
+  const priorScrubTokens = current.scrubTokens ?? []
+  if (current.headerType === 'cookie') {
+    if (!bundle || !rotated.some(cookie => !cookieCodec.isTombstone(cookie)))
+      throw new PersonaAuthError('AUTH_FAILED', 'JSON refresh response set no session cookie.')
+    return buildJsonCookieSession(bundle, priorScrubTokens)
+  }
+  if (!rotation.accessToken)
+    throw new PersonaAuthError('AUTH_FAILED', 'JSON refresh response missing access token.')
+  const cookies = new Map(rotated.map(({ name, value }) => [name, value]))
+  const scrubTokens = [
+    ...new Set([...extractScrubbableCookieMapNeedles(cookies), ...priorScrubTokens]),
+  ]
+  return buildJsonBearerSession(rotation.accessToken, rotation.refreshToken, scrubTokens, bundle)
 }
 
 export interface JsonLoginSessionInputs {
@@ -106,25 +154,16 @@ export async function assembleJsonLoginSession(
   const bundle = cookieCodec.merge(undefined, loginCookies)?.cookies?.length
     ? cookieCodec.merge(undefined, [...inputs.csrfCookies, ...loginCookies])
     : undefined
-  const cookies = new Map((bundle?.cookies ?? []).map(({ name, value }) => [name, value]))
-  const scrubTokens = extractScrubbableCookieMapNeedles(cookies)
   const found = await readLoginToken(res, body, inputs, bundle)
   if (found) {
+    const cookies = new Map((bundle?.cookies ?? []).map(({ name, value }) => [name, value]))
+    const scrubTokens = extractScrubbableCookieMapNeedles(cookies)
     const session = buildJsonBearerSession(found.token, inputs.refreshToken, scrubTokens, bundle)
     return { session, tokenPath: found.path }
   }
-  if (bundle && cookies.size) {
-    // Keep the scoped jar (domain/path/Secure/expiry) so `frameForSessionOrigin` never widens a
-    // login-host cookie to every allowlisted origin; `value` stays as the flat legacy view.
-    const session: MintedPersonaSession = {
-      headerType: 'cookie',
-      value: cookieCodec.serializeCookieHeader(cookies),
-      adapterUsed: 'json',
-      scrubTokens,
-      bundle,
-    }
-    return { session, tokenPath: null }
-  }
+  // The scoped jar keeps `frameForSessionOrigin` from widening a login-host cookie to every allowlisted origin.
+  if (bundle?.cookies?.length)
+    return { session: buildJsonCookieSession(bundle, []), tokenPath: null }
   throw new PersonaAuthError(
     'AUTH_FAILED',
     `JSON login returned HTTP ${res.status} without Set-Cookie headers or a recognizable token field. ` +

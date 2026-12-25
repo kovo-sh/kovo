@@ -120,7 +120,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
       return Response.json({ access_token: jwt1, refresh_token: refresh1 })
     }
     if (url === `${targetOrigin}/api/auth/refresh` && method === 'POST') {
-      assert.equal(body.refresh_token, refresh1)
+      assert.deepEqual(body, { refresh_token: refresh1 })
       refreshCount += 1
       return Response.json({ access_token: jwt2, refresh_token: refresh2 })
     }

@@ -108,7 +108,11 @@ test('a JSON anti-forgery key is echoed back under its own key and on the defaul
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ authenticity_token: 'rails-tok' }),
   })
-  assert.equal(seen.body.authenticity_token, 'rails-tok')
+  assert.deepEqual(
+    seen.body,
+    { authenticity_token: 'rails-tok', email: 'u@csrf.example', password: 'pw-csrf' },
+    'the login body holds the credentials and the CSRF field, nothing else',
+  )
   assert.equal(lowerKeys(seen.headers)['x-csrf-token'], 'rails-tok')
 })
 
