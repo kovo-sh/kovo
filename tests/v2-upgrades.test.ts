@@ -331,7 +331,7 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
       const resp = await fetch(`${fixture.url}${url.pathname}${url.search}`, {
         method: opts?.method ?? 'GET',
         headers: { ...(opts?.headers ?? {}), 'x-test-origin': url.origin },
-        body: opts?.body,
+        body: opts?.body?.toString(),
         redirect: 'manual',
         signal,
       })

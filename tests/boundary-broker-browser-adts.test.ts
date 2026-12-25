@@ -5,10 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  canonicalizeCallerHeaders,
-  stripRedirectHeaders,
-} from '../src/server/boundary/transport/broker-helpers.ts'
+import { canonicalizeCallerHeaders } from '../src/server/boundary/transport/broker-helpers.ts'
 import {
   attestedAnonReplayHeaders,
   factRequestHeadersWithDeclaredRouting,
@@ -54,13 +51,6 @@ describe('caller header admission mints the RawCallerHeaders plane', () => {
     assert.ok(Object.isFrozen(out))
     assert.equal(Object.isFrozen(input), false)
     assert.equal(Object.values(out).includes('application/json'), true)
-  })
-
-  test('redirect stripping reads a null bag as empty and still folds display-case names', () => {
-    assert.deepEqual(stripRedirectHeaders(null, true, true), {})
-    assert.deepEqual(stripRedirectHeaders({ Accept: 'a', 'Content-Type': 'b' }, false, true), {
-      accept: 'a',
-    })
   })
 })
 

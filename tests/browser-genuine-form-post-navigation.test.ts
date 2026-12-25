@@ -69,13 +69,13 @@ function wireBroker(calls: BrokerCall[]): RequestBroker {
     url: URL,
     _addr: PublicAddress,
     _signal: AbortSignal,
-    options?: { method?: string; headers?: Record<string, string>; body?: string },
+    options?: { method?: string; headers?: Record<string, string>; body?: string | Buffer },
   ): Promise<RawHttpResponse> => {
     calls.push({
       method: options?.method ?? 'GET',
       url: url.href,
       headers: { ...options?.headers },
-      body: options?.body ?? null,
+      body: options?.body?.toString() ?? null,
     })
     const redirect = /^\/r(30[278])$/.exec(url.pathname)?.[1]
     const body = '<html><body>ok</body></html>'

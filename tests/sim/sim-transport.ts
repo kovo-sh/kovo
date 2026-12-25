@@ -50,7 +50,7 @@ function serve(
     method,
     target: requestTargetOf(url, options),
     authorization: headerOf(options.headers ?? {}, 'authorization'),
-    body: options.body ?? '',
+    body: options.body?.toString() ?? '',
   })
   const wire = Buffer.from(JSON.stringify(json))
   const read = options.readBody === true && method !== 'HEAD'

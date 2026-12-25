@@ -20,7 +20,6 @@
     "src/server/boundary/transport/broker.ts::RequestBroker.executePreparedHttp.param:options::bypassConcurrency",
     "src/server/boundary/transport/broker.ts::RequestBroker.resolveScopeRunKey.param:req::scopePolicy",
     "src/server/boundary/transport/broker.ts::Transport.param:options::killSwitch",
-    "src/server/boundary/transport/broker.ts::defaultTransport.param:options::killSwitch",
     "src/server/boundary/transport/request-admission.ts::AdmissionGrant::scopePolicy",
     "src/server/boundary/transport/transport.ts::HttpTransportOptions::killSwitch",
     "src/server/host-fact-log.ts::HostExchangeFact::hostBooleanPair",
