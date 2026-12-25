@@ -16,7 +16,7 @@
  * (the arena cell's `--timeout-sec` stop, `armedCellConfig`) clamps the ENGINE's deadline inside its `RunHardStop`.
  */
 import { resolveProviderStallCreditCeilingMs } from '../run-safety-budgets.ts'
-import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
+import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
 
 /** Turn counter key (summed into the run's LLM counter sink): credited provider-stall milliseconds. */
 export const PROVIDER_STALL_CREDIT_COUNTER = 'llm.provider_stall_credit_ms'

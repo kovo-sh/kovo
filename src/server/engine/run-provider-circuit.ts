@@ -15,7 +15,7 @@ import {
   ProviderCircuitBreakerRouter,
   type ProviderCircuitBreakerOptions,
   type ProviderCircuitRouterSnapshot,
-} from './provider-circuit-breaker.ts'
+} from '../runtime/llm/provider-circuit.ts'
 
 /** OOM backstop on concurrently tracked runs (normal teardown goes through the run disposer). */
 export const MAX_TRACKED_RUN_PROVIDER_CIRCUITS = 256

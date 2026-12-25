@@ -5,16 +5,16 @@
  * hop of a multi-profile pool fails while untried siblings sit in a transient cooldown, the turn sleeps (abortable,
  * bounded by the operator's run horizon) until the soonest sibling recovers and re-routes to it. A sibling recovering
  * past the horizon, a hard-failed (auth / quota) sibling, or a pool with no untried sibling fails the turn fast.
- * Mirrors the runtime `providerPool` sibling-cooldown wait (one behavior, both multi-profile loops), including its
- * jittered wake spread (`spreadSiblingWakeMs`): parallel turns parked on one cooldown never re-hit it in one burst.
+ * The wait itself is the plan the runtime `providerPool` also sleeps on (`planSiblingCooldownWait`), whose jittered wake
+ * spread keeps parallel turns parked on one cooldown from re-hitting it in one burst.
  */
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
-import { spreadSiblingWakeMs } from '../runtime/llm/retry-backoff.ts'
+import type { ProviderCircuitBreakerRouter } from '../runtime/llm/provider-circuit.ts'
+import { planSiblingCooldownWait } from '../runtime/llm/retry-backoff.ts'
 import type { Run, Store } from '../store.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
-import type { ProviderCircuitBreakerRouter } from './provider-circuit-breaker.ts'
 import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
 
 export interface CoolingSiblingWaitInput<T extends { readonly id: string }> {
@@ -47,34 +47,28 @@ export async function awaitCoolingSibling<T extends { readonly id: string }>(
 ): Promise<CoolingSiblingWait<T> | null> {
   const { circuit, hardFailed, tried, req } = input
   const untried = input.pool.filter(p => !tried.has(p.id) && !hardFailed.excludes(p.id))
-  if (untried.length === 0) return null
-  let soonestMs = Number.POSITIVE_INFINITY
-  let soonestId: string | null = null
-  for (const p of untried) {
-    const remaining = circuit.cooldownRemainingMs(p.id)
-    if (remaining < soonestMs) {
-      soonestMs = remaining
-      soonestId = p.id
-    }
-  }
   const horizonMs = input.horizon.remainingMs()
-  if (soonestId === null || soonestMs > horizonMs) return null
-  const waitMs = spreadSiblingWakeMs({
-    waitMs: soonestMs,
+  const plan = planSiblingCooldownWait({
+    siblings: untried.map(p => ({
+      profileId: p.id,
+      recoversInMs: circuit.cooldownRemainingMs(p.id),
+    })),
     budgetLeftMs: horizonMs,
     random: defaultRuntimeEnv().random,
   })
+  if (plan === null) return null
+  const { profileId, recoversInMs, waitMs } = plan
   try {
     input.storage.event(
       input.run.id,
       'v9.option7.provider_cooldown_wait',
-      `Option 7 v9 waiting ${waitMs}ms for cooling profile ${soonestId} on ${req.asset.assetId} turn ${req.turn}.`,
+      `Option 7 v9 waiting ${waitMs}ms for cooling profile ${profileId} on ${req.asset.assetId} turn ${req.turn}.`,
       {
         assetId: req.asset.assetId,
         turn: req.turn,
-        profileId: soonestId,
+        profileId,
         waitMs,
-        cooldownRemainingMs: soonestMs,
+        cooldownRemainingMs: recoversInMs,
         triedProfileIds: [...tried],
         coolingProfileIds: untried.map(p => p.id),
         horizonRemainingMs: horizonMs,
