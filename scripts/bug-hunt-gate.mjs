@@ -9,6 +9,8 @@
  *   - `deltaShards`: `lastAuditedSha..HEAD` production changes grouped into directory shards, each with a
  *     git `pathspec` the room renders as one `git diff` per shard;
  *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep).
+ *   - `adtDebtHotspots`: the top primitive-obsession clusters (`check-adt-primitive-debt.mts` scan, in-process),
+ *     attached to the `golden-arch` lens as context and repeated top-level for Step 3d structural briefs.
  * Every non-red output also carries `classFlushAlerts` and `structuralEscalations` (recurring P0/P1 classes
  * to escalate to the coordinator for a structural fix: `burst` / `recurred_after_fix` / `consecutive_cycles`).
  * Consumer: the bug-hunt room reading this `--json` output; the room-doc step listing these fields
@@ -25,6 +27,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { rankClusters, scanRepo } from './check-adt-primitive-debt.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
 import { CLOSED_STATUSES, OPEN_STATUSES, fail, isObj } from './lib/fingerprint-ledger.mjs'
@@ -58,7 +61,7 @@ const STATE_DIR = resolveKovoStateDir()
 const GATE_DIR = resolveKovoStatePath('gate')
 // Planning tunables (how wide the audit fans out), not runtime/OOM ceilings: they size LLM review
 // lanes and never truncate data the gate reads.
-/** Hotspot lenses emitted per RUN_FULL, and the P0/P1 count a bucket needs to qualify. */
+/** Hotspot lenses (and ADT-debt clusters) emitted per RUN_FULL, and the P0/P1 count a bucket needs to qualify. */
 const HOTSPOT_LENS_COUNT = 2
 const HOTSPOT_MIN_P1S = 5
 /** Delta shards: each closed shard carries >= this many changed LOC; at most this many shards. */
@@ -305,11 +308,17 @@ export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc
   }
 }
 
-/** RUN_FULL-only fan-out: hotspot lenses, delta shards (none on an initial run), sibling sweeps. */
+/**
+ * RUN_FULL-only fan-out: hotspot lenses, delta shards (none on an initial run), sibling sweeps, and the top
+ * ADT-debt clusters. Its `lenses` replaces the plain list: same lenses, `golden-arch` carrying the clusters.
+ */
 function fanOutPlan(repo, ledger, range) {
   // `range` is null exactly on an initial run (no reachable prior audit): every fixed P0/P1 is a sweep.
   const sinceMs = range ? previousAuditMs(repo, ledger) : null
+  const adtDebtHotspots = rankClusters(scanRepo(repo).hits).slice(0, HOTSPOT_LENS_COUNT)
   return {
+    lenses: selectLenses().map(l => (l.lens === 'golden-arch' ? { ...l, adtDebtHotspots } : l)),
+    adtDebtHotspots,
     hotspotLenses: selectHotspotLenses(ledger),
     deltaShards: range ? planDeltaShards(changedFileLoc(repo, range)) : [],
     siblingSweepsSince: sinceMs === null ? null : new Date(sinceMs).toISOString(),

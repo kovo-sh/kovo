@@ -53,6 +53,9 @@ const OVER_VETO_PATHS_TEXT =
   '`src/server/verify/policy-corroboration/**`, `src/server/verify/leads/**`, or ' +
   '`src/server/boundary/{auth,custody,transport,egress}/**`'
 
+/** The one exhaustive kernel reject-code registry non-kernel code classifies through (R8). */
+export const REJECT_CODE_REGISTRY_PATH = 'src/server/verify/leads/reject-lattice.ts'
+
 /** Bitter-Lesson safe harbor carried by the R1, R2 and R5 allowlists. */
 export const NET_DELETION_SAFE_HARBOR_TEXT =
   'Net-deletion safe harbor: a diff whose net change removes host heuristics, micro-caps, or obsolete fallbacks is ' +
@@ -161,12 +164,21 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
         severity: 'P0',
         title: 'Silent fallbacks',
         worker:
-          'Fail closed: no silent `catch {}`, `{}` tool-arg fallback, or unintended fallback. Every new or modified ' +
+          'Fail closed: no silent `catch {}`, `{}` tool-arg fallback, or unintended fallback; no `string | null` ' +
+          'scope, oracle, or class that silently defaults to an access-control or permissive scope (use a closed ' +
+          'discriminated union + `assertNever`); never compare or pair exchanges or grants across forks without ' +
+          'checking `stateUniverse`. Every new or modified ' +
           '`scripts/**` CLI/harness needs >= 1 real-process test spawning the actual script end to end against a ' +
           'fast (< 5s) loopback boundary (127.0.0.1 server or PATH shim), never only stubbed or `--dry-run` tests.',
-        reviewer: 'catch {} error erasure or silent {} tool-arg fallback.',
+        reviewer:
+          'catch {} error erasure or silent {} tool-arg fallback. Also newly added: (a) a silent `string | null` ' +
+          'default-scope fallback, where an unknown or null oracle, class, or scope defaults to an access-control or ' +
+          'permissive scope instead of a closed discriminated union with `assertNever`; (b) a `StateUniverse`-blind ' +
+          'cross-fork comparison that compares or pairs exchanges or grants across forks without checking ' +
+          '`stateUniverse`.',
         allowlist:
-          'explicit non-fatal telemetry in telemetry.ts; best-effort cleanup catches with a comment.',
+          'explicit non-fatal telemetry in telemetry.ts; best-effort cleanup catches with a comment; a `null` arm ' +
+          'that rejects, abstains, or stays an explicit unknown; pairs proven to share one `stateUniverse`.',
       },
       {
         id: 'R7',
@@ -189,7 +201,9 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
           `Precision/recall parity: in ${OVER_VETO_PATHS_TEXT} every added or widened refusal, veto, exclusion, dedup ` +
           'key, cap, or truncation ships BOTH a clean-twin FP/decoy guard AND a TP-twin test for realistic adjacent ' +
           'cases, and never silently drops alternate witnesses, cross-actor board posts, or non-vetoing refusals. ' +
-          'Advisory everywhere: no layer or god-file creep: no leaky cross-layer imports or duplicated tool/contract tables; modified ' +
+          'Advisory everywhere: no layer or god-file creep: no leaky cross-layer imports or duplicated tool/contract ' +
+          'tables; no non-kernel switch, set, or map that re-lists kernel reject codes (use the exhaustive registry ' +
+          `\`${REJECT_CODE_REGISTRY_PATH}\`); modified ` +
           'files stay <= 800 effective lines and added lines stay <= 140 chars.',
         reviewer:
           `a diff touching ${OVER_VETO_PATHS_TEXT} that adds or widens a refusal, veto, exclusion, dedup key, cap, or ` +
@@ -200,8 +214,11 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
           'when you name the adjacent case that now drops or falsely passes, else P1. Cite the production file:line of ' +
           'the veto, never the test file: the host downgrades R8 outside these paths to P1. ' +
           'P1 only, never blocks: leaky cross-layer imports (e.g. engine/ running raw SQL), duplicated tool/contract ' +
-          'tables, new god-functions.',
-        allowlist: 'a pure move or rename of an existing veto that does not widen it.',
+          'tables, duplicated non-kernel reject-code tables (an ad-hoc local switch, set, or map over kernel reject ' +
+          `codes instead of the canonical exhaustive registry \`${REJECT_CODE_REGISTRY_PATH}\`), new god-functions.`,
+        allowlist:
+          'a pure move or rename of an existing veto that does not widen it; registering a code in its per-oracle ' +
+          '`src/server/verify/leads/reject-codes/*.ts` module, which that registry merges.',
       },
     ] satisfies ReadonlyArray<Omit<SeamRule, 'p0Scope'> & Partial<Pick<SeamRule, 'p0Scope'>>>
   ).map((r): SeamRule => Object.freeze({ p0Scope: 'all', ...r })),
