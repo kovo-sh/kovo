@@ -114,10 +114,22 @@ describe('one kernel evaluation per judgment', () => {
 })
 
 describe('the judge buffer holds every effect until its commit', () => {
-  /** A live port over the tapped production kernel, and one evaluation of a round the host really settled. */
-  async function harness(t: TestContext) {
-    const { evaluated } = await prove(t, 'leaky')
-    const { input } = evaluated[0]!
+  /** SYNTHETIC minimal claim: the buffer relays whatever the production kernel answers, here a refusal. */
+  const input: TenancyCanaryInput = {
+    mode: 'read',
+    victimCanary: ITEM,
+    hostMintLedger: [],
+    priorRunGrants: [],
+    probeExchange: {
+      ...{ exchangeId: 'probe', seq: 1, method: 'GET', status: 200 },
+      ...{ origin: 'http://127.0.0.1:9', path: `/api/items/${ITEM}`, responseBody: '{}' },
+      ...{ actorPersona: 'org_b', actorTenant: 'tenant-b' },
+    },
+  }
+  const { confirmed: direct } = createKernel().evaluateTenancyCanary(input)
+
+  /** A live port over the tapped production kernel, and one evaluation of the claim through it. */
+  function harness() {
     const seen: string[] = []
     const port: JudgePort = {
       kernel: tappedSettlementKernel(createKernel()),
@@ -138,12 +150,12 @@ describe('the judge buffer holds every effect until its commit', () => {
     return { port, seen, evaluate, tap: openSettlementTap() }
   }
 
-  test('the settlement tap reads a committed evaluation once, and never a dropped one', async t => {
-    const { port, seen, evaluate, tap } = await harness(t)
+  test('the settlement tap reads a committed evaluation once, and never a dropped one', () => {
+    const { port, seen, evaluate, tap } = harness()
     tapSettlement(tap, () => {
       const buffer = openJudgeBuffer(port)
-      assert.equal(buffer.judge(evaluate('kept')), true, 'the verdict is live at once')
-      assert.equal(buffer.hold(evaluate('dropped')).value, true)
+      assert.equal(buffer.judge(evaluate('kept')), direct, 'the verdict is live at once')
+      assert.equal(buffer.hold(evaluate('dropped')).value, direct)
       assert.deepEqual([tap.tenancy.length, seen], [0, []])
       buffer.commit()
       buffer.commit()
@@ -152,8 +164,8 @@ describe('the judge buffer holds every effect until its commit', () => {
     assert.deepEqual(seen, ['count:kept', 'kis:kept'])
   })
 
-  test('an evaluation a later pass adopts again is released once', async t => {
-    const { port, seen, evaluate } = await harness(t)
+  test('an evaluation a later pass adopts again is released once', () => {
+    const { port, seen, evaluate } = harness()
     const [first, second] = [openJudgeBuffer(port), openJudgeBuffer(port)]
     const held = first.hold(evaluate('bracket'))
     const result = { confirmed: true, reasonCode: 'kernel_confirmed' }
@@ -165,8 +177,8 @@ describe('the judge buffer holds every effect until its commit', () => {
     assert.deepEqual(seen, ['count:bracket', 'kis:bracket'])
   })
 
-  test('a throw commits 0 snapshots', async t => {
-    const { port, seen, evaluate, tap } = await harness(t)
+  test('a throw commits 0 snapshots', async () => {
+    const { port, seen, evaluate, tap } = harness()
     const buffer = openJudgeBuffer(port)
     const boom = (held: JudgePort): never => {
       evaluate('thrown')(held)
