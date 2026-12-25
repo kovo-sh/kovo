@@ -1,6 +1,6 @@
 /**
  * `kovo-board lead --at file:line` without `--route`: an open lead that names code only. `attach` names its request (the
- * routed lead then stands in its place) and `acquit --basis source` closes it, so none is left open for good; the Tier 3
+ * routed lead then stands in its place, and the stored row takes the route) and `acquit --basis source` closes it, so none is left open for good; the Tier 3
  * intake never reviews one. Real emitter, board, source sink, route ledger and SQLite store.
  */
 import assert from 'node:assert/strict'
@@ -107,6 +107,7 @@ async function harness(t: TestContext) {
       ),
     states: () => board.leads.rows().map(r => r.state.kind),
     openSeqs: () => board.leads.openRows().map(r => r.lead.seq),
+    stored: () => store.listBoardLeads(runId),
     /** What the Tier 3 intake decides on every stored post. */
     intake: () =>
       selectUnifiedReviewCandidates(
@@ -178,7 +179,14 @@ describe('kovo-board attach', () => {
       /at src\/notes\.ts:3: body is stored raw\n[^]*save\(body\)/,
     )
     h.refused('w3', /#1 is already settled: routed as #2/, 'claim', '1')
-    assert.deepEqual(h.intake(), ['unrouted_board_lead', `${ROUTE} stored_xss`])
+    // One durable row throughout: the unrouted post took the route.
+    const [stored, ...others] = h.stored()
+    assert.deepEqual(others, [])
+    assert.deepEqual(
+      [stored?.route, stored?.routePath, stored?.oracle],
+      [ROUTE, '/api/notes/{id}', 'stored_xss'],
+    )
+    assert.deepEqual(h.intake(), [`${ROUTE} stored_xss`])
   })
 
   it("carries the holder's claim and its wire cursor, so the round it sent rules the lead out", async t => {
@@ -200,8 +208,9 @@ describe('kovo-board attach', () => {
     h.refused('w2', /recorded no exchange of your explore round r1/, 'acquit', '2', ...wire('r1'))
     h.ok('w2', 'acquit', '2', ...wire('r2'))
     assert.deepEqual(h.states(), ['routed', 'acquitted'])
-    // The routed lead was stored before its acquittal, so the run close can retire its post.
-    assert.deepEqual(h.events[0]?.['storedSeqs'], [2])
+    // The acquittal is board-local: the routed post is still the review's to check.
+    assert.equal(h.events[0]?.['scope'], 'board_local')
+    assert.deepEqual(h.intake(), [`${ROUTE} stored_xss`])
   })
 
   it('a confirmation boarded earlier settles the routed lead at once', async t => {
@@ -256,9 +265,9 @@ describe('kovo-board acquit of an unrouted lead', () => {
     h.ok('w1', ...LEAD)
     h.ok('w2', 'claim', '1')
     h.refused('w2', /not executable source/, 'acquit', '1', ...GUARD.slice(0, 3), `${FILE}:1`, 'x')
-    assert.equal(
+    assert.match(
       h.ok('w2', 'acquit', '1', ...GUARD),
-      'acquitted #1 for [no route stored_xss] on source evidence',
+      /^acquitted #1 for \[no route stored_xss\] on source evidence/,
     )
     assert.deepEqual([h.states(), h.openSeqs()], [['acquitted'], []])
     assert.equal(h.events[0]?.['route'], null)

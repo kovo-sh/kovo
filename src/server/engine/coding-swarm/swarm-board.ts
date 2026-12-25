@@ -388,6 +388,12 @@ type ConfirmedBySeverity = Readonly<Record<SeverityBucket, number>>
 /** The append listener bound by {@link SwarmBoard.listen} (the worker pool's wake signal). */
 export type SwarmBoardListener = (event: SwarmBoardEvent) => void
 
+/** One lead a worker appended; `attachedFrom`: the unrouted lead whose route it names (`kovo-board attach`), else `null`. */
+type OwnLeadObserver = (
+  lead: Extract<SwarmBoardEvent, { readonly kind: 'note'; readonly audience: 'lead' }>,
+  attachedFrom: number | null,
+) => void
+
 export class SwarmBoard {
   /** Per-session read cursors: the seq each session's latest served turn had in context. */
   readonly reads = new BoardReadCursors()
@@ -421,6 +427,8 @@ export class SwarmBoard {
   private receiptPlane: ReceiptPlaneState = { kind: 'unbound' }
   private readonly onTruncated: (omittedBytes: number) => void
   private listener: SwarmBoardListener | null = null
+  /** Worker id -> its session's lead persistence ({@link observeOwnLeads}). */
+  private readonly ownLeadObservers = new Map<string, OwnLeadObserver>()
   private disposed = false
 
   /** `onTruncated` reports every note cut at the registered ceiling (wired to run telemetry by the engine). */
@@ -452,6 +460,12 @@ export class SwarmBoard {
   listen(listener: SwarmBoardListener): void {
     this.assertLive()
     this.listener = listener
+  }
+
+  /** `observer` sees each lead `workerId` appends inside its `postLead` call, whoever triggered it (a refused write too). */
+  observeOwnLeads(workerId: string, observer: OwnLeadObserver): void {
+    this.assertLive()
+    this.ownLeadObservers.set(workerId, observer)
   }
 
   /**
@@ -527,6 +541,7 @@ export class SwarmBoard {
     text: string,
     anchor: LeadAnchor = UNANCHORED_LEAD,
     routePath: string | null = null,
+    attachedFrom: number | null = null,
   ): LeadPost {
     this.assertLive()
     const raw = targetArea.trim()
@@ -555,6 +570,8 @@ export class SwarmBoard {
     this.leadKeys.set(key, event)
     const uncut = text.trim()
     if (uncut !== body) this.uncutLeads.set(event.seq, uncut)
+    if (event.kind === 'note' && event.audience === 'lead')
+      this.ownLeadObservers.get(workerId)?.(event, attachedFrom)
     return { kind: 'posted', event }
   }
 
@@ -750,6 +767,7 @@ export class SwarmBoard {
     this.factPlane = { kind: 'unbound' }
     this.receiptPlane = { kind: 'unbound' }
     this.listener = null
+    this.ownLeadObservers.clear()
   }
 
   private appendNote(

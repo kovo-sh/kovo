@@ -431,6 +431,8 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
     session.secrets,
   )({
     source: 'board_lead',
+    boardSeq: 1,
+    attachedFrom: null,
     workerId: 'w1',
     area: 'src',
     targetArea: null,

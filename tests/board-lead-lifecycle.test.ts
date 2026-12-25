@@ -39,6 +39,10 @@ const SOURCE = [
 ].join('\n')
 const GUARD = ['--basis', 'source', '--at', `${FILE}:2`, 'the query binds the session org']
 
+const BOARD_LOCAL =
+  'scope=board_local: settled for live board scheduling only; the post-run blind review still checks every lead ' +
+  'the wire did not refute'
+
 function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-lifecycle-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -250,10 +254,9 @@ describe('acquit on source', () => {
     h.refused('w2', /#1 is open: only the worker holding its claim/, 'acquit', '1', ...GUARD)
     h.ok('w2', 'claim', '1')
     h.refused('w3', /#1 is claimed by w2: only the worker/, 'acquit', '1', ...GUARD)
-    assert.equal(
-      h.ok('w2', 'acquit', '1', ...GUARD),
-      `acquitted #1 for [${ROUTE} bola] on source evidence`,
-    )
+    const said = h.ok('w2', 'acquit', '1', ...GUARD)
+    assert.ok(said.startsWith(`acquitted #1 for [${ROUTE} bola] on source evidence`), said)
+    assert.match(said, /scope=board_local: .*the post-run blind review still checks every lead/)
     assert.deepEqual(
       h.board.leads.rows().map(r => r.state.kind),
       ['acquitted', 'open', 'open', 'open'],
@@ -272,8 +275,7 @@ describe('acquit on source', () => {
           anchor: { path: FILE, line: 2 },
           steelman: 'the query binds the session org',
         },
-        retiredSeqs: [1],
-        storedSeqs: [1],
+        scope: 'board_local',
       },
     ])
   })
@@ -382,7 +384,7 @@ describe('the verbs as a model types them (real dispatcher)', () => {
         await h.bash('w2', `kovo-board acquit ${seq} --basis source --at ${FILE}:2 ${text}`),
         {
           exitCode: 0,
-          text: `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf' : 'bola'}] on source evidence`,
+          text: `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf' : 'bola'}] on source evidence (${BOARD_LOCAL})`,
         },
       )
     assert.deepEqual(

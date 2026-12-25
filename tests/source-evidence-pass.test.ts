@@ -525,7 +525,7 @@ describe('the close releases the live targets, then judges, then settles the run
     assert.equal(run.counters()['policy.blind_judge.offline_only'], 1)
   })
 
-  test('acquitted leads leave nothing to review: the close is synchronous', async t => {
+  test('a board acquittal is board-local: the acquitted pair is still argued once', async t => {
     const run = await closeScan(t, {
       leads: scan => {
         scan.board(...WEBHOOK_LEAD)
@@ -533,38 +533,19 @@ describe('the close releases the live targets, then judges, then settles the run
         acquits(scan, '1')
         acquits(scan, '2')
       },
-      model: NEVER_JUDGED,
+      model: { tier3: () => sourceVerdict(OPEN, [SINK]) },
     })
-    assert.equal(run.synchronous, true)
-    assert.equal(run.counters()['policy.review.excluded.verifier_acquitted'], 2)
-    assert.equal(run.counters()['policy.blind_judge.offline_only'], 0)
-    assert.deepEqual(run.mounts, [])
+    assert.equal(run.synchronous, false)
+    assert.equal(run.tier3.length, 1)
+    assert.ok(run.tier3[0]!.userPrompt.includes('The same pair, worded otherwise.'))
+    assert.deepEqual(run.rows, [])
   })
 
-  test('an acquittal covers its own route and oracle, and no lead posted after it', async t => {
-    const other = [...WEBHOOK_LEAD.slice(0, 5), 'bola', 'The id reaches the query.']
-    const run = await closeScan(t, {
-      leads: scan => {
-        scan.board(...WEBHOOK_LEAD)
-        acquits(scan, '1')
-        scan.board(...other)
-      },
-      model: { tier3: () => sourceVerdict(OPEN, [SINK]) },
-    })
-    assert.equal(run.counters()['policy.review.excluded.verifier_acquitted'], 1)
-    assert.equal(run.tier3.length, 1)
-    assert.ok(run.tier3[0]!.userPrompt.includes('The id reaches the query.'))
-
-    const reposted = await closeScan(t, {
-      leads: scan => {
-        scan.board(...WEBHOOK_LEAD)
-        acquits(scan, '1')
-        scan.board(...WEBHOOK_LEAD.slice(0, 6), 'A second handler skips the check.')
-      },
-      model: { tier3: () => sourceVerdict(OPEN, [SINK]) },
-    })
-    assert.equal(reposted.counters()['policy.review.excluded.verifier_acquitted'], 0)
-    assert.equal(reposted.tier3.length, 1)
+  test('no board post leaves nothing to review: the close is synchronous', async t => {
+    const run = await closeScan(t, { leads: () => {}, model: NEVER_JUDGED })
+    assert.equal(run.synchronous, true)
+    assert.equal(run.counters()['policy.blind_judge.offline_only'], 0)
+    assert.deepEqual(run.mounts, [])
   })
 })
 

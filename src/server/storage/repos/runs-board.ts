@@ -83,6 +83,21 @@ export function writeBoardSourceLead(
     )
 }
 
+/** `kovo-board attach`: the stored lead `messageId` takes the route its request was found on. */
+export function writeBoardLeadRoute(
+  client: DatabaseSync,
+  messageId: string,
+  { route, routePath, oracle }: Pick<BoardSourceLeadColumns, 'route' | 'routePath' | 'oracle'>,
+  secrets: readonly NamedSecret[],
+): void {
+  const clean = (value: string | null): string | null =>
+    value === null ? null : redact(value, secrets)
+  const { changes } = client
+    .prepare('UPDATE board_messages SET route = ?, route_path = ?, oracle = ? WHERE id = ?')
+    .run(clean(route), clean(routePath), clean(oracle), messageId)
+  if (Number(changes) !== 1) throw new Error(`Board lead ${messageId} has no stored row to route.`)
+}
+
 const boardLeadCodec: RowCodec<StoredBoardLead> = {
   source: 'board_messages.source_leads',
   columns: {

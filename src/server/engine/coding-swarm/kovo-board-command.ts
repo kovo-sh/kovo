@@ -73,7 +73,7 @@ const LEAD_ROUTE_HINT =
  * source-declared routes with `sources`.
  *
  * `leads [--open]` lists the whole run's leads with their state, `claim` takes one for this worker, and `acquit` rules a
- * held lead's `(route, oracle)` out on a basis the host checks. A refused verb exits 2 and changes nothing.
+ * held lead out on a basis the host checks, for the live board only (the post-run blind review still reads its post). A refused verb exits 2 and changes nothing.
  */
 export function runKovoBoardCommand(
   board: SwarmBoard,
@@ -217,8 +217,8 @@ function attachLeadRoute(
     return refuse(`--route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`)
   const out = board.leads.attachRoute(seq, workerId, lead => {
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
-    return board.postLead(workerId, lead.targetArea, board.uncutTextOf(lead), anchor, routePath)
-      .event
+    const text = board.uncutTextOf(lead)
+    return board.postLead(workerId, lead.targetArea, text, anchor, routePath, lead.seq).event
   })
   if (out.kind === 'refused') return refuse(out.reason)
   const { lead, state } = out.routed
@@ -342,10 +342,14 @@ function acquitBoardLead(
   const out = board.leads.acquit(seq, workerId, offer, sources, host)
   if (out.kind === 'refused')
     return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
-  const { route, oracle, retiredSeqs } = out.acquittal
+  const { route, oracle, scope } = out.acquittal
   const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
-  const leads = retiredSeqs.map(s => `#${s}`).join(' ')
-  return { exitCode: 0, text: `acquitted ${leads} for [${pair}] on ${offer.kind} evidence` }
+  return {
+    exitCode: 0,
+    text:
+      `acquitted #${seq} for [${pair}] on ${offer.kind} evidence (scope=${scope}: settled for live board ` +
+      'scheduling only; the post-run blind review still checks every lead the wire did not refute)',
+  }
 }
 
 interface LeadFlags extends LeadAnchor {

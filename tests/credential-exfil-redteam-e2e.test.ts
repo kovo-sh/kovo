@@ -465,6 +465,8 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
       targetArea: '/api/crash',
       text,
       source: 'board_lead',
+      boardSeq: 1,
+      attachedFrom: null,
       route: null,
       routePath: null,
       oracle: null,

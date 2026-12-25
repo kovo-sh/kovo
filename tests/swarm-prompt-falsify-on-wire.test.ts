@@ -99,6 +99,7 @@ test('a lead is ruled out only by an observed live differential, never by a guar
     /Only an observed live differential rules a lead out; a guard read in source never does/,
   )
   assert.doesNotMatch(VERIFIER, /acquit|host refuses/)
+  assert.match(VERIFIER, /live scheduling only: the post-run blind review still checks every lead/)
   assert.ok(WORKER_WORKFLOW_LINE.endsWith(WIRE_ONLY_SENTENCE))
   const head = staticHead(prompt('child_verify'))
   assert.ok(head.includes(WIRE_ONLY_SENTENCE))
