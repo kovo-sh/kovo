@@ -260,10 +260,10 @@ export class RunSurfaceAdapter {
    * Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix).
    * Returns the rows the ledger took.
    */
-  declareSource<R extends NamedRoute>(rows: readonly R[]): R[] {
-    const taken = rows.filter(
-      r => this.discover(spellingOf(r, this.target), 'source_attested') !== null,
-    )
+  declareSource(rows: readonly NamedRoute[]): ReadonlySet<NamedRoute> {
+    const taken = new Set<NamedRoute>()
+    for (const r of rows)
+      if (this.discover(spellingOf(r, this.target), 'source_attested') !== null) taken.add(r)
     this.counter('route_ledger.source_routes_registered', rows.length)
     return taken
   }

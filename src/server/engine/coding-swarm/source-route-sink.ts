@@ -231,7 +231,8 @@ export class SourceRouteSink {
       appendLineShared(join(plane.hostDir, SOURCE_ROUTES_FILE), lines.join('\n'))
       const taken = routeLedger.declareSource([...fresh.values()])
       if (repoRoot !== null)
-        for (const r of taken) routeLedger.recordRouteFile(handlerFileOf(r), filesInDir(repoRoot))
+        for (const r of fresh.values())
+          if (taken.has(r)) routeLedger.recordRouteFile(handlerFileOf(r), filesInDir(repoRoot))
     }
     for (const [key, r] of fresh) {
       this.rows.add(key)
