@@ -26,6 +26,7 @@ after(() => rmSync(root, { recursive: true, force: true }))
 const sqliteOfPostgres = (sql: string): string =>
   sql
     .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
+    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
     .replaceAll('json_agg((json_build_object(', 'json_agg(json_build_object(')
     .replaceAll(')::jsonb || json_build_object(', ', ')
     .replaceAll(')::jsonb)::json)', '))')
@@ -73,7 +74,7 @@ function pgExec(
       if (sql.includes("contype = 'f'")) return '[]'
       if (sql.includes("contype = 'p'"))
         return JSON.stringify(has ? [{ t: 'notes', c: 'id', seq: 1 }] : [])
-      if (sql.includes('information_schema.columns'))
+      if (sql.includes('attisdropped'))
         return JSON.stringify(
           has
             ? [

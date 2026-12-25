@@ -129,8 +129,8 @@ describe('DbPlant over real SQLite (introspection, UPDATE-only plant, PK readbac
     assert.deepEqual(
       [...notes.foreignKeys].sort((a, b) => a.column.localeCompare(b.column)),
       [
-        { column: 'project_id', refTable: 'projects', refColumn: 'id' },
-        { column: 'reviewer_tenant', refTable: 'tenants', refColumn: 'id' },
+        { column: 'project_id', target: 'in_graph', refTable: 'projects', refColumn: 'id' },
+        { column: 'reviewer_tenant', target: 'in_graph', refTable: 'tenants', refColumn: 'id' },
       ],
     )
     assert.equal(notes.columns.get('body')?.declaredType, 'VARCHAR(255)')
@@ -242,7 +242,10 @@ const catalogOf = (varchar: string) => ({
     { t: 'orgs', c: 'id', seq: 1 },
     { t: 'docs', c: 'id', seq: 1 },
   ],
-  foreignKeys: [{ t: 'docs', k: 'docs_org_fk', seq: 1, c: 'org_id', rt: 'orgs', rc: 'id' }],
+  // The MySQL family also renders whether the referenced table is of this database (`in`, `rns`).
+  foreignKeys: [
+    { t: 'docs', k: 'docs_org_fk', seq: 1, c: 'org_id', in: 1, rns: 'app', rt: 'orgs', rc: 'id' },
+  ],
 })
 
 /** Answers catalog queries by their target, then simulates one `docs` row by primary key. */
@@ -266,7 +269,8 @@ function scriptedServerExecutor(
       if (/contype = 'f'|REFERENCED_TABLE_NAME/.test(sql))
         return JSON.stringify(CATALOG.foreignKeys)
       if (/contype = 'p'|PRIMARY/.test(sql)) return JSON.stringify(CATALOG.primaryKeys)
-      if (/information_schema\.(columns|COLUMNS)/.test(sql)) return JSON.stringify(CATALOG.columns)
+      if (/attisdropped|information_schema\.COLUMNS/.test(sql))
+        return JSON.stringify(CATALOG.columns)
       if (sql.startsWith('UPDATE ')) {
         const hexes = [...sql.matchAll(/(?:decode\('|X')([0-9a-f]+)'/g)].map(m => m[1]!)
         title = Buffer.from(hexes[0]!, 'hex').toString('utf8')
@@ -274,7 +278,7 @@ function scriptedServerExecutor(
       }
       const keyHex = [...sql.matchAll(/(?:decode\('|X')([0-9a-f]+)'/g)].map(m => m[1]!)[0]!
       const key = Buffer.from(keyHex, 'hex').toString('utf8')
-      if (/FROM "orgs"|FROM `orgs`/.test(sql))
+      if (/FROM ONLY "orgs"|FROM `orgs`/.test(sql))
         return JSON.stringify(key === '1' ? [{ q: 0, c0: '1' }] : [])
       if (key !== 'd-1') return '[]'
       if (/CAST\(("|`)org_id\1 AS/.test(sql)) return JSON.stringify([{ q: 0, c0: '1' }])
@@ -313,7 +317,7 @@ describe('DbPlant server-engine argv (postgres / mysql / mariadb)', () => {
       const plant = createDbPlant(conn, scriptedServerExecutor(argvLog, conn.engine))
       const graph = await plant.introspect(signal)
       assert.deepEqual(graph.tables.get('docs')?.foreignKeys, [
-        { column: 'org_id', refTable: 'orgs', refColumn: 'id' },
+        { column: 'org_id', target: 'in_graph', refTable: 'orgs', refColumn: 'id' },
       ])
       for (const [column, reason] of [
         ['tag', 'column_too_short'],

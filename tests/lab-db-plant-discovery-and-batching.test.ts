@@ -264,6 +264,7 @@ describe('SQLite volume and placeholder discovery', () => {
 const sqliteOfPostgres = (sql: string): string =>
   sql
     .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
+    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
     .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
     .replaceAll('json_build_object(', 'json_object(')
     .replaceAll("'[]'::json", "'[]'")
@@ -307,8 +308,7 @@ describe('multi-database Postgres', () => {
         if (sql.includes('pg_index')) return '[]'
         if (sql.includes("contype = 'f'")) return empty ? '[]' : JSON.stringify(catalog.foreignKeys)
         if (sql.includes("contype = 'p'")) return empty ? '[]' : JSON.stringify(catalog.primaryKeys)
-        if (sql.includes('information_schema.columns'))
-          return empty ? '[]' : JSON.stringify(catalog.columns)
+        if (sql.includes('attisdropped')) return empty ? '[]' : JSON.stringify(catalog.columns)
         assert.equal(
           db,
           'app_default',

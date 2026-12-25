@@ -90,12 +90,12 @@ const refusedRead = (tables: readonly string[], reason: string): DbSnapshotReadO
 })
 
 /**
- * Every verified lab database holding a table, by its index in `Resolved.plants`: a table-less sibling (PostgreSQL's
+ * Every verified lab database holding a table (readable or not), by its index in `Resolved.plants`: a table-less sibling (PostgreSQL's
  * `postgres` maintenance database) holds no row, so no whole-DB read or owner-create span counts it.
  */
 const tabledPlants = (resolved: Resolved): readonly CreatePlant[] =>
   resolved.plants.flatMap(({ plant, graph, tables }, plantIndex) =>
-    tables.size === 0 ? [] : [{ plantIndex, plant, graph }],
+    tables.size === 0 && graph.unreadableTables.size === 0 ? [] : [{ plantIndex, plant, graph }],
   )
 
 /** The refusal naming every skipped candidate: the one a read asks for may be among them. */

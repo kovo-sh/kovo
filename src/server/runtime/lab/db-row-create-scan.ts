@@ -18,7 +18,7 @@
  * branches on a route, database, table or column name.
  */
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
-import { singlePkOf } from './db-plant-reads.ts'
+import { singlePkOf, unreadableTablesOf } from './db-plant-reads.ts'
 import { resolveLiveRowOwnership } from './lab-db-row-ownership.ts'
 import {
   locateDbCanaries,
@@ -50,6 +50,8 @@ async function scanSinglePkKeys(
   graph: DbSchemaGraph,
   signal: AbortSignal,
 ): Promise<DbKeyScan> {
+  const unreadable = unreadableTablesOf(graph)
+  if (unreadable !== null) return { kind: 'refused', reason: unreadable }
   const scans = singleKeyTablesOf(graph).map(t => ({
     table: t.table,
     columns: [t.key] as [string],
@@ -87,6 +89,8 @@ async function scanCreatedRowKeys(
   row: Extract<CanaryLocation, { readonly kind: 'row' }>,
   signal: AbortSignal,
 ): Promise<DbKeyScan> {
+  const unreadable = unreadableTablesOf(graph)
+  if (unreadable !== null) return { kind: 'refused', reason: unreadable }
   const own = singlePkOf(graph, row.table)
   if (own === null) return { kind: 'refused', reason: `no_single_primary_key:${row.table}` }
   const others = singleKeyTablesOf(graph).filter(t => t.table !== row.table)

@@ -13,7 +13,7 @@
  */
 import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
-import { singlePkOf, walkableFksOf } from './db-plant-reads.ts'
+import { singlePkOf, unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
 import type { CreatePlant } from './db-row-create-scan.ts'
 import {
   readTableRows,
@@ -54,6 +54,8 @@ async function addressedIn(
   pks: readonly [string, ...string[]],
   signal: AbortSignal,
 ): Promise<AddressedRowLocation> {
+  const unreadable = unreadableTablesOf(graph)
+  if (unreadable !== null) return { kind: 'refused', reason: unreadable }
   const keyed = [...graph.tables.keys()].sort(byText).flatMap(table => {
     const column = singlePkOf(graph, table)
     return column === null ? [] : [{ table, columns: [column], values: pks }]
@@ -232,6 +234,10 @@ export async function locateOwnedRowKeys(
   signal: AbortSignal,
 ): Promise<OwnedRowKeys> {
   const descents = descentsTo(graph, table)
+  // A table the session may not read could hold the row that leads from an anchor to `table`.
+  const hidden = [...descents.keys()].flatMap(t => graph.tables.get(t)!.unreadableReferrers)
+  if (hidden.length > 0)
+    return { kind: 'refused', reason: `unreadable_tables:${[...new Set(hidden)].sort().join(',')}` }
   const walk = async (view: DbPlant): Promise<OwnedRowKeys> => {
     const live = await resolveLiveRowOwnership(view, ownership.personas, signal, graph)
     const persona = live.personas.find(p => p.handle.trim().toLowerCase() === owner)

@@ -7,11 +7,13 @@
  * tabled verified database is read, each in its own `REPEATABLE READ READ ONLY` transaction (`DbPlant.readSnapshot`), and digested in plant order.
  *
  * Every catalog table is in scope, keyed or not: each table's rows are digested as the sorted multiset of their
- * engine text forms (`DbPlant.scanRows`), so a keyless table, a repeated row or an engine's unordered scan never
- * leaves a change unseen nor makes an unchanged database read as changed. Any failed read (aborted, unopened, refused,
+ * lossless cell forms (`DbPlant.scanDigestRows`), so a keyless table, a repeated row, a cell changing only its storage
+ * class or an engine's unordered scan never leaves a change unseen nor makes an unchanged database read as changed. A
+ * table the session may not read could change unseen, so it refuses the digest. Any failed read (aborted, unopened, refused,
  * short) attests nothing, with its typed reason (`DbScopeDigestRefusal`) and the engine's own error text (`detail`).
  */
 import { createHash } from 'node:crypto'
+import { unreadableTablesOf } from './db-plant-reads.ts'
 import type { CreatePlant } from './db-row-create-scan.ts'
 
 /** Why a whole-lab digest attests nothing: one typed reason per failure class, never collapsed into one. */
@@ -52,6 +54,8 @@ async function foldPlant(
   { plantIndex, plant, graph }: CreatePlant,
   signal: AbortSignal,
 ): Promise<PlantFold> {
+  const unreadable = unreadableTablesOf(graph)
+  if (unreadable !== null) return unattestedDigest('scan_refused', unreadable)
   const scans: { table: string; columns: [string, ...string[]] }[] = []
   for (const table of [...graph.tables.keys()].sort()) {
     const [first, ...rest] = [...graph.tables.get(table)!.columns.keys()].sort()
@@ -59,7 +63,7 @@ async function foldPlant(
     scans.push({ table, columns: [first, ...rest] })
   }
   const fold = async (): Promise<PlantFold> => {
-    const outs = await plant.readSnapshot(signal, view => view.scanRows(scans, signal))
+    const outs = await plant.readSnapshot(signal, view => view.scanDigestRows(scans, signal))
     if (outs.length !== scans.length)
       return unattestedDigest('count_mismatch', `${outs.length}/${scans.length}`)
     const hash = createHash('sha256').update(`${JSON.stringify(['lab_db', plantIndex])}\n`)
