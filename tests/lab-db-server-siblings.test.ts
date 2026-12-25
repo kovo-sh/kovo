@@ -25,6 +25,7 @@ import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-s
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { mysqlRowLines } from './helpers/mysql-row-stream.ts'
 
 const signal = AbortSignal.timeout(10_000)
 const CTR = 'kovo-lab-db-0011aabbcc'
@@ -147,7 +148,7 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
     // Listed through the admin login (root sees every schema).
     assert.ok(argv.includes('--user=root') && argv.includes(`MYSQL_PWD=${ROOT_PW}`), argv.join(' '))
     assert.ok(argv.includes('--database=appdb'))
-    return JSON.stringify(names.map(n => ({ n })))
+    return mysqlRowLines(names.map(n => ({ n })))
   }
 
   it('lists siblings via root, sorted host-side, each keeping the app login, deduplicated', async () => {
@@ -227,11 +228,14 @@ describe('a MySQL server declaring a login but no MYSQL_DATABASE refuses the for
 describe('startup plant expands a MySQL-family server to its sibling databases', () => {
   /** One-table catalog (no FKs): a reached database yields a report without any planting SQL. */
   const oneTable = (sql: string): string => {
-    if (sql.includes("'rt'") || sql.includes('information_schema.STATISTICS')) return '[]'
+    if (sql.includes("'rt'") || sql.includes('information_schema.STATISTICS'))
+      return mysqlRowLines([])
     if (sql.includes("'cls'"))
-      return '[{"t":"accounts","c":"id","ty":"int","len":null,"cls":"other","fill":"engine_filled"}]'
-    if (sql.includes("'seq'")) return '[{"t":"accounts","c":"id","seq":1}]'
-    return '[]'
+      return mysqlRowLines([
+        { t: 'accounts', c: 'id', ty: 'int', len: null, cls: 'other', fill: 'engine_filled' },
+      ])
+    if (sql.includes("'seq'")) return mysqlRowLines([{ t: 'accounts', c: 'id', seq: 1 }])
+    return mysqlRowLines([])
   }
   for (const [engine, prefix, bins] of [
     ['mysql', 'MYSQL', ['mysql', 'mysqldump', 'mysqladmin']],
@@ -242,8 +246,8 @@ describe('startup plant expands a MySQL-family server to its sibling databases',
         bins,
         env: [`${prefix}_ROOT_PASSWORD=${ROOT_PW}`, `${prefix}_DATABASE=appdb`],
         sql: (sql, argv) => {
-          if (sql.includes('information_schema.SCHEMATA')) return JSON.stringify([{ n: 'reports' }])
-          return argv.includes('--database=reports') ? oneTable(sql) : '[]'
+          if (sql.includes('information_schema.SCHEMATA')) return mysqlRowLines([{ n: 'reports' }])
+          return argv.includes('--database=reports') ? oneTable(sql) : mysqlRowLines([])
         },
       })
       const outcome = await runLabDbPlantStartup({
@@ -270,7 +274,7 @@ describe('startup plant expands a MySQL-family server to its sibling databases',
       sql: sql => {
         if (sql.includes('information_schema.SCHEMATA'))
           throw new Error('ERROR 1045 (28000): Access denied')
-        return '[]'
+        return mysqlRowLines([])
       },
     })
     const outcome = await runLabDbPlantStartup({

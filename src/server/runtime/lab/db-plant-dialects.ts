@@ -26,7 +26,10 @@ interface Dialect {
   readonly inValues: (column: string, values: readonly [string, ...string[]]) => string
   /** Binary (case-sensitive, wildcard-free) containment of `value` anywhere in `column`'s text form. */
   readonly contains: (column: string, value: string) => string
-  /** One JSON-array cell aggregating `object` (JSON object expr over `pairs`) across the matched rows. */
+  /**
+   * One statement answering a JSON object over `pairs` per matched row, in the framing `rowsOf` reads: one JSON-array cell,
+   * or on the MySQL family one line per row (`mysqlRowStream`).
+   */
   readonly jsonRows: (pairs: readonly (readonly [string, string])[], from: string) => string
   /** `value` as the engine's own `uuid` / `json` type (the form a column of that value class assigns from). */
   readonly typed: (type: 'UUID' | 'JSON', value: string) => string
@@ -237,6 +240,23 @@ const POSTGRES: Dialect = {
   olderCatalog: null,
 }
 
+/** The one key of a row stream's count row; no payload row has it. */
+export const ROW_COUNT_KEY = '__kovo_rows'
+
+/**
+ * One MySQL-family statement answering `object` on a line of its own per row of `source` (the text after `FROM`), plus
+ * one `ROW_COUNT_KEY` line holding how many rows that was, so a cut stream never reads as fewer rows (`rowsOf`). Never one
+ * aggregated cell: MariaDB cuts `JSON_ARRAYAGG` at `group_concat_max_len` (1 MiB by default), and MySQL answers NULL for
+ * one over `max_allowed_packet`.
+ *   - `source` is spelled twice, not named by a `WITH`: MySQL 5.7 has no common table expressions. Both reads belong to
+ *     one statement, so they see the same rows.
+ *   - The never-taken `REPEAT` types the count cell as long text. MariaDB fits every `UNION ALL` row to the declared
+ *     width of its column and sizes a `JSON_OBJECT` without its escapes, so a short text full of quotes would be cut.
+ */
+export const mysqlRowStream = (object: string, source: string): string =>
+  `SELECT ${object} FROM ${source} UNION ALL ` +
+  `SELECT COALESCE(JSON_OBJECT('${ROW_COUNT_KEY}', COUNT(*)), REPEAT(' ', 4294967295)) FROM ${source}`
+
 const MYSQL_BASE_COLUMNS =
   'information_schema.COLUMNS AS c JOIN information_schema.TABLES AS tb ON tb.TABLE_SCHEMA = c.TABLE_SCHEMA ' +
   "AND tb.TABLE_NAME = c.TABLE_NAME WHERE c.TABLE_SCHEMA = DATABASE() AND tb.TABLE_TYPE = 'BASE TABLE'"
@@ -279,28 +299,30 @@ const MYSQL: Dialect = {
     `CAST(CAST(${c} AS CHAR) AS BINARY) IN (${vs.map(v => `CAST(X'${hex(v)}' AS BINARY)`).join(', ')})`,
   contains: (c, v) =>
     `LOCATE(CAST(X'${hex(v)}' AS BINARY), CAST(CAST(${c} AS CHAR) AS BINARY)) > 0`,
-  jsonRows: (pairs, from) =>
-    `SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT(${pairList(pairs)})), JSON_ARRAY()) FROM ${from}`,
+  jsonRows: (pairs, from) => mysqlRowStream(`JSON_OBJECT(${pairList(pairs)})`, from),
   typed: (type, v) => `CAST(CONVERT(X'${hex(v)}' USING utf8mb4) AS ${type})`,
   introspection: {
-    columns:
-      "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', c.TABLE_NAME, 'c', c.COLUMN_NAME, 'ty', c.DATA_TYPE, " +
-      `'len', c.CHARACTER_MAXIMUM_LENGTH, 'bin', ${MYSQL_BINARY}, 'fill', ${MYSQL_FILL}, 'cls', ${MYSQL_VALUE_CLASS}` +
-      `)), JSON_ARRAY()) FROM ${MYSQL_BASE_COLUMNS}`,
-    primaryKeys:
-      "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', TABLE_NAME, 'c', COLUMN_NAME, 'seq', ORDINAL_POSITION)), " +
-      'JSON_ARRAY()) FROM information_schema.KEY_COLUMN_USAGE ' +
-      "WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'PRIMARY'",
-    foreignKeys:
-      "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', TABLE_NAME, 'k', CONSTRAINT_NAME, 'seq', ORDINAL_POSITION, " +
-      "'c', COLUMN_NAME, 'rt', REFERENCED_TABLE_NAME, 'rc', REFERENCED_COLUMN_NAME)), JSON_ARRAY()) " +
-      'FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL',
-    uniqueKeys:
-      "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', s.TABLE_NAME, 'k', s.INDEX_NAME, 'seq', s.SEQ_IN_INDEX, " +
-      "'c', s.COLUMN_NAME)), JSON_ARRAY()) FROM information_schema.STATISTICS AS s " +
-      "WHERE s.TABLE_SCHEMA = DATABASE() AND s.NON_UNIQUE = 0 AND s.INDEX_NAME <> 'PRIMARY' " +
-      'AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS AS x WHERE x.TABLE_SCHEMA = s.TABLE_SCHEMA ' +
-      'AND x.TABLE_NAME = s.TABLE_NAME AND x.INDEX_NAME = s.INDEX_NAME AND x.COLUMN_NAME IS NULL)',
+    columns: mysqlRowStream(
+      "JSON_OBJECT('t', c.TABLE_NAME, 'c', c.COLUMN_NAME, 'ty', c.DATA_TYPE, 'len', c.CHARACTER_MAXIMUM_LENGTH, " +
+        `'bin', ${MYSQL_BINARY}, 'fill', ${MYSQL_FILL}, 'cls', ${MYSQL_VALUE_CLASS})`,
+      MYSQL_BASE_COLUMNS,
+    ),
+    primaryKeys: mysqlRowStream(
+      "JSON_OBJECT('t', TABLE_NAME, 'c', COLUMN_NAME, 'seq', ORDINAL_POSITION)",
+      "information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'PRIMARY'",
+    ),
+    foreignKeys: mysqlRowStream(
+      "JSON_OBJECT('t', TABLE_NAME, 'k', CONSTRAINT_NAME, 'seq', ORDINAL_POSITION, " +
+        "'c', COLUMN_NAME, 'rt', REFERENCED_TABLE_NAME, 'rc', REFERENCED_COLUMN_NAME)",
+      'information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL',
+    ),
+    uniqueKeys: mysqlRowStream(
+      "JSON_OBJECT('t', s.TABLE_NAME, 'k', s.INDEX_NAME, 'seq', s.SEQ_IN_INDEX, 'c', s.COLUMN_NAME)",
+      'information_schema.STATISTICS AS s ' +
+        "WHERE s.TABLE_SCHEMA = DATABASE() AND s.NON_UNIQUE = 0 AND s.INDEX_NAME <> 'PRIMARY' " +
+        'AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS AS x WHERE x.TABLE_SCHEMA = s.TABLE_SCHEMA ' +
+        'AND x.TABLE_NAME = s.TABLE_NAME AND x.INDEX_NAME = s.INDEX_NAME AND x.COLUMN_NAME IS NULL)',
+    ),
   },
   olderCatalog: null,
 }

@@ -15,6 +15,7 @@
  * refused admin `_FILE` secret), or a database name the client would read as a connection string, is a `gaps` entry:
  * the caller decides whether that gap refuses (it never silently shrinks the candidates).
  */
+import { mysqlRowStream } from './db-plant-dialects.ts'
 import { sqlRunner } from './db-plant-sql-client.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { rowsOf, str } from './db-plant-reads.ts'
@@ -72,10 +73,12 @@ async function listOtherMysqlDatabases(
 ): Promise<string[]> {
   const admin = await resolveAdminDbConnection(conn, exec, signal)
   if (admin.kind === 'refused') throw new Error(`admin login refused: ${admin.detail}`)
-  const sql =
-    "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('n', SCHEMA_NAME)), JSON_ARRAY()) FROM information_schema.SCHEMATA " +
-    "WHERE SCHEMA_NAME NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') " +
-    "AND SCHEMA_NAME NOT LIKE '#mysql50#%' AND SCHEMA_NAME <> DATABASE()"
+  const sql = mysqlRowStream(
+    "JSON_OBJECT('n', SCHEMA_NAME)",
+    'information_schema.SCHEMATA ' +
+      "WHERE SCHEMA_NAME NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') " +
+      "AND SCHEMA_NAME NOT LIKE '#mysql50#%' AND SCHEMA_NAME <> DATABASE()",
+  )
   return listNames(admin.conn, exec, sql, signal)
 }
 

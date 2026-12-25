@@ -21,9 +21,16 @@ import {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,
   DB_PLANT_READ_SQL_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import type { dialectOf } from './db-plant-dialects.ts'
+import { type dialectOf, mysqlRowStream } from './db-plant-dialects.ts'
 import type { DbEngine, DbSchemaGraph } from './db-plant.ts'
-import { DbPlantProtocolError, type JsonRow, nullableStr, num, str } from './db-plant-reads.ts'
+import {
+  DbPlantProtocolError,
+  type JsonRow,
+  nullableStr,
+  num,
+  sourceCopies,
+  str,
+} from './db-plant-reads.ts'
 
 type Dialect = ReturnType<typeof dialectOf>
 
@@ -132,14 +139,15 @@ const PG_SEQUENCE_CATALOG =
   "AND sn.nspname NOT LIKE 'pg\\_%'"
 
 /** Every `AUTO_INCREMENT` column of the database's base tables, its counter and its integer type's byte width. */
-const MYSQL_AUTO_INCREMENT_CATALOG =
-  "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', tb.TABLE_NAME, 'ai', CAST(tb.AUTO_INCREMENT AS CHAR), " +
-  "'c', c.COLUMN_NAME, 'w', CASE c.DATA_TYPE WHEN 'tinyint' THEN 1 WHEN 'smallint' THEN 2 " +
-  "WHEN 'mediumint' THEN 3 WHEN 'int' THEN 4 WHEN 'bigint' THEN 8 ELSE 0 END, " +
-  "'u', c.COLUMN_TYPE LIKE '%unsigned%')), JSON_ARRAY()) " +
-  'FROM information_schema.TABLES AS tb JOIN information_schema.COLUMNS AS c ' +
-  'ON c.TABLE_SCHEMA = tb.TABLE_SCHEMA AND c.TABLE_NAME = tb.TABLE_NAME ' +
-  "WHERE tb.TABLE_SCHEMA = DATABASE() AND tb.TABLE_TYPE = 'BASE TABLE' AND c.EXTRA LIKE '%auto_increment%'"
+const MYSQL_AUTO_INCREMENT_CATALOG = mysqlRowStream(
+  "JSON_OBJECT('t', tb.TABLE_NAME, 'ai', CAST(tb.AUTO_INCREMENT AS CHAR), " +
+    "'c', c.COLUMN_NAME, 'w', CASE c.DATA_TYPE WHEN 'tinyint' THEN 1 WHEN 'smallint' THEN 2 " +
+    "WHEN 'mediumint' THEN 3 WHEN 'int' THEN 4 WHEN 'bigint' THEN 8 ELSE 0 END, " +
+    "'u', c.COLUMN_TYPE LIKE '%unsigned%')",
+  'information_schema.TABLES AS tb JOIN information_schema.COLUMNS AS c ' +
+    'ON c.TABLE_SCHEMA = tb.TABLE_SCHEMA AND c.TABLE_NAME = tb.TABLE_NAME ' +
+    "WHERE tb.TABLE_SCHEMA = DATABASE() AND tb.TABLE_TYPE = 'BASE TABLE' AND c.EXTRA LIKE '%auto_increment%'",
+)
 
 /** Whether the file holds `sqlite_sequence` (created with its first `AUTOINCREMENT` table; unreadable before that). */
 const SQLITE_SEQUENCE_PRESENT =
@@ -253,13 +261,21 @@ async function countersOf(
 
 // ------------------------------------------------------------------------------------------------ key maxima
 
-/** Statements packed greedily, in order, under the compound-term and argv-byte ceilings of one engine exec. */
-function packUnderCeilings(parts: readonly string[], joiner: string, overhead: number): string[][] {
+/**
+ * Statements packed greedily, in order, under the compound-term and argv-byte ceilings of one engine exec whose SQL
+ * spells every part `copies` times.
+ */
+function packUnderCeilings(
+  parts: readonly string[],
+  joiner: string,
+  overhead: number,
+  copies: number,
+): string[][] {
   const packs: string[][] = []
   let open: string[] = []
   let bytes = overhead
   for (const part of parts) {
-    const size = Buffer.byteLength(part, 'utf8') + Buffer.byteLength(joiner, 'utf8')
+    const size = copies * (Buffer.byteLength(part, 'utf8') + Buffer.byteLength(joiner, 'utf8'))
     if (
       open.length > 0 &&
       (open.length >= DB_PLANT_READ_MAX_COMPOUND_TERMS ||
@@ -303,6 +319,7 @@ async function readKeyMaxes(
     branches,
     ' UNION ALL ',
     Buffer.byteLength(wrap([]), 'utf8'),
+    sourceCopies(wrap),
   ))
     for (const r of await io.query(wrap(pack), 'key_max', signal)) {
       const q = num(r, 'q', 'key_max')
@@ -379,7 +396,7 @@ async function applyRaises(
   let bumped = 0
   const rejected: SequenceSkip[] = []
   const bySql = new Map(raises.map(r => [r.statement, r]))
-  for (const pack of packUnderCeilings([...bySql.keys()], ';\n', 0)) {
+  for (const pack of packUnderCeilings([...bySql.keys()], ';\n', 0, 1)) {
     try {
       await io.write(pack, signal)
       bumped += pack.length

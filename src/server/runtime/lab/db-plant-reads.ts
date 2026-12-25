@@ -1,7 +1,7 @@
 /**
  * Batched catalog-row reads of the lab DB plant (`layer: runtime`, `db-plant.ts` sibling). Every read the plant issues
  * is a `SelectSpec` (rows of one table where any key column matches any of its keys); any number of specs ride as few
- * engine `exec`s as the engine's physical limits allow, each a single `SELECT` of one JSON cell over a `UNION ALL` of
+ * engine `exec`s as the engine's physical limits allow, each a single statement (`Dialect.jsonRows`) over a `UNION ALL` of
  * tagged branches (at most `DB_PLANT_READ_MAX_COMPOUND_TERMS` branches and `DB_PLANT_READ_SQL_MAX_BYTES` of SQL, the
  * one argv string the client receives), so a large schema costs a handful of container spawns instead of one per query. FK-closure walks advance level by level across every start
  * row at once (one batch per level) with the exact first-refusal order of a FIFO walk; the scope verdict over a walked
@@ -11,7 +11,7 @@ import {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,
   DB_PLANT_READ_SQL_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import type { dialectOf } from './db-plant-dialects.ts'
+import { type dialectOf, ROW_COUNT_KEY } from './db-plant-dialects.ts'
 import type {
   DbPlantRefusal,
   DbPlantScope,
@@ -25,7 +25,7 @@ import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 type Dialect = ReturnType<typeof dialectOf>
 
-/** The DB client answered with something other than the one JSON cell the query shapes. */
+/** The DB client answered with something other than the JSON rows the query shapes. */
 export class DbPlantProtocolError extends Error {
   static {
     brandAcrossModuleCopies(this, 'DbPlantProtocolError')
@@ -39,19 +39,47 @@ export class DbPlantProtocolError extends Error {
 
 export type JsonRow = Readonly<Record<string, unknown>>
 
+/**
+ * The rows of one read's stdout, in either framing a dialect shapes (`Dialect.jsonRows`): one JSON-array cell, whose
+ * closing bracket ends it, or a row stream (`mysqlRowStream`): one JSON object per line, whose one `ROW_COUNT_KEY` row
+ * (anywhere, `UNION ALL` promises no order) must hold the number of the others. Output cut anywhere throws.
+ */
 export function rowsOf(stdout: string, what: string): JsonRow[] {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(stdout.trim())
-  } catch (err) {
-    throw new DbPlantProtocolError(`${what}: not one JSON cell (${(err as Error).message})`)
+  const body = stdout.trim()
+  if (!body.startsWith('[')) return streamedRows(body, what)
+  const cell = jsonOf(body, what)
+  if (!Array.isArray(cell)) throw new DbPlantProtocolError(`${what}: expected a JSON array`)
+  return cell.map(row => jsonRow(row, what))
+}
+
+function streamedRows(body: string, what: string): JsonRow[] {
+  const rows: JsonRow[] = []
+  const counts: number[] = []
+  for (const line of body === '' ? [] : body.split('\n')) {
+    const row = jsonRow(jsonOf(line, what), what)
+    if (Object.hasOwn(row, ROW_COUNT_KEY)) counts.push(num(row, ROW_COUNT_KEY, what))
+    else rows.push(row)
   }
-  if (!Array.isArray(parsed)) throw new DbPlantProtocolError(`${what}: expected a JSON array`)
-  return parsed.map(row => {
-    if (typeof row !== 'object' || row === null || Array.isArray(row))
-      throw new DbPlantProtocolError(`${what}: expected JSON object rows`)
-    return row as JsonRow
-  })
+  const [count, ...more] = counts
+  if (count === undefined || more.length > 0)
+    throw new DbPlantProtocolError(`${what}: expected one row count, got ${counts.length}`)
+  if (count !== rows.length)
+    throw new DbPlantProtocolError(`${what}: read ${rows.length} of ${count} rows`)
+  return rows
+}
+
+function jsonOf(text: string, what: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    throw new DbPlantProtocolError(`${what}: not JSON (${(err as Error).message})`)
+  }
+}
+
+function jsonRow(row: unknown, what: string): JsonRow {
+  if (typeof row !== 'object' || row === null || Array.isArray(row))
+    throw new DbPlantProtocolError(`${what}: expected JSON object rows`)
+  return row as JsonRow
 }
 
 export function str(row: JsonRow, key: string, what: string): string {
@@ -205,7 +233,11 @@ const fitRows = (rows: SelectedRows, spec: SelectSpec): SelectedRows =>
 const UNION = ' UNION ALL '
 const sqlBytes = (sql: string): number => Buffer.byteLength(sql, 'utf8')
 
-/** The `width` tagged cell aliases of a batch select and its one-JSON-cell wrapper over `UNION ALL` branches. */
+/** How often `wrap`'s statement spells its source text: each byte of a branch costs that many bytes of SQL. */
+export const sourceCopies = (wrap: (branches: readonly string[]) => string): number =>
+  sqlBytes(wrap(['x'])) - sqlBytes(wrap([]))
+
+/** The `width` tagged cell aliases of a batch select and its `jsonRows` wrapper over `UNION ALL` branches. */
 function selectShape(
   d: Dialect,
   width: number,
@@ -219,7 +251,7 @@ function selectShape(
 }
 
 /**
- * The batch as consecutive `SELECT`s of one JSON cell: every item is a `UNION ALL` branch tagged with its index `q`
+ * The batch as consecutive `jsonRows` reads: every item is a `UNION ALL` branch tagged with its index `q`
  * in its own select, exactly `width` text cells wide so the branches stay union-compatible on every engine. Items are
  * packed greedily in order under both ceilings.
  */
@@ -231,6 +263,8 @@ function branchChunks<T extends { readonly table: string }>(
 ): { readonly sql: string; readonly items: readonly T[] }[] {
   const { cells, wrap } = selectShape(d, width)
   const overhead = sqlBytes(wrap([]))
+  const copies = sourceCopies(wrap)
+  const cost = (sql: string): number => copies * (sqlBytes(UNION) + sqlBytes(sql))
   const chunks: { sql: string; items: T[] }[] = []
   let open: { items: T[]; branches: string[]; bytes: number } | null = null
   const close = (): void => {
@@ -246,18 +280,18 @@ function branchChunks<T extends { readonly table: string }>(
   }
   for (const s of items) {
     if (open !== null) {
-      const grown = open.bytes + sqlBytes(UNION) + sqlBytes(branch(s, open.branches.length, cells))
+      const grown = open.bytes + cost(branch(s, open.branches.length, cells))
       if (
         open.branches.length >= DB_PLANT_READ_MAX_COMPOUND_TERMS ||
         grown > DB_PLANT_READ_SQL_MAX_BYTES
       )
         close()
     }
-    if (open === null) open = { items: [], branches: [], bytes: overhead - sqlBytes(UNION) }
+    if (open === null) open = { items: [], branches: [], bytes: overhead - cost('') }
     const b = branch(s, open.branches.length, cells)
     open.items.push(s)
     open.branches.push(b)
-    open.bytes += sqlBytes(UNION) + sqlBytes(b)
+    open.bytes += cost(b)
   }
   close()
   return chunks
