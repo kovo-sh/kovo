@@ -1,19 +1,19 @@
 /**
  * PULSE2B3-P0 S3: the Root's raw `(route x persona-stratum)` probe-coverage facts (Harness Law 3: raw host facts, no
- * gate, no cap, no coaching). Three complete, unclipped lists the Root reads on its per-turn footer (counts), on every
+ * gate, no cap, no coaching). The complete, unclipped lists the Root reads on its per-turn footer (counts), on every
  * idle `wait_for_workers` result and in `/kovo-shared/route-coverage.json`:
  *
  *   - `unprobedRoutes`: `METHOD /template`s the run discovered on the wire (the browser `wire-index.jsonl`) that no
  *     explore round sent and no prove named (`SwarmRouteLedger.probeCoverage`);
  *   - `notFoundOnlyRoutes`: explored `METHOD /template`s whose every sighting answered HTTP 404, with the persona
- *     strata that sent them (`SwarmRouteLedger.probeCoverage`), plus the observed live base prefix and every
- *     `404`-only route that omits it (`observedLivePrefixCoverageOf`);
+ *     strata that sent them (`SwarmRouteLedger.probeCoverage`);
+ *   - `liveRoutes`: every explored `METHOD /template` answered `2xx` / `3xx`, with its first concrete `2xx` path;
  *   - `thrashRoutes`: kernel prove operations (`METHOD /template oracle`) settled non-confirmed more than once and never
  *     confirmed, most attempts first (`ProveThrashTally`).
  */
 import type { ProveDisposition } from './prove-rejection-disposition.ts'
-import type { UnprefixedNotFoundRoute } from './route-mount-prefix.ts'
 import { assertNever } from './seam-contracts.ts'
+import type { DiscoveredRouteOrigin } from './swarm-route-ledger-types.ts'
 
 /** One explored route whose every sighting so far answered `404`, and the boundary strata that sent it. */
 export interface NotFoundOnlyRoute {
@@ -27,15 +27,27 @@ export interface ThrashRoute {
   readonly nonConfirming: number
 }
 
-/** The route ledger's two probe-coverage queries (complete). */
+/** One explored route the wire answered `2xx` / `3xx`. */
+export interface LiveRoute {
+  readonly op: string
+  /** Its distinct `2xx` / `3xx` statuses, first-seen order. */
+  readonly statuses: readonly number[]
+  /** The first concrete path that answered `2xx` (`null`: none recorded, or a host-owned value was scrubbed from it). */
+  readonly liveExemplar: string | null
+}
+
+/** `unprobedRoutes` split by the origin that named each row (an origin with none is absent). */
+export type UnprobedRoutesByOrigin = {
+  readonly [K in DiscoveredRouteOrigin]?: readonly string[]
+}
+
+/** The route ledger's probe-coverage queries (complete, every route spelled as it was discovered or sent). */
 export interface RouteLedgerProbeCoverage {
-  /** Under the observed live prefix first, unprefixed `404`-only routes last (`observedLivePrefixCoverageOf`). */
+  /** Discovery order; a route the wire only answered `404` stays listed. */
   readonly unprobedRoutes: readonly string[]
   readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
-  /** Observed live base prefix of the explored non-404 (`2xx`/`401`/`403`) shapes (`[]`: none dominant yet). */
-  readonly observedLivePrefixes: readonly string[]
-  /** `404`-only routes spelled without that prefix (`mountedLive`: the prefixed spelling answered live). */
-  readonly unprefixedNotFoundOnly: readonly UnprefixedNotFoundRoute[]
+  readonly unprobedRoutesByOrigin: UnprobedRoutesByOrigin
+  readonly liveRoutes: readonly LiveRoute[]
 }
 
 /** Every raw probe-coverage list the Root reads (ledger queries + the prove thrash tally). */

@@ -305,8 +305,8 @@ describe('(e) a method override is recorded under its effective verb', () => {
   })
 })
 
-describe('(f) two corroborating routes activate the live mount', () => {
-  test('the unprobed declared write is listed under the mount, one match never guesses it', () => {
+describe('(f) live mounted traffic never rewrites the declared spec', () => {
+  test('every declared route stays verbatim beside the live mounted paths', () => {
     const { ledger, send, unprobed } = harness()
     ledger.seedDeclaredRoutes([
       { method: 'GET', pathTemplate: '/api/items' },
@@ -314,8 +314,11 @@ describe('(f) two corroborating routes activate the live mount', () => {
       { method: 'POST', pathTemplate: '/api/users' },
     ])
     send('GET', '/ctx/api/items')
-    assert.deepEqual(unprobed(), ['GET /api/users', 'POST /api/users'])
     send('GET', '/ctx/api/users')
-    assert.deepEqual(unprobed(), ['POST /ctx/api/users'])
+    assert.deepEqual(unprobed(), ['GET /api/items', 'GET /api/users', 'POST /api/users'])
+    assert.deepEqual(
+      ledger.probeCoverage().liveRoutes.map(r => r.liveExemplar),
+      ['/ctx/api/items', '/ctx/api/users'],
+    )
   })
 })

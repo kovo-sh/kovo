@@ -4,10 +4,8 @@
  *   (a) `recordHop` sights a prove round's tapped hops (a `GET / -> 302 -> GET /signin -> 200` redirect chain
  *       included) as plain sightings: the anonymous redirect-followed `200` surfaces in `unprovedLive2xxOps`, while only
  *       the settled target operation is retired (never the incidental hops);
- *   (b) `inferDominantMountPrefix`: one strictly dominant prefix with >= 2 matches, `null` on a tie, on a single
- *       match, and when a declared-spec route itself spells the prefix;
- *   (c) unprobed declared-spec routes are listed under the inferred live mount, deduplicated against the mounted wire
- *       spelling of the same operation, in `unprobedRoutes` and `unprobedWriteRoutes`.
+ *   (b) unprobed declared-spec routes stay spelled as the spec spells them, whatever mount the wire shows: the live
+ *       paths and the origin split carry the facts a reader joins them with.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,7 +15,6 @@ import { after, describe, test } from 'node:test'
 
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { unprobedWriteRoutesOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { inferDominantMountPrefix } from '../src/server/engine/coding-swarm/route-mount-prefix.ts'
 import type { RouteHop } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { tappedHop } from './helpers/route-hops.ts'
@@ -116,105 +113,57 @@ describe('recordHop: prove hops are sightings, never settlements', () => {
   })
 })
 
-const MAP = new Set([
+const MAP = [
   'GET /api/v1/items',
   'GET /api/v1/items/{id}',
   'DELETE /api/v1/items/{id}',
   'GET /api/v1/users',
   'POST /api/v1/users',
-])
+]
 
-describe('inferDominantMountPrefix', () => {
-  test('a single prefix explaining several distinct mounted shapes wins', () => {
-    const mounted = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/items/{id}', 'GET /ctx/api/v1/users']
-    assert.equal(inferDominantMountPrefix(mounted, MAP), '/ctx')
-  })
-
-  test('two corroborating matches are a mount; a single match is null', () => {
-    const two = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/users']
-    assert.equal(inferDominantMountPrefix(two, MAP), '/ctx')
-    assert.equal(inferDominantMountPrefix(two.slice(0, 1), MAP), null)
-  })
-
-  test('a tie between two prefixes is null', () => {
-    const mounted = [
-      'GET /ctx/api/v1/items',
-      'GET /ctx/api/v1/items/{id}',
-      'GET /ctx/api/v1/users',
-      'GET /alt/api/v1/items',
-      'GET /alt/api/v1/items/{id}',
-      'GET /alt/api/v1/users',
-    ]
-    assert.equal(inferDominantMountPrefix(mounted, MAP), null)
-  })
-
-  test('a prefix a declared-spec route spells itself is null', () => {
-    const map = new Set([...MAP, 'GET /ctx/health'])
-    const mounted = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/items/{id}', 'GET /ctx/api/v1/users']
-    assert.equal(inferDominantMountPrefix(mounted, map), null)
-  })
-})
-
-describe('declared-spec routes are projected onto the inferred live mount', () => {
+describe('declared-spec routes stay verbatim beside the live mount', () => {
   const thrash = { untouchedDirs: [], thrashRoutes: [] }
+  const seeded = () => {
+    const h = ledgerOf()
+    h.ledger.seedDeclaredRoutes(MAP.map(op => route(...(op.split(' ') as [string, string]))))
+    return h
+  }
 
-  test('unprobedRoutes / unprobedWriteRoutes list each operation once, under the mount', () => {
-    const { ledger } = ledgerOf()
-    ledger.seedDeclaredRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
-    // The wire / served spelling under `/ctx`: three mounted read operations (one of them duplicating a declared route).
-    foldWireIndex(ledger, [
+  test('mounted browser frames never rewrite or absorb a declared route', () => {
+    const { ledger } = seeded()
+    const wire = [
       'GET /ctx/api/v1/items',
-      'GET /ctx/api/v1/items/1',
+      'GET /ctx/api/v1/items/:id',
       'GET /ctx/api/v1/users',
-    ])
+    ]
+    foldWireIndex(ledger, wire)
     const coverage = ledger.coverage()
-    assert.deepEqual([...coverage.unprobedRoutes].sort(), [
-      'DELETE /ctx/api/v1/items/{id}',
-      'GET /ctx/api/v1/items',
-      'GET /ctx/api/v1/items/{id}',
-      'GET /ctx/api/v1/users',
-      'POST /ctx/api/v1/users',
-    ])
-    assert.equal(
-      coverage.unprobedRoutes.some(op => op.includes(' /api/')),
-      false,
-      'no unmounted duplicate',
-    )
+    assert.deepEqual(coverage.unprobedRoutes, [...MAP, ...wire])
+    assert.deepEqual(coverage.unprobedRoutesByOrigin, { declared_spec: MAP, wire_index: wire })
     assert.deepEqual(unprobedWriteRoutesOf({ ...coverage, ...thrash }).sort(), [
-      'DELETE /ctx/api/v1/items/{id}',
-      'POST /ctx/api/v1/users',
+      'DELETE /api/v1/items/{id}',
+      'POST /api/v1/users',
     ])
   })
 
-  test('no dominant mount: declared-spec spellings pass through unchanged', () => {
-    const { ledger } = ledgerOf()
-    ledger.seedDeclaredRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
-    foldWireIndex(ledger, ['GET /ctx/api/v1/items'])
-    const { unprobedRoutes } = ledger.coverage()
-    assert.ok(unprobedRoutes.includes('POST /api/v1/users'))
-    assert.ok(unprobedRoutes.includes('GET /ctx/api/v1/items'))
-    assert.ok(unprobedRoutes.includes('GET /api/v1/items'))
-  })
-
-  test('a mounted explored route covers its live sibling projection', () => {
-    const { ledger } = ledgerOf()
-    ledger.seedDeclaredRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
-    foldWireIndex(ledger, ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/users'])
+  test('a live mounted read is listed with its concrete path and covers its own shape only', () => {
+    const { ledger } = seeded()
     ledger.recordHop(hop('x1', 'alice', 'GET', '/ctx/api/v1/items/9', 200))
     const coverage = ledger.coverage()
-    assert.deepEqual([...coverage.unprobedRoutes].sort(), [
-      'DELETE /ctx/api/v1/items/{id}',
-      'GET /ctx/api/v1/items',
-      'GET /ctx/api/v1/users',
-      'POST /ctx/api/v1/users',
+    assert.deepEqual(coverage.unprobedRoutes, MAP)
+    assert.deepEqual(coverage.liveRoutes, [
+      { op: 'GET /ctx/api/v1/items/:id', statuses: [200], liveExemplar: '/ctx/api/v1/items/9' },
     ])
-    const gap = coverage.routeStrataGaps.find(g => g.kind === 'no_write_sibling')
-    assert.deepEqual(gap, {
-      kind: 'no_write_sibling',
-      op: 'GET /ctx/api/v1/items/:id',
-      liveExemplar: '/ctx/api/v1/items/9',
-      unsentWriteSiblings: ['DELETE /ctx/api/v1/items/{id}'],
-      sentAs: [],
-    })
+    assert.equal(
+      coverage.routeStrataGaps.some(g => g.kind === 'no_write_sibling'),
+      false,
+      'the host claims no join between the two spellings',
+    )
+    assert.ok(
+      coverage.routeStrataGaps.some(
+        g => g.kind === 'observed_read_only_id_route' && g.op === 'GET /ctx/api/v1/items/:id',
+      ),
+      'the mounted read still surfaces as an id route no write was sent on',
+    )
   })
 })

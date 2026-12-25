@@ -215,8 +215,8 @@ const OPEN: RouteCoverageFacts = {
   untouchedDirs: [],
   unprobedRoutes: ['GET /api/alpha/:id', 'POST /api/gamma'],
   notFoundOnlyRoutes: [{ op: 'GET /api/delta/:id', strata: ['tenant=t1,role=r-high'] }],
-  observedLivePrefixes: [],
-  unprefixedNotFoundOnly: [],
+  unprobedRoutesByOrigin: {},
+  liveRoutes: [],
   thrashRoutes: [
     { op: 'GET /api/x/:id idor', nonConfirming: 31 },
     { op: 'PATCH /api/w/:id cross_tenant_read', nonConfirming: 2 },
@@ -242,7 +242,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       tier0Open: [],
       unprovedLive2xxOps: [],
       unprobedWriteRoutes: { total: 1, added: ['POST /api/gamma'], file: null },
-      observedLivePrefixes: [],
+      observedLivePaths: { total: 0, added: [] },
       unprobedLivePrefixOps: { total: 0, added: [] },
       unsentHtmlAffordances: { total: 0, added: [] },
       noWriteSiblingOps: [],
@@ -263,8 +263,8 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       ...OPEN,
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
-      observedLivePrefixes: [],
-      unprefixedNotFoundOnly: [],
+      unprobedRoutesByOrigin: {},
+      liveRoutes: [],
       thrashRoutes: [],
     })
     assert.doesNotMatch(root.hostFacts(), /unprobed_routes|notfound_only_routes|prove_thrash_max/)

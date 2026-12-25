@@ -219,12 +219,12 @@ describe('registered routes in the route ledger', () => {
     ...h.routeLedger.probeCoverage().unprobedRoutes,
   ]
 
-  it('a route the wire only answered 404 drains until a sibling method answers live', t => {
+  it('a route the wire only answered 404 stays owed, whatever a sibling method answers', t => {
     const h = harness(t)
     const send = senderOf(h)
     assert.equal(h.run(['route', '-'], rowsOf(['DELETE /docs/{docId}', 'PUT /new'])).exitCode, 0)
     send('DELETE', '/docs/7', 404)
-    assert.deepEqual(unprobed(h), ['PUT /new'])
+    assert.deepEqual(unprobed(h), ['DELETE /docs/:docId', 'PUT /new'])
     send('GET', '/docs/1', 200)
     assert.deepEqual(unprobed(h), ['DELETE /docs/:docId', 'PUT /new'])
   })

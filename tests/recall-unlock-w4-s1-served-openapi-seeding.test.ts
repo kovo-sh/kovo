@@ -1,8 +1,8 @@
 /**
  * RECALL-UNLOCK-WAVE4 W4-1 (Rung 1, hermetic, `$0`): served OpenAPI operations seed the run's route plane.
  *
- *   - `foldServedSpecs` records every served operation in `discovered` (`unprobedRoutes`) as live mount evidence, never
- *     in the repo map's `declaredShapes` (a mounted served spec projects the repo map once, under its mount);
+ *   - `foldServedSpecs` records every served operation in `discovered` (`unprobedRoutes`) under its own origin, beside
+ *     the repo spec's verbatim rows (neither spelling is rewritten into the other);
  *   - an out-of-scope placeholder `servers[0].url` origin rebinds to the live target while the mounted pathname stays
  *     (`route_ledger.served_spec_server_origin_rebound`); an origin the run reached on the wire keeps its origin;
  *   - the project's stored OpenAPI references (`projectSpecOpenapiRowsOf`, the one declared-spec codec) reach
@@ -106,19 +106,17 @@ describe('foldServedSpecs: mount projection + out-of-scope server origin rebind'
     assert.ok(rows.every(r => !r.opKey.includes('placeholder.invalid')))
   })
 
-  it('a mounted served spec projects the repo map under its mount: one row per operation, never two', () => {
+  it('a mounted served spec and the mount-less repo spec stay two spellings, told apart by origin', () => {
     const h = harness()
     const ops = ['x', 'y', 'z']
     h.ledger.seedDeclaredRoutes(ops.map(s => ({ method: 'GET', pathTemplate: `/api/${s}/{id}` })))
     const paths = Object.fromEntries(ops.map(s => [`/api/${s}/{id}`, { get: {} }]))
     const body = JSON.stringify({ ...JSON.parse(specWithServer('/ctx')), paths })
     h.fold([h.ex('/openapi.json', 200, body)])
-    // Served ops stay live mount evidence (never map shapes), so the declared map is listed once, under `/ctx`.
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [
-      'GET /ctx/api/x/{id}',
-      'GET /ctx/api/y/{id}',
-      'GET /ctx/api/z/{id}',
-    ])
+    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutesByOrigin, {
+      declared_spec: ops.map(s => `GET /api/${s}/{id}`),
+      served_spec: ops.map(s => `GET /ctx/api/${s}/:id`),
+    })
   })
 
   it('a cross-origin server the run reached on the wire keeps its origin (no rebind)', () => {

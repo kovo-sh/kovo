@@ -1,18 +1,20 @@
 /**
  * The route ledger's live-frontier facts (`RouteStrataGap` rows; raw host facts, complete, never a gate or a filter):
  *
- *   - `unprobed_live_prefix_op`: an unprobed operation under an observed live prefix whose leading shape a live `2xx` route
- *     already instantiated, with that route's concrete path (its ids are sendable);
+ *   - `unprobed_live_prefix_op`: an unprobed operation whose leading id-bearing shape a live `2xx` route already
+ *     instantiated, with that route's concrete path (its ids are sendable);
  *   - `unsent_html_affordance`: a same-origin link or form submission a received page showed that no round sent, one row
  *     per operation (links differing only in ids or query values are one row). It never enters `unprobedRoutes`.
+ *
+ * `liveRoutesOf` lists the live routes themselves, so the deployment's real base path is read off concrete paths.
  */
 import type { HtmlAffordance } from './html-affordance-indexer.ts'
-import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
+import type { LiveRoute } from './root-route-probe-coverage.ts'
 import { operationShapeKeyOf, transportOf } from './route-ledger-operation.ts'
-import { isUnderMountPrefix, routeShapeKeyOf } from './route-mount-prefix.ts'
+import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import { opShapeOf } from './route-write-siblings.ts'
 
-/** One unprobed operation under an observed live prefix and a concrete live path that carries ids for it. */
+/** One unprobed operation and a concrete live path that carries ids for it. */
 export interface UnprobedLivePrefixOpGap {
   readonly kind: 'unprobed_live_prefix_op'
   readonly op: string
@@ -42,8 +44,23 @@ function idRunsOf(op: string): string[] {
     .reverse()
 }
 
+/** Every route the wire answered `2xx` / `3xx`, ledger order: its live statuses and first concrete `2xx` path. */
+export const liveRoutesOf = (
+  routes: ReadonlyMap<
+    string,
+    {
+      readonly liveExemplar: string | null
+      readonly sightings: ReadonlyMap<string, { readonly status: number }>
+    }
+  >,
+): LiveRoute[] =>
+  [...routes].flatMap(([op, { liveExemplar, sightings }]) => {
+    const live = [...sightings.values()].map(s => s.status).filter(s => s >= 200 && s < 400)
+    return live.length === 0 ? [] : [{ op, statuses: [...new Set(live)], liveExemplar }]
+  })
+
 function unprobedLivePrefixOpsOf(
-  probe: Pick<RouteLedgerProbeCoverage, 'unprobedRoutes' | 'observedLivePrefixes'>,
+  unprobedRoutes: readonly string[],
   routes: ReadonlyMap<string, { readonly liveExemplar: string | null }>,
 ): UnprobedLivePrefixOpGap[] {
   const exemplarByRun = new Map<string, string>()
@@ -52,8 +69,7 @@ function unprobedLivePrefixOpsOf(
     for (const run of idRunsOf(op))
       if (!exemplarByRun.has(run)) exemplarByRun.set(run, liveExemplar)
   }
-  return probe.unprobedRoutes.flatMap(op => {
-    if (!probe.observedLivePrefixes.some(prefix => isUnderMountPrefix(op, prefix))) return []
+  return unprobedRoutes.flatMap(op => {
     const run = idRunsOf(op).find(r => exemplarByRun.has(r))
     const liveExemplar = run === undefined ? undefined : exemplarByRun.get(run)
     return liveExemplar === undefined ? [] : [{ kind: 'unprobed_live_prefix_op', op, liveExemplar }]
@@ -85,10 +101,10 @@ function unsentHtmlAffordancesOf(
 
 /** Both live-frontier row kinds: `unprobedRoutes` order, then first-shown order. */
 export const liveFrontierGapsOf = (
-  probe: Pick<RouteLedgerProbeCoverage, 'unprobedRoutes' | 'observedLivePrefixes'>,
+  unprobedRoutes: readonly string[],
   routes: ReadonlyMap<string, { readonly liveExemplar: string | null }>,
   affordances: Iterable<HtmlAffordance>,
 ): (UnprobedLivePrefixOpGap | UnsentHtmlAffordanceGap)[] => [
-  ...unprobedLivePrefixOpsOf(probe, routes),
+  ...unprobedLivePrefixOpsOf(unprobedRoutes, routes),
   ...unsentHtmlAffordancesOf(affordances, routes.keys()),
 ]

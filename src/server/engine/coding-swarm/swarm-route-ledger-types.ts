@@ -65,8 +65,8 @@ export interface UnprovedLive2xxOp {
 /**
  * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
  * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`writeFootholdJoinOf`),
- * or, with no write route discovered on its shape, a live-`2xx` id `GET` no write was sent on
- * (`observedReadOnlyIdRoutesOf`), an unprobed op under a live prefix with a live path carrying its ids, or an HTML link /
+ * or, with no write route a spec declares on its shape, a live-`2xx` id `GET` no write was sent on
+ * (`observedReadOnlyIdRoutesOf`), an unprobed op with a live path carrying its ids, or an HTML link /
  * form no round sent (`liveFrontierGapsOf`).
  */
 export type RouteStrataGap =
