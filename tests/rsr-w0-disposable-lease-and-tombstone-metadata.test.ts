@@ -73,6 +73,7 @@ function harness(opts: { readonly limited?: boolean } = {}) {
     ]),
     credentialVault: {
       kind: 'bound',
+      personaLoginUniverse: () => 'round_universe',
       loginPersona: async () => {
         const headers = { cookie: `sid=rsr-tombstone-session-${logins++}` }
         return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'no_liveness_read' } }

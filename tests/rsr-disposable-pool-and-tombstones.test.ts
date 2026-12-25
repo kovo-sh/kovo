@@ -61,6 +61,7 @@ function harness() {
     ]),
     credentialVault: {
       kind: 'bound',
+      personaLoginUniverse: () => 'round_universe',
       loginPersona: async () => {
         const headers = { cookie: `sid=rsr-tombstone-session-${logins++}` }
         return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'no_liveness_read' } }
@@ -383,6 +384,7 @@ function notesProveHost(app: Awaited<ReturnType<typeof startNotesApp>>) {
     ]),
     credentialVault: {
       kind: 'bound',
+      personaLoginUniverse: () => 'round_universe',
       loginPersona: async (_persona, sessionKey) => {
         const sid = app.login()
         jars.set(sessionKey, sid)

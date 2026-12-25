@@ -8,6 +8,7 @@
  *                            per time step, sender and run, else `step_spent`); no seed => `null`. A sender the vault
  *                            does not hold as another persona (a sign-in generation, a host ride) counts as the owner.
  *  - `personaLoginOrigins`-> the persona's allowlisted + login origins inside the run scope (substitution scope).
+ *  - `personaLoginUniverse` -> whether a lab fork can serve the persona's login, or only the live target.
  *  - `loginPersona`       -> ONE fresh upstream login through the broker's isolated-session mint, keyed exactly as the
  *                            generation's hops (persona + upstream-login handle + caller assignment) resolve it, so the
  *                            broker carries the minted credential; the script only ever sees `<persona>#g<n>`.
@@ -25,6 +26,7 @@ import {
   type FactorSender,
 } from '../../boundary/auth/factor-custody.ts'
 import {
+  personaLoginUniverseOf,
   personaVaultOrigins,
   personaVaultSlotValue,
 } from '../../boundary/custody/vault-persona-slots.ts'
@@ -132,6 +134,11 @@ export function seamCredentialVaultPort(
     personaLoginOrigins: persona => {
       const record = vault.get(persona)
       return record === undefined ? new Set() : personaVaultOrigins(record, allowedOrigins)
+    },
+    personaLoginUniverse: persona => {
+      const record = vault.get(persona)
+      // An unknown persona sends nothing in any universe (`persona_absent`).
+      return record === undefined ? 'round_universe' : personaLoginUniverseOf(record, targetOrigin)
     },
     loginPersona: async (persona, sessionKey, caller, liveness, forkDial) => {
       const record = vault.get(persona)

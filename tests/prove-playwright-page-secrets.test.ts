@@ -199,6 +199,7 @@ async function run(
     },
     credentialVault: {
       kind: 'bound',
+      personaLoginUniverse: () => 'round_universe',
       loginPersona: async () => ({ kind: 'mint_fault', fault: 'test_unused' }),
       stepUpFactorCode: () => null,
       personaLoginOrigins: persona => new Set(persona === 'alice' ? [origin] : []),
