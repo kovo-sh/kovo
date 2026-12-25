@@ -13,6 +13,8 @@ import {
 } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { dialectOf } from './db-plant-dialects.ts'
 import type {
+  DbCompositeForeignKey,
+  DbForeignKey,
   DbPlantRefusal,
   DbPlantScope,
   DbRowRef,
@@ -312,6 +314,78 @@ export const singlePkOf = (graph: DbSchemaGraph, table: string): string | null =
   return pk.length === 1 ? pk[0]! : null
 }
 
+/**
+ * One declared FK whose parent row the one cell `column` names: a single-column FK (no `companions`), or a composite FK
+ * projected onto its component referencing the parent's single primary key. `companions` are the other components: under
+ * `MATCH SIMPLE` the row references its parent only while every one of them is non-NULL (`fkValueOf`).
+ */
+export interface DbRowFk extends DbForeignKey {
+  readonly companions: DbCompositeForeignKey['columns']
+}
+
+/** `fk` projected onto its parent's single primary key, else null (no component references that key alone). */
+function projected(graph: DbSchemaGraph, fk: DbCompositeForeignKey): DbRowFk | null {
+  const parentPk = singlePkOf(graph, fk.refTable)
+  const key = fk.columns.find(c => c.refColumn === parentPk)
+  if (key === undefined) return null
+  return { ...key, refTable: fk.refTable, companions: fk.columns.filter(c => c !== key) }
+}
+
+/** Every FK of `t` one cell names the parent of: its single-column FKs, then its projectable composite ones. */
+export const rowFksOf = (graph: DbSchemaGraph, t: DbTableSchema): DbRowFk[] => [
+  ...t.foreignKeys.map(f => ({ ...f, companions: [] })),
+  ...t.compositeForeignKeys.flatMap(f => projected(graph, f) ?? []),
+]
+
+/**
+ * The FKs of `t` a walk follows: each to its parent's own single primary key. A composite FK whose key column is also a
+ * single-column FK to the same parent adds no edge (the single one holds whatever the companions are).
+ */
+export function walkableFksOf(graph: DbSchemaGraph, t: DbTableSchema): DbRowFk[] {
+  const fks = rowFksOf(graph, t).filter(f => f.refColumn === singlePkOf(graph, f.refTable))
+  const subsumes = (s: DbRowFk, f: DbRowFk): boolean =>
+    s.companions.length === 0 && s.column === f.column && s.refTable === f.refTable
+  return fks.filter(f => f.companions.length === 0 || !fks.some(s => subsumes(s, f)))
+}
+
+/** The FKs of `t` no walk can follow (they reference something other than a parent's single primary key). */
+export const unwalkableFksOf = (graph: DbSchemaGraph, t: DbTableSchema): DbCompositeForeignKey[] => [
+  ...t.foreignKeys
+    .filter(f => f.refColumn !== singlePkOf(graph, f.refTable))
+    .map(f => ({ refTable: f.refTable, columns: [f] })),
+  ...t.compositeForeignKeys.filter(f => projected(graph, f) === null),
+]
+
+/** Every column of `t` some declared FK, single or composite, holds. */
+export const fkColumnsOf = (t: DbTableSchema): string[] => [
+  ...new Set(
+    [...t.foreignKeys, ...t.compositeForeignKeys.flatMap(f => f.columns)].map(c => c.column),
+  ),
+]
+
+/** The columns a read needs to follow `fks` from a row. */
+export const readColumnsOf = (fks: readonly DbRowFk[]): string[] => [
+  ...new Set(fks.flatMap(f => [f.column, ...f.companions.map(c => c.column)])),
+]
+
+/** Whether a row whose `fk.column` is non-NULL references its parent (`MATCH SIMPLE`: no companion is NULL). */
+export const companionsHeld = (fk: DbRowFk, cell: (column: string) => string | null): boolean =>
+  fk.companions.every(c => cell(c.column) !== null)
+
+/** The value of `fk.refColumn` naming the row's parent, or null when the row references none. */
+export const fkValueOf = (fk: DbRowFk, cell: (column: string) => string | null): string | null =>
+  companionsHeld(fk, cell) ? cell(fk.column) : null
+
+/** One read row's cells by column (a column outside `columns` reads as NULL). */
+export const cellReader =
+  (columns: readonly string[], row: readonly (string | null)[]) =>
+  (column: string): string | null =>
+    row[columns.indexOf(column)] ?? null
+
+/** Whether `t` holds a composite FK naming no parent row by one cell: closures and owned inserts refuse it. */
+export const holdsUnprojectable = (graph: DbSchemaGraph, t: DbTableSchema): boolean =>
+  t.compositeForeignKeys.some(f => projected(graph, f) === null)
+
 function tableSchemaOf(graph: DbSchemaGraph, table: string): DbTableSchema {
   const schema = graph.tables.get(table)
   if (schema === undefined)
@@ -351,7 +425,7 @@ interface Walk {
  * The outbound FK closure of every distinct start row (keyed by `rowKey`), walked in lockstep: each level costs one
  * batched read of the frontier rows' FK cells plus one of the parents referenced by a non-key column. Per walk the
  * rows are visited in FIFO order, so the first refusal is the one a row-at-a-time walk returns: a composite foreign
- * key, or an FK value that does not resolve to exactly one parent row, fails that walk closed.
+ * key no component of which is the parent's single primary key (`projected`), or an FK value that does not resolve to exactly one parent row, fails that walk closed.
  */
 export async function walkClosures(
   graph: DbSchemaGraph,
@@ -376,16 +450,16 @@ export async function walkClosures(
       for (const row of rows) {
         const t = graph.tables.get(row.table)
         const pk = singlePkOf(graph, row.table)
-        if (t === undefined || pk === null || t.compositeForeignKeys > 0) continue
-        if (t.foreignKeys.length === 0) continue
-        const columns = t.foreignKeys.map(f => f.column)
+        if (t === undefined || pk === null || holdsUnprojectable(graph, t)) continue
+        const columns = readColumnsOf(rowFksOf(graph, t))
+        if (columns.length === 0) continue
         cells.add({ table: row.table, keyColumns: [pk], keys: [row.pk], columns, match: 'exact' })
       }
     await cells.run(read, signal)
     const fkCells = (row: DbRowRef): SelectedRows => {
       const t = graph.tables.get(row.table)!
       const pk = singlePkOf(graph, row.table)!
-      const columns = t.foreignKeys.map(f => f.column)
+      const columns = readColumnsOf(rowFksOf(graph, t))
       return cells.rows(
         cells.add({ table: row.table, keyColumns: [pk], keys: [row.pk], columns, match: 'exact' }),
       )
@@ -403,14 +477,16 @@ export async function walkClosures(
       for (const row of rows) {
         const t = graph.tables.get(row.table)
         const pk = singlePkOf(graph, row.table)
-        if (t === undefined || pk === null || t.compositeForeignKeys > 0) continue
-        if (t.foreignKeys.length === 0) continue
+        if (t === undefined || pk === null || holdsUnprojectable(graph, t)) continue
+        const fks = rowFksOf(graph, t)
+        if (fks.length === 0) continue
         const found = fkCells(row)
         if (found.length !== 1) continue
-        for (const [i, fk] of t.foreignKeys.entries()) {
-          const value = found[0]![i]
+        const cell = cellReader(readColumnsOf(fks), found[0]!)
+        for (const fk of fks) {
+          const value = fkValueOf(fk, cell)
           const parentPk = singlePkOf(graph, fk.refTable)
-          if (value === null || value === undefined || parentPk === null) continue
+          if (value === null || parentPk === null) continue
           if (fk.refColumn !== parentPk)
             parents.add(parentSpec(fk.refTable, fk.refColumn, value, parentPk))
         }
@@ -444,12 +520,14 @@ function advance(
     const t = graph.tables.get(row.table)
     if (t === undefined || singlePkOf(graph, row.table) === null)
       return { kind: 'refused', reason: 'no_single_primary_key' }
-    if (t.compositeForeignKeys > 0) return { kind: 'refused', reason: 'composite_foreign_key' }
-    if (t.foreignKeys.length === 0) continue
+    if (holdsUnprojectable(graph, t)) return { kind: 'refused', reason: 'composite_foreign_key' }
+    const fks = rowFksOf(graph, t)
+    if (fks.length === 0) continue
     const cells = fkCells(row)
     if (cells.length !== 1) return { kind: 'refused', reason: 'row_absent' }
-    for (const [i, fk] of t.foreignKeys.entries()) {
-      const value = cells[0]![i]!
+    const cell = cellReader(readColumnsOf(fks), cells[0]!)
+    for (const fk of fks) {
+      const value = fkValueOf(fk, cell)
       if (value === null) continue
       const parentPk = singlePkOf(graph, fk.refTable)
       if (parentPk === null) return { kind: 'refused', reason: 'no_single_primary_key' }

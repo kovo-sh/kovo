@@ -65,7 +65,7 @@ import {
   type DbSchemaGraph,
   type DbTableSchema,
 } from './db-plant.ts'
-import { singlePkOf } from './db-plant-reads.ts'
+import { fkColumnsOf, singlePkOf } from './db-plant-reads.ts'
 import { resolveIdentities } from './lab-db-plant-identity.ts'
 import {
   narrowByOwnerReadback,
@@ -326,7 +326,7 @@ export async function adoptInDatabase(
   const selects = targets.map(({ ref: r, keyCol }) => {
     const t = graph.tables.get(r.table)!
     const columns = [
-      ...new Set([...markerColumns(graph, r.table), ...t.foreignKeys.map(f => f.column)]),
+      ...new Set([...markerColumns(graph, r.table), ...fkColumnsOf(t)]),
     ] as [string, ...string[]]
     return { table: r.table, keyColumn: keyCol, key: r.pk, columns }
   })

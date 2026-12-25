@@ -3,10 +3,14 @@
  * `db-plant-insert.ts` sibling): the existing rows of a table under an owner row (a 1:1 table's held row, the sibling a
  * fresh row copies its app-valid cells from), each in batched read rounds.
  */
-import type { DbForeignKey, DbInsertRequest } from './db-plant.ts'
+import type { DbInsertRequest } from './db-plant.ts'
 import type { InsertOwnedHost } from './db-plant-insert.ts'
 import {
+  cellReader,
+  companionsHeld,
   DbPlantProtocolError,
+  type DbRowFk,
+  rowFksOf,
   scopeVerdict,
   type SelectSpec,
   singlePkOf,
@@ -17,7 +21,7 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 /**
  * Per want, the primary keys (sorted by text) of the existing rows of its table that reference the owner row through
- * one of `fks` (each an FK to the owner's table). Two batched read rounds: the owner rows' referenced values, then the
+ * one of `fks` (each an FK to the owner's table; a composite one with a NULL component references nothing). Two batched read rounds: the owner rows' referenced values, then the
  * referencing rows.
  */
 export async function referencingRows(
@@ -25,7 +29,7 @@ export async function referencingRows(
   wants: readonly {
     readonly req: DbInsertRequest
     readonly ownerPk: string
-    readonly fks: readonly DbForeignKey[]
+    readonly fks: readonly DbRowFk[]
   }[],
   signal: AbortSignal,
 ): Promise<string[][]> {
@@ -41,16 +45,17 @@ export async function referencingRows(
     })),
     signal,
   )
-  const probes: { at: number; spec: SelectSpec }[] = []
+  const probes: { at: number; fk: DbRowFk; spec: SelectSpec }[] = []
   for (const [k, { at, req, fks }] of asked.entries()) {
     const owner = ownerCells[k]!
     if (owner.length !== 1) continue
-    const columns = [singlePkOf(graph, req.table)!]
     for (const [j, fk] of fks.entries()) {
+      const columns = [singlePkOf(graph, req.table)!, ...fk.companions.map(c => c.column)]
       const key = owner[0]![j]
       if (key === null || key === undefined) continue
       probes.push({
         at,
+        fk,
         spec: { table: req.table, keyColumns: [fk.column], keys: [key], columns, match: 'exact' },
       })
     }
@@ -60,13 +65,14 @@ export async function referencingRows(
     signal,
   )
   const keys = wants.map(() => new Set<string>())
-  for (const [k, { at, spec }] of probes.entries())
-    for (const [key] of found[k]!) {
+  for (const [k, { at, fk, spec }] of probes.entries())
+    for (const row of found[k]!) {
+      const [key] = row
       if (key === null || key === undefined)
         throw new DbPlantProtocolError(
           `referencing ${spec.table}: a matched row has a NULL primary key`,
         )
-      keys[at]!.add(key)
+      if (companionsHeld(fk, cellReader(spec.columns, row))) keys[at]!.add(key)
     }
   return keys.map(c => [...c].sort(byText))
 }
@@ -87,7 +93,9 @@ export async function siblingRows(
     host,
     wants.map(w => ({
       ...w,
-      fks: graph.tables.get(w.req.table)!.foreignKeys.filter(f => f.refTable === w.req.owner.table),
+      fks: rowFksOf(graph, graph.tables.get(w.req.table)!).filter(
+        f => f.refTable === w.req.owner.table,
+      ),
     })),
     signal,
   )

@@ -28,7 +28,7 @@ import type {
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
-import { singlePkOf } from './db-plant-reads.ts'
+import { fkColumnsOf, singlePkOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
 import { keyedRowSelect, readRowKey } from './lab-db-row-frontier.ts'
@@ -202,7 +202,7 @@ function catalogDigestOf(graph: DbSchemaGraph, tables: readonly string[]): strin
       .sort(([a], [b]) => byText(a, b))
       .map(([name, c]) => [name, c.declaredType, c.valueClass])
     const fks = t.foreignKeys.map(f => [f.column, f.refTable, f.refColumn])
-    return [table, graph.engine, columns, t.primaryKey, fks]
+    return [table, graph.engine, columns, t.primaryKey, fks, t.compositeForeignKeys]
   })
   return sha256(JSON.stringify(slice))
 }
@@ -552,7 +552,7 @@ async function scanPlant(
   const specs = refs.map(ref => {
     const t = graph.tables.get(ref.table)!
     const markers = markerColumns(graph, ref.table)
-    const [first, ...rest] = [...new Set([...markers, ...t.foreignKeys.map(f => f.column)])]
+    const [first, ...rest] = [...new Set([...markers, ...fkColumnsOf(t)])]
     if (first === undefined) throw new Error(`canary locate: ${ref.table} has no marker column`)
     const columns: [string, ...string[]] = [first, ...rest]
     return { ref, t, markers, columns, keyColumn: singlePkOf(graph, ref.table)! }

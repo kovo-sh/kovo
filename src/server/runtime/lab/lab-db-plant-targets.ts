@@ -19,6 +19,7 @@ import type {
   DbTableSchema,
 } from './db-plant.ts'
 import { columnRefusal } from './db-plant-insert.ts'
+import { rowFksOf } from './db-plant-reads.ts'
 import type { PlantedFkEdge } from '../../../domain/persona.ts'
 import type { IdentityOutcome } from './lab-db-plant-identity.ts'
 import type {
@@ -74,9 +75,13 @@ const plantColumn = (graph: DbSchemaGraph, table: string, t: DbTableSchema): str
 function ownerEdges(graph: DbSchemaGraph, t: DbTableSchema, owner: DbRowRef): PlantedFkEdge[] {
   const parentPkCol = singlePk(graph.tables.get(owner.table))
   if (parentPkCol === null) return []
-  return t.foreignKeys
-    .filter(f => f.refTable === owner.table)
-    .map(f => ({ fkCol: f.column, parentTable: owner.table, parentPkCol, parentPk: owner.pk }))
+  const columns = rowFksOf(graph, t).flatMap(f => (f.refTable === owner.table ? [f.column] : []))
+  return [...new Set(columns)].map(fkCol => ({
+    fkCol,
+    parentTable: owner.table,
+    parentPkCol,
+    parentPk: owner.pk,
+  }))
 }
 
 /**
@@ -97,8 +102,9 @@ function childTargets(
     const col = plantColumn(graph, table, t)
     if (table === anchor.row.table || anchor.visited.has(table) || anchor.skip.has(table)) continue
     if (pkCol === null || col === null) continue
-    if (!t.foreignKeys.some(f => f.refTable === owner.table)) continue
-    if (t.foreignKeys.some(f => anchor.skip.has(f.refTable))) continue
+    const fks = rowFksOf(graph, t)
+    if (!fks.some(f => f.refTable === owner.table)) continue
+    if (fks.some(f => anchor.skip.has(f.refTable))) continue
     anchor.visited.add(table)
     const base = { table, pkCol, col, ownerPersona: first.handle, ownerTenant: first.tenant }
     const scope = { kind: 'cross_tenant', tenantRoot: anchor.row } as const

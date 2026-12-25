@@ -118,19 +118,29 @@ export function buildSchemaGraph(
     [...t.pk].sort((a, b) => a.seq - b.seq).map(p => p.column)
   const graph = new Map<string, DbTableSchema>()
   for (const [name, t] of tables) {
-    const single = [...t.fks.values()].filter(parts => parts.length === 1).map(parts => parts[0]!)
+    const declared = [...t.fks.values()].map(parts => {
+      const { refTable } = parts[0]!
+      const parent = tables.get(refTable)
+      const parentPk = parent ? primaryKeyOf(parent) : []
+      // sqlite `REFERENCES parent` without columns names the parent's primary key, component by component.
+      const implied = parentPk.length === parts.length ? parentPk : []
+      const columns = [...parts]
+        .sort((a, b) => a.seq - b.seq)
+        .map((p, i) => ({ column: p.column, refColumn: p.refColumn ?? implied[i] ?? '' }))
+      return { refTable, columns }
+    })
     graph.set(name, {
       relation: t.relation,
       columns: t.columns,
       primaryKey: primaryKeyOf(t),
-      foreignKeys: single.map(fk => {
-        const parent = tables.get(fk.refTable)
-        const parentPk = parent ? primaryKeyOf(parent) : []
-        // sqlite `REFERENCES parent` without a column names the parent's (single) primary key.
-        const refColumn = fk.refColumn ?? (parentPk.length === 1 ? parentPk[0]! : '')
-        return { column: fk.column, refTable: fk.refTable, refColumn }
-      }),
-      compositeForeignKeys: t.fks.size - single.length,
+      foreignKeys: declared
+        .filter(fk => fk.columns.length === 1)
+        .map(({ refTable, columns: [c] }) => ({
+          column: c!.column,
+          refTable,
+          refColumn: c!.refColumn,
+        })),
+      compositeForeignKeys: declared.filter(fk => fk.columns.length > 1),
       uniqueKeys: [...t.uniques.values()].map(parts =>
         [...parts].sort((a, b) => a.seq - b.seq).map(p => p.column),
       ),
