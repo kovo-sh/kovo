@@ -91,7 +91,7 @@ describe('mount-spec probe: a login redirect climbs the persona ladder', () => {
           : LOGIN_WALL,
     )
     t.after(h.dispose)
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(h.opsOf(), ['GET /items'])
     assert.equal(h.counters.get('route_ledger.auth_spec_probe_ops'), 1)
@@ -113,7 +113,7 @@ describe('mount-spec probe: a login redirect climbs the persona ladder', () => {
           : NOT_FOUND,
     )
     t.after(h.dispose)
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(h.opsOf(), ['GET /moved'])
     assert.equal(h.counters.get('route_ledger.auth_spec_probe_ops'), undefined, 'read as anonymous')
@@ -122,7 +122,7 @@ describe('mount-spec probe: a login redirect climbs the persona ladder', () => {
   it('control: a location every persona is redirected to the login page from folds nothing', async t => {
     const h = await harness(path => (path === '/openapi.json' ? LOGIN_WALL : NOT_FOUND))
     t.after(h.dispose)
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(h.opsOf(), [])
     const before = h.sent.length

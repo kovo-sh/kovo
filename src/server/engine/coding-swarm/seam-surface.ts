@@ -176,7 +176,7 @@ export interface SeamSurfaceDeps {
   readonly externalReport: ExternalReportIntake | null
   /** The run's lab seed manifest (host-side shape; absent / `null` = the run was not lab-seeded). */
   readonly seedManifest?: SeedManifest | null
-  /** Stored OpenAPI references (`projectSpecOpenapiRowsOf`) + Phase-0 served specs (`phase0ServedSpecRowsOf`). */
+  /** Stored OpenAPI references (`projectSpecOpenapiRowsOf`) + Phase-0 served specs (`phase0ServedSpecsOf`). */
   readonly runtimeSpecRows: readonly OpenapiRouteRow[]
 }
 

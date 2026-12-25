@@ -24,7 +24,7 @@ import {
   type RuntimeSpecDiscoveryParams,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
 import { bootMountEvidenceOf } from '../src/server/engine/coding-swarm/boot-mount-evidence.ts'
-import { phase0ServedSpecRowsOf } from '../src/server/engine/coding-swarm/phase0-served-spec-rows.ts'
+import { phase0ServedSpecsOf } from '../src/server/engine/coding-swarm/phase0-served-spec-rows.ts'
 import { bootMountPrefixesOf } from '../src/server/engine/coding-swarm/route-mount-prefix.ts'
 import {
   createSeamSurface,
@@ -258,7 +258,7 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
   it('publishes the root-served operations with declared param names, body slots and guards', async t => {
     const h = await target(t, { '/openapi.json': ORDERS })
     const { storage, runId } = await phase0(t, h.origin)
-    const rows = phase0ServedSpecRowsOf(storage, runId, [h.origin])
+    const rows = phase0ServedSpecsOf(storage, runId, [h.origin]).rows
     const plane = tmp(t)
     const surface = createSeamSurface({
       runtime: liveHostRuntime,
@@ -289,10 +289,10 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
     const { storage, runId } = await phase0(t, h.origin)
     const primary = 'http://127.0.0.1:9'
     assert.deepEqual(
-      phase0ServedSpecRowsOf(storage, runId, [primary, h.origin]).map(r => r.opKey),
+      phase0ServedSpecsOf(storage, runId, [primary, h.origin]).rows.map(r => r.opKey),
       [`http:PATCH ${h.origin}/api/orders/:orderId`],
     )
-    assert.deepEqual(phase0ServedSpecRowsOf(storage, runId, [primary]), [])
+    assert.deepEqual(phase0ServedSpecsOf(storage, runId, [primary]).rows, [])
   })
 })
 
@@ -352,7 +352,7 @@ describe('F9: every explicit mount is probed on its own', () => {
       { kind: 'health_path', path: '/svc-b/health' },
     ])
     assert.deepEqual(
-      phase0ServedSpecRowsOf(storage, runId, [h.origin]).map(r => r.opKey),
+      phase0ServedSpecsOf(storage, runId, [h.origin]).rows.map(r => r.opKey),
       ['http:GET /svc-a/api/items', 'http:POST /svc-b/api/orders'],
     )
   })

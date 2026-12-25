@@ -15,6 +15,7 @@
  * `resolvePrepassRequestCeiling`), the Phase-0 wire deadline, and the declared-spec per-document ceiling clamped by the
  * broker's hard body window (a clipped document is dropped whole and reported).
  */
+import { createHash } from 'node:crypto'
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker.ts'
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
@@ -148,8 +149,10 @@ export const STATIC_COVERAGE_EVENT = 'discovery.static_coverage'
 interface RuntimeSpecHit {
   readonly origin: string
   readonly path: string
-  /** The recorded exchange whose stored body is the whole served document (`phase0ServedSpecRowsOf` re-reads it). */
+  /** The recorded exchange whose stored body is the whole served document (`phase0ServedSpecsOf` re-reads it). */
   readonly exchangeId: string
+  /** SHA-256 (hex) of the body as received: the route ledger's document identity, so its root walk never re-emits it. */
+  readonly bodyDigest: string
   readonly endpoints: number
   readonly params: number
   /** Route-IR extraction ceilings the document hit (e.g. `maxRecords`), forwarded verbatim. */
@@ -430,7 +433,8 @@ async function probeOrigin(
     if (delta.endpoints.length === 0 || exchangeId === null) return null
     const { storage, runId, grant, scopeRevision } = params
     const persisted = persistRuntimeSpecSurface({ storage, runId, grant, scopeRevision }, delta)
-    return { origin, path, exchangeId, ...persisted, truncations: delta.truncations }
+    const bodyDigest = createHash('sha256').update(body).digest('hex')
+    return { origin, path, exchangeId, bodyDigest, ...persisted, truncations: delta.truncations }
   }
   const specs: RuntimeSpecHit[] = []
   /** Walk one plan; returns the stop that must end the origin, else `null`. */

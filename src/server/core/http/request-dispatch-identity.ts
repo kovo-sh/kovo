@@ -21,16 +21,22 @@ function isScriptEntry(pathname: string): boolean {
   return pathname === '/' || (dot > 0 && dot < last.length - 1)
 }
 
+/** The distinct `name=token` dispatch pairs (sorted) of a script entry's query; `[]` for any REST path. */
+export function dispatchPairsOf(url: URL): string[] {
+  if (!isScriptEntry(url.pathname)) return []
+  const pairs = [...url.searchParams].flatMap(([name, value]) =>
+    isDispatchPair(name, value) ? [`${name}=${value}`] : [],
+  )
+  return [...new Set(pairs)].sort()
+}
+
 /**
  * `?name=token[&...]` (sorted) of a `POST` to a script entry, else `''`. A read's query and any REST path's query
  * (`?sort=`, `?tab=`, `?filter=`) never key an operation; id-shaped, opaque and credential-shaped values never do either.
  */
 export function dispatchQueryOf(method: string, url: URL): string {
-  if (canonicalMethod(method) !== 'POST' || !isScriptEntry(url.pathname)) return ''
-  const pairs = [...url.searchParams].flatMap(([name, value]) =>
-    isDispatchPair(name, value) ? [`${name}=${value}`] : [],
-  )
-  return pairs.length === 0 ? '' : `?${[...new Set(pairs)].sort().join('&')}`
+  const pairs = canonicalMethod(method) === 'POST' ? dispatchPairsOf(url) : []
+  return pairs.length === 0 ? '' : `?${pairs.join('&')}`
 }
 
 /** The request facts a method-override carrier rides in. */

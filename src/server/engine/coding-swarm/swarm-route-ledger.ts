@@ -130,8 +130,8 @@ export class SwarmRouteLedger {
   private readonly html: HtmlAffordanceIndex
   /** Observed mount prefixes (ancestors included): single-flight in-flight + settled probes (`probeMountSpecs`). */
   private readonly mountSpecFlights = new MountPrefixSingleFlight()
-  /** Whether the origin root's spec locations are the ledger's to probe (`openRootSpecProbe`); Phase-0 owns them otherwise. */
-  private rootSpecProbe: 'phase0_owned' | 'open' = 'phase0_owned'
+  /** Whether the origin root's spec locations are probed: the engine opens them once Phase-0's documents are known. */
+  private rootSpecProbe: 'closed' | 'open' = 'closed'
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
@@ -261,8 +261,12 @@ export class SwarmRouteLedger {
     return shown
   }
 
-  /** Phase-0 read no served spec off the target: the origin root's spec locations join every `probeMountSpecs` round. */
-  openRootSpecProbe(): void {
+  /**
+   * The origin root's spec locations join every `probeMountSpecs` round. `phase0Digests`: the bodies Phase-0 already
+   * published (it stops at its first root document), so only another document of the root is folded.
+   */
+  openRootSpecProbe(phase0Digests: readonly string[]): void {
+    for (const digest of phase0Digests) this.servedSpecs.digests.add(digest)
     this.rootSpecProbe = 'open'
   }
 
@@ -301,7 +305,19 @@ export class SwarmRouteLedger {
     const rows: OpenapiRouteRow[] = []
     for (const { op, row } of ops) {
       const known = admitRoute(this.discovered, op, 'served_spec')
-      if (known === null || known === 'source_attested') rows.push(row)
+      switch (known) {
+        case 'declared_spec':
+        case 'served_spec':
+          break // a spec row with its param slots is already published
+        case null:
+        case 'wire_index':
+        case 'html_form':
+        case 'source_attested':
+          rows.push(row)
+          break
+        default:
+          assertNever(known, 'DiscoveredRouteOrigin')
+      }
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)
@@ -478,7 +494,7 @@ export class SwarmRouteLedger {
       e => !joinedReads.has(e) && !joined(e.pathTemplate),
     )
     out.push(...observedReadOnlyIdRoutesOf(specless, this.settlement.ops()))
-    return [...out, ...liveFrontierGapsOf(unprobedRoutes, this.routes, this.html.shown())]
+    return [...out, ...liveFrontierGapsOf(unprobedRoutes, this.routes, this.html)]
   }
 
   /** Count one template join once per run, however often the coverage is read. */

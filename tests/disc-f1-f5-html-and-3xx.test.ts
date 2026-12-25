@@ -115,7 +115,7 @@ describe('F1: received HTML becomes host facts', () => {
     ])
     assert.deepEqual(rows()[1], {
       ...{ kind: 'form', method: 'POST', pathTemplate: '/admin/users/:id/role' },
-      ...{ url: `${TARGET}/admin/users/7/role`, queryNames: [] },
+      ...{ url: `${TARGET}/admin/users/7/role`, queryNames: [], dispatchPairs: [] },
       ...{ page: `${TARGET}/admin/users`, persona: 'alice', fields: ['csrf', 'role'] },
     })
     assert.ok(!JSON.stringify(rows()).includes('tok-secret'), 'names only, never a value')

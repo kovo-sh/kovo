@@ -31,7 +31,11 @@ import {
   type RejectClassCount,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
-import type { UnprobedLivePrefixOpGap, UnsentHtmlAffordanceGap } from './route-live-frontier.ts'
+import {
+  affordanceFactsOf,
+  type UnprobedLivePrefixOpGap,
+  type UnsentHtmlAffordanceGap,
+} from './route-live-frontier.ts'
 import type { NotFoundOnlyRoute, ThrashRoute } from './root-route-probe-coverage.ts'
 import { isStateChangingOp, templateOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
 
@@ -64,6 +68,10 @@ interface LiveFrontierRows {
 }
 type LiveFrontierKind = keyof LiveFrontierRows
 
+/** The facts one frontier row states: it is new to a reader while any of them is. */
+const frontierFactsOf = (g: LiveFrontierRows[LiveFrontierKind]): string[] =>
+  g.kind === 'unsent_html_affordance' ? affordanceFactsOf(g) : [g.op]
+
 /** Which unprobed write routes, live paths and live-frontier rows the Root's current conversation was already given (one per run). */
 export class UnprobedWriteRouteDeltas {
   private delivered: ReadonlySet<string> = new Set()
@@ -95,8 +103,10 @@ export class UnprobedWriteRouteDeltas {
       (g): g is LiveFrontierRows[K] & RouteStrataGap => g.kind === kind,
     )
     const before = this.frontier.get(kind)
-    this.frontier.set(kind, new Set(rows.map(r => r.op)))
-    const added = rows.filter(r => before?.has(r.op) !== true).map(({ kind: _kind, ...row }) => row)
+    this.frontier.set(kind, new Set(rows.flatMap(frontierFactsOf)))
+    const added = rows
+      .filter(r => frontierFactsOf(r).some(fact => before?.has(fact) !== true))
+      .map(({ kind: _kind, ...row }) => row)
     return { total: rows.length, added }
   }
 
@@ -129,10 +139,14 @@ function renderLeadRow(l: OpenBoardLead, leadPacket: LeadPacketReader): string {
 const renderWriteSiblingRow = (r: NoWriteSiblingRow): string =>
   `${r.op} liveExemplar=${r.liveExemplar ?? 'none'} unsent=${r.unsentWriteSiblings.join(',')}`
 
-/** Query names are page-controlled text: percent-encoded, so none can open a line or a field of its own. */
+/** ` label=a,b` of page-controlled names: percent-encoded, so none can open a line or a field of its own (`''`: none). */
+const renderNames = (label: string, names: readonly string[]): string =>
+  names.length === 0 ? '' : ` ${label}=${names.map(encodeURIComponent).join(',')}`
+
+/** A dispatch pair is URL-literal by construction (`dispatchPairsOf`), so it is shown as the query spells it. */
 const renderAffordanceRow = (r: UnsentHtmlAffordanceGap): string =>
-  `${r.op} via=${r.via} url=${r.url}` +
-  (r.queryNames.length === 0 ? '' : ` query=${r.queryNames.map(encodeURIComponent).join(',')}`)
+  `${r.op} via=${r.via} url=${r.url}${renderNames('query', r.queryNames)}${renderNames('fields', r.fields)}` +
+  (r.dispatchPairs.length === 0 ? '' : ` dispatch=${r.dispatchPairs.join(',')}`)
 
 /**
  * The rows every Root `[host progress]` line appends below its footer, whichever tool the turn called and however many
@@ -151,7 +165,7 @@ export class RootFooterRows {
     )
     const affordances = routes.routeStrataGaps
       .filter(g => g.kind === 'unsent_html_affordance')
-      .filter(g => this.name(`affordance ${g.op}`))
+      .filter(g => affordanceFactsOf(g).filter(f => this.name(`affordance ${f}`)).length > 0)
     const line = (label: string, rows: readonly string[]): string => {
       if (rows.length === 0) return ''
       counter(`root.footer_rows.${label}`)

@@ -1,6 +1,7 @@
 /**
- * C3 W2: the two host-held facts the swarm engine cannot derive from its scan ports, bound once per run by the seam
- * bridge: the exact secret values the shared planes must scrub, and the memory the swarm may still take.
+ * C3 W2: the host-held facts the swarm engine cannot derive from its scan ports, bound once per run by the seam
+ * bridge: the exact secret values the shared planes must scrub, the memory the swarm may still take
+ * and the served specs Phase-0 already read.
  */
 import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
 import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
@@ -21,11 +22,16 @@ export interface SwarmHostFacts {
   vaultSecrets(): readonly NamedSecret[]
   /** The host's `MemAvailable` right now and what the run's warm lab standbys are about to take of it. */
   hostMemory(): HostMemoryHeadroom
+  /** Body digests of the target's served specs Phase-0 already published (`phase0ServedSpecsOf`; `[]`: none). */
+  readonly phase0SpecDigests: readonly string[]
 }
 
 /** The seam members the host facts read. */
 type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse'> & {
-  readonly swarmRuntime?: Pick<NonNullable<V9Option7ExecutionSeam['swarmRuntime']>, 'personas'>
+  readonly swarmRuntime?: Pick<
+    NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
+    'personas' | 'phase0SpecDigests'
+  >
 }
 
 /**
@@ -52,5 +58,6 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
       }),
     ],
     hostMemory: () => ({ memAvailableBytes: readHostAvailMemBytes(), standbyReserveBytes }),
+    phase0SpecDigests: seam.swarmRuntime?.phase0SpecDigests ?? [],
   }
 }

@@ -3,13 +3,15 @@
  * run already received (an explore round's archived bodies, a closed `kovo.browser` visit's captured frames), read with
  * the shared WHATWG tokenizer. It sends nothing and guesses no path.
  *
- *   - Each distinct affordance is ONE line of `/kovo-shared/html-affordances.jsonl`: control and query NAMES only (never
- *     a value), same-origin as its page, static assets left out.
+ *   - Each distinct affordance is ONE line of `/kovo-shared/html-affordances.jsonl`: control and query NAMES only (a
+ *     value only as a script entry's `dispatchPairs`), same-origin as its page, static assets left out.
  *   - A form is read as the browser submits it: an empty / missing `action` is the page's own URL, any other resolves
  *     against `<base href>`, each submit control's `formaction` / `formmethod` overrides it, a missing or invalid method
  *     is `GET`, `method="dialog"` sends nothing, and a `POST`'s override carrier names its verb (`effectiveMethodOf`).
  *   - Only state-changing form operations are returned for the route ledger. Links never become owed routes, and
  *     no affordance ever opens a lead; the unsent ones are `unsent_html_affordance` rows (`route-live-frontier.ts`).
+ *   - A `GET` a closed browser visit already answered `2xx` / `3xx` is kept apart (`browserFetched`): it is no longer unsent,
+ *     while the ledger's sent routes, `unprobedRoutes` and `unexplored_template` never count it as an HTTP probe.
  *   - A clipped body is skipped and counted, never half-read. An explore exchange that followed a redirect records no
  *     final URL, so its page resolves against the URL it requested.
  */
@@ -27,7 +29,7 @@ import {
   type HtmlToken,
 } from '../../core/http/html-wire-codec.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+import { dispatchPairsOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
 import type { ExploreHtmlAffordances } from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
@@ -56,6 +58,8 @@ interface AffordanceTarget {
   /** One concrete target (origin + path), its query names listed beside it. */
   readonly url: string
   readonly queryNames: readonly string[]
+  /** The script-entry actions a `GET` query names (`dispatchPairsOf`): shown, never part of the operation key. */
+  readonly dispatchPairs: readonly string[]
   /** The page that first showed it, and who read that page. */
   readonly page: string
   readonly persona: string | null
@@ -70,6 +74,9 @@ type RouteKeyOf = (
   method: string,
   url: string,
 ) => { readonly method: string; readonly pathTemplate: string } | null
+
+/** One `GET` a browser visit fetched: its operation and the script-entry action its query names. */
+export type BrowserFetch = Pick<AffordanceTarget, 'method' | 'pathTemplate' | 'dispatchPairs'>
 
 /** One explore round's received HTML: its archived exchanges plus every closed browser visit of its scratch. */
 export interface HtmlAffordanceFold {
@@ -141,6 +148,7 @@ export function htmlAffordancesOf(page: HtmlPage, routeKeyOf: RouteKeyOf): HtmlA
       ...key,
       url: redact(foldHostMarkers(`${to.origin}${to.pathname}`)),
       queryNames: [...new Set(to.searchParams.keys())],
+      dispatchPairs: method === 'GET' ? dispatchPairsOf(to) : [],
       page: shownPage,
       persona: page.persona,
     }
@@ -185,12 +193,13 @@ export function htmlAffordancesOf(page: HtmlPage, routeKeyOf: RouteKeyOf): HtmlA
   return [...out.values()]
 }
 
-/** What makes two affordances one: kind, route shape and the names they send (never the page or a concrete id). */
+/** What makes two affordances one: kind, route shape, script-entry action and the names they send (never the page or a concrete id). */
 const affordanceKeyOf = (a: HtmlAffordance): string =>
   JSON.stringify([
     a.kind,
     a.method,
     a.pathTemplate,
+    a.dispatchPairs,
     [...a.queryNames].sort(),
     a.kind === 'form' ? [...a.fields].sort() : [],
   ])
@@ -206,6 +215,8 @@ export class HtmlAffordanceIndex {
   private readonly written = new Map<string, HtmlAffordance>()
   /** Closed browser visits (host sidecar paths) already read. */
   private readonly visits = new Set<string>()
+  /** Every `GET` a closed visit answered `2xx` / `3xx`, one per distinct operation and action. */
+  private readonly fetched = new Map<string, BrowserFetch>()
   private readonly target: string
   private readonly counter: (name: string, delta?: number) => void
   private readonly routeKeyOf: RouteKeyOf
@@ -223,6 +234,11 @@ export class HtmlAffordanceIndex {
   /** Every distinct affordance the run was shown, first-shown order. */
   shown(): Iterable<HtmlAffordance> {
     return this.written.values()
+  }
+
+  /** The `GET`s the run's browser already fetched, whoever visited them. */
+  browserFetched(): Iterable<BrowserFetch> {
+    return this.fetched.values()
   }
 
   /** Index one round's pages: the state-changing form operations they show, and the round's counts (`null`: no HTML fact). */
@@ -295,13 +311,24 @@ export class HtmlAffordanceIndex {
     }
   }
 
-  /** Every HTML frame (`HarScratchRecord`) of one closed visit's JSONL. */
+  /** Record a frame's answered `GET` (any media type, a clipped body included: the request was still sent). */
+  private noteFetched(r: Readonly<Record<string, unknown>>): void {
+    if (r.method !== 'GET' || typeof r.url !== 'string' || typeof r.status !== 'number') return
+    if (r.status < 200 || r.status >= 400) return
+    const key = this.routeKeyOf(r.method, r.url)
+    if (key === null) return
+    const fetch = { ...key, dispatchPairs: dispatchPairsOf(new URL(r.url, this.target)) }
+    this.fetched.set(JSON.stringify([fetch.pathTemplate, fetch.dispatchPairs]), fetch)
+  }
+
+  /** Every HTML frame (`HarScratchRecord`) of one closed visit's JSONL; each frame's `GET` is noted as fetched. */
   private visitPagesOf(sidecar: string): (HtmlPage | 'clipped')[] {
     try {
       const jsonl = readFileSync(`${sidecar.slice(0, -'.meta.json'.length)}.jsonl`, 'utf8')
       return jsonl.split('\n').flatMap((line): (HtmlPage | 'clipped')[] => {
         if (line === '') return []
         const r = JSON.parse(line) as Readonly<Record<string, unknown>>
+        this.noteFetched(r)
         if (typeof r.mediaType !== 'string' || !isHtml(r.mediaType)) return []
         if (r.responseBodyTruncated === true) return ['clipped']
         if (typeof r.url !== 'string' || typeof r.responseBody !== 'string') return []

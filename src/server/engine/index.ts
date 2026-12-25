@@ -141,6 +141,8 @@ export interface V9Option7ExecutionSeam {
     readonly seedManifest?: SeedManifest | null
     /** The project's stored OpenAPI references (`projectSpecOpenapiRowsOf`) + Phase-0 served specs; absent => none. */
     readonly runtimeSpecRows?: readonly OpenapiRouteRow[]
+    /** Body digests of the Phase-0 served specs of the target among those rows; absent => none. */
+    readonly phase0SpecDigests?: readonly string[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>

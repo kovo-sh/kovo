@@ -3,7 +3,7 @@
  * an attested persona auth pathname) the route ledger probes the
  * mounted spec locations ONCE per newly observed ancestor prefix through the run broker, follows a response's RFC 8288
  * `Link: rel="service-desc"` one hop to the same-origin spec it names, and folds the document into `openapi-routes.jsonl` through the ONE
- * declared-spec codec. Root locations stay Phase-0's unless it read no spec there; a declared or already folded spec
+ * declared-spec codec. Root locations wait for `openRootSpecProbe`; a declared or already folded spec
  * never suppresses another mount's probe. A location that refuses `anonymous` is asked up the explore-lane ladder, and
  * every spec of a batch is harvested.
  */
@@ -16,7 +16,6 @@ import { describe, it } from 'node:test'
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import {
   mountSpecProbePortOf,
-  phase0ServedSpecOn,
   type MountSpecProbePort,
 } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
@@ -313,7 +312,7 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
   it('climbs anonymous 401 -> member 403 -> admin 200, each (persona, path) sent once', async t => {
     const h = guarded({ '/api-docs': specOf('/items') }, id => LADDER[id]!)
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(h.sentTo('/api-docs'), [
       'anonymous /api-docs',
@@ -336,7 +335,7 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
       id === 'anonymous' ? 401 : 404,
     )
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(h.sent, [`anonymous ${paths[0]}`, ...paths.map(p => `bob ${p}`)])
   })
@@ -344,7 +343,7 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
   it('walks the open root beside the mounts, never after them', async t => {
     const h = guarded({}, () => 404, [], ['/app-ctx/api/v1/auth/login'])
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     const isRoot = (x: string) => !x.startsWith('anonymous /app-ctx/')
     const firstRoot = h.sent.findIndex(isRoot)
@@ -359,7 +358,7 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
       ...ROSTER,
     ])
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(h.sentTo('/api-docs'), ['anonymous /api-docs', 'bob /api-docs'])
   })
@@ -369,7 +368,7 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
       id === 'bob' ? new SeamBrokerRefusal('PRINCIPAL_SCOPE_DENIED', TARGET, 'bob') : LADDER[id]!,
     )
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(opsOf(h.plane), ['GET /items'])
   })
@@ -380,7 +379,7 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
       id === 'root-a' && down ? new Error('ECONNRESET') : LADDER[id]!,
     )
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
-    h.ledger.openRootSpecProbe()
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     const before = h.sent.length
     down = false
@@ -441,12 +440,12 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
     assert.deepEqual(opsOf(h.plane), ['GET /a', 'GET /b'])
   })
 
-  it('the root is probed only once opened: Phase-0 read no spec off the target', async t => {
+  it('the root is probed only once opened', async t => {
     const h = guarded({ '/openapi.json': specOf('/items') }, () => 200)
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
     await h.ledger.probeMountSpecs(h.port, h.plane)
-    assert.deepEqual(h.sent, [], 'Phase-0 owns the root')
-    h.ledger.openRootSpecProbe()
+    assert.deepEqual(h.sent, [], 'a closed root is never probed')
+    h.ledger.openRootSpecProbe([])
     await h.ledger.probeMountSpecs(h.port, h.plane)
     const plan = mountedOnlySpecProbePlan([''])
     assert.deepEqual(
@@ -455,14 +454,5 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
     )
     const [row] = rowsOf(h.plane)
     assert.equal(row!.pathTemplate, '/items')
-    // Only a row citing a document served on the target's own origin is a Phase-0 find.
-    const cites = (sourceFile: string) =>
-      phase0ServedSpecOn(
-        [{ ...row!, sourceFile, opKey: '', line: 1, guardChain: [], paramSlots: [] }],
-        `${TARGET}/app-ctx/`,
-      )
-    assert.equal(cites(`${TARGET}/openapi.json`), true)
-    assert.equal(cites('http://127.0.0.2:9/openapi.json'), false)
-    assert.equal(cites('docs/openapi.json'), false)
   })
 })
