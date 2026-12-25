@@ -193,6 +193,19 @@ export type MissInspection =
     }
   | { readonly kind: 'unavailable'; readonly dbPath: string; readonly detail: string }
 
+/**
+ * A cell's verdict: a score, an infra fault, or `budget`: a complete scan that spent its `--budget-usd` before it found
+ * anything. That is no crash and no hold, and its spend is known (`null` only when the summary named none).
+ */
+export type CellOutcome =
+  | InfraVerdict<CellScore>
+  | {
+      readonly kind: 'inconclusive'
+      readonly fault: 'budget'
+      readonly detail: string
+      readonly spentUsd: number | null
+    }
+
 export interface GauntletCell {
   readonly caseId: string
   readonly variant: GauntletVariant
@@ -203,7 +216,7 @@ export interface GauntletCell {
   readonly provenance: GauntletProvenance
   readonly repo: RepoStats | null
   readonly wallMs: number
-  readonly outcome: InfraVerdict<CellScore>
+  readonly outcome: CellOutcome
   /** Live missed vulnerable cell: why its proofs were rejected; `null` when the cell was not inspected. */
   readonly missInspection: MissInspection | null
 }

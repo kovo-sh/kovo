@@ -25,6 +25,7 @@ import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
 import { principalLineage } from '../transport/broker-jar-types.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { Grant } from '../transport/broker.ts'
+import { attachCdpWitnessBus } from './browser-witness-cdp.ts'
 import { attachCrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import {
@@ -295,12 +296,18 @@ export async function openCrossSiteBrowserSession(
       dispose: opened => opened.close(),
     })
     forbidRouting(page)
-    const witness = await attachCrossSiteCdpWitness(context, page, { kind: 'unarmed' })
+    const browserContextId = randomUUID()
+    // No persona custody compares this read's cookie values: the witness hashes them under a key nobody keeps.
+    const valueKey = randomBytes(32)
+    const bus = await attachCdpWitnessBus(context, page, browserContextId, v =>
+      crossSiteCookieHmac(valueKey, v),
+    )
+    const witness = await attachCrossSiteCdpWitness(bus, { kind: 'unarmed' })
     req.signal.throwIfAborted()
     await page.goto(`${origin.origin}/`, { waitUntil: 'load' })
     return {
       kind: 'open',
-      browserContextId: randomUUID(),
+      browserContextId,
       canaryOrigin: origin.origin,
       page,
       witness,
@@ -475,6 +482,9 @@ export async function runCrossSiteRead(
         kind: 'unavailable',
         reason: `cors_probe_canary_origin_mismatch: page ran on ${r.origin}, not ${canary.origin}`,
       }
+    // The read's CDP events may trail its settled promise: the cookies are read once its request settled.
+    await session.witness.drain(req.signal)
+    req.signal.throwIfAborted()
     const attachedCookies = attachedCookiesFor(session.witness, target.href)
     if (!r.ok)
       return { kind: 'blocked', detail: r.detail, seededCookies: seeds.length, attachedCookies }

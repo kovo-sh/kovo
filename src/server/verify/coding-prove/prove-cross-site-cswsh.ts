@@ -79,6 +79,10 @@ export function cswshRoundTraffic(
         // Requests past the recorder's ceiling were never kept: each is one the host clock cannot place.
         unplaced += log.omitted
         break
+      case 'incomplete':
+        // A popup or frame nobody witnessed: what it sent is just as unplaceable.
+        unplaced += log.gaps.length
+        break
       default:
         assertNever(log, 'CrossSiteWireLog')
     }

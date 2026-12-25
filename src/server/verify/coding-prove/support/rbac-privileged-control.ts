@@ -39,7 +39,9 @@ function controlFaultOf(
 }
 
 /**
- * The round's first `control` arm when every one is misordered and no `privilegedControl` slot is bound, else `null`.
+ * The round's first pre-probe `control` arm when every one is misordered and no `privilegedControl` slot is bound, else
+ * `null`. A `control` recorded after the probe is no arm of the pair: a universal round's tenancy candidate sends its
+ * refuters there (the prober's own listing, `tactics/causal-refuters.ts`), and the kernel's K3 order credits none of them.
  * Tenant-wide only: a `resource_scoped_rbac` control is an equal-rank peer and never reads this order.
  */
 export function misorderedControlOf<E extends RecordedProveExchange>(
@@ -49,7 +51,7 @@ export function misorderedControlOf<E extends RecordedProveExchange>(
 ): MisorderedControl<E> | null {
   if (exchanges.some(e => e.roleTag === 'privilegedControl')) return null
   const faults = exchanges
-    .filter(e => e.roleTag === 'control')
+    .filter(e => e.roleTag === 'control' && e.seq < probe.seq)
     .map(control => ({ control, fault: controlFaultOf(control, probe, outranks) }))
   const [first] = faults
   if (!first || first.fault === null || faults.some(f => f.fault === null)) return null
