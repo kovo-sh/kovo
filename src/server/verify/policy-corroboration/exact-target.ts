@@ -26,7 +26,7 @@ type QueryPair = readonly [name: string, value: string]
 
 /** What the arguments of a request say about its object (host mints left out). */
 export type TargetArguments =
-  /** A multiplexed call: `ProbedObject` already holds its decoded arguments. */
+  /** A multiplexed call: `ProbedObject` holds its decoded arguments, or is `path` when they cannot be decoded in full. */
   | { readonly kind: 'protocol' }
   | {
       readonly kind: 'request'
@@ -113,20 +113,20 @@ function pathCarriesId(path: string, declaredTemplates: readonly string[]): bool
 }
 
 /**
- * Whether a posted path (its query as written, no protocol suffix) names the target. An object named in decoded RPC
- * arguments, or a post whose path is a template, is never the same one. `declaredTemplates`: the run's known routes of the
- * target's origin and method.
+ * Whether a posted path (its query as written, no protocol suffix) names the target. An object named in RPC arguments
+ * (decoded or not), or a post whose path is a template, is never the same one. `declaredTemplates`: the run's known routes
+ * of the target's origin and method.
  */
 export function targetNamedBy(
   { path, object, args }: ExactTarget,
   posted: string,
   declaredTemplates: readonly string[],
 ): boolean {
-  if (object.kind === 'args' && object.key !== NO_ARGS_KEY) return false
   if (posted.split('?')[0] !== path.split('?')[0]) return false
   switch (args.kind) {
     case 'protocol':
-      return true
+      // Arguments the host cannot decode in full may name any object, so only a call proven to carry none is named.
+      return object.kind === 'args' && object.key === NO_ARGS_KEY
     case 'request': {
       const stated = queryPairsOf(posted)
       const agrees = ([name]: QueryPair): boolean =>
