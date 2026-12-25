@@ -18,7 +18,6 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
-import { liveExecWitnessOf } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import type {
   LiveNavCustody,
   ScopedLivePage,
@@ -110,7 +109,7 @@ describe('live lease arms every window with the host C-8 binding (real Chromium,
   }
 
   const sealOf = async (custody: LiveNavCustody) => {
-    const witness = liveExecWitnessOf(custody)
+    const witness = custody.execWitness()
     assert.equal(witness.kind, 'armed')
     if (witness.kind !== 'armed') throw new Error('unarmed')
     return witness.seal()

@@ -18,9 +18,7 @@ import {
 } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
 import {
   LiveExecAttestation,
-  liveExecWitnessOf,
 } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
-import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { tearDownLivePage } from '../src/server/boundary/browser/scoped-browser-live-page-teardown.ts'
 import { readBeforeAbort } from '../src/server/boundary/browser/page-read-deadline.ts'
 
@@ -101,9 +99,7 @@ describe('live-page witness seal deadline + guaranteed teardown', () => {
     const { page, reads } = wedgedPage()
     const lease = armedLease(new AbortController().signal)
     await lease.attach(page)
-    const custody = {} as LiveNavCustody
-    lease.register(custody)
-    const witness = liveExecWitnessOf(custody)
+    const witness = lease.witness()
     assert.equal(witness.kind, 'armed')
 
     const { steps, ran, lifetime, closed } = recordingSteps(() => lease.sealBeforeClose())
@@ -126,10 +122,8 @@ describe('live-page witness seal deadline + guaranteed teardown', () => {
     const owner = new AbortController()
     const lease = armedLease(owner.signal)
     await lease.attach(page)
-    const custody = {} as LiveNavCustody
-    lease.register(custody)
     owner.abort()
-    const witness = liveExecWitnessOf(custody)
+    const witness = lease.witness()
     if (witness.kind !== 'armed') assert.fail('lease must be armed')
     const snap = await witness.seal()
     assert.deepEqual(reads, [])

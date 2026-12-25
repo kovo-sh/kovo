@@ -236,8 +236,8 @@ const fakePage = {
 } as unknown as PlaywrightLivePage
 
 /** A lease's host-only custody double (a script page with no driven action beyond its entry `goto`). */
-export const custodyDouble = (): LiveNavCustody =>
-  Object.freeze({ actions: () => Object.freeze([]) }) as unknown as LiveNavCustody
+export const custodyDouble = (execWitness: LiveNavCustody['execWitness']): LiveNavCustody =>
+  Object.freeze({ actions: () => Object.freeze([]), execWitness }) as unknown as LiveNavCustody
 
 /** A script-recorded armed visit of `/feed`. */
 export interface ManualVisit {
@@ -297,6 +297,8 @@ export async function liveRound(
   taint: (lease: LiveExecAttestation, nonce: string) => Promise<void> | void = () => undefined,
   opts: {
     readonly credentialOf?: CredentialOf
+    /** `false`: the WireTap recorded no response for the live entry document. */
+    readonly entryAnswered?: boolean
     /** The host pre-write twin: `silent` (clean), `fired` (executed pre-write) or `missing` (never captured). */
     readonly twin?: 'silent' | 'fired' | 'missing'
     /** Configured personas the sweep may drive (every one reads `/feed` before the write). */
@@ -355,12 +357,18 @@ export async function liveRound(
       sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
     })
     await lease.attach(fakePage)
-    const custody = custodyDouble()
-    lease.register(custody)
+    const custody = custodyDouble(() => lease.witness())
     await withLiveWitnessEntry(state, async (_p, _c, op) => op())(v, custody, async () => {
       lease.noteUrl(new URL(FEED))
       lease.noteScriptNavigation()
-      lease.noteRootDocument(FEED, 200, `doc-live-${v}`)
+      if (opts.entryAnswered !== false)
+        lease.noteRootDocument({
+        url: FEED,
+        status: 200,
+        exchangeRef: `doc-live-${v}`,
+        redirect: null,
+        respondedAtMs: Date.now(),
+      })
       lease.noteCommitted(FEED)
       attestor.execute()
       await taint(lease, mint.nonce)

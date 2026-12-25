@@ -17,13 +17,10 @@
  * scripts a lease runs are the host's own (WireTap guards, this attestor's shim). A tainted witness is never a
  * cross-principal stored-execution witness; the verify layer rejects it before the kernel.
  *
- * Witnesses are looked up by the lease's host-only {@link LiveNavCustody} (never handed to a script); a custody no
- * real lease armed reads `unarmed` (fail closed: no witness, no confirmation).
+ * The witness is read through the lease's host-only `LiveNavCustody.execWitness` (never handed to a script); a page no
+ * live lease backs answers {@link NO_LIVE_LEASE} (fail closed: no witness, no confirmation).
  */
-import type {
-  RuntimeBrowserAttestation,
-  RuntimeBrowserDocumentLoad,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeBrowserAttestation } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PlaywrightLivePage as Page } from './launch.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import {
@@ -31,10 +28,13 @@ import {
   type ShortAliasHostExecutionAttestor,
   type ScopedBrowserVisitHelpers,
 } from './scoped-browser-isolated-visit.ts'
-import type { LiveNavCustody } from './scoped-browser-live-page-types.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
 import { readBeforeAbort } from './page-read-deadline.ts'
-import { documentHopOf } from './wire-tap-document-load.ts'
+import {
+  DocumentNavigationLog,
+  type DocumentNavigationFact,
+  type RootDocumentResponse,
+} from './browser-session-hydration.ts'
 
 /** One script-surface channel that carried (or could rewrite requests to carry) an armed nonce into the lease. */
 export type LiveScriptTaint =
@@ -48,7 +48,7 @@ export type LiveWitnessUnarmedReason =
   | 'no_minted_nonce'
   /** The page exposed no CDP channel or the host binding install failed. */
   | 'binding_install_failed'
-  /** No live lease armed this custody (a structural custody never reaches a witness). */
+  /** No live lease backs the page ({@link NO_LIVE_LEASE}). */
   | 'no_live_lease'
 
 /** Host facts of one armed live lease at seal time (host-only; minted plaintext never leaves the host). */
@@ -62,8 +62,8 @@ export interface LiveExecWitnessSnapshot {
   readonly finalUrl: string | null
   /** Root navigations the script drove (`goto` / `reload`). */
   readonly scriptNavigations: number
-  /** The last brokered root document Chromium committed; `null` = none recorded. */
-  readonly documentLoad: RuntimeBrowserDocumentLoad | null
+  /** Every brokered root document of the lease, in wire order (a later load never overwrites an earlier one). */
+  readonly documents: readonly DocumentNavigationFact[]
   /** The live page's rendered markup at seal time; `null` = the page was closed or its markup unreadable. */
   readonly domHtml: string | null
   readonly taints: readonly LiveScriptTaint[]
@@ -73,13 +73,11 @@ export type LiveExecWitness =
   | { readonly kind: 'armed'; readonly seal: () => Promise<LiveExecWitnessSnapshot> }
   | { readonly kind: 'unarmed'; readonly reason: LiveWitnessUnarmedReason }
 
-/** Host-only witness registry keyed by the lease's custody object (dropped with the lease). */
-const WITNESS_OF_CUSTODY = new WeakMap<LiveNavCustody, LiveExecWitness>()
-
-/** The execution witness a live lease armed for `custody`; a custody no lease registered reads `unarmed`. */
-export function liveExecWitnessOf(custody: LiveNavCustody): LiveExecWitness {
-  return WITNESS_OF_CUSTODY.get(custody) ?? { kind: 'unarmed', reason: 'no_live_lease' }
-}
+/** The witness of a page no live lease backs (a Mode 2 cross-site page): never armed. */
+export const NO_LIVE_LEASE: LiveExecWitness = Object.freeze({
+  kind: 'unarmed',
+  reason: 'no_live_lease',
+})
 
 /** The URL parts of `url` carrying any of `nonces` (exact plaintext: only host handle substitution produces it). */
 function taintedUrlParts(url: URL, nonces: readonly string[]): LiveScriptTaint[] {
@@ -93,7 +91,7 @@ function taintedUrlParts(url: URL, nonces: readonly string[]): LiveScriptTaint[]
 
 /**
  * The script-surface taint ledger + C-8 attestor of one live lease. Built before the root page exists; `attach` arms
- * the root page before its first `goto`, `register` exposes the witness under the lease's custody.
+ * the root page before its first `goto`, `witness` is what the lease's custody hands the verify layer.
  */
 export class LiveExecAttestation {
   readonly #nonces: readonly string[]
@@ -101,7 +99,7 @@ export class LiveExecAttestation {
   readonly #taints: LiveScriptTaint[] = []
   readonly #committed: string[] = []
   #scriptNavigations = 0
-  #documentLoad: RuntimeBrowserDocumentLoad | null = null
+  readonly #documents: DocumentNavigationLog
   #unarmed: LiveWitnessUnarmedReason | null
   #page: Page | null = null
   /** Every window of the lease the binding was installed on (root + popups), with its install outcome. */
@@ -129,6 +127,7 @@ export class LiveExecAttestation {
   }) {
     const { nonces, helpers } = deps
     this.#scrub = deps.scrub
+    this.#documents = new DocumentNavigationLog(deps.scrub)
     this.#signal = deps.signal
     this.#sealDeadlineMs = deps.sealDeadlineMs
     this.#nonces = Object.freeze([...nonces])
@@ -149,7 +148,11 @@ export class LiveExecAttestation {
   async attach(page: Page): Promise<void> {
     if (this.#attestor === null) return
     this.#page = page
-    if (!(await this.#install(this.#attestor, page))) this.#unarmed = 'binding_install_failed'
+    if (!(await this.#install(this.#attestor, page))) {
+      this.#unarmed = 'binding_install_failed'
+      return
+    }
+    await this.#documents.attach(page)
   }
 
   /**
@@ -190,14 +193,12 @@ export class LiveExecAttestation {
     return entry.done
   }
 
-  /** Expose this lease's witness under its host-only custody. */
-  register(custody: LiveNavCustody): void {
+  /** This lease's witness (`LiveNavCustody.execWitness`); every reader shares the one memoized seal. */
+  witness(): LiveExecWitness {
     const attestor = this.#attestor
-    const witness: LiveExecWitness =
-      this.#unarmed !== null || attestor === null
-        ? { kind: 'unarmed', reason: this.#unarmed ?? 'no_minted_nonce' }
-        : { kind: 'armed', seal: () => (this.#sealed ??= this.#seal(attestor)) }
-    WITNESS_OF_CUSTODY.set(custody, witness)
+    return this.#unarmed !== null || attestor === null
+      ? { kind: 'unarmed', reason: this.#unarmed ?? 'no_minted_nonce' }
+      : { kind: 'armed', seal: () => (this.#sealed ??= this.#seal(attestor)) }
   }
 
   /** Seal an armed witness while its page is still open (the lease's teardown runs this before closing Chromium). */
@@ -250,18 +251,9 @@ export class LiveExecAttestation {
     this.#committed.push(this.#scrub(url))
   }
 
-  /**
-   * The WireTap brokered a root document Chromium commits, recorded under `exchangeRef` (`null` = no run recorder: the
-   * hop then carries no exchange id, never a fabricated one).
-   */
-  noteRootDocument(rawUrl: string, status: number, exchangeRef: string | null): void {
-    const url = this.#scrub(rawUrl)
-    this.#documentLoad = Object.freeze({
-      url,
-      finalUrl: url,
-      status,
-      hops: Object.freeze([Object.freeze(documentHopOf(url, status, exchangeRef))]),
-    })
+  /** The WireTap brokered a root-document response (redirect hops included), before Chromium is fulfilled with it. */
+  noteRootDocument(response: RootDocumentResponse): void {
+    this.#documents.noteResponse(response)
   }
 
   /**
@@ -334,7 +326,7 @@ export class LiveExecAttestation {
       committedUrls: Object.freeze([...this.#committed]),
       finalUrl,
       scriptNavigations: this.#scriptNavigations,
-      documentLoad: this.#documentLoad,
+      documents: this.#documents.facts(),
       domHtml,
       taints: Object.freeze([...this.#taints]),
     })
