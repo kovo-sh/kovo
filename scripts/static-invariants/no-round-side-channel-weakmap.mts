@@ -21,9 +21,7 @@ import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invarian
 const SCOPE = 'src/server/verify/coding-prove'
 
 /** Shrink-only `file:map` pins of the core side channels being retired (target: empty). */
-const RETIRING: readonly string[] = [
-  'prove-read-observe.ts:preProbeObserve',
-]
+const RETIRING: readonly string[] = ['prove-read-observe.ts:preProbeObserve']
 
 /** Shrink-only `file:map` pins of the round-keyed, module-private family memos. */
 const ROUND_MEMOS: readonly string[] = [

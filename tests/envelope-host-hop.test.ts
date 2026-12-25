@@ -72,8 +72,7 @@ function commit(state: RoundState, channel: Channel, method = 'GET', handles: st
     }) as RecordedProveExchange
   if (channel === 'cdp_observed') return commitRoundExchange(core, state, { channel, build })
   const order = { sentOrder: nextHostTick(state), doneOrder: nextHostTick(state) }
-  if (channel === 'handshake')
-    return commitRoundExchange(core, state, { channel, build, ...order })
+  if (channel === 'handshake') return commitRoundExchange(core, state, { channel, build, ...order })
   const sender = { persona: 'alice', usedHandles: new Set(handles), roleTag: null }
   return channel === 'ws'
     ? commitRoundExchange(core, state, {
