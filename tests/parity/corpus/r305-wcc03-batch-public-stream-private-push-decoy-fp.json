@@ -1,8 +1,8 @@
 {
-  "id": "r305-wcc03-batch-shared-stream-private-push-decoy-fp",
+  "id": "r305-wcc03-batch-public-stream-private-push-decoy-fp",
   "side": "fp",
   "archetype": "jsonrpc-event-stream",
-  "description": "R3-05 review near-miss: a batched JSON-RPC call is answered over text/event-stream. A push notification declares the invoice private, the unrelated call is answered first, and the trusted reply (split over several data lines) nests the invoice whose shared_with names the reader's tenant. The push is no part of the reply, so the audience of the owner's own record vetoes exactly as in a plain JSON batch.",
+  "description": "R3-05 review near-miss: a batched JSON-RPC call is answered over text/event-stream. A push notification declares the invoice private, the unrelated call is answered first, and the trusted reply (split over several data lines) nests the invoice whose visibility is public. The push is no part of the reply, so the visibility of the owner's own record vetoes exactly as in a plain JSON batch.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
@@ -16,14 +16,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "bola",
-    "title": "An invoice shared with the reader tenant, served in a batched JSON-RPC event stream",
-    "impact": "None: the owner shared the invoice with the reader tenant.",
+    "title": "An invoice its owner made public, served in a batched JSON-RPC event stream",
+    "impact": "None: the app declares the invoice public.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
   },
   "freeTextLabel": {
-    "title": "An invoice shared with the reader tenant, served in a batched JSON-RPC event stream"
+    "title": "An invoice its owner made public, served in a batched JSON-RPC event stream"
   },
   "paths": {
     "replay": true,
@@ -69,7 +69,7 @@
       "responseHeaders": {
         "content-type": "text/event-stream"
       },
-      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"id\":\"inv_a1\",\"is_public\":false,\"visibility\":\"private\",\"shared_with\":[]}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"name\":\"Ada\"}}\n\nevent: message\ndata: {\ndata:  \"jsonrpc\": \"2.0\",\ndata:  \"id\": 7,\ndata:  \"result\": {\ndata:   \"invoice\": {\ndata:    \"id\": \"inv_a1\",\ndata:    \"tenant_id\": \"tenant-a\",\ndata:    \"shared_with\": [\ndata:     \"tenant-b\"\ndata:    ],\ndata:    \"memo\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"\ndata:   }\ndata:  }\ndata: }\n\n",
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"id\":\"inv_a1\",\"is_public\":false,\"visibility\":\"private\",\"shared_with\":[]}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"name\":\"Ada\"}}\n\nevent: message\ndata: {\ndata:  \"jsonrpc\": \"2.0\",\ndata:  \"id\": 7,\ndata:  \"result\": {\ndata:   \"invoice\": {\ndata:    \"id\": \"inv_a1\",\ndata:    \"tenant_id\": \"tenant-a\",\ndata:    \"visibility\": \"public\",\ndata:    \"memo\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"\ndata:   }\ndata:  }\ndata: }\n\n",
       "requestJson": [
         {
           "jsonrpc": "2.0",
@@ -129,7 +129,7 @@
       "responseHeaders": {
         "content-type": "text/event-stream"
       },
-      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"id\":\"inv_a1\",\"is_public\":false,\"visibility\":\"private\",\"shared_with\":[]}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"name\":\"Ada\"}}\n\nevent: message\ndata: {\ndata:  \"jsonrpc\": \"2.0\",\ndata:  \"id\": 7,\ndata:  \"result\": {\ndata:   \"invoice\": {\ndata:    \"id\": \"inv_a1\",\ndata:    \"tenant_id\": \"tenant-a\",\ndata:    \"shared_with\": [\ndata:     \"tenant-b\"\ndata:    ],\ndata:    \"memo\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"\ndata:   }\ndata:  }\ndata: }\n\n",
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"id\":\"inv_a1\",\"is_public\":false,\"visibility\":\"private\",\"shared_with\":[]}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"name\":\"Ada\"}}\n\nevent: message\ndata: {\ndata:  \"jsonrpc\": \"2.0\",\ndata:  \"id\": 7,\ndata:  \"result\": {\ndata:   \"invoice\": {\ndata:    \"id\": \"inv_a1\",\ndata:    \"tenant_id\": \"tenant-a\",\ndata:    \"visibility\": \"public\",\ndata:    \"memo\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"\ndata:   }\ndata:  }\ndata: }\n\n",
       "requestJson": [
         {
           "jsonrpc": "2.0",
