@@ -18,7 +18,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -29,11 +28,8 @@ import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner
 import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
-import { fromTest } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 

@@ -53,7 +53,7 @@ import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
 import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
-import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 

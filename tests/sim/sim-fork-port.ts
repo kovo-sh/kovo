@@ -5,20 +5,18 @@
  */
 import type { HostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { RunForkSource } from '../../src/server/engine/live-bootstrap.ts'
+import type { ForkUnavailable } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
 import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type {
   LabForkPort,
   LabForkUniverse,
 } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
-import {
-  checkoutFaultOf,
-  type LabForkFault,
-} from '../../src/server/runtime/lab/lab-s0-forkability.ts'
+import { checkoutFaultOf } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { forkableAtS0 } from '../helpers/forkable-at-s0.ts'
 import type { LoopbackSimTarget } from './sim-transport.ts'
 import type { RecordsApp } from './synth-records-twin.ts'
-import { NO_WARM_RESET, pooledFork } from '../helpers/fork-db-ports.ts'
+import { pooledFork } from '../helpers/fork-db-ports.ts'
 
 /** What the simulated engine does with a fork. */
 export type SimForkBehavior =
@@ -26,7 +24,7 @@ export type SimForkBehavior =
   /** Every prewarm and checkout is refused. */
   | {
       readonly kind: 'unavailable'
-      readonly reason: Extract<LabForkFault, 'fork_peers_unreachable'>
+      readonly reason: Extract<ForkUnavailable['reason'], 'fork_peers_unreachable'>
     }
   /** Every boot takes `bootMs` of the run's clock. */
   | { readonly kind: 'slow_boot'; readonly bootMs: number }

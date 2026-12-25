@@ -18,14 +18,12 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import {
   EngineArgvExitError,
   runEngineArgv,
@@ -46,9 +44,7 @@ import {
   copyIntoLabVolumeClone,
   LabVolumeCloneError,
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
-import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
-import { cloneLabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-launch.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import {
   CANNED_OK,
@@ -56,7 +52,7 @@ import {
   withForkIngress,
   loopbackApp,
 } from './helpers/fork-ingress-engine.ts'
-import { fromTest, listenDisposable } from './helpers/disposable.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
