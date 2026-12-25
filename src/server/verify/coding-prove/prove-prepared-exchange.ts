@@ -12,7 +12,7 @@ import type { HopSecretDraw, HopWireForm } from './prove-hop-vault-secrets.ts'
 import type { HopDbPreWindow } from './prove-host-dispatch-db.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import type { ProveWireBody } from './prove-wire-body.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
 
 /** One `kovo.http` request resolved for the wire (handles substituted, scope pinned) but not yet sent. */
 export interface PreparedExchange {

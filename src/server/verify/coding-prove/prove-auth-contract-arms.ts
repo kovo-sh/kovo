@@ -37,7 +37,7 @@ import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 /** Auxiliary choreography tag: the kernel reads host arms in its window, never as the round's probe or control. */
 const HOST_ARM_ROLE_TAG = 'setup'

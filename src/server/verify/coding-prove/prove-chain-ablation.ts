@@ -29,11 +29,8 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
-import {
-  mapProveWireBodyText,
-  proveWireBodyRequestText,
-  type ProveWireBody,
-} from './prove-wire-body.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
+import { mapProveWireBodyText, proveWireBodyRequestText } from './prove-recorded-wire-body.ts'
 
 /** Live counter: a decoy-first chain ablation control reached the wire before its real request. */
 const CHAIN_ABLATION_SENT_COUNTER = 'coding_prove.chain_ablation_sent'

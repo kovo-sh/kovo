@@ -24,6 +24,9 @@ import {
   exactScrubbedWireView,
 } from '../../boundary/transport/broker-exact-wire-view.ts'
 import {
+  capturedBodyText,
+  octetFaithfulResponseBody,
+  readCompleteBrokerBody,
   responseBinaryCustodyOf,
   responseCredentialAttestationOf,
   responseEgressAttestationOf,
@@ -32,11 +35,6 @@ import {
   responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
-import {
-  capturedBodyText,
-  readCompleteBrokerBody,
-} from '../../boundary/transport/broker-captured-body.ts'
-import { octetFaithfulResponseBody } from '../../boundary/transport/broker-octet-text.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import {
   recordedRequestBody,

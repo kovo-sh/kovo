@@ -26,7 +26,7 @@ import {
   type BindingStep,
 } from '../src/server/kernel/invariants/impact-step-binding.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 
 /** Non-UTF-8 upload bytes carrying the id `7741` inside the file. */
 const PNG = Buffer.from([

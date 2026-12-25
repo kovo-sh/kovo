@@ -6,6 +6,7 @@
  */
 import type { LiveExecWitness } from './scoped-browser-live-attest.ts'
 import type { PlaywrightLivePage as Page, PlaywrightLocator as Locator } from './launch.ts'
+import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
@@ -336,7 +337,7 @@ export interface LivePageRequest {
   /** Host-minted nonces the passive dialog observer watches for (`dialog_nonce_seen` diagnostics only). */
   readonly dialogNonces: readonly string[]
   /** Run exchange recorder (host fact log) every brokered page exchange persists through; `null` = no run store. */
-  readonly onExchange: ((exchange: BrokerExchangeResult) => string) | null
+  readonly onExchange: VisitExchangeSink | null
   /** Grant-level egress scrub layered over the page's own secret redaction. */
   readonly scrub: (text: string) => string
   readonly entry: LivePageEntry

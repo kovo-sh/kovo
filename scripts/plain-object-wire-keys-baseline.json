@@ -228,18 +228,6 @@
         ]
       }
     ],
-    "src/server/boundary/transport/broker-origin-remap.ts": [
-      {
-        "symbol": "GrantLoopbackOriginRemap.#requestHeaders",
-        "binding": "out",
-        "uses": [
-          "out[name] =",
-          "out[name] =",
-          "out[name] =",
-          "out[name] ="
-        ]
-      }
-    ],
     "src/server/boundary/transport/broker-request-send.ts": [
       {
         "symbol": "attestedAnonReplayHeaders",

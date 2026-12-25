@@ -77,8 +77,8 @@ test('rendered visits are host fact-log stamped and reach the role-denial ledger
     requestHeaders: {},
     responseHeaders: {},
   })
-  const ownerId = recorder.record(visit('owner', 200))
-  const viewerId = recorder.record(visit('viewer', 403))
+  const ownerId = recorder.record(visit('owner', 200), null)
+  const viewerId = recorder.record(visit('viewer', 403), null)
   assert.equal(factLog.getExchange(ownerId)?.seq, 2)
   assert.equal(factLog.getExchange(viewerId)?.seq, 3)
   assert.equal(factLog.getExchange(viewerId)?.actor, 'viewer')
@@ -97,9 +97,10 @@ test('a hop with an absent or clipped request-body projection is never a host fa
     persist: () => `ex_${(n += 1)}`,
     roleDenialLedger: ledger,
   })
-  const absent = recorder.record(visit('viewer', 403, { reqBody: undefined }))
+  const absent = recorder.record(visit('viewer', 403, { reqBody: undefined }), null)
   const clipped = recorder.record(
     visit('viewer', 403, { method: 'POST', reqBody: { text: 'a', wireBytes: 9, truncated: true } }),
+    null,
   )
   assert.equal(factLog.getExchange(absent), undefined)
   assert.equal(factLog.getExchange(clipped), undefined)
@@ -107,6 +108,7 @@ test('a hop with an absent or clipped request-body projection is never a host fa
   // Anonymous visits are recorded as host facts but never ledger evidence (neither fed nor counted).
   const anon = recorder.record(
     visit('anon', 200, { personaHandle: null, wireCredentialProvenance: undefined }),
+    null,
   )
   assert.equal(factLog.getExchange(anon)?.actor, null)
   assert.equal(recorder.dropped, 2)

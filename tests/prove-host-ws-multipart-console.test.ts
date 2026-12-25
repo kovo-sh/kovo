@@ -43,6 +43,9 @@ import {
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { bodyDigestOf } from '../src/server/verify/coding-prove/prove-http-body.ts'
+import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
+import { sealedBodyOf } from './helpers/multipart-wire.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -148,10 +151,12 @@ function loopbackSend(
   req: RuntimeHttpRequest,
   signal: AbortSignal,
 ): Promise<RuntimeHttpResponse> {
+  const headers: Record<string, string> = { ...(req.headers ?? {}), 'x-persona': persona }
+  const body = sealedBodyOf(req, headers)
   return fetch(req.url, {
     method: req.method,
-    headers: { ...(req.headers ?? {}), 'x-persona': persona },
-    ...(req.body !== undefined ? { body: req.body } : {}),
+    headers,
+    ...(body !== undefined ? { body: new Uint8Array(body) } : {}),
     redirect: 'manual',
     signal,
   }).then(async res => ({
@@ -468,13 +473,13 @@ test('broker refusals are catchable script errors and surface a structured reaso
   }
 })
 
-test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized and file-path parts fail closed', async t => {
+test('multipart and bodyBase64 bodies (non-UTF-8 too) arrive byte-exact; oversized and file-path parts fail closed', async t => {
   const lb = await startHttpLoopback(t)
   try {
     const host = hostFor(lb.origin)
-    // UTF-8-valid binary-ish payload: NUL, control bytes, multi-byte code points.
+    // NUL, control bytes, multi-byte code points, then bytes that are not valid UTF-8.
     const payload = Buffer.from([
-      0x00, 0x01, 0x7f, 0x0a, 0x0d, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0x41,
+      0x00, 0x01, 0x7f, 0x0a, 0x0d, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0x41, 0x89, 0xff,
     ])
     const out = await host.runExploreScript({
       args: { b64: payload.toString('base64') },
@@ -496,7 +501,8 @@ test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized an
     assert.ok(boundary, form.contentType)
     const expected = Buffer.concat([
       Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\nquarterly "report"\r\n` +
+        `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n` +
+          'Content-Type: text/plain; charset=utf-8\r\n\r\nquarterly "report"\r\n' +
           `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="notes.bin"\r\n` +
           'Content-Type: application/octet-stream\r\n\r\n',
       ),
@@ -509,15 +515,13 @@ test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized an
     assert.equal(form.sha256, sha256(expected), 'multipart bytes are exact on the wire')
     assert.equal(raw.contentType, 'application/octet-stream')
     assert.equal(raw.sha256, sha256(payload), 'bodyBase64 bytes are exact on the wire')
-    // Transcript metadata is a digest, never the raw body.
-    assert.deepEqual(out.exchanges[1]!.requestBody, {
-      bytes: payload.length,
-      sha256: sha256(payload),
-    })
+    // Transcript metadata covers the recorded transcript (binary bytes as a content digest), never the raw body.
+    const transcript = proveWireBodyTranscript({ bodyBase64: payload.toString('base64') })
+    assert.ok(transcript.includes(sha256(payload)))
+    assert.deepEqual(out.exchanges[1]!.requestBody, bodyDigestOf(transcript))
 
     const refused = await host.runExploreScript({
       args: {
-        notUtf8: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]).toString('base64'),
         huge: Buffer.alloc(PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes + 1, 0x61).toString('base64'),
       },
       script: `
@@ -525,8 +529,6 @@ test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized an
         const tryIt = async req => {
           try { await kovo.http('alice', { method: 'POST', url: '/upload/x', ...req }) } catch (e) { codes.push(e.reasonCode) }
         }
-        await tryIt({ bodyBase64: kovo.args.notUtf8 })
-        await tryIt({ multipart: [{ name: 'f', base64: kovo.args.notUtf8 }] })
         await tryIt({ bodyBase64: kovo.args.huge })
         await tryIt({ multipart: [{ name: 'f', path: '/etc/hosts' }] })
         await tryIt({ bodyBase64: 'not base64!' })
@@ -537,8 +539,6 @@ test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized an
     })
     assert.equal(refused.ok, true, JSON.stringify(refused.error))
     assert.deepEqual(refused.returnValue, [
-      'binary_body_requires_byte_transport',
-      'binary_body_requires_byte_transport',
       'request_body_too_large',
       'invalid_multipart',
       'invalid_base64',

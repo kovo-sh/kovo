@@ -23,6 +23,7 @@ import {
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
 import {
+  octetFaithfulResponseBody,
   responseBinaryCustodyOf,
   responseCredentialAttestationOf,
   responseEgressAttestationOf,
@@ -31,7 +32,6 @@ import {
   responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
-import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-text.ts'
 import { personaRoutingHeaders } from '../boundary/custody/vault-secret-needles.ts'
 import { exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'

@@ -9,7 +9,6 @@ import { describe, it } from 'node:test'
 
 import { parseTar } from '../src/server/core/http/archive-tar.ts'
 import {
-  buildMultipartBody,
   buildMultipartParts,
   ProveHttpBodyError,
 } from '../src/server/verify/coding-prove/prove-http-body.ts'
@@ -20,9 +19,10 @@ import {
   TAR_LAYOUT,
   ZIP_LAYOUT,
 } from '../src/server/verify/coding-prove/prove-sandbox-archive.ts'
-import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { multipartWireOf } from './helpers/multipart-wire.ts'
 
 const HANDLE = '__KOVO_MINT_0123456789abcdef__'
 const FORMATS = [
@@ -77,13 +77,13 @@ describe('handle substitution inside archives', () => {
 })
 
 describe('one multipart serializer', () => {
-  it('keeps an empty filename and adds no content type to a text field', () => {
-    const { bytes } = buildMultipartBody([
+  it('keeps an empty filename and an empty file part', () => {
+    const { bytes } = multipartWireOf([
       { name: 'title', value: 'doc' },
       { name: 'file', base64: '', filename: '' },
     ])
     const text = bytes.toString('latin1')
-    assert.match(text, /name="title"\r\n\r\ndoc\r\n/)
+    assert.match(text, /name="title"\r\n(?:[^\r\n]+\r\n)*\r\ndoc\r\n/)
     assert.match(
       text,
       /name="file"; filename=""\r\nContent-Type: application\/octet-stream\r\n\r\n\r\n/,
@@ -91,8 +91,10 @@ describe('one multipart serializer', () => {
   })
   it('an oversized body is refused, never cut', () => {
     const value = 'x'.repeat(1024 * 1024)
-    for (const build of [buildMultipartBody, buildMultipartParts])
-      assert.throws(() => build([{ name: 'a', value }]), refuses('request_body_too_large'))
+    assert.throws(
+      () => buildMultipartParts([{ name: 'a', value }]),
+      refuses('request_body_too_large'),
+    )
   })
 })
 

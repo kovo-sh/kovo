@@ -10,7 +10,6 @@ import {
   sealWireRequestBody,
 } from '../src/server/boundary/transport/broker-wire-body.ts'
 import {
-  buildMultipartBody,
   buildMultipartParts,
   canonicalBodyBase64,
   ProveHttpBodyError,
@@ -24,6 +23,7 @@ import type { BrokerWebsocketRequest } from '../src/server/boundary/transport/br
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
+import { multipartWireOf } from './helpers/multipart-wire.ts'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
 
@@ -43,10 +43,6 @@ test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byt
   assert.ok(staged.kind === 'bytes', 'binary parts seal as raw bytes')
   assert.ok(staged.wireBytes.includes(PNG), 'PNG magic + high bytes arrive unmodified')
   assert.match(headers['content-type'] ?? '', /^multipart\/form-data; boundary=/)
-  // The legacy byte body accepts the same aliases through the one parse path.
-  assert.ok(
-    buildMultipartBody([{ name: 'f', contentBase64: PNG.toString('base64') }]).bytes.includes(PNG),
-  )
   // Canonical bodyBase64: whitespace-tolerant input, canonical output, empty fails closed.
   const b64 = PNG.toString('base64')
   assert.equal(canonicalBodyBase64(`${b64.slice(0, 4)}\n${b64.slice(4)}`), b64)
@@ -70,15 +66,11 @@ test('multipart filePath keys and ambiguous parts fail closed; an @/path text va
     assert.deepEqual(buildMultipartParts([{ name: 'f', value: text }]), [
       { name: 'f', value: text },
     ])
-    const { bytes } = buildMultipartBody([{ name: 'f', content: text }])
+    const { bytes } = multipartWireOf([{ name: 'f', content: text }])
     assert.ok(bytes.includes(Buffer.from(`\r\n\r\n${text}\r\n`)), text)
   }
   assert.equal(
     code(() => buildMultipartParts([{ name: 'f', filePath: '/tmp/x' }])),
-    'sandbox_api_misuse',
-  )
-  assert.equal(
-    code(() => buildMultipartBody([{ name: 'f', filePath: '/tmp/x' }])),
     'sandbox_api_misuse',
   )
   assert.equal(

@@ -12,7 +12,7 @@ import test from 'node:test'
 import {
   type CapturedResponseBody,
   readCompleteBrokerBody,
-} from '../src/server/boundary/transport/broker-captured-body.ts'
+} from '../src/server/boundary/transport/broker-response-custody.ts'
 
 test('(1) a truncated capture never compiles as complete; text needs narrowing', () => {
   const cut: CapturedResponseBody = readCompleteBrokerBody({ body: '{"da', bodyTruncated: true })

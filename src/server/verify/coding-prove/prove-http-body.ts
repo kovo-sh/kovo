@@ -4,16 +4,20 @@
  * `contentBase64` bytes); a `filePath` key fails closed as `sandbox_api_misuse` and the host
  * filesystem is never read (an `@/path` text value is sent verbatim).
  *
- * Every shape is bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes` and parsed through one path. Binary wire bodies
- * ride the brokered byte transport as structured `multipartParts` (`buildMultipartParts`) or canonical `bodyBase64`
- * (`canonicalBodyBase64`), so non-UTF-8 bytes are sent as raw `Buffer`s. The legacy text-body projection
- * (`wireTextOfBytes`) is byte-exact for valid UTF-8 and fails closed (`binary_body_requires_byte_transport`) on
- * anything else instead of silently re-encoding.
+ * Every shape is bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes` and parsed through one path
+ * (`binaryCarrierBodyOf`): binary carriers ride the brokered transport as structured `multipartParts`
+ * (`buildMultipartParts`) or canonical `bodyBase64` (`canonicalBodyBase64`), so PNG / PDF / ZIP bytes are sent as raw
+ * `Buffer`s, byte-identical.
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { isAnyArrayBuffer } from 'node:util/types'
 import { assertNever } from '../../../shared/run-status.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
-import type { RuntimeMultipartPart } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeMultipartPart,
+  RuntimeWireBody,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
 /**
@@ -58,7 +62,6 @@ const PART_KEYS: Readonly<Record<PartKey, true>> = {
   contentType: true,
 }
 const HEADER_BREAK_RE = /[\r\n\0]/
-const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
@@ -176,12 +179,8 @@ export function assertBodyBound(bytes: number): void {
   }
 }
 
-/** `parsed` framed by the one RFC 7578 serializer under a host-random boundary; a refusal throws before any wire write. */
-function frameParts(parsed: readonly ParsedPart[]): {
-  readonly bytes: Buffer
-  readonly contentType: string
-} {
-  const boundary = `----KovoFormBoundary${randomBytes(12).toString('hex')}`
+/** Frame `parsed` once through the one RFC 7578 serializer: a body it refuses throws before any wire write. */
+function assertFrameable(parsed: readonly ParsedPart[]): void {
   const framed = encodeWireMultipart(
     parsed.map(p => ({
       name: p.name,
@@ -189,14 +188,11 @@ function frameParts(parsed: readonly ParsedPart[]): {
       contentType: p.contentType ?? null,
       content: p.bytes,
     })),
-    boundary,
+    `----KovoFormBoundary${randomBytes(12).toString('hex')}`,
   )
   switch (framed.kind) {
-    case 'encoded': {
-      const { body } = framed
-      const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body
-      return { bytes, contentType: `multipart/form-data; boundary=${boundary}` }
-    }
+    case 'encoded':
+      return
     case 'refused':
       if (framed.reason === 'request_body_too_large')
         throw new ProveHttpBodyError('request_body_too_large', framed.detail)
@@ -206,14 +202,6 @@ function frameParts(parsed: readonly ParsedPart[]): {
   }
 }
 
-/** The text-only transport's `multipart/form-data` bytes and their content type. */
-export function buildMultipartBody(parts: unknown): {
-  readonly bytes: Buffer
-  readonly contentType: string
-} {
-  return frameParts(parseParts(parts))
-}
-
 /**
  * Structured `multipartParts` for the brokered byte transport: text parts keep `value`, binary parts carry canonical
  * `contentBase64` (PNG / JPEG / PDF / ZIP bytes travel as raw `Buffer`s, never through a UTF-8 text body). The broker
@@ -221,7 +209,7 @@ export function buildMultipartBody(parts: unknown): {
  */
 export function buildMultipartParts(parts: unknown): readonly RuntimeMultipartPart[] {
   const parsed = parseParts(parts)
-  frameParts(parsed)
+  assertFrameable(parsed)
   return Object.freeze(
     parsed.map(p =>
       Object.freeze({
@@ -256,19 +244,37 @@ export function decodeBodyBase64(text: unknown): Buffer {
   return bytes
 }
 
+/** Structured byte-transport body: exactly one of `multipartParts` / `bodyBase64` (never beside a text `body`). */
+export type ProveWireBody = RuntimeWireBody
+
 /**
- * The brokered transport's text body for `bytes`: byte-exact for valid UTF-8; any other byte sequence fails closed
- * (a text transport would re-encode it, so the server would receive different bytes than the script built).
+ * The projected body of a request's binary carrier (`multipart` / `bodyBase64` / a byte `body`; the caller has already
+ * refused conflicting carriers), or `undefined` when it carries none. `contentType: null` drops any script content type
+ * (the broker owns the multipart boundary); `force` replaces a script content type. Refusals throw `ProveHttpBodyError`
+ * with their structured reason.
  */
-export function wireTextOfBytes(bytes: Uint8Array): string {
-  try {
-    return STRICT_UTF8.decode(bytes)
-  } catch {
-    throw new ProveHttpBodyError(
-      'binary_body_requires_byte_transport',
-      'request body bytes are not valid UTF-8; the brokered HTTP transport carries UTF-8 text bodies only',
-    )
+export function binaryCarrierBodyOf(
+  raw: Readonly<Record<string, unknown>>,
+): BinaryCarrierProjection<ProveWireBody> | undefined {
+  const octet = { contentType: 'application/octet-stream', force: false } as const
+  if (raw['multipart'] !== undefined && raw['multipart'] !== null) {
+    const multipartParts = buildMultipartParts(raw['multipart'])
+    return { kind: 'wire', wire: { multipartParts }, contentType: null, force: true }
   }
+  if (raw['bodyBase64'] !== undefined && raw['bodyBase64'] !== null) {
+    return { kind: 'wire', wire: { bodyBase64: canonicalBodyBase64(raw['bodyBase64']) }, ...octet }
+  }
+  const bytes = bodyBytesOf(raw['body'])
+  if (bytes === undefined) return undefined
+  // An empty in-memory byte `body` is an empty text body (the broker admits no empty `bodyBase64`).
+  if (bytes.byteLength === 0) return { kind: 'text', text: '', ...octet }
+  return { kind: 'wire', wire: { bodyBase64: bytes.toString('base64') }, ...octet }
+}
+
+/** The bytes of a Fetch `BodyInit` byte carrier (`ArrayBuffer` or any `ArrayBufferView`), else `undefined`. */
+function bodyBytesOf(body: unknown): Buffer | undefined {
+  if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+  return isAnyArrayBuffer(body) ? Buffer.from(body) : undefined
 }
 
 /** Secret-free transcript metadata for an in-memory body (never the raw bytes). */

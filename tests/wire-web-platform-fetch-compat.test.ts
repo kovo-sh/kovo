@@ -62,29 +62,26 @@ interface Sent {
 
 function stubHost() {
   const sent: Sent[] = []
-  const send = Object.assign(
-    async (
-      _persona: string | null,
-      req: {
-        method: string
-        url: string
-        headers?: Record<string, string>
-        body?: string
-        bodyBase64?: string
-        multipartParts?: unknown
-      },
-    ): Promise<RuntimeHttpResponse> => {
-      const path = new URL(req.url).pathname
-      const bytes =
-        req.bodyBase64 !== undefined
-          ? Buffer.from(req.bodyBase64, 'base64').toString('hex')
-          : Buffer.from(req.body ?? '', 'utf8').toString('hex')
-      const multipart = JSON.stringify(req.multipartParts ?? null)
-      sent.push({ method: req.method, path, headers: req.headers ?? {}, bytes, multipart })
-      return ROUTES[path] ?? { status: 404, headers: {}, body: '' }
+  const send = async (
+    _persona: string | null,
+    req: {
+      method: string
+      url: string
+      headers?: Record<string, string>
+      body?: string
+      bodyBase64?: string
+      multipartParts?: unknown
     },
-    { byteBodies: true },
-  )
+  ): Promise<RuntimeHttpResponse> => {
+    const path = new URL(req.url).pathname
+    const bytes =
+      req.bodyBase64 !== undefined
+        ? Buffer.from(req.bodyBase64, 'base64').toString('hex')
+        : Buffer.from(req.body ?? '', 'utf8').toString('hex')
+    const multipart = JSON.stringify(req.multipartParts ?? null)
+    sent.push({ method: req.method, path, headers: req.headers ?? {}, bytes, multipart })
+    return ROUTES[path] ?? { status: 404, headers: {}, body: '' }
+  }
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'web-platform-fetch-compat',

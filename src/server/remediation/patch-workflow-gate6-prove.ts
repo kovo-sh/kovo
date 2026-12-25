@@ -97,8 +97,7 @@ function brokerProveSend(
       onWireBodyRecorded: () => onCounter?.(RETEST_WIRE_BODY_RECORDED),
     })
   }
-  // The broker carries `multipartParts` / `bodyBase64` as raw bytes (the prove host's byte-body capability).
-  return Object.assign(send, { byteBodies: true as const })
+  return send
 }
 
 /** A Gate-6 retest fact closed a dispatch the origin quiesce barrier never admitted (send-time mark kept). */

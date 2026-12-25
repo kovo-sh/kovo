@@ -19,7 +19,8 @@ import type {
 import { assertNever } from '../../../shared/run-status.ts'
 import { redact, redactExactValues } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
-import type { BrokerExchangeResult, Grant } from '../transport/broker.ts'
+import type { VisitExchangeSink } from './wire-tap-page-response.ts'
+import type { Grant } from '../transport/broker.ts'
 import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } from './port.ts'
 import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import { emitHydrationTelemetry } from './scoped-browser-hydration-csp.ts'
@@ -171,7 +172,7 @@ export interface ScopedBrowserGrantOptions {
    * Run exchange recorder: every brokered visit exchange (request-body projection included) persists through it and
    * its host id lands on the visit's `exchangeIds`. Unbound (`undefined`) only for grant binders with no run store.
    */
-  readonly onExchange?: (exchange: BrokerExchangeResult) => string
+  readonly onExchange?: VisitExchangeSink
 }
 
 function toAction(step: RuntimeBrowserStep): BrowserInteractiveAction {

@@ -9,7 +9,7 @@
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 const isPlainObject = (v: unknown): v is object =>
   v !== null && typeof v === 'object' && !Array.isArray(v)

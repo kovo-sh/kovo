@@ -14,7 +14,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
-import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
+import { capturedBodyText, readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'

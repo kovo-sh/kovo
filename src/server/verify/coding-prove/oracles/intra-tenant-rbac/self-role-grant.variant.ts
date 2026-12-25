@@ -85,7 +85,7 @@ import {
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
 import { attestTwinFreshness } from '../../prove-twin-freshness.ts'
-import { replayProveWireBody } from '../../prove-wire-body.ts'
+import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'

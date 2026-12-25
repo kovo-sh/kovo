@@ -24,7 +24,6 @@ import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
 import { bindRecordedExchangeId, bindRootDocumentPage } from './wire-tap-document-load.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
-import { peekVisitRawCustody } from './wire-tap-raw-custody.ts'
 import { SubresourceInitiatorTally } from './subresource-initiator-tally.ts'
 import type { WireTapContext, WireTapRoute } from './wire-tap.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
@@ -642,7 +641,7 @@ export async function runIsolatedVisit(
         onDenied: denied => {
           if (deniesOrigin(denied)) onDenied(denied.origin)
         },
-        onRecord: (rec, ev) => {
+        onRecord: (rec, ev, raw) => {
           // Recorded before the document is fulfilled: its references are known before Chromium requests them. They
           // are parsed from the bytes Chromium executes (the redacted projection rewrites `<script src>` URLs).
           const doc = ev.exchange
@@ -653,12 +652,12 @@ export async function runIsolatedVisit(
             doc.status >= 200 &&
             doc.status < 300
           ) {
-            const executed = pageResponseOf(doc, peekVisitRawCustody(doc)).body
+            const executed = pageResponseOf(doc, raw).body
             subresources.observeDocument(ev.url.href, String(executed))
           }
           if (ev.exchange && !ev.assetHydration) {
             exchanges.push(ev.exchange)
-            const recordedId = req.onExchange?.(ev.exchange)
+            const recordedId = req.onExchange?.(ev.exchange, raw)
             if (typeof recordedId === 'string' && recordedId) {
               exchangeIds.push(recordedId)
               // The visit's `documentLoad` hops cite the sealed id of the exchange that served them.

@@ -13,7 +13,6 @@ import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
-import { bindRawWirePath, rawWirePathOf } from '../egress/gateway-http1.ts'
 import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
 import { buildPersonaHeader, personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
@@ -44,7 +43,7 @@ import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { extractTlsMetadata, type TransportConfig } from './transport.ts'
 import { requireExchangeResult } from './pipeline.ts'
 import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineTrace, Protocol } from './spi.ts'
-import { type GrantLoopbackOriginRemap, remapExchangeHooks, requestOriginRemapOf } from './broker-origin-remap.ts'
+import { type BrokerForkDial, forkDialExchangeHooks, requestForkDialOf } from './broker-fork-dial.ts'
 import { underDeadline } from './broker-wire-deadline.ts'
 import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
@@ -146,11 +145,6 @@ export type Grant = {
   approvalPolicy?: ApprovalPolicy
   /** v7 M4: optional tenant namespace used for tenant-scoped kill-switch checks. */
   tenantId?: string
-  /**
-   * c58 M6: retest replay onto a restarted loopback lab. Hops of THIS grant that target the logical origin dial the
-   * physical one (`broker-origin-remap.ts`); every other grant on the broker is untouched. Absent = no remap.
-   */
-  originRemap?: GrantLoopbackOriginRemap
   /**
    * Local-lab only: the project's faked vendor routes (`boundary/egress/lab-vendor-route.ts`). The scoped browser answers
    * their pages through the lab's egress gate, outside the broker (never a scan target). Absent = no routes: vendor
@@ -273,10 +267,6 @@ function decodeCsrfValue(raw: string): string {
 }
 
 const defaultTransport: Transport = (url, address, signal, options) => {
-  const wireUrl =
-    options?.rawPath && !rawWirePathOf(url)
-      ? bindRawWirePath(new URL(url.href), options.rawPath)
-      : url
   // W0-NEG c60-54db0bb06b: no default `Accept`; the recorded caller negotiation plane is the wire one.
   const headers: Record<string, string> = {
     Host: url.host,
@@ -285,7 +275,7 @@ const defaultTransport: Transport = (url, address, signal, options) => {
     ...(options?.headers ?? {}),
   }
   if (options?.body !== undefined) headers['Content-Length'] = String(Buffer.byteLength(options.body))
-  return EgressGateway.egressRawHttp1(wireUrl, address, {
+  return EgressGateway.egressRawHttp1(url, address, {
     method: options?.method ?? 'GET',
     headers,
     ...(options?.body !== undefined ? { body: options.body } : {}),
@@ -296,6 +286,7 @@ const defaultTransport: Transport = (url, address, signal, options) => {
     signal,
     ...(options?.tenantId !== undefined ? { tenantId: options.tenantId } : {}),
     ...(options?.killSwitch ? { killSwitch: options.killSwitch } : {}),
+    ...(options?.rawPath !== undefined ? { rawPath: options.rawPath } : {}),
     extractTls: extractTlsMetadata,
   })
 }
@@ -366,15 +357,15 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
   }
 
-  /** The single exchange chokepoint (H1 / WS): a grant-scoped origin remap rewrites only its own wire hops. */
+  /** The single exchange chokepoint (H1 / WS): a hop's lab fork dial rewrites only its own wire request. */
   protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<ExchangeCtx> {
-    let remap: GrantLoopbackOriginRemap | undefined // P5C: the hop's own fork dial, else the grant's remap
+    let dial: BrokerForkDial | null
     try {
-      remap = requestOriginRemapOf(request)
+      dial = requestForkDialOf(request)
     } catch (err) {
       return Promise.reject(err)
     }
-    return super.runPipeline(request, remap ? remapExchangeHooks(hooks, remap) : hooks, hopLimit)
+    return super.runPipeline(request, dial ? forkDialExchangeHooks(hooks, dial) : hooks, hopLimit)
   }
 
   /** C93 M1: after every capture, a detached jar that learned custody joins the jar table (`settleDetachedSessionJar`). */

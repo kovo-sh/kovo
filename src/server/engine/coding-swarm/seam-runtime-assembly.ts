@@ -385,17 +385,13 @@ export function createSeamSend(
   }
   return {
     send: (persona, req) => dispatch(persona, req, false, 'shared_explore'),
-    // The broker carries `multipartParts` / `bodyBase64` as raw bytes (the prove host's byte-body capability).
-    proveSend: Object.assign(
-      (
-        persona: string,
-        req: ProveHopRequest,
-        signal: AbortSignal,
-        custody?: ProveExchangeStamper,
-        hold?: V9QuiesceHold,
-      ) => dispatch(persona, req, true, req.hopCustody, signal, custody, hold),
-      { byteBodies: true as const },
-    ),
+    proveSend: (
+      persona: string,
+      req: ProveHopRequest,
+      signal: AbortSignal,
+      custody?: ProveExchangeStamper,
+      hold?: V9QuiesceHold,
+    ) => dispatch(persona, req, true, req.hopCustody, signal, custody, hold),
   }
 }
 

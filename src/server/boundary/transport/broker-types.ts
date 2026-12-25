@@ -164,7 +164,7 @@ export interface BrokerHttpRequest {
   /**
    * KOVO-NEXT-P5C host-only (a prove round inside `kovo.fork` / `kovo.prove({ twins })`; never on the caller plane): the hop's
    * socket dials this lab fork universe's loopback forwarder while every layer keeps the canonical `origin`
-   * (`exchangeOriginRemapOf`, `preserve_logical` headers). Absent = the canonical dial.
+   * (`broker-fork-dial.ts`; its headers stay canonical). Absent = the canonical dial.
    */
   forkDial?: RuntimeForkDial
   /**
@@ -299,7 +299,7 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   bodyBytes: number
   /**
    * The capture of `body` is incomplete (a ceiling-cut prefix or a `secretScrubbedBody` lossy decode): whole-body
-   * consumers narrow via `readCompleteBrokerBody` (`broker-captured-body.ts`).
+   * consumers narrow via `readCompleteBrokerBody` (`broker-response-custody.ts`).
    */
   bodyTruncated: boolean
   /**

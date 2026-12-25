@@ -311,7 +311,7 @@ describe('real proof round', () => {
       personas: attestedPersonas([
         { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       ]),
-      send: Object.assign(fn, { byteBodies: true as const }) as CodingProveHostOptions['send'],
+      send: fn as CodingProveHostOptions['send'],
     })
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',

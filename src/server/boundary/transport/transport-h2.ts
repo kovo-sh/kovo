@@ -13,7 +13,7 @@ import { connectionNominated, h2RequestFieldAllowed } from '../../core/http/hop-
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { WireExchangeHead } from '../../core/http/wire-contracts.ts'
 import { isReservedProtoHeaderKey } from '../egress/gateway.ts'
-import { rawWirePathOf, readCappedResponseBody } from '../egress/gateway-http1.ts'
+import { originFormOf, readCappedResponseBody } from '../egress/gateway-http1.ts'
 import type { CappedResponseBody } from '../egress/gateway-http1.ts'
 import { wireAbortReason, wireFailureOf } from '../egress/wire-stream.ts'
 import type { WireFailureKind } from '../egress/wire-stream.ts'
@@ -61,7 +61,12 @@ export const h2UnavailableCodes: ReadonlySet<string> = new Set([
   'ERR_SSL_NO_APPLICATION_PROTOCOL',
 ])
 
-export function h2Headers(url: URL, method: string, headers: HeaderBag): OutgoingHttpHeaders {
+export function h2Headers(
+  url: URL,
+  method: string,
+  headers: HeaderBag,
+  rawPath?: string,
+): OutgoingHttpHeaders {
   const normalized = canonicalizeUniqueHeaders({ ...(headers ?? {}) }, 'HTTP/2 headers')
   // Connection-specific fields (and every name `Connection` nominates) are illegal on HTTP/2 (RFC 9113 §8.2.2).
   const nominated = connectionNominated(normalized)
@@ -72,7 +77,7 @@ export function h2Headers(url: URL, method: string, headers: HeaderBag): Outgoin
     ':method': method,
     ':scheme': url.protocol.replace(':', ''),
     ':authority': url.host,
-    ':path': rawWirePathOf(url) ?? `${url.pathname}${url.search}`,
+    ':path': originFormOf(url, rawPath),
     ...Object.fromEntries(fields),
   }
 }

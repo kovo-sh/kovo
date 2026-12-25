@@ -32,7 +32,7 @@ import type {
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { createHostVerifiedExchangeWitness, type BrowserNavCarrier } from '../../kernel/index.ts'
 import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
-import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
+import { readCompleteBrokerBody } from '../../boundary/transport/broker-response-custody.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import type { RoundState } from './prove-round-state.ts'
 

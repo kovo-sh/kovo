@@ -54,12 +54,12 @@ import {
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
 import {
   proveWireBodyHandleCarrier,
   proveWireBodyOf,
   proveWireBodyTranscript,
-  type ProveWireBody,
-} from './prove-wire-body.ts'
+} from './prove-recorded-wire-body.ts'
 import {
   roundHopQuiesceOf,
   yieldRoundSubspanHold,

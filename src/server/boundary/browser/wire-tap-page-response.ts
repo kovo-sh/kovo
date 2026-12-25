@@ -20,6 +20,16 @@ export interface RawUpstreamResponse {
   readonly redactionSecrets: readonly NamedSecret[]
 }
 
+/**
+ * The run's sink of rendered-visit exchanges: the redacted `exchange`, and beside it the pre-redaction capture the host
+ * fact log stamps (redaction markers are longer than the secrets they replace, so a redacted body never matches the wire
+ * `Content-Length`). `raw` is `null` when the broker delivered no fail-closed capture. Returns the recorded exchange id.
+ */
+export type VisitExchangeSink = (
+  exchange: BrokerExchangeResult,
+  raw: RawUpstreamResponse | null,
+) => string
+
 declare const pageResponseHeadersBrand: unique symbol
 
 /**

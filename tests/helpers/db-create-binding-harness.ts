@@ -480,7 +480,7 @@ function chromiumPort(
     roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
     count: () => undefined,
   })
-  const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], x => recorder.record(x))
+  const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], recorder.record)
   assert.ok(runtime !== null)
   const unavailable = { kind: 'unavailable', reason: 'test_no_cross_site' } as const
   return {

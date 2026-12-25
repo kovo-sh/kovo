@@ -37,6 +37,7 @@ interface SentRequest {
   readonly url: string
   readonly headers: Readonly<Record<string, string>>
   readonly body: string | undefined
+  readonly bodyBase64: string | undefined
 }
 
 function hostWith(sent: SentRequest[], runId = 'realm') {
@@ -51,6 +52,7 @@ function hostWith(sent: SentRequest[], runId = 'realm') {
         url: req.url,
         headers: { ...req.headers },
         body: req.body,
+        bodyBase64: req.bodyBase64,
       })
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"items":[1]}' }
     },
@@ -325,7 +327,7 @@ describe('fetch-shaped kovo.http', () => {
     assert.equal(f2!.body, 'c=3')
     assert.equal(header(f2!, 'content-type'), 'application/x-www-form-urlencoded')
     assert.equal(b!.method, 'PUT')
-    assert.equal(b!.body, 'raw')
+    assert.equal(b!.bodyBase64, Buffer.from('raw').toString('base64'))
     assert.equal(header(b!, 'content-type'), 'application/octet-stream')
     assert.equal(new URL(q!.url).search, '?z=0&ids=1&ids=2&s=v')
     assert.equal(header(q!, 'cookie'), 'sid=abc')
@@ -341,7 +343,7 @@ describe('fetch-shaped kovo.http', () => {
       url: '/x',
       body: new Uint8Array([104, 105]),
     })
-    assert.equal(bytes.req.body, 'hi')
+    assert.equal(bytes.req.bodyBase64, Buffer.from('hi').toString('base64'))
     assert.equal(bytes.req.headers?.['content-type'], 'application/octet-stream')
     const twoArg = normalizeProveHttpCall('alice', { url: '/x', method: 'DELETE' }, undefined)
     assert.equal(twoArg.req.method, 'DELETE')
