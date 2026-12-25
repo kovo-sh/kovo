@@ -13,7 +13,7 @@
  *     verdict or `--json` v2 document is read by its header (`parseProveHeader`, the one header grammar); a
  *     `--dry-run` (static preflight only) or a CLI usage refusal (its text line or `usageError` document) never `settles`;
  *   - `settlementSourceOf`: a verdict row's `source` tag, else its host settlement `mode` (rows written before the
- *     tag), so floor vs `agent_prove` attribution never collapses to `untagged` when the host recorded it.
+ *     tag), so `agent_prove` attribution never collapses to `untagged` when the host recorded it.
  */
 import {
   isZeroEgressKovoRun,
@@ -348,12 +348,10 @@ const isProveFlag = (a: string): boolean =>
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The producer's settlement pairing (`seam-kernel-port.ts` `reportSeamVerdict`): single-hop `kernel.prove` is the
- * floor's differential channel, the two-round proof script is the agent's `--prove`. Typed against the host's
- * `HostReceiptSettlement`, so a new settlement mode fails the typecheck here.
+ * The producer's settlement pairing (`seam-kernel-port.ts` `reportSeamVerdict`): the two-round proof script is the
+ * agent's `--prove`. Typed against the host's `HostReceiptSettlement`, so a new settlement mode fails the typecheck here.
  */
 const SOURCE_OF_SETTLEMENT_MODE: Readonly<Record<HostReceiptSettlement, VerifySettlementSource>> = {
-  single_hop: 'floor',
   two_round: 'agent_prove',
 }
 

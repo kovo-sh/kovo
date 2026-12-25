@@ -178,7 +178,6 @@ async function runEngine(cfg: KovoEngineConfig, script: (n: number) => SwarmLlmR
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: testKernelPort({
-      prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
       listOracles: () => [],
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

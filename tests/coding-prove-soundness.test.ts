@@ -619,24 +619,6 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       )
       assert.match(unknown.hint ?? '', /"cross_tenant_raed" is not a routable oracle/)
 
-      const proveUnknown = (await rt.kernel.prove({
-        oracle: 'not_an_oracle',
-        hypothesis: 'h',
-        evidenceRefs: ['x'],
-      })) as { confirmed: boolean; reasonCode: string; hint?: string }
-      assert.equal(proveUnknown.confirmed, false)
-      assert.equal(proveUnknown.reasonCode, 'oracle_not_routable')
-      assert.match(proveUnknown.hint ?? '', /with one of: \[cross_tenant_read/)
-      // Canonical names route through `prove` too (evidence gate runs next, never oracle_not_routable).
-      for (const name of CANONICAL_PROVE_ORACLES) {
-        const p = await rt.kernel.prove({
-          oracle: name,
-          hypothesis: 'h',
-          evidenceRefs: ['missing'],
-        })
-        assert.equal(p.reasonCode, 'evidence_not_in_fact_log', name)
-      }
-
       const invalid = await rt.kernel.runProofScript({ oracle: undefined as any, script: '' })
       assert.equal(invalid.confirmed, false)
       assert.equal(invalid.reasonCode, 'invalid_args')

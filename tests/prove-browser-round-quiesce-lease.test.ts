@@ -169,7 +169,7 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
     browser: page.runtime,
   } as unknown as V9Option7ExecutionSeam
   const custody = createSeamRoundCustody(
-    { runId: RUN, seam, bump: () => undefined },
+    { runId: RUN, seam, counters: new Map(), bump: () => undefined },
     async (...a) => {
       httpHolds.push(a[4])
       return { status: 200, headers: {}, body: '{}' }

@@ -2,7 +2,7 @@
  * KovoScanRuntime port (EXPERIMENT-HARNESS-ARCH b): the six host-owned capability ports an engine — the
  * default production engine or a quarantined `src/server/experiments/<id>/` engine — may drive. Pure
  * `core/ports` shapes (zero upward imports): the host binds the real broker / kernel / vault / surface /
- * repo / telemetry implementations; an engine never reaches past these ports. `kernel.prove` is the ONLY
+ * repo / telemetry implementations; an engine never reaches past these ports. `kernel.runProofScript` is the ONLY
  * path to `confirmed: true` — engines report counts from proven receipts, never self-assert a verdict.
  */
 import type { HostRuntime } from '../fx/host-runtime.ts'
@@ -10,8 +10,6 @@ import type { RuntimeConcreteGet } from './runtime-concrete-get.ts'
 import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
-  RuntimeProveInput,
-  RuntimeProveResult,
   RuntimeSurfaceSnapshot,
   RuntimeWireTemplate,
 } from './kovo-scan-runtime-http.ts'
@@ -201,7 +199,6 @@ export interface KovoScanRuntime {
   }
   /** The ONLY path to `confirmed: true`. */
   readonly kernel: {
-    prove(input: RuntimeProveInput): Promise<RuntimeProveResult>
     /** Dynamically registered confirmation-kernel oracle identifiers. */
     listOracles(): readonly string[]
     /** Execute an isolated 2-round verification script settled strictly by the host confirmation kernel. */

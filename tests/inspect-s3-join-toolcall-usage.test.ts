@@ -114,11 +114,6 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
-        prove: async i => ({
-          confirmed: false,
-          oracle: i.oracle,
-          reasonCode: 'insufficient_evidence',
-        }),
         listOracles: () => ['tenancy_canary'],
         runProofScript: async () => assert.fail('no prove in this run'),
         runExploreScript: async i => (explores.push(i), OUTCOME),

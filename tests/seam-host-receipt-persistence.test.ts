@@ -2,9 +2,8 @@
  * Bitter-Lesson Purge #3 Lens 02 (P0): every prove-host / kernel confirmation on the seam kernel port persists ONCE,
  * directly through the run's FindingSink — 2-round proof scripts (a real out-of-root `file_boundary` read and a real
  * multiplexed GraphQL tenancy read over a 127.0.0.1 fixture <- real `RequestBroker` -> production hop recorder ->
- * real seam kernel port -> untouched kernel) and single-hop `kernel.prove` settlements — with zero `verifyFinding`
- * re-settlement. It fails closed when it cannot persist, never persists a rejected round or a rejected single-hop
- * settlement (clean twin), and keeps a host-unroutable oracle the host rejection. Hermetic, `$0`.
+ * real seam kernel port -> untouched kernel) — with zero `verifyFinding` re-settlement. It fails closed when it cannot
+ * persist, never persists a rejected round (clean twin), and keeps a host-unroutable oracle the host rejection. Hermetic, `$0`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -125,7 +124,6 @@ const SCRIPT = `
 interface HarnessOpts {
   readonly twin?: 'vulnerable' | 'clean'
   readonly bindSink?: boolean
-  readonly factLog?: boolean
   /** `foreign`: the persistence port reads a fact log the run's transport never recorded into. */
   readonly persistLog?: 'run' | 'foreign'
 }
@@ -171,7 +169,7 @@ async function harness(t: TestContext, opts: HarnessOpts = {}) {
         },
         swarmRuntime: {
           persistSwarmLead: () => {}, // no durable run board in this harness
-          ...(opts.factLog === false ? {} : { factLog }),
+          factLog,
           persistProveArtifact: findingId => void artifacts.push(findingId),
           ...(opts.bindSink === false
             ? {}
@@ -184,6 +182,7 @@ async function harness(t: TestContext, opts: HarnessOpts = {}) {
               }),
         },
       },
+      counters,
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),
@@ -267,104 +266,6 @@ test('an oracle the host cannot route stays the host rejection and is recorded a
   ])
 })
 
-/** Anonymous control 401 + forged-token probe on the same admin path (`vulnerable`: the probe reads it). */
-function recordAuthBypass(
-  log: ReturnType<typeof createHostFactLog>,
-  origin: string,
-  vulnerable: boolean,
-): void {
-  const path = '/api/v1/admin/settings'
-  log.recordExchange({
-    exchangeId: 'sh-ctl',
-    method: 'GET',
-    origin,
-    pathAndQuery: path,
-    status: 401,
-    rawResponseBody: '{"error":"unauthorized"}',
-    timestampMs: 1000,
-    cleanSession: true,
-    actor: 'anonymous',
-  })
-  log.recordExchange({
-    exchangeId: 'sh-prb',
-    method: 'GET',
-    origin,
-    pathAndQuery: path,
-    status: vulnerable ? 200 : 401,
-    requestHeaders: {
-      authorization: 'Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.',
-    },
-    rawResponseBody: vulnerable
-      ? '{"admin":true,"email":"root@tenant.example","apiKeys":["k_01"]}'
-      : '{"error":"unauthorized"}',
-    timestampMs: 1100,
-    cleanSession: true,
-    actor: 'anonymous',
-  })
-}
-
-const singleHop = {
-  oracle: 'auth_state_machine',
-  hypothesis: 'forged token reads admin settings',
-  evidenceRefs: ['sh-prb', 'sh-ctl'],
-}
-
-test('kernel.prove settles single-hop through the kernel and persists directly through the FindingSink', async t => {
-  const h = await harness(t)
-  recordAuthBypass(h.factLog, h.origin, true)
-  const out = await h.kernel.prove(singleHop)
-  assert.deepEqual(out, {
-    confirmed: true,
-    oracle: 'auth_state_machine',
-    reasonCode: out.reasonCode,
-    receiptId: 'finding-1',
-  })
-  assert.equal(h.confirms.length, 1)
-  const c = h.confirms[0]!
-  assert.equal(c.vulnClass, 'auth_bypass')
-  assert.equal(c.path, '/api/v1/admin/settings')
-  assert.deepEqual(c.finding.exchangeIds, ['sh-ctl', 'sh-prb'])
-  assert.equal(c.receipt.verification.confirmed, true)
-  assert.match(c.finding.reason, /single-hop settlement/)
-  assert.equal(h.counters.get('kernel.prove_calls'), 1)
-  assert.equal(h.counters.get('kernel.confirmed'), 1)
-  assert.equal(h.counters.get('kernel.prove_host_receipt_persisted'), 1)
-})
-
-test('clean twin: a kernel-rejected single-hop prove never reaches the sink (0 FP)', async t => {
-  const h = await harness(t)
-  recordAuthBypass(h.factLog, h.origin, false)
-  const out = await h.kernel.prove(singleHop)
-  assert.equal(out.confirmed, false)
-  assert.equal(out.receiptId, undefined)
-  assert.equal(h.confirms.length, 0)
-  assert.equal(h.counters.get('kernel.confirmed'), undefined)
-  assert.equal(h.counters.get(`kernel.rejected.${out.reasonCode}`), 1)
-  const forged = await h.kernel.prove({ ...singleHop, evidenceRefs: ['sh-prb', 'forged'] })
-  assert.equal(forged.reasonCode, 'evidence_not_in_fact_log')
-  assert.equal(h.confirms.length, 0)
-})
-
-test('kernel.prove fails closed without a fact log or a bound sink', async t => {
-  const noLog = await harness(t, { factLog: false })
-  const out = await noLog.kernel.prove(singleHop)
-  assert.deepEqual(out, {
-    confirmed: false,
-    oracle: 'auth_state_machine',
-    reasonCode: 'seam_fact_log_absent',
-  })
-  assert.equal(noLog.counters.get('kernel.rejected.seam_fact_log_absent'), 1)
-  const unbound = await harness(t, { bindSink: false })
-  recordAuthBypass(unbound.factLog, unbound.origin, true)
-  const refused = await unbound.kernel.prove(singleHop)
-  assert.deepEqual(refused, {
-    confirmed: false,
-    oracle: 'auth_state_machine',
-    reasonCode: 'host_receipt_sink_unbound',
-  })
-  assert.equal(unbound.counters.get('kernel.rejected.host_receipt_sink_unbound'), 1)
-})
-
 test('relays the prove host verdict: a non-confirmed receipt never reaches the sink', () => {
   const factLog = createHostFactLog()
   factLog.recordExchange({
@@ -427,25 +328,23 @@ test('every final seam verdict emits one structured verify_result event (codes +
       targetExchangeId: variant.at(-1)?.exchangeId,
     },
   ])
-  const twin = await harness(t)
-  recordAuthBypass(twin.factLog, twin.origin, false)
-  const rejected = await twin.kernel.prove(singleHop)
-  const forged = await twin.kernel.prove({ ...singleHop, evidenceRefs: ['forged'] })
+  const twin = await harness(t, { twin: 'clean' })
+  const rejected = await twin.kernel.runProofScript(twin.proof('file_boundary'))
+  const unroutable = await twin.kernel.runProofScript(twin.proof('made_up_oracle'))
   assert.deepEqual(
     twin.verdicts.map(v => [
       v['verified'],
       v['mode'],
       v['source'],
-      v['failedStage'],
       v['rejectedBy'],
       v['targetRouteSource'],
     ]),
     [
-      [false, 'single_hop', 'floor', 'kernel_prove', rejected.reasonCode, 'evidence_ref'],
-      [false, 'single_hop', 'floor', 'kernel_prove', forged.reasonCode, 'unattributed'],
+      [false, 'two_round', 'agent_prove', rejected.reasonCode, 'decisive_exchange'],
+      [false, 'two_round', 'agent_prove', unroutable.reasonCode, 'unattributed'],
     ],
   )
-  assert.equal(forged.reasonCode, 'evidence_not_in_fact_log')
+  assert.equal(unroutable.reasonCode, 'oracle_not_routable')
 })
 
 // The owner plants a canary note; a foreign-tenant peer reads it by id (the probe).

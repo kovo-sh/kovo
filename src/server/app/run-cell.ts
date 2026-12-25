@@ -36,7 +36,6 @@ import {
   seamFailureMessage,
   type SeamCodingSwarmRuntime,
 } from '../engine/coding-swarm/seam-runtime-bridge.ts'
-import type { SeamLiveCounters } from '../engine/coding-swarm/seam-kernel-port.ts'
 import {
   EMPTY_SWARM_ROLE_BREAKDOWN,
   swarmRoleCostOf,
@@ -100,7 +99,7 @@ export interface LiveCellCounters {
   /** `seam.in_process.*` + the run graph's `SeamTrace` (as `RunCellResult.hostCounters` before the `run_cell.*` keys). */
   readonly host: Readonly<Record<string, number>>
   /** The bridge's live counters (`kernel.prove_calls`, `kernel.confirmed`, `kernel.rejected.*`, `llm.*`, ...). */
-  readonly engine: SeamLiveCounters
+  readonly engine: Readonly<Record<string, number>>
   /** The seam's live run metrics (probes, persisted confirmations, cost, tokens); `unavailable` never reads as `0`. */
   readonly metrics: RunCellTerminalMetrics
 }

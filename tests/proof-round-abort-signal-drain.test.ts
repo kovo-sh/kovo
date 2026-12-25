@@ -47,7 +47,9 @@ async function harness(t: TestContext, run: AbortController) {
         deadlineMs: Date.now() + 60_000,
         signal: run.signal,
         storage: { event: () => {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
       },
+      counters,
       bump: (name: string, delta = 1) => {
         log.push(name)
         counters.set(name, (counters.get(name) ?? 0) + delta)

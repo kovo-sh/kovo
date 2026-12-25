@@ -37,6 +37,7 @@ import type { recordWireExchange } from '../verify/exchange-recorder.ts'
 import type { createFindingSink, FindingSink } from '../verify/finding-sink.ts'
 import type { OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import type { ConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
+import type { SeamFsSentinelBinding } from './coding-swarm/seam-kernel-port.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { AssetFrontierStoreOptions } from './engine-types.ts'
 import type { OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'
@@ -169,6 +170,8 @@ export interface LiveRunSession {
   readonly oobTarget: OobTargetScope
   /** The run's lab external-service resolver map (`LabRunner.extResolverFor`; empty when none): Mode 2 cross-site upstreams. */
   readonly labExtResolverMap: LabExtResolverMap
+  /** The run's FS sentinel binding (`seam.v9FsSentinel`): its lab mount, else `unavailable` (never a host temp dir). */
+  readonly fsSentinel: SeamFsSentinelBinding
   /** DJ-DBDIFF: the run's lab DB row snapshot port (`seam.v9DbSnapshot`; `unavailable`: no lab DB reachable). */
   readonly dbSnapshot: ProveDbSnapshotPort
   /** P8B-1: the run's lab ext capture planes (`LabRunner.extPlaneCapturesFor`; `unavailable`: no ext host bound). */

@@ -7,8 +7,6 @@
  *                           (`BROKER_DENIED` / `BROKER_CIRCUIT_OPEN` / ...); the bridge owns no breaker of its own.
  *                           Unconfigured personas fail closed (`UNKNOWN_PERSONA`) before any wire write; only the
  *                           shared unauthenticated aliases (`persona-aliases.ts`) canonicalise to `anonymous`.
- *   - `kernel.prove`     -> the seam kernel port (`seam-kernel-port.ts`): single-hop kernel settlement over the run
- *                           fact log, persisted ONCE through `swarmRuntime.persistHostConfirmedReceipt` (`FindingSink`).
  *   - `kernel.runProofScript` -> `CodingProveHost` whose HTTP rides the same broker transport SINGLE-HOP
  *                           (`followRedirects: false`, so a recorded exchange never pairs hop-1's request with a
  *                           followed hop's response) and whose exchanges land in the run fact log; a 2-round
@@ -30,8 +28,8 @@
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
  *                           SAME walker + writer).
  *   - `coverage`         -> the ONE earned-completion binding
- *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, `kernel.prove` /
- *                           proof-script verdict, `repo.readSlice` and workspace shell read; resumed from the run's
+ *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, proof-script
+ *                           verdict, `repo.readSlice` and workspace shell read; resumed from the run's
  *                           open mirrored frontier rows and mirrored back onto it at `close()` (`seam-coverage-frontier.ts`).
  *
  * Every per-run map / set / timer is released by `close()` (idempotent); while the run is live its counters and
@@ -540,14 +538,12 @@ export function buildCodingSwarmRuntimeFromSeam(
     hopTap,
     kernel: escalation.observeKernel(
       duplicates.observeKernel(
-        coverage.observeKernel(
-          createSeamKernelPort(
-            st,
-            proveSend,
-            allowedOrigins,
-            personas.prove,
-            coverage.observeProofScript,
-          ),
+        createSeamKernelPort(
+          st,
+          proveSend,
+          allowedOrigins,
+          personas.prove,
+          coverage.observeProofScript,
         ),
       ),
     ),

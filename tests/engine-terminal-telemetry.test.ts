@@ -127,6 +127,7 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     const events: { kind: string; detail: Record<string, unknown> }[] = []
     const seam = {
       hostRuntime: liveHostRuntime,
+      v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
       storage: {
         event: (
           _r: string | null,
@@ -226,7 +227,6 @@ describe('coordinator host summary survives every exit', () => {
       personas: [],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: testKernelPort({
-        prove: async () => ({ confirmed: false, oracle: 'bola' }) as never,
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

@@ -423,11 +423,6 @@ describe('run scratch producer -> run-file viewer loopback', () => {
         factLogCount: () => 0,
       },
       kernel: testKernelPort({
-        prove: async input => ({
-          confirmed: false,
-          oracle: input.oracle,
-          reasonCode: 'insufficient_evidence',
-        }),
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

@@ -124,6 +124,7 @@ function seamHarness(onComplete: (result: unknown) => void): V9Option7ExecutionS
   dirs.push(dir)
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: () => undefined,
       run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),

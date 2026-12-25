@@ -106,7 +106,6 @@ test(
       kernel: {
         postSourceLead: () => {}, // no durable run board in this harness
         listOracles: () => [],
-        prove: async () => ({ confirmed: false, oracle: 'none', reasonCode: 'none' }),
         runProofScript: async () => ({ confirmed: false }),
       },
       broker: {
@@ -246,7 +245,6 @@ test(
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {}, // no durable run board in this harness
-        prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'unused' }),
         listOracles: () => ['cross_tenant_read'],
         // Both a dry run and a real round report a timeline: only the real round is a prove + wire hops.
         runProofScript: async (input: ProofScriptInput) => {

@@ -145,8 +145,6 @@ export interface RunSession extends LiveRunSession {
    * the mounted repo's intake commit under, lazily when it runs: its citations resolve ONLY at that commit.
    */
   readonly intakeSnapshotParent: string
-  /** The run's FS sentinel binding (`seam.v9FsSentinel`): its lab mount, else `unavailable` (never a host temp dir). */
-  readonly fsSentinel: SeamFsSentinelBinding
   /** `$0` pre-LLM target health (`preflight-target-health.ts`): an unhealthy run is never driven. */
   readonly preflight: PreflightTargetHealth
   /** W0-C: the run's signing key + lab sensor binding (`bound` / `unbound_lab` / `unavailable_non_lab`). */

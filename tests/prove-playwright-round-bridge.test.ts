@@ -674,10 +674,12 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
     v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
     v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
   }
   const kernelState: SeamKernelState = {
     runId: 'run-round-bridge',
     seam,
+    counters: new Map(),
     bump: () => undefined,
   }
   /** The engine's real round custody: its origin quiesce port mints the round's broker assignment. */

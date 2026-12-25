@@ -1,7 +1,7 @@
 /**
  * Direct `FindingSink` persistence of a `CodingProveHost` kernel confirmation (Bitter-Lesson Purge #3 Lens 02): a
- * 2-round proof-script confirmation (`settlement: 'two_round'`) or a single-hop `kernel.prove` confirmation
- * (`settlement: 'single_hop'`) — the seam's ONE settlement path (no `verifyFinding` re-settlement).
+ * 2-round proof-script confirmation (`settlement: 'two_round'`) — the seam's ONE settlement path (no `verifyFinding`
+ * re-settlement).
  * Any canonical prove route (`cross_tenant_read` ... `auth_state_machine`) persists under the class the kernel
  * settled — the route's kernel vulnClass or a host-settled sub-class (`sqli_error`, `nosqli`, `cmdi`, ...) —
  * attributed verbatim; an exact-id kernel class the host settles outside the route table (registered v8 family or
@@ -71,13 +71,13 @@ export interface HostConfirmedProofReceipt {
   /** What the persisted finding is attributed to (decisive probe exchange, executing page, WebSocket endpoint, ...). */
   readonly target: HostReceiptTarget
   readonly hypothesis?: string
-  /** How the kernel confirmed it: 2 isolated proof-script rounds, or one single-hop `kernel.prove` settlement. */
+  /** How the kernel confirmed it: 2 isolated proof-script rounds. */
   readonly settlement: HostReceiptSettlement
   /** `kovo-run --parent-receipt` lineage ids; the FindingSink validates them run-scoped (never a kernel premise). */
   readonly parentReceiptIds?: readonly string[]
 }
 
-export type HostReceiptSettlement = 'two_round' | 'single_hop'
+export type HostReceiptSettlement = 'two_round'
 
 /** The host-attested page a `browser_exec` probe navigation executed on (concrete path, sink nonce masked). */
 export interface HostReceiptExecutingPage {
@@ -173,7 +173,7 @@ export function hostReceiptTargetOf(
     : { kind: 'last_cited_exchange' }
 }
 
-/** Receipt prose for each settlement kind (reason / severity rationale / recheck), never a hard-coded round count. */
+/** Receipt prose of a composite chain or a 2-round confirmation (reason / severity rationale / recheck). */
 function settlementCopy(r: HostConfirmedProofReceipt): {
   readonly confirmedBy: string
   readonly rationale: string
@@ -187,30 +187,17 @@ function settlementCopy(r: HostConfirmedProofReceipt): {
       recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) so the kernel re-judges the composite chain.`,
     }
   }
-  switch (r.settlement) {
-    case 'two_round':
-      return {
-        confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) in 2 isolated rounds`,
-        rationale: `Confirmed 2x by the coding prove host confirmation kernel (${r.oracle}).`,
-        recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) for two isolated host rounds.`,
-      }
-    case 'single_hop':
-      return {
-        confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) in a single-hop settlement`,
-        rationale: `Confirmed by the coding prove host confirmation kernel (${r.oracle}) over recorded exchanges.`,
-        recheck: `Re-send the cited exchanges and re-settle them with kernel.prove (${r.oracle}).`,
-      }
-    default: {
-      const unknown: never = r.settlement
-      throw new Error(`Unknown host receipt settlement: ${String(unknown)}`)
-    }
+  return {
+    confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) in 2 isolated rounds`,
+    rationale: `Confirmed 2x by the coding prove host confirmation kernel (${r.oracle}).`,
+    recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) for two isolated host rounds.`,
   }
 }
 
 /**
  * The grading arm of a host receipt (the same arm `FindingSink.confirm` calibrates the persisted row with). A
- * composite chain grades `composite` over its host-fact grade input (never single-hop scoring of its terminal); both
- * other settlements confirm one kernel-judged operation over a host-built receipt, so both grade `single_hop`.
+ * composite chain grades `composite` over its host-fact grade input (never single-hop scoring of its terminal); any
+ * other receipt confirms one kernel-judged operation over a host-built receipt, so it grades `single_hop`.
  */
 function hostReceiptSeverityInputOf(
   r: HostConfirmedProofReceipt,
@@ -219,13 +206,7 @@ function hostReceiptSeverityInputOf(
 ): ConfirmedSeverityInput {
   if (r.target.kind === 'chain_composite')
     return { kind: 'composite', composite: r.target.chain.grade }
-  switch (r.settlement) {
-    case 'two_round':
-    case 'single_hop':
-      return { kind: 'single_hop', vulnClass: r.vulnClass, method, receipt, hostCustody: true }
-    default:
-      return assertNever(r.settlement, 'host receipt settlement')
-  }
+  return { kind: 'single_hop', vulnClass: r.vulnClass, method, receipt, hostCustody: true }
 }
 
 /** A persisted ref's FindingSink calibration as a confirmed `ProofScriptOutcome` field (none on an uncalibrated ref). */

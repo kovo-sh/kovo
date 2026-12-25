@@ -1,5 +1,5 @@
 /**
- * C39-W0-A — pure, fail-closed classifier from a host prove verdict (`kernel.prove` / `kernel.runProofScript`)
+ * C39-W0-A — pure, fail-closed classifier from a host prove verdict (`kernel.runProofScript`)
  * to the earned-completion obligation outcome, plus the exact-signature obligation key.
  *
  * Classification is an exact lookup over host-minted reason codes and the typed `errorClass` union — never

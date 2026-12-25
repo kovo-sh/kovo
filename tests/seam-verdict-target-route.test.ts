@@ -93,6 +93,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: (kind, _message, detail) => {
           if (kind === 'v9.option7.verify_result') verdicts.push(detail)
         },
@@ -107,6 +108,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
           persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog, secrets: [] }),
         },
       },
+      counters: new Map(),
       bump: () => {},
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),
@@ -144,10 +146,7 @@ const factOf = (h: Awaited<ReturnType<typeof harness>>, v: Record<string, unknow
 
 describe('verdictTargetRouteOf: sealed fact-log route only', () => {
   it('attributes the decisive exchange, uppercases the method and strips query + fragment', () => {
-    const route = verdictTargetRouteOf(recordedLog(), {
-      kind: 'two_round',
-      probeExchangeId: 'r1-probe',
-    })
+    const route = verdictTargetRouteOf(recordedLog(), 'r1-probe')
     assert.deepEqual(route, {
       kind: 'attributed',
       source: 'decisive_exchange',
@@ -158,36 +157,20 @@ describe('verdictTargetRouteOf: sealed fact-log route only', () => {
     assert.equal(routePathOf(''), '/')
   })
 
-  it('single-hop attributes the last ordered cited exchange', () => {
-    const route = verdictTargetRouteOf(recordedLog(), {
-      kind: 'single_hop',
-      evidenceRefs: ['r2-probe', 'r1-control'],
-    })
-    assert.equal(route.kind === 'attributed' && route.exchangeId, 'r2-probe')
-    assert.equal(route.kind === 'attributed' && route.source, 'evidence_ref')
-  })
-
   it('names the gap when no exchange was recorded or the run has no fact log (never a guessed route)', () => {
     const log = recordedLog()
-    assert.deepEqual(verdictTargetRouteOf(log, { kind: 'two_round', probeExchangeId: null }), {
+    assert.deepEqual(verdictTargetRouteOf(log, null), {
       kind: 'unattributed',
       gap: 'no_recorded_exchange',
     })
-    assert.deepEqual(verdictTargetRouteOf(log, { kind: 'two_round', probeExchangeId: 'forged' }), {
+    assert.deepEqual(verdictTargetRouteOf(log, 'forged'), {
       kind: 'unattributed',
       gap: 'no_recorded_exchange',
     })
-    assert.deepEqual(verdictTargetRouteOf(log, { kind: 'single_hop', evidenceRefs: ['forged'] }), {
+    assert.deepEqual(verdictTargetRouteOf(null, 'r1-probe'), {
       kind: 'unattributed',
-      gap: 'no_recorded_exchange',
+      gap: 'fact_log_absent',
     })
-    assert.deepEqual(
-      verdictTargetRouteOf(null, { kind: 'two_round', probeExchangeId: 'r1-probe' }),
-      {
-        kind: 'unattributed',
-        gap: 'fact_log_absent',
-      },
-    )
   })
 })
 

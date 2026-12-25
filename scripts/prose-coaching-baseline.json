@@ -65,8 +65,6 @@
       "src/server/engine/coding-swarm/kovo-run-render.ts#renderProveRun/then@454a84aa35c26430357a099477c470eb10984aa652285f593a6c0f1fea0206db/missing-witness",
       "src/server/engine/coding-swarm/seam-confirmed-escalation.ts#createConfirmedEscalation/refuseParents/missing-witness@7e404063f1370e0ae118353760fb63322684dc11f1968bb3c2dcaf5d05d00927",
       "src/server/engine/coding-swarm/seam-kernel-port.ts#createSeamKernelPort/runProofScript/then@3c896f9cd1ccc30af8b2dd25461216eeb65950d8ef5a1f88cf8130582e09b2e5/missing-witness@4901326fa96ed13e45dc6b50f9a9e73294ed2be37b86eaacce2c7d86190107e1",
-      "src/server/engine/coding-swarm/seam-kernel-port.ts#createSeamKernelPort/settleProve/then@0e6e8594ab8a3525c2b27f51c53c113c5824771b6ec8dd0e4a1e5d72ed8b4496/missing-witness@c41823847ca91abd668714cac48fd0e0d0d8953cc5c31c04e6e88224bde7e8ba",
-      "src/server/engine/coding-swarm/seam-kernel-port.ts#createSeamKernelPort/settleProve/then@7070d6d29dc9814b0062139ab6ce4a8fe068d5a4cdb9e274c292bf9bfe6190fa/missing-witness",
       "src/server/engine/coding-swarm/seam-kernel-port.ts#createSeamKernelPort/sinkRejected/missing-witness",
       "src/server/verify/coding-prove/prove-chain-settlement.ts#settleDeclaredChain/verification/missing-witness",
       "src/server/verify/coding-prove/prove-explicit-bindings.ts#secondaryFkBindingsOf/missing-witness@cb3c148b9bf648c2313c91335a10fda14b8e68b2bb91a7e865befe30e8001224",
@@ -95,8 +93,6 @@
       "src/server/verify/coding-prove/prove-resource-rbac-settlement.ts#settleResourceScopedRbac/then@fcc8ec8a3cd35ae4a373c1ba21fda6c451b9ca7a74c01a0290cea53d18152cea/result/missing-witness",
       "src/server/verify/coding-prove/prove-round-state.ts#tenancyVerdictResult/then@fcc8ec8a3cd35ae4a373c1ba21fda6c451b9ca7a74c01a0290cea53d18152cea/missing-witness",
       "src/server/verify/coding-prove/prove-self-grant-settlement.ts#rejected/missing-witness",
-      "src/server/verify/coding-prove/prove-single-hop.ts#settleSingleHopProve/reject/missing-witness",
-      "src/server/verify/coding-prove/prove-single-hop.ts#settleSingleHopProve/reject/result/missing-witness",
       "src/server/verify/coding-prove/prove-terminal-evidence.ts#rejectedSettlement/missing-witness",
       "src/server/verify/coding-prove/prove-transport-error.ts#settlementTransportRejection/missing-witness@698aad13213cbf7877123cd13c929c6a1f8a74ef61179f82037c440b79e925ca"
     ]
