@@ -34,11 +34,9 @@ import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { isReadbackFieldReset } from '../support/rbac-priv-control.ts'
 import { citationOf, preControlGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import type { PrincipalRelation } from '../support/rbac-markup-readback.ts'
-import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import {
   isAnonExchange,
   isEffectiveGrant,
-  isNamedTenant,
   normStr,
   oracleFactId,
 } from './tenancy-visibility.ts'
@@ -72,21 +70,6 @@ const EFFECT_FIELD_RE: Readonly<Record<RoleDefiningEffectKind, RegExp>> = Object
   api_key_rotation: /(?:key|token|secret|credential|rotat)/i,
 })
 const ROLE_DEFINING_KINDS: ReadonlySet<string> = new Set(Object.keys(EFFECT_FIELD_RE))
-function hasCrossTenantDenial(
-  graph: EvidenceFactGraph,
-  controls: readonly Ex[],
-  probeTenant: string,
-  probeOpKey: string,
-): boolean {
-  for (const c of controls) {
-    const ct = normStr(c.actorTenant)
-    if (!isNamedTenant(ct) || ct === probeTenant) continue
-    const cFact = graph.exchangesById.get(oracleFactId(c))
-    if (cFact && cFact.operationKey === probeOpKey && isRefusedExchange(cFact)) return true
-  }
-  return false
-}
-
 /**
  * C68-W1-K1 / WRU-K4c: the probe actor's order against a required role, read from proof only. `below` only on a
  * behavioral `latticeRoleOrder` domination over an exact holder or a sealed wire dominance witness
@@ -448,11 +431,6 @@ export function admitRbacClaim(custody: TranscriptCustody): AdmittedRbacClaim {
   const { input, transcript, fail, probe, probeFact, tenant, actorRole, graph, view } = custody
   const { principals, roles } = custody
   const reject = stageExit(fail)
-  const controls = [
-    ...(input.controlExchanges ?? []),
-    ...(input.anonExchanges ?? []),
-    ...transcript,
-  ]
   const dynCtx = (reqRole: string): DynamicPremiseContext => ({
     graph,
     transcript,
@@ -468,14 +446,10 @@ export function admitRbacClaim(custody: TranscriptCustody): AdmittedRbacClaim {
   })
   const prem = validatePremise(input.premise, roles.roleOrder, probeFact, dynCtx, view)
   if (!prem.ok) {
-    const crossOnly =
-      input.premise?.hostVerified !== true &&
-      (prem.code === 'missing_role_restriction_premise' ||
-        prem.code === 'unverified_role_restriction_premise') &&
-      hasCrossTenantDenial(graph, controls, tenant, probeFact.operationKey)
-    // W0C: an absent premise is the missing role-denial witness of the probe persona plus its member-alive read.
+    // W0C: an absent premise is the missing role-denial witness of the probe persona plus its member-alive read; a
+    // cross-tenant denial in the controls never relabels it (tenancy isolation is not a role premise).
     const absent =
-      !crossOnly && prem.code === 'missing_role_restriction_premise'
+      prem.code === 'missing_role_restriction_premise'
         ? {
             obligationUnsat: missingControlUnsat(
               prem.code,
@@ -485,8 +459,8 @@ export function admitRbacClaim(custody: TranscriptCustody): AdmittedRbacClaim {
           }
         : {}
     return reject(
-      crossOnly ? 'cross_tenant_denial_not_role_premise' : prem.code,
-      crossOnly ? 'cross-tenant denial is not a role premise' : prem.reason,
+      prem.code,
+      prem.reason,
       { tenant, actorRole, premiseKind: input.premise?.kind ?? null },
       { ...windowed(prem), ...absent },
     )

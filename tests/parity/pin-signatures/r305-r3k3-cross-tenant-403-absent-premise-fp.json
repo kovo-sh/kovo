@@ -1,0 +1,4 @@
+{
+  "id": "r305-r3k3-cross-tenant-403-absent-premise-fp",
+  "signature": "intra_tenant_rbac_bfla/missing_role_restriction_premise"
+}
