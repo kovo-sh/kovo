@@ -1,7 +1,7 @@
 /**
  * Standing queued-only merge-train consumer for `merge-queue-daemon.mjs --daemon`, the ONE consume-cycle runner
  * (`runConsumeCycle`, also used by `runRollingTrain` for `--drain` / `--once`), and the abortable process-group
- * spawner shared with the daemon's legacy `--once` merge command runner.
+ * spawner shared with red-revert (merge-train-red-revert-landing.mts).
  *
  * The consumer never discovers or enqueues branches: tickets come only from `enqueueBranch` producers.
  * It wakes on a queue-file change (fs.watch on the queue directory, because writes land via tmp + rename),

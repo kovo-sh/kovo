@@ -64,7 +64,7 @@ import {
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** Bound on one landing `git push` / `git fetch` (merge-queue-daemon `pushBase` uses the same 120s). */
+/** Bound on one landing `git push` / `git fetch`. */
 export const LANDING_GIT_TIMEOUT_MS = 120_000
 /** Bound on one `sync-warm-farm.sh` run (bundle streamed over ssh to the warm-farm host). */
 export const WARM_FARM_SYNC_TIMEOUT_MS = 10 * 60_000

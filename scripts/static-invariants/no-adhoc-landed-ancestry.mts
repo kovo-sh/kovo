@@ -272,14 +272,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     ),
   ],
   [
-    'scripts/merge-queue-daemon.mjs#cleanupMerged',
-    not('cleanup safety: a branch head base contains loses no commit when deleted'),
-  ],
-  [
-    'scripts/merge-queue-daemon.mjs#contained',
-    not('merge outcome: did the retry the daemon just ran put the head in base'),
-  ],
-  [
     'scripts/merge-stream.sh#<top-level>',
     not(
       'stale CI red on an older base commit; TRAIN_SKIP_NOOP: a sha base already contains makes the merge a no-op whatever later reverts did',

@@ -282,7 +282,7 @@ const DAEMON_OK = `import { acquireConsumerFlock, consumerFlockPath } from './li
 import { acquireQueueLock } from './lib/merge-train-queue.mjs'
 const p = { queueLock: consumerFlockPath(dir), redLock: join(dir, 'main-red.lock') }
 const rolling = { lockPath: p.queueLock, redLock: p.redLock }
-export function runPass() { return acquireConsumerFlock(p.queueLock, p.redLock) }
+export function redRevertLock() { return acquireConsumerFlock(p.queueLock, p.redLock) }
 export function withQueue(file) { return acquireQueueLock(\`\${file}.lock\`, 5) }
 `
 const QUEUE_OK = `export function acquireQueueLock(lockPath, waitSeconds) { return null }
@@ -341,7 +341,7 @@ export const invariant: RepoInvariant = {
     },
     violating: {
       [HELPER]: HELPER_OK,
-      'scripts/merge-queue-daemon.mjs': `${DAEMON_OK}export function runPassRaw() { return acquireQueueLock(p.queueLock, 0) }
+      'scripts/merge-queue-daemon.mjs': `${DAEMON_OK}export function redRevertLockRaw() { return acquireQueueLock(p.queueLock, 0) }
 const io = { lockPath: p.queueLock, acquireQueueLock }
 const legacy = join(dir, 'merge-queue.lock')
 `,

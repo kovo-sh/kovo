@@ -1,7 +1,7 @@
 /**
  * "Is it held?" never takes the lock (QA d69101ac3, recurring class): a status probe that acquires a flock and
  * releases it at once steals the lock from a concurrent real holder (a `--status` probe of the merge-queue consumer
- * lock made a concurrent runPass return LOCK_BUSY; a probe of a repair claim rewrote the holder's `.owner` and made a
+ * lock made a concurrent consumer return LOCK_BUSY; a probe of a repair claim rewrote the holder's `.owner` and made a
  * concurrent wait=0 claim log REPAIR_SKIPPED_OWNED). Held/free is read through the read-only `/proc/locks` probe
  * `flockHeld` (scripts/lib/kovo-dispatch-repair-claim.mts).
  *

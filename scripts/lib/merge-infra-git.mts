@@ -11,15 +11,12 @@ import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { trainGitEnv } from './merge-batch-landing.mts'
 import { MergeInfraFault } from './merge-train-thrown-fail.mts'
 import {
-  type BranchCasDelete,
-  casDeleteBranch,
   type GitRun,
   gitRunOf,
   gitStepFault,
 } from './git-branch-cas.mts'
 
 export {
-  type BranchCasDelete,
   type GitCode,
   type GitRun,
   gitExitVerdict,
@@ -81,17 +78,4 @@ export function blobAt(cwd: string, rev: string, path: string, env: Env): string
   const [, type, oid] = entry?.split('\t')[0]?.split(' ') ?? []
   if (type !== 'blob' || !oid) return null
   return gitOut(cwd, ['cat-file', 'blob', oid], env)
-}
-
-/**
- * Delete `refs/heads/<branch>` only while it still points at `sha` (git-branch-cas `casDeleteBranch` through the train
- * git runner): `deleted`, `moved` (a CAS miss: the branch is kept) or an infra fault.
- */
-export function deleteBranchAt(
-  cwd: string,
-  branch: string,
-  sha: string,
-  env: Env,
-): BranchCasDelete {
-  return casDeleteBranch(args => trainGit(cwd, args, env), branch, sha)
 }

@@ -645,11 +645,8 @@ describe('node-role slice caps + low-priority background sync', async () => {
     )
   })
 
-  it('merge-queue-daemon passes an explicit --remote-gate auto by default', () => {
+  it('merge-queue-daemon gates with --remote-gate auto by default', () => {
     const opts = daemon.parseArgs(['--once'])
-    assert.deepEqual(daemon.remoteGateArgs(opts), [
-      '--remote-gate',
-      process.env.KOVO_MERGE_REMOTE_GATE || 'auto',
-    ])
+    assert.equal(opts.remoteGate, process.env.KOVO_MERGE_REMOTE_GATE || 'auto')
   })
 })

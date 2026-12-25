@@ -67,25 +67,3 @@ export function writeGeneratedBrief(file: string, text: string): void {
   writeFileSync(tmp, redact(text), { mode: 0o600 })
   renameSync(tmp, file)
 }
-
-/** Deep-copy a JSON value with `redact` applied to every string leaf (keys are schema names, left as is). */
-const redactJson = (v: unknown): unknown =>
-  typeof v === 'string'
-    ? redact(v)
-    : Array.isArray(v)
-      ? v.map(redactJson)
-      : v !== null && typeof v === 'object'
-        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactJson(x)]))
-        : v
-
-/**
- * The JSON twin of `writeGeneratedBrief` for structured briefs (e.g. merge-queue rework briefs, whose path is the
- * pointer handed to workers): every string leaf is `redact`ed, the parent dir is created, and the file is written
- * mode 0o600 through a sibling temp file + rename.
- */
-export function writeGeneratedBriefJson(file: string, value: unknown): void {
-  mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify(redactJson(value), null, 2)}\n`, { mode: 0o600 })
-  renameSync(tmp, file)
-}
