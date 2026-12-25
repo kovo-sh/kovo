@@ -18,7 +18,8 @@ export const PERSONA_SESSION_KEEPER_LIMITS = Object.freeze({
 export const SIGN_IN_STEP_BUDGET = Object.freeze({ quietSettleMs: 500, mailPollMs: 250 })
 
 /**
- * Generic login-response credential discovery. The JSON walk and replay ladder are bounded so a hostile
+ * Generic credential discovery over a login response, and over each web-storage entry of a signed-in page (a clipped
+ * storage walk reports `auth.storage_scan.truncated`). The JSON walk and replay ladder are bounded so a hostile
  * login body cannot amplify into unbounded traversal or credential-bearing probes; exceeding either bound
  * reports `truncated` and fails closed unless a replay already confirmed a candidate.
  */
@@ -52,4 +53,14 @@ export const CREDENTIAL_PROVENANCE_BUDGET = Object.freeze({
  */
 export const PERSONA_SESSION_SNAPSHOT_BUDGET = Object.freeze({
   maxSerializedBytes: 16 * 1024 * 1024,
+})
+
+/**
+ * Interactive sign-in capture: live headed browsers at once, finished captures held in memory for pick-up, and the JPEG
+ * quality of the operator's live view. A capture past either ceiling is refused or evicted by the escrow store.
+ */
+export const INTERACTIVE_CAPTURE_BUDGET = Object.freeze({
+  maxConcurrentCaptures: 4,
+  maxEscrowEntries: 64,
+  screencastJpegQuality: 75,
 })
