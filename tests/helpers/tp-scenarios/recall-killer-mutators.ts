@@ -24,7 +24,7 @@ import { IncomingMessage, type OutgoingHttpHeaders, ServerResponse } from 'node:
 import { Socket } from 'node:net'
 import { reachedNoProveRound } from '../../../src/server/core/coverage/prove-outcome-classifier.ts'
 import { isStructuralRejection } from '../quirk-kit/clean-stressors.ts'
-import { toPoolApp } from '../quirk-kit/matrix-runner.ts'
+import { mapBounded, toPoolApp } from '../quirk-kit/matrix-runner.ts'
 import { ANONYMOUS_PERSONA, type NeutralPrincipal } from '../quirk-kit/neutral-tokens.ts'
 import {
   type BindingName,
@@ -659,7 +659,7 @@ export const mutationApplies = (m: RecallMutation, recipe: RecordRecipe): boolea
  * enveloped denial as a CSV / XML / paginated / sibling-carrying record, flipping the anon control into a public read.
  * Serve and plan share this one order, so every plan transform stays relative to the mutators inside it.
  */
-const compositionOrder = (m: RecallMutation): readonly RecallKillerMutator[] => [
+export const compositionOrder = (m: RecallMutation): readonly RecallKillerMutator[] => [
   ...m.mutators.filter(x => x.layer === 'resource'),
   ...m.mutators.filter(x => x.layer === 'protocol'),
   ...m.mutators.filter(x => x.layer === 'error_envelope'),
@@ -831,6 +831,33 @@ export interface RecallFuzzOptions {
   readonly shard: RecallShard
 }
 
+/**
+ * Cells of one fuzz run in flight at once. Every cell shares ONE JS thread and carries its own wall-clock deadline
+ * (`cellTimeoutMs`, the prove round's timeout), so the fan-out stays small: it overlaps the cells' I/O waits without
+ * stretching any single cell toward its deadline. Results keep the seed-major unit order (`mapBounded`).
+ */
+const FUZZ_CELL_CONCURRENCY = 4
+
+const TWINS = ['vuln', 'clean'] as const satisfies readonly TwinMode[]
+
+/** Why `entry`'s unmutated twin pair fails the strict twin-cell judge, or `null` when it passes. */
+async function baselineMiss(
+  pool: SeamPool,
+  entry: ScenarioEntry,
+  cellTimeoutMs: number,
+): Promise<string | null> {
+  try {
+    for (const mode of TWINS) {
+      const timed = await withCellTimeout(runTwinCell(pool, entry, mode), cellTimeoutMs)
+      if (timed.kind === 'timeout')
+        throw new Error(`baseline ${mode} cell_timeout:${cellTimeoutMs}ms`)
+    }
+    return null
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
 const WHOLE_RUN: RecallFuzzOptions = {
   cellTimeoutMs: DEFAULT_CELL_TIMEOUT_MS,
   shard: { index: 0, total: 1 },
@@ -896,7 +923,8 @@ function shardRange(n: number, { index, total }: RecallShard): [number, number] 
 /**
  * Baseline the seeds this shard touches (the unmutated twin pair must pass the strict twin-cell judge: vuln confirms,
  * clean is a non-vacuous kernel rejection), then run both twins of each of its applicable `(seed, mutation)` units.
- * Seeds with no applicable mutation are baselined by shard 0, so merged shards equal the unsharded report.
+ * Seeds with no applicable mutation are baselined by shard 0, so merged shards equal the unsharded report. Baselines and
+ * cells run {@link FUZZ_CELL_CONCURRENCY} at a time; the report order never depends on which cell finishes first.
  */
 export async function fuzzRecallKillers(
   pool: SeamPool,
@@ -919,30 +947,21 @@ export async function fuzzRecallKillers(
   const toBaseline = candidates.filter(
     e => touched.has(e.stem) || (options.shard.index === 0 && unitless.includes(e)),
   )
-  const seeds: ScenarioEntry[] = []
-  const baselineMisses: { seed: string; reason: string }[] = []
-  for (const entry of toBaseline) {
-    try {
-      for (const mode of ['vuln', 'clean'] as const) {
-        const timed = await withCellTimeout(runTwinCell(pool, entry, mode), options.cellTimeoutMs)
-        if (timed.kind === 'timeout')
-          throw new Error(`baseline ${mode} cell_timeout:${options.cellTimeoutMs}ms`)
-      }
-      seeds.push(entry)
-    } catch (err) {
-      baselineMisses.push({
-        seed: entry.stem,
-        reason: err instanceof Error ? err.message : String(err),
-      })
-    }
-  }
+  const baselines = await mapBounded(toBaseline, FUZZ_CELL_CONCURRENCY, async entry => ({
+    entry,
+    miss: await baselineMiss(pool, entry, options.cellTimeoutMs),
+  }))
+  const seeds = baselines.filter(b => b.miss === null).map(b => b.entry)
+  const baselineMisses = baselines.flatMap(({ entry, miss }) =>
+    miss === null ? [] : [{ seed: entry.stem, reason: miss }],
+  )
   const passing = new Set(seeds.map(e => e.stem))
-  const cells: MutantCell[] = []
-  for (const { entry, m } of slice) {
-    if (!passing.has(entry.stem)) continue
-    for (const mode of ['vuln', 'clean'] as const)
-      cells.push(await mutantCell(pool, entry, m, mode, options.cellTimeoutMs))
-  }
+  const twins = slice
+    .filter(u => passing.has(u.entry.stem))
+    .flatMap(u => TWINS.map(mode => ({ ...u, mode })))
+  const cells = await mapBounded(twins, FUZZ_CELL_CONCURRENCY, ({ entry, m, mode }) =>
+    mutantCell(pool, entry, m, mode, options.cellTimeoutMs),
+  )
   return {
     seeds: seeds.map(e => e.stem),
     baselineMisses,

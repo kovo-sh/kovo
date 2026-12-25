@@ -641,7 +641,7 @@ async function runShard(pool: SeamPool, spec: ShardSpec, slice: ShardSlice): Pro
 const SHARD_CELL_CONCURRENCY = 8
 
 /** Map `items` through `fn` with at most `limit` calls in flight; results keep input order. */
-async function mapBounded<T, R>(
+export async function mapBounded<T, R>(
   items: readonly T[],
   limit: number,
   fn: (item: T) => Promise<R>,

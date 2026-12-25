@@ -24,6 +24,7 @@ import {
   type ScenarioEntry,
 } from './helpers/tp-scenarios/record-cell.ts'
 import {
+  compositionOrder,
   fuzzRecallKillers,
   type MutantCell,
   mutatePlan,
@@ -77,6 +78,28 @@ describe('recall-killer mutators (unit)', () => {
       stacked.mutators.map(m => m.id),
       ['short_int_and_query_pk', 'compound_tenant_and_parent_prefix'],
     )
+  })
+
+  test('parseMutation keeps the spec order; compositionOrder puts error envelopes outermost', () => {
+    const layered = parseMutation('graphql_200_errors_envelope+csv_export_body')
+    assert.equal(layered.id, 'graphql_200_errors_envelope+csv_export_body')
+    assert.deepEqual(
+      layered.mutators.map(m => m.layer),
+      ['error_envelope', 'resource'],
+    )
+    const resource = singleMutation(probeMutator('r1', false)).mutators[0]!
+    const protocol: RecallKillerMutator = { ...resource, id: 'p1', layer: 'protocol' }
+    const envelope: RecallKillerMutator = { ...resource, id: 'e1', layer: 'error_envelope' }
+    const r2: RecallKillerMutator = { ...resource, id: 'r2' }
+    for (const mutators of [
+      [envelope, protocol, resource, r2],
+      [resource, envelope, r2, protocol],
+      [protocol, resource, r2, envelope],
+    ])
+      assert.deepEqual(
+        compositionOrder({ id: 'stack', mutators }).map(m => m.id),
+        ['r1', 'r2', 'p1', 'e1'],
+      )
   })
 
   test('every applicable (mutation, passing seed) plan compiles; composed stacks too', () => {
@@ -275,7 +298,7 @@ function probeMutator(id: string, leak: boolean): RecallKillerMutator {
 describe('recall-killer fuzz loop (loopback, untouched kernel)', () => {
   let pool: SeamPool
   before(async () => {
-    pool = await createSeamPool()
+    pool = await createSeamPool({ listenerMode: { kind: 'in_process_only' } })
   })
   after(async () => {
     await pool.dispose()
@@ -302,6 +325,35 @@ describe('recall-killer fuzz loop (loopback, untouched kernel)', () => {
       assert.ok(
         report.cells.some(c => c.mutation === d.mutation && c.mode === 'vuln' && c.fired > 0),
       )
+  })
+
+  test('cells overlap up to the fuzz concurrency and still report in seed-major unit order', async () => {
+    let inFlight = 0
+    let peak = 0
+    const counted: SeamPool = Object.assign(Object.create(pool) as SeamPool, {
+      lease: async (app: Parameters<SeamPool['lease']>[0]) => {
+        const lease = await pool.lease(app)
+        peak = Math.max(peak, (inFlight += 1))
+        return {
+          ...lease,
+          release: () => {
+            inFlight -= 1
+            lease.release()
+          },
+        }
+      },
+    })
+    const specs = ['public_sibling_field', 'live_session_401_denial', 'empty_200_selector_denial']
+    const entries = [jsonWrite, jsonRead]
+    const report = await fuzzRecallKillers(counted, entries, specs.map(parseMutation))
+    assert.deepEqual(report.baselineMisses, [])
+    assert.deepEqual(report.seeds, [jsonWrite.stem, jsonRead.stem])
+    assert.deepEqual(
+      report.cells.map(c => [c.seed, c.mutation, c.mode]),
+      entries.flatMap(e => specs.flatMap(m => ['vuln', 'clean'].map(mode => [e.stem, m, mode]))),
+    )
+    assert.equal(peak, 4)
+    assert.equal(inFlight, 0)
   })
 
   test('a mutation that leaks the record to the clean probe is a clean-twin FP', async () => {
