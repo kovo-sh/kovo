@@ -274,15 +274,16 @@ export function mintNamesProber(
 }
 /**
  * P44-P2: the identity values the host attested for prober `pf`'s persona, sealed beside the kernel input as the probe's
- * run-grant custody pair (`HostTenancySettlementInput.runGrantCustody.identity`); empty when absent, `unattested`, or
- * attested for another persona (the tenant / persona veto of {@link mintNamesProber} still runs).
+ * run-grant custody pair (`HostTenancySettlementInput.runGrantCustody.identity`); empty when absent, `unattested`,
+ * attested for another persona, or not a sealed `Set` (a cloned / malformed plane is no attestation; the tenant /
+ * persona veto of {@link mintNamesProber} still runs).
  */
 function attestedProberIds(w: object, pf: FactExchange): ReadonlySet<string> {
   const custody = 'runGrantCustody' in w ? (w as WithRunGrantCustody<object>).runGrantCustody : null
   const id = custody?.identity
   const own =
     id?.kind === 'attested' && !!pf.actorPersona && normStr(id.persona) === normStr(pf.actorPersona)
-  return own ? id.identities : new Set()
+  return own && id.identities instanceof Set ? id.identities : new Set()
 }
 /**
  * `mf` names the canary's object in place: a canonical credentialed actor's authenticated `POST` / `PUT` / `PATCH`
