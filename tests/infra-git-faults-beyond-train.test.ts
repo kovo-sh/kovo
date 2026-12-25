@@ -352,7 +352,10 @@ test('runPlacedPreEnqueueCheck: a CPU-budget-only fast-test failure defers to th
   const detail = `${CPU_FAIL}\nFLAKE_RETRY_FAIL: ${QUIRK} — failed again in isolation (hard FAIL)`
   const result = placedCheck(t, () => fastTestReceipt(detail, [QUIRK]))
   assert.equal(result.ok, true, JSON.stringify(result))
-  assert.match(preEnqueueDeferral(result) ?? '', /^timeout timing: tests\/quirk-matrix-shard-authz\.test\.ts /)
+  assert.match(
+    preEnqueueDeferral(result) ?? '',
+    /^timeout timing: tests\/quirk-matrix-shard-authz\.test\.ts /,
+  )
 })
 
 test('runPlacedPreEnqueueCheck: a CPU-budget miss beside an assertion failure still refuses', t => {
