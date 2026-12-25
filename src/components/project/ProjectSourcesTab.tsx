@@ -301,7 +301,8 @@ export function ProjectSourcesTab({ data }: Props) {
               setRepoPickerOpen(false)
               await refreshLinkedRepos()
               const warnText = result.warnings.length ? ` Warnings: ${result.warnings.join('; ')}` : ''
-              setGithubNotice(`Synced ${result.repos.length} ${result.repos.length === 1 ? 'repo' : 'repos'}: ${result.specsImported} specs imported, ${result.dependenciesExtracted} dependencies extracted.${warnText}`)
+              const repoCount = `${result.repos.length} ${result.repos.length === 1 ? 'repo' : 'repos'}`
+              setGithubNotice(`Synced ${repoCount}: ${result.specsImported} specs imported.${warnText}`)
             },
           )
         }}

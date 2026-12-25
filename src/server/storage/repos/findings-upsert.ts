@@ -6,20 +6,11 @@ import { and, eq } from 'drizzle-orm'
 import type { CodeLocation, Finding, VerificationTier } from '../../../domain.ts'
 import {
   chainFindingDedupKey,
+  findingStatusOrder,
   type FindingProvenance,
   type FindingVerificationClass,
 } from '../../../report-summary.ts'
-import {
-  canonicalAliasOrigin,
-  classifyRootViolationQuotientPair,
-  extractCompositeChainDedupSignature,
-  extractRowCompositeSignature,
-  matchesSameClassCompositeDuplicateRow,
-  matchesSameTerminalCrossClassCompositeRow,
-  sortChainDuplicateRows,
-  type CompositeChainDedupSignature,
-  type OriginPolicy,
-} from '../../core/dedup/composite-chain-dedup.ts'
+import { canonicalAliasOrigin, type OriginPolicy } from '../../core/dedup/composite-chain-dedup.ts'
 import {
   FindingCodec,
   type RawFindingRow,
@@ -139,7 +130,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
           staysConfirmed && existing.replaySpecId
             ? existing.replaySpecId
             : (patch.replaySpecId ?? existing.replaySpecId)
-        const mergedInput: Finding = {
+        const mergedFinding: Finding = {
           ...existing.finding,
           ...rawIncomingFinding,
           id: existing.id,
@@ -181,15 +172,8 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
           scopeRevision: Math.max(existing.finding.scopeRevision, currentScopeRevision),
         }
         // An explicit `null` patch clears the stored value.
-        if (patch.verificationTier === null) delete mergedInput.verificationTier
-        if (patch.codeLocations === null) delete mergedInput.codeLocations
-        const mergedFinding: Finding = this.preserveMergedSecondaryReceipts(run.id, mergedInput, [
-          { finding: existing.finding, replaySpecId: existing.replaySpecId },
-          {
-            finding: { ...existing.finding, ...rawIncomingFinding } as Finding,
-            replaySpecId: patch.replaySpecId ?? rawIncomingFinding.replaySpecId ?? null,
-          },
-        ])
+        if (patch.verificationTier === null) delete mergedFinding.verificationTier
+        if (patch.codeLocations === null) delete mergedFinding.codeLocations
 
         const cleanOrigins = [
           ...new Set([
@@ -319,10 +303,6 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
       method?: string | null
       param?: string | null
       graphqlField?: string | null
-      evidence?: Record<string, unknown> | null
-      compositeSignature?: CompositeChainDedupSignature | null
-      status?: Finding['status']
-      severity?: Finding['severity'] // W2-P2 quotient collapses only a `confirmed` candidate onto a `confirmed` row
     },
     excludeId?: string,
     originPolicy: OriginPolicy = this.resolveRunOriginPolicy(runId), // P2 Fix 2a: transcript-witnessed proxy aliases (default: the run's broker_exchanges-witnessed policy)
@@ -344,12 +324,6 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
         : null)
     const candidateOrigin = candidate.origin.trim().toLowerCase(),
       candidateCwe = (candidate.cwe ?? '').trim().toUpperCase()
-    const candidateCompSig =
-      candidate.compositeSignature ??
-      extractCompositeChainDedupSignature({
-        origin: candidate.origin,
-        evidence: candidate.evidence ?? null,
-      })
     const rows = this.session.db
       .select()
       .from(tables.findings)
@@ -361,7 +335,6 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
         ),
       )
       .all()
-    const rowCompSigById = new Map<string, CompositeChainDedupSignature | null>()
     const matches = rows.filter(row => {
       if (row.id === excludeId || row.supersededByFindingId || row.finding.supersededByFindingId)
         return false
@@ -372,55 +345,12 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
       )
         return true
       const rowHash = row.fingerprintHash ?? row.finding.fingerprintHash ?? null
-      if (candidateHash && rowHash && candidateHash === rowHash) return true
-      // W2-P2 quotient (before the class gate): one host-anchored root edge, strict D2=B on the ROOT-HOP origin, collapses lateral terminals (blast-radius rollup on merge).
-      if (
-        candidate.status === 'confirmed' &&
-        row.finding.status === 'confirmed' &&
-        candidate.evidence?.compositeReceipt &&
-        classifyRootViolationQuotientPair(candidate, row.finding, originPolicy) !== 'none'
-      )
-        return true
-      // Fix 2: same-terminal compatible CWEs (e.g. integrity forgery onto economic logic), both real multi-hop
-      const sameClass = Boolean(
-          candidateCwe && (row.finding.cwe ?? '').trim().toUpperCase() === candidateCwe,
-        ),
-        crossClass =
-          !sameClass &&
-          Boolean(candidateCompSig && candidateCompSig.hopCount >= 2) &&
-          matchesSameTerminalCrossClassCompositeRow(
-            { origin: candidate.origin, cwe: candidateCwe },
-            candidateCompSig,
-            row,
-            originPolicy,
-          ).matched
-      if (crossClass || (candidateHash && rowHash && !sameClass)) return crossClass
-      if (candidateCompSig && candidateCompSig.hopCount >= 2 && sameClass) {
-        const res = matchesSameClassCompositeDuplicateRow(
-          candidate.origin,
-          candidateCompSig,
-          row,
-          originPolicy,
-        )
-        rowCompSigById.set(row.id, res.rowSig)
-        if (res.matched) return true
-      }
-      if (candidateHash && rowHash) return false
+      if (candidateHash && rowHash) return candidateHash === rowHash
       return !candidateHash && !rowHash && chainFindingDedupKey(row.finding) === legacyKey
     })
     if (!matches.length) return undefined
-    const order: Record<Finding['status'], number> = {
-      confirmed: 0,
-      static_verified: 1,
-      needs_review: 2,
-      pending: 3,
-      inconclusive: 4,
-      dismissed: 5,
-    }
-    return sortChainDuplicateRows(
-      matches,
-      order,
-      r => rowCompSigById.get(r.id) ?? extractRowCompositeSignature(r),
+    return matches.sort(
+      (a, b) => findingStatusOrder[a.finding.status] - findingStatusOrder[b.finding.status],
     )[0]
   }
 

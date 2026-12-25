@@ -5,6 +5,7 @@ import type { OriginPolicy } from './origin-policy.ts'
 import {
   blastRadiusImpactsEquivalent,
   rollupBlastRadius,
+  rootViolationQuotientMatches,
   toBlastRadiusImpact,
 } from './root-violation-edge.ts'
 import type {
@@ -13,7 +14,6 @@ import type {
   HopPrincipalMap,
   RootMintSubject,
 } from './root-violation-edge.ts'
-import { rootViolationQuotient } from './spi.ts'
 import type { DedupPolicy } from './spi.ts'
 
 /** Minimal finding shape the root-violation quotient reads (persisted rows and pre-persistence candidates alike). */
@@ -72,7 +72,7 @@ export function classifyRootViolationQuotientPair(
   const a = chainFindingSubject(candidate),
     b = chainFindingSubject(existing)
   const dedupPolicy: DedupPolicy = { origin: policy }
-  if (!rootViolationQuotient.matches(a, b, dedupPolicy)) return 'none'
+  if (!rootViolationQuotientMatches(a, b, dedupPolicy)) return 'none'
   return blastRadiusImpactsEquivalent(toBlastRadiusImpact(a), toBlastRadiusImpact(b), dedupPolicy)
     ? 'same_terminal'
     : 'lateral'

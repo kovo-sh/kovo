@@ -1,31 +1,24 @@
 /**
  * Domain repository for findings, evidence/artifacts, facts, graph edges, coverage entries,
  * replay specs, retest runs, SAST runs, surface probes, patch proposals, broker exchanges
- * (plus FTS5 search, retention pruning, storage footprint), endpoints/params/API dependencies,
+ * (plus FTS5 search, retention pruning), endpoints/params/API dependencies,
  * resource samples, second-order canaries, lab telemetry, and benchmark runs.
  *
  * `FindingsRepository` is the most-derived class of a single-inheritance chain split by aggregate:
  * `findings-queries.ts` -> `findings-retention.ts` -> `findings-mutations.ts` -> `findings-upsert.ts` ->
  * `findings-remediation.ts` -> `findings-inventory.ts` -> this module,
  * which keeps exchange recording, retention `prune`, fact/endpoint pagination, coverage upserts
- * (`RECORD_COVERAGE_CONTRACT`), resource tracking, and secondary composite receipt preservation.
- * Free-function sub-modules hold the bodies of chain-finding upserts (`findings-chain-upsert.ts`),
- * endpoint inventory writes (`findings-endpoints.ts`), and receipt merging
- * (`findings-secondary-receipts.ts`); they reach the facade only through `FindingsFacadeHost`.
+ * (`RECORD_COVERAGE_CONTRACT`). Free-function sub-modules hold the bodies of chain-finding upserts
+ * (`findings-chain-upsert.ts`) and endpoint inventory writes (`findings-endpoints.ts`); they reach the facade only through `FindingsFacadeHost`.
  *
- * Strictly depends only on `store-session.ts` and `resource-harvest.ts` (never imports
+ * Strictly depends only on `store-session.ts` (never imports
  * `store.ts`, `store-projects.ts`, or `store-runs.ts`).
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm'
-import type { EndpointSource, Finding, OwaspCategory } from '../../../domain.ts'
+import type { Finding, OwaspCategory } from '../../../domain.ts'
 import type { FindingProvenance } from '../../../report-summary.ts'
-import {
-  classifyCompositeChainOverlap, compositeChainRichnessScore,
-  extractCompositeChainDedupSignature, extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint,
-  sortChainDuplicateRows,
-  type CompositeChainDedupSignature, type OriginPolicy,
-} from '../../core/dedup/composite-chain-dedup.ts'
+import type { OriginPolicy } from '../../core/dedup/composite-chain-dedup.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
 import {
   RECORD_COVERAGE_CONTRACT, appendCoverageEvidenceMetadata, categoryToOwaspCoverageCategory,
@@ -37,12 +30,7 @@ import {
   type OperatorSeverityOverride, type OperatorTriage, type OperatorTriageStatus, type RunFindingRollup,
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
-import { normalizeEndpointTemplate } from '../../core/dedup/finding-fingerprint.ts'
 import { redact, redactHeaders, type NamedSecret, type SecretMatch } from '../../redact.ts'
-import {
-  collectionPathFor, extractResourceRefsFromExchange, type ExtractedResourceRef,
-  type ResourceHarvestExchange,
-} from '../../resource-harvest.ts'
 import * as tables from '../schema.ts'
 /** Structural twin of the broker's `BrokerRequestBodyProjection` (storage never imports the boundary layer). */
 type ExchangeRequestBodyProjection = { readonly text: string; readonly wireBytes: number; readonly truncated: boolean }
@@ -50,19 +38,18 @@ import { type BrokerExchangeAttribution, brokerExchangeAttributionRow, nextExcha
 import {
   DEFAULT_EXCHANGE_RETENTION_DAYS, InvariantError, capUtf8Bytes, resolvePageLimit,
   resolvePageOffset, sanitizeSecretMatches, type BrokerExchange, type CoverageEntry,
-  type DbSession, type EndpointRow, type Fact, type FindingProvenanceOptions, type PruneOptions, type PruneResult,
+  type EndpointRow, type Fact, type FindingProvenanceOptions, type PruneOptions, type PruneResult,
   type Run,
 } from '../store-session.ts'
-import { type FactFilter, exchangeOriginsApprovedSql, keysetWalk, type EndpointFilter } from './findings-queries.ts'
-import { type SecondaryReceiptSource, isConfirmedFloorFinding } from './findings-mutations.ts'
+import { type FactFilter, type EndpointFilter } from './findings-queries.ts'
+import { isConfirmedFloorFinding } from './findings-mutations.ts'
 import { FindingsInventoryRepository } from './findings-inventory.ts'
 import { upsertChainFindingWith } from './findings-chain-upsert.ts'
 import {
-  inspectCoverageExchanges, noteEndpointProbeWith, updateEndpointCoverageWith, upsertEndpointWith,
-  type CoverageExchangeEvidence, type NoteEndpointProbeInput, type UpsertEndpointInput,
+  inspectCoverageExchanges, noteEndpointProbeWith, upsertEndpointWith,
+  type NoteEndpointProbeInput, type UpsertEndpointInput,
 } from './findings-endpoints.ts'
 import type { FindingsFacadeHost } from './findings-host.ts'
-import { preserveSecondaryCompositeReceipts } from './findings-secondary-receipts.ts'
 import {
   loadFindingProveArtifact, recordFindingProveArtifact, type FindingProveArtifactRow,
 } from './finding-prove-artifacts.ts'
@@ -72,15 +59,7 @@ export {
   patchProposalReviewStatuses, type PatchProposalReviewInput, type PatchProposalReviewStatus, type TriageFindingInput,
 } from './findings-remediation.ts'
 
-export {
-  classifyCompositeChainOverlap, compositeChainRichnessScore, extractCompositeChainDedupSignature,
-  extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint, sortChainDuplicateRows,
-  type CompositeChainDedupSignature,
-}
-
 export { operatorTriageStatuses, operatorSeverityOverrides, type OperatorTriageStatus, type OperatorSeverityOverride, type OperatorTriage, type TriagedFinding, type FindingQueryFilter, type RunFindingRollup }
-
-const MAX_SECONDARY_COMPOSITE_RECEIPTS = 8
 
 /** Derive replay/retest envelope trust strictly from confirmed floor rows (never pending proposals). */
 export function floorEnvelopeTrustForFinding(
@@ -94,18 +73,6 @@ export function floorEnvelopeTrustForFinding(
 }
 
 export class FindingsRepository extends FindingsInventoryRepository {
-  private bestEffortDropped = 0
-
-  /** Store-local counters for additive writes that could not be persisted. */
-  bestEffortWriteCounters(): { 'storage.best_effort_dropped': number } {
-    return { 'storage.best_effort_dropped': this.bestEffortDropped }
-  }
-
-  private recordBestEffortDrop(operation: 'producer_endpoint' | 'resource_sample' | 'api_dependency'): void {
-    this.bestEffortDropped += 1
-    console.warn(JSON.stringify({ event: 'storage.best_effort_dropped', operation, ...this.bestEffortWriteCounters() }))
-  }
-
   // --- Persisted coding-prove artifacts (additive sidecar; historical findings have none) ---
 
   /** Upsert the canonical artifact JSON (`verify/coding-prove/prove-artifact.ts` serializes and validates it). */
@@ -213,18 +180,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
         ...(input.reqBody ? { reqBodyWireBytes: input.reqBody.wireBytes, reqBodyTruncated: input.reqBody.truncated } : {}),
       },
     })
-    this.rememberRouteStatus(row.runId, row.origin, row.method, input.pathAndQuery, row.status)
     return row
-  }
-
-  /** C7: newest exchanges whose REQUEST side (path+query / request headers) carries `token`, over the WHOLE run; origin approval is SQL-pushed so `limit` never truncates matches; same-ms ties break on rowid DESC (insertion order) so newest-first is deterministic. */
-  findExchangesWithRequestCarrier(runId: string, token: string, opts: { approvedOrigins?: ReadonlySet<string>; limit?: number } = {}): BrokerExchange[] {
-    this.session.flushNow(); this.session.requireRun(runId)
-    const t = tables.brokerExchanges, approved = opts.approvedOrigins ? [...opts.approvedOrigins] : undefined
-    if (!token || approved?.length === 0) return []
-    return this.session.db.select().from(t).where(and(eq(t.runId, runId), sql`(instr(${t.pathAndQuery}, ${token}) > 0 OR instr(${t.reqHeaders}, ${token}) > 0)`,
-      approved && exchangeOriginsApprovedSql(approved),
-    )).orderBy(desc(t.createdAt), sql`${t}.rowid DESC`).limit(resolvePageLimit(opts.limit, 10)).all()
   }
 
   /**
@@ -302,29 +258,11 @@ export class FindingsRepository extends FindingsInventoryRepository {
     return result
   }
 
-  /** One UI/RPC page of facts. Implicit 100-row default is DEPRECATED for internal callers (silent truncation): pass `limit` or use `iterateFacts`. */
+  /** One UI/RPC page of facts. Implicit 100-row default is DEPRECATED for internal callers (silent truncation): pass `limit`. */
   listFacts(runId: string, opts: FactFilter & { limit?: number; offset?: number } = {}): Fact[] {
     return this.session.db.select().from(tables.facts).where(and(...this.factConditions(runId, opts)))
       .orderBy(desc(tables.facts.createdAt), asc(tables.facts.id))
       .limit(resolvePageLimit(opts.limit, 100)).offset(resolvePageOffset(opts.offset)).all()
-  }
-
-  /** C7: keyset walk over EVERY fact matching `opts` in `listFacts` order (createdAt desc, id asc); O(pageSize) memory. */
-  iterateFacts(runId: string, opts: FactFilter & { pageSize?: number } = {}): Generator<Fact, void, undefined> {
-    const t = tables.facts, conditions = this.factConditions(runId, opts), pageSize = resolvePageLimit(opts.pageSize, 500)
-    return keysetWalk<Fact>(pageSize, after => this.session.db.select().from(t)
-      .where(and(...conditions, after ? sql`(-${t.createdAt}, ${t.id}) > (${-after.createdAt}, ${after.id})` : undefined))
-      .orderBy(desc(t.createdAt), asc(t.id)).limit(pageSize).all())
-  }
-
-  static inspectCoverageExchangeEvidence(
-    db: DbSession['db'],
-    runId: string,
-    origins: string | readonly string[],
-    candidateExchangeIds?: readonly string[],
-    assignmentId?: string,
-  ): CoverageExchangeEvidence {
-    return inspectCoverageExchanges(db, runId, origins, candidateExchangeIds, assignmentId)
   }
 
   upsertCoverageEntry(run: Run, assignmentId: string, input: {
@@ -360,8 +298,8 @@ export class FindingsRepository extends FindingsInventoryRepository {
     }
 
     const exchangeEvidence = candidateExchangeIds.length > 0
-      ? FindingsRepository.inspectCoverageExchangeEvidence(this.session.db, run.id, targetOrigin, candidateExchangeIds)
-      : { verifiedExchangeIds: [], inferredRouteFromExchange: null, distinctPersonas: [], distinctExchanges: 0, statuses: [], allDenial403Or404: false }
+      ? inspectCoverageExchanges(this.session.db, run.id, targetOrigin, candidateExchangeIds)
+      : { verifiedExchangeIds: [], inferredRouteFromExchange: null }
     const verifiedExchangeIds = exchangeEvidence.verifiedExchangeIds
     const inferredRouteFromExchange = exchangeEvidence.inferredRouteFromExchange
 
@@ -550,25 +488,12 @@ export class FindingsRepository extends FindingsInventoryRepository {
     return upsertEndpointWith(this.host, input)
   }
 
-  /** One UI/RPC page of endpoints. Implicit 500-row default is DEPRECATED for internal callers (silent truncation): pass `limit` or use `iterateEndpoints`. */
-  listEndpoints(runId: string, filter?: EndpointFilter & { orderBy?: 'risk' | 'coverage' | 'updated'; limit?: number; offset?: number }): EndpointRow[] {
+  /** One UI/RPC page of endpoints. Implicit 500-row default is DEPRECATED for internal callers (silent truncation): pass `limit`. */
+  listEndpoints(runId: string, filter?: EndpointFilter & { limit?: number; offset?: number }): EndpointRow[] {
     const conditions = this.endpointConditions(runId, filter)
-    const orderBy = filter?.orderBy ?? 'risk'
-    const order = orderBy === 'coverage'
-      ? [sql`coalesce(${tables.endpoints.coveragePct}, -1) asc`, desc(tables.endpoints.riskScore), asc(tables.endpoints.id)]
-      : orderBy === 'updated'
-        ? [desc(tables.endpoints.updatedAt), asc(tables.endpoints.id)]
-        : [desc(tables.endpoints.riskScore), sql`coalesce(${tables.endpoints.coveragePct}, 0) asc`, asc(tables.endpoints.id)]
     return this.session.db.select().from(tables.endpoints).where(and(...conditions))
-      .orderBy(...order).limit(resolvePageLimit(filter?.limit, 500)).offset(resolvePageOffset(filter?.offset)).all()
-  }
-
-  /** C7: keyset walk over EVERY endpoint in `listEndpoints` risk order; O(pageSize) memory. Keys re-read per page: collect ids first if mutating risk/coverage mid-walk. */
-  iterateEndpoints(runId: string, filter: EndpointFilter & { pageSize?: number } = {}): Generator<EndpointRow, void, undefined> {
-    const t = tables.endpoints, conditions = this.endpointConditions(runId, filter), pageSize = resolvePageLimit(filter.pageSize, 500)
-    return keysetWalk<EndpointRow>(pageSize, after => this.session.db.select().from(t).where(and(...conditions, after
-      ? sql`(-${t.riskScore}, coalesce(${t.coveragePct}, 0), ${t.id}) > (${-after.riskScore}, ${after.coveragePct ?? 0}, ${after.id})`
-      : undefined)).orderBy(desc(t.riskScore), sql`coalesce(${t.coveragePct}, 0) asc`, asc(t.id)).limit(pageSize).all())
+      .orderBy(desc(tables.endpoints.updatedAt), asc(tables.endpoints.id))
+      .limit(resolvePageLimit(filter?.limit, 500)).offset(resolvePageOffset(filter?.offset)).all()
   }
 
   private endpointConditions(runId: string, filter: EndpointFilter = {}): SQL[] {
@@ -582,102 +507,10 @@ export class FindingsRepository extends FindingsInventoryRepository {
         SELECT 1 FROM json_each(${tables.endpoints.testedClasses}) WHERE json_each.value = ${filter.untestedClass}
       )`)
     }
-    if (filter?.minRiskScore !== undefined) {
-      conditions.push(sql`${tables.endpoints.riskScore} >= ${filter.minRiskScore}`)
-    }
-    if (filter?.maxCoveragePct !== undefined) {
-      conditions.push(sql`coalesce(${tables.endpoints.coveragePct}, 0) <= ${filter.maxCoveragePct}`)
-    }
     return conditions
   }
 
-  updateEndpointCoverage(endpointId: string, coveragePct: number | null, testedClasses?: readonly string[]): EndpointRow {
-    return updateEndpointCoverageWith(this.host, endpointId, coveragePct, testedClasses)
-  }
-
-  /**
-   * Persist harvested samples plus producer -> consumer `api_dependencies` edges for one exchange.
-   * Called from Phase-0 HTTP recon, `crawlStateGraph` and worker exchanges (including unauth).
-   */
-  trackExchangeResources(input: {
-    runId: string
-    scopeRevision?: number
-    exchange: ResourceHarvestExchange
-    source?: EndpointSource
-  }): ExtractedResourceRef[] {
-    const ex = input.exchange
-    const refs = extractResourceRefsFromExchange(ex)
-    if (!refs.length) return []
-    const ownerPersona = ex.personaHandle?.trim() || 'anonymous'
-    const source = input.source ?? 'surface_probe'
-    const origin = ex.origin
-    const producerPath = normalizeEndpointTemplate(ex.pathAndQuery.split('?')[0] || '/')
-    let producerEp: EndpointRow | null = null
-    try {
-      producerEp = this.upsertEndpoint({
-        runId: input.runId,
-        ...(typeof input.scopeRevision === 'number' ? { scopeRevision: input.scopeRevision } : {}),
-        origin,
-        method: ex.method.toUpperCase(),
-        pathTemplate: producerPath,
-        source,
-      })
-    } catch {
-      this.recordBestEffortDrop('producer_endpoint')
-    }
-
-    for (const ref of refs) {
-      const resourceKey = ref.field.replace(/^(?:path|href|location|key):/, '') || 'id'
-      try {
-        this.recordResourceSample({
-          runId: input.runId,
-          ownerPersona,
-          resourceKey,
-          collectionPath: collectionPathFor(ref.endpoint),
-          resourceId: ref.resourceId,
-          origin,
-          endpoint: ref.endpoint,
-          method: ref.method,
-          mediaType: ex.mediaType,
-          authenticated: Boolean(ex.personaHandle),
-        })
-      } catch {
-        this.recordBestEffortDrop('resource_sample')
-      }
-      if (!producerEp) continue
-      try {
-        const sampleHash = `sha256:${createHash('sha256').update(ref.resourceId).digest('hex').slice(0, 16)}`
-        // Full keyset walk (no 500-row page cap); consumers collected before recording so the walk never sees mid-walk writes.
-        const consumers: EndpointRow[] = []
-        const basePrefix = producerPath.replace(/\/+$/, '')
-        for (const cand of this.iterateEndpoints(input.runId, { origin })) {
-          if (cand.id === producerEp.id) continue
-          const tmpl = cand.pathTemplate
-          const extendsBase = Boolean(basePrefix && basePrefix !== '/' &&
-            tmpl.startsWith(`${basePrefix}/`) &&
-            /(?::[a-zA-Z0-9_-]+|\{[a-zA-Z0-9_-]+\})/.test(tmpl.slice(basePrefix.length)))
-          const matchesKey = Boolean(ref.field && !/^(?:path|href|location|key):/.test(ref.field) &&
-            (tmpl.includes(`:${ref.field}`) || tmpl.includes(`{${ref.field}}`)))
-          if (extendsBase || matchesKey) consumers.push(cand)
-        }
-        for (const cand of consumers) {
-          this.recordApiDependency({
-            runId: input.runId,
-            producerEndpointId: producerEp.id,
-            consumerEndpointId: cand.id,
-            resourceKey,
-            sampleResourceIdHash: sampleHash,
-            personaHandle: ex.personaHandle ?? null,
-          })
-        }
-      } catch {
-        this.recordBestEffortDrop('api_dependency')
-      }
-    }
-    return refs
-  }
-
-  /** Record one exercised request against its normalized route template and recompute real coverage (404s never self-register unrecorded routes). */
+  /** Record one exercised request against its normalized route template (404s never self-register unrecorded routes). */
   noteEndpointProbe(input: NoteEndpointProbeInput): EndpointRow | null {
     return noteEndpointProbeWith(this.host, input)
   }
@@ -685,41 +518,17 @@ export class FindingsRepository extends FindingsInventoryRepository {
   /** Lazily built, frozen host port for the free-function sub-modules; forwarders stay late-bound. */
   private get host(): FindingsFacadeHost {
     return this.facadeHost ??= Object.freeze({
-      session: this.session, recentRouteNon404: this.recentRouteNon404,
+      session: this.session,
       assertTenantRun: (...a) => this.assertTenantRun(...a), resolveRunOriginPolicy: (...a) => this.resolveRunOriginPolicy(...a),
       findDuplicateChainFinding: (...a) => this.findDuplicateChainFinding(...a),
-      preserveMergedSecondaryReceipts: (...a) => this.preserveMergedSecondaryReceipts(...a),
       isAuthorizedHostBackingKind: (...a) => this.isAuthorizedHostBackingKind(...a),
       assertConfirmationEvidence: (...a) => this.assertConfirmationEvidence(...a),
       replaySpecOobBinding: (...a) => this.replaySpecOobBinding(...a),
-      upsertEndpoint: (...a) => this.upsertEndpoint(...a), updateEndpointCoverage: (...a) => this.updateEndpointCoverage(...a),
+      upsertEndpoint: (...a) => this.upsertEndpoint(...a),
     } satisfies FindingsFacadeHost)
   }
 
   private facadeHost?: FindingsFacadeHost
-
-  protected preserveMergedSecondaryReceipts(runId: string, winner: Finding, sources: readonly SecondaryReceiptSource[]): Finding {
-    const specCache = new Map<string, { spec: unknown; proofReceipt?: unknown } | undefined>()
-    const exCache = new Map<string, { id: string; method: string; pathAndQuery: string; status: number } | undefined>()
-    return preserveSecondaryCompositeReceipts(
-      winner,
-      sources,
-      specId => {
-        if (!specCache.has(specId)) specCache.set(specId, this.session.db
-          .select({ spec: tables.replaySpecs.spec, proofReceipt: tables.replaySpecs.proofReceipt })
-          .from(tables.replaySpecs).where(and(eq(tables.replaySpecs.runId, runId), eq(tables.replaySpecs.id, specId))).get())
-        return specCache.get(specId)
-      },
-      exId => {
-        if (!exCache.has(exId)) exCache.set(exId, this.session.db.select({
-          id: tables.brokerExchanges.id, method: tables.brokerExchanges.method,
-          pathAndQuery: tables.brokerExchanges.pathAndQuery, status: tables.brokerExchanges.status,
-        }).from(tables.brokerExchanges).where(and(eq(tables.brokerExchanges.runId, runId), eq(tables.brokerExchanges.id, exId))).get())
-        return exCache.get(exId)
-      },
-      MAX_SECONDARY_COMPOSITE_RECEIPTS,
-    )
-  }
 }
 
 /** W2-D narrow findings port: operator triage and patch-proposal review of one `FindingsRepository`. */

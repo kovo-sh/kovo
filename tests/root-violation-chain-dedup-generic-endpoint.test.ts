@@ -7,10 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import {
-  classifyCompositeChainOverlap,
-  extractCompositeChainDedupSignature,
-} from '../src/server/core/dedup/composite-chain-dedup-signature.ts'
+import { extractCompositeChainDedupSignature } from '../src/server/core/dedup/composite-chain-dedup-signature.ts'
 import {
   isSharedUtilityEndpoint,
   isSharedUtilityRoute,
@@ -18,7 +15,6 @@ import {
 import { isGenericSharedAuthOrUtilityEndpoint } from '../src/server/core/dedup/root-violation-edge.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
-const OVERLAP_OPTS = { originsEquivalent: true, vulnClassesEquivalent: true }
 
 function twoHopSignature(chainId: string, terminal: { method: string; path: string }) {
   const sig = extractCompositeChainDedupSignature({
@@ -47,9 +43,8 @@ describe('root-violation chain dedup: generic endpoints share one route vocabula
     })
     const users = twoHopSignature('chain-users', { method: 'GET', path: '/api/public/users/7' })
     assert.equal(invoices.nonGenericHopKeys.size, 2)
-    assert.notEqual(invoices.effectiveActionTerminalKey, users.effectiveActionTerminalKey)
-    assert.equal(classifyCompositeChainOverlap(invoices, users, OVERLAP_OPTS), 'none')
-    assert.equal(classifyCompositeChainOverlap(users, invoices, OVERLAP_OPTS), 'none')
+    assert.notEqual(invoices.terminalKey, users.terminalKey)
+    assert.notDeepEqual(invoices.nonGenericHopKeys, users.nonGenericHopKeys)
   })
 
   test('pmr-14cb0cdbbd8e: id-less collection terminals under a shared subtree stay two findings', () => {
@@ -60,9 +55,8 @@ describe('root-violation chain dedup: generic endpoints share one route vocabula
     const users = twoHopSignature('chain-users', { method: 'GET', path: '/api/public/users' })
     assert.equal(invoices.nonGenericHopKeys.size, 2)
     assert.equal(users.nonGenericHopKeys.size, 2)
-    assert.notEqual(invoices.effectiveActionTerminalKey, users.effectiveActionTerminalKey)
-    assert.equal(classifyCompositeChainOverlap(invoices, users, OVERLAP_OPTS), 'none')
-    assert.equal(classifyCompositeChainOverlap(users, invoices, OVERLAP_OPTS), 'none')
+    assert.notEqual(invoices.terminalKey, users.terminalKey)
+    assert.notDeepEqual(invoices.nonGenericHopKeys, users.nonGenericHopKeys)
     for (const path of [
       '/assets/exports',
       '/static/reports',
@@ -71,16 +65,15 @@ describe('root-violation chain dedup: generic endpoints share one route vocabula
     ]) {
       const a = twoHopSignature('chain-a', { method: 'GET', path })
       const b = twoHopSignature('chain-b', { method: 'GET', path: '/api/public/users' })
-      assert.equal(classifyCompositeChainOverlap(a, b, OVERLAP_OPTS), 'none', path)
+      assert.equal(a.nonGenericHopKeys.size, 2, path)
+      assert.notDeepEqual(a.nonGenericHopKeys, b.nonGenericHopKeys, path)
     }
   })
 
-  test('clean twin: composites differing only in a shared auth terminal hop still collapse', () => {
+  test('clean twin: composites differing only in a shared auth terminal hop share their hop keys', () => {
     const token = twoHopSignature('chain-token', { method: 'POST', path: '/auth/token' })
     const oauth = twoHopSignature('chain-oauth', { method: 'POST', path: '/oauth/token' })
     assert.deepEqual([...token.nonGenericHopKeys], [...oauth.nonGenericHopKeys])
-    assert.equal(token.effectiveActionTerminalKey, oauth.effectiveActionTerminalKey)
-    assert.equal(classifyCompositeChainOverlap(token, oauth, OVERLAP_OPTS), 'collapse_in_place')
   })
 
   test('one shared route vocabulary: dedup reads its exact-endpoint layer, aliasing the subtree layer', () => {

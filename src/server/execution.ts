@@ -76,7 +76,6 @@ import {
   type Store,
 } from './store.ts'
 import type { WorkerBackend } from './runtime/sandbox/worker-backend.ts'
-export { extractResourceRefsFromExchange as extractPersonaResourcesFromExchange } from './store.ts'
 import {
   resolvePhaseRequestBudgets,
   RunOrchestrationStateStore,
@@ -110,7 +109,6 @@ import {
   grantAuditHook,
   grantStateChangeApprover,
   markEndpointCoverage,
-  markReplaySpecCoverage,
   permitted,
   projectReposMount,
 } from './orchestration/execution-grants.ts'
@@ -434,8 +432,7 @@ export class Execution {
       check: job => check(this, job),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
-      markEndpointCoverage: (run, o, m, p, c) => markEndpointCoverage(this, run, o, m, p, c),
-      markReplaySpecCoverage: (run, spec, c) => markReplaySpecCoverage(this, run, spec, c),
+      markEndpointCoverage: (run, o, m, p, c, status) => markEndpointCoverage(this, run, o, m, p, c, status),
       waitForTier3Approval: (job, input, signal) => this.tier3Approvals.waitForTier3Approval(job, input, signal),
       postVerificationVerdict: (run, opts) => this.board.postVerificationVerdict(run, opts),
       cancelSiblingTrialsOnConfirmation: (run, stepId, findingId) => { cancelSiblingTrialsForStep(this, run, stepId, null, findingId) },

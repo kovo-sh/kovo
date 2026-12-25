@@ -313,32 +313,26 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   assert.ok(indexSet.has('endpoints_run_route'))
 
   // Exercise all 19 Store CRUD/query helpers
-  // 1-3: upsertEndpoint, listEndpoints, updateEndpointCoverage
+  // 1-2: upsertEndpoint, listEndpoints
   const ep1 = storage.upsertEndpoint({
     runId: 'run-1', scopeRevision: 1, origin: appOrigin, method: 'get', pathTemplate: '/api/orders/{orderId}',
-    source: 'openapi', framework: 'nextjs', sinkKinds: ['db_query'], testedClasses: ['sqli_boolean'], riskScore: 70,
+    source: 'openapi', framework: 'nextjs', sinkKinds: ['db_query'], testedClasses: ['sqli_boolean'],
   })
   const ep1Upsert = storage.upsertEndpoint({
     runId: 'run-1', scopeRevision: 2, origin: appOrigin, method: 'GET', pathTemplate: '/api/orders/{orderId}',
-    source: 'spa_crawl', authRequirement: 'bearer', sinkKinds: ['authz'], testedClasses: ['authz_matrix'], riskScore: 90,
+    source: 'spa_crawl', authRequirement: 'bearer', sinkKinds: ['authz'], testedClasses: ['authz_matrix'],
   })
   assert.equal(ep1Upsert.id, ep1.id, 'unique (runId, origin, method, pathTemplate) must upsert in place')
   assert.deepEqual(ep1Upsert.sinkKinds.sort(), ['authz', 'db_query'])
   assert.deepEqual(ep1Upsert.testedClasses.sort(), ['authz_matrix', 'sqli_boolean'])
-  assert.equal(ep1Upsert.riskScore, 90)
   assert.equal(ep1Upsert.framework, 'nextjs')
   assert.equal(ep1Upsert.authRequirement, 'bearer')
 
   const ep2 = storage.upsertEndpoint({
     runId: 'run-1', scopeRevision: 1, origin: appOrigin, method: 'POST', pathTemplate: '/api/orders',
-    source: 'js_ast', riskScore: 65,
+    source: 'js_ast',
   })
   assert.equal(storage.listEndpoints('run-1', { untestedClass: 'authz_matrix' }).length, 1)
-  assert.equal(storage.listEndpoints('run-1', { minRiskScore: 80 })[0].id, ep1.id)
-
-  const ep1Cov = storage.updateEndpointCoverage(ep1.id, 87.5, ['xss_context'])
-  assert.equal(ep1Cov.coveragePct, 87.5)
-  assert.ok(ep1Cov.testedClasses.includes('xss_context'))
 
   // 4-5: upsertEndpointParam, listEndpointParams
   const p1 = storage.upsertEndpointParam({
@@ -412,11 +406,9 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   assert.equal(storage.listBenchmarkRuns('xben-25', 10).length, 2)
   assert.equal(storage.getLatestBenchmarkRun('xben-25')?.id, b2.id)
 
-  // 17-18: updateRunPhase0Completed, updateRunDynamicStepBudget
+  // 17: updateRunPhase0Completed
   const rP0 = storage.updateRunPhase0Completed('run-1', 1_700_000_000_000)
   assert.equal(rP0.phase0CompletedAt, 1_700_000_000_000)
-  const rBudget = storage.updateRunDynamicStepBudget('run-1', 500)
-  assert.equal(rBudget.dynamicStepBudget, 300, 'dynamicStepBudget must clamp to 300 ceiling')
 
 })
 
@@ -1341,10 +1333,8 @@ test('M1.9 Regression: base64/base64url secret scrubbing, credentialPatterns sec
   })
   const ep = storage.upsertEndpoint({
     runId, scopeRevision: 1, origin: appOrigin, method: 'GET', pathTemplate: '/nan-test',
-    source: 'openapi', riskScore: Number.NaN, coveragePct: Number.NaN,
+    source: 'openapi',
   })
-  assert.equal(ep.riskScore, 50)
-  assert.equal(ep.coveragePct, null)
 })
 
 test('M1.10 Regression: browser_chain control -> setup/cleanup -> probe rejects omitted pathAndQuery in Zod', async t => {
@@ -2095,12 +2085,9 @@ test('M1.15 Regression: completeWorker/redact.ts secret scrubbing (base64/base64
     requestId: randomUUID(), projectId: projId, goal: 'Finite guards', sourceMode: 'public',
     capabilityTier: 1, budgetUsd: 5, budgetRequests: 100, maxRpsPerOrigin: 30, workerConcurrency: 1, workerMaxTurns: 10,
   })
-  const epInf = storage.upsertEndpoint({ runId: finiteRunId, scopeRevision: 0, origin: appOrigin, method: 'GET', pathTemplate: '/inf', source: 'spa_crawl', riskScore: Infinity })
-  const epNegInf = storage.upsertEndpoint({ runId: finiteRunId, scopeRevision: 0, origin: appOrigin, method: 'GET', pathTemplate: '/neginf', source: 'spa_crawl', riskScore: -Infinity })
-  const epNan = storage.upsertEndpoint({ runId: finiteRunId, scopeRevision: 0, origin: appOrigin, method: 'GET', pathTemplate: '/nan', source: 'spa_crawl', riskScore: Number.NaN })
-  assert.equal(epInf.riskScore, 100)
-  assert.equal(epNegInf.riskScore, 0)
-  assert.equal(epNan.riskScore, 50)
+  for (const pathTemplate of ['/route-a', '/route-b', '/route-c']) {
+    storage.upsertEndpoint({ runId: finiteRunId, scopeRevision: 0, origin: appOrigin, method: 'GET', pathTemplate, source: 'spa_crawl' })
+  }
   assert.equal(storage.listEndpoints(finiteRunId, { limit: Number.NaN }).length, 3)
 
   const bench = storage.insertBenchmarkRun({
@@ -2124,11 +2111,6 @@ test('M1.15 Regression: completeWorker/redact.ts secret scrubbing (base64/base64
   assert.equal(bench.totalCostUsd, 0)
   assert.equal(bench.durationMs, 0)
   assert.equal(storage.listBenchmarkRuns('m15-finite', Number.NaN).length, 1)
-
-  const setBudget = storage.updateRunDynamicStepBudget(finiteRunId, 77)
-  assert.equal(setBudget.dynamicStepBudget, 77)
-  const afterNanBudget = storage.updateRunDynamicStepBudget(finiteRunId, Number.NaN)
-  assert.equal(afterNanBudget.dynamicStepBudget, 77, 'NaN budget must preserve existing dynamicStepBudget')
 
   // 3. End-to-end Phase-3 verifyReplaySpecJob redaction across outcome, result.md, messages, findings, and lastVerificationDiff
   const rawSecret = 'pA?Secret>99/88+'

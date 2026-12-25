@@ -11,7 +11,6 @@ import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-b
 import { buildRepoTopologyDigest } from '../../repo-topology.ts'
 import { parseGraphqlSdlOperations } from '../../route-ir/graphql-sdl.ts'
 import { readRepoRegularFile } from './repo-files.ts'
-import { NEUTRAL_ENDPOINT_RISK } from './surface-classifier.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
 const SDL_EXTS: Readonly<Record<string, true>> = {
@@ -75,7 +74,6 @@ export function extractStaticSdlRoutes(
         authRequirement: null,
         ownershipGuard: null,
         sinkKinds: [],
-        riskScore: NEUTRAL_ENDPOINT_RISK,
         params: [],
         codeLocation: { repo, file: rel, startLine, endLine },
         extraction: 'regex',

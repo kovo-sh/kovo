@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import type { Finding } from '../src/domain.ts'
 import {
   extractCompositeChainDedupSignature,
-  matchesSameClassCompositeDuplicateRow,
   mergeChainFindingWithCompositeUpgrade,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import * as dedupIndex from '../src/server/core/dedup/index.ts'
@@ -30,16 +29,10 @@ import {
   rollupBlastRadius,
   type RootViolationEdge,
   rootViolationEdgesEquivalent,
+  rootViolationQuotientMatches,
   toBlastRadiusImpact,
 } from '../src/server/core/dedup/root-violation-edge.ts'
-import {
-  DEDUP_RULES,
-  dedupe,
-  type DedupPolicy,
-  type DedupSubject,
-  DEFAULT_DEDUP_POLICY,
-  rootViolationQuotient,
-} from '../src/server/core/dedup/spi.ts'
+import type { DedupPolicy, DedupSubject } from '../src/server/core/dedup/spi.ts'
 
 // Consolidated from tests/arch-w2p2-root-violation-dedup.test.ts.
 /**
@@ -48,6 +41,7 @@ import {
  */
 describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
   const ORIGIN = 'https://app.example.test'
+  const DEFAULT_DEDUP_POLICY: DedupPolicy = { origin: DEFAULT_ORIGIN_POLICY }
   // ---------------------------------------------------------------------------------------------
   // Structural fixtures
   // ---------------------------------------------------------------------------------------------
@@ -108,23 +102,18 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     }
   }
   interface Collapsed { primary: DedupSubject; blastRadius: readonly BlastRadiusImpact[] }
-  /** Minimal store simulation: route every arrival through `dedupe` and fold lateral effects into the primary. */
+  /** Minimal store simulation: fold every quotient-equivalent arrival into the higher-impact primary's blast radius. */
   function collapseAll(subjects: readonly DedupSubject[], policy: DedupPolicy = DEFAULT_DEDUP_POLICY): Collapsed[] {
     const out: Collapsed[] = []
     for (const s of subjects) {
-      const hit = out.find(f => dedupe(s, f.primary, policy).duplicate)
+      const hit = out.find(f => rootViolationQuotientMatches(s, f.primary, policy))
       if (!hit) {
         out.push({ primary: s, blastRadius: Object.freeze([]) })
         continue
       }
-      const d = dedupe(s, hit.primary, policy)
-      if (d.reason !== 'root_violation_quotient') continue
-      if (d.shouldPromoteCandidate) {
-        hit.blastRadius = rollupBlastRadius(hit.blastRadius, toBlastRadiusImpact(hit.primary), policy)
-        hit.primary = s
-      } else if (d.blastRadiusEntry) {
-        hit.blastRadius = rollupBlastRadius(hit.blastRadius, d.blastRadiusEntry, policy)
-      }
+      const promote = compareImpactDepth(s, hit.primary) > 0
+      hit.blastRadius = rollupBlastRadius(hit.blastRadius, toBlastRadiusImpact(promote ? hit.primary : s), policy)
+      if (promote) hit.primary = s
     }
     return out
   }
@@ -145,15 +134,12 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       assert.equal(createOriginPolicy().equivalent(a, b), false, `createOriginPolicy ${a} ${b}`)
       assert.equal(createOriginPolicy(new Map()).equivalent(a, b), false, `Map policy ${a} ${b}`)
       assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), false)
-      assert.deepEqual(dedupe({ origin: a }, { origin: b }), { duplicate: false, rejectedBy: 'origin' })
     }
-    assert.strictEqual(DEFAULT_DEDUP_POLICY.origin, DEFAULT_ORIGIN_POLICY)
   })
   test('D2=B: loopback spellings alias only on the same scheme + effective port; scheme/port mismatches stay strict', () => {
     const same = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']
     for (const a of same) for (const b of same) {
       assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), true, `${a} ~ ${b}`)
-      assert.equal(dedupe({ origin: a }, { origin: b }).duplicate, true)
     }
     assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://localhost:3000', 'https://localhost:3000'), false, 'scheme mismatch')
     assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test:80', 'http://app.example.test:8080'), false, 'port mismatch')
@@ -176,7 +162,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     for (const policy of [ruleDeclared, mapDeclared]) {
       assert.equal(policy.equivalent('http://localhost:4201', 'http://localhost:4202'), true)
       assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://[::1]:4202'), true)
-      assert.equal(dedupe({ origin: 'http://127.0.0.1:4201' }, { origin: 'http://127.0.0.1:4202' }, { origin: policy }).duplicate, true)
       assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4203'), false, 'undeclared port stays distinct')
     }
     assert.equal(mapDeclared.equivalent('https://edge.example.test', 'http://127.0.0.1:9001'), true)
@@ -277,12 +262,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       assert.deepEqual(out[0]!.blastRadius, reference, 'deterministic blast radius')
     }
     assert.deepEqual(reference!.map(e => e.findingId), ['secret', 'data', 'meta'], 'sorted by descending impact')
-    const d = dedupe(lateral[0]!, lateral[3]!)
-    assert.deepEqual(
-      { ...d, blastRadiusEntry: d.blastRadiusEntry?.findingId },
-      { duplicate: true, rejectedBy: null, reason: 'root_violation_quotient', shouldPromoteCandidate: false, blastRadiusEntry: 'meta' },
-    )
-    assert.equal(dedupe(lateral[3]!, lateral[0]!).shouldPromoteCandidate, true)
   })
   test('quotient: 6 downstream calls on 1 revoked credential collapse to 1 primary + 5 deduplicated lateral effects', () => {
     const root: RootSpec = {
@@ -329,24 +308,18 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     ]
     for (const [label, a, b] of pairs) {
       assert.equal(collapseAll([a, b]).length, 2, label)
-      assert.equal(rootViolationQuotient.matches(a, b, DEFAULT_DEDUP_POLICY), false, label)
-      assert.equal(dedupe(a, b).duplicate, false, label)
-      assert.equal(dedupe(a, b).reason, undefined, label)
+      assert.equal(rootViolationQuotientMatches(a, b, DEFAULT_DEDUP_POLICY), false, label)
     }
-    // Same terminal but distinct roots: constraints match, yet distinct root edges reject.
-    assert.deepEqual(dedupe(subjectOf(t1, { entityId: 'g-1' }), subjectOf(t1, { entityId: 'g-2' })), { duplicate: false, rejectedBy: 'root_violation_quotient' })
-    assert.deepEqual(dedupe(subjectOf(t1, { entityId: 'g-1' }), subjectOf(t1, { entityId: 'g-1' })), { duplicate: true, rejectedBy: null })
-    // Quotient-only table.
-    assert.deepEqual(dedupe(pairs[0]![1], pairs[0]![2], DEFAULT_DEDUP_POLICY, [rootViolationQuotient]), { duplicate: false, rejectedBy: 'root_violation_quotient' })
-    assert.equal(dedupe(subjectOf(t1, { entityId: 'g-1' }), subjectOf(t2, { entityId: 'g-1' }), DEFAULT_DEDUP_POLICY, [rootViolationQuotient]).reason, 'root_violation_quotient')
-    assert.deepEqual(DEDUP_RULES.map(r => r.id), ['origin', 'method', 'endpoint', 'root_violation_quotient'])
+    // Same terminal, distinct roots: never one root violation.
+    const p = DEFAULT_DEDUP_POLICY
+    assert.equal(rootViolationQuotientMatches(subjectOf(t1, { entityId: 'g-1' }), subjectOf(t1, { entityId: 'g-2' }), p), false)
+    assert.equal(rootViolationQuotientMatches(subjectOf(t1, { entityId: 'g-1' }), subjectOf(t2, { entityId: 'g-1' }), p), true)
   })
   test('quotient: twin services on distinct ports stay distinct unless a topology alias is declared', () => {
     const root: RootSpec = { entityId: 'g-1' }
     const a = subjectOf({ id: 'a', method: 'GET', path: '/v1/projects/7/settings' }, root, { origin: 'http://127.0.0.1:4301' })
     const b = subjectOf({ id: 'b', method: 'DELETE', path: '/v1/projects/7' }, root, { origin: 'http://127.0.0.1:4302' })
     assert.equal(collapseAll([a, b]).length, 2)
-    assert.deepEqual(dedupe(a, b), { duplicate: false, rejectedBy: 'origin' })
     const alias: DedupPolicy = { origin: createOriginPolicy(new Map([['http://127.0.0.1:4301', 'http://127.0.0.1:4302']])) }
     const out = collapseAll([a, b], alias)
     assert.equal(out.length, 1)
@@ -435,14 +408,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     const otherRoot = chainFinding('other', { id: 'other', method: 'PUT', path: '/v1/projects/7/owner' }, { entityId: 'g-2' }, 'high')
     const plain = mergeChainFindingWithCompositeUpgrade(read, otherRoot) as Finding & { evidence?: Record<string, unknown> }
     assert.equal(plain.evidence?.blastRadius, undefined, 'distinct roots never gain a blast radius')
-  })
-  test('matchesSameClassCompositeDuplicateRow honors a declared origin policy', () => {
-    const r = chainReceipt({}, { method: 'POST', path: '/v1/checkout' })
-    const sig = extractCompositeChainDedupSignature({ origin: 'http://127.0.0.1:4501', compositeReceipt: r })
-    const row = { finding: { ...chainFinding('row', { id: 'row', method: 'POST', path: '/v1/checkout' }, {}, 'high'), origin: 'http://127.0.0.1:4502' } }
-    assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row).matched, false)
-    const declared = createOriginPolicy([{ origins: ['http://127.0.0.1:4501', 'http://127.0.0.1:4502'] }])
-    assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row, declared).matched, true)
   })
 })
 

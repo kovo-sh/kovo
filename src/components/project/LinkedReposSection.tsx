@@ -160,7 +160,7 @@ export function LinkedReposCard({
                                 ? ` Warnings: ${result.warnings.join('; ')}`
                                 : ''
                               setGithubNotice(
-                                `Re-synced ${result.fullName}: ${result.specsImported} specs updated, ${result.dependenciesCount} dependencies extracted.${warnText}`,
+                                `Re-synced ${result.fullName}: ${result.specsImported} specs updated.${warnText}`,
                               )
                             },
                           )

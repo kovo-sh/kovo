@@ -27,7 +27,6 @@ import type { Grant, PublicAddress } from '../src/server/boundary/transport/brok
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   Execution,
-  extractPersonaResourcesFromExchange,
 } from '../src/server/execution.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
@@ -764,22 +763,6 @@ test('Header hygiene noise collapse, (origin, cwe) chain dedup, 80/20 crown-jewe
   assert.ok(exported.content.includes('Wildcard Subdomain Credentialed CORS Exposure'))
 
   // --- 6D. Multi-Persona BOLA Resource Tracking ---
-  const extracted = extractPersonaResourcesFromExchange({
-    origin: appOrigin,
-    method: 'GET',
-    pathAndQuery: '/api/projects/proj_99182',
-    personaHandle: 'user_a',
-    status: 200,
-    mediaType: 'application/json',
-    body: JSON.stringify({ project_id: 'proj_99182', organization_id: 'org_7731', name: 'Private Roadmap' }),
-  })
-  assert.ok(extracted.some(item => item.resourceId === 'proj_99182'))
-  assert.ok(extracted.some(item => item.resourceId === 'org_7731'))
-  // Static JS/CSS assets and unauthenticated requests are ignored
-  assert.equal(extractPersonaResourcesFromExchange({
-    origin: appOrigin, method: 'GET', pathAndQuery: '/_next/static/chunk.js', personaHandle: 'user_a', status: 200, mediaType: 'application/javascript', body: '{"id":"12345"}',
-  }).length, 0)
-
   const resFact = storage.addFact(run, wBaseline, {
     kind: 'persona_resource',
     origin: appOrigin,

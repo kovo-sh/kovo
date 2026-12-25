@@ -35,7 +35,7 @@ import {
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
-import { Execution, extractPersonaResourcesFromExchange } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import { assertLocalLabAllowed, LabRunner } from '../src/server/lab-runner.ts'
 import { listModelProfiles, privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { orderProfiles } from '../src/server/runtime/llm/provider.ts'
@@ -631,8 +631,8 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
     const v4 = storage as unknown as V4StoreContract
-    const a = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl', riskScore: 60 })
-    const b = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'openapi', riskScore: 90 })
+    const a = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl' })
+    const b = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'openapi' })
     assert.equal(a.id, b.id)
     const rows = v4.listEndpoints(runId)
     assert.equal(rows.length, 1)
@@ -654,21 +654,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.equal(params.length, 2)
     assert.ok(params.some(p => p.name === '_csrf' && Boolean(p.isCsrf ?? p.is_csrf)))
     assert.ok(params.some(p => p.name === 'id' && Boolean(p.isObjectId ?? p.is_object_id)))
-  })
-
-  test('T1-10d: depth-8 JSON resource extractor captures depth 8 ID and stops at depth 9', () => {
-    const deepPayload = { d1: { d2: { d3: { d4: { d5: { d6: { d7: { invoiceId: 'inv_at_depth8', extra: { hiddenId: 'inv_at_depth9' } } } } } } } } }
-    const found = extractPersonaResourcesFromExchange({
-      origin: 'http://127.0.0.1:9',
-      method: 'GET',
-      pathAndQuery: '/api/orders',
-      personaHandle: 'persona_a',
-      status: 200,
-      mediaType: 'application/json',
-      body: JSON.stringify(deepPayload),
-    })
-    assert.ok(found.some(r => r.resourceId === 'inv_at_depth8'), 'Expected depth-8 resource ID to be extracted')
-    assert.ok(!found.some(r => r.resourceId === 'inv_at_depth9'), 'Depth-9 resource ID should not be extracted')
   })
 
   test('T1-10e: api_dependencies stores hashed sampleResourceIdHash and never raw secret token', async (t) => {
@@ -1304,7 +1289,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       const { runId, run } = await setupApprovedRun(storage)
       const v4 = storage as unknown as V4StoreContract
       for (let i = 0; i < c.crownJewels; i += 1) {
-        v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/ep_${i}`, source: 'spa_crawl', riskScore: 95 })
+        v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/ep_${i}`, source: 'spa_crawl' })
       }
       const aid = randomUUID()
       storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'threat_model', 'complete', 1, 0, ?, '[]', '[]', 'tm', 'tm', ?)`)
@@ -1419,7 +1404,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       proofGapReason: 'Missing second persona check',
     })
     const v4 = storage as unknown as V4StoreContract
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/fresh-low', source: 'spa_crawl', riskScore: 30, coveragePct: 0 })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/fresh-low', source: 'spa_crawl' })
     storage.updateRun(runId, { phase: 'investigation', status: 'running' })
     const engine = new Execution(storage)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -1431,15 +1416,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     })
     assert.ok(llm.calls.length >= 1)
     assert.match(JSON.stringify(llm.calls[0].body), /needs_follow_up|Follow up BOLA gap/)
-  })
-
-  test('T1-22e: Store.updateRunDynamicStepBudget persists dynamic_step_budget in SQLite runs', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    v4.updateRunDynamicStepBudget(runId, 88)
-    const row = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget: number }
-    assert.equal(row.dynamic_step_budget, 88)
   })
 
   // --- Feature 23: 7 Clean-Context Specialist Worker Profiles ---
@@ -2555,16 +2531,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
   // --- Feature 10: SQLite App State & Producer-Consumer API Graph ---
 
-  test('T2-10a: Store.updateEndpointCoverage updates coverage_pct and tested_classes in SQLite', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    const ep = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl' })
-    v4.updateEndpointCoverage(ep.id, 87.5, ['authz_matrix', 'sqli_boolean'])
-    const rows = v4.listEndpoints(runId)
-    assert.equal(rows[0].coveragePct ?? rows[0].coverage_pct, 87.5)
-  })
-
   test('T2-10c: POST /orders -> GET /orders/{id} producer-consumer dependency inferred from exchanges', async (t) => {
     const fx = await startHttpFixture(t, (req, _b, res) => {
       res.setHeader('Content-Type', 'application/json')
@@ -2583,17 +2549,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const v4 = storage as unknown as V4StoreContract
     v4.upsertEndpoint({ runId, scopeRevision: 1, origin: fx.origin, method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
     v4.upsertEndpoint({ runId, scopeRevision: 1, origin: fx.origin, method: 'GET', pathTemplate: '/api/orders/:id', source: 'spa_crawl' })
-
-    const extracted = extractPersonaResourcesFromExchange({
-      origin: fx.origin,
-      method: 'POST',
-      pathAndQuery: '/api/orders',
-      personaHandle: 'persona_a',
-      status: 201,
-      mediaType: 'application/json',
-      body: JSON.stringify({ order: { id: 'ord_9911' } }),
-    })
-    assert.ok(extracted.some(r => r.resourceId === 'ord_9911'))
 
     const llm = await startMockLlmServer(t, (call) => {
       const serialized = JSON.stringify(call.body.input ?? [])
@@ -2630,13 +2585,13 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.ok(v4.listApiDependencies(runId).length >= 1)
   })
 
-  test('T2-10d: Store.listEndpoints filters by untestedClass and minRiskScore', async (t) => {
+  test('T2-10d: Store.listEndpoints filters by untestedClass', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
     const v4 = storage as unknown as V4StoreContract
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/low', source: 'spa_crawl', riskScore: 20, testedClasses: ['sqli_boolean'] })
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/high', source: 'spa_crawl', riskScore: 95, testedClasses: [] })
-    const filtered = v4.listEndpoints(runId, { untestedClass: 'sqli_boolean', minRiskScore: 80 })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/low', source: 'spa_crawl', testedClasses: ['sqli_boolean'] })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/high', source: 'spa_crawl', testedClasses: [] })
+    const filtered = v4.listEndpoints(runId, { untestedClass: 'sqli_boolean' })
     assert.equal(filtered.length, 1)
     assert.equal(filtered[0].pathTemplate ?? filtered[0].path_template, '/high')
   })
@@ -2853,16 +2808,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
   })
 
   // --- Feature 15: Opt-In local-lab IAST & Coverage Telemetry ---
-
-  test('T2-15d: coverage-driven planner prioritizes endpoints with coverage_pct = 0', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/covered', source: 'spa_crawl', coveragePct: 90, riskScore: 80 })
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/uncovered', source: 'spa_crawl', coveragePct: 0, riskScore: 80 })
-    const ordered = storage.listEndpoints(runId, { orderBy: 'coverage', maxCoveragePct: 0 })
-    assert.equal(ordered[0].pathTemplate, '/uncovered')
-  })
 
   // --- Feature 16: Universal Parameter Encodings & Expanded SQLi ---
 
@@ -3153,7 +3098,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const { runId, run } = await setupApprovedRun(storage, { budgetRequests: 2000 })
     const v4 = storage as unknown as V4StoreContract
     for (let i = 0; i < 25; i++) {
-      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/r/${i}`, source: 'openapi', riskScore: 90 })
+      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/r/${i}`, source: 'openapi' })
     }
     const aid = randomUUID()
     storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'threat_model', 'running', 1, 0, ?, '[]', ?, 'audit', 'audit', ?)`)
@@ -3180,16 +3125,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const row = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget: number }
     assert.equal(row.dynamic_step_budget, 65)
     assert.ok(row.dynamic_step_budget > 32)
-  })
-
-  test('T2-22b: SQL coverage query returns untested endpoint classes ordered by risk_score DESC, coverage_pct ASC', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/a', source: 'spa_crawl', riskScore: 50, coveragePct: 10 })
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/b', source: 'spa_crawl', riskScore: 95, coveragePct: 0 })
-    const res = storage.listEndpoints(runId, { orderBy: 'coverage', minRiskScore: 80 })
-    assert.equal(res[0].pathTemplate, '/b')
   })
 
   test('T2-22c: consecutive dry steps no longer halt dynamic planning in v6', async (t) => {
@@ -3725,8 +3660,8 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
     const v4 = storage as unknown as V4StoreContract
-    const ep1 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/items', source: 'openapi', riskScore: 85 })
-    const ep2 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/items/{id}', source: 'spa_crawl', riskScore: 90 })
+    const ep1 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/items', source: 'openapi' })
+    const ep2 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/items/{id}', source: 'spa_crawl' })
     v4.upsertEndpointParam({ runId, endpointId: ep1.id, name: 'name', location: 'json', inferredType: 'string', source: 'openapi' })
     v4.recordApiDependency({ runId, producerEndpointId: ep1.id, consumerEndpointId: ep2.id, resourceKey: 'itemId', personaHandle: 'persona_a' })
     assert.equal(v4.listEndpoints(runId).length, 2)
@@ -3750,18 +3685,16 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(rows[0].id, c.id)
   })
 
-  test('T2-28c: Store updateRunPhase0Completed and updateRunDynamicStepBudget persist atomically', async (t) => {
+  test('T2-28c: Store updateRunPhase0Completed persists atomically', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
     const v4 = storage as unknown as V4StoreContract
     const ts = Date.now()
     v4.updateRunPhase0Completed(runId, ts)
-    v4.updateRunDynamicStepBudget(runId, 112)
-    const row = storage.client.prepare('SELECT phase0_completed_at, dynamic_step_budget FROM runs WHERE id = ?').get(runId) as {
-      phase0_completed_at: number; dynamic_step_budget: number
+    const row = storage.client.prepare('SELECT phase0_completed_at FROM runs WHERE id = ?').get(runId) as {
+      phase0_completed_at: number
     }
     assert.equal(row.phase0_completed_at, ts)
-    assert.equal(row.dynamic_step_budget, 112)
   })
 
   test('T2-28d: Store process-lock.sqlite prevents concurrent conflicting Store instances on same directory', async (t) => {
@@ -4321,7 +4254,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     const { runId, run } = await setupApprovedRun(storage, { budgetRequests: 2000 })
     const v4 = storage as unknown as V4StoreContract
     for (let i = 0; i < 16; i++) {
-      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/ep/${i}`, source: 'openapi', riskScore: 90 })
+      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/ep/${i}`, source: 'openapi' })
     }
     const aid = randomUUID()
     storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'threat_model', 'running', 1, 0, ?, '[]', ?, 'tm', 'tm', ?)`)

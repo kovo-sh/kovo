@@ -99,7 +99,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
 
   const filtered = useMemo(() => endpoints.filter(ep => (!method || ep.method === method) && (!source || ep.source === source)
     && matchQ(q, [ep.method, ep.origin, ep.pathTemplate, ep.authRequirement ?? '', ...(byEp.get(ep.id) ?? []).flatMap(p => [p.name, p.location])].join(' ')))
-    .sort((a, b) => b.riskScore - a.riskScore || a.pathTemplate.localeCompare(b.pathTemplate)), [endpoints, method, source, q, byEp])
+    .sort((a, b) => a.pathTemplate.localeCompare(b.pathTemplate)), [endpoints, method, source, q, byEp])
 
   type EpItem =
     | { type: 'head'; key: string; label: string; count: number; icon: 'globe' | 'lock' }
@@ -139,7 +139,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
   const scrollIdx = useMemo(() => index < 0 ? -1 : vItems.findIndex(it => it.key === ids[index]), [index, vItems, ids])
   useShortcuts([{ key: 'G', run: () => setGroup(group === 'none' ? 'origin' : group === 'origin' ? 'auth' : 'none') }])
 
-  const covered = endpoints.filter(e => (e.coveragePct ?? 0) > 0).length
+  const covered = endpoints.filter(e => e.testedClasses.length > 0).length
   const selId = nav.sel?.kind === 'endpoint' ? nav.sel.id : null
   const active = (method ? 1 : 0) + (source ? 1 : 0)
   const height = (it: EpItem) => (it.type === 'head' ? 32 : 36)
@@ -175,8 +175,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
       <span className="min-w-0 flex-1 truncate">Endpoint</span>
       {group !== 'auth' && <span className="inline-flex w-[120px] min-w-0 flex-none items-center overflow-hidden">Auth</span>}
       {group !== 'origin' && <span className="w-[160px] flex-none truncate">Host</span>}
-      <span className="w-[52px] flex-none text-right">Risk</span>
-      <span className="w-[56px] flex-none text-right">Coverage</span>
+      <span className="w-[56px] flex-none text-right">Tested</span>
     </div>}
     <VList
       items={vItems}
@@ -208,8 +207,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
           </span>
           {group !== 'auth' && <span className="inline-flex w-[120px] min-w-0 flex-none items-center overflow-hidden">{ep.authRequirement ? <Tag>{ep.authRequirement}</Tag> : <span className="text-fg-subtle">—</span>}</span>}
           {group !== 'origin' && <span className="w-[160px] flex-none truncate font-mono text-[12px] text-fg-subtle">{host(ep.origin)}</span>}
-          <span className="w-[52px] flex-none text-right tabular-nums text-fg-subtle" title="Risk score">{ep.riskScore}</span>
-          <span className="w-[56px] flex-none text-right tabular-nums text-fg-subtle" title="Coverage">{ep.coveragePct != null ? Math.round(ep.coveragePct) + '%' : '—'}</span>
+          <span className="w-[56px] flex-none text-right tabular-nums text-fg-subtle" title="Classes tested">{ep.testedClasses.length || '—'}</span>
         </div>
       }}
     />
@@ -239,8 +237,6 @@ export function EndpointInspector({ sel }: InspectorProps) {
       </div>
       <h2 className="m-0 mb-3 break-all font-mono text-[13px] font-semibold leading-[22px] text-fg"><span className="text-fg-subtle">{ep.origin}</span>{ep.pathTemplate}</h2>
       <Props rows={[
-        ['Risk score', <span className="tabular-nums">{ep.riskScore}</span>],
-        ['Coverage', ep.coveragePct != null ? Math.round(ep.coveragePct) + '%' : '—'],
         ['Tested', ep.testedClasses.length ? <span className="rw-wrap whitespace-normal break-words leading-[18px]">{ep.testedClasses.map(c => humanizeToken(c, CLASS_LABELS)).join(', ')}</span> : 'Nothing yet'],
         ...(ep.sinkKinds.length ? [['Code sinks', <span className="rw-wrap whitespace-normal break-words leading-[18px]">{ep.sinkKinds.map(s => humanizeToken(s, SINK_LABELS)).join(', ')}</span>] as [ReactNode, ReactNode]] : []),
         ...(loc ? [['Code', <span className="font-mono text-[12px]">{loc.file}:{loc.startLine}</span>] as [ReactNode, ReactNode]] : []),

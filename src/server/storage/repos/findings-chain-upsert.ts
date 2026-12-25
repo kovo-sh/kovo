@@ -183,16 +183,7 @@ export function upsertChainFindingWith(
             promotion: resolveFindingChainPromotion(targetRow.finding, incoming, originPolicy),
           }
         : undefined
-      const rawStoredFinding: Finding =
-        merge && targetRow
-          ? host.preserveMergedSecondaryReceipts(run.id, merge.finding, [
-              { finding: targetRow.finding, replaySpecId: targetRow.replaySpecId },
-              { finding: incoming, replaySpecId },
-              ...(redundantRow
-                ? [{ finding: redundantRow.finding, replaySpecId: redundantRow.replaySpecId }]
-                : []),
-            ])
-          : incoming
+      const rawStoredFinding: Finding = merge?.finding ?? incoming
       // Fail closed: a canonical-dedupe merge never implicitly downgrades a confirmed row (explicit demotion only).
       if (
         targetRow &&

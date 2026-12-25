@@ -23,7 +23,6 @@ import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-clas
 import { coverageObligationKey } from '../../core/coverage/prove-outcome-classifier.ts'
 import {
   FrontierStore,
-  frontierProtocol,
   type FrontierItem,
   type FrontierStoreOptions,
 } from '../../storage/repos/frontier-store.ts'
@@ -55,11 +54,9 @@ function toFrontierItem(o: CoverageObligation): FrontierItem<MirroredObligationP
   return {
     itemKey: `${ITEM_KEY_PREFIX}${o.key}`,
     lane: OBLIGATION_LANE,
-    protocol: frontierProtocol(`${o.method} ${o.pathTemplate}`),
     origin: o.origin,
     classSig: o.oracleFamily,
     status: o.outcome,
-    score: 0,
     tieKey: o.key,
     features: isTerminalOutcome(o.outcome) ? { [SETTLED_TIER_FEATURE]: o.tier } : {},
     payload,

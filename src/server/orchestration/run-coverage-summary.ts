@@ -141,11 +141,9 @@ function snapshotObligation(
   return {
     itemKey: item.itemKey,
     lane: item.lane,
-    protocol: item.protocol,
     origin: item.origin,
     classSig: item.classSig,
     status: item.status,
-    score: item.score,
     tieKey: item.tieKey,
     features: { ...item.features },
     payloadJson: redactedPayloadJson(item.payload, secrets),

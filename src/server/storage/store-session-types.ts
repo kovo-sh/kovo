@@ -119,25 +119,6 @@ export interface PruneResult {
   }>
 }
 
-export interface StoreFootprint {
-  directory: string
-  /** `kovo.sqlite` main file size. */
-  mainDbBytes: number
-  walBytes: number
-  shmBytes: number
-  /** main + WAL + SHM. */
-  dbBytes: number
-  /** Every file under `artifacts/` (evidence + exchange blobs). */
-  artifactBytes: number
-  /** Content-addressed exchange body blobs only. */
-  blobBytes: number
-  ftsRows: number
-  exchangeRows: number
-  ftsMode: FtsMode
-  ftsMaxBodyBytes: number
-  maxFullFtsDbBytes: number
-}
-
 export type WorkspaceRow = typeof tables.workspaces.$inferSelect
 export type Run = typeof tables.runs.$inferSelect
 export type Assignment = typeof tables.assignments.$inferSelect

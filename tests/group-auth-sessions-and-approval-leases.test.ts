@@ -710,7 +710,6 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
         method,
         pathTemplate,
         source: 'spa_crawl',
-        riskScore: 50,
         createdAt: now,
         updatedAt: now,
       }).run()
