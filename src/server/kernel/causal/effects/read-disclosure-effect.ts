@@ -53,7 +53,8 @@ import {
   type ProjectionDisclosureTarget,
 } from './private-read-custody.ts'
 import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
-import { decodeComponentOrNull, sealedBodyText } from '../../wire-leaves.ts'
+import { sealedBodyText } from '../../wire-leaves.ts'
+import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
 import { writeAck } from '../../support/write-ack.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`):
@@ -233,13 +234,6 @@ export function documentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDoc
   return 'kind' in json ? { kind: 'unobserved' } : { kind: 'json', root: p.view.read(json) }
 }
 
-/** `needle` in `text`, raw or percent-decoded (`null`: undecodable escapes, so it is never ruled out). */
-function textCarries(text: string, needle: string): boolean | null {
-  if (text.includes(needle)) return true
-  if (!text.includes('%')) return false
-  return decodeComponentOrNull(text)?.includes(needle) ?? null
-}
-
 /** Whether any key or scalar of a decoded JSON tree spells `needle` (a JSON `\u` escape is decoded here). */
 function jsonCarries(root: unknown, needle: string): boolean {
   const stack: unknown[] = [root]
@@ -296,7 +290,7 @@ function escapedTextShows(text: string, needle: string): boolean {
   const html = decodeHtmlCharRefs(text, 'text')
   const once = unicodeUnescaped(html)
   if (once === null || once.includes('&#') || unescapedOnce(once) !== once) return true
-  return [text, html, once].some(r => textCarries(r, needle) !== false)
+  return [text, html, once].some(r => textCarriesPercentDecoded(r, needle) !== false)
 }
 
 /**
@@ -307,7 +301,7 @@ export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle
   const body = p.view.rawBodyText(arm.ref, 'response')
   if ('kind' in body) return true
   const text = p.view.read(body)
-  if (textCarries(text, needle) !== false) return true
+  if (textCarriesPercentDecoded(text, needle) !== false) return true
   const doc = documentOf(p, arm)
   if (doc.kind === 'json') return jsonCarries(doc.root, needle)
   return escapedTextShows(text, needle)
@@ -321,13 +315,13 @@ export function requestCarries(
 ): boolean | null {
   const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders)]
   for (const text of planes) {
-    const hit = textCarries(text, needle)
+    const hit = textCarriesPercentDecoded(text, needle)
     if (hit !== false) return hit
   }
   const body = p.view.rawBodyText(arm.ref, 'request')
   if ('kind' in body) return body.suffix === 'envelope_absent' ? false : null
   const text = p.view.read(body)
-  const hit = textCarries(text, needle)
+  const hit = textCarriesPercentDecoded(text, needle)
   if (hit !== false) return hit
   const wire = readRequestWireBody(text, undefined)
   if (wire.kind === 'raw_wire' && wire.decoded.ok) return jsonCarries(wire.decoded.value, needle)

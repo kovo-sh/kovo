@@ -398,6 +398,7 @@
     "src/server/kernel/support/oracle-availability.ts",
     "src/server/kernel/support/owner-sent-capability.ts",
     "src/server/kernel/support/pdf-tounicode.ts",
+    "src/server/kernel/support/percent-decode-run.ts",
     "src/server/kernel/support/plane-decode.ts",
     "src/server/kernel/support/pre-creation-control.ts",
     "src/server/kernel/support/principal-planes.ts",
@@ -6037,6 +6038,14 @@
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/percent-decode-run.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/plane-decode.ts",
