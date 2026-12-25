@@ -2,6 +2,7 @@
  * Canonical test factory for a run's `SwarmBoard` with its REQUIRED fact plane bound (exact-value vault scrubber,
  * counter sink, durable mirror) — the same binding `coordinator-engine.ts` performs right after construction.
  */
+import type { BoardLeadHost } from '../../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
 import {
   buildBoardVaultScrubber,
@@ -32,4 +33,14 @@ export function factBoundBoard(
     mirror: fact => void mirrored.push(fact),
   })
   return { board, mirrored, counters }
+}
+
+/** The lead verbs' host facts for a run with no checkout and no recorded exchange (`over` replaces members). */
+export function boardLeadHost(over: Partial<BoardLeadHost> = {}): BoardLeadHost {
+  return {
+    repoRoot: () => null,
+    readWire: cursor => ({ rows: [], cursor }),
+    recordAcquittal: () => undefined,
+    ...over,
+  }
 }

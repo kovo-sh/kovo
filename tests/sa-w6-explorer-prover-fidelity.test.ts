@@ -97,6 +97,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
     workerId: 'w1',
     area: 'src',
     role: { kind: 'child', brief: 'read handlers' },
+    scratchDir: tmpdir(),
     ledger: { sourceRoutes },
   })
   const run = (argv: readonly string[], stdin?: string) => {

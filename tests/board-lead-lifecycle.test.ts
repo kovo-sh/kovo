@@ -1,0 +1,338 @@
+/**
+ * The board lead lifecycle behind `kovo-board leads` / `claim` / `acquit` (Rung 1): the real emitter, board, source
+ * sink, route ledger and SQLite store; only the target's answers are synthetic.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it, type TestContext } from 'node:test'
+import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  postWireFactLead,
+  SourceLeadEmitter,
+} from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
+import { Store } from '../src/server/store.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+
+const ROUTE = 'DELETE /api/projects/:id'
+const FILE = 'src/projects.ts'
+const SOURCE = [
+  '// the org check lives here',
+  "const row = db.get('WHERE id = ? AND org_id = ?', id, session.orgId)",
+  '',
+  '/*',
+  ' if (row.orgId !== session.orgId) throw forbidden()',
+  ' */',
+  'remove(row)',
+  '',
+].join('\n')
+const GUARD = ['--basis', 'source', '--at', `${FILE}:2`, 'the query binds the session org']
+
+function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-lifecycle-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = new Store(dir)
+  t.after(() => store.close())
+  const { id: projectId } = store.createProject({
+    requestId: randomUUID(),
+    name: 'Lead lifecycle',
+    seeds: ['https://app-a.example'],
+    environment: 'public',
+  })
+  const { id: runId } = store.createRun({
+    requestId: randomUUID(),
+    projectId,
+    goal: 'Screen board leads.',
+    sourceMode: 'public',
+    capabilityTier: 2,
+    budgetUsd: 5,
+    budgetRequests: 200,
+    maxRpsPerOrigin: 30,
+    workerConcurrency: 2,
+    workerMaxTurns: 20,
+  })
+  const repoRoot = join(dir, 'repo')
+  mkdirSync(join(repoRoot, 'src'), { recursive: true })
+  writeFileSync(join(repoRoot, FILE), SOURCE)
+  writeFileSync(join(repoRoot, 'README.md'), 'Every route checks the org.\n')
+  const root = mode === 'whitebox' ? repoRoot : null
+  const { board, counters } = factBoundBoard()
+  const hostPlane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
+  const rt = {
+    kernel: { postSourceLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
+    repo: root === null ? null : { rootDir: root },
+    telemetry: {
+      recordCounter: () => {},
+      recordEvent: (kind: string, message: string, detail: Record<string, unknown>) =>
+        void store.event(runId, kind, message, { ...detail }),
+    },
+  } as unknown as MinimalSwarmRuntime
+  const sourceRoutes = new SourceRouteSink()
+  const sink = { rt, board, workerId: 'host', area: 'whole-target', sources: sourceRoutes }
+  const routeLedger = new SwarmRouteLedger({
+    target: 'http://app-a.test',
+    counter: () => {},
+    personas: [
+      { id: 'p1', authenticated: true },
+      { id: 'p2', authenticated: true },
+    ],
+    onAnomaly: a => postWireFactLead(sink, a),
+  })
+  sourceRoutes.bind({ repoRoot: root, plane: hostPlane, routeLedger })
+  const emitters = new Map<string, SourceLeadEmitter>()
+  const run = (workerId: string, ...argv: string[]) => {
+    const emitter =
+      emitters.get(workerId) ??
+      new SourceLeadEmitter({
+        rt,
+        board,
+        workerId,
+        area: 'src',
+        role: { kind: 'child', brief: 'verify leads' },
+        ledger: { sourceRoutes },
+        scratchDir: join(dir, workerId),
+        hostPlane,
+      })
+    emitters.set(workerId, emitter)
+    return emitter.runBoardCommand(argv, undefined)
+  }
+  let exchange = 0
+  return {
+    board,
+    counters,
+    run,
+    ok: (workerId: string, ...argv: string[]) => {
+      const out = run(workerId, ...argv)
+      assert.equal(out.exitCode, 0, out.text)
+      return out.text
+    },
+    refused: (workerId: string, reason: RegExp, ...argv: string[]) => {
+      const out = run(workerId, ...argv)
+      assert.equal(out.exitCode, 2, out.text)
+      assert.match(out.text, reason)
+    },
+    /** One explore round of `workerId`, folded as the engine folds it. */
+    explore: (
+      workerId: string,
+      roundId: string,
+      ...answers: (readonly [persona: string, op: string, status: number])[]
+    ) =>
+      routeLedger.foldExplore({
+        workerId,
+        roundId,
+        personaCount: 2,
+        plane: hostPlane.hostDir,
+        exchanges: answers.map(([persona, op, status]): ExploreScriptExchange => {
+          const [method = '', path = ''] = op.split(' ')
+          exchange += 1
+          return {
+            exchangeId: `e${exchange}`,
+            persona,
+            method,
+            path,
+            status,
+            bytes: 2,
+            preview: '{}',
+            bodyDigest: `sha256:${exchange}`,
+            foreignCanaryHits: [],
+          }
+        }),
+      }),
+    acquittals: () =>
+      store
+        .eventsAfter(runId, 0)
+        .filter(e => e.kind === 'coding_swarm.board.lead_acquitted')
+        .map(e => e.detail as unknown as Record<string, unknown>),
+  }
+}
+
+const lead = (oracle: string, text: string, route = ROUTE) => [
+  'lead',
+  'src',
+  '--route',
+  route,
+  '--oracle',
+  oracle,
+  text,
+]
+
+describe('claim is one compare-and-swap', () => {
+  it('one worker wins, its re-claim is a no-op, and any area sees the open leads', t => {
+    const h = harness(t)
+    h.ok('w1', 'lead', '--at', `${FILE}:7`, '--route', ROUTE, 'removes any row')
+    h.ok('w1', ...lead('bola', 'second'))
+    assert.match(h.ok('w9', 'leads', '--open'), /^\[open\] #1 lead .*\n\[open\] #2 lead /)
+    const claimed = h.ok('w2', 'claim', '#1')
+    assert.match(claimed, /^claimed #1 target_mode=whitebox observed_wire=unprobed\n/)
+    assert.ok(claimed.includes('remove(row)'), 'the anchored source rides the claim')
+    h.refused('w3', /#1 is claimed by w2/, 'claim', '1')
+    h.ok('w2', 'claim', '1')
+    assert.equal(h.counters.get('board.lead_claimed'), 1)
+    assert.equal(h.counters.get('board.lead_claim_contended'), 1)
+    assert.ok(!h.ok('w9', 'leads', '--open').includes('#1 '))
+    assert.match(h.ok('w9', 'leads'), /^\[claimed by w2\] #1 /)
+    h.refused('w3', /#7 is not a lead \(open leads: #2\)/, 'claim', '7')
+    h.refused('w3', /name one lead number/, 'claim', 'first')
+  })
+
+  it("a stopped worker's claims reopen; its settled leads do not", t => {
+    const h = harness(t)
+    for (const oracle of ['bola', 'csrf', 'xss']) h.ok('w1', ...lead(oracle, oracle))
+    for (const seq of ['1', '2']) h.ok('w2', 'claim', seq)
+    h.ok('w3', 'claim', '3')
+    h.ok('w2', 'acquit', '1', ...GUARD)
+    h.board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished' })
+    assert.deepEqual(
+      h.board.leads.rows().map(r => r.state.kind),
+      ['acquitted', 'open', 'claimed'],
+    )
+    assert.equal(h.counters.get('board.lead_claim_released'), 1)
+    h.ok('w4', 'claim', '2')
+  })
+
+  it('only a confirmation of the exact route and oracle settles a lead, an acquitted one included', t => {
+    const h = harness(t)
+    for (const oracle of ['bola', 'csrf']) h.ok('w1', ...lead(oracle, oracle))
+    h.ok('w2', 'claim', '1')
+    h.ok('w2', 'acquit', '1', ...GUARD)
+    h.board.markConfirmed({
+      kind: 'floor',
+      workerId: 'w3',
+      oracle: 'bola',
+      operationKey: ROUTE,
+      receiptId: 'rcpt-1',
+    })
+    h.refused('w4', /already settled: confirmed bola \(receipt rcpt-1\)/, 'claim', '1')
+    h.ok('w4', 'claim', '2')
+  })
+})
+
+describe('acquit on source', () => {
+  it('retires the exact (route, oracle) pair only, and its event survives the board', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.ok('w1', ...lead('bola', 'the same pair, worded otherwise'))
+    h.ok('w1', ...lead('csrf', 'no token'))
+    h.ok('w1', ...lead('bola', 'another route', 'GET /api/projects/:id'))
+    h.refused('w2', /#1 is open: only the worker holding its claim/, 'acquit', '1', ...GUARD)
+    h.ok('w2', 'claim', '1')
+    h.refused('w3', /#1 is claimed by w2: only the worker/, 'acquit', '1', ...GUARD)
+    assert.equal(
+      h.ok('w2', 'acquit', '1', ...GUARD),
+      `acquitted #1 #2 for [${ROUTE} bola] on source evidence`,
+    )
+    assert.deepEqual(
+      h.board.leads.rows().map(r => r.state.kind),
+      ['acquitted', 'acquitted', 'open', 'open'],
+    )
+    h.refused('w2', /#1 is acquitted by w2/, 'acquit', '1', ...GUARD)
+    assert.equal(h.counters.get('board.lead_acquitted_source'), 1)
+    h.board.dispose()
+    assert.deepEqual(h.acquittals(), [
+      {
+        seq: 1,
+        workerId: 'w2',
+        route: ROUTE,
+        oracle: 'bola',
+        basis: {
+          kind: 'source',
+          anchor: { path: FILE, line: 2 },
+          steelman: 'the query binds the session org',
+        },
+        retiredSeqs: [1, 2],
+      },
+    ])
+  })
+
+  it('refuses a stale, comment, blank, prose or unnamed line and keeps the claim', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.ok('w2', 'claim', '1')
+    const offers: readonly (readonly [string, RegExp])[] = [
+      [`${FILE}:99`, /line out of range/],
+      ['src/gone.ts:1', /PATH_NOT_FOUND/],
+      [`${FILE}:1`, /not executable source/],
+      [`${FILE}:3`, /not executable source/],
+      [`${FILE}:5`, /not executable source/],
+      ['README.md:1', /not executable source/],
+      [FILE, /is not file:line/],
+    ]
+    for (const [at, reason] of offers)
+      h.refused('w2', reason, 'acquit', '1', '--basis', 'source', '--at', at, 'guarded')
+    h.refused('w2', /exactly --at/, 'acquit', '1', '--basis', 'source', 'guarded')
+    h.refused('w2', /say what rules/, 'acquit', '1', ...GUARD.slice(0, 4))
+    h.refused('w2', /name --basis/, 'acquit', '1', 'guarded')
+    assert.equal(h.counters.get('board.source_acquit_refused'), offers.length)
+    assert.equal(h.board.leads.rows()[0]?.state.kind, 'claimed')
+    assert.deepEqual(h.acquittals(), [])
+  })
+
+  it('a black-box run needs a wire falsification', t => {
+    const h = harness(t, 'blackbox')
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    assert.match(h.ok('w2', 'claim', '1'), /target_mode=blackbox/)
+    h.refused('w2', /no source checkout/, 'acquit', '1', ...GUARD)
+    h.explore('w2', 'r1', ['p2', 'DELETE /api/projects/7', 403])
+    h.ok('w2', 'acquit', '1', '--basis', 'wire', '--round', 'r1', 'the other org is refused')
+    assert.deepEqual(h.acquittals()[0]?.['basis'], {
+      kind: 'wire',
+      roundId: 'r1',
+      exchanges: [
+        {
+          workerId: 'w2',
+          roundId: 'r1',
+          op: 'DELETE /api/projects/:id',
+          persona: 'p2',
+          status: 403,
+        },
+      ],
+      summary: 'the other org is refused',
+    })
+  })
+})
+
+describe('a route the wire answered anomalously', () => {
+  it('is never ruled out from source, only by a later round of the holder on that route', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.explore(
+      'w1',
+      'r1',
+      ['p1', 'DELETE /api/projects/7', 204],
+      ['p2', 'DELETE /api/projects/7', 204],
+    )
+    const [, wireLead] = h.board.leads.rows()
+    assert.deepEqual(wireLead?.origin, { kind: 'wire_fact', anomaly: 'multi_persona_write' })
+    assert.match(h.ok('w2', 'claim', '1'), /observed_wire=p1 204 w1:r1, p2 204 w1:r1/)
+    h.ok('w2', 'claim', '2')
+    for (const seq of ['1', '2'])
+      h.refused('w2', /anomalously on .* \(lead #2\)/, 'acquit', seq, ...GUARD)
+
+    const wire = (round: string) => ['--basis', 'wire', '--round', round, 'both rows are shared']
+    h.explore('w3', 'r1', ['p2', 'DELETE /api/projects/7', 204])
+    h.explore('w2', 'r4', ['p2', 'GET /api/projects/7', 403])
+    for (const round of ['r1', 'r4', 'r9'])
+      h.refused('w2', /recorded no exchange of your explore round/, 'acquit', '2', ...wire(round))
+    assert.equal(h.counters.get('board.wire_acquit_refused'), 3)
+
+    h.explore('w2', 'r5', ['p2', 'DELETE /api/projects/8', 204])
+    h.ok('w2', 'acquit', '2', ...wire('r5'))
+    h.ok('w2', 'acquit', '1', ...GUARD)
+    assert.equal(h.acquittals().length, 2)
+  })
+
+  it('a round sent before the claim falsifies nothing', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.explore('w2', 'r1', ['p2', 'DELETE /api/projects/7', 403])
+    h.ok('w2', 'claim', '1')
+    const offer = ['--basis', 'wire', '--round', 'r1', 'refused']
+    h.refused('w2', /since you claimed the lead/, 'acquit', '1', ...offer)
+  })
+})

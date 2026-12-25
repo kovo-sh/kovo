@@ -15,7 +15,7 @@ import {
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import {
   CODING_SWARM_TOOLS,
   codingSwarmCallScheduling,
@@ -232,8 +232,8 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
       'w1',
       ['list'],
       undefined,
-      new SourceRouteSink(),
-    )
+      new SourceRouteSink(), boardLeadHost(),
+)
     assert.deepEqual(r, { exitCode: 2, text: `usage: ${KOVO_BOARD_USAGE}` })
   })
 
@@ -247,7 +247,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
       ['lead', 'orders', '--route', 'GET /orders', 'c'],
     ])
       assert.equal(
-        runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink()).exitCode,
+        runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), boardLeadHost()).exitCode,
         0,
         argv.join(' '),
       )

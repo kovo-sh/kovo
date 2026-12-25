@@ -9,8 +9,19 @@
  *                      replies never end its session, so it has none).
  *   - `wire_fact`   -> a host-authored lead (`workerId: 'host'`) for one bound wire anomaly of the run's route ledger
  *                      (`SwarmRouteLedger.onAnomaly` -> `postWireFactLead`), anchored to its exact route.
+ *
+ * It also hands the lead verbs their run facts (`BoardLeadHost`): the checkout, the host-written route ledger rows, and
+ * the durable `coding_swarm.board.lead_acquitted` run event, which outlives `board.dispose()`.
  */
-import type { MinimalSwarmRuntime } from './worker-loop.ts'
+import { join } from 'node:path'
+import { redact } from '../../redact.ts'
+import type {
+  BoardLeadHost,
+  LeadAcquittal,
+  LeadWireRead,
+  LeadWireRow,
+} from './board-lead-lifecycle.ts'
+import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
 import {
   ROOT_ONLY_LEAD_AREA,
   UNANCHORED_LEAD,
@@ -18,13 +29,62 @@ import {
   type SwarmBoard,
 } from './swarm-board.ts'
 import { parseCanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
-import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
+import { renderWireAnomaly, ROUTE_LEDGER_FILE, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 import { runKovoBoardCommand } from './kovo-board-command.ts'
+import { hostOnlyPlaneOf } from './run-artifacts.ts'
 import type { SourceRouteSink } from './source-route-sink.ts'
+import { isMissingFile, readFrom } from './wire-index-tail.ts'
 
-export interface SourceLeadEmitterOptions {
+/** The run event one acquittal persists as (`detail`: a {@link LeadAcquittal} with its text redacted). */
+const LEAD_ACQUITTED_EVENT = 'coding_swarm.board.lead_acquitted'
+
+/** One `route-ledger.jsonl` line; `null` for a cross-origin or malformed row (it is no evidence on a target route). */
+function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
+  let r: Readonly<Record<string, unknown>>
+  try {
+    r = JSON.parse(line) as Readonly<Record<string, unknown>>
+  } catch {
+    onUnparsable()
+    return null
+  }
+  const { workerId, roundId, method, pathTemplate, opId, persona, status } = r
+  if (typeof workerId !== 'string' || typeof roundId !== 'string') return null
+  if (typeof persona !== 'string' || typeof status !== 'number') return null
+  if (typeof pathTemplate !== 'string' || !pathTemplate.startsWith('/')) return null
+  const op = typeof opId === 'string' ? opId : `${String(method)} ${pathTemplate}`
+  return { workerId, roundId, op, persona, status }
+}
+
+/** The host-written route ledger rows past byte `cursor` (no file yet: no round has run). */
+function readLedgerRows(planeDir: string, cursor: number, onUnparsable: () => void): LeadWireRead {
+  let bytes: Buffer
+  try {
+    bytes = readFrom(join(planeDir, ROUTE_LEDGER_FILE), cursor)
+  } catch (err) {
+    if (isMissingFile(err)) return { rows: [], cursor }
+    throw err
+  }
+  const rows = bytes
+    .toString('utf8')
+    .split('\n')
+    .flatMap(line => (line === '' ? [] : (wireRowOf(line, onUnparsable) ?? [])))
+  return { rows, cursor: cursor + bytes.length }
+}
+
+function redactedAcquittal(a: LeadAcquittal): LeadAcquittal {
+  const { basis } = a
+  return basis.kind === 'source'
+    ? { ...a, basis: { ...basis, steelman: redact(basis.steelman) } }
+    : { ...a, basis: { ...basis, summary: redact(basis.summary) } }
+}
+
+/** `scratchDir` / `workspace` / `hostPlane` locate the run-shared plane exactly as the session's `WorkerScratch` does. */
+export interface SourceLeadEmitterOptions extends Pick<
+  MinimalWorkerOptions,
+  'scratchDir' | 'workspace' | 'hostPlane'
+> {
   readonly rt: MinimalSwarmRuntime
   readonly board: SwarmBoard
   readonly workerId: string
@@ -39,15 +99,31 @@ export class SourceLeadEmitter {
   private readonly o: SourceLeadEmitterOptions
   private cursor = 0
   private lastReply = ''
+  private readonly leadHost: BoardLeadHost
 
   constructor(o: SourceLeadEmitterOptions) {
     this.o = o
+    const plane = o.workspace?.shared ?? o.hostPlane ?? hostOnlyPlaneOf(o.scratchDir)
+    this.leadHost = {
+      repoRoot: () => o.rt.repo?.rootDir ?? null,
+      readWire: cursor =>
+        readLedgerRows(plane.hostDir, cursor, () =>
+          o.rt.telemetry.recordCounter('coding_swarm.board.route_ledger_row_unparsable'),
+        ),
+      recordAcquittal: a =>
+        o.rt.telemetry.recordEvent(
+          LEAD_ACQUITTED_EVENT,
+          `Lead #${a.seq} acquitted on ${a.basis.kind} evidence`,
+          { ...redactedAcquittal(a) },
+        ),
+    }
   }
 
   /** One `kovo-board` command on the run's board; a successful one persists the worker's new lead posts. */
   runBoardCommand(argv: readonly string[], stdin: string | undefined): CodingSwarmToolOutput {
     const { board, workerId, ledger } = this.o
-    const out = runKovoBoardCommand(board, workerId, argv, stdin, ledger.sourceRoutes)
+    const { sourceRoutes } = ledger
+    const out = runKovoBoardCommand(board, workerId, argv, stdin, sourceRoutes, this.leadHost)
     if (out.exitCode === 0) this.persistOwnLeads()
     return out
   }
@@ -117,7 +193,9 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
     a.kind === 'unexplored_template'
       ? ROOT_ONLY_LEAD_AREA
       : (sources.areaOfRoute(anchor.route) ?? area)
-  if (board.postLead(workerId, targetArea, text, anchor).kind === 'duplicate') return
+  const post = board.postLead(workerId, targetArea, text, anchor)
+  if (post.kind === 'duplicate') return
+  board.leads.bindWireFact(post.event.seq, a.kind)
   rt.kernel.postSourceLead({
     workerId,
     mode: 'host',
