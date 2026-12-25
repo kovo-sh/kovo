@@ -103,12 +103,10 @@ describe('landed-write rejection on a cross-tenant tenancy claim', () => {
       round1: tenancyRound,
       input: { oracle: 'cross_tenant_write', mode: 'write', script: '' },
       result: { reasonCode: 'sibling_entity_not_bound_by_probe' },
-      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: [],
     })
-    const hint = out.hint ?? ''
     assert.equal(out.reasonCode, 'sibling_entity_not_bound_by_probe')
     assert.equal(
       out.failedStage,
@@ -135,7 +133,6 @@ describe('a rejection names its reason and stage as structured fields (no per-re
       },
       input: { oracle, script: '' },
       result,
-      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: [],

@@ -54,7 +54,7 @@ test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byt
   )
 })
 
-test('multipart file-path forms and ambiguous parts fail closed', () => {
+test('multipart filePath keys and ambiguous parts fail closed; an @/path text value is sent verbatim', () => {
   const code = (fn: () => unknown): string => {
     try {
       fn()
@@ -64,14 +64,13 @@ test('multipart file-path forms and ambiguous parts fail closed', () => {
     }
     return 'no_error'
   }
-  assert.equal(
-    code(() => buildMultipartParts([{ name: 'f', value: '@/etc/hosts' }])),
-    'sandbox_api_misuse',
-  )
-  assert.equal(
-    code(() => buildMultipartParts([{ name: 'f', content: '@./local.bin' }])),
-    'sandbox_api_misuse',
-  )
+  for (const text of ['@/x', '@./local.bin', '@~/x', '@C:\\x']) {
+    assert.deepEqual(buildMultipartParts([{ name: 'f', value: text }]), [
+      { name: 'f', value: text },
+    ])
+    const { bytes } = buildMultipartBody([{ name: 'f', content: text }])
+    assert.ok(bytes.includes(Buffer.from(`\r\n\r\n${text}\r\n`)), text)
+  }
   assert.equal(
     code(() => buildMultipartParts([{ name: 'f', filePath: '/tmp/x' }])),
     'sandbox_api_misuse',

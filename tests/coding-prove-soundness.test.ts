@@ -617,7 +617,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         unknown.hint ?? '',
         /Use kovo-run --prove <oracle> with one of: \[cross_tenant_read/,
       )
-      assert.match(unknown.hint ?? '', /Closest match for "cross_tenant_raed": cross_tenant_read/)
+      assert.match(unknown.hint ?? '', /"cross_tenant_raed" is not a routable oracle/)
 
       const proveUnknown = (await rt.kernel.prove({
         oracle: 'not_an_oracle',

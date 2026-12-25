@@ -79,7 +79,6 @@ describe('reject lattice classes of rejected prove outcomes', () => {
         round1: record,
         input,
         result: { reasonCode },
-        evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
         notes: new Map(),
         onCounter: undefined,
         detail: [],

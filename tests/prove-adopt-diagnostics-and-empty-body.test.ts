@@ -1,8 +1,7 @@
 /**
- * `adoptRecordedValue` miss diagnostics (Rung 1, pure): a JSON-pointer miss names the deepest resolved prefix's keys and the
- * adoptable scalar pointers of a wrapped envelope (paths only — never values, minted leaves skipped); an empty-body
- * `204` points at an owner readback; a masked preview centres on a minted value (else the body head); and a
- * mid-script `adopt_unusable_response` fixes only the failing line instead of listing unreached contract gaps.
+ * `adoptRecordedValue` content-miss facts (Rung 1, pure): a JSON pointer miss states the response's root keys only (never
+ * values); an empty body or a non-JSON body is refused with its bare recorded facts and a masked preview; a mid-script
+ * `adopt_unusable_response` leaves only the failing line as an open gap.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -75,41 +74,20 @@ function missOf(source: RecordedProveExchange, pointer: string, options?: unknow
   assert.fail('expected an adopt_unusable_response miss')
 }
 
-describe('JSON-pointer miss names adoptable scalar pointers of a wrapped envelope', () => {
-  it('a /id miss on { data: { id } } names /data/id and never echoes the value', () => {
-    const msg = missOf(jsonEx({ data: { id: 'a1b2c3-secret-id', title: 'x' }, ok: true }), '/id')
+describe('JSON-pointer miss states the root keys only', () => {
+  it('names the top-level keys, no candidate pointers and no value', () => {
+    const msg = missOf(jsonEx({ data: { id: 'a1b2c3-secret-id', note: MINTED }, ok: true }), '/id')
     assert.ok(msg.includes('top-level keys: [data, ok]'), msg)
-    assert.ok(msg.includes('adoptable scalar pointers: [/data/id, /data/title]'), msg)
-    assert.ok(!msg.includes('a1b2c3-secret-id'), 'pointer hints carry paths only, never values')
-  })
-
-  it('a list envelope is walked through element 0 (/list/0/Id), never every row', () => {
-    const rows = Array.from({ length: 50 }, (_, i) => ({ Id: 1000 + i }))
-    const msg = missOf(jsonEx({ list: rows, total: 50 }), '/Id')
-    assert.ok(msg.includes('adoptable scalar pointers: [/total, /list/0/Id]'), msg)
-    assert.ok(!msg.includes('/list/1/'), msg)
-    assert.ok(!msg.includes('1000'), 'no value echoed')
-  })
-
-  it('a multi-segment miss also names the keys at the deepest resolved prefix', () => {
-    const msg = missOf(jsonEx({ data: { item: { uuid: 'u-1' }, meta: 1 } }), '/data/item/id')
-    assert.ok(msg.includes('top-level keys: [data]'), msg)
-    assert.ok(msg.includes('keys at /data/item: [uuid]'), msg)
-  })
-
-  it('a leaf carrying a host-minted plaintext is skipped (value and path never leak)', () => {
-    const msg = missOf(jsonEx({ data: { note: `pre-${MINTED}`, id: 7 } }), '/id')
-    assert.ok(msg.includes('adoptable scalar pointers: [/data/id]'), msg)
-    assert.ok(!msg.includes('/data/note'), msg)
-    assert.ok(!msg.includes(MINTED), 'minted plaintext never reaches the message')
+    assert.doesNotMatch(msg, /adoptable scalar pointers|keys at|\/data\/id/)
+    assert.ok(!msg.includes('a1b2c3-secret-id') && !msg.includes(MINTED), msg)
   })
 })
 
 describe('an empty body never suggests a text read', () => {
-  it('204 No Content states the empty body and points at a readback, not { from: text }', () => {
+  it('204 No Content states the empty body as a bare fact', () => {
     const msg = missOf(ex({ status: 204, responseHeaders: {} }), '/id')
-    assert.ok(msg.includes('empty body (HTTP 204, 0 chars)'), msg)
-    assert.ok(msg.includes('owner readback GET'), msg)
+    assert.match(msg, /empty body \(status=204 .*body=0 chars location=none\)/)
+    assert.doesNotMatch(msg, /readback|omit the bind/)
     assert.ok(!msg.includes("from: 'text'"), msg)
   })
 
@@ -124,7 +102,7 @@ describe('an empty body never suggests a text read', () => {
       '/id',
       { from: 'body' },
     )
-    assert.ok(msg.includes('empty body (HTTP 201, 0 chars)'), msg)
+    assert.match(msg, /empty body \(status=201 .*body=0 chars location=adoptable/)
     assert.ok(msg.includes("from: 'location' }"), msg)
     assert.ok(!msg.includes("from: 'text'"), msg)
   })
@@ -162,7 +140,6 @@ describe('mid-script adopt_unusable_response fixes only the failing line', () =>
           "const r = await kovo.http('alice', '/x', { method: 'POST' })\nconst id = (await r.json()).id.trim()\n",
       },
       result: { reasonCode: 'adopt_unusable_response', errorLine: 2 },
-      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: [],

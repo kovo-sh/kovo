@@ -98,10 +98,10 @@ describe("adoptRecordedValue(ex, ptr, { from: 'location' })", () => {
     assert.equal(adopter(bare).adopt('/location/path/0', { from: 'location' }), 'api')
   })
 
-  test('an empty-body 201 without from names the Location spelling in its refusal', () => {
+  test('an empty-body 201 without from reports the adoptable Location fact in its refusal', () => {
     refused(
       () => adopter(created()).adopt('/id'),
-      /names a created Location: .*pointer: '\/location\/path\/<i>', from: 'location' \}/,
+      /empty body \(status=201 .*location=adoptable \(\{ pointer: '\/location\/path\/<i>', from: 'location' \}/,
     )
   })
 

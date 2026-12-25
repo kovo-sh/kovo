@@ -35,7 +35,6 @@ import {
   type TsPreflightResult,
   tsPreflightLineOf,
 } from './prove-ts-preflight.ts'
-import { wrongOraclePivotOf } from './prove-wire-diff.ts'
 
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
 
@@ -112,7 +111,6 @@ function topologyRejection(
       'personas of one tenant at the same non-elevated role rank (<= member) for a horizontal peer proof, or the ' +
       'same mid-tier role below admin (editor / editor) with a same-object denial witness',
     fix: [
-      wrongOraclePivotOf(`a ${tenantCount}-tenant run cannot host a cross-tenant ${mode}`),
       `single-tenant disclosure still settles: kovo-run --prove ${TENANCY_READ_ORACLE} (anonymous probe)`,
       KOVO_RUN_USAGE_LINE,
     ],

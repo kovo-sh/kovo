@@ -1,8 +1,8 @@
 /**
  * In-memory `kovo.http` request bodies for `CodingProveHost` (`layer: verify`): `multipart` form-data and
  * `bodyBase64`. Strictly in-memory: part values come only from the script (`value` / `content` text or `base64` /
- * `contentBase64` bytes); file-path forms (`filePath` key, `@/path` value) fail closed as `sandbox_api_misuse` and
- * the host filesystem is never read.
+ * `contentBase64` bytes); a `filePath` key fails closed as `sandbox_api_misuse` and the host
+ * filesystem is never read (an `@/path` text value is sent verbatim).
  *
  * Every shape is bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes` and parsed through one path. Binary wire bodies
  * ride the brokered byte transport as structured `multipartParts` (`buildMultipartParts`) or canonical `bodyBase64`
@@ -15,7 +15,7 @@ import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
 /**
  * One `multipart` part: text `value` (alias `content`) XOR binary `base64` (alias `contentBase64`), optional
- * `filename` / `contentType`. File-path forms (`filePath` key, curl-style `@/path` value) fail closed.
+ * `filename` / `contentType`. A `filePath` key fails closed; an `@/path` text value is literal bytes.
  */
 export interface ProveMultipartPart {
   readonly name: string
@@ -67,8 +67,6 @@ const PART_KEYS: Readonly<Record<PartKey, true>> = {
   contentType: true,
 }
 const HEADER_BREAK_RE = /[\r\n\0]/
-/** Curl-style `@<path>` file reference: the sandbox never reads the host filesystem. */
-const FILE_REF_RE = /^@(?:~?\/|\.{1,2}\/|[A-Za-z]:[\\/])/
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -153,7 +151,6 @@ function parsePart(raw: unknown, index: number): ParsedPart {
       throw new ProveHttpBodyError('invalid_multipart', `${at}.${key} must be a string`)
     }
     text = raw[key] as string
-    if (FILE_REF_RE.test(text)) throw fileRefMisuse(`${at}.${key}`)
   }
   const bytes = isText ? Buffer.from(text!, 'utf8') : decodeStrictBase64(raw[key], `${at}.${key}`)
   const filename =

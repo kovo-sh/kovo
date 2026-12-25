@@ -16,8 +16,8 @@
  *     step marked with its raw `r1=` / `r2=` statuses, then ` | ` and the row's computed wire trace (persona, role tag,
  *     sent keys, seen shape);
  *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line);
- *   - `roles:` / `lint:` / `sweep:` the rejection's settlement diagnostics ({@link proveDiagnosticsOf}: missing role
- *     tags, literal-id lint, auto-matrix sweep), on EVERY miss (never only the first) and persisted in `p<N>.json`;
+ *   - `roles:` / `sweep:` the rejection's settlement diagnostics ({@link proveDiagnosticsOf}: missing role
+ *     tags, auto-matrix sweep), on EVERY miss (never only the first) and persisted in `p<N>.json`;
  *   - `hint:` / `console:` / `escalation:` the outcome's own host lines, `recipe:` the session's first-miss registry
  *     recipe, and `saved:` the staged `p<N>.{js,out,json}` files.
  * `afterEach` cleanup failures ride directly under the diagnosis (line 1 stays the header grammar).
@@ -26,7 +26,6 @@
 import type { ProofConfirmEscalation } from '../../core/ports/prove-confirm-escalation.ts'
 import type {
   ProofScriptExpectedRoles,
-  ProofScriptLiteralIdLint,
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
   ProveAutoMatrixReading,
@@ -178,13 +177,12 @@ export interface ProveTextView {
 
 /**
  * A rejection's settlement diagnostics, projected from the outcome on every miss (never suppressed after the first):
- * the oracle's role contract when a required role tag is missing, the advisory literal-id lint and the host auto-matrix
+ * the oracle's role contract when a required role tag is missing and the host auto-matrix
  * sweep reading. The `--json` v2 document and the staged `p<N>.json` both carry this one projection.
  */
 export interface ProveDiagnostics {
   /** `null`: the rejecting round carried every required role tag (or the settlement has no role contract). */
   readonly expectedRoles: ProofScriptExpectedRoles | null
-  readonly literalIdLint: readonly ProofScriptLiteralIdLint[]
   /** `null`: no host auto-matrix sweep ran. */
   readonly autoMatrixSweep: ProveAutoMatrixReading | null
   /** The rejecting round's computed per-exchange wire trace (role tag, sent keys, seen shape); `[]` on a confirm. */
@@ -202,18 +200,13 @@ export function proveDiagnosticsOf(
   const sweep = o.autoMatrixSweep
   return {
     expectedRoles: roles === undefined || roles.missing.length === 0 ? null : roles,
-    literalIdLint: (o.literalIdLint ?? []).map(l => ({
-      step: l.step,
-      segment: text(l.segment),
-      path: text(l.path),
-    })),
     autoMatrixSweep: sweep === undefined ? null : { ...sweep, summary: text(sweep.summary) },
     trace: (o.trace ?? []).map(text),
     candidateRejects: o.candidateRejects ?? [],
   }
 }
 
-/** The plain-text lines of {@link ProveDiagnostics} (`roles:`, one `lint:` per segment, `sweep:`). */
+/** The plain-text lines of {@link ProveDiagnostics} (`roles:`, `sweep:`). */
 function diagnosticLinesOf(d: ProveDiagnostics): string[] {
   const r = d.expectedRoles
   const list = (xs: readonly string[]): string => xs.join(',') || '[]'
@@ -224,7 +217,6 @@ function diagnosticLinesOf(d: ProveDiagnostics): string[] {
           `roles: missing=${list(r.missing)} required=${list(r.required)} present=${list(r.present)} ` +
             `settlement=${r.settlement}`,
         ]),
-    ...d.literalIdLint.map(l => `lint: #${l.step} literal id ${l.segment} in ${l.path}`),
     ...(d.autoMatrixSweep === null
       ? []
       : [`sweep: ${d.autoMatrixSweep.wire} ${d.autoMatrixSweep.summary}`]),

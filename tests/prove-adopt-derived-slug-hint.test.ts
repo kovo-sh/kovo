@@ -1,7 +1,6 @@
 /**
  * `adoptRecordedValue` of a server-derived slug (`<xid>-<slugified-title>`) built from a minted title stays refused (the
- * custody check never relaxes), and the refusal says what to do next for that shape: keep mints out of slug-source
- * fields or adopt the id. A mint-free id beside it still adopts.
+ * custody check never relaxes), and the refusal states the bare custody fact. A mint-free id beside it still adopts.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -55,7 +54,7 @@ function adopter() {
   }
 }
 
-test('a derived slug embedding a minted handle is refused with slug-source / id guidance', () => {
+test('a derived slug embedding a minted handle is refused with the bare custody fact', () => {
   const { adopt, bindings } = adopter()
   let message = ''
   assert.throws(
@@ -63,9 +62,7 @@ test('a derived slug embedding a minted handle is refused with slug-source / id 
     (e: unknown) => e instanceof ProveSandboxApiMisuseError && ((message = e.message), true),
   )
   assert.ok(
-    message.includes(
-      'server-derived value embeds a minted handle; keep mints out of slug-source fields (title/name) or bind /id',
-    ),
+    message.includes('/slug of create reflects a host-minted value (carriesMintedSecret=true)'),
     message,
   )
   assert.ok(!message.includes(PLAINTEXT), 'the refusal never echoes the minted plaintext')
@@ -74,10 +71,7 @@ test('a derived slug embedding a minted handle is refused with slug-source / id 
 
 test('the bare minted value is still refused and the mint-free id still adopts', () => {
   const { adopt, bindings } = adopter()
-  assert.throws(
-    () => adopt('/title'),
-    /reflects a host-minted value; omit the bind when it is the bare/,
-  )
+  assert.throws(() => adopt('/title'), /\/title of create reflects a host-minted value/)
   assert.equal(adopt('/id'), 'd4k2m9')
   assert.deepEqual(bindings.adopted, [{ value: 'd4k2m9', exchangeId: 'create', pointer: '/id' }])
 })
