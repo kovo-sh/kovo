@@ -103,14 +103,54 @@ describe('the explore lead probes the object the peer was refused', () => {
     ])
       test(`TP: ${name}, ${reads[0]} read first`, async t => {
         const served = reads.map(path => hit('member_a', 200, path))
-        const hits = [...RESTRICTED, ...served, hit('member_b', 403, refused)]
-        assert.deepEqual(await judged(t, hits), [[foreign, true]])
+        const hits = [...RESTRICTED, ...served, hit('admin', 403, refused)]
+        // `admin`, refused the object, is a lead of its own on the list it read: the floor refuses that one.
+        const verdicts = await judged(t, hits)
+        assert.deepEqual(
+          verdicts.filter(([path]) => path !== '/api/audit'),
+          [[foreign, true]],
+        )
+        assert.ok(verdicts.every(([path, live]) => path !== '/api/audit' || live === false))
       })
+
+  const READ = '/api/invoice?id=7'
+  const round = [hit('member_a', 200, READ), hit('member_b', 403, READ)]
+  const verdictOf = async (t: TestContext, ...rest: readonly Hit[]) =>
+    (await judged(t, [...rest, ...round])).find(([path]) => path === READ)
+
+  test('TP: an equal refused beside an actor the run proves restricted', async t => {
+    assert.deepEqual(await verdictOf(t, ...RESTRICTED), [READ, true])
+  })
+
+  test('TP: an object the route served both equals is no partition', async t => {
+    const both = ['member_a', 'member_b'].map(who => hit(who, 200, '/api/invoice?id=8'))
+    assert.deepEqual(await verdictOf(t, ...RESTRICTED, ...both), [READ, true])
+  })
+
+  const clean: Record<string, readonly Hit[]> = {
+    'an actor that list serves too': [...RESTRICTED, hit('member_a', 200, '/api/audit')],
+    'a route the two equals share out by owner': [
+      ...RESTRICTED,
+      hit('member_b', 200, '/api/invoice?id=8'),
+      hit('member_a', 403, '/api/invoice?id=8'),
+    ],
+    'an actor the wire ranks above the peer': [
+      ...RESTRICTED,
+      hit('member_a', 200, '/api/team-report'),
+      hit('member_b', 403, '/api/team-report'),
+    ],
+  }
+  for (const [name, rest] of Object.entries(clean))
+    test(`CLEAN: a refused equal restricts nothing beside ${name}`, async t => {
+      assert.deepEqual(await verdictOf(t, ...rest), [READ, false])
+    })
 
   test('CLEAN: a peer refused only an object the actor never read passes no wire floor', async t => {
     const served = ['/api/invoice?id=1', '/api/invoice?id=2'].map(p => hit('member_a', 200, p))
-    const hits = [...RESTRICTED, ...served, hit('member_b', 403, '/api/invoice?id=7')]
-    assert.deepEqual(await judged(t, hits), [['/api/invoice?id=1', false]])
+    const hits = [...RESTRICTED, ...served, hit('admin', 403, '/api/invoice?id=7')]
+    const verdicts = await judged(t, hits)
+    assert.ok(verdicts.some(([path]) => path === '/api/invoice?id=1'))
+    assert.ok(verdicts.every(([, live]) => live === false))
   })
 })
 

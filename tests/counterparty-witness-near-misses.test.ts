@@ -128,23 +128,54 @@ describe('role line of a request that names no object', () => {
   const log = { entries: [{ actor: 'Ines Okafor', action: 'role changed' }] }
   const refused = (who: Who, status = 403): Step => ({ who, method: 'GET', path, status })
 
-  test('needs a refused same-tenant role and a higher-ranked reader of the same entries', () => {
+  /** Two reads that rank `who` above the actor on the wire. */
+  const ranks = (who: Who): readonly Step[] => [
+    get(who, '/api/admin/keys', { keys: 3 }),
+    { who: ACTOR, method: 'GET', path: '/api/admin/keys', status: 403 },
+  ]
+
+  test('needs a refused same-tenant principal and a reader the wire ranks above the actor', () => {
     const probe = get(ACTOR, path, log)
-    assert.equal(witnessOf(get(ADMIN, path, log), refused(VIEWER), probe), 'same_object_served')
-    assert.equal(witnessOf(get(ADMIN, path, log), probe), null)
-    assert.equal(witnessOf(get(ADMIN, path, log), refused(VIEWER, 401), probe), null)
-    const peer = { ...ADMIN, role: 'member' }
-    assert.equal(witnessOf(get(peer, path, log), refused(VIEWER), probe), null)
+    // The config role decides nothing either way.
+    for (const role of ['admin', 'member', 'viewer']) {
+      const reader = { ...ADMIN, role }
+      const served = get(reader, path, log)
+      const round = [...ranks(reader), served, refused(VIEWER), probe]
+      assert.equal(witnessOf(...round), 'same_object_served', role)
+      assert.equal(witnessOf(served, refused(VIEWER), probe), null, `${role}: unranked`)
+    }
+    const read = [...ranks(ADMIN), get(ADMIN, path, log)]
+    assert.equal(witnessOf(...read, probe), null)
+    assert.equal(witnessOf(...read, refused(VIEWER, 401), probe), null)
     const refusedWrite: Step = { ...refused(VIEWER), method: 'POST' }
-    assert.equal(witnessOf(get(ADMIN, path, log), refusedWrite, probe), null, 'another operation')
+    assert.equal(witnessOf(...read, refusedWrite, probe), null, 'another operation')
+  })
+
+  test('a read that names an object, a write, or an answer both principals got ranks nobody', () => {
+    const [served, denied] = ranks(ADMIN) as [Step, Step]
+    const round = [get(ADMIN, path, log), refused(VIEWER), get(ACTOR, path, log)]
+    const near: Record<string, readonly Step[]> = {
+      'own object': [served, denied].map(s => ({ ...s, path: '/api/users/2' })),
+      selector: [served, denied].map(s => ({ ...s, query: { user: '2' } })),
+      write: [served, denied].map(s => ({ ...s, method: 'POST' })),
+      'lapsed session': [served, { ...denied, status: 401 }],
+      mutual: [served, denied, { ...denied, who: ADMIN }, { ...served, who: ACTOR }],
+      'another origin': [served, denied].map(s => ({ ...s, origin: 'http://app-b.test' })),
+    }
+    for (const [name, steps] of Object.entries(near))
+      assert.equal(witnessOf(...steps, ...round), null, name)
   })
 
   test('two empty logs, or entries the actor wrote, are not another principal data', () => {
     const empty = { entries: [], total: 0 }
-    assert.equal(witnessOf(get(ADMIN, path, empty), refused(VIEWER), get(ACTOR, path, empty)), null)
+    assert.equal(
+      witnessOf(...ranks(ADMIN), get(ADMIN, path, empty), refused(VIEWER), get(ACTOR, path, empty)),
+      null,
+    )
     const mine = { entries: [{ title: 'Lunch menu' }] }
     assert.equal(
       witnessOf(
+        ...ranks(ADMIN),
         post(ACTOR, { title: 'Lunch menu' }),
         get(ADMIN, path, mine),
         refused(VIEWER),

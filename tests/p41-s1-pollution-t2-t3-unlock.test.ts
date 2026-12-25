@@ -31,6 +31,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { bodylessExchange, wireSummariesOf } from './helpers/run-wire-summaries.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 const DOC = '/api/docs/7'
@@ -62,7 +63,7 @@ function fact(
 
 const RANK = { actorTenant: 'team-a', actorRole: 'member' } as const
 const PROBE = fact('p', 'member_a', 'GET', DOC, 200, { id: 7, title: 'Plan' }, RANK)
-/** The witness that the probe's data is not simply its own: an equal-rank peer was refused the same record. */
+/** The witness that the probe's data is not simply its own: a peer the wire ranks above it was refused the record. */
 const PEER_REFUSED = fact('peer', 'member_c', 'GET', DOC, 403, undefined, RANK)
 
 /** A rejected round whose probe disclosed a record; `runWide` exchanges came from the rest of the run. */
@@ -77,7 +78,7 @@ function capsule(
     outcome: 'rejected',
     reasonCode: 'missing_role_restriction_premise',
     failedStage: null,
-    facts: [...facts, ...runWide],
+    facts: [...facts, ...rankedAbove(PEER_REFUSED, PROBE), ...runWide],
     personas: [],
     claims: {
       probe: 'p',

@@ -29,6 +29,7 @@ import {
   emptyJsonRootOf,
   isAnonymousKisFact,
   isTypedForbiddenFact,
+  namesNoObject,
   namesProbedObject,
   operationKeyOf,
   outcomeExchangeOf,
@@ -98,6 +99,8 @@ export interface DecodedWire {
   readonly reading: WireReading
   /** A protocol read, never a verb: a GraphQL query over `POST` is a read, an undecodable `POST` is not. */
   readonly isReadOperation: boolean
+  /** No path id and no decoded argument: the operation is asked of the whole application, never of one object. */
+  readonly namesNoObject: boolean
   /** Sent without a host credential. */
   readonly isAnonymous: boolean
   readonly servesAnonymously: boolean
@@ -250,6 +253,7 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
     target,
     reading: readingOf(fact, target),
     isReadOperation: decoded.isReadOperation,
+    namesNoObject: namesNoObject(fact),
     isAnonymous: fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact),
     servesAnonymously: servesAnonymously(fact),
   }
