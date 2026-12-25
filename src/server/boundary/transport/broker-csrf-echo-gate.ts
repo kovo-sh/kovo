@@ -21,7 +21,12 @@ import type { BrokerMultipartPart } from './broker-types.ts'
 import type { CsrfCarrierHop } from './broker-jar-csrf.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
+import {
+  fillFormFields,
+  jsonObjectOf,
+  wireBodyLike,
+  wireBodyTextOf,
+} from '../../protocol/request-body-encoder.ts'
 
 /** An exact digest-attested custody placeholder (the whole value, never a substring). */
 export const isEchoedPlaceholder = (v: string): boolean => attestedCsrfDigestOf(v) !== null
@@ -130,10 +135,10 @@ function fieldFill(
   return null
 }
 
-/** JSON body: the top-level carrier key's exact placeholder (one occurrence) is re-serialized as the slot token. */
+/** JSON body: the top-level carrier key's exact placeholder (one occurrence) is replaced in place by the slot token. */
 function gateJson(body: string, slot: CsrfCarrierSlot | null, literal: Set<string>): string {
-  const parsed = safeJsonParse<unknown>(body, null)
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  const parsed = jsonObjectOf(body)
+  if (parsed === null) {
     for (const p of embeddedPlaceholders(body)) literal.add(labelCarrierOf(p))
     return body
   }
@@ -153,8 +158,7 @@ function gateJson(body: string, slot: CsrfCarrierSlot | null, literal: Set<strin
 }
 
 /**
- * Run the echo gate on one hop (module doc). `outboundHeaders` is rewritten in place (a cleared header slot, a
- * re-encoded multipart `content-type`); the body, parts and caller headers are returned.
+ * Run the echo gate on one hop (module doc). `outboundHeaders` is rewritten in place (a cleared header slot); the body, parts and caller headers are returned.
  */
 export function gateCsrfEchoes(hop: CsrfEchoGateHop, slots: CsrfCarrierSlots): CsrfEchoGateResult {
   const literal = new Set<string>()
@@ -163,6 +167,7 @@ export function gateCsrfEchoes(hop: CsrfEchoGateHop, slots: CsrfCarrierSlots): C
     headerCI(hop.outboundHeaders, 'content-type') || headerCI(hop.callerHeaders, 'content-type')
   ).toLowerCase()
   let { body, multipartParts } = hop
+  const text = body === undefined ? null : wireBodyTextOf(body)
   if (multipartParts?.length && ct.includes('multipart/form-data')) {
     let changed = false
     const parts = multipartParts.map((part): BrokerMultipartPart => {
@@ -179,23 +184,19 @@ export function gateCsrfEchoes(hop: CsrfEchoGateHop, slots: CsrfCarrierSlots): C
       multipartParts = parts
       body = reencodeMultipartBody(hop, parts)
     }
-  } else if (typeof body === 'string' && ct.includes('application/x-www-form-urlencoded')) {
-    let changed = false
-    const pairs = [...new URLSearchParams(body)].map(([name, value]): [string, string] => {
+  } else if (text !== null && ct.includes('application/x-www-form-urlencoded')) {
+    const filled = fillFormFields(text, (name, value) => {
       const live = fieldFill(slots.formField, name, value, literal)
-      if (live === null) {
-        if (hasEmbedded(value)) literal.add(name)
-        return [name, value]
-      }
-      changed = true
-      return [name, live]
+      if (live === null && hasEmbedded(value)) literal.add(name)
+      return live
     })
-    if (changed) body = new URLSearchParams(pairs).toString()
-  } else if (typeof body === 'string' && ct.includes('application/json'))
-    body = gateJson(body, slots.jsonKey, literal)
-  else if (body !== undefined) {
-    const text = Buffer.isBuffer(body) ? body.toString('latin1') : body
-    for (const p of embeddedPlaceholders(text)) literal.add(labelCarrierOf(p))
+    if (filled !== text) body = wireBodyLike(body, filled)
+  } else if (text !== null && ct.includes('application/json')) {
+    const filled = gateJson(text, slots.jsonKey, literal)
+    if (filled !== text) body = wireBodyLike(body, filled)
+  } else if (body !== undefined) {
+    const raw = Buffer.isBuffer(body) ? body.toString('latin1') : body
+    for (const p of embeddedPlaceholders(raw)) literal.add(labelCarrierOf(p))
   }
   return { body, multipartParts, callerHeaders, literalPlaceholderCarriers: [...literal].sort() }
 }

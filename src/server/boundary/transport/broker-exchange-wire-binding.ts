@@ -92,7 +92,7 @@ export abstract class BrokerWireBindingBase extends BrokerExchangeStagesBase {
       const learnHop = { ...echo, crossOrigin: hop.crossOrigin, callerHeaders: hop.callerHeaders }
       learnBrowserEchoedCsrf(this.jarCaptureHost(), learnHop, opts)
     }
-    return bindCsrfCarrier(
+    const bound = bindCsrfCarrier(
       {
         ...hop,
         ...{ jar, url: s.url, bind: req.csrfBind, outboundHeaders: s.outboundHeaders },
@@ -105,6 +105,18 @@ export abstract class BrokerWireBindingBase extends BrokerExchangeStagesBase {
         },
       },
     )
+    const bodyCarriers = bound.carriers.filter(c => c !== 'header')
+    if (jar && bodyCarriers.length > 0)
+      storage?.event(
+        jar.runId === 'default' ? null : jar.runId,
+        'broker.csrf.body_spliced',
+        'Anti-forgery carrier spliced into the request body.',
+        {
+          ...{ origin: s.url.origin, method: hop.method, carriers: bodyCarriers },
+          bodyBytes: Buffer.byteLength(bound.body ?? ''),
+        },
+      )
+    return bound
   }
 
   protected abstract applyLabTraceIdHeader(

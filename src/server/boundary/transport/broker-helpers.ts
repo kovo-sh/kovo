@@ -15,7 +15,9 @@ import {
   type SetCookieLine,
 } from '../../core/http/html-wire-codec.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
+import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
+import { multipartBoundaryOf } from '../../protocol/codecs/multipart-envelope.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { containsWebshellSignature } from '../../../replay-spec.ts'
 import type { CsrfCarrierHop } from './broker-jar-csrf.ts'
@@ -55,8 +57,6 @@ export function preferredPinnedAddress(addresses: readonly PublicAddress[]): Pub
   return chosen
 }
 
-const maxMultipartBytes = 256 * 1024
-const maxMultipartParts = 16
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
 export const crossOriginSensitiveHeaders: ReadonlySet<string> = CREDENTIAL_HEADERS
@@ -80,15 +80,32 @@ function decodeBinaryPart(part: BrokerMultipartPart, index: number): Buffer | nu
   return bytes
 }
 
+/** Frame `parts` under `boundary`; the serializer's refusal is this hop's refusal. */
+function frameMultipartParts(
+  parts: readonly BrokerMultipartPart[],
+  boundary: string,
+): { contentType: string; body: string | Buffer } {
+  const framed = encodeWireMultipart(
+    parts.map((part, index) => ({
+      ...{ name: part.name, contentType: part.contentType },
+      ...(part.filename !== undefined ? { filename: part.filename } : {}),
+      content: decodeBinaryPart(part, index) ?? part.content ?? '',
+    })),
+    boundary,
+  )
+  if (framed.kind === 'refused')
+    throw new BrokerDenied(`Multipart upload refused (${framed.reason}): ${framed.detail}.`)
+  return { contentType: `multipart/form-data; boundary=${boundary}`, body: framed.body }
+}
+
+const mintMultipartBoundary = (): string => `----KovoBoundary${randomBytes(12).toString('hex')}`
+
+/** Admit the caller's multipart parts (header fields, one content each, content gates) and frame them for the wire. */
 export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
   contentType: string
   body: string | Buffer
 } {
-  if (parts.length === 0 || parts.length > maxMultipartParts) {
-    throw new BrokerDenied(`multipartParts must contain between 1 and ${maxMultipartParts} parts.`)
-  }
-  const binaries: Array<Buffer | null> = []
-  let totalBytes = 0
+  if (parts.length === 0) throw new BrokerDenied('multipartParts must contain at least one part.')
   for (const [index, part] of parts.entries()) {
     if (!part.name || /[\r\n\0"]/.test(part.name) || part.name.length > 128) {
       throw new BrokerDenied('Invalid multipart part name.')
@@ -103,7 +120,6 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
     if ((binary === null) === (part.content === undefined)) {
       throw new BrokerDenied('Multipart part requires exactly one of content or contentBase64.')
     }
-    binaries.push(binary)
     const text = binary ? `${binary.toString('utf8')}\n${binary.toString('latin1')}` : part.content!
     const serialized = `${part.name}\n${part.filename ?? ''}\n${part.contentType}\n${text}`
     if (hasDestructiveContent(serialized)) {
@@ -112,55 +128,27 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
     if (containsWebshellSignature(serialized)) {
       throw new BrokerDenied('Multipart upload blocked by Kovo webshell signature filter.')
     }
-    totalBytes += binary ? binary.byteLength : Buffer.byteLength(part.content!, 'utf8')
-    if (totalBytes > maxMultipartBytes) {
-      throw new BrokerDenied(`Multipart upload exceeds Kovo 256 KiB limit (${totalBytes} bytes).`)
-    }
   }
-
-  const boundary = `----KovoBoundary${randomBytes(12).toString('hex')}`
-  const headerOf = (part: BrokerMultipartPart): string => {
-    const disposition = part.filename
-      ? `Content-Disposition: form-data; name="${part.name}"; filename="${part.filename}"\r\n`
-      : `Content-Disposition: form-data; name="${part.name}"\r\n`
-    return `--${boundary}\r\n${disposition}Content-Type: ${part.contentType}\r\n\r\n`
-  }
-  const hasBinary = binaries.some(b => b !== null)
-  if (!hasBinary) {
-    const chunks: string[] = []
-    for (const part of parts) {
-      chunks.push(headerOf(part), part.content!, '\r\n')
-    }
-    chunks.push(`--${boundary}--\r\n`)
-    return { contentType: `multipart/form-data; boundary=${boundary}`, body: chunks.join('') }
-  }
-  // Binary parts are serialized as raw bytes (a Buffer body), never re-encoded through UTF-8.
-  const chunks: Buffer[] = []
-  for (const [index, part] of parts.entries()) {
-    chunks.push(Buffer.from(headerOf(part), 'utf8'))
-    const binary = binaries[index]
-    chunks.push(binary ?? Buffer.from(part.content!, 'utf8'), Buffer.from('\r\n', 'utf8'))
-  }
-  chunks.push(Buffer.from(`--${boundary}--\r\n`, 'utf8'))
-  return {
-    contentType: `multipart/form-data; boundary=${boundary}`,
-    body: Buffer.concat(chunks),
-  }
+  return frameMultipartParts(parts, mintMultipartBoundary())
 }
 
 /**
- * Re-encode `parts` (deterministic boundary) as a hop's multipart body and swap its content type into the hop's
- * outbound wire bag (mutated in place). Shared by the CSRF echo gate and the binder's field / companion parts.
+ * Re-frame a hop's already admitted multipart body with `parts` (the CSRF echo gate's filled carrier, the binder's
+ * appended carrier). The hop keeps the boundary its outbound `content-type` declares, so every other part's bytes and
+ * the header itself stay as staged; a hop that declares none gets a minted one written into its wire bag.
  */
 export function reencodeMultipartBody(
   { outboundHeaders }: Pick<CsrfCarrierHop, 'outboundHeaders'>,
   parts: readonly BrokerMultipartPart[],
 ): string | Buffer {
-  const encoded = encodeMultipartParts(parts)
-  for (const key of Object.keys(outboundHeaders))
-    if (key.toLowerCase() === 'content-type') delete outboundHeaders[key]
-  outboundHeaders['content-type'] = encoded.contentType
-  return encoded.body
+  const declared = multipartBoundaryOf(headerCI(outboundHeaders, 'content-type'), undefined)
+  const framed = frameMultipartParts(parts, declared ?? mintMultipartBoundary())
+  if (declared === null) {
+    for (const key of Object.keys(outboundHeaders))
+      if (key.toLowerCase() === 'content-type') delete outboundHeaders[key]
+    outboundHeaders['content-type'] = framed.contentType
+  }
+  return framed.body
 }
 
 /** Admit the caller's script headers; the admitted bag is minted as the frozen {@link RawCallerHeaders} plane. */
