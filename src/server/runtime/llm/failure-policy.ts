@@ -56,9 +56,9 @@ export interface TransientCooldownPolicy {
 }
 
 /**
- * Persisted `stall` quarantine: a profile that stalled (no substantive token inside its switch window) is `open`
- * from the FIRST strike, so `selectProfilePool` routes concurrent / subsequent cells straight to the next profile in
- * `priority DESC` instead of re-probing the stalling one. Strike N uses `escalationMs[min(N, length) - 1]`.
+ * Persisted `stall` quarantine: the first stall is `half_open` (one slow reasoning pause never removes a profile from
+ * `selectProfilePool`); from the second consecutive strike it is `open`, so later cells route straight to the next
+ * profile in `priority DESC`. Strike N uses `escalationMs[min(N, length) - 1]`.
  */
 export interface StallCooldownPolicy {
   readonly escalationMs: readonly number[]
@@ -164,8 +164,8 @@ export interface ProfileCooldownDecision {
 
 /**
  * Persisted per-profile circuit decision (`recordProfileFailure`): hard -> long open circuit;
- * rate-limited / burst-exhausted -> bounded open cooldown honoring handed-off hints; stall -> open
- * from the first strike (`cooldown.stall` escalation); other soft failures -> half-open first, then
+ * rate-limited / burst-exhausted -> bounded open cooldown honoring handed-off hints; stall -> half-open
+ * on the first strike, then open (`cooldown.stall` escalation); other soft failures -> half-open first, then
  * exponential open backoff.
  */
 export function decideProfileCooldown(input: ProfileCooldownInput, policy: FailurePolicy = FAILURE_POLICY): ProfileCooldownDecision {
@@ -183,7 +183,7 @@ export function decideProfileCooldown(input: ProfileCooldownInput, policy: Failu
   if (input.kind === 'stall') {
     const steps = policy.cooldown.stall.escalationMs
     const stepMs = steps[Math.min(steps.length, Math.max(1, input.streak)) - 1] ?? policy.cooldown.transient.maxMs
-    return { healthState: 'open', cooldownUntil: now + stepMs, countsTowardStreak: true }
+    return { healthState: input.streak <= 1 ? 'half_open' : 'open', cooldownUntil: now + stepMs, countsTowardStreak: true }
   }
   const { firstFailureMs, baseMs, maxMs } = policy.cooldown.transient
   if (input.streak <= 1) {

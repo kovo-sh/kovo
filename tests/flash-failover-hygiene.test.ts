@@ -330,7 +330,7 @@ test('one stall past the rolling served-latency p99 opens the circuit on its own
   router.recordFailure('flash', {
     kind: 'stall_timeout',
     isStallTimeout: true,
-    stallDurationMs: 30_000,
+    stallDurationMs: RUN_SHARED_COOLDOWN_POLICY.stallTimeoutMs,
   })
   assert.equal(router.getProviderState('flash'), 'OPEN')
 })
