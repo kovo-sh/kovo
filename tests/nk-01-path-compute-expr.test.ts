@@ -12,12 +12,11 @@ import { decodeComponentOrNull } from '../src/server/kernel/wire-leaves.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { produceAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
 import { substituteUrlHandles } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { digits, reasonOf } from './helpers/algebraic-eval-round-kit.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { proveHostTestPorts, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://app-a.fixture.invalid'
 const product = (a: string, b: string): string => String(BigInt(a) * BigInt(b))
@@ -26,7 +25,11 @@ describe('substituteUrlHandles: a path handle stays one percent-encoded segment'
   const h = '__KOVO_MINT_0123456789abcdef__'
   for (const plaintext of ['<%= 123456*789012 %>', '{% 12*34 %}', 'a/b', 'a?b#c', '%ZZ', '%2F'])
     test(JSON.stringify(plaintext), () => {
-      const href = substituteUrlHandles(`/hello/${h}/x?q=${h}`, ORIGIN, new Map([[h, { plaintext }]]))
+      const href = substituteUrlHandles(
+        `/hello/${h}/x?q=${h}`,
+        ORIGIN,
+        new Map([[h, { plaintext }]]),
+      )
       const encoded = encodeURIComponent(plaintext)
       assert.equal(href, `${ORIGIN}/hello/${encoded}/x?q=${encoded}`)
       const segments = new URL(href).pathname.slice(1).split('/')
@@ -50,7 +53,11 @@ describe('produceAlgebraicEvalRound: decoded path segments are slot leaves', () 
   }
   const evaluates = (answer: string, value: string, arm: Arm): string =>
     arm === 'challenge' ? answer : value
-  function produce({ wrap = ['{{', '}}'], pathOf = s => `/hello/${s}`, bodyOf = evaluates }: Shape) {
+  function produce({
+    wrap = ['{{', '}}'],
+    pathOf = s => `/hello/${s}`,
+    bodyOf = evaluates,
+  }: Shape) {
     const exchanges: RecordedProveExchange[] = []
     const state = { round: 1, exchanges } as unknown as RoundState
     let tick = 0
@@ -86,7 +93,7 @@ describe('produceAlgebraicEvalRound: decoded path segments are slot leaves', () 
       const twins = { separator, malformed }
       return { expr, factors, operator: '*' as const, delivery, twins }
     })
-    return produceAlgebraicEvalRound({ runId: 'run-r6-nk-01' } as unknown as ProveHostCore, state, {
+    return produceAlgebraicEvalRound(testProveHostCore(), state, {
       control,
       challenges,
       actorBoundary: { actorPrivilege: 'low', lowerReplay: null },

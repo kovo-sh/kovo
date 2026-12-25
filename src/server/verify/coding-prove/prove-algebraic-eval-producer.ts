@@ -36,7 +36,11 @@ import {
   outcomeIsAuthDenial,
   outcomeIsOk,
 } from '../../kernel/support/typed-outcome.ts'
-import { decodeComponentOrNull, extractWireLeafSet, wireHeaderValues } from '../../kernel/wire-leaves.ts'
+import {
+  decodeComponentOrNull,
+  extractWireLeafSet,
+  wireHeaderValues,
+} from '../../kernel/wire-leaves.ts'
 import type { ComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
