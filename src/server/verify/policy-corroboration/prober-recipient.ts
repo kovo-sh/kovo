@@ -17,13 +17,14 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { readOwnPrimaryId } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
-  isServedStatus,
   objectArgsOf,
   principalOf,
+  statusMayHaveLanded,
 } from './wire-facts.ts'
 
 type JsonRecord = Readonly<Record<string, unknown>>
@@ -45,7 +46,7 @@ function standaloneRecordsOf(f: KisFact): ReadonlyMap<string, JsonRecord> {
 
 /** A whole served read whose request names no object: it can only answer for its caller, or the same for everyone. */
 const isSelectorlessRead = (f: KisFact): boolean => {
-  if (!isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders)) return false
+  if (!outcomeIsOk(foldStatus(f.status)) || carriesBrokerCutMark(f.responseHeaders)) return false
   const { isReadOperation, argSlots } = decodedRequestOf(f)
   return isReadOperation && argSlots.length === 0
 }
@@ -134,7 +135,7 @@ export function anchorNamesProber(snapshot: KernelInputSnapshotV1, probe: KisFac
   const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
   if (anchor === undefined || anchor.actorPersona === probe.actorPersona) return false
   if (isAnonymousKisFact(snapshot, anchor) || isAnonymousKisFact(snapshot, probe)) return false
-  if (anchor.status < 200 || anchor.status > 399) return false
+  if (!statusMayHaveLanded(anchor.status)) return false
   const decoded = decodedRequestOf(anchor)
   if (decoded.isReadOperation) return false
   const sent = jsonPathLeaves(objectArgsOf(anchor, decoded) ?? decoded.args)
