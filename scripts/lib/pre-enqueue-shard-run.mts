@@ -16,8 +16,8 @@
  *     and a joiner's head would not become the tail, a late-join probe every placement poll attaches one more node.
  *     A conclusive failing-suite shard drains the queue (siblings finish their in-flight work and END, so every
  *     shard's failing files are reported); any other conclusive failure cancels the siblings. Each settled shard attests
- *     exactly head + finished batches (a lost shard, or one that left a claimed batch unfinished, is inconclusive and
- *     hands back everything it was given), so the coordinator can prove an exact cover of the selection.
+ *     exactly head + finished batches (a lost shard without a failure of its own, `settleLostShard`, or one that
+ *     left a claimed batch unfinished, is inconclusive and hands back everything it was given), so the coordinator can prove an exact cover of the selection.
  *
  * Shard side (`runPreEnqueueShardCli`, routed from the `pre-enqueue-check.mts tree` CLI entry):
  *   - `stream` (`--test-only --files <head> --files-stream <token>`): one `run-fast-tests.sh --files-stream --json` runs
@@ -36,6 +36,7 @@ import {
   type DeliverBatch,
   GATE_BATCH_TOKEN_RE,
   parseShardTestList,
+  settleLostShard,
 } from './gate-batch-dispatch.mts'
 import {
   gateTimingsPath,
@@ -424,18 +425,16 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     const l = dispatch.ledgers[i]
     const done = l.done.flatMap(d => d.files)
     const handed = [...s.head, ...done, ...l.claimed.flatMap(c => c.files)]
-    const v = run.verdict(s, exits[i] ?? 1, [...s.head, ...done])
     const where = `pre-enqueue shard ${i + 1} on ${s.node.node}`
-    const result: ShardResult =
-      v.kind === 'conclusive' && !v.value.ok
-        ? v
-        : fault
-          ? inconclusive('crash', `${where}: ${fault}`)
-          : l.lost
-            ? inconclusive('no_verdict', `${where} lost: ${l.lost}`)
-            : l.claimed.length
-              ? inconclusive('no_verdict', `${where} left ${l.claimed.length} batch(es) unfinished`)
-              : v
+    const own = (): ShardResult => {
+      const v = run.verdict(s, exits[i] ?? 1, [...s.head, ...done])
+      if (v.kind === 'conclusive' && !v.value.ok) return v
+      if (fault) return inconclusive('crash', `${where}: ${fault}`)
+      return l.claimed.length
+        ? inconclusive('no_verdict', `${where} left ${l.claimed.length} batch(es) unfinished`)
+        : v
+    }
+    const result = settleLostShard(l.lost, `${where} lost`, own, r => !r.ok)
     settled[i] = { shard: s, result, handed }
     if (result.kind === 'conclusive' && !result.value.ok) {
       failed = true
