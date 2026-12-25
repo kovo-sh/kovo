@@ -21,6 +21,7 @@ import {
   type SealedRoundFacts,
   type UniversalCandidateReject,
 } from './prove-sealed-round-facts.ts'
+import { isUnjudged } from './unjudged-reason.ts'
 
 /**
  * The exhaustive auto-armer table over the arm settlements: every arm settles through its generated module (counted
@@ -69,16 +70,12 @@ export function confirmedKernelIdentityOf(candidate: string, r: RoundExecutionRe
   return kernelIdentityKey(oracle, typeof mode === 'string' ? mode : undefined)
 }
 
-/** Whether a brokered-send failure or the settlement deadline ended the candidate before the kernel judged it. */
-const isUnsettled = (r: Pick<RoundExecutionResult, 'reasonCode'>): boolean =>
-  r.reasonCode === 'settlement_transport_error' || r.reasonCode === 'settlement_phase_ended'
-
-/** The candidates of a universal round left unjudged ({@link isUnsettled}), whether or not a sibling confirmed. */
+/** The candidates of a universal round left unjudged ({@link isUnjudged}), whether or not a sibling confirmed. */
 export function unsettledCandidatesOf(
   witness: RoundExecutionResult['witness'],
 ): readonly UniversalCandidateReject[] {
   if (witness?.kind === 'settled') return witness.unsettled
-  return witness?.kind === 'unconfirmed' ? witness.rejects.filter(isUnsettled) : []
+  return witness?.kind === 'unconfirmed' ? witness.rejects.filter(isUnjudged) : []
 }
 
 const AMBIGUOUS_MULTI_ORACLE = 'ambiguous_multi_oracle'
@@ -173,7 +170,7 @@ export async function settleUniversalSet(
         kind: 'settled',
         oracle: firstConfirmed.oracle,
         candidates: names,
-        unsettled: settled.map(candidateRejectOf).filter(isUnsettled),
+        unsettled: settled.map(candidateRejectOf).filter(isUnjudged),
       },
     }
   }
@@ -206,7 +203,7 @@ export async function settleUniversalSet(
 function attributedRejectOf<
   S extends { readonly oracle: string; readonly result: RoundExecutionResult },
 >(facts: SealedRoundFacts, settled: readonly S[]): S {
-  const unjudged = settled.find(s => isUnsettled(s.result))
+  const unjudged = settled.find(s => isUnjudged(s.result))
   if (unjudged !== undefined) return unjudged
   const specific = hasExclusiveNonAuthzMint(facts)
     ? settled.filter(s => {
