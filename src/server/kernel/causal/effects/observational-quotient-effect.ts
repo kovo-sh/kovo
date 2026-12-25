@@ -95,7 +95,10 @@ export type QuotientCanary =
 export type QuotientRound = 'round_1' | 'round_2'
 export type RoundCanaries = Readonly<Record<QuotientRound, QuotientCanary>>
 /** The six-arm plane (a stored schedule is `StoredSchedulePlane`). */
-export type ObservationPlane = { readonly kind: 'http_abba'; readonly operandCanaries: RoundCanaries }
+export type ObservationPlane = {
+  readonly kind: 'http_abba'
+  readonly operandCanaries: RoundCanaries
+}
 export interface ObservationalQuotientInput {
   readonly slot: string
   readonly arms: Readonly<Record<QuotientArmName, QuotientArm>>
@@ -321,13 +324,10 @@ function operandControl(
   v: Readonly<Record<QuotientArmName, string>>,
   canaries: RoundCanaries,
 ): Fail | null {
-  return pairControl(
-    v.base_1,
-    [
-      [v.true_1, v.false_1, canaries.round_1],
-      [v.true_2, v.false_2, canaries.round_2],
-    ],
-  )
+  return pairControl(v.base_1, [
+    [v.true_1, v.false_1, canaries.round_1],
+    [v.true_2, v.false_2, canaries.round_2],
+  ])
 }
 /** `operandControl` over any number of `[true, false, canary]` pairs (a stored schedule's K pairs). */
 function pairControl(
