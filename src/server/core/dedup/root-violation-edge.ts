@@ -170,14 +170,6 @@ export const UNAUTHENTICATED_HOP_ACTOR = 'unauthenticated'
 export const isUnauthenticatedActor = (actor: unknown): boolean =>
   typeof actor === 'string' && actor.trim().toLowerCase() === UNAUTHENTICATED_HOP_ACTOR
 
-/**
- * Replay / ledger persona for a host hop actor: `null` for the `'unauthenticated'` marker (faithful credentialless
- * replay; the marker is never a persona handle and never falls back to a default persona), else `actor ?? fallback`.
- */
-export function personaForHopActor<F extends string | null>(actor: string | null | undefined, fallback: F): string | F | null {
-  return isUnauthenticatedActor(actor) ? null : (actor ?? fallback)
-}
-
 const snake = (v: unknown): string => snakeFold(text(v) ?? '')
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0)
 

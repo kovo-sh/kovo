@@ -6,16 +6,15 @@
  *   - author `fixBefore snippet not found` / tool exceptions become structured feedback inside the session;
  *   - a throwing repair round keeps the earlier evaluated attempt;
  *   - a transport error on the post-patch baseline probe is `withheld` / `retest_inconclusive`, not `breaks_callers`;
- *   - transcript path tokens match through the WHATWG URL parse (`/items/ent%2D42` binds `ent-42`) as a strict
- *     superset of the historical delimited wire-form match (never narrowing).
+ *   - the author's snippet match, `read` / `rg` tools, and Gate-1 syntax check return raw facts (no pick, pad, hide or cut).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { ClaimHandle } from '../src/server/assignment-claim.ts'
+import { PATCH_AUTHOR_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-patch-author.ts'
 import {
   failGate6Setup,
   GATE6_SETUP_FAILED_EVENT,
@@ -27,15 +26,21 @@ import {
   runExecutionPatchWorkflow,
   type PatchWorkflowHost,
 } from '../src/server/orchestration/execution-patch-workflow.ts'
-import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
-import { createPatchAuthorSession } from '../src/server/remediation/patch-workflow-author.ts'
-import { evaluateGate6BaselineDecision } from '../src/server/remediation/patch-workflow-gate6-baseline.ts'
 import {
-  bindPatchWorkflowHostPort,
-  patchWorkflowHost,
-  type PatchLlmCall,
-  type PatchWorkflowParams,
+  buildUnifiedDiffFromSnippet,
+  generateAndReviewPatch,
+} from '../src/server/remediation/patch-workflow.ts'
+import { createPatchAuthorSession } from '../src/server/remediation/patch-workflow-author.ts'
+import {
+  PATCH_AUTHOR_TOOL_TRUNCATED_COUNTER,
+  runAuthorTool,
+} from '../src/server/remediation/patch-workflow-author-tools.ts'
+import { evaluateGate6BaselineDecision } from '../src/server/remediation/patch-workflow-gate6-baseline.ts'
+import type {
+  PatchLlmCall,
+  PatchWorkflowParams,
 } from '../src/server/remediation/patch-workflow-types.ts'
+import { verifyPatchApplicability } from '../src/server/remediation/patch-workflow-validate.ts'
 
 type T = { after: (fn: () => void) => void }
 
@@ -220,19 +225,11 @@ test('author: fixBefore snippet not found becomes structured feedback, then the 
 
 test('author: a throwing tool becomes structured feedback instead of ending the session', async t => {
   const { reposDir } = repoFixture(t)
-  const real = patchWorkflowHost()
-  bindPatchWorkflowHostPort({
-    ...real,
-    extractFocusedFileContext: (root, file, ranges) => {
-      if (file === 'boom.js') throw new Error('read exploded')
-      return real.extractFocusedFileContext(root, file, ranges)
-    },
-  })
-  t.after(() => bindPatchWorkflowHostPort(real))
   const prompts: string[] = []
   const call = scriptedCall(
     [
-      JSON.stringify({ tool: 'read', file: 'boom.js' }),
+      // A NUL byte in an argv entry makes the real ripgrep spawn throw.
+      JSON.stringify({ tool: 'rg', pattern: 'a\u0000b' }),
       patchReply('  return db.invoice(req.params.id)'),
     ],
     prompts,
@@ -241,7 +238,7 @@ test('author: a throwing tool becomes structured feedback instead of ending the 
   assert.ok(out)
   assert.match(
     prompts[1]!,
-    /HOST ERROR:\n\{"code":"tool_failed","step":"read","error":"read exploded"\}/,
+    /HOST ERROR:\n\{"code":"tool_failed","step":"rg","error":"[^\n]*null bytes/,
   )
 })
 
@@ -314,69 +311,117 @@ test('Gate 4/6: post-patch baseline transport error is withheld/retest_inconclus
   )
 })
 
-const pathEntry = (pathAndQuery: string) =>
-  ({ entityId: null, step: { pathAndQuery } }) as unknown as HostTranscriptEntry
+test('author: an ambiguous fixBefore names every matching line instead of picking one', () => {
+  const src = ['a()', 'dup()', 'b()', 'dup()', ''].join('\n')
+  assert.throws(
+    () => buildUnifiedDiffFromSnippet('app.js', src, 'dup()', 'fixed()'),
+    /fixBefore snippet matches 2 places in app\.js \(lines 2, 4\)/,
+  )
+  const once = buildUnifiedDiffFromSnippet('app.js', src, 'b()\ndup()', 'b()\nfixed()')
+  assert.deepEqual([once.startLine, once.endLine], [3, 4])
+})
 
-// Historical delimited match, kept verbatim as the parity oracle the URL-token match must never narrow.
-const legacyPathMatch = (path: string, tok: string): boolean =>
-  new RegExp(`(?:^|[/=?&])${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[/&?#])`).test(path)
+test('author read tool: exactly the requested lines, verbatim, bounded only by the registered ceiling', async t => {
+  const { reposDir } = repoFixture(t)
+  const repoRoot = join(reposDir, 'app')
+  const text = Array.from({ length: 400 }, (_, i) => `line ${i + 1}\r\n`).join('')
+  writeFileSync(join(repoRoot, 'big.js'), text)
+  const counters: string[] = []
+  const read = async (range: { startLine?: number; endLine?: number }, file = 'big.js') =>
+    JSON.parse(
+      await runAuthorTool(
+        {
+          repoRoot,
+          currentDiff: () => '',
+          image: '',
+          registryPolicy: 'offline_only',
+          onCounter: name => counters.push(name),
+        },
+        { tool: 'read', file, ...range },
+      ),
+    ) as {
+      content: string
+      truncated: boolean
+      startLine: number
+      endLine: number
+      totalLines: number
+    }
+  const window = await read({ startLine: 200, endLine: 201 })
+  assert.equal(window.content, 'line 200\r\nline 201\r')
+  assert.deepEqual([window.startLine, window.endLine, window.totalLines], [200, 201, 401])
+  assert.equal((await read({})).content, text, 'no range reads the whole file verbatim')
+  assert.equal((await read({ startLine: 400 })).content, 'line 400\r\n')
+  assert.equal((await read({ startLine: 9_999 })).content, '')
+  assert.deepEqual(counters, [])
 
-test('transcript path tokens: WHATWG URL decoding widens matches and never narrows the legacy wire match', () => {
-  const has = (path: string, tok: string) =>
-    patchWorkflowHost().entryHasToken(pathEntry(path), tok, false)
-  assert.equal(has('/items/ent%2D42', 'ent-42'), true)
-  assert.equal(has('/items/ent%2D42', 'ent%2D42'), true)
-  assert.equal(has('/a/b%2Fc', 'b/c'), true)
-  assert.equal(has('/items;id=ent%2D42/x', 'ent-42'), true)
-  assert.equal(has('/q?owner=ent%2D42&x=1', 'ent-42'), true)
-  assert.equal(has('/q?ent%2D42', 'ent-42'), true)
-  assert.equal(has('/items/ent-420', 'ent-42'), false)
-  assert.equal(has('/items/xent%2D42', 'ent-42'), false)
-  assert.equal(has('/items/ent%ZZ', 'ent'), false)
+  writeFileSync(join(repoRoot, 'huge.js'), 'x'.repeat(PATCH_AUTHOR_BUDGETS.toolOutputBytes + 1))
+  const huge = await read({}, 'huge.js')
+  assert.equal(huge.truncated, true)
+  assert.equal(huge.content.length, PATCH_AUTHOR_BUDGETS.toolOutputBytes)
+  assert.deepEqual(counters, [PATCH_AUTHOR_TOOL_TRUNCATED_COUNTER])
+})
 
-  const alphabet = [
-    'a',
-    '4',
-    '2',
-    '-',
-    '/',
-    '=',
-    '?',
-    '&',
-    '#',
-    '%',
-    '%2D',
-    '%2F',
-    '\\',
-    '..',
-    '+',
-    ' ',
-    'é',
-    '//',
+test('author prompt: a cited file past the inline ceiling is cited by its exact lines, never a blind head', async t => {
+  const { reposDir } = repoFixture(t)
+  const filler = '// filler\n'.repeat(PATCH_AUTHOR_BUDGETS.toolOutputBytes / 10)
+  writeFileSync(join(reposDir, 'app', 'big.js'), `${filler}sink()\n`)
+  const sinkLine = filler.split('\n').length
+  const prompts: string[] = []
+  const p = params(reposDir, scriptedCall([JSON.stringify({ giveUp: 'seen' })], prompts))
+  p.finding.codeLocations = [
+    { repo: 'app', file: 'app.js', startLine: 2, endLine: 2 },
+    { repo: 'app', file: 'big.js', startLine: sinkLine, endLine: sinkLine },
   ]
-  let seed = 7
-  const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n
-  const gen = (len: number) =>
-    Array.from({ length: len }, () => alphabet[rnd(alphabet.length)]).join('')
-  const fixed: Array<[string, string]> = [
-    ['//host/x', 'host'],
-    ['/a/../b', '..'],
-    ['/a/../b', 'a'],
-    ['?a=1&b=2', '1&b=2'],
-    ['/a\\b', 'a\\b'],
-    ['items/42', 'items'],
-    ['/x/42#frag', '42'],
-    ['/a=b/c', 'b/c'],
-    ['/x=y=z', 'y=z'],
-    ['/x?42&y', '42'],
-  ]
-  for (const [path, tok] of fixed)
-    assert.equal(has(path, tok), legacyPathMatch(path, tok), `${path} :: ${tok}`)
-  for (let k = 0; k < 20_000; k++) {
-    const path = gen(1 + rnd(8))
-    const at = rnd(path.length)
-    const tok = rnd(2) ? path.slice(at, at + 1 + rnd(4)) : gen(rnd(3))
-    if (legacyPathMatch(path, tok))
-      assert.equal(has(path, tok), true, JSON.stringify({ path, tok }))
+  await createPatchAuthorSession(p).propose()
+  const { files } = JSON.parse(prompts[0]!) as { files: Array<{ file: string; content: string }> }
+  assert.deepEqual(
+    files.map(f => [f.file, f.content]),
+    [
+      ['app.js', APP_SOURCE],
+      ['big.js', 'sink()'],
+    ],
+  )
+})
+
+test('author: re-reading a file and re-running rg is allowed; rg searches vendored dirs too', async t => {
+  const { reposDir } = repoFixture(t)
+  mkdirSync(join(reposDir, 'app', 'vendor'))
+  writeFileSync(join(reposDir, 'app', 'vendor', 'lib.js'), 'vendoredSink()\n')
+  const prompts: string[] = []
+  const read = JSON.stringify({ tool: 'read', file: 'app.js' })
+  const rg = JSON.stringify({ tool: 'rg', pattern: 'vendoredSink' })
+  const replies = [read, rg, read, rg, patchReply('  return db.invoice(req.params.id)')]
+  const session = createPatchAuthorSession(params(reposDir, scriptedCall(replies, prompts)))
+  assert.ok(await session.propose(), `session ended: ${session.endReason}`)
+  assert.equal(prompts.at(-1)!.split('TOOL RESULT:').length - 1, 4)
+  assert.match(prompts[2]!, /vendor\/lib\.js/)
+})
+
+test('Gate 1: JSON is parsed once, full diagnostics are kept, and conflict-marker text in a fixture is no failure', async t => {
+  const { reposDir } = repoFixture(t)
+  const repoRoot = join(reposDir, 'app')
+  const check = (file: string, before: string, after: string) => {
+    writeFileSync(join(repoRoot, file), `${before}\n`)
+    return verifyPatchApplicability({
+      repoRoot,
+      repo: 'app',
+      diff: buildUnifiedDiffFromSnippet(file, `${before}\n`, before, after).diff,
+      fixBefore: before,
+      fixAfter: after,
+      codeLocations: [{ repo: 'app', file, startLine: 1, endLine: 1 }],
+      registryPolicy: 'offline_only',
+    })
   }
+  const good = await check('ok.json', '{"a":1}', '{"a":2}')
+  assert.equal(good.syntaxCheck.kind, 'passed', JSON.stringify(good.syntaxCheck))
+  const bad = await check('bad.json', '{"a":1}', '{"a":}')
+  assert.equal(bad.syntaxCheck.kind, 'failed')
+  assert.match(bad.error ?? '', /FAIL: bad\.json: SyntaxError/)
+  const conflict = 'export const s = `\n<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n`'
+  const fixture = await check('fixture.js', 'export const s = 1', conflict)
+  assert.equal(fixture.syntaxCheck.kind, 'passed', JSON.stringify(fixture.syntaxCheck))
+  const broken = Array.from({ length: 300 }, (_, i) => `const v${i} = = ${i}`).join('\n')
+  const many = await check('many.js', 'export const s = 1', broken)
+  assert.equal(many.syntaxCheck.kind, 'failed')
+  assert.ok((many.syntaxCheck.output ?? '').length > 2_000, 'diagnostics are never silently cut')
 })

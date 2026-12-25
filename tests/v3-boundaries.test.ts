@@ -42,7 +42,7 @@ import { createSuiteBLab, LAB_PERSONA_A_TOKEN } from './v3-fullstack-lab/lab-ser
 import { createSuiteBMockRepo } from './v3-fullstack-lab/mock-repo.ts'
 import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 
 const exec = promisify(execFile)

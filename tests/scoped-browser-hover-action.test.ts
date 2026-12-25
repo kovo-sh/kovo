@@ -32,7 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import {
   unexpectedHandleLivePage,
   unexpectedRuntimeLivePage,

@@ -73,14 +73,6 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
     justification:
       'Tier 3 Source-Evidenced advisory host gate: mints the branded SourceEvidencedVerdict (wireProven false, CI exit 0) or an abstain; no confirmed field, not assignable to KernelConfirmedVerdict or the Tier 2 brand.',
   },
-  {
-    file: 'src/server/retest-health.ts',
-    rule: 'kernel-export-name',
-    context: 'assessRetestHealth',
-    maxHits: 1,
-    justification:
-      'Cut C2 ejected advisor: classifies patch-retest drift vs fix from already-computed kernel results; zero confirmation verdicts, zero kernel callers.',
-  },
 ])
 
 export interface VerdictTripwireResult {

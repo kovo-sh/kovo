@@ -23,7 +23,7 @@ import type {
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const APP = 'https://app.fixture.test'
 const CDN = 'https://cdn.fixture.test'

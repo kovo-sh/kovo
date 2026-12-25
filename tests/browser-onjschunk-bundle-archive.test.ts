@@ -57,7 +57,7 @@ import {
   SHARED_BUNDLES_SUBDIR,
 } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 

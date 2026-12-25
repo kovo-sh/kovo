@@ -4,13 +4,15 @@
  * applicability / syntax / repo tests, Gate-6 retest + before/after baseline replay) that `propose(feedback)` feeds back.
  *
  * Memory is verbatim: every author turn, tool result, and gate feedback is appended after the fixed initial prompt (the
- * prompt prefix never changes). The session ends on a give-up, a repeated tool request / diff (structural no-progress),
- * the abort signal, or the registered wall-clock ceiling (`PATCH_AUTHOR_BUDGETS`); LLM spend is bounded by the run budget.
+ * prompt prefix never changes). The session ends on a give-up, an immediately repeated reply or a repeated diff (structural
+ * no-progress), the abort signal, or the registered wall-clock ceiling (`PATCH_AUTHOR_BUDGETS`); LLM spend is bounded by
+ * the run budget.
  */
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
 import { extractJsonBlock, makeFreshProviderCall } from './patch-workflow-generate.ts'
 import {
   authorToolRequestSchema,
+  readRepoFileLines,
   runAuthorTool,
   type AuthorToolContext,
 } from './patch-workflow-author-tools.ts'
@@ -22,12 +24,12 @@ import {
 import {
   admitRawRepoRelPath,
   authorOutputSchema,
-  patchWorkflowHost,
   type CoverageInventoryEntry,
   type PatchAuthorOutput,
   type PatchCodeLocation,
   type PatchLlmCall,
   type PatchWorkflowParams,
+  type RepoRelPath,
 } from './patch-workflow-types.ts'
 import { verifyPatchApplicability } from './patch-workflow-validate.ts'
 
@@ -75,7 +77,7 @@ function parseAuthorReply(raw: string): AuthorReply {
 }
 
 function initialUserPrompt(params: PatchWorkflowParams, repoRoot: string): string {
-  const locsByFile = new Map<string, Array<{ startLine: number; endLine: number }>>()
+  const locsByFile = new Map<RepoRelPath, Array<{ startLine: number; endLine: number }>>()
   const refusedFiles: Array<{ file: string; reason: string }> = []
   for (const loc of params.finding.codeLocations ?? []) {
     const admission = admitRawRepoRelPath(loc.file)
@@ -83,15 +85,18 @@ function initialUserPrompt(params: PatchWorkflowParams, repoRoot: string): strin
       refusedFiles.push({ file: admission.raw, reason: admission.reason })
       continue
     }
-    const k = admission.path
-    locsByFile.set(k, [
-      ...(locsByFile.get(k) ?? []),
-      { startLine: loc.startLine, endLine: loc.endLine },
-    ])
+    const cited = locsByFile.get(admission.path) ?? []
+    cited.push({ startLine: loc.startLine, endLine: loc.endLine })
+    locsByFile.set(admission.path, cited)
   }
-  const files = [...locsByFile.entries()].map(([file, ranges]) =>
-    patchWorkflowHost().extractFocusedFileContext(repoRoot, file, ranges),
-  )
+  // The whole cited file; one past the registered inline ceiling is cited by its exact lines instead (never a blind head).
+  const files = [...locsByFile].flatMap(([file, citedLines]): object[] => {
+    const whole = readRepoFileLines({ repoRoot }, file)
+    if (whole === null) return [{ file, citedLines, content: null }]
+    if (!whole.truncated) return [{ ...whole, citedLines }]
+    const ctx = { repoRoot, ...(params.onCounter ? { onCounter: params.onCounter } : {}) }
+    return citedLines.flatMap(range => readRepoFileLines(ctx, file, range) ?? [])
+  })
   const { finding } = params
   return JSON.stringify(
     {
@@ -141,7 +146,6 @@ async function finalizeAuthoredPatch(
         content,
         draft.fixBefore,
         draft.fixAfter,
-        primary.startLine,
       ).diff
     }
   }
@@ -229,7 +233,6 @@ function llmSession(
 ): PatchAuthorSession {
   const prefix = initialUserPrompt(params, repoRoot)
   const transcript: string[] = []
-  const seenToolRequests = new Set<string>()
   const seenDiffs = new Set<string>()
   const deadline = Date.now() + PATCH_AUTHOR_BUDGETS.loopWallClockMs
   let latestDiff = ''
@@ -276,12 +279,6 @@ function llmSession(
         }
         if (reply.kind === 'give_up') return end(`author gave up: ${reply.reason}`)
         if (reply.kind === 'tool') {
-          const key = JSON.stringify({
-            ...reply.request,
-            diff: reply.request.tool === 'exec' ? latestDiff : '',
-          })
-          if (seenToolRequests.has(key)) return end('author repeated a tool request (no progress)')
-          seenToolRequests.add(key)
           try {
             transcript.push(`TOOL RESULT:\n${await runAuthorTool(toolCtx, reply.request)}`)
           } catch (err) {

@@ -62,7 +62,6 @@ import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { evaluateSingleHopReceipt } from './helpers/single-hop-envelope.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,
@@ -199,7 +198,7 @@ interface ParityCase {
   retest?: {
     scenario: 'drifted_session' | 'unbuildable_receipt' | 'composite_stage_rejected' | 'clean_fix'
     expectedVerdict: 'fixed' | 'inconclusive' | 'reproduced'
-    expectedFailureReason: RetestFailureReason
+    expectedFailureReason: string
     failedStage?: string
   }
   personas: ParityPersona[]

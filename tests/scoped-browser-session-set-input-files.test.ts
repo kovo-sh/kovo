@@ -21,7 +21,7 @@ import type {
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { MAX_JSON_PARSE_CHARS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import type {

@@ -31,7 +31,7 @@ import type {
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { FakeCdpBrowserPage, type FakeFrameSpec } from './helpers/scoped-browser-port-fake.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import {
   bindDocumentNavigation,
   bindRecordedExchangeId,

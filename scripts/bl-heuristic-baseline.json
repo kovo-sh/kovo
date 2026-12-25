@@ -1,7 +1,7 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2947, "wordlistSets": 116 },
+  "total": { "regexHits": 2937, "wordlistSets": 116 },
   "debt": {
     "rejectedSyntacticTags": 53,
     "V2_map_entries": 30,
@@ -11,7 +11,7 @@
     "lookup_record": 235
   },
   "subdirs": {
-    "<root>": { "regexHits": 171, "wordlistSets": 10 },
+    "<root>": { "regexHits": 169, "wordlistSets": 10 },
     "app": { "regexHits": 28, "wordlistSets": 0 },
     "boundary": { "regexHits": 207, "wordlistSets": 0 },
     "core": { "regexHits": 274, "wordlistSets": 8 },
@@ -22,7 +22,7 @@
     "orchestration": { "regexHits": 23, "wordlistSets": 0 },
     "proof-kernel": { "regexHits": 133, "wordlistSets": 2 },
     "protocol": { "regexHits": 66, "wordlistSets": 12 },
-    "remediation": { "regexHits": 31, "wordlistSets": 0 },
+    "remediation": { "regexHits": 23, "wordlistSets": 0 },
     "runtime": { "regexHits": 193, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
     "storage": { "regexHits": 33, "wordlistSets": 0 },
@@ -214,12 +214,10 @@
       "remediation/github-repo-sync-api.ts": 3, "remediation/github-repo-sync-clone.ts": 1,
       "remediation/github-repo-sync-git.ts": 1, "remediation/github-repo-sync-helpers.ts": 1,
       "remediation/github-repo-sync-walk.ts": 2, "remediation/patch-search-records.ts": 1,
-      "remediation/patch-workflow-baseline.ts": 4, "remediation/patch-workflow-composite-hops.ts": 1,
-      "remediation/patch-workflow-context.ts": 1, "remediation/patch-workflow-git.ts": 4,
-      "remediation/patch-workflow-types.ts": 3, "remediation/patch-workflow-validate.ts": 2,
-      "remediation/repo-exec-policy.ts": 1, "remediation/scan-start-repo-sync.ts": 1,
-      "replay-feedback.ts": 3, "resource-harvest.ts": 6,
-      "retest-health.ts": 2, "retry-governor.ts": 1,
+      "remediation/patch-workflow-baseline.ts": 4, "remediation/patch-workflow-git.ts": 2,
+      "remediation/patch-workflow-types.ts": 1, "remediation/repo-exec-policy.ts": 1,
+      "remediation/scan-start-repo-sync.ts": 1, "replay-feedback.ts": 3,
+      "resource-harvest.ts": 6, "retry-governor.ts": 1,
       "run-disposers.ts": 8, "runtime/lab/container-engine-runner.ts": 1,
       "runtime/lab/ext-mock-oidc.ts": 3, "runtime/lab/ext-mock-smtp.ts": 12,
       "runtime/lab/lab-dockerfile-airgap.ts": 15, "runtime/lab/lab-proxy-compose.ts": 3,

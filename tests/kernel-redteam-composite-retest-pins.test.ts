@@ -1,12 +1,11 @@
 /**
- * @kernel R3-05 red-team composite-receipt & retest-health hardening pins (findings #1, #2, #4).
+ * @kernel R3-05 red-team composite-receipt hardening pins (finding #2).
  *
  *  #2 composite-receipt: a digest-only `value_binding` (`valueDigest`, no capability handle) is causal only when the
  *     digest is first emitted by its source exchange AND consumed in a host-attested position (`injectedRequestDigests`
  *     or a consumed source capability) or backed by a same-credential refused ablation; otherwise it is `decorative`
  *     and never counts toward `hasExpEdge` / `hasTermEdge`.
- *  #4 retest-health: an all-404 access read fails closed (`baseline_unhealthy`) without a served entitled control.
- *  (#1 pinned the deleted compiled Verify Fix predicate; its corpus case stays as historical evidence.)
+ *  (#1 and #4 pinned the deleted Verify Fix predicate and retest-health assessor; their corpus cases stay as evidence.)
  *
  * Every rejecting pin has a vulnerable / clean-twin counterpart proving the guard is not a blanket reject.
  */
@@ -23,11 +22,6 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import {
-  assessRetestHealth,
-  observeRetestArm,
-  retestArmOutcome,
-} from '../src/server/retest-health.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
 const CORPUS_DIR = join(
@@ -63,7 +57,6 @@ interface CorpusCase {
   side: string
   personas: CorpusPersona[]
   exchanges: CorpusExchange[]
-  retest?: { scenario: string; expectedVerdict: string; expectedFailureReason: string }
   composite?: {
     chainId: string
     terminalVulnClass: string
@@ -328,66 +321,4 @@ test('R3-05 review: a same-credential refused ablation that swaps the object id 
     ...entries.slice(2),
   ])
   assert.equal(res.confirmed, false, res.reason)
-})
-
-/* ───────────────────────── #4 retest-health access read: all arms 404 ───────────────────────── */
-
-const ALL404 = loadCase('retest-declarative-all-arms-404-fp')
-
-function accessReadHealth(statusOf: (ex: CorpusExchange) => number) {
-  const observe = (ex: CorpusExchange) =>
-    observeRetestArm(
-      {
-        role: ex.arm ?? ex.id,
-        authenticated: Boolean(ex.persona?.trim()),
-        allowDenied: ex.arm === 'control',
-        method: ex.method,
-      },
-      {
-        status: statusOf(ex),
-        method: ex.method,
-        pathAndQuery: ex.pathAndQuery,
-        responseHeaders: ex.responseHeaders ?? null,
-        body: ex.body ?? null,
-      },
-    )
-  const controlArms = ALL404.exchanges.filter(ex => ex.arm === 'control').map(observe)
-  const probeArms = ALL404.exchanges.filter(ex => ex.arm === 'probe').map(observe)
-  const served = controlArms.some(arm => retestArmOutcome(arm) === 'served')
-  return assessRetestHealth(
-    {
-      setupArms: ALL404.exchanges.filter(ex => ex.arm === 'setup').map(observe),
-      controlArms,
-      requireControlArm: true,
-      accessBoundary: true,
-      ...(served
-        ? { entitledControlPresent: true, entitledControlOutcome: 'served' as const }
-        : {}),
-    },
-    { arms: probeArms, requireProbeArm: true, requireDefinitiveDenial: true },
-    {
-      confirmed: false,
-      failureReason: 'claim_not_reproduced',
-      harnessFailed: false,
-      harnessCode: 'recipe_error',
-    },
-  )
-}
-
-test('#4 access-read retest: every arm 404 (target deleted) fails closed to baseline_unhealthy', () => {
-  assert.equal(ALL404.retest?.expectedFailureReason, 'baseline_unhealthy')
-  for (const [name, health] of [['access-read', accessReadHealth(ex => ex.status)]] as const) {
-    assert.equal(health.healthy, false, `${name}: all-404 access read must not be fixed-eligible`)
-    assert.equal(health.failureReason, 'baseline_unhealthy', `${name}: ${health.reason}`)
-  }
-})
-
-test('#4 twins: a served entitled control with a 404/403 probe stays fixed-eligible', () => {
-  const entitledServed = (ex: CorpusExchange) => (ex.id === 'entitled' ? 200 : ex.status)
-  for (const statusOf of [
-    entitledServed,
-    (ex: CorpusExchange) => (ex.id === 'entitled' ? 200 : 403),
-  ]) {
-    assert.equal(accessReadHealth(statusOf).healthy, true, accessReadHealth(statusOf).reason ?? '')
-  }
 })

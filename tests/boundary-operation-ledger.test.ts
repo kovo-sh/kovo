@@ -15,7 +15,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard, isVerifie
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { deniesOrigin } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 

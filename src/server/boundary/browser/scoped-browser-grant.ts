@@ -64,7 +64,7 @@ export interface ScopedBrowserLivePageOptions {
   readonly signal: AbortSignal
   /** Subrequest origin admission ({@link HOP_LEASE_ONLY} outside a proof round; set by {@link withBrowserQuiesce}). */
   readonly quiesceOf: BrowserQuiesceOf
-  /** Pre-send per-request WireTap guard (`UNGUARDED_REQUESTS` when no fence applies). */
+  /** Pre-send per-request WireTap guard (kind `unguarded` when no fence applies). */
   readonly requestGuard: BrowserRequestGuard
   /** Live (`navigate`, script pages) or host-sealed (`sealed`, a rendered proof arm) root entry document. */
   readonly entry: LivePageEntry

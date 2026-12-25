@@ -20,7 +20,7 @@ import {
 } from '../../src/server/boundary/auth/persona-auth.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
-import { UNGUARDED_REQUESTS } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'

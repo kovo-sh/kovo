@@ -1,9 +1,8 @@
 /**
  * Remediation -> kernel and verify -> orchestration/worker DAG (Council 15 Phase 2B), static half of
- * `tests/dag-remediation-and-verify.test.ts` (the facade's kernel handoff binding stays a runtime test there):
+ * `tests/dag-remediation-and-verify.test.ts`:
  *
- * - `remediation/patch-workflow*.ts` keeps only type-only kernel edges (kernel primitives arrive through the
- *   verify-layer `patchRetestKernel` handoff);
+ * - `remediation/patch-workflow*.ts` keeps only type-only kernel edges;
  * - `verify/inline/exec-verify*.ts` adds no orchestration/worker/engine/app/remediation edge beyond the down-only
  *   residual pin;
  * - `core/ports/remediation-and-verify.ts` imports only shared/core.
