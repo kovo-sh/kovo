@@ -130,8 +130,7 @@ export function memberAliveProbeOf(core: ProveHostCore, state: RoundState): Rbac
 function roundAlivePort(core: ProveHostCore, state: RoundState): RbacMemberAlivePort {
   return {
     kind: 'bound',
-    budgetMs: () =>
-      phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? Number.NaN,
+    budgetMs: () => phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? Number.NaN,
     send: async (req, signal) => {
       // The brokered hop rides the round's own signal; a probe already cancelled (budget lapsed) never reaches the wire.
       signal.throwIfAborted()
