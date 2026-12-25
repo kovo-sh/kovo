@@ -1,6 +1,6 @@
 import { stepBodyFields, stepBodyText } from './impact-step-custody.ts'
 import { flattenJson, flattenJsonPathExact } from '../../proof-kernel/reflection.ts'
-import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
+import { entryIsPostRedirectGet, foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import {
   baseConfounderFloor,
@@ -172,7 +172,9 @@ const REVERT =
  * header plane) a removed `before` value the credited read itself never carried. A response header counts only when the credited read
  * never carried that header or it reverted to the exact value `before` carried (recall-18b505debe): volatile metadata
  * every read carries (`Date`, `ETag`, request id, rate-limit counter) changes anyway and is not the value reappearing.
- * Veto polarity only: it never credits a read.
+ * A write is successful (`committed`, recall-41a920f7e1) on a 2xx or a `303 See Other` Post-Redirect-Get
+ * (`entryIsPostRedirectGet`: own origin, never a login / SSO sink or a path canonicalization); a `302`, `307` / `308`,
+ * or any redirect into the auth flow proves no write. Veto polarity only: it never credits a read.
  */
 function laterReadbackReverts(
   input: ImpactInput,
@@ -188,12 +190,15 @@ function laterReadbackReverts(
     // R3-05 (a031219bcb): the read-target excuse binds only a created-object item readback; a collection read's own
     // target takes every unrelated create (`POST /api/items`), so it never excuses a later collection read reverting.
     itemRead = readsCreatedObject(input.steps, probe, read, resourceIdsInJson),
+    committed = (w: ImpactStep) =>
+      isSuccess(w.status) ||
+      (w.status === 303 && entryIsPostRedirectGet({ origin: w.origin ?? null, step: w })),
     written = (later: ImpactStep) =>
       log.some(
         w =>
           !same(w, probe) &&
           isMutatingMethod(w.method) &&
-          isSuccess(w.status) &&
+          committed(w) &&
           hostOrder(read, w) === 'before' &&
           hostOrder(w, later) === 'before' &&
           (touchesProbeObject(w, probe, read, []) || (itemRead && sameReadTarget(w, read))),
