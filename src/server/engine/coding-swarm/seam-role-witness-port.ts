@@ -139,7 +139,7 @@ export interface SeamKernelSnapshots {
   readonly linkage: SeamKisLinkage
   /**
    * Seal the standing rejection of one settled proof as a `custody: 'host_gap'` capsule, unless a kernel evaluation
-   * already sealed the round. Called once per final verdict, never from inside a settlement arm.
+   * already judged the round. Called once per final verdict, never from inside a settlement arm.
    */
   readonly captureHostGap: (round: HostGapRound) => void
 }
@@ -159,6 +159,9 @@ export function seamKernelSnapshotPort(
 ): SeamKernelSnapshots {
   // Run-scoped: owned by the run's kernel port and released with it; entries bounded by `ceilingBytes`.
   const byProbe = new Map<string, KisSnapshotId>()
+  // Probes a codec-less kernel evaluation judged (one per evaluation, released with the port). They only keep the round
+  // from reading as a host gap: no capsule exists, so `linkOf` still answers `uncaptured`.
+  const directEvaluatedProbes = new Set<string>()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
   let persistedBytes = 0
@@ -237,10 +240,13 @@ export function seamKernelSnapshotPort(
     onProjectorSettled: taps.onProjectorSettled,
     onCausalProofEvaluated: taps.onCausalProofEvaluated,
     onScenarioOracleEvaluated: taps.onScenarioOracleEvaluated,
+    onDirectKernelEvaluated: probeIds => {
+      for (const id of probeIds) directEvaluatedProbes.add(id)
+    },
   }
   const captureHostGap = (round: HostGapRound): void => {
     // A kernel may judge a round on another of its exchanges than the decisive probe: that round is no host gap either.
-    if (round.claims.transcript?.some(id => byProbe.has(id)))
+    if (round.claims.transcript?.some(id => byProbe.has(id) || directEvaluatedProbes.has(id)))
       return bump('kis.host_gap.kernel_sealed')
     persistV11Kis({ kisSink: getSink(), personas }, round.oracle, ps =>
       captureHostGapSnapshot(round, { personas: ps }),

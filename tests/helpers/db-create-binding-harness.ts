@@ -450,6 +450,7 @@ function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; ta
       onProjectorSettled: () => assert.fail('unexpected projector KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
+      onDirectKernelEvaluated: () => undefined,
     },
   }
 }
