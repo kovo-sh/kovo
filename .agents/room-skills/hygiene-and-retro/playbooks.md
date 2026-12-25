@@ -95,7 +95,7 @@ Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--wind
 - `slow_fast_test_sec`: slowest fast-test file `> 15s` (excludes `// @isolated`, `tests/ui/`, `allowSlow`).
 
 - **`action === "GREEN"`:** **100% silent**, `$0` LLM, ZERO `scripts/` edits.
-- **`action === "TRIPPED"`:** yield (log only) while a P0 release cut or big-bang cutover is in flight. Otherwise dispatch **ONE** targeted Opus fix (`scripts/kovo-dispatch.mjs`) scoped strictly to the tripped `id` and `detail`. Core merge/CI policy changes → one `<pino-action>` card instead of dispatching.
+- **`action === "TRIPPED"`:** yield (log only) while a P0 release cut or big-bang cutover is in flight. Otherwise dispatch **ONE** targeted Opus fix (`scripts/kovo-dispatch.mjs`) scoped strictly to the tripped `id` and `detail`; fixes inside the `@merge-ops` lease ([`merge-train-ci` §5](../merge-train-ci/SKILL.md#5-ownership--leases)) go to `@merge-ops`. Core merge/CI policy changes → one `<pino-action>` card instead of dispatching.
 
 ### A2c. R305GAP: kernel P0 mutator coverage (daily)
 
@@ -170,7 +170,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
 
    Lens returns `{file, ms, cost class (real sleep | Chromium | cold tsc | serial fixture setup | fuzz iterations), proposed fix}`. Fix the mechanism (inject clocks, share fixtures, seeded corpus + full sweep in `sim-gate`), never the assertion.
 
-2. **C2 — Isolated vs batched census:** `node scripts/lib/fast-test-batches.mjs --json`; log `fastFiles`, `isolated`, `warm`, top 3 `byReason`. Flag increases in `isolated`; propose `agents/test-batch-<slug>` for `slow` / `global:*` files with self-restoring fixes.
+2. **C2 — Isolated vs batched census:** `node scripts/lib/fast-test-batches.mjs --json`; log `fastFiles`, `isolated`, `warm`, top 3 `byReason`. Flag increases in `isolated`; propose `agents/test-batch-<slug>` for `global:*` / `header:@isolated` files with self-restoring fixes.
 3. **C3 — New flakes within 24h (daily):**
 
    ```bash
@@ -198,14 +198,14 @@ Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to f
 
 Run **one read-only Opus lens per surface below** (split large surfaces; [`audit-fanout.md`](../room-manager/rules/audit-fanout.md)):
 
-- `tool-schemas`: `src/server/engine/live-turn-driver.ts` (names, params, caps, handlers) vs `src/server/engine/prompt-views.ts` and `src/server/runtime/agent/agent-prompts.ts`.
+- `tool-schemas`: `src/server/engine/live-turn-driver.ts` and `src/server/engine/coding-swarm/{tool-surface,coordinator-tool-surface}.ts` (names, params, caps, handlers) vs `src/server/engine/coding-swarm/{coordinator-prompts,swarm-prompt-doctrine}.ts` and `src/server/runtime/agent/agent-prompts.ts`.
 - `prompts`: `src/server/run-safety-budgets.ts`, receipt stages, RPC selectors vs quoted numeric caps, stage names, and selectors in prompt text.
 - `skills`: same runtime surfaces vs `.agents/{skills,room-skills}/**/*.md` (cited script paths/flags are owned by [`agent-docs-daily-audit.md`](../room-manager/rules/agent-docs-daily-audit.md)).
 - `foundry` (optional): `~/foundry/scripts/*.sh` usage blocks vs flags cited in guardian skills and `AGENTS.md`.
 
 Return `{surface, file:line, drift class (stale tool name | removed param | dead cap | wrong cap value | wrong description | missing tool), runtime proof file:line}` (no prompt bodies). Fix prompts/skills to match runtime (keeping `tests/sys-contract-canary.test.ts` green; add a canary for new drift classes; `.agents/**` edits hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Option 7 system prompts stay byte-stable — propose drift there on the morning card, never auto-fix.
 
-Run `sys-contract-canary` via `bash scripts/run-fast-tests.sh` (it re-execs under the `mise.toml` Node pin); an off-pin `node` fails it with `host_promise_hooks_active`.
+Run `sys-contract-canary` on a pool node, never the Pino host ([`max-throughput/SKILL.md`](../max-throughput/SKILL.md) §1), via `bash scripts/run-fast-tests.sh` (it re-execs under the `mise.toml` Node pin); an off-pin `node` fails it with `host_promise_hooks_active`.
 
 ## Playbook F — Every pool node: worktree / Docker / log GC (daily)
 
@@ -223,7 +223,7 @@ Dry-run first, print counts only, then delete (never touch live work):
 
 1. **Warm farm healthy:** `foundry/scripts/warm-oss-farm.sh status --json` on each headless node per `~/.config/kovo/warm-farm-topology.json` (`appToNode`, `<= maxStandingContainers`). Down/unhealthy target → one `warm-oss-farm.sh up --targets <app>` retry, then `reset --target <app>`; second failure → card.
 2. **`kovo:local-dev` matches `origin/main`:** after `git fetch origin main`, compare `docker image inspect kovo:local-dev --format '{{.Created}}'` on each warm-farm node (`~/.config/kovo/warm-farm-topology.json`, as in G1) vs `git log -1 --format=%cI origin/main -- src worker Dockerfile package.json package-lock.json`. If older, sync with `~/foundry/scripts/remote-lab-exec.sh --host <node> --sync-repo` and rebuild via `--local-images` (never pull GHCR for dev).
-3. **Committed cassettes green in `$0` playback:** `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts` (~3s) or `bash scripts/sim-gate.sh`. Red replay → `merge/flakes` lens as a deterministic regression; never re-record until root cause is known.
+3. **Committed cassettes green in `$0` playback** (on a pool node, never the Pino host: [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) §1): `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts` (~3s) or `bash scripts/sim-gate.sh`. Red replay → `merge/flakes` lens as a deterministic regression; never re-record until root cause is known.
 4. Log `{farm: up/total, imageFresh, cassettes: pass/total}`. Silent when all three green.
 
 ## Playbook I — Idle-Cluster Single-Read File Diet (`scripts/single-read-diet-gate.mjs`)
