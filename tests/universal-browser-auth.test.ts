@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { writeCaptureCredential } from './helpers/persona-capture-file.ts'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -22,7 +23,7 @@ import {
   createBrowserSessionPersona,
   listProjectPersonas,
   personaSecrets,
-  readBrowserSessionCredentialFile,
+  readPersonaCapture,
   resolveRunPersonas,
   updateBrowserSessionPersona,
 } from '../src/server/boundary/custody/vault.ts'
@@ -238,6 +239,7 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
   assert.equal(unapproved.observedHeaders.Authorization, undefined)
 
   // 2a. Direct refreshBrowserSession() call: rotates HttpOnly cookie + observes Authorization Bearer + persists 0600 bundle!
+  writeCaptureCredential(bundlePath, initialStorageState, origin)
   const refreshed1 = await refreshBrowserSessionForTest({
     storageState: initialStorageState,
     targetOrigin: origin,
@@ -245,7 +247,7 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
     verifyPath: '/dashboard',
     allowLocalLab: true,
     settleMs: 800,
-    persistBundlePath: bundlePath,
+    persistCredentialPath: bundlePath,
   })
 
   assert.equal(rotationCounter, 1)
@@ -254,14 +256,14 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
   assert.equal(refreshed1.session.headerType, 'bearer')
   assert.equal(refreshed1.session.value, mintedJwts[0])
   assert.ok(
-    refreshed1.bundle.storageState.cookies.some(c => c.name === 'app_session' && c.value === mintedCookies[0]),
+    refreshed1.capture.cookies.some(c => c.name === 'app_session' && c.value === mintedCookies[0]),
     'Expected rotated HttpOnly app_session cookie in fresh storageState',
   )
   assert.ok(existsSync(bundlePath))
   assert.equal(statSync(bundlePath).mode & 0o777, 0o600)
-  const persisted = readBrowserSessionCredentialFile(bundlePath)
-  assert.ok(persisted.bundle.storageState.cookies.some(c => c.value === mintedCookies[0]))
-  assert.equal(persisted.bundle.observedHeaders?.Authorization, `Bearer ${mintedJwts[0]}`)
+  const persisted = readPersonaCapture(bundlePath)
+  assert.ok(persisted.capture.cookies.some(c => c.value === mintedCookies[0]))
+  assert.equal(persisted.capture.observedHeaders.Authorization, `Bearer ${mintedJwts[0]}`)
 
   // 2b. Full PersonaVault + PersonaAuthManager wiring (initial auth + 2nd rotation + PersonaSessionPool + redaction)
   const store = new Store(dir, { ftsMode: 'preview' })
@@ -388,8 +390,8 @@ test('PersonaVault browser_session persists 0600 bundle, preserves state on meta
   const resolved2 = resolveRunPersonas(store, project.id, [created.id]).get('vault-browser-user')!
   assert.equal(resolved2.roleLabel, 'Browser User Updated')
   assert.equal(resolved2.credentialId, resolved1.credentialId)
-  const storedBundle = readBrowserSessionCredentialFile(resolved2.secretPath!).bundle
-  assert.equal(storedBundle.storageState.cookies[0]?.value, 'vault_cookie_secret_v1_abcdef')
+  const storedBundle = readPersonaCapture(resolved2.secretPath!).capture
+  assert.equal(storedBundle.cookies[0]?.value, 'vault_cookie_secret_v1_abcdef')
 
   // Replacement storageState rotates credential file (0600) and deletes old file
   const oldPath = resolved2.secretPath!
@@ -524,8 +526,8 @@ test('Interactive capture enforces strict TTL, single-use session ID, and zero l
   })
   const escrowed = await manager.completeToEscrow(session2.id)
   const { bundle } = manager.escrow.redeemWithMetadata(escrowed.captureToken, session2.projectId)
-  assert.equal(bundle.kind, 'browser_session')
-  assert.equal(bundle.storageState.cookies[0]?.value, 'captured_mock_sid_12345')
+  assert.equal(bundle.scope, 'capture_full')
+  assert.equal(bundle.cookies[0]?.value, 'captured_mock_sid_12345')
   assert.equal(manager.activeCount, 0)
   assert.equal(browserCloses, 2)
   await assert.rejects(() => manager.completeToEscrow(session2.id), /not found|already closed/i)
@@ -569,7 +571,7 @@ test('Live interactive Chromium capture streams CDP screencast frames and script
   const captured = await liveSession.completeCapture()
   assert.equal(liveSession.state, 'completed')
   assert.ok(
-    captured.storageState.cookies.some(c => c.name === 'live_cap_cookie' && c.value === 'live_secret_val_777'),
+    captured.cookies.some(c => c.name === 'live_cap_cookie' && c.value === 'live_secret_val_777'),
     'Expected live captured HttpOnly cookie from Chromium context.storageState()',
   )
 

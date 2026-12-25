@@ -22,7 +22,6 @@ import { recordRunCompletedTelemetry } from './telemetry/telemetry-hooks.ts'
 import { deferRunCleanup, settleOrReportAsync } from '../run-disposers.ts'
 import { closeOwnedScopedBrowser, releaseScopedBrowserForRun } from './browser-lifecycle.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
-import { LinuxWorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import { isLocalLabAllowed, readCanaryRelayConfig } from '../core/config/index.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { probeAndCleanupStaleUnixSocket } from '../runtime/lab/lab-socket-dir.ts'
@@ -246,7 +245,7 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
       runId,
       kind,
       async () => {
-        await ctx.backend.evictRunWarmPool?.(runId)
+        await ctx.backend.evictRunWarmPool(runId)
       },
       (id, k, m, d) => ctx.safeEvent(id, k, m, d),
     )
@@ -333,7 +332,7 @@ export function disposeRun(
         runId,
         'warm_pool.evict',
         async () => {
-          await ctx.backend.evictRunWarmPool?.(runId)
+          await ctx.backend.evictRunWarmPool(runId)
         },
         (id, k, m, d) => ctx.safeEvent(id, k, m, d),
       )
@@ -436,11 +435,9 @@ function startScheduler(ctx: ExecutionContext): void {
   ctx.safetyTimer.unref()
   const reclaim = () => {
     void ctx.runtime.reapStartupLabContainers({ labRunner: ctx.labRunner }).catch(() => undefined)
-    if (ctx.backend instanceof LinuxWorkerBackend) {
-      void ctx.backend.reclaimInactive().catch(() => {
-        /* retry on next cycle */
-      })
-    }
+    void ctx.backend.reclaimInactive().catch(() => {
+      /* retry on next cycle */
+    })
   }
   reclaim()
   ctx.reclaimTimer = setInterval(reclaim, 30_000)
@@ -518,7 +515,7 @@ async function performStop(ctx: ExecutionContext) {
   }
 
   try {
-    await ctx.backend.closeWarmPool?.()
+    await ctx.backend.closeWarmPool()
   } catch {
     /* teardown is best-effort */
   }

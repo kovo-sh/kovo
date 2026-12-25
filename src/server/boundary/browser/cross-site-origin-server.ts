@@ -51,7 +51,7 @@ import {
 } from './scoped-browser-attestor.ts'
 import type { BrowserAttestTarget, HostExecutionAttestor } from './scoped-browser-types.ts'
 import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
-import { scopedContextOptions } from './scoped-browser-isolated-visit.ts'
+import { scopedContextOptions } from './session-seed.ts'
 import {
   LiveFailureLatch,
   livePageLocators,

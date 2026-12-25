@@ -10,6 +10,7 @@
  * `HostFactLog` projection (fact -> receipt transcript entry). Placeholder digests in part 2 are synthetic fills.
  */
 import assert from 'node:assert/strict'
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { SessionJar } from '../src/server/boundary/transport/broker-jar.ts'
@@ -38,16 +39,25 @@ function jarWith(
 ): SessionJar {
   const jar: SessionJar = {
     ...{ jarKey: 'jk', assignmentKey: 'ak', runId: 'default', assignmentId: 'a1', role: 'probe' },
-    ...{ session: 's1', scopeRevision: 0, cookies: new Map(), csrfTokens: new Map() },
+    ...{
+      session: 's1',
+      scopeRevision: 0,
+      cookies: new Map(),
+      cleared: new Map(),
+      csrfTokens: new Map(),
+    },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
     ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
     ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
   }
   for (const c of cookies)
     jar.cookies.set(`app-a.example.invalid\0/\0${c.name}`, {
-      ...{ key: c.name, origin: HOST, domain: 'app-a.example.invalid', hostOnly: true },
-      ...{ name: c.name, value: c.value, path: '/', secure: true, httpOnly: c.httpOnly === true },
-      ...{ sameSite: 'Lax', setAt: Date.now(), rotatedFromResponse: false, writeCount: 1 },
+      ...{ key: c.name, origin: HOST, setAt: Date.now(), rotatedFromResponse: false },
+      writeCount: 1,
+      cookie: custodyCookieOfRecord({
+        ...{ name: c.name, value: c.value, domain: 'app-a.example.invalid', path: '/' },
+        ...{ secure: true, httpOnly: c.httpOnly === true, issuedSameSite: 'Lax' },
+      }),
     })
   return jar
 }

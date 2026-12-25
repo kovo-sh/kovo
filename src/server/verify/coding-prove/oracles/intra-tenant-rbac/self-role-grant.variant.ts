@@ -602,7 +602,7 @@ async function settleSelfGrantSlots(
   slotGap: string | null,
   twinSource: SelfGrantSlots['twin'],
 ): Promise<RoundExecutionResult> {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const rejectOn = (
     onCounter: JudgePort['onCounter'],
     code: string,
@@ -628,7 +628,7 @@ async function settleSelfGrantSlots(
   // Only a live-session authz denial behind a 2xx privileged control of `G` settles; a 5xx / 429 / 422 / 401 stays open.
   if (!isHttp2xx(s('grantedAfter').status) && isHttp2xx(s('aliveBefore').status)) {
     const denied = isHttp2xx(s('probe').status) ? 'grantedAfter' : 'probe'
-    adjudicateRoundProbe(state.exchanges, s('probe'), slot.values())
+    adjudicateRoundProbe(state, s('probe'), slot.values())
     const refusal = rbacRefusalOf(s(denied), s('superiorControl'), 'live')
     const stage = `${denied}_${refusal.kind === 'denial' ? 'not_2xx' : 'not_denial'}`
     return reject(refusal.code, stage, `${denied} answered HTTP ${s(denied).status}`)
@@ -647,7 +647,7 @@ async function settleSelfGrantSlots(
   }
   const [deniedBefore, probe, twinProbe] = [s('deniedBefore'), s('probe'), s('twinProbe')]
   // The bound slots are the round's adjudicated probe + slots (receipt attribution, post-settlement write guard).
-  adjudicateRoundProbe(state.exchanges, probe, slot.values())
+  adjudicateRoundProbe(state, probe, slot.values())
   await armPlannedAnonReplay(core, state, input, deniedBefore)
   const anon = state.exchanges.findLast(
     e =>

@@ -16,11 +16,13 @@ import {
   readPersonaExtraHeadersFile,
   writePersonaExtraHeadersFile,
 } from '../src/server/boundary/custody/persona-extra-headers.ts'
+import { decodeCapture } from '../src/server/boundary/custody/session-snapshot-codec.ts'
+import { scopeToPersona } from '../src/server/boundary/custody/session-snapshot-scope.ts'
 import {
-  readBrowserSessionCredentialFile,
-  writeBrowserSessionCredentialFile,
-  writePersonaSessionFile,
-} from '../src/server/boundary/custody/vault-browser-session.ts'
+  commitCapturedSession,
+  commitPersonaSessionSnapshot,
+  readPersonaCapture,
+} from '../src/server/boundary/custody/session-snapshot-store.ts'
 import {
   cleanCookieDomain,
   cookieAppliesToOrigin,
@@ -34,6 +36,7 @@ import { readProjectPersonaLoginConfig } from '../src/server/boundary/custody/va
 import { looksLikeCookieHeaderString } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import { PERSONA_SESSION_SNAPSHOT_BUDGET } from '../src/server/run-safety-budgets.ts'
 import { Store } from '../src/server/store.ts'
+import { writeCaptureCredential } from './helpers/persona-capture-file.ts'
 
 const APP = 'https://app.custody.example'
 const BEARER = `Bearer ${'t'.repeat(9_000)}`
@@ -85,7 +88,7 @@ test('a 9 KB bearer, a 9 KB cookie and 41 headers survive disk and reach the wir
   })
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
-  writePersonaSessionFile(
+  commitPersonaSessionSnapshot(
     path,
     sessionOf({ cookies: [cookie('sid', sid, '127.0.0.1')], attachments: [{ origin, headers }] }),
   )
@@ -191,7 +194,7 @@ test('a snapshot is stored whole up to the byte limit and refused whole one byte
   const warnings = captureWarnings(t)
   const bundleOf = (chars: number) => ({
     v: 2 as const,
-    storage: { localStorage: { cache: 'x'.repeat(chars) } },
+    storageByOrigin: { [APP]: { localStorage: { cache: 'x'.repeat(chars) } } },
   })
   const room = LIMIT - Buffer.byteLength(JSON.stringify(bundleOf(0)))
   assert.deepEqual(normalizePersonaBundle(bundleOf(room)), bundleOf(room))
@@ -226,12 +229,14 @@ test('an oversized IndexedDB snapshot is refused and leaves the stored session a
       ],
     },
   })
-  const small = bundleOf('session')
-  writeBrowserSessionCredentialFile(path, small)
-  assert.throws(
-    () => writeBrowserSessionCredentialFile(path, bundleOf('é'.repeat(LIMIT / 2))),
-    /snapshot \(browser_storage\)/,
-  )
+  writeCaptureCredential(path, bundleOf('session'), APP)
+  const store = (value: string) => {
+    const capture = decodeCapture(bundleOf(value))
+    commitCapturedSession(path, { capture, session: scopeToPersona(capture, [APP]) })
+    return capture
+  }
+  const small = store('session')
+  assert.throws(() => store('é'.repeat(LIMIT / 2)), /snapshot \(browser_storage\)/)
   assert.equal(warnings()[0]?.type, 'custody.snapshot.budget_exceeded')
-  assert.deepEqual(readBrowserSessionCredentialFile(path).bundle, small)
+  assert.deepEqual(readPersonaCapture(path).capture, small)
 })

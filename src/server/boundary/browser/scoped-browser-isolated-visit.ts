@@ -4,12 +4,14 @@
  * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
+import { pageSeedOf, scopedContextOptions, seededContextOptions } from './session-seed.ts'
 import { createHash, randomInt } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import { CANONICAL_LOGIN, type LoginUniverse } from '../../broker-session-isolation.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -42,6 +44,7 @@ import type { HardenedBrowserContextOptions } from './launch.ts'
 import { attachPassiveDialogObserver, DIALOG_NONCE_SEEN_EVENT } from './scoped-browser-attestor.ts'
 import type { DialogNonceSeen } from './scoped-browser-attestor.ts'
 import {
+  forkConfinedGrant,
   isUnscopedSubresourceOrigin,
   PassiveSubresourceLedger,
   passiveSubresourceAssetScope,
@@ -101,6 +104,8 @@ export const KOVO_SHORT_EXECUTION_ATTESTATION_BINDING = mintShortExecutionBindin
 /** Per-visit loopback proxy policy inputs (`ScopedBrowser.createVisitLoopbackProxy`). */
 export interface VisitLoopbackProxyParams {
   grant: Grant
+  /** Which copy of the target the visit reaches: the live one, or ONE lab fork (never both). */
+  universe: LoginUniverse
   tier: number
   allowLocalLab: boolean
   assetScope?: AssetOriginScope | undefined
@@ -151,21 +156,6 @@ export interface IsolatedBrowserHost {
   newContext(options: HardenedBrowserContextOptions): Promise<PlaywrightContext>
   /** The instance's run-scoped passive subresource pins (evicted by `ScopedBrowser.releaseRun`). */
   readonly subresourcePins: SubresourcePinStore
-}
-
-/** Hardened BrowserContext options shared by every scoped context (pooled and isolated). */
-export function scopedContextOptions(
-  proxy: EgressLoopbackProxy['proxyConfig'],
-  userAgent: string,
-): HardenedBrowserContextOptions {
-  return {
-    ignoreHTTPSErrors: false,
-    javaScriptEnabled: true,
-    bypassCSP: false,
-    serviceWorkers: 'block' as const,
-    proxy,
-    userAgent,
-  }
 }
 
 /** postMessage instrumentation plus the canonical WebRTC / scoped WebSocket egress guards for an isolated context. */
@@ -452,9 +442,12 @@ function visitOutcomeOf(
 export async function runIsolatedVisit(
   host: IsolatedBrowserHost,
   req: BrowserVisitRequest,
-  grant: Grant,
+  visitGrant: Grant,
   signal: AbortSignal,
 ): Promise<BrowserVisitResult> {
+  const { forkDial } = req
+  const universe: LoginUniverse = forkDial ? { kind: 'fork', dial: forkDial } : CANONICAL_LOGIN
+  const grant = forkDial ? forkConfinedGrant(visitGrant, forkDial) : visitGrant
   const { tier, initialOrigin, targetUrl, actions, validatedFetch } = validateIsolatedVisit(
     host,
     req,
@@ -499,6 +492,11 @@ export async function runIsolatedVisit(
     browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
 
+  const { session, sessionGroupRole, runId, assignmentId } = req
+  const seed = pageSeedOf(host.broker, grant, {
+    ...{ persona: req.persona, requestGuard: req.requestGuard },
+    scope: { session, sessionGroupRole, runId, assignmentId, forkDial },
+  })
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
     session: new LabVendorSession(),
@@ -553,6 +551,7 @@ export async function runIsolatedVisit(
       acquire: () =>
         host.createVisitLoopbackProxy({
           grant,
+          universe,
           tier,
           allowLocalLab,
           assetScope: host.assetScopeFor(req),
@@ -570,7 +569,10 @@ export async function runIsolatedVisit(
     const context = await acquireUnderSignal(deadline, {
       acquire: () =>
         host.newContext(
-          scopedContextOptions(loopbackProxy.proxyConfig, 'Kovo/3 scoped headless inspector'),
+          seededContextOptions(
+            scopedContextOptions(loopbackProxy.proxyConfig, 'Kovo/3 scoped headless inspector'),
+            seed,
+          ),
         ),
       adopt: opened => {
         ownedContext = opened
@@ -585,6 +587,8 @@ export async function runIsolatedVisit(
       wsTap,
       wsPermits,
     })
+
+    if (seed.initScript !== null) await context.addInitScript(seed.initScript)
 
     const shouldInstallSinkHook = Boolean(
       req.enableSinkHook ||
@@ -621,6 +625,7 @@ export async function runIsolatedVisit(
           runId: req.runId,
           assignmentId: req.assignmentId,
           traceId: req.traceId,
+          forkDial,
         },
         quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
         requestGuard: req.requestGuard,

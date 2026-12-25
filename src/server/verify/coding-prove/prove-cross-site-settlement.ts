@@ -159,7 +159,7 @@ export function settleCrossSiteRound(
 ): RoundExecutionResult {
   const refused = refusedCrossSiteHopOf(state)
   if (refused !== null) {
-    const path = inferPathTemplate(input, state.exchanges)
+    const path = inferPathTemplate(input, state)
     return rejectedSettlement(
       path,
       'fork_scope_unsupported',
@@ -179,7 +179,7 @@ function settleCswshRound(
   const stage = BROWSER_CSWSH_ORACLE
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_cswsh.${name}`)
   const diffs = roundCrossSiteDiffInputsOf(state)
-  const fallbackPath = () => inferPathTemplate(input, state.exchanges)
+  const fallbackPath = () => inferPathTemplate(input, state)
   if (diffs.length !== 1) {
     count('rejected.cross_site_recording_count')
     const why = `${diffs.length} cross-site diff recording(s) in the round`
@@ -258,7 +258,7 @@ function settleSsoRound(
   const settled = outcomes.find(o => o.judgement.confirmed) ?? outcomes[0] ?? null
   if (settled === null) {
     count('rejected.cross_site_sso_missing_evidence')
-    const path = inferPathTemplate(input, state.exchanges)
+    const path = inferPathTemplate(input, state)
     return rejectedSettlement(
       path,
       'cross_site_sso_missing_evidence',
@@ -267,7 +267,7 @@ function settleSsoRound(
     )
   }
   const { judgement } = settled
-  const path = settled.path ?? inferPathTemplate(input, state.exchanges)
+  const path = settled.path ?? inferPathTemplate(input, state)
   if (!judgement.confirmed) {
     count(`rejected.${judgement.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
@@ -313,17 +313,17 @@ function settleClickjackingRound(
   if (entry === null) {
     count('rejected.cross_site_recording_count')
     const why = `${recorded.length} cross-site diff recording(s) in the round`
-    const path = inferPathTemplate(input, state.exchanges)
+    const path = inferPathTemplate(input, state)
     return rejectedSettlement(path, 'cross_site_recording_count', why, stage)
   }
   if (entry.kind === 'incomplete') {
     count(`rejected.${entry.reasonCode}`)
-    const path = inferPathTemplate(input, state.exchanges)
+    const path = inferPathTemplate(input, state)
     return rejectedSettlement(path, entry.reasonCode, entry.reason, stage)
   }
   const judged = judgeCrossSiteClickjacking(entry.record)
   const framedPath = judged.framedUrl === null ? null : URL.parse(judged.framedUrl)?.pathname
-  const path = framedPath ?? inferPathTemplate(input, state.exchanges)
+  const path = framedPath ?? inferPathTemplate(input, state)
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)
@@ -358,13 +358,13 @@ function settleCsrfRound(
   const entry = recorded.length === 1 ? recorded[0] : undefined
   if (entry === undefined) {
     count('rejected.cross_site_recording_count')
-    const path = inferPathTemplate(input, state.exchanges)
+    const path = inferPathTemplate(input, state)
     const why = `${recorded.length} cross-site diff recording(s) in the round`
     return rejectedSettlement(path, 'cross_site_recording_count', why, STAGE)
   }
   if (entry.kind === 'incomplete') {
     count(`rejected.${entry.reasonCode}`)
-    const path = entry.path ?? inferPathTemplate(input, state.exchanges)
+    const path = entry.path ?? inferPathTemplate(input, state)
     return rejectedSettlement(path, entry.reasonCode, entry.reason, STAGE)
   }
   const path = new URL(entry.record.victim.crossSiteRequest.url).pathname

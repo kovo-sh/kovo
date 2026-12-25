@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
@@ -188,7 +189,7 @@ function workerRuntime(
       execBash: async ({ command }) => {
         await sleep(delays[command] ?? 0)
         finished.push(command)
-        return { exitCode: 0, stdout: `out:${command}`, stderr: '' }
+        return inlineSandboxExecResult({ stdout: `out:${command}` })
       },
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },

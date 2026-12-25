@@ -376,8 +376,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       jarCookieByName,
       vaultCookies: s.vaultCookies,
       supersedes: (entry, vaultVal) =>
-        !moreSpecificCookiePath(vault.pathByName.get(entry.name) ?? '/', entry.path) &&
-        jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
+        !moreSpecificCookiePath(
+          vault.pathByName.get(entry.cookie.name) ?? '/',
+          entry.cookie.path,
+        ) && jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
     })
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jarCookies) {
@@ -388,7 +390,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         activeMethod: hop.activeMethod,
       }
       if (selectEligibleJarCookies(one).size === 0) continue
-      eligibleJarEntries.set(entry.name, [...(eligibleJarEntries.get(entry.name) ?? []), entry])
+      const { name } = entry.cookie
+      eligibleJarEntries.set(name, [...(eligibleJarEntries.get(name) ?? []), entry])
     }
     if (req.hostCookieSlotSwap !== undefined) {
       const refusal = hostCookieSlotSwapRefusal(req.hostCookieSlotSwap, binding, {

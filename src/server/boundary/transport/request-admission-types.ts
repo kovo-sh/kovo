@@ -255,15 +255,6 @@ export interface JsonRpcInspection {
   hasMutationMethod: boolean
 }
 
-/** Facade-pinned strict JSON validator + JSON-RPC inspector injected into the mutation classifier (see `request-admission.ts`). */
-export interface RequestMutationHost {
-  validateStrictJsonValue(raw: string): boolean
-  inspectJsonRpcPayload(
-    body: string | null | undefined,
-    headers?: Record<string, string>,
-  ): JsonRpcInspection
-}
-
 /**
  * `matchedRule` of an explicit-denylist hit on one path prefix (the origin stays reachable). Every other
  * `explicit_denylist` rule (`explicit_denylist:origin:<origin>`, redirect-hop `explicit_denylist`) is origin-wide or

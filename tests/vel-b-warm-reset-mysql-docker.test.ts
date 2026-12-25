@@ -1,6 +1,6 @@
 /**
- * Rung 1 (real engine) for the MySQL-family warm reset (`lab-fork-mysql-warm-reset.ts`): the REAL adapter clones a live
- * server, `openForkWarmReset` checkpoints the running clone, and the fork's REAL digest port judges every reset.
+ * Rung 1 (real engine) for the MySQL-family warm reset (`lab-fork-mysql-server.ts`): the REAL adapter clones a live
+ * server with its `S_0` dump staged offline, and the fork's REAL digest port judges every reset replaying it.
  *   - A session-touch drift (rows written, updated and deleted across two databases, with a foreign key, a trigger and an
  *     auto-increment key) resets to exactly the pre-round digest, twice over, and the statement journal still reads whole.
  *   - A table the round created survives the replay, so the digest names the drift (the caller discards the fork).
@@ -146,8 +146,8 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
     const read = db.kind === 'bound' ? await db.digestScope(signal) : assert.fail('unbound')
     return read.kind === 'attested' ? read.digest : assert.fail(JSON.stringify(read))
   }
-  const warm = openForkWarmReset(exec, { servers: [s0], isolation, connections })
-  const port = warm.port.kind === 'bound' ? warm.port : assert.fail(JSON.stringify(warm.port))
+  const warm = openForkWarmReset(exec, { servers: [s0], isolation })
+  const port = warm.kind === 'bound' ? warm : assert.fail(JSON.stringify(warm))
   const before = await digest()
   assert.deepEqual(await resetWarmPod(port, signal), { kind: 'reset' }, 'an untouched clone resets')
   assert.equal(await digest(), before)
@@ -195,12 +195,11 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
   assert.deepEqual(await resetWarmPod(port, signal), { kind: 'reset' })
   assert.notEqual(await digest(), before, 'a table the round made outlives the replay, and is seen')
 
-  await warm.stop()
   await stopForkIsolation(io, ledger)
   await dropServerS0(io, runId, s0)
   assert.deepEqual(ledger.created, [])
   const left = await raw(['volume', 'ls', '-q', '--filter', `label=${label}`])
-  assert.equal(left.trim(), '', 'the checkpoint went with its volume')
+  assert.equal(left.trim(), '', 'the staged dump went with its volume')
 }
 
 for (const flavor of FLAVORS)

@@ -15,9 +15,9 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { setCookieValuesOf } from './prove-host-persona-sessions.ts'
-import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
+import { nextHostTick } from './prove-host-order.ts'
+import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
+import type { RoundState } from './prove-round-state.ts'
 import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
 
 /** Live counter (Edge E2): one handshake hop was recorded onto the round's exchanges. */
@@ -73,7 +73,7 @@ export const handshakeActorOf = (scope: string): string => `${HANDSHAKE_HOP_ROLE
 
 /** Record one answered handshake hop on `state` (seq, exchange id, host order) and count it. */
 export function recordHandshakeHop(
-  core: Pick<ProveHostCore, 'runId' | 'onCounter'>,
+  core: ProveHostCore,
   state: RoundState,
   hop: HandshakeHop,
 ): HandshakeLedgerRef {
@@ -87,39 +87,39 @@ export function recordHandshakeHop(
   const keys = queryPairsOf(url).map(([k]) => k)
   // A repeated query key cannot ride the single-value `query` record: the path then carries the raw query losslessly.
   const singleValued = new Set(keys).size === keys.length
-  const seq = ++state.seq
-  const exchangeId = hostMintedExchangeId(core.runId, state, `hs${seq}`)
   const requestHeaders = maskedRecord(req.headers ?? {}, secrets)
   const requestBody = typeof req.body === 'string' ? masked(req.body, secrets) : undefined
   const responseHeaders = maskedRecord(res.headers ?? {}, secrets)
   const responseBody = typeof res.body === 'string' ? masked(res.body, secrets) : ''
-  const recorded: RecordedProveExchange = {
-    exchangeId,
-    seq,
-    origin: url.origin,
-    method: (req.method ?? 'GET').toUpperCase(),
-    path: singleValued ? url.pathname : pathAndQuery,
-    pathAndQuery,
-    query: queryRecordOf(url),
-    rawRequestUrl: url.href,
-    rawRequestHeaders: requestHeaders,
-    rawRequestBody: requestBody,
-    requestHeaders,
-    requestBody,
-    requestJson: undefined,
-    status: res.status,
-    responseHeaders,
-    responseBody,
-    responseJson: undefined,
-    actorPersona: hop.persona,
-    actorTenant: null,
-    actorRole: null,
-    credentialFingerprint: res.credentialFingerprint ?? null,
-    roleTag: HANDSHAKE_HOP_ROLE,
-    usedHandles: [],
-  }
-  recordHostOrder(state, exchangeId, hop.sentOrder, hop.doneOrder)
-  state.exchanges.push(recorded)
+  const { exchangeId } = commitRoundExchange(core, state, {
+    channel: 'handshake',
+    sentOrder: hop.sentOrder,
+    doneOrder: hop.doneOrder,
+    build: stamp => ({
+      ...stamp,
+      origin: url.origin,
+      method: (req.method ?? 'GET').toUpperCase(),
+      path: singleValued ? url.pathname : pathAndQuery,
+      pathAndQuery,
+      query: queryRecordOf(url),
+      rawRequestUrl: url.href,
+      rawRequestHeaders: requestHeaders,
+      rawRequestBody: requestBody,
+      requestHeaders,
+      requestBody,
+      requestJson: undefined,
+      status: res.status,
+      responseHeaders,
+      responseBody,
+      responseJson: undefined,
+      actorPersona: hop.persona,
+      actorTenant: null,
+      actorRole: null,
+      credentialFingerprint: res.credentialFingerprint ?? null,
+      roleTag: HANDSHAKE_HOP_ROLE,
+      usedHandles: [],
+    }),
+  })
   core.onCounter?.(HANDSHAKE_LEDGER_RECORDED_COUNTER)
   return { exchangeId, status: res.status }
 }

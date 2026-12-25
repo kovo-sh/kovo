@@ -10,7 +10,7 @@ import * as facade from '../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   BrowserSessionRefreshBlockedCode,
-  BrowserStorageBundle,
+  CaptureSnapshot,
   CaptureKeyInput,
   CaptureMouseInput,
   CaptureSessionState,
@@ -43,7 +43,7 @@ import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 type PreSplitFacadeTypes = [
   BrowserSessionChromiumLaunchOptions,
   BrowserSessionRefreshBlockedCode,
-  BrowserStorageBundle,
+  CaptureSnapshot,
   CaptureKeyInput,
   CaptureMouseInput,
   CaptureSessionState,
@@ -90,7 +90,7 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'refreshBrowserSession',
   'registerBrowserSessionPersonaFromAction',
   'startInteractiveLoginCapture',
-  'summarizeBrowserStorageBundle',
+  'summarizeCapture',
   'updateBrowserSessionPersonaFromAction',
   'wwwSiblingOrigin',
 ]
@@ -215,7 +215,7 @@ describe('browser-session-auth facade split', () => {
       facade.formatInteractiveNavigationError,
       interactive.formatInteractiveNavigationError,
     )
-    assert.equal(facade.summarizeBrowserStorageBundle, interactive.summarizeBrowserStorageBundle)
+    assert.equal(facade.summarizeCapture, interactive.summarizeCapture)
     assert.equal(facade.wwwSiblingOrigin, origins.wwwSiblingOrigin)
     assert.equal(facade.isVerifyPathModifiedByRun, refresh.isVerifyPathModifiedByRun)
     assert.equal(facade.BrowserSessionRefreshBlockedError, types.BrowserSessionRefreshBlockedError)
@@ -273,7 +273,7 @@ describe('browser-session-auth facade split', () => {
 
       const bundle = await session.completeCapture()
       assert.equal(bundle.targetOrigin, TARGET)
-      assert.equal(bundle.storageState.cookies[0]?.name, 'sid')
+      assert.equal(bundle.cookies[0]?.name, 'sid')
       assert.equal(session.state, 'completed')
       assert.ok(stack.cdpSends.some(s => s.method === 'Page.stopScreencast'))
       assert.deepEqual(stack.closed, ['cdp', 'page', 'context', 'browser'])

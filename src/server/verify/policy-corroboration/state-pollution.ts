@@ -228,7 +228,7 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
 
 /**
  * What a recorded answer says about a persona's authority over the target (the `authorityFlipsOf` rules): a clean typed
- * refusal inside a protocol `2xx` refuses like a `403`, else the status alone speaks.
+ * refusal inside a protocol `2xx` refuses like a `403`, but only the document it answered; else the status alone speaks.
  */
 type AuthorityAnswer = 'served' | 'refused' | 'missing'
 function authorityAnswerOf({ status, reading }: AuthorityRow): AuthorityAnswer | null {
@@ -246,7 +246,7 @@ interface PriorAnswer {
   readonly writes: number
 }
 
-/** One universe's answers so far: each persona's last answer per request, and the served writes before it. */
+/** One universe's answers so far: each persona's last answer per request and per document, and the served writes up to it. */
 class AuthorityTimeline {
   readonly flips: AuthorityFlip[]
   private readonly forkId: string
@@ -271,37 +271,44 @@ class AuthorityTimeline {
 
   observe(row: AuthorityRow): void {
     const { origin, method, pathAndQuery, personaHandle, status, opId, reading } = row
-    const { objectKey } = row.target
+    const { objectKey, document } = row.target
     const answer = authorityAnswerOf(row)
-    const shown = reading === 'refused_document' ? `${status} with a typed refusal` : `${status}`
-    if (personaHandle && answer !== null) {
-      const key = concreteRequestKeyOf({
-        personaHandle,
-        origin,
-        method,
-        pathAndQuery,
-        opId,
-        objectKey,
-      })
-      const prior = this.last.get(key)
-      if (prior !== undefined && this.writes > prior.writes) {
-        const lineMoved =
-          (prior.answer === 'refused' && answer === 'served') ||
-          (prior.answer === 'served' && answer === 'refused')
-        if (lineMoved || (prior.answer === 'missing' && answer === 'served')) {
-          const path = pathAndQuery.split('?', 1)[0] ?? ''
-          const event =
-            `${method.toUpperCase()} ${path} answered one persona ${prior.shown}, then ${shown}, ` +
-            'across a served write'
-          const reach = lineMoved ? 'resource_family' : 'exact_target'
-          const { forkId } = this
-          this.flips.push({ persona: personaHandle, origin, forkId, path, reach, event })
-        }
-      }
-      const ownWrite = answer === 'served' && !isSafeMethod(method) ? 1 : 0
-      this.last.set(key, { answer, shown, writes: this.writes + ownWrite })
-    }
+    const inBand = reading === 'refused_document'
+    const shown = inBand ? `${status} with a typed refusal` : `${status}`
+    const writesBefore = this.writes
+    // An answer is stored with its own write counted, so no request is ever its own intervening write.
     if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes += 1
+    if (!personaHandle || answer === null) return
+    const request = concreteRequestKeyOf({
+      personaHandle,
+      origin,
+      method,
+      pathAndQuery,
+      opId,
+      objectKey,
+    })
+    const asked = JSON.stringify([request, document])
+    // An in-band refusal speaks for the document it answered alone; a status speaks for the whole request.
+    const scopes = inBand ? [asked] : [request, asked]
+    const priors = scopes.flatMap(scope => {
+      const prior = this.last.get(scope)
+      return prior !== undefined && writesBefore > prior.writes ? [prior] : []
+    })
+    for (const scope of scopes) this.last.set(scope, { answer, shown, writes: this.writes })
+    const lineMoved = priors.find(
+      prior =>
+        (prior.answer === 'refused' && answer === 'served') ||
+        (prior.answer === 'served' && answer === 'refused'),
+    )
+    const moved =
+      lineMoved ?? priors.find(prior => prior.answer === 'missing' && answer === 'served')
+    if (moved === undefined) return
+    const path = pathAndQuery.split('?', 1)[0] ?? ''
+    const event =
+      `${method.toUpperCase()} ${path} answered one persona ${moved.shown}, then ${shown}, ` +
+      'across a served write'
+    const reach = lineMoved ? 'resource_family' : 'exact_target'
+    this.flips.push({ persona: personaHandle, origin, forkId: this.forkId, path, reach, event })
   }
 }
 

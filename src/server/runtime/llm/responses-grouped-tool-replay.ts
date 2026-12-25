@@ -1,17 +1,14 @@
 /**
- * Per-`(endpoint, model)` grouped-tool-replay capability for the `responses` protocol, used by the production provider
- * transport (`makeFetch` in `provider.ts`) exactly like the reasoning-parameter ladder (`reasoning-capability.ts`).
+ * Grouped tool replay of the `responses` protocol: the lossless interleave and the in-stream rejection peek. Which
+ * `(endpoint, model)` pairs refuse the grouped shape is owned by `provider-wire-capabilities.ts`.
  *
  * A replayed parallel tool turn reaches the wire grouped — every `function_call` of the assistant turn, then every
  * `function_call_output` — because the transcript stores one assistant message followed by its tool results. Some
  * OpenAI-compatible `responses` gateways translate input items into chat-style turns and reject that grouped block:
  * HTTP 200 `text/event-stream`, lifecycle frames (`response.created` / `response.in_progress`), then a single in-stream
  * `error` / `response.failed` frame typed `invalid_request_error` before any output. The same turn interleaved (call,
- * its output, next call, ...) — what a sequential tool loop sends — is accepted. The transport:
- *   1. peeks only the lifecycle head of a 2xx stream whose body carries a grouped block (`peekGroupedToolReplay`);
- *   2. on that structured rejection, caches the pair and retries ONCE with the interleaved body (self-bounding: the
- *      interleaved body carries no grouped block, so a second rejection streams through as a typed failure);
- *   3. interleaves every later request to the pair before egress (`withGroupedToolReplayCapability`).
+ * its output, next call, ...) — what a sequential tool loop sends — is accepted, so the transport peeks the lifecycle
+ * head of a 2xx answer to a grouped body and, on that structured rejection, re-sends it interleaved once.
  * Backends that accept the grouped shape never see a rewritten wire; nothing is decided from message prose.
  *
  * The interleave is lossless: only a contiguous run of >= 2 `function_call` items immediately followed by a contiguous
@@ -19,14 +16,9 @@
  * unmatched outputs keep their relative order after the block. No item is added, dropped, or edited and nothing
  * crosses a message / reasoning item, so the rewrite is deterministic and prefix-stable turn over turn.
  */
-import type { ProviderProtocol, ProviderSettings } from '../../../domain.ts'
-import { MAX_REASONING_CAPABILITY_ENTRIES } from './reasoning-capability.ts'
+import type { ProviderProtocol } from '../../../domain.ts'
 
-type CapabilitySettings = Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol'>
 type WireRecord = Record<string, unknown>
-
-/** Pairs shown to reject grouped replays; shares the reasoning-capability cache bound (oldest evicted on overflow). */
-const groupedReplayRejectingPairs = new Set<string>()
 
 /** Stream lifecycle frames a `responses` backend may send before its first output or error. */
 function isLifecycleFrameType(type: string): boolean {
@@ -41,27 +33,6 @@ function isLifecycleFrameType(type: string): boolean {
 }
 /** OpenAI-compatible wire `type` / `code` of a request-shape rejection (structured enum, never prose). */
 const REQUEST_REJECTION_WIRE_CODE = 'invalid_request_error'
-
-function capabilityKey(settings: CapabilitySettings): string {
-  return `${settings.endpoint.trim().replace(/\/+$/, '').toLowerCase()}\u0000${settings.model.trim()}`
-}
-
-function rejectsGroupedReplay(settings: CapabilitySettings): boolean {
-  return (
-    settings.protocol === 'responses' && groupedReplayRejectingPairs.has(capabilityKey(settings))
-  )
-}
-
-function noteGroupedReplayRejected(settings: CapabilitySettings): void {
-  const key = capabilityKey(settings)
-  groupedReplayRejectingPairs.delete(key)
-  while (groupedReplayRejectingPairs.size >= MAX_REASONING_CAPABILITY_ENTRIES) {
-    const oldest = groupedReplayRejectingPairs.values().next()
-    if (oldest.done) break
-    groupedReplayRejectingPairs.delete(oldest.value)
-  }
-  groupedReplayRejectingPairs.add(key)
-}
 
 function asRecord(value: unknown): WireRecord | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -79,7 +50,7 @@ function runEnd(input: readonly unknown[], from: number, type: string): number {
  * Return `payload` with every grouped `function_call` block of a `responses` `input` interleaved with its outputs, or
  * the SAME object when nothing moves (identity signals "unchanged" so callers can skip re-serialization).
  */
-export function withAdjacentToolOutputs<T extends WireRecord>(
+export function withAdjacentToolOutputs<T extends Readonly<WireRecord>>(
   protocol: ProviderProtocol,
   payload: T,
 ): T {
@@ -106,34 +77,6 @@ export function withAdjacentToolOutputs<T extends WireRecord>(
     i = outputEnd
   }
   return ordered.every((item, at) => item === input[at]) ? payload : { ...payload, input: ordered }
-}
-
-/** Interleaved JSON body, or `null` when `rawBody` carries no grouped block. */
-function interleavedBody(protocol: ProviderProtocol, rawBody: string): string | null {
-  const payload = asRecord(JSON.parse(rawBody)) // `makeFetch` already parsed this exact body as a JSON object
-  if (!payload) return null
-  const next = withAdjacentToolOutputs(protocol, payload)
-  return next === payload ? null : JSON.stringify(next)
-}
-
-/** Pre-egress: interleave grouped blocks for a pair already shown to reject them. */
-export function withGroupedToolReplayCapability(
-  settings: CapabilitySettings,
-  rawBody: string,
-): string {
-  if (!rejectsGroupedReplay(settings)) return rawBody
-  return interleavedBody(settings.protocol, rawBody) ?? rawBody
-}
-
-/** True when a `responses` body carries a grouped block the pair has not (yet) been shown to reject. */
-export function hasUnprovenGroupedToolReplay(
-  settings: CapabilitySettings,
-  payload: WireRecord,
-): boolean {
-  return (
-    !rejectsGroupedReplay(settings) &&
-    withAdjacentToolOutputs(settings.protocol, payload) !== payload
-  )
 }
 
 /** `rejected` / `pass` once a complete head event decides; `undefined` while only lifecycle frames arrived. */
@@ -186,32 +129,23 @@ function replayStream(
   })
 }
 
-/**
- * Outcome of `peekGroupedToolReplay`. `interleaved: true` = the grouped block was rejected in-stream and the request
- * was rewritten: the caller must re-send `retryBody` (the rejected stream is already cancelled, so no `response` is
- * carried). `interleaved: false` = the request was NOT modified: stream `response` (peeked bytes replayed unchanged).
- * `retryBody` stays the null-discriminant callers branch on, so both arms are statically exclusive.
- */
+/** `rejected` = the grouped block was refused in-stream (that stream is cancelled); else `response` streams on unchanged. */
 type GroupedToolReplayPeek =
-  | { readonly interleaved: true; readonly retryBody: string }
-  | { readonly interleaved: false; readonly retryBody: null; readonly response: Response }
+  | { readonly rejected: true }
+  | { readonly rejected: false; readonly response: Response }
 
 /**
- * Peek the lifecycle head of a 2xx `text/event-stream` answer to a grouped-replay body. On a structured in-stream
- * request rejection before any output, note the pair and return the interleaved `retryBody` (the rejected stream is
- * cancelled); otherwise return a `response` that replays the peeked bytes unchanged (see `GroupedToolReplayPeek`). The
- * head is bounded by the stream response limit the caller already enforces (`maxHeadBytes`), past which it streams
- * through. Pre-egress interleaving (`withGroupedToolReplayCapability`) signals a rewrite by returning a new string.
+ * Peek the lifecycle head of a 2xx `text/event-stream` answer to a grouped-replay body for a structured request
+ * rejection before any output; otherwise the returned `response` replays the peeked bytes unchanged. The head is bounded
+ * by the stream response limit the caller already enforces (`maxHeadBytes`), past which it streams through.
  */
 export async function peekGroupedToolReplay(
-  settings: CapabilitySettings,
-  rawBody: string,
   response: Response,
   maxHeadBytes: number,
 ): Promise<GroupedToolReplayPeek> {
   const contentType = response.headers.get('content-type') ?? ''
   if (!response.body || !contentType.toLowerCase().includes('text/event-stream'))
-    return { interleaved: false, retryBody: null, response }
+    return { rejected: false, response }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   const head: Uint8Array[] = []
@@ -226,16 +160,13 @@ export async function peekGroupedToolReplay(
     text += decoder.decode(value, { stream: true })
     verdict = headVerdict(text) ?? (bytes >= maxHeadBytes ? 'pass' : undefined)
   }
-  const retryBody = verdict === 'rejected' ? interleavedBody(settings.protocol, rawBody) : null
-  if (retryBody !== null) {
-    noteGroupedReplayRejected(settings)
+  if (verdict === 'rejected') {
     await reader.cancel()
-    return { interleaved: true, retryBody }
+    return { rejected: true }
   }
   const { status, statusText, headers } = response
   return {
-    interleaved: false,
-    retryBody: null,
+    rejected: false,
     response: new Response(replayStream(head, reader), { status, statusText, headers }),
   }
 }

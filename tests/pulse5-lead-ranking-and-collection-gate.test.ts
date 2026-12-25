@@ -9,9 +9,11 @@
  *      read as the outranking same-tenant owner: owner `200` pairs a `collection_read_gate` witness the UNTOUCHED
  *      kernel confirms; an owner `403` pairs nothing and the kernel rejects (0 FP).
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
   LiveRoleDenialLedger,
@@ -25,7 +27,6 @@ import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
-  ALTERNATE_WITNESSES_EVIDENCE_KEY,
   runTier2JudgedPass,
   type AttorneyBrief,
   type AttorneyInvocation,
@@ -74,7 +75,10 @@ describe('distinct-object lead witnesses', () => {
     })
     assert.equal(leads.length, 1)
     assert.equal(leads[0]!.kisSnapshotId, 'kis-public')
-    assert.deepEqual(leads[0]!.alternateKisSnapshotIds, ['kis-restricted'])
+    assert.deepEqual(
+      leads[0]!.alternateWitnesses.map(w => w.kisSnapshotId),
+      ['kis-restricted'],
+    )
     assert.equal(drops.get('duplicate_operation'), 1)
   })
 })
@@ -94,7 +98,7 @@ const storedLead: StoredVerificationLead = {
   witnessKind: 'wire_probe_2xx',
   kisSnapshotId: PUBLIC_ROW.id,
   exchangeIds: ['prb'],
-  evidence: { [ALTERNATE_WITNESSES_EVIDENCE_KEY]: [RESTRICTED_ROW.id] },
+  evidence: { [LEGACY_ALTERNATE_WITNESSES_KEY]: [RESTRICTED_ROW.id] },
   attemptCount: 1,
   supersededByFindingId: null,
   operatorDisposition: 'open',
@@ -147,6 +151,7 @@ async function pass(
     [RESTRICTED_ROW.id, RESTRICTED_ROW.snapshot],
   ])
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects: WIRE_ONLY,
     lanes: 4,
@@ -157,7 +162,7 @@ async function pass(
     personaLabelOf: () => null,
     record: () => undefined,
     attorney: {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         argued.push(
           brief.caseFile.includes(`/api/orgs/${RESTRICTED_OBJECT}/api-keys`)

@@ -41,6 +41,7 @@ const plant: RecordedProveExchange = {
 
 function rejectBrowserRound(browserRoleTags: readonly (string | null)[]) {
   const round1: RejectedRoundRecord = {
+    probeAdjudication: null,
     exchanges: [plant],
     mintKinds: ['browserExecNonce'],
     browserRoleTags,

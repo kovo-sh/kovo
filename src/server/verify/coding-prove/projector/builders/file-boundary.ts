@@ -148,6 +148,9 @@ const sealed = (
     ),
 })
 
+/** What the round's custody reads: the preparation reads it too, before any envelope is sealed. */
+type FileBoundaryRoundContext = Omit<PreparedSettlementContext, 'envelope'>
+
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
 export const settle = settleThroughProjector('file_boundary', fileBoundaryCustodyOf)
 
@@ -156,7 +159,7 @@ export const settle = settleThroughProjector('file_boundary', fileBoundaryCustod
  * or has no blind re-run. The preparation reads only this (never the custody's verdict relay), so the round's sealed
  * input stays the one the settlement reads.
  */
-export function fileBoundaryBlindReadOf(ctx: PreparedSettlementContext): {
+export function fileBoundaryBlindReadOf(ctx: FileBoundaryRoundContext): {
   readonly custody: FileBoundaryInput
   readonly blindRead: NonNullable<BlindRead>
 } | null {
@@ -172,8 +175,8 @@ function fileBoundaryCustodyOf({
   state,
   input,
   prepared,
-}: PreparedSettlementContext): FileBoundaryCustody {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+}: FileBoundaryRoundContext): FileBoundaryCustody {
+  const pathTemplate = inferPathTemplate(input, state)
   const reject: Reject = (code, why) => ({
     kind: 'settled',
     result: rejectedSettlement(pathTemplate, code, why, 'file_boundary'),

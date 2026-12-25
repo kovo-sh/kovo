@@ -165,6 +165,7 @@ const snapshot = (): KernelInputSnapshotV1 =>
 async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, report: string) {
   const seen: SpanClaimCheckInput[] = []
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects: SENSOR_SAW_MUTATION,
     lanes: 4,
@@ -187,7 +188,6 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     attorney: {
       argue: async () => invocation,
       spanClaims: {
-        kind: 'model',
         verify: async input => {
           seen.push(input)
           return decodeSpanClaimReport(report)

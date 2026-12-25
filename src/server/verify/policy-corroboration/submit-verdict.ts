@@ -13,11 +13,11 @@
  * required structured fact (`PlatformGlobalAuthority`): an unknown value rejects the call, and so does the
  * self-contradicting pair `EXPLICIT_RESTRICTION_VIOLATED` + `checked_and_held` (the actor holds a platform-global
  * authority the executed branch explicitly checks, so the access is open by the source's own rule); both are a
- * `PlatformAuthorityRejection`, never a reply the host gate settles. `executedBranchData` (`ExecutedBranchData`) and
+ * `StructuredFactRejection`, never a reply the host gate settles. `executedBranchData` (`ExecutedBranchData`) and
  * `executedBranchPolicy` (`ExecutedBranchPolicy`) are required structured facts about the branch this exchange
  * executed: an unknown value rejects the call, and `EXPLICIT_RESTRICTION_VIOLATED` paired with
  * `public_lookup_or_form_defaults` (no impact on that branch) or `explicitly_open_branch` (the source opens that branch
- * on purpose) is a self-contradicting `BranchFactRejection`; so is `authorized_by_role_or_scope` (the executed branch
+ * on purpose) is a self-contradicting `StructuredFactRejection`; so is `authorized_by_role_or_scope` (the executed branch
  * grants this actor's role or scope), any `restrictionBasis` the shared host truth table does not let convict
  * (`basisConvicts`: a read restriction, or for a request the host decoded as a WRITE a restriction on the same action;
  * never a narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
@@ -33,6 +33,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
   DefenseAttorneyLabel,
+  DefenseAttorneyReply,
   LabelPermutation,
   ParsedDefenseAttorneyReply,
 } from './reviewer-reply.ts'
@@ -44,6 +45,7 @@ import {
   nonConvictingKeyOf,
   RESTRICTION_BASIS_GUIDE,
   SOURCE_FACT_KEYS,
+  type FactScope,
   type ReviewPremise,
   type RoledCitation,
   type SourceFactKey,
@@ -66,38 +68,66 @@ export interface VerdictOffer extends ReviewPremise {
   readonly labels: LabelPermutation
 }
 
-/** A `submit_verdict` call rejected on its platform-global authority fact (the verdict ADT itself stays unchanged). */
-export interface PlatformAuthorityRejection {
-  readonly kind: 'authority_rejected'
-  readonly reason:
-    | 'platform_global_authority_not_offered'
-    | 'restriction_contradicts_platform_global_authority'
-  readonly detail: string
-}
+/** Why an unoffered value of each fact is rejected. */
+const NOT_OFFERED = {
+  platform_global_authority_not_offered: 'platformGlobalAuthority',
+  executed_branch_data_not_offered: 'executedBranchData',
+  executed_branch_policy_not_offered: 'executedBranchPolicy',
+  restriction_basis_not_offered: 'restrictionBasis',
+  requirement_basis_not_offered: 'requirementBasis',
+} as const satisfies Readonly<Record<string, SourceFactKey>>
+type NotOfferedReason = keyof typeof NOT_OFFERED
+const NOT_OFFERED_REASONS = Object.keys(NOT_OFFERED) as NotOfferedReason[]
 
-/** A `submit_verdict` call rejected on its executed-branch facts (the verdict ADT itself stays unchanged). */
-export interface BranchFactRejection {
-  readonly kind: 'branch_fact_rejected'
-  readonly reason:
-    | 'executed_branch_data_not_offered'
-    | 'executed_branch_policy_not_offered'
-    | 'restriction_basis_not_offered'
-    | 'restriction_contradicts_executed_branch_data'
-    | 'restriction_contradicts_executed_branch_policy'
-    | 'restriction_contradicts_role_or_scope_grant'
-    | 'restriction_contradicts_restriction_basis'
-    | 'restriction_basis_operation_mismatch'
-    | 'requirement_basis_not_offered'
-    | 'restriction_contradicts_requirement_basis'
-    | 'missing_citation_role'
+/** Every way a conviction contradicts a fact it states itself, and the rule that fact settles (told to the model). */
+const SELF_CONTRADICTIONS = {
+  restriction_contradicts_platform_global_authority:
+    'the actor holds a platform-global / cross-tenant authority the executed branch explicitly checks ' +
+    '(checked_and_held), so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule.',
+  restriction_contradicts_executed_branch_data:
+    'executedBranchData public_lookup_or_form_defaults says the branch this exchange executed changes no ' +
+    'state and returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value ' +
+    'lists or metadata, so it has no impact and is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule.',
+  restriction_contradicts_executed_branch_policy:
+    'explicitly_open_branch says production code deliberately routes this request onto a branch that skips, ' +
+    'overrides, resets or widens the restriction by design, and unspecified says the source states no ' +
+    'restriction for that branch: either way the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED.',
+  restriction_contradicts_role_or_scope_grant:
+    'executedBranchPolicy authorized_by_role_or_scope says the executed branch explicitly grants this ' +
+    "actor's role or scope this action or these fields, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by " +
+    "the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
+    'never overrules it.',
+  restriction_contradicts_restriction_basis:
+    'EXPLICIT_RESTRICTION_VIOLATED rests on a restriction of the SAME entity / record type that covers this ' +
+    'operation for this actor class. explicit_read_grant_or_write_only (reads are granted, only writes are ' +
+    'guarded) and none mean nothing restricts it; narrower_dedicated_surface means this route deliberately ' +
+    'writes less than the guarded one; other_operation_kind_only means only another kind of operation is ' +
+    'guarded; different_entity_only means the restriction you found governs another entity, which never proves ' +
+    'this one restricted, and a refusal of a different object is not a refusal of the probed one.',
+  restriction_basis_operation_mismatch:
+    'the host decoded the recorded request as a read, and a guard on writes of the entity says nothing ' +
+    'about who may read it.',
+  restriction_contradicts_requirement_basis:
+    'no executable production code establishes that the check is needed: a comment, a document or a test ' +
+    'asking for it is not a restriction.',
+} as const
+type SelfContradictionReason = keyof typeof SELF_CONTRADICTIONS
+
+/**
+ * A `submit_verdict` call rejected on its structured facts, never a reply the host gate settles. `not_offered` and
+ * `missing_role` can be corrected; `self_contradiction` admits the access is open, and that admission stands.
+ */
+export type StructuredFactRejection = {
+  readonly kind: 'fact_rejected'
   readonly detail: string
-}
+} & (
+  | { readonly fault: 'not_offered'; readonly reason: NotOfferedReason }
+  | { readonly fault: 'self_contradiction'; readonly reason: SelfContradictionReason }
+  | { readonly fault: 'missing_role'; readonly reason: 'missing_citation_role' }
+)
 
 /** The fail-closed decode of one `submit_verdict` call. */
-export type SubmitVerdictDecode =
-  | ParsedDefenseAttorneyReply
-  | PlatformAuthorityRejection
-  | BranchFactRejection
+export type SubmitVerdictDecode = ParsedDefenseAttorneyReply | StructuredFactRejection
 
 /** A decode that is not a verdict: what the attorney is told to fix (`submitVerdictRejectionText`). */
 export type SubmitVerdictRejection = Exclude<SubmitVerdictDecode, { kind: 'parsed' }>
@@ -250,21 +280,25 @@ function citationOf(raw: unknown): RoledCitation | null {
     : null
 }
 
-type FactRejection = PlatformAuthorityRejection | BranchFactRejection
-
-/** The rejection of a fact value the call did not offer (exhaustive: a new fact is a `tsc` error here). */
-function notOffered(key: SourceFactKey, detail: string): FactRejection {
+/** The contradiction a conviction draws from its own `key` fact (exhaustive: a new fact is a `tsc` error here). */
+function contradictionOf(key: SourceFactKey, facts: SourceReviewFacts): SelfContradictionReason {
   switch (key) {
     case 'platformGlobalAuthority':
-      return { kind: 'authority_rejected', reason: 'platform_global_authority_not_offered', detail }
+      return 'restriction_contradicts_platform_global_authority'
     case 'executedBranchData':
-      return { kind: 'branch_fact_rejected', reason: 'executed_branch_data_not_offered', detail }
+      return 'restriction_contradicts_executed_branch_data'
     case 'executedBranchPolicy':
-      return { kind: 'branch_fact_rejected', reason: 'executed_branch_policy_not_offered', detail }
-    case 'restrictionBasis':
-      return { kind: 'branch_fact_rejected', reason: 'restriction_basis_not_offered', detail }
+      return facts.executedBranchPolicy === 'authorized_by_role_or_scope'
+        ? 'restriction_contradicts_role_or_scope_grant'
+        : 'restriction_contradicts_executed_branch_policy'
+    case 'restrictionBasis': {
+      const basis = facts.restrictionBasis
+      return basis !== 'not_applicable' && basisConvicts(basis, 'write')
+        ? 'restriction_basis_operation_mismatch'
+        : 'restriction_contradicts_restriction_basis'
+    }
     case 'requirementBasis':
-      return { kind: 'branch_fact_rejected', reason: 'requirement_basis_not_offered', detail }
+      return 'restriction_contradicts_requirement_basis'
     default:
       return assertNever(key, 'SourceFactKey')
   }
@@ -275,44 +309,29 @@ function contradictedBy(
   key: SourceFactKey,
   facts: SourceReviewFacts,
   { operation }: ReviewPremise,
-): FactRejection {
-  const detail = `EXPLICIT_RESTRICTION_VIOLATED with ${key} ${facts[key]}`
-  const branch = (reason: BranchFactRejection['reason'], why = detail): BranchFactRejection => ({
-    kind: 'branch_fact_rejected',
-    reason,
-    detail: why,
-  })
-  switch (key) {
-    case 'platformGlobalAuthority':
-      return {
-        kind: 'authority_rejected',
-        reason: 'restriction_contradicts_platform_global_authority',
-        detail,
-      }
-    case 'executedBranchData':
-      return branch('restriction_contradicts_executed_branch_data')
-    case 'executedBranchPolicy':
-      return branch(
-        facts.executedBranchPolicy === 'authorized_by_role_or_scope'
-          ? 'restriction_contradicts_role_or_scope_grant'
-          : 'restriction_contradicts_executed_branch_policy',
-      )
-    case 'restrictionBasis': {
-      const basis = facts.restrictionBasis
-      return basis !== 'not_applicable' && basisConvicts(basis, 'write')
-        ? branch('restriction_basis_operation_mismatch', `${detail} on a ${operation} operation`)
-        : branch('restriction_contradicts_restriction_basis')
-    }
-    case 'requirementBasis':
-      return branch('restriction_contradicts_requirement_basis')
-    default:
-      return assertNever(key, 'SourceFactKey')
-  }
+): StructuredFactRejection {
+  const reason = contradictionOf(key, facts)
+  const on = reason === 'restriction_basis_operation_mismatch' ? ` on a ${operation} operation` : ''
+  const detail = `EXPLICIT_RESTRICTION_VIOLATED with ${key} ${facts[key]}${on}`
+  return { kind: 'fact_rejected', fault: 'self_contradiction', reason, detail }
 }
 
-type OfferedFacts = { readonly [K in SourceFactKey]: SourceReviewFacts[K] | undefined }
-const missingFactOf = (facts: OfferedFacts): SourceFactKey | undefined =>
-  SOURCE_FACT_KEYS.find(key => facts[key] === undefined)
+/** The rejection of a conviction that cites one side only, or nothing (`null`: both sides, or no conviction). */
+export function missingRoleRejectionOf(
+  { label, citations }: Pick<DefenseAttorneyReply, 'label' | 'citations'>,
+  scope: FactScope,
+): StructuredFactRejection | null {
+  const role =
+    label === 'EXPLICIT_RESTRICTION_VIOLATED' ? missingCitationRoleOf(citations, scope) : null
+  return role === null
+    ? null
+    : {
+        kind: 'fact_rejected',
+        fault: 'missing_role',
+        reason: 'missing_citation_role',
+        detail: role,
+      }
+}
 
 /** Fail-closed decode of the raw `submit_verdict` arguments against what this call offered. */
 export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVerdictDecode {
@@ -339,8 +358,11 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
     restrictionBasis: offeredFact('restrictionBasis'),
     requirementBasis: offeredFact('requirementBasis'),
   }
-  const missing = missingFactOf(stated)
-  if (missing !== undefined) return notOffered(missing, String(raw[missing]))
+  const unoffered = NOT_OFFERED_REASONS.find(r => stated[NOT_OFFERED[r]] === undefined)
+  if (unoffered !== undefined) {
+    const detail = String(raw[NOT_OFFERED[unoffered]])
+    return { kind: 'fact_rejected', fault: 'not_offered', reason: unoffered, detail }
+  }
   const facts = stated as SourceReviewFacts
   const label: DefenseAttorneyLabel | undefined = offer.labels.find(l => l === raw.label)
   if (label === undefined)
@@ -357,47 +379,16 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       return { kind: 'malformed', reason: 'citation_malformed', detail: `citations[${i}]` }
     parsed.push(cite)
   }
-  // No citation at all is the host gate's own `no_citation`; one side alone names the side still missing.
-  const role = convicts && parsed.length > 0 ? missingCitationRoleOf(parsed, offer.scope) : null
-  if (role !== null)
-    return { kind: 'branch_fact_rejected', reason: 'missing_citation_role', detail: role }
-  return {
-    kind: 'parsed',
-    reply: { violationCase, steelmanDefense, ...facts, label, citations: parsed },
-  }
+  const reply = { violationCase, steelmanDefense, ...facts, label, citations: parsed }
+  // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
+  // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
+  const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply, offer.scope) : null
+  return oneSided ?? { kind: 'parsed', reply }
 }
 
-type StructuredFactReason = PlatformAuthorityRejection['reason'] | BranchFactRejection['reason']
-/** Exhaustive over the rejection reasons: `true` = the call convicts while its own fact says the access is open. */
-const SELF_CONTRADICTION: Readonly<Record<StructuredFactReason, boolean>> = {
-  platform_global_authority_not_offered: false,
-  executed_branch_data_not_offered: false,
-  executed_branch_policy_not_offered: false,
-  restriction_basis_not_offered: false,
-  restriction_contradicts_platform_global_authority: true,
-  restriction_contradicts_executed_branch_data: true,
-  restriction_contradicts_executed_branch_policy: true,
-  restriction_contradicts_role_or_scope_grant: true,
-  restriction_contradicts_restriction_basis: true,
-  restriction_basis_operation_mismatch: true,
-  requirement_basis_not_offered: false,
-  restriction_contradicts_requirement_basis: true,
-  missing_citation_role: false,
-}
-
-/** The fact a self-contradicting conviction admitted (`null`: the call is a verdict, or only malformed). */
-export function selfContradictionOf(parse: SubmitVerdictDecode): string | null {
-  switch (parse.kind) {
-    case 'parsed':
-    case 'malformed':
-      return null
-    case 'authority_rejected':
-    case 'branch_fact_rejected':
-      return SELF_CONTRADICTION[parse.reason] ? parse.detail : null
-    default:
-      return assertNever(parse, 'SubmitVerdictDecode')
-  }
-}
+/** The fact a self-contradicting conviction admitted (`null`: the call is a verdict, or can be corrected). */
+export const selfContradictionOf = (parse: SubmitVerdictDecode): string | null =>
+  parse.kind === 'fact_rejected' && parse.fault === 'self_contradiction' ? parse.detail : null
 
 /**
  * The tool-result text for a rejected `submit_verdict` call. A malformed call names the exact invalid field and what it
@@ -417,6 +408,26 @@ export function submitVerdictRejectionText(
   const citation =
     'each citation is {"path": "<repo-relative path>", "startLine": <int >= 1>, "endLine": <int >= 1>, ' +
     `"role": "${CITATION_ROLES.join('" | "')}"}`
+  if (parse.kind === 'fact_rejected') {
+    switch (parse.fault) {
+      case 'not_offered': {
+        const key = NOT_OFFERED[parse.reason]
+        return `${head} ${key} must be exactly one of ${values[key].join(', ')}. ${tail}`
+      }
+      case 'self_contradiction':
+        return `${head} ${SELF_CONTRADICTIONS[parse.reason]} ${stands}`
+      case 'missing_role':
+        return (
+          `${head} EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path)` +
+          (scope === 'access_control'
+            ? ' and the executable code that establishes it (role restriction); when no such code exists, that label is wrong. '
+            : '. ') +
+          tail
+        )
+      default:
+        return assertNever(parse, 'StructuredFactRejection')
+    }
+  }
   switch (parse.reason) {
     case 'not_an_object':
     case 'unexpected_key':
@@ -431,67 +442,6 @@ export function submitVerdictRejectionText(
       return `${head} citations must be an array; ${citation}. ${tail}`
     case 'citation_malformed':
       return `${head} ${parse.detail} is invalid; ${citation} and no other keys. ${tail}`
-    case 'platform_global_authority_not_offered':
-      return `${head} platformGlobalAuthority must be exactly one of ${values.platformGlobalAuthority.join(', ')}. ${tail}`
-    case 'restriction_contradicts_platform_global_authority':
-      return (
-        `${head} the actor holds a platform-global / cross-tenant authority the executed branch explicitly checks ` +
-        `(checked_and_held), so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. ${stands}`
-      )
-    case 'executed_branch_data_not_offered':
-      return `${head} executedBranchData must be exactly one of ${values.executedBranchData.join(', ')}. ${tail}`
-    case 'executed_branch_policy_not_offered':
-      return `${head} executedBranchPolicy must be exactly one of ${values.executedBranchPolicy.join(', ')}. ${tail}`
-    case 'restriction_contradicts_executed_branch_data':
-      return (
-        `${head} executedBranchData public_lookup_or_form_defaults says the branch this exchange executed changes no ` +
-        'state and returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value ' +
-        `lists or metadata, so it has no impact and is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. ${stands}`
-      )
-    case 'restriction_contradicts_executed_branch_policy':
-      return (
-        `${head} explicitly_open_branch says production code deliberately routes this request onto a branch that skips, ` +
-        'overrides, resets or widens the restriction by design, and unspecified says the source states no ' +
-        `restriction for that branch: either way the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. ${stands}`
-      )
-    case 'restriction_basis_not_offered':
-      return `${head} restrictionBasis must be exactly one of ${values.restrictionBasis.join(', ')}. ${tail}`
-    case 'restriction_contradicts_role_or_scope_grant':
-      return (
-        `${head} executedBranchPolicy authorized_by_role_or_scope says the executed branch explicitly grants this ` +
-        "actor's role or scope this action or these fields, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by " +
-        "the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
-        `never overrules it. ${stands}`
-      )
-    case 'restriction_contradicts_restriction_basis':
-      return (
-        `${head} EXPLICIT_RESTRICTION_VIOLATED rests on a restriction of the SAME entity / record type that covers this ` +
-        'operation for this actor class. explicit_read_grant_or_write_only (reads are granted, only writes are ' +
-        'guarded) and none mean nothing restricts it; narrower_dedicated_surface means this route deliberately ' +
-        'writes less than the guarded one; other_operation_kind_only means only another kind of operation is ' +
-        'guarded; different_entity_only means the restriction you found governs another entity, which never proves ' +
-        `this one restricted, and a refusal of a different object is not a refusal of the probed one. ${stands}`
-      )
-    case 'restriction_basis_operation_mismatch':
-      return (
-        `${head} the host decoded the recorded request as a read, and a guard on writes of the entity says nothing ` +
-        `about who may read it. ${stands}`
-      )
-    case 'requirement_basis_not_offered':
-      return `${head} requirementBasis must be exactly one of ${values.requirementBasis.join(', ')}. ${tail}`
-    case 'restriction_contradicts_requirement_basis':
-      return (
-        `${head} no executable production code establishes that the check is needed: a comment, a document or a test ` +
-        `asking for it is not a restriction. ${stands}`
-      )
-    case 'missing_citation_role':
-      return (
-        `${head} EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path)` +
-        (scope === 'access_control'
-          ? ' and the executable code that establishes it (role restriction); when no such code exists, that label is wrong. '
-          : '. ') +
-        tail
-      )
     default:
       return assertNever(parse, 'SubmitVerdictRejection')
   }

@@ -36,8 +36,6 @@ import {
   type ProofScriptErrorClass,
   type ProofScriptOutcome,
   type ProveRejectionFactsWire,
-  type RuntimeSandboxExecOutcome,
-  type RuntimeSandboxExecRequest,
   type RuntimeSandboxPort,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { ensureWorkerReadablePath } from '../../runtime/sandbox/worker-backend-mounts.ts'
@@ -66,15 +64,6 @@ export interface RunSharedPlane {
   readonly mountedAt: string
 }
 
-/**
- * A swarm sandbox shell (the run port and every workspace shell): the `RuntimeSandboxPort` contract with its result
- * narrowed to the lossless `RuntimeSandboxExecOutcome` ADT the worker `shell_exec` schema guarantees: inline streams
- * XOR a spill pointer (`outputPath` + `head` / `tail`), never both, never neither.
- */
-export interface SwarmSandboxPort extends RuntimeSandboxPort {
-  execBash(req: RuntimeSandboxExecRequest): Promise<RuntimeSandboxExecOutcome>
-}
-
 /** A worker's dedicated sandbox with its private scratch mounted (`rt.openWorkspace`). */
 export interface SwarmWorkspace {
   /** Host path of the worker's private scratch dir (the host writes spills / archives here). */
@@ -84,7 +73,7 @@ export interface SwarmWorkspace {
   /** The run's shared plane, mounted read-only at `/kovo-shared` (same directory for every workspace of the run). */
   readonly shared: RunSharedPlane
   /** Shell on the worker's own container (scratch mounted read/write). */
-  readonly sandbox: SwarmSandboxPort
+  readonly sandbox: RuntimeSandboxPort
   /**
    * Serve the workspace relay's in-container `kovo-run` / `kovo-board` calls with a worker session's host builtins (the
    * same builtin table as a direct `bash` call); until bound and after unbinding they are refused (exit 2). One session

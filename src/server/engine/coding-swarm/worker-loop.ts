@@ -704,6 +704,8 @@ class MinimalCodingWorker {
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
     const seq = ++this.proveSeq
+    const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])]
+    this.o.board.leads.observeProof(this.o.workerId, rounds, outcome)
     const req = {
       oracle,
       dryRun: args.dryRun,

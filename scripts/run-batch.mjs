@@ -55,7 +55,7 @@ import { createPoolPlanner as createPoolPlannerFor, createPoolProbeCache } from 
 import { CODEX_SPILL_SATURATED_MS, enterSpill, parseNodeScopeFields, spillDue, spillLine } from './lib/codex-headroom-spill.mts'
 import { FAILED_TAIL_LINES, HANDOFF_EXIT_CODE, batchExitCode, formatTable, handoffLine, jobDoneEnv } from './run-batch-report.mts'
 import { poolJobEnv, readTail, resolveLogDir, statusLine } from './run-batch-report.mts'
-import { ADMISSION_WAIT_REASONS, admitPending, createAdmissionBoard, createWaitReporter, jobPriorityField, poolRefusalLine } from './lib/run-batch-admission.mjs'
+import { admitPending, createAdmissionBoard, createWaitReporter, isUnplaceable, jobPriorityField, poolRefusalLine } from './lib/run-batch-admission.mjs'
 
 export { createInflightLedger, createPoolProbeCache } // shared across concurrent batches (kovo-dispatch --dag)
 export { formatDuration, poolPlacementSummary } from './run-batch-report.mts'
@@ -557,8 +557,7 @@ export function runBatch(opts, deps = {}) {
         // One pool-leases transaction (all processes' leases folded in); lightweight jobs skip capacity waits.
         const { decision, activeLeases } = spillIfDue(job, admitPending(ledger, job, view, board), state, reserved)
         const node = decision.action === 'place' ? decision.node : undefined
-        const full = view.length === eligible.length
-        if (!node && full && live.length === 0 && !ADMISSION_WAIT_REASONS.includes(decision.reason)) {
+        if (live.length === 0 && isUnplaceable(decision, eligible)) {
           failUnplaceable(job, decision)
           continue
         }

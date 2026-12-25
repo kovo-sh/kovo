@@ -266,7 +266,7 @@ describe('session teardown removes the container before its host dirs', () => {
     return {
       session,
       ipcDir,
-      exec: () => session.shellExec!({ command: 'ls' }, new AbortController().signal),
+      exec: () => session.shellExec({ command: 'ls' }, new AbortController().signal),
       /** The container is still being removed: dir and tracking are intact; both go once it is gone. */
       async assertOrdered() {
         await removing.promise

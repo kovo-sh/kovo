@@ -8,14 +8,16 @@ import { test } from 'node:test'
 
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
-import {
-  isReasoningUnsupported,
-  reasoningUnsupportedRetryBody,
-  stripReasoningParams,
-  withReasoningCapability,
-} from '../src/server/runtime/llm/reasoning-capability.ts'
+import { prepareOutboundPayload, withoutRejectedKnob } from '../src/server/runtime/llm/provider-wire-capabilities.ts'
 
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
+
+type CapabilityTarget = Parameters<typeof prepareOutboundPayload>[0]
+const prepare = (target: CapabilityTarget, payload: Record<string, unknown>) =>
+  prepareOutboundPayload(target, { raw: JSON.stringify(payload), payload }, payload)
+/** The pair is remembered: a fresh body's reasoning knob never reaches the wire. */
+const isReasoningUnsupported = (target: CapabilityTarget): boolean =>
+  !('reasoning' in prepare(target, { reasoning: { effort: 'low' } }).payload)
 
 const AZURE_400 = JSON.stringify({ error: { message: "Unsupported parameter: 'reasoning.effort' is not supported with this model.", type: 'invalid_request_error', param: 'reasoning.effort', code: 'unsupported_parameter' } })
 const CHAT_400 = JSON.stringify({ error: { message: "Unsupported parameter: 'reasoning_effort' is not supported with this model.", code: 'unsupported_parameter' } })
@@ -146,21 +148,34 @@ test('chat-completions: unsupported reasoning_effort is stripped and retried onc
   assert.equal(isReasoningUnsupported(profile), true)
 })
 
-test('pure helpers: stripper, and protocol scoping', () => {
-  const body = JSON.stringify({ model: 'm', input: [{ role: 'user', content: 'reasoning is great' }], reasoning: { effort: 'medium', summary: 'auto' }, include: ['reasoning.encrypted_content'], stream: true })
-  const stripped = JSON.parse(stripReasoningParams(body)!) as Record<string, unknown>
-  assert.deepEqual(stripped, { model: 'm', input: [{ role: 'user', content: 'reasoning is great' }], stream: true })
-  assert.equal(stripReasoningParams(JSON.stringify({ model: 'm', input: [] })), null, 'nothing to strip -> no retry')
-  assert.equal(stripReasoningParams('not json'), null)
-  const keepInclude = JSON.parse(stripReasoningParams(JSON.stringify({ reasoning_effort: 'low', include: ['reasoning.x', 'file_search_call.results'] }))!) as Record<string, unknown>
-  assert.deepEqual(keepInclude, { include: ['file_search_call.results'] })
+test('knob removal: what is stripped, protocol scoping, and which rejections qualify', () => {
+  let seq = 0
+  const fresh = (protocol: CapabilityTarget['protocol'] = 'responses'): CapabilityTarget => ({
+    endpoint: `https://helper-${seq++}.example.invalid/v1/`,
+    model: 'm',
+    protocol,
+  })
+  const retry = (target: CapabilityTarget, payload: Record<string, unknown>, status = 400, errText = AZURE_400) => {
+    const next = withoutRejectedKnob(target, prepare(target, payload), status, errText)
+    return next && (JSON.parse(next.body) as Record<string, unknown>)
+  }
+  const input = [{ role: 'user', content: 'reasoning is great' }]
+  const reasoning = { effort: 'medium', summary: 'auto' }
+  const body = { model: 'm', input, reasoning, include: ['reasoning.encrypted_content'], stream: true }
+  assert.deepEqual(retry(fresh(), body), { model: 'm', input, stream: true })
+  assert.ok('reasoning' in body && 'include' in body, 'the caller payload is not mutated')
+  assert.equal(retry(fresh(), { model: 'm', input: [] }), null, 'nothing to strip -> no retry')
+  assert.deepEqual(
+    retry(fresh(), { reasoning_effort: 'low', include: ['reasoning.x', 'file_search_call.results'] }),
+    { include: ['file_search_call.results'] },
+  )
 
-  const messages = { endpoint: 'https://anthropic.example.invalid/v1', model: 'claude-x', protocol: 'messages' as const }
-  assert.equal(reasoningUnsupportedRetryBody(messages, body, 400, AZURE_400), null, 'anthropic messages protocol is out of scope')
+  const messages = fresh('messages')
+  assert.equal(retry(messages, body), null, 'anthropic messages protocol is out of scope')
   assert.equal(isReasoningUnsupported(messages), false)
-  const responsesSettings = { endpoint: 'https://helper.example.invalid/v1/', model: 'm', protocol: 'responses' as const }
-  assert.equal(reasoningUnsupportedRetryBody(responsesSettings, body, 500, AZURE_400), null, 'only HTTP 400 qualifies')
-  assert.equal(withReasoningCapability(responsesSettings, body), body, 'unknown pair is untouched')
+  const target = fresh()
+  assert.equal(retry(target, body, 500), null, 'only HTTP 400 qualifies')
+  assert.equal(prepare(target, body).payload, body, 'unknown pair is untouched')
   for (const prose of [
     '{"error":{"message":"Unrecognized request argument supplied: reasoning"}}',
     '{"error":{"message":"Invalid value for reasoning.effort: expected one of low, medium, high"}}',
@@ -168,8 +183,9 @@ test('pure helpers: stripper, and protocol scoping', () => {
     'reasoning is not supported',
     '',
   ])
-    assert.equal(reasoningUnsupportedRetryBody(responsesSettings, body, 400, prose), null, `prose never strips: ${prose}`)
-  assert.notEqual(reasoningUnsupportedRetryBody(responsesSettings, body, 400, AZURE_400), null)
-  assert.equal(isReasoningUnsupported({ ...responsesSettings, endpoint: 'https://HELPER.example.invalid/v1' }), true, 'endpoint key is normalized')
-  assert.equal(JSON.parse(withReasoningCapability(responsesSettings, body)).reasoning, undefined)
+    assert.equal(retry(target, body, 400, prose), null, `prose never strips: ${prose}`)
+  assert.equal(isReasoningUnsupported(target), false)
+  assert.notEqual(retry(target, body), null)
+  const respelled = target.endpoint.toUpperCase().replace('HTTPS', 'https').replace('/V1/', '/v1')
+  assert.equal(isReasoningUnsupported({ ...target, endpoint: respelled }), true, 'endpoint key is normalized')
 })

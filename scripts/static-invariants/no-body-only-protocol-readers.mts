@@ -58,10 +58,10 @@ const kernelDebt = (file: string, fn: string): Kept => ({
 })
 const KEPT: readonly Kept[] = [
   {
-    file: `${SRC}/boundary/transport/request-admission-mutation.ts`,
-    fn: 'inspectJsonRpcPayloadWith',
+    file: `${SRC}/approval-lease-carriers.ts`,
+    fn: 'readJsonRpcCarrier',
     shape: 'constant-url-plane',
-    why: 'JSON-RPC admission framing is mutation-polarity only (`hasMutationMethod: !decoded.isReadOperation`; a JSON-RPC body never decodes as a read)',
+    why: 'JSON-RPC framing of admission and leases is mutation-polarity only (a JSON-RPC body never decodes as a read)',
   },
   {
     file: `${SRC}/approval-lease-carriers.ts`,
@@ -535,7 +535,12 @@ const keptSource = (k: Kept): string => {
   }
 }
 const KEPT_FILES: Readonly<Record<string, string>> = Object.fromEntries(
-  KEPT.map(k => [k.file, keptSource(k)]),
+  KEPT.map(({ file }) => [
+    file,
+    KEPT.filter(k => k.file === file)
+      .map(keptSource)
+      .join(''),
+  ]),
 )
 const CLEAN: Readonly<Record<string, string>> = {
   ...KEPT_FILES,

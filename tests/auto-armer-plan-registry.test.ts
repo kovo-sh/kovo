@@ -25,6 +25,7 @@ import {
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { HANDLE_SQUAT_ORACLE } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import {
+  newRoundOrderClock,
   nextHostTick,
   recordHostOrder,
   roundHostOrder,
@@ -123,6 +124,7 @@ test('RBAC twin broker sends the twin disposal read, then the anon control', () 
       ...{ query: {}, requestHeaders: {}, requestBody: undefined, actorPersona: 'admin' },
     }) as unknown as RecordedProveExchange
   const state = {
+    hostClock: newRoundOrderClock(),
     exchanges: [
       ex(1, 'privilegedControl', 'POST', '/fixture-a/items/7/delete', 303),
       ex(2, 'beforeRead', 'GET', '/fixture-a/items/9', 200),
@@ -208,9 +210,14 @@ test('origin-down resend: exactly the registered budget, never past it', async (
 })
 
 test('post-verdict sub-round: settled transcript untouched, seq and host order shared', () => {
-  const parent = { exchanges: [{ exchangeId: 'a' }], canaries: [], seq: 1 } as unknown as RoundState
+  const parent = {
+    hostClock: newRoundOrderClock(),
+    exchanges: [{ exchangeId: 'a' }],
+    canaries: [],
+    seq: 1,
+  } as unknown as RoundState
   recordHostOrder(parent, 'a', nextHostTick(parent), nextHostTick(parent))
-  const sub = postVerdictSubRound(parent)
+  const sub = postVerdictSubRound(parent, () => {})
   sub.exchanges.push({ exchangeId: 'b' } as RoundState['exchanges'][number])
   sub.seq += 1
   assert.equal(parent.exchanges.length, 1)

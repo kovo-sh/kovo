@@ -241,7 +241,7 @@ function custodyOf(ctx: PreparedSettlementContext): LiveCustody<EgressRoundInput
   const { core, state, input, prepared } = ctx
   const no = (code: string, why: string, path: string | undefined): RoundExecutionResult =>
     rejectedSettlement(path, code, `${why} ${resolveOracleRoute(STAGE)?.note ?? ''}`, STAGE)
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const round = egressRoundOf(ctx)
   if (round.kind === 'gap')
     return { kind: 'settled', result: no(round.code, round.why, pathTemplate) }

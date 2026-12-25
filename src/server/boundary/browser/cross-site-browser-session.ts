@@ -15,9 +15,9 @@
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
-import type { CrossSiteTargetCustody } from '../egress/exact-origin-proxy.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
 import { principalLineage } from '../transport/broker-jar-types.ts'
@@ -42,6 +42,7 @@ import {
   openCrossSiteOrigin,
   type CrossSiteOrigin,
   type CrossSiteOriginOptions,
+  type CrossSiteTargetCustody,
 } from './cross-site-proxy.ts'
 import { crossSiteCookieHmac } from './cross-site-wire-recorder.ts'
 import {
@@ -51,9 +52,10 @@ import {
 } from './launch.ts'
 import type { ChromiumPlaywrightLauncher, PlaywrightBrowser, PlaywrightLivePage } from './launch.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import { scopedContextOptions } from './scoped-browser-isolated-visit.ts'
+import { scopedContextOptions } from './session-seed.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
-import { filterCookiesForOrigin, toPlaywrightSeedCookie } from './session-seed.ts'
+import { custodyCookieOfRecord } from '../custody/session-snapshot-codec.ts'
+import { filterCookiesForOrigin, pageCookieOf } from './session-seed.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
@@ -96,10 +98,7 @@ export function crossSiteSeedCookies(
       dropped.push({ name: cookie.name, reason: 'samesite_none_without_secure' })
       continue
     }
-    const seed = toPlaywrightSeedCookie(
-      { ...cookie, sameSite: cookie.sameSite ?? 'Lax' },
-      target.origin,
-    )
+    const seed = pageCookieOf(custodyCookieOfRecord(cookie), target.origin)
     if (seed === null) dropped.push({ name: cookie.name, reason: 'expired' })
     else seeds.push(seed)
   }
@@ -430,6 +429,7 @@ export async function runCrossSiteRead(
       seeds,
       origin: {
         scheme: crossSiteVirtualScheme(target),
+        universe: CANONICAL_LOGIN,
         extraUpstreams: new Map(),
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
@@ -563,6 +563,7 @@ export async function openCrossSiteLiveOrigin(
           mintCrossSiteVirtualHost(),
           {
             scheme,
+            universe: CANONICAL_LOGIN,
             extraUpstreams: req.upstreams,
             wsCookies: { kind: 'sealed', hmac: v => crossSiteCookieHmac(sessionKey, v) },
             custody: req.custody,

@@ -33,7 +33,10 @@ import {
   captureRefNames,
   loginHeaderTemplates,
 } from '../../src/server/boundary/custody/vault-login-headers.ts'
-import { normalizeBrowserStorageBundle } from '../../src/server/boundary/custody/vault-browser-session.ts'
+import {
+  captureDocumentOf,
+  decodeCapture,
+} from '../../src/server/boundary/custody/session-snapshot-codec.ts'
 import {
   loadPersonaBundleFile,
   PersonaBundleError,
@@ -145,7 +148,7 @@ function parseAuthKind(filePath: string, raw: unknown): PersonaFileAuthKind {
 }
 
 /**
- * A `browser_session` persona file's captured `storageState` (a `BrowserStorageBundle` or a plain Playwright
+ * A `browser_session` persona file's captured `storageState` (a `CaptureDocument` or a plain Playwright
  * `storageState`), normalized by the vault's own bundle normalizer and serialized as the vault secret. Errors never
  * echo the bundle (it holds cookies).
  */
@@ -163,7 +166,7 @@ function browserSessionSecret(
       `Persona JSON file "${filePath}": authKind "browser_session" requires a "storageState" object.`,
     )
   try {
-    return JSON.stringify(normalizeBrowserStorageBundle(parsed.storageState, targetOrigin))
+    return JSON.stringify(captureDocumentOf(decodeCapture(parsed.storageState, targetOrigin)))
   } catch (err) {
     throw new Error(
       `Persona JSON file "${filePath}": invalid "storageState" (${(err as Error).message})`,

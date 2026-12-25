@@ -238,7 +238,7 @@ export async function handleAuthCaptureActionRequest(
   if (action === 'complete') {
     req.resume()
     try {
-      // Move U2: Keep raw captured BrowserStorageBundle strictly server-side in a single-use
+      // Move U2: Keep raw captured session state strictly server-side in a single-use
       // project-bound escrow map and return ONLY { captureToken, expiresAt, verifyOrigin, verifyPath, capturedAppOrigins, capturedIdpOrigins, summary } to the UI.
       const escrowed = await captureManager.completeToEscrow(captureId)
       return sendJson(res, 200, {

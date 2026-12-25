@@ -73,7 +73,7 @@ sock.on('error', () => { process.stdout.write(JSON.stringify({ uid: process.getu
 sock.on('connect', () => { process.stdout.write(JSON.stringify({ uid: process.getuid(), roErr, netBlocked: false })); sock.destroy(); });
 `
   const encoded = Buffer.from(probeSource).toString('base64')
-  const scriptRes = await session.shellExec!(
+  const scriptRes = await session.shellExec(
     { command: `node --input-type=module -e "$(printf %s ${encoded} | base64 -d)"`, timeoutMs: 10_000 },
     AbortSignal.timeout(15_000),
   )

@@ -10,7 +10,10 @@ import {
   appendChainHop,
   declareRoundChain,
 } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -53,6 +56,7 @@ function exchangeOf(h: FakeHop): RecordedProveExchange {
 /** A declared-chain round over `hops` (only the fields `kovo.chain` / `kovo.hop` read). */
 function roundOf(hops: readonly FakeHop[]): RoundState {
   const state = {
+    hostClock: newRoundOrderClock(),
     chain: { kind: 'undeclared' },
     exchanges: hops.map(exchangeOf),
   } as unknown as RoundState

@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { normalizeContext, type Message, type Model } from '@earendil-works/pi-ai'
 import { convertResponsesMessages } from '@earendil-works/pi-ai/api/openai-responses-shared'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { decodeAssistantTurn } from '../src/server/engine/live-turn-kv-prefix.ts'
 import type {
@@ -102,7 +103,7 @@ function workerRuntime(): MinimalSwarmRuntime {
     surface: { read: () => null },
     repo: null,
     sandbox: {
-      execBash: async ({ command }) => ({ exitCode: 0, stdout: `out:${command}`, stderr: '' }),
+      execBash: async ({ command }) => inlineSandboxExecResult({ stdout: `out:${command}` }),
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

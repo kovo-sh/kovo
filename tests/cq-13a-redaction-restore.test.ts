@@ -33,6 +33,7 @@ import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
 import { brokerRunStateCounts, brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -97,16 +98,7 @@ function makeStore(t: { after: (fn: () => void) => void }): Store {
 }
 
 function stubBackend(): WorkerBackend {
-  return {
-    openSession: async () => ({
-      stage: async (name: string) => `/work/${name}`,
-      exec: async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-      analyze: async () => ({ ok: true }),
-      sast: async () => ({ repo: 'app', enginesRun: [], engineStatus: {}, findings: [], durationMs: 1 }),
-      runScript: async () => ({ runtime: 'python', exitCode: 0, stdout: '', stderr: '', timedOut: false, durationMs: 1 }),
-      close: async () => undefined,
-    }),
-  } as unknown as WorkerBackend
+  return stubWorkerBackend({ openSession: async () => stubWorkerSession() })
 }
 
 test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow with telemetry, and never FIFO-evicts live secrets', async () => {

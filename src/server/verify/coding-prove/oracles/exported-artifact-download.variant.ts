@@ -80,7 +80,7 @@ async function prepareExportedArtifactDownload(
   ctx: RouteSettlementContext,
 ): Promise<PreparedExportedArtifact> {
   const { core, state, input } = ctx
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const mode = MODES.find(m => m === (input.mode ?? 'sub_capability'))
   if (mode === undefined)
     return gap(

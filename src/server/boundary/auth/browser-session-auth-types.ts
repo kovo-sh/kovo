@@ -7,7 +7,7 @@ import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import type { BrowserLivenessCalibration, ObservedCustodyManifest } from '../custody/vault-types.ts'
 import type {
-  BrowserStorageBundle,
+  CaptureSnapshot,
   MintedPersonaSession,
   PlaywrightStorageState,
 } from '../custody/vault.ts'
@@ -130,7 +130,7 @@ export interface InteractiveLoginCaptureSession {
   dispatchMouse(input: CaptureMouseInput): Promise<void>
   dispatchKey(input: CaptureKeyInput): Promise<void>
   navigate(url: string): Promise<{ url: string }>
-  completeCapture(): Promise<BrowserStorageBundle>
+  completeCapture(): Promise<CaptureSnapshot>
   cancelCapture(): Promise<void>
   dispose(): Promise<void>
 }
@@ -173,8 +173,8 @@ export interface RefreshBrowserSessionOptions {
   priorObservedHeaders?: Record<string, string> | undefined
   /** Previously observed per-origin auth headers (preserved across refreshes). */
   priorObservedHeadersByOrigin?: Record<string, Record<string, string>> | undefined
-  /** Optional path to persist updated BrowserStorageBundle back to disk (mode 0600). */
-  persistBundlePath?: string
+  /** The persona's credential file: the refreshed state is committed to its session snapshot (mode 0600). */
+  persistCredentialPath?: string
   /** Vault revocation-epoch check: a revoked persona is a `dead` liveness verdict, never `refreshed`. */
   isRevoked?: () => boolean
   signal?: AbortSignal | undefined
@@ -185,7 +185,7 @@ export interface RefreshBrowserSessionOptions {
 
 export interface RefreshedBrowserSession {
   session: MintedPersonaSession
-  bundle: BrowserStorageBundle
+  capture: CaptureSnapshot
   cookiesCount: number
   observedHeaders: Record<string, string>
   expiresAt?: number

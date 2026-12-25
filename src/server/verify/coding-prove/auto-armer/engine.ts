@@ -8,8 +8,7 @@
  */
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../../../core/budgets/run-safety-budgets-workload.ts'
 import { assertNever } from '../../../run-status.ts'
-import { shareRoundHostOrder } from '../prove-host-order.ts'
-import type { RoundState } from '../prove-round-state.ts'
+import { type RoundState, subRoundOf } from '../prove-round-state.ts'
 import type {
   ArmerCounterSink,
   AutoArmerPlan,
@@ -66,19 +65,8 @@ export async function sendWithOriginDownResend<E>(
  * and appends to, so nothing it sends lands in the transcript the verdict was settled on. The parent's `seq` counter
  * and host event order are shared, so every later stamp still sorts after the settled hops on one causal axis.
  */
-export function postVerdictSubRound(state: RoundState): RoundState {
-  const sub: RoundState = {
-    ...state,
-    exchanges: [...state.exchanges],
-    canaries: [...state.canaries],
-  }
-  Object.defineProperty(sub, 'seq', {
-    get: () => state.seq,
-    set: (v: number) => {
-      state.seq = v
-    },
-    enumerable: true,
-  })
-  shareRoundHostOrder(sub, state)
-  return sub
+export function postVerdictSubRound(state: RoundState, onCounter: ArmerCounterSink): RoundState {
+  const { bindings, browserAttestations } = state
+  const own = { exchanges: [...state.exchanges], canaries: [...state.canaries] }
+  return subRoundOf(state, { ...own, bindings, browserAttestations }, onCounter)
 }

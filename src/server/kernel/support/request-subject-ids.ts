@@ -14,7 +14,7 @@
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { victimPrivateObjectHandle } from './entity-handle.ts'
-import { firstSight, type SightingExchange } from './first-sight.ts'
+import { firstSightUnder, type CreateReading, type SightingExchange } from './first-sight.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
 import {
   foldRequestHeaders,
@@ -85,12 +85,13 @@ export function subjectRow(view: EvidenceView, arm: CustodyArm): SubjectRow {
 
 /**
  * The wire-minted object `row`'s request addresses, judged over `prior`: the rows strictly before `row`, in host order,
- * of the same sealed `view`.
+ * of the same sealed `view`, each mint read under `creates` (a caller that also vetoes on the subject reads both).
  */
 export function requestSubject(
   view: EvidenceView,
   prior: readonly SubjectRow[],
   row: SubjectRow,
+  creates: CreateReading,
 ): RequestSubject {
   const surface = extractRequestAddressSurface(row.sight.request)
   if (surface.kind === 'undecidable') return unbound('unreadable_plane')
@@ -104,7 +105,7 @@ export function requestSubject(
   )
   const minted = new Map<string, string>()
   for (const value of candidates) {
-    const p = firstSight(view, value, ledger, observer)
+    const p = firstSightUnder(view, value, ledger, observer, creates)
     switch (p.kind) {
       case 'server_minted':
       case 'observer_owns_mint': {

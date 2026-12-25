@@ -9,7 +9,8 @@ import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
 import type { ComposeHealthcheckSpec, ParsedComposeDocument } from './compose-parse.ts'
 import { choosePrimaryService, validateComposeServiceSource } from './runtime/lab/lab-proxy-compose.ts'
 import { LAB_FORK_SOCKET_FILE } from './runtime/lab/lab-proxy-relay.ts'
-import type { LabProxyRunArgsInput } from './runtime/lab/lab-proxy-relay.ts'
+import type { LabProxyIngress, LabProxyRunArgsInput } from './runtime/lab/lab-proxy-relay.ts'
+import { assertNever } from '../shared/run-status.ts'
 import {
   LAB_EGRESS_PREAMBLE_HOST,
   LAB_EGRESS_SINK_ALIAS,
@@ -22,8 +23,10 @@ import {
   LAB_CONTAINER_USER_ENV,
   LAB_LABELS,
   LAB_PROXY_DIR_PREFIX,
+  LAB_PROXY_SOCKET_PATH_BUDGET_BYTES,
   LAB_RELAY_ROLES,
   SAFE_SERVICE_NAME,
+  SINKHOLE_SOCKET_FILE,
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
   composeHealthcheckToSpec,
@@ -280,33 +283,29 @@ export const LAB_PROXY_SCRIPT = [
   "  }catch{}",
   "  return{host:process.env.KOVO_PROXY_TARGET_HOST||'127.0.0.1',port:Number(process.env.KOVO_PROXY_TARGET_PORT||'8080')}",
   "}",
+  // One EOF ends only the peer's write side, after its queued bytes flush; a close without EOF tears both down.
+  "function relay(a,b){",
+  "  const teardown=()=>{a.destroy();b.destroy()}",
+  "  for(const s of [a,b]){s.on('error',teardown);s.on('close',()=>{if(!s.readableEnded)teardown()});s.setTimeout(120000,teardown)}",
+  "  a.pipe(b);b.pipe(a)",
+  "}",
+  "const open={allowHalfOpen:true}",
+  // An attach run's proxy serves `fork.sock` alone: no live target, no egress listener.
+  "const forksOnly=process.env.KOVO_PROXY_FORK_ONLY==='1'",
   "try{fs.unlinkSync(sock)}catch{}",
-  "net.createServer(client=>{",
-  "  const {host,port}=target()",
-  "  const upstream=net.connect({host,port})",
-  "  const teardown=()=>{try{client.destroy()}catch{};try{upstream.destroy()}catch{}}",
-  "  client.pipe(upstream)",
-  "  upstream.pipe(client)",
-  "  client.on('error',teardown)",
-  "  upstream.on('error',teardown)",
-  "  client.on('close',()=>{try{upstream.destroy()}catch{}})",
-  "  upstream.on('close',()=>{try{client.destroy()}catch{}})",
-  "  upstream.setTimeout(120000,teardown)",
-  "  client.setTimeout(120000,teardown)",
+  "if(!forksOnly)net.createServer(open,client=>{",
+  "  relay(client,net.connect({...target(),...open}))",
   "}).listen(sock,()=>{",
   "  try{fs.chmodSync(sock,0o600)}catch{}",
   "  console.log('kovo-lab-proxy-ready')",
   "})",
   // Reverse egress sink: lab peers dial the proxy; the kernel-observed peer IP precedes every relayed byte.
   "const egressPort=Number(process.env.KOVO_PROXY_EGRESS_PORT||'0')",
-  "if(Number.isInteger(egressPort)&&egressPort>0)net.createServer(client=>{",
-  "  const upstream=net.connect({path:dir+'/" + LAB_EGRESS_SINK_SOCKET_FILE + "'})",
+  "if(!forksOnly&&Number.isInteger(egressPort)&&egressPort>0)net.createServer(open,client=>{",
+  "  const upstream=net.connect({path:dir+'/" + LAB_EGRESS_SINK_SOCKET_FILE + "',...open})",
   "  upstream.write('CONNECT '+String(client.remoteAddress||'')+':'+egressPort+' HTTP/1.1\\r\\nHost: " +
     LAB_EGRESS_PREAMBLE_HOST + "\\r\\n\\r\\n')",
-  "  const teardown=()=>{try{client.destroy()}catch{};try{upstream.destroy()}catch{}}",
-  "  client.pipe(upstream)",
-  "  upstream.pipe(client)",
-  "  for(const s of [client,upstream]){s.on('error',teardown);s.on('close',teardown);s.setTimeout(120000,teardown)}",
+  "  relay(client,upstream)",
   "}).listen(egressPort,'0.0.0.0')",
   // Fork universes: ONE host-written `FORK <id>\n` preamble (<= 70 bytes) names a host-written `fork-<id>.target`;
   // an unknown / malformed id is refused (never the live target, never an env fallback).
@@ -320,32 +319,59 @@ export const LAB_PROXY_SCRIPT = [
   "  return null",
   "}",
   "try{fs.unlinkSync(forkSock)}catch{}",
-  "net.createServer(client=>{",
+  "net.createServer(open,client=>{",
   "  let head=Buffer.alloc(0)",
   "  const refuse=()=>{try{client.destroy()}catch{}}",
   "  client.on('error',refuse)",
+  "  client.on('end',refuse)",
   "  client.setTimeout(120000,refuse)",
   "  const onData=chunk=>{",
   "    head=Buffer.concat([head,chunk])",
   "    const nl=head.indexOf(10)",
   "    if(nl<0){if(head.length>70)refuse();return}",
   "    client.removeListener('data',onData)",
+  "    client.removeListener('end',refuse)",
   "    client.pause()",
   "    const m=/^FORK ([a-z0-9][a-z0-9_-]{0,63})$/.exec(head.subarray(0,nl).toString('latin1'))",
   "    const t=m?forkTarget(m[1]):null",
   "    if(!t)return refuse()",
-  "    const upstream=net.connect({host:t.host,port:t.port})",
-  "    const teardown=()=>{try{client.destroy()}catch{};try{upstream.destroy()}catch{}}",
+  "    const upstream=net.connect({...t,...open})",
   "    if(nl+1<head.length)upstream.write(head.subarray(nl+1))",
-  "    client.pipe(upstream)",
-  "    upstream.pipe(client)",
-  "    for(const s of [client,upstream]){s.on('error',teardown);s.on('close',teardown);s.setTimeout(120000,teardown)}",
+  "    relay(client,upstream)",
   "  }",
   "  client.on('data',onData)",
   "}).listen(forkSock,()=>{",
   "  try{fs.chmodSync(forkSock,0o600)}catch{}",
   "})",
 ].join('\n')
+
+/** The network, role and env argv one {@link LabProxyIngress} adds to the shared hardened proxy argv. */
+function labProxyIngressArgs(ingress: LabProxyIngress): { network: string[]; role: string; env: string[] } {
+  switch (ingress.kind) {
+    case 'live_and_forks': {
+      const { targetHost, targetPort } = ingress
+      if (!SAFE_SERVICE_NAME.test(targetHost) && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(targetHost)) {
+        throw new Error(`Unsafe lab proxy target host "${targetHost}" rejected.`)
+      }
+      if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65_535) {
+        throw new Error(`Unsafe lab proxy target port "${targetPort}" rejected.`)
+      }
+      return {
+        network: ['--network-alias', LAB_EGRESS_SINK_ALIAS],
+        role: LAB_RELAY_ROLES.proxy,
+        env: [
+          '-e', 'KOVO_PROXY_TARGET_HOST=' + targetHost,
+          '-e', 'KOVO_PROXY_TARGET_PORT=' + String(targetPort),
+          '-e', 'KOVO_PROXY_EGRESS_PORT=' + String(LAB_EGRESS_SINK_PORT),
+        ],
+      }
+    }
+    case 'forks_only':
+      return { network: [], role: LAB_RELAY_ROLES.attachProxy, env: ['-e', 'KOVO_PROXY_FORK_ONLY=1'] }
+    default:
+      return assertNever(ingress)
+  }
+}
 
 /**
  * Pure builder for the proxy container argv. The proxy is on the same `--internal` user-defined
@@ -356,12 +382,7 @@ export const LAB_PROXY_SCRIPT = [
 export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
   const image = assertSafeLabImageReference(input.image ?? LAB_PROXY_IMAGE_DEFAULT, 'lab proxy')
   const containerUser = assertValidNonRootNumericUser(input.user, LAB_CONTAINER_USER_ENV)
-  if (!SAFE_SERVICE_NAME.test(input.targetHost) && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(input.targetHost)) {
-    throw new Error(`Unsafe lab proxy target host "${input.targetHost}" rejected.`)
-  }
-  if (!Number.isInteger(input.targetPort) || input.targetPort < 1 || input.targetPort > 65_535) {
-    throw new Error(`Unsafe lab proxy target port "${input.targetPort}" rejected.`)
-  }
+  const serves = labProxyIngressArgs(input.ingress)
   if (!isAbsolute(input.proxyDir) || input.proxyDir.includes(',') || input.proxyDir.includes('\0')) {
     throw new Error('Lab proxy dir must be a clean absolute path.')
   }
@@ -370,7 +391,7 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
     '--pull=never',
     '--name', input.containerName,
     '--network', input.networkName,
-    '--network-alias', LAB_EGRESS_SINK_ALIAS,
+    ...serves.network,
     '--user', containerUser,
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
@@ -383,16 +404,26 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
     '--pids-limit', String(input.pidsLimit ?? 64),
     '--label', `${LAB_LABELS.lab}=1`,
     '--label', `${LAB_LABELS.run}=${input.runId}`,
-    '--label', `${LAB_LABELS.role}=${LAB_RELAY_ROLES.proxy}`,
+    '--label', `${LAB_LABELS.role}=${serves.role}`,
     ...labOwnerLabelArgs(input.ownerLabels),
     '--mount', `type=bind,source=${input.proxyDir},target=/kovo-proxy`,
-    '-e', 'KOVO_PROXY_TARGET_HOST=' + input.targetHost,
-    '-e', 'KOVO_PROXY_TARGET_PORT=' + String(input.targetPort),
-    '-e', 'KOVO_PROXY_EGRESS_PORT=' + String(LAB_EGRESS_SINK_PORT),
+    ...serves.env,
     '--',
     image,
     'node', '-e', LAB_PROXY_SCRIPT,
   ]
+}
+
+/**
+ * `mkdtemp` prefix of the proxy handshake dir whose deepest socket (a fork sinkhole's `f<6>/sink.sock`) still fits
+ * AF_UNIX `sun_path`: under `baseDir` with the run slug, else without it, else under the short `/tmp`. Every choice
+ * keeps `LAB_PROXY_DIR_PREFIX`, which the recorded-path cleanup (`safeRemoveLabTempDir`) matches on.
+ */
+function labProxyDirTemplate(baseDir: string, slug: string): string {
+  const deepestSocketFits = (template: string): boolean =>
+    Buffer.byteLength(join(`${template}XXXXXX`, 'fXXXXXX', SINKHOLE_SOCKET_FILE)) <= LAB_PROXY_SOCKET_PATH_BUDGET_BYTES
+  const underBase = [`${LAB_PROXY_DIR_PREFIX}${slug}-`, LAB_PROXY_DIR_PREFIX].map(name => join(baseDir, name))
+  return underBase.find(deepestSocketFits) ?? join('/tmp', LAB_PROXY_DIR_PREFIX)
 }
 
 /** Create the owner-only proxy handshake dir (socket + target file live here). */
@@ -412,7 +443,7 @@ export function createLabProxyDir(
     )
   }
   const slug = runId.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'run'
-  const dir = mkdtempSync(join(baseDir, `${LAB_PROXY_DIR_PREFIX}${slug}-`))
+  const dir = mkdtempSync(labProxyDirTemplate(baseDir, slug))
   chmodSync(dir, 0o700)
   if (hostUid === 0) {
     const [uidRaw, gidRaw] = containerUser.split(':')

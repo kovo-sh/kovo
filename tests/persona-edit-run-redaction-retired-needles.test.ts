@@ -19,7 +19,7 @@ import {
   deleteProjectPersona,
   resolveRunPersonas,
   updateProjectPersona,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
@@ -81,7 +81,7 @@ function createLoginPersona(storage: Store, projectId: string): string {
     'login_member',
   )?.sessionPath
   assert.ok(sessionPath)
-  writePersonaSessionFile(sessionPath, {
+  commitPersonaSessionSnapshot(sessionPath, {
     headerType: 'bearer',
     value: SESSION_VALUE,
     adapterUsed: 'json',

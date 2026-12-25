@@ -1,6 +1,7 @@
 /**
  * Typed provider failure errors plus the HTTP/body helpers that build them (quota bodies,
- * Retry-After parsing, local request-mutation 400 diagnostics). Classification lives in `provider.ts`.
+ * Retry-After parsing, local request-mutation 400 diagnostics). Classification lives in
+ * `provider-fetch-transport.ts`.
  */
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -239,17 +240,21 @@ function wireStatusOf(tokens: readonly string[]): number | undefined {
 }
 
 /**
- * Status + structured body of a streamed provider error frame (`error` / `response.failed`), read from its
- * machine-readable `code` / `type` fields only (never `message` prose); `{}` when the frame carries none.
+ * A streamed provider error frame (`error` / `response.failed` / a Chat Completions top-level `error`): its display
+ * message, plus the HTTP status and structured body its machine-readable `code` / `type` fields stand for. The
+ * `message` prose never decides the status; a frame without a known code carries neither.
  */
 export function structuredFrameFailure(frame: Record<string, unknown>): {
+  message: string
   status?: number
   body?: string
 } {
   const response = asRecord(frame.response)
   const holder = response && asRecord(response.error) ? response : frame
+  const text = asRecord(holder.error)?.message
+  const message = typeof text === 'string' ? text : KOVO_PROVIDER_FAILURE_MESSAGES.streamFailed
   const status = wireStatusOf(structuredRecordTokens(holder))
-  return status === undefined ? {} : { status, body: JSON.stringify(holder) }
+  return status === undefined ? { message } : { message, status, body: JSON.stringify(holder) }
 }
 
 /** Delivers one usage record; an observer throw is reported (error name only) and never breaks the stream. */

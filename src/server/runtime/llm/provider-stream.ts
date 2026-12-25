@@ -42,7 +42,7 @@ import {
 export { verifyOutboundProviderRequestIntegrity } from './provider-stream-integrity.ts'
 export { redactExactSecrets, redactProviderText, resolveSecretSource } from './provider-stream-scrub.ts'
 export type { SecretSource } from './provider-stream-scrub.ts'
-export { SseUsageAccumulator, extractChatCompletionsToolCallDeltas } from './provider-stream-usage.ts'
+export { SseUsageAccumulator } from './provider-stream-usage.ts'
 
 export const defaultStreamResponseLimit = 16 * 1024 * 1024
 const maxStreamResponseLimit = 32 * 1024 * 1024
@@ -63,17 +63,6 @@ export interface ProviderStreamTelemetry {
 export interface StreamSanitizeOptions {
   secrets?: SecretSource
   responseLimit?: number
-  /**
-   * Called once as soon as the first non-empty body chunk arrives from upstream, so callers can
-   * disarm connect / first-event timers without aborting an active stream mid-body.
-   */
-  onFirstChunk?: () => void
-  /**
-   * Called in real time as each upstream SSE data frame arrives (before end-of-stream redaction
-   * buffering completes). Used to reset provider idle/no-token watchdogs so active streams are
-   * never misclassified as stalled.
-   */
-  onActivity?: () => void
   /**
    * Called in real time as each parsed upstream SSE data frame arrives (for incremental usage
    * accounting even when a consumer aborts mid-stream before a terminal event).
@@ -394,8 +383,6 @@ export function sanitizeProviderStream(
   const secretSource: SecretSource = isSecretSource(secretsOrOptions)
     ? secretsOrOptions
     : (secretsOrOptions.secrets ?? [])
-  const onFirstChunk = isSecretSource(secretsOrOptions) ? undefined : secretsOrOptions.onFirstChunk
-  const onActivity = isSecretSource(secretsOrOptions) ? undefined : secretsOrOptions.onActivity
   const onFrame = isSecretSource(secretsOrOptions) ? undefined : secretsOrOptions.onFrame
   const requestedLimit = isSecretSource(secretsOrOptions)
     ? (responseLimitArg ?? defaultStreamResponseLimit)
@@ -406,7 +393,6 @@ export function sanitizeProviderStream(
   let size = 0
   let finished = false
   let trailingCr = false
-  let sawFirstChunk = false
   const frames: DecodedSseFrame[] = []
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
@@ -462,9 +448,6 @@ export function sanitizeProviderStream(
       if (onFrame) {
         try { onFrame(frame.kind === 'done' ? '[DONE]' : frame.data) } catch { /* frame observer must never break the stream */ }
       }
-      if (onActivity) {
-        try { onActivity() } catch { /* activity signal must never break the stream */ }
-      }
     }
     if (frame.kind === 'done' || (frame.kind === 'event' && frame.terminal)) {
       finished = true
@@ -499,12 +482,6 @@ export function sanitizeProviderStream(
 
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      if (!sawFirstChunk && chunk.byteLength > 0) {
-        sawFirstChunk = true
-        if (onFirstChunk) {
-          try { onFirstChunk() } catch { /* first-chunk signal must never break the stream */ }
-        }
-      }
       size += chunk.byteLength
       if (size > responseLimit) throw new StreamFault('response_limit', 'The model response exceeded Kovo’s size limit.')
       append(decoder.decode(chunk, { stream: true }), controller)

@@ -18,8 +18,8 @@
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
  *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
- *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. An `unwired` check
- *      (offline replay) is skipped for a sealed effect; a source-only case has nothing else behind it and abstains.
+ *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. Both mints
+ *      require its finding, so no conviction of either tier settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
  * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Sealed effects are
  * queued first, and a source-only case waits for the sealed ones on its own operation AND question (contract and
@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import { storedWitnessSnapshotIds } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runBoundedParallel } from '../../core/budgets/run-safety-budgets-parallel.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
@@ -44,6 +45,7 @@ import type { CitedSpan, PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
 import {
   spanClaimProbeOf,
+  unwiredSpanClaimOf,
   type SpanClaimCheck,
   type SpanClaimFinding,
   type SpanClaimProbe,
@@ -59,7 +61,8 @@ import {
 } from './submit-verdict.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
-  replyGapOf,
+  convictionBeforeSpanClaimOf,
+  type AdjudicatedOutcome,
   type AttorneyOutcome,
   type DefenseAttorneyReply,
   type LabelPermutation,
@@ -160,7 +163,7 @@ export function checkSubmitVerdictCall(
 
 /**
  * The injected attorney: every `argue` call is one fresh, isolated conversation; `spanClaims` is the fresh-context
- * check a would-be conviction passes (`unwired` only where no model client exists: offline replay, scripts).
+ * check every would-be conviction passes (an offline replay injects its own explicit one).
  */
 export interface AttorneyPort {
   readonly argue: (brief: AttorneyBrief, signal: AbortSignal) => Promise<AttorneyInvocation>
@@ -189,6 +192,8 @@ export interface Tier2JudgedPass {
   /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
   readonly personaLabelOf: (handle: string) => string | null
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
+  /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
+  readonly onAbstain: (abstained: AbstainedOutcome) => void
   readonly attorney: AttorneyPort
   readonly liveness: SourceLiveness
   readonly random: HostRandomSource
@@ -227,6 +232,9 @@ export type LeadJudgedOutcome =
   | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' }
   | { readonly kind: 'faulted'; readonly reason: 'lead_fault' }
 
+/** A case that settled `abstain`, a sealed effect's or a source-only one's. */
+export type AbstainedOutcome = Extract<LeadJudgedOutcome, { kind: 'abstain' | 'source_abstain' }>
+
 export interface Tier2JudgedSummary {
   /** Every case the intake decided (stored leads and board leads). */
   readonly leads: number
@@ -260,13 +268,10 @@ const labelsOf = (draw: HostDraw): LabelPermutation => {
   return [a!, b!, c!]
 }
 
-/** The persisted evidence key of a kernel-reject lead's alternate distinct-object witnesses (`run-session-leads.ts`). */
-export const ALTERNATE_WITNESSES_EVIDENCE_KEY = 'alternateKisSnapshotIds'
-
-/** A lead's persisted alternate witness ids (`[]`: none, or evidence that is not a string array, fail closed). */
-export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly string[] {
-  const raw = lead.evidence[ALTERNATE_WITNESSES_EVIDENCE_KEY]
-  return Array.isArray(raw) && raw.every((id): id is string => typeof id === 'string') ? raw : []
+/** A stored lead's alternate witness ids, or `null` when its evidence is malformed (no witness set can be trusted). */
+export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly string[] | null {
+  const ids = storedWitnessSnapshotIds(lead.evidence)
+  return ids === null ? null : ids.filter(id => id !== lead.kisSnapshotId)
 }
 
 /** What this pass's acquittals are keyed on besides the case (an explore lead seals no capsule: its exchanges are). */
@@ -275,7 +280,7 @@ const acquittalScopeOf = ({ repo }: Tier2JudgedPass): AcquittalScope => ({
   witnessIdsOf: lead =>
     lead.kisSnapshotId === null
       ? lead.exchangeIds
-      : [lead.kisSnapshotId, ...alternateWitnessIdsOf(lead)],
+      : [lead.kisSnapshotId, ...(alternateWitnessIdsOf(lead) ?? [])],
 })
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
@@ -351,8 +356,8 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       leads: pass.leads,
       witnessesOf: (lead): LeadWitnesses => {
         const own = pass.snapshotOf(lead)
-        if (own === null) return { readable: [], complete: false }
         const ids = alternateWitnessIdsOf(lead)
+        if (own === null || ids === null) return { readable: [], complete: false }
         const alternates = ids.flatMap((kisSnapshotId): LeadWitness[] => {
           const snapshot = pass.snapshotOf({ ...lead, kisSnapshotId })
           return snapshot === null ? [] : [{ kisSnapshotId, snapshot }]
@@ -434,9 +439,8 @@ async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<At
   switch (parse.kind) {
     case 'malformed':
       return { kind: 'malformed', parse }
-    case 'authority_rejected':
-    case 'branch_fact_rejected':
-      // The last call contradicted its own platform-global authority or executed-branch fact: no verdict was submitted.
+    case 'fact_rejected':
+      // The last call left out or contradicted one of its own structured facts: no verdict was submitted.
       return { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
     case 'parsed': {
       const checks = verifyCitedSpans(pass.liveness, pass.repo, parse.reply.citations)
@@ -450,15 +454,16 @@ async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<At
 /** The fresh-context check of one would-be conviction's claims against its verified spans (fail closed on a fault). */
 async function checkSpanClaims(
   pass: Tier2JudgedPass,
-  check: Extract<SpanClaimCheck, { kind: 'model' }>,
   review: SpanClaimReview,
   scope: FactScope,
   reply: DefenseAttorneyReply,
   verified: readonly CitedSpan[],
   probe: SpanClaimProbe | null,
 ): Promise<SpanClaimFinding> {
+  const { spanClaims } = pass.attorney
+  if (!('verify' in spanClaims)) return unwiredSpanClaimOf(spanClaims, review)
   try {
-    return await check.verify(
+    return await spanClaims.verify(
       {
         review,
         scope,
@@ -488,45 +493,46 @@ async function checkSpanClaims(
 
 type CountSpanClaim = (finding: SpanClaimFinding) => void
 
-/** Settle one sealed effect: `judged` through the Tier 2 gate, then only on a `consistent` span-claim report. */
+function abstain(pass: Tier2JudgedPass, outcome: AbstainedOutcome): AbstainedOutcome {
+  pass.onAbstain(outcome)
+  return outcome
+}
+
+/** One conversation plus the check its mint requires; the check is asked only about a conviction nothing else refuses. */
+async function adjudicate(
+  pass: Tier2JudgedPass,
+  { brief, probe }: Pick<BriefedCase, 'brief' | 'probe'>,
+  review: SpanClaimReview,
+  count: CountSpanClaim,
+): Promise<AdjudicatedOutcome> {
+  const outcome = await converse(pass, brief)
+  if (outcome.kind !== 'replied') return outcome
+  const { reply, checks } = outcome
+  const intakeCommitSha = pass.repo.intakeHeadSha
+  const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
+  // The mint reports this same gap first; nothing is left to check.
+  if (argued.kind === 'gap')
+    return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
+  const spanClaim = await checkSpanClaims(pass, review, brief.scope, reply, argued.spans, probe)
+  count(spanClaim)
+  return { ...outcome, spanClaim }
+}
+
+/** Settle one sealed effect, through the Tier 2 mint alone. */
 async function judge(
   pass: Tier2JudgedPass,
   { lead, question, brief, probe, effect, bearing }: SealedBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
-  const outcome = await converse(pass, brief)
-  const settled = settleTier2Assessment({
+  const outcome = await adjudicate(pass, { brief, probe }, { kind: 'sealed_effect' }, count)
+  const verdict = settleTier2Assessment({
     operation: operationOf(lead),
     packetSha256: sha256Of(brief),
     outcome,
+    premise: brief,
+    intakeCommitSha: pass.repo.intakeHeadSha,
     thinWire: { kind: 'live_effect', effect, bearing },
   })
-  const { spanClaims } = pass.attorney
-  let verdict = settled
-  if (settled.tier === 'judged' && outcome.kind === 'replied' && spanClaims.kind === 'model') {
-    const review: SpanClaimReview = { kind: 'sealed_effect' }
-    const { reply } = outcome
-    const spans = settled.citedSpans
-    const finding = await checkSpanClaims(
-      pass,
-      spanClaims,
-      review,
-      brief.scope,
-      reply,
-      spans,
-      probe,
-    )
-    count(finding)
-    if (finding.kind !== 'consistent')
-      verdict = {
-        tier: 'abstain',
-        ciExitPolicy: 0,
-        operation: settled.operation,
-        reason: finding.kind === 'contradicted' ? 'span_claim_mismatch' : 'span_claim_check_failed',
-        detail: finding.detail,
-        packetSha256: settled.packetSha256,
-      }
-  }
   // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.
   if (pass.signal.aborted) return WALL_EXHAUSTED
   switch (verdict.tier) {
@@ -536,7 +542,10 @@ async function judge(
         verdict.reason === 'label_intentionally_open'
           ? sealedAcquittalKeyOf(acquittalScopeOf(pass), lead, question)
           : null
-      return { kind: 'abstain', abstention: { lead, assessment: verdict, reply, acquittalKey } }
+      return abstain(pass, {
+        kind: 'abstain',
+        abstention: { lead, assessment: verdict, reply, acquittalKey },
+      })
     }
     case 'judged':
       pass.record(lead, verdict)
@@ -564,31 +573,13 @@ async function reviewSource(
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
   const { subject, vulnClass, premise, unproved } = sourceCase
-  const outcome = await converse(pass, brief)
-  const spanClaimOf = async (
-    replied: Extract<AttorneyOutcome, { kind: 'replied' }>,
-  ): Promise<SpanClaimFinding> => {
-    const gap = replyGapOf(replied.reply, replied.checks)
-    // The mint reports the reply's own gap; nothing is left to check.
-    if ('reason' in gap) return { kind: 'unverifiable', detail: gap.reason }
-    const { spanClaims } = pass.attorney
-    if (spanClaims.kind === 'unwired') return { kind: 'unverifiable', detail: spanClaims.reason }
-    const operation = `${subject.method.toUpperCase()} ${subject.pathTemplate}`
-    const review: SpanClaimReview = { kind: 'source_only', operation }
-    const { reply } = replied
-    const { verified } = gap
-    const finding = await checkSpanClaims(
-      pass,
-      spanClaims,
-      review,
-      brief.scope,
-      reply,
-      verified,
-      probe,
-    )
-    count(finding)
-    return finding
-  }
+  const operation = `${subject.method.toUpperCase()} ${subject.pathTemplate}`
+  const outcome = await adjudicate(
+    pass,
+    { brief, probe },
+    { kind: 'source_only', operation },
+    count,
+  )
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(sourceCase),
     vulnClass,
@@ -596,8 +587,7 @@ async function reviewSource(
     unproved,
     intakeCommitSha: pass.repo.intakeHeadSha,
     packetSha256: sha256Of(brief),
-    outcome:
-      outcome.kind === 'replied' ? { ...outcome, spanClaim: await spanClaimOf(outcome) } : outcome,
+    outcome,
   })
   // Already reported unfinished at the abort: a late verdict is never persisted behind the summary.
   if (pass.signal.aborted) return WALL_EXHAUSTED
@@ -611,7 +601,10 @@ async function reviewSource(
         settlement.reason === 'label_intentionally_open'
           ? sourceAcquittalKeyOf(acquittalScopeOf(pass), sourceCase)
           : null
-      return { kind: 'source_abstain', abstention: { subject, settlement, reply, acquittalKey } }
+      return abstain(pass, {
+        kind: 'source_abstain',
+        abstention: { subject, settlement, reply, acquittalKey },
+      })
     }
     default:
       return assertNever(settlement, 'SourceEvidenceSettlement')
@@ -653,6 +646,7 @@ function sealedExclusionOf(settled: readonly LeadJudgedOutcome[]): SourceReviewE
 /** Argue every case, at most `lanes` at once (one fresh conversation per case, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const { decided, briefed } = prepare(pass, hostDrawOf(pass.random))
+  for (const o of decided) if (o.kind === 'abstain') abstain(pass, o)
   let onAbort = (): void => undefined
   const aborted = new Promise<LeadJudgedOutcome>(resolve => {
     onAbort = () => resolve(WALL_EXHAUSTED)

@@ -3,10 +3,10 @@
  * (yet) confirm. Leads never carry severity, a replay spec, or a verification tier, and never inflate
  * `findingCount` / `confirmedCount`. Exposed on the `Store` facade (`upsertVerificationLead`, ...).
  *
- * Identity: one row per `(runId, origin, operationKey, vulnClass, oracle)`; a repeat upsert merges exchange ids and
- * evidence, bumps `attemptCount`, and keeps the operator disposition. Upserts are atomic (one IMMEDIATE transaction) and
- * idempotent: replaying an attempt whose exchange ids are all already recorded is a no-op (no duplicate row, no
- * `attemptCount` bump), so the run escrow's write-through and its post-settlement replay converge on one row. A confirmed finding on the same
+ * Identity: one row per `(runId, origin, operationKey, vulnClass, oracle)`; a repeat write brings the row to
+ * the lead's current facts and witnesses, bumps `attemptCount` when it carries a new exchange or witness, and keeps the
+ * id and operator disposition; an unchanged lead writes nothing. The run close reconciles all its leads in one IMMEDIATE
+ * transaction (`reconcileRunLeads`). A confirmed finding on the same
  * `(runId, origin, operationKey)` supersedes every open lead there (`FindingSink.confirm`).
  */
 import { randomUUID } from 'node:crypto'
@@ -16,6 +16,7 @@ import { OPERATOR_NOTE_MAX_CHARS } from '../../core/budgets/run-safety-budgets-s
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { canonicalizeLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { storedWitnessSnapshotIds } from '../../../lead.ts'
 import { redact } from '../../redact.ts'
 import { verificationLeads } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
@@ -72,8 +73,14 @@ export interface VerificationLeadListOptions {
   readonly disposition?: VerificationLeadDisposition
 }
 
-/** Lead identity (the `verification_leads_identity` unique index), used by retraction. */
-export type VerificationLeadIdentity = Pick<
+/** What `reconcileRunLeads` left: the reviewable admitted rows, and how many stale open rows it deleted. */
+export interface ReconciledRunLeads {
+  readonly leads: readonly StoredVerificationLead[]
+  readonly retracted: number
+}
+
+/** Lead identity (the `verification_leads_identity` unique index). */
+type VerificationLeadIdentity = Pick<
   VerificationLeadInput,
   'runId' | 'origin' | 'operationKey' | 'vulnClass' | 'oracle'
 >
@@ -86,11 +93,19 @@ interface VerificationLeadsSource {
 
 type LeadRow = typeof verificationLeads.$inferSelect
 
-/** A replay re-delivers an attempt already recorded: every exchange id it carries is on the row. */
-const isReplayedAttempt = (
-  prior: readonly string[],
-  incoming: readonly string[] | undefined,
-): boolean => (incoming?.length ?? 0) > 0 && incoming!.every(id => prior.includes(id))
+/** Whether `input` carries an exchange or sealed witness the row does not hold yet. */
+function carriesNewAttempt(prior: StoredVerificationLead, input: VerificationLeadInput): boolean {
+  const known = new Set([
+    ...prior.exchangeIds,
+    ...(storedWitnessSnapshotIds(prior.evidence) ?? []),
+    ...(prior.kisSnapshotId === null ? [] : [prior.kisSnapshotId]),
+  ])
+  const carried = [
+    ...(input.exchangeIds ?? []),
+    ...(storedWitnessSnapshotIds(input.evidence ?? {}) ?? []),
+  ]
+  return carried.some(id => !known.has(id))
+}
 
 const isDisposition = (value: string): value is VerificationLeadDisposition =>
   (verificationLeadDispositions as readonly string[]).includes(value)
@@ -174,20 +189,50 @@ export class VerificationLeadsRepository {
   }
 
   /**
-   * Atomically insert a lead, or merge a NEW attempt into the existing `(run, origin, operation, class, oracle)` row; a
-   * replayed attempt (all exchange ids already recorded) returns the row unchanged.
+   * Atomically write one lead: insert it, or bring its `(run, origin, operation, class, oracle)` row to these facts. A
+   * replayed attempt writes nothing; the row id and the operator disposition always survive.
    */
   upsertVerificationLead(input: VerificationLeadInput): StoredVerificationLead {
     assertLeadIdentity(input)
-    return this.source.transaction(() => this.upsertInTransaction(input), { behavior: 'immediate' })
+    return this.source.transaction(() => this.writeLead(input), { behavior: 'immediate' })
   }
 
-  private upsertInTransaction(input: VerificationLeadInput): StoredVerificationLead {
+  /**
+   * Make the run's stored leads exactly what this close admitted, in one transaction: write every admitted lead and
+   * delete each open, unsuperseded row it no longer admits (newer wire evidence refuted it). Operator triage and
+   * finding supersession are never erased. `leads` are the reviewable admitted rows, in admission order: a dismissed or
+   * superseded one is left out, and a `reverify_requested` one keeps its id and disposition.
+   */
+  reconcileRunLeads(runId: string, admitted: readonly VerificationLeadInput[]): ReconciledRunLeads {
+    for (const input of admitted) {
+      assertLeadIdentity(input)
+      if (input.runId !== runId)
+        throw new InvariantError(
+          'invariant.verification_lead_run',
+          `Lead of run ${input.runId} cannot reconcile run ${runId}.`,
+        )
+    }
+    return this.source.transaction(
+      () => {
+        const rows = admitted.map(input => this.writeLead(input))
+        const kept = new Set(rows.map(r => r.id))
+        const stale = this.listVerificationLeadsForRun(runId, { disposition: 'open' }).filter(
+          l => !kept.has(l.id),
+        )
+        for (const { id } of stale)
+          this.db.delete(verificationLeads).where(eq(verificationLeads.id, id)).run()
+        const leads = rows.filter(
+          l => l.operatorDisposition !== 'dismissed' && l.supersededByFindingId === null,
+        )
+        return { leads, retracted: stale.length }
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  private writeLead(input: VerificationLeadInput): StoredVerificationLead {
     const now = Date.now()
     const existing = this.byIdentity(input)
-    if (existing && isReplayedAttempt(fromRow(existing).exchangeIds, input.exchangeIds)) {
-      return fromRow(existing)
-    }
     const facts = {
       method: input.method.toUpperCase(),
       pathTemplate: input.pathTemplate,
@@ -196,6 +241,8 @@ export class VerificationLeadsRepository {
       ...(input.missingFact !== undefined ? { missingFact: input.missingFact } : {}),
       ...(input.witnessKind !== undefined ? { witnessKind: input.witnessKind } : {}),
       ...(input.kisSnapshotId !== undefined ? { kisSnapshotId: input.kisSnapshotId } : {}),
+      exchangeIdsJson: JSON.stringify([...new Set(input.exchangeIds ?? [])]),
+      evidenceJson: JSON.stringify(input.evidence ?? {}),
     }
     if (!existing) {
       this.db
@@ -208,8 +255,6 @@ export class VerificationLeadsRepository {
           vulnClass: input.vulnClass,
           oracle: input.oracle,
           ...facts,
-          exchangeIdsJson: JSON.stringify([...new Set(input.exchangeIds ?? [])]),
-          evidenceJson: JSON.stringify(input.evidence ?? {}),
           attemptCount: 1,
           operatorDisposition: 'open',
           createdAt: now,
@@ -217,47 +262,22 @@ export class VerificationLeadsRepository {
         })
         .run()
     } else {
-      // A repeat attempt merges exchanges/evidence and keeps the operator disposition (never reopens a triaged lead).
-      const prior = fromRow(existing)
+      const changed = (Object.keys(facts) as (keyof typeof facts)[]).some(
+        key => existing[key] !== facts[key],
+      )
+      if (!changed) return fromRow(existing)
+      const attempts = carriesNewAttempt(fromRow(existing), input) ? 1 : 0
       this.db
         .update(verificationLeads)
         .set({
           ...facts,
-          exchangeIdsJson: JSON.stringify([
-            ...new Set([...prior.exchangeIds, ...(input.exchangeIds ?? [])]),
-          ]),
-          evidenceJson: JSON.stringify({ ...prior.evidence, ...input.evidence }),
-          attemptCount: sql`${verificationLeads.attemptCount} + 1`,
+          attemptCount: sql`${verificationLeads.attemptCount} + ${attempts}`,
           updatedAt: now,
         })
         .where(eq(verificationLeads.id, existing.id))
         .run()
     }
     return fromRow(this.byIdentity(input)!)
-  }
-
-  /**
-   * Retract a write-through lead the run later exculpated (refuted) or suppressed: deletes the row only while it is
-   * still open and unsuperseded (operator triage and finding supersession are never erased). Returns the count.
-   */
-  retractVerificationLead(identity: VerificationLeadIdentity): number {
-    assertLeadIdentity(identity)
-    const t = verificationLeads
-    return this.db
-      .delete(t)
-      .where(
-        and(
-          eq(t.runId, identity.runId),
-          eq(t.origin, normalizeOrigin(identity.origin)),
-          eq(t.operationKey, identity.operationKey),
-          eq(t.vulnClass, identity.vulnClass),
-          eq(t.oracle, identity.oracle),
-          eq(t.operatorDisposition, 'open'),
-          isNull(t.supersededByFindingId),
-        ),
-      )
-      .returning({ id: t.id })
-      .all().length
   }
 
   /** Leads of one run, oldest first; superseded leads only when `includeSuperseded`. */

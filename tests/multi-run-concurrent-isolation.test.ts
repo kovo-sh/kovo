@@ -477,8 +477,9 @@ const labelsOf = (argv: readonly string[]): Record<string, string> =>
   )
 
 test('containers: concurrent boots get distinct kovo-lab-* names + run labels; reaping A leaves B untouched', async t => {
-  const ws = tempDir('kovo-multirun-lab-')
-  const scratch = join(ws, 'tmp')
+  // Short names on purpose: the lab binds AF_UNIX sockets under this TMPDIR, and Linux `sun_path` is 108 bytes.
+  const ws = tempDir('kml-')
+  const scratch = join(ws, 't')
   const repoDir = join(ws, 'repo')
   mkdirSync(scratch)
   mkdirSync(repoDir)

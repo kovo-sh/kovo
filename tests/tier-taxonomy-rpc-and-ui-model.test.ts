@@ -105,6 +105,8 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
+    premise: { scope: 'access_control', operation: 'read' },
+    intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
@@ -132,6 +134,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
           text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
       })),
+      spanClaim: { kind: 'consistent' },
     },
   })
   assert.equal(verdict.tier, 'judged')

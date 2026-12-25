@@ -283,18 +283,19 @@ export function allSetCookiesToleratedForJar(params: {
     new URL(params.url),
   )
   if (items.length !== setCookieLines.length) return false // an unparseable / empty line (fail closed)
-  if (new Set(items.map(i => i.entry.name)).size !== items.length) return false
+  if (new Set(items.map(i => i.entry.cookie.name)).size !== items.length) return false
   return items.every(item => {
     const existing = jar.cookies.get(item.entry.key)
     let sameName = 0
-    for (const c of jar.cookies.values()) if (c.name === item.entry.name) sameName += 1
+    for (const c of jar.cookies.values())
+      if (c.cookie.name === item.entry.cookie.name) sameName += 1
     return isToleratedCookieRotation({
       status: params.status,
       existingEntryKey: existing !== undefined,
       action: item.action,
       singleEntryForName: sameName === 1,
-      oldValue: existing?.value ?? '',
-      newValue: item.entry.value,
+      oldValue: existing?.cookie.value ?? '',
+      newValue: item.entry.cookie.value,
     })
   })
 }

@@ -552,8 +552,11 @@ class LabSubnetAllocator {
 
 const sharedLabSubnetAllocator = new LabSubnetAllocator()
 
-/** Docker's IPAM rejection when a requested `--subnet` collides with an existing network. */
-const SUBNET_OVERLAP_RE = /pool overlaps/i
+/**
+ * The engine's IPAM rejection when a requested `--subnet` collides with an existing network: Docker `Pool overlaps
+ * with other one`, Podman (netavark / CNI) `subnet 10.220.0.0/28 is already used on the host or by another config`.
+ */
+const SUBNET_OVERLAP_RE = /pool overlaps|(?:subnet|network) [\d./]+ is already (?:being )?used/i
 
 interface LabSubnetAllocation extends LabSubnetClaim {
   attempts: number
@@ -567,7 +570,9 @@ interface LabSubnetAllocation extends LabSubnetClaim {
  * Create the per-run `--internal` bridge on the smallest pool block that fits `serviceCount` resolved
  * compose services (plus their db-taps, the proxy, ext sidecar and sinkhole, and the bridge's reserved addresses). Overlap rejections
  * mark the block foreign and probe onward (each retry consumes distinct units, so the loop is bounded
- * by the pool); any other Docker failure releases the block and propagates.
+ * by the pool). Any other failure (an abort mid-create above all) may still have created the bridge, so it propagates
+ * with the block claimed: the caller names the bridge in its own ledger BEFORE this call, and its reaper returns the
+ * block ({@link releaseLabNetworkSubnet}) once the engine no longer holds the bridge.
  */
 export async function createLabNetworkOnSubnetSlot(input: {
   docker: (args: string[], signal?: AbortSignal) => Promise<string>
@@ -596,9 +601,9 @@ export async function createLabNetworkOnSubnetSlot(input: {
       )
     } catch (err) {
       const overlap = SUBNET_OVERLAP_RE.test(err instanceof Error ? err.message : String(err))
-      allocator.release(input.networkName, overlap)
-      if (overlap) continue
-      throw err
+      if (!overlap) throw err
+      allocator.release(input.networkName, true)
+      continue
     }
     return {
       ...claim,

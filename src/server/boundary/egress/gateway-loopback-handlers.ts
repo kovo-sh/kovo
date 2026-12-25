@@ -332,8 +332,8 @@ export async function handleLoopbackHttpRequest(
       : await validateLoopbackHttpTarget(res, targetUrl, method, policy, scopePolicy)
   if (validated === null) return
   const hop = { kind: 'request', method, url: targetUrl } as const
-  if (virtual.kind === 'not_virtual' && !(await forwardAdmitted(state, hop, validated, req.socket)))
-    return
+  const hostServed = virtual.kind === 'dial' && virtual.serves === 'host'
+  if (!hostServed && !(await forwardAdmitted(state, hop, validated, req.socket))) return
 
   const pinned = validated.addresses[0]!
   announcePinnedDial(policy, validated.url, pinned)

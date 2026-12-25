@@ -9,6 +9,7 @@
  *   GUARD      a write restriction convicts a write only; each decoy basis is a sticky acquittal;
  *   LANES      a 25-lead burst never opens more than `lanes` conversations at once.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -578,6 +579,7 @@ function passOver(
 ) {
   const recorded: string[] = []
   const summary = runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     repo,
     leads,
@@ -604,7 +606,7 @@ test('the pass: a served-only write settles only as a source review; a sensor-at
   const citations = violation.truthCitations.flatMap(bothRoles)
   const attorney = (finding: 'consistent' | 'contradicted' | 'unverifiable'): AttorneyPort => ({
     argue: async () => ({ kind: 'submitted', args: conviction({ citations }) }),
-    spanClaims: { kind: 'model', verify: async () => ({ kind: finding, detail: 'why' }) },
+    spanClaims: { verify: async () => ({ kind: finding, detail: 'why' }) },
   })
   const served = await passOver(repo, [lead], snapshot, attorney('consistent'))
   assert.deepEqual(served.summary.sourceOnly, [lead.id])
@@ -653,7 +655,7 @@ test('lanes: 25 live-effect leads never open more than 4 conversations, all are 
           }),
         }
       },
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
     }
   }
   const effects = SENSOR_SAW_MUTATION

@@ -10,7 +10,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { PlaywrightContextLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
+import type {
+  PlaywrightContextLike,
+  PlaywrightPageLike,
+} from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import { readContextStorageState } from '../src/server/boundary/auth/context-storage-state.ts'
 import type { BrowserActionOutcome } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
@@ -33,6 +36,7 @@ test('pageResponseOf mints a frozen copy of the raw capture header plane', () =>
   const rawHeaders = Object.freeze({ 'Content-Type': 'text/html', 'X-Raw': 'secret-1' })
   const raw: RawUpstreamResponse = {
     body: '<p>secret-1</p>',
+    rawBytes: Buffer.from('<p>secret-1</p>'),
     headers: rawHeaders,
     redactionSecrets: [],
   }
@@ -40,7 +44,8 @@ test('pageResponseOf mints a frozen copy of the raw capture header plane', () =>
   assert.deepEqual({ ...page.headers }, { 'Content-Type': 'text/html', 'X-Raw': 'secret-1' })
   assert.notEqual(page.headers, rawHeaders, 'the page plane is a copy, never the custody object')
   assert.ok(Object.isFrozen(page.headers))
-  assert.equal(page.body, '<p>secret-1</p>')
+  assert.deepEqual(page.body, raw.rawBytes)
+  assert.equal(page.contentType, 'text/html')
   // @ts-expect-error a raw wire bag is not the minted page-response plane
   const forged: typeof page.headers = { 'x-raw': 'v' }
   assert.equal(forged['x-raw'], 'v')
@@ -48,7 +53,8 @@ test('pageResponseOf mints a frozen copy of the raw capture header plane', () =>
 
 test('pageResponseOf falls back to the redacted exchange headers without a capture plane', () => {
   const redacted = { 'X-Raw': '[redacted]' }
-  for (const raw of [null, { body: 'b', headers: null, redactionSecrets: [] }]) {
+  const bare = { body: 'b', rawBytes: Buffer.from('b'), headers: null, redactionSecrets: [] }
+  for (const raw of [null, bare]) {
     const page = pageResponseOf(exchangeOf(redacted, 'redacted-body'), raw)
     assert.deepEqual({ ...page.headers }, redacted)
     assert.ok(Object.isFrozen(page.headers))
@@ -120,10 +126,11 @@ test('a sign-in snapshot asks for IndexedDB and names it when Playwright cannot 
       }
     },
   })
-  const full = await readContextStorageState(context(true))
+  const page = { url: () => 'about:blank' } as unknown as PlaywrightPageLike
+  const full = await readContextStorageState(context(true), page)
   assert.deepEqual(full.origins[0]?.indexedDB, [{ name: 'auth' }])
   assert.equal(warn.mock.callCount(), 0)
-  const partial = await readContextStorageState(context(false))
+  const partial = await readContextStorageState(context(false), page)
   assert.deepEqual(partial.origins[0]?.indexedDB, [])
   assert.match(String(warn.mock.calls[0]?.arguments[0]), /auth\.indexeddb\.unread/)
 })

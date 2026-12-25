@@ -23,7 +23,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '..
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
-import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { HopCustody, RuntimeForkDial, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
@@ -46,7 +46,7 @@ import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
   variesOnCredentials, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
-import { toPlaywrightSeedCookie } from './session-seed.ts'
+import { jarMirrorSecrets, mirrorJarDelta, spendsPersonaRefresh } from './session-seed.ts'
 import {
   admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
@@ -88,8 +88,8 @@ export interface WireTapContext {
   addInitScript(script: string): Promise<void>
   route(url: string, handler: (route: WireTapRoute) => Promise<void> | void): Promise<void>
   addCookies?(cookies: BrowserSeedCookie[]): Promise<void>
-  /** Playwright `BrowserContext.clearCookies`: by name (jar-deleted cookie) or all (persona auth epoch rotated). */
-  clearCookies?(filter?: { name: string }): Promise<void>
+  /** Playwright `BrowserContext.clearCookies`: one exact slot (jar-cleared cookie) or all (persona auth epoch rotated). */
+  clearCookies?(filter?: { name: string; domain: string; path: string }): Promise<void>
 }
 
 /** Canonical classifier + persona resolver, injected by `scoped-browser.ts` (keeps the import graph acyclic). */
@@ -179,6 +179,8 @@ export interface WireTapBrokerScope {
   readonly runId?: string | undefined
   readonly assignmentId?: string | undefined
   readonly traceId?: string | undefined
+  /** The one lab fork every hop dials and keys its jar under; the broker refuses any origin that fork does not serve. */
+  readonly forkDial?: RuntimeForkDial | undefined
   /** `isolated`: the hop keeps off the persona's run-scoped baseline jar (absent = that shared baseline jar). */
   readonly jarIsolation?: 'isolated'
 }
@@ -317,40 +319,22 @@ function assetScopedGrant(grant: Grant, assetOrigin: string): Grant {
 }
 
 /**
- * Non-HttpOnly cookie names the response's `Set-Cookie` touched that the broker jar no longer mirrors for this origin
- * (RFC 6265 deletion: `Max-Age<=0` / past `Expires`, as applied by `broker-jar.ts`). The page must stop observing them.
- */
-export function jarDeletedMirrorCookieNames(
-  touched: readonly { readonly name: string; readonly httpOnly: boolean }[],
-  mirrored: readonly { readonly name: string }[],
-): string[] {
-  const live = new Set(mirrored.map(cookie => cookie.name))
-  return [...new Set(touched.filter(c => !c.httpOnly && !live.has(c.name)).map(c => c.name))]
-}
-
-/**
  * Mirror non-HttpOnly session-jar cookies into the Playwright context so SPA JS (`document.cookie`, Axios XSRF
  * double-submit) observes the same values the broker sends on the wire, and clear the ones the jar just deleted (a
  * logout / auth rotation never leaves a stale cookie behind in the page). Values never leave the browser process.
  */
 async function mirrorJarCookies(
-  context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string, exchange: BrokerExchangeResult,
+  context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string,
   lease: { readonly assignmentId?: string },
 ): Promise<void> {
-  const { session, runId, sessionGroupRole, forkFromRound } = site.brokerScope
+  const { session, runId, sessionGroupRole, forkFromRound, forkDial } = site.brokerScope
   // The jar the hop actually rode: a round lease's hop is keyed under the lease's worker (`brokerLeaseOf`).
   const assignmentId = lease.assignmentId ?? site.brokerScope.assignmentId
   try {
-    const scope = { ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole, forkFromRound }
-    const cookies = site.broker.sessionCookiesForBrowser(scope, origin)
-    if (context.clearCookies) {
-      for (const name of jarDeletedMirrorCookieNames(exchange.setCookies ?? [], cookies)) await context.clearCookies({ name })
-    }
-    if (cookies.length === 0 || !context.addCookies) return
-    const mirrored = cookies.filter(c => c.value && c.value.length >= 6)
-    admitVisitSecrets(site.secrets, mirrored.map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })))
-    const seeded = cookies.flatMap(cookie => toPlaywrightSeedCookie({ ...cookie, httpOnly: false }, origin) ?? [])
-    if (seeded.length) await context.addCookies(seeded)
+    const scope = { ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole, forkFromRound, forkDial }
+    const delta = site.broker.jarRotationDeltaForBrowser(scope, origin)
+    admitVisitSecrets(site.secrets, jarMirrorSecrets(delta))
+    await mirrorJarDelta(context, delta, origin)
   } catch {
     // Best-effort mirroring: a cookie that Playwright rejects must never fail a visit.
   }
@@ -425,7 +409,7 @@ function emitJsChunk(site: WireTapSite, req: TappedRequest, exchange: Pick<Broke
  */
 interface CachedStaticChunk {
   readonly status: number
-  readonly mediaType: string
+  readonly contentType: string
   readonly headers: Record<string, string>
   readonly body: string
   readonly pageBody: string | Buffer
@@ -476,7 +460,7 @@ function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: Broker
   cache.chars += chars
   const headers = safeFulfillHeaders(page.headers)
   cache.entries.set(key.entry, {
-    status: exchange.status, mediaType: exchange.mediaType, headers, body: exchange.body, pageBody: page.body,
+    status: exchange.status, contentType: page.contentType, headers, body: exchange.body, pageBody: page.body,
     pageSecrets: page.secrets,
   })
 }
@@ -489,7 +473,7 @@ async function serveCachedStaticChunk(
   if (!hit) return false
   emitJsChunk(site, req, hit)
   admitVisitSecrets(site.secrets, hit.pageSecrets)
-  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.mediaType, body: hit.pageBody }).catch(() => undefined)
+  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.contentType, body: hit.pageBody }).catch(() => undefined)
   return true
 }
 
@@ -569,12 +553,13 @@ function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
     case 'admitted':
       return defined
     case 'guarded': {
-      const { runId, assignmentId, traceId, sessionGroupRole } = defined
+      const { runId, assignmentId, traceId, sessionGroupRole, forkDial } = defined
       return {
         ...(runId !== undefined ? { runId } : {}),
         ...(assignmentId !== undefined ? { assignmentId } : {}),
         ...(traceId !== undefined ? { traceId } : {}),
         ...(sessionGroupRole !== undefined ? { sessionGroupRole } : {}),
+        ...(forkDial !== undefined ? { forkDial } : {}),
         jarIsolation: 'isolated',
       }
     }
@@ -638,7 +623,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror; a guarded
     // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
-      await mirrorJarCookies(context, site, persona, url.origin, exchange, lease)
+      await mirrorJarCookies(context, site, persona, url.origin, lease)
     }
     if (responseBodyCeilingCut(exchange)) admitCutResponse(req.resourceType, req.url.origin, exchange, capture.raw)
     tap?.('sent', persona)
@@ -672,7 +657,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     await route.fulfill({
       status: exchange.status,
       headers: safeFulfillHeaders(page.headers, redirectTarget),
-      contentType: exchange.mediaType === 'unknown' ? 'application/octet-stream' : exchange.mediaType,
+      contentType: page.contentType,
       body: page.body,
     }).catch(() => undefined)
   } catch (err) {
@@ -748,6 +733,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
       readOperation: decision.readOnlyGraphql || (req.method === 'POST' && isReadOnlyIntent(req)),
     }).reason
   }
+  if (!denyReason && persona && spendsPersonaRefresh(grant.personas?.get(persona), req)) denyReason = 'persona_refresh_custody'
   if (denyReason) {
     deny({ kind: 'policy', code: denyReason, offGrant: !grant.canRead(url.origin) })
     grant.audit('denied', url.origin)

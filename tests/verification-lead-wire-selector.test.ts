@@ -471,7 +471,7 @@ test('predicate 5: one lead per (operation, oracle); a same-oracle object rides 
     admissible('d'),
   ])
   assert.deepEqual(
-    res.leads.map(l => [l.oracle, l.kisSnapshotId, l.alternateKisSnapshotIds]),
+    res.leads.map(l => [l.oracle, l.kisSnapshotId, l.alternateWitnesses.map(w => w.kisSnapshotId)]),
     [
       ['intra_tenant_rbac', 'a', ['c']],
       ['tenancy_canary', 'b', []],

@@ -37,6 +37,7 @@ import type { SealedBrowserExecRound } from './prove-causal-browser-exec-produce
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedAnonymousCreate } from './prove-missing-auth-settlement.ts'
 import type { ProveOobRoundAttestation } from './prove-oob-custody.ts'
+import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { SealedRoundFacts } from './prove-sealed-round-facts.ts'
 import type { TimingDoseCollection } from './prove-timing-dose-settlement.ts'
@@ -118,9 +119,10 @@ export type ArmPrepare = (ctx: RouteSettlementContext) => Promise<Preparation>
 /** The generated preparation index: an absent arm settles the round as it was recorded. */
 export type ArmPreparationIndex = Readonly<Partial<Record<SettlementArm, ArmPrepare>>>
 
-/** The finished round plus what the host prepared for it. */
+/** The finished round, what the host prepared for it, and its envelope, sealed once that preparation had ended. */
 export interface PreparedSettlementContext extends ProjectorSettlementContext {
   readonly prepared: PreparedRound
+  readonly envelope: ProofRoundEnvelope
 }
 
 /** A migrated arm's settlement (`projector/builders/<name>.ts`): synchronous, so it can neither send nor drain. */

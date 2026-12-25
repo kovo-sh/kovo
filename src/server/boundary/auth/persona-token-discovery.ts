@@ -94,7 +94,9 @@ export function discoverLoginTokenCandidates(
   const candidates = [...byValue.values()].sort(
     (a, b) =>
       Number(a.shape === 'opaque') - Number(b.shape === 'opaque') ||
-      KIND_RANK[a.kind] - KIND_RANK[b.kind],
+      KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
+      // A long opaque value may be plain data (an inline base64 image): replay the short ones first.
+      (a.shape === 'opaque' ? a.value.length - b.value.length : 0),
   )
   return { candidates, truncated }
 }
@@ -154,6 +156,8 @@ async function replaySandwich(
   if (!baseline) return { kind: 'unstable', reason: `${label} replay baseline unavailable` }
   for (const candidate of replayable) {
     const before = await probe(decoyLike(candidate), withCookieSession)
+    // RFC 6585 §5: the target refuses any bearer of this length, so this value cannot be its bearer.
+    if (before?.status === 431) continue
     if (!sameReplay(before, baseline)) {
       return {
         kind: 'unstable',

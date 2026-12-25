@@ -214,6 +214,7 @@ describe('tenancy obligation UNSAT diff relay (round result -> obligation witnes
     const out = rejectedProofOutcome({
       round: 1,
       round1: {
+        probeAdjudication: null,
         exchanges: recorded,
         mintKinds: ['victimCanary'],
         browserRoleTags: [],

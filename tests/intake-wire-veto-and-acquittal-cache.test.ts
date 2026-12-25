@@ -6,6 +6,7 @@
  *      host draw, while new evidence, a new commit or an operator re-verify earns a fresh review.
  * Store, selector, intake, runner and git intake are the real ones; only the model behind `AttorneyPort` is scripted.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -53,6 +54,7 @@ import {
 import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
 const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
@@ -190,6 +192,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
   ) => {
     const packets: AttorneyBrief[] = []
     const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
       repo: { ...repo, intakeHeadSha: opts.sha ?? repo.intakeHeadSha },
       leads: [{ ...lead, ...opts.lead }],
       snapshotOf: () => snapshot,
@@ -200,7 +203,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
           packets.push(brief)
           return { kind: 'submitted', args: verdictArgs(opts.label ?? OPEN) }
         },
-        spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+        spanClaims: SCRIPTED_SPAN_CLAIMS,
       },
       effects: WIRE_ONLY,
       personaLabelOf: () => null,
@@ -265,10 +268,7 @@ async function liveRun(t: TestContext) {
     {
       storage,
       broker,
-      backend: {
-        run: async () => assert.fail('no verifier job'),
-        openSession: async () => assert.fail('no sandbox'),
-      },
+      backend: stubWorkerBackend(),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
@@ -293,11 +293,12 @@ async function liveRun(t: TestContext) {
     }
     const review = startPostLoopReview(
       session,
+      storage.listVerificationLeadsForRun(runId),
       (s, plan, intake, wall) =>
         startTier2JudgedPass(s, plan, intake, wall, () => ({
           kind: 'bound',
           model: 'scripted',
-          port: { argue, spanClaims: { kind: 'unwired', reason: 'offline_replay' } },
+          port: { argue, spanClaims: SCRIPTED_SPAN_CLAIMS },
           close: async () => undefined,
           spendUsd: () => 0,
         })),

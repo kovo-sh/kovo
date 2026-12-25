@@ -6,6 +6,7 @@
  * password recovery (the self-read returns the owner's own canary) never confirms, through the kernel and through
  * both advertised routes.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -35,6 +36,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CASE_ID = 'c80-authenticated-self-reset-s1-fp'
@@ -114,6 +116,7 @@ function roundOf(c: IdentityBindingCase): { core: ProveHostCore; state: RoundSta
   } as unknown as ProveHostCore
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: c.claim.canary }]
   const state = {
+    hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
     canaries,
@@ -131,6 +134,7 @@ function settle(
   const { core, state } = roundOf(c)
   const counters: string[] = []
   const r = settleAuthStateMachine({
+    envelope: sealRoundEnvelope(core, state),
     core: { ...core, onCounter: (n: string) => counters.push(n) },
     state,
     input: {

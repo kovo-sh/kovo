@@ -515,7 +515,7 @@ test('a VerificationLead is never assignable to a Finding and carries no severit
     probeExchangeId: 'prb',
     witnesses: [{ kind: 'wire_probe_2xx', exchangeIds: ['prb'] }],
     kisSnapshotId: 'kis-1',
-    alternateKisSnapshotIds: [],
+    alternateWitnesses: [],
     missingFact: null,
   })
   // @ts-expect-error a lead is not a Finding

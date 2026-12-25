@@ -17,6 +17,7 @@ import {
   toTenancyExchange,
 } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import {
+  newRoundOrderClock,
   afterPreRound,
   recordHostOrder,
   roundHostOrder,
@@ -86,7 +87,7 @@ describe('c60 H0a lossless wire views', () => {
   })
 
   test('recorded seq and real host order stamps are forwarded, never renumbered', () => {
-    const state = {} as RoundState
+    const state = { hostClock: newRoundOrderClock() } as RoundState
     recordHostOrder(state, 'x7', 3, 9)
     const ex = recorded()
     assert.equal(toTenancyExchange(ex, hopCustody(ex)).seq, 7)
@@ -119,7 +120,7 @@ describe('c60 H0a lossless wire views', () => {
   })
 
   test('each order axis yields its own stamps and an undispatched hop stays unstamped', () => {
-    const state = {} as RoundState
+    const state = { hostClock: newRoundOrderClock() } as RoundState
     recordHostOrder(state, 'x7', 3, 9)
     const unstamped = { sentOrder: null, doneOrder: null }
     const shifted = (id: string) =>

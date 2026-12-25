@@ -9,8 +9,8 @@
  * (`binary_body_requires_byte_transport`) on non-UTF-8 bytes.
  *
  * Recorded exchanges carry a secret-free text transcript of the wire body (text part values verbatim for mint-handle
- * custody, binary wire bodies only as a content digest); the original wire body is kept host-side per recorded exchange
- * so host settlement replays resend the exact bytes.
+ * custody, binary wire bodies only as a content digest); the wire body itself is sealed on the exchange record
+ * (`RecordedProveExchange.wireRequestBody`), so host settlement replays resend the exact bytes.
  */
 import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
@@ -21,6 +21,11 @@ import {
   type DigestBodyObservation,
   type RecordedBody,
 } from '../../core/http/body-observation.ts'
+import { isBinaryResource } from '../../core/http/binary-resource.ts'
+import type {
+  RuntimeMultipartPart,
+  RuntimeWireBody,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
 import {
   buildMultipartBody,
@@ -29,8 +34,9 @@ import {
   decodeBodyBase64,
   ProveHttpBodyError,
   wireTextOfBytes,
-  type ProveMultipartWirePart,
 } from './prove-http-body.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { remapHostArchive } from './prove-sandbox-archive.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 import { carryScriptCall } from './unsat-callsite-table.ts'
 
@@ -38,10 +44,7 @@ import { carryScriptCall } from './unsat-callsite-table.ts'
 const MINT_HANDLE_MIN_BYTES = MINT_HANDLE_FRAME_CHARS + MINT_HANDLE_MIN_HEX
 
 /** Structured byte-transport body: exactly one of `multipartParts` / `bodyBase64` (never beside a text `body`). */
-export interface ProveWireBody {
-  readonly multipartParts?: readonly ProveMultipartWirePart[]
-  readonly bodyBase64?: string
-}
+export type ProveWireBody = RuntimeWireBody
 
 /**
  * The projected body of a request's binary carrier (`multipart` / `bodyBase64` / `Uint8Array` `body`; the caller has
@@ -116,23 +119,39 @@ export function mapProveWireBodyText(
 
 function mapEncodedBytes(base64: string, fn: (text: string) => string): string {
   const bytes = decodeBodyBase64(base64)
-  const utf8 = isUtf8(bytes)
-  const text = bytes.toString(utf8 ? 'utf8' : 'latin1')
+  const mapped = mapBytes(bytes, fn)
+  return mapped === bytes ? base64 : mapped.toString('base64')
+}
+
+/**
+ * `bytes` with its text mapped by `fn` (the same buffer when nothing changed): a host-built archive entry by entry, then
+ * rebuilt (valid CRCs, sizes and offsets at any length); other text freely; other binary bytes at equal length only.
+ */
+function mapBytes(bytes: Buffer, fn: (text: string) => string): Buffer {
+  let changed = false
+  const rebuilt = remapHostArchive(bytes, entry => {
+    const mapped = mapBytes(entry, fn)
+    changed ||= mapped !== entry
+    return mapped
+  })
+  if (rebuilt !== undefined) return changed ? rebuilt : bytes
+  const binary = isBinaryResource(bytes)
+  const text = bytes.toString(binary ? 'latin1' : 'utf8')
   const mapped = fn(text)
-  if (mapped === text) return base64
-  if (utf8) return Buffer.from(mapped, 'utf8').toString('base64')
-  // Non-UTF-8 bytes are mapped in Latin-1 space (one char per byte): every byte outside a substituted span stays
+  if (mapped === text) return bytes
+  if (!binary) return Buffer.from(mapped, 'utf8')
+  // Binary bytes are mapped in Latin-1 space (one char per byte): every byte outside a substituted span stays
   // exact, and a substitution must keep the byte length (offset tables, CRCs and length fields stay valid). Host
   // handles are byte-length-matched to their plaintext (`mintHandle`), so only a plaintext shorter than the minimum
   // handle (or a non-Latin-1 one) can still change it: that fails closed, never re-laid-out.
   if (mapped.length !== text.length || !isLatin1(mapped))
     throw new ProveHttpBodyError(
       'binary_substitution_length_mismatch',
-      `a mint handle substituted inside a binary (non-UTF-8) body changes its byte length (${text.length} -> ` +
+      `a mint handle substituted inside a binary body changes its byte length (${text.length} -> ` +
         `${Buffer.byteLength(mapped, 'utf8')} bytes): its plaintext is shorter than the ${MINT_HANDLE_MIN_BYTES}-byte ` +
         'minimum handle; send the handle in a UTF-8 text field or part instead',
     )
-  return Buffer.from(mapped, 'latin1').toString('base64')
+  return Buffer.from(mapped, 'latin1')
 }
 
 /** Every char is one Latin-1 byte (the byte-exact round-trip domain of a binary body). */
@@ -169,7 +188,7 @@ function digestLeaf(base64: string): DigestBodyObservation {
 
 /** A multipart transcript leaf by leaf: each part's text head, then its text value or its binary content's leaf. */
 function multipartObservation(
-  parts: readonly ProveMultipartWirePart[],
+  parts: readonly RuntimeMultipartPart[],
   binary: (base64: string) => RecordedBody,
 ): RecordedBody {
   return {
@@ -194,16 +213,8 @@ export function proveWireBodyTranscript(body: ProveWireBody): string {
   return renderRecordedBody(multipartObservation(body.multipartParts, digestLeaf))
 }
 
-/** Host-side wire body of each recorded exchange (settlement replays resend the exact bytes). */
-const WIRE_BODY_OF_EXCHANGE = new WeakMap<object, ProveWireBody>()
-
-export function rememberProveWireBody(exchange: object, body: ProveWireBody | undefined): void {
-  if (body) WIRE_BODY_OF_EXCHANGE.set(exchange, body)
-}
-
 /**
- * A re-tagged copy of a recorded exchange keeps its wire body (settlement replays still resend the exact bytes) and its
- * script call site (a rejection still carets the bound slot's `kovo.http` call).
+ * A re-tagged copy of a recorded exchange, with its script call site (a rejection still carets the bound slot's `kovo.http` call).
  */
 export function retagRecordedExchange<E extends { readonly roleTag?: string }>(
   ex: E,
@@ -211,14 +222,16 @@ export function retagRecordedExchange<E extends { readonly roleTag?: string }>(
 ): E {
   const { roleTag: _prior, ...rest } = ex
   const copy = (roleTag === undefined ? rest : { ...rest, roleTag }) as E
-  rememberProveWireBody(copy, WIRE_BODY_OF_EXCHANGE.get(ex))
   carryScriptCall(ex, copy)
   return copy
 }
 
 /** Replay fields of a recorded exchange: its wire body (text-mapped by `fn`), or nothing for text exchanges. */
-export function replayProveWireBody(exchange: object, fn?: (t: string) => string): ProveWireBody {
-  const body = WIRE_BODY_OF_EXCHANGE.get(exchange)
+export function replayProveWireBody(
+  exchange: Pick<RecordedProveExchange, 'wireRequestBody'>,
+  fn?: (t: string) => string,
+): ProveWireBody {
+  const body = exchange.wireRequestBody
   if (!body) return {}
   return fn ? mapProveWireBodyText(body, fn) : body
 }

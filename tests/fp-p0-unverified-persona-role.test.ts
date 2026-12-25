@@ -12,6 +12,7 @@
  * The reviewer is scripted at the external model edge: it reads ONLY the brief text and applies the stated rule. The
  * model's own obedience to the prompt is a live property this file does not measure.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -184,6 +185,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
   assert.equal(leads.length, 1, 'the served delete is admitted')
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects: SENSOR_SAW_MUTATION,
     lanes: 1,
@@ -194,7 +196,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     personaLabelOf: () => LABEL,
     record: () => undefined,
     attorney: {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         briefs.push(brief)
         return {

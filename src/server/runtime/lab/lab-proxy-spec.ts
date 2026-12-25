@@ -105,14 +105,23 @@ export const LAB_LABELS = {
 /**
  * `dev.kovo.role` values of a run's own relays a fork bridge may carry (`lab-fork-pg-peers.ts`), stamped by the host
  * at launch: the lab proxy (its `kovo-egress` sink) and the `kovo-ext` sidecar. Neither forwards to a live database.
+ * An attach run's `attach-proxy` (`fork.sock` only) never joins the live network, so it is never a peer to carry.
  */
-export const LAB_RELAY_ROLES = { proxy: 'proxy', extSidecar: 'ext-sidecar' } as const
+export const LAB_RELAY_ROLES = {
+  proxy: 'proxy',
+  extSidecar: 'ext-sidecar',
+  attachProxy: 'attach-proxy',
+} as const
 
 export const LAB_PROXY_IMAGE_ENV = 'KOVO_LAB_PROXY_IMAGE'
 export const LAB_DB_VOLUMES_ENV = 'KOVO_LAB_DB_VOLUMES'
 export const LAB_PROXY_TARGET_FILE = 'target'
 export const LAB_PROXY_SOCKET_FILE = 'proxy.sock'
 export const LAB_PROXY_DIR_PREFIX = 'kovo-lab-proxy-'
+/** The sinkhole's host stream; its deepest home is a fork's private sensor dir, `<proxyDir>/f<6>/`. */
+export const SINKHOLE_SOCKET_FILE = 'sink.sock'
+// kovo-cap: physical: AF_UNIX `sun_path` holds 108 bytes on Linux, 104 on macOS (trailing NUL included).
+export const LAB_PROXY_SOCKET_PATH_BUDGET_BYTES = 100
 const LAB_REPO_DIR_PREFIX = 'kovo-lab-repo-'
 
 /** Scratch-directory prefixes; exported so recovery/cleanup policies are unit-testable. */

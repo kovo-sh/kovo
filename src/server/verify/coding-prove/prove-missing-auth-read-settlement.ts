@@ -42,7 +42,7 @@ async function settleAnonymousRead(
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> {
   const { core, state, input, usedPlaintexts } = ctx
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const selected = selectSettlementProbe(state.exchanges, () => false)
   switch (selected.kind) {
     case 'probe':

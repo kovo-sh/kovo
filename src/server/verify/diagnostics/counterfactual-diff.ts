@@ -24,6 +24,8 @@ import {
   type KernelInputSnapshotV1, type KisCanary, type KisClaims, type KisFact, type KisKernelResult,
 } from '../replay/kernel-input-snapshot.ts'
 import { bindHostRolePremise, type HostRoleEffect } from '../leads/premise-substitution.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { causalKisVerdictOf } from '../replay/kis-causal-capsule.ts'
 import { evaluateScenarioSnapshot } from '../replay/kis-extended-capsules.ts'
 
@@ -124,19 +126,35 @@ export function evaluateSnapshot(
   s: KernelInputSnapshotV1,
   brokerCredentialFor?: (fact: KisFact) => string | null,
 ): KisReplayResult | null {
-  if (s.custody !== undefined) return null
-  // C95-S1E `causal_authz` replays the captured request through `kernel.evaluateCausalProof`, the live settlement's call.
-  if (s.causal !== undefined) {
-    const v = causalKisVerdictOf(kernel.evaluateCausalProof(hydrateCausalProofInput(s)))
-    return { ...v, rejectedBy: v.reasonCode }
+  const payload = kisPayloadOf(s)
+  switch (payload.kind) {
+    case 'host_gap':
+      return null
+    // C95-S1E `causal_authz` replays the captured request through `kernel.evaluateCausalProof`, the live settlement's call.
+    case 'causal': {
+      const v = causalKisVerdictOf(kernel.evaluateCausalProof(hydrateCausalProofInput(payload.capsule)))
+      return { ...v, rejectedBy: v.reasonCode }
+    }
+    // C103-W0-D scenario capsules (`KisScenarioFamily`) replay the exact input.
+    case 'scenario':
+      return evaluateScenarioSnapshot(kernel, payload.capsule)
+    // `header_contract` replays the re-sealed capsule through `evaluateHeaderContract`, the live settlement's evaluator.
+    case 'header_contract': {
+      const v = evaluateHeaderContract(hydrateHeaderContractInput(payload.capsule))
+      return { confirmed: v.confirmed, reasonCode: v.rejectedBy, rejectedBy: v.rejectedBy, reason: v.reason }
+    }
+    case 'exchange_facts':
+      return evaluateExchangeFacts(s, brokerCredentialFor)
+    default:
+      return assertNever(payload, 'KisPayload')
   }
-  // C103-W0-D scenario capsules (`KisScenarioFamily`) replay the exact input.
-  if (s.scenario !== undefined) return evaluateScenarioSnapshot(kernel, s)
-  // `header_contract` replays the re-sealed capsule through `evaluateHeaderContract`, the live settlement's evaluator.
-  if (s.headerContract !== undefined) {
-    const v = evaluateHeaderContract(hydrateHeaderContractInput(s))
-    return { confirmed: v.confirmed, reasonCode: v.rejectedBy, rejectedBy: v.rejectedBy, reason: v.reason }
-  }
+}
+
+/** An exchange-fact capsule re-judged by its oracle's kernel family (`null`: a legacy oracle with no offline hydrator). */
+function evaluateExchangeFacts(
+  s: KernelInputSnapshotV1,
+  brokerCredentialFor?: (fact: KisFact) => string | null,
+): KisReplayResult | null {
   const family = kernelFamilyOf(s.oracle)
   if (family === 'flow_canary') {
     const v = kernel.evaluateFlowCanary(hydrateFlowCanaryInput(s))
@@ -163,8 +181,7 @@ export function evaluateSnapshot(
  * Edited counterfactual variants on that arm replay through the non-minting `kernel.replayCounterfactualPremise`.
  */
 const isRbacReplaySnapshot = (s: KernelInputSnapshotV1): boolean =>
-  s.custody === undefined && s.causal === undefined && s.scenario === undefined
-  && s.headerContract === undefined && kernelFamilyOf(s.oracle) === 'access_control'
+  kisPayloadOf(s).kind === 'exchange_facts' && kernelFamilyOf(s.oracle) === 'access_control'
 
 /** Would the kernel confirm an edited variant? A counterfactual is telemetry, never a witnessed kernel confirmation. */
 function variantWouldConfirm(v: KernelInputSnapshotV1): boolean {

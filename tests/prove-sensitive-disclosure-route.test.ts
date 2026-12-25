@@ -126,6 +126,7 @@ function causalRound(
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1)),
     ...newRoundExecLedgers(),
+    canaries: [],
   } as unknown as RoundState
   state.deltaMints.set(SECRET_MINT.mintId, SECRET_MINT)
   return { core, state, counters, taps }

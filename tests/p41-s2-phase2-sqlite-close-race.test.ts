@@ -8,6 +8,7 @@
  *   - a close tail that outlives the drain (slow attorney teardown after an abort) still settles its run row in time;
  *   - a caller with its own bound (run delete) and a tripped kill switch still end the review at once.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -117,7 +118,7 @@ async function closingScan(
     kind: 'bound',
     model: 'scripted',
     port: {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async (_brief, signal) => {
         onArguing()
         ended = await delay(opts.argueMs, 'replied' as const, { signal }).catch(
@@ -159,9 +160,10 @@ async function closingScan(
         },
         () => undefined,
         null,
-        (s, parent) =>
+        (s, leads, parent) =>
           startPostLoopReview(
             s,
+            leads,
             (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),
             parent,
           ),

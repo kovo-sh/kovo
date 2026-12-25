@@ -397,6 +397,7 @@ async function runScenario(
     }
     const settledOf = new Map<string, string>()
     const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
       repo,
       leads,
       snapshotOf: lead => {

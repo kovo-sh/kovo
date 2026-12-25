@@ -3,6 +3,7 @@
  * fact-log wire records and judged by the untouched kernel `evaluateUniversalImpact` (in-memory fact log, real kernel,
  * zero network). Clean twins (revocation enforced, re-minted session, no-op logout) must reject (0 FP).
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -16,6 +17,7 @@ import {
   settlesTemporalSameSurface,
   settleTemporalSameSurface,
 } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const PRIVATE_BODY =
@@ -128,6 +130,7 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
+    hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),
   } as unknown as RoundState
@@ -292,6 +295,7 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const { core, state } = round(arms)
     state.bindings.params.set('flawedParameter', 'keep')
     const r = settleAuthStateMachine({
+      envelope: sealRoundEnvelope(core, state),
       core,
       state,
       input: {

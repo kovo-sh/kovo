@@ -72,6 +72,7 @@ test('a replayable probe with an absent recorded header bag replays no script he
 test('the script response header plane is minted lowercase, any-case and frozen', () => {
   const view = frameProveHttpResponse(
     {
+      method: 'GET',
       status: 302,
       origin: 'https://app.test',
       pathAndQuery: '/a',
@@ -95,6 +96,7 @@ test('frameProveHttpResponse reads an absent response header bag as empty', () =
   for (const responseHeaders of [null, undefined]) {
     const view = frameProveHttpResponse(
       {
+        method: 'GET',
         status: 200,
         origin: 'https://app.test',
         pathAndQuery: '/',
@@ -110,6 +112,7 @@ test('frameProveHttpResponse reads an absent response header bag as empty', () =
   }
   const scrubbed = frameProveHttpResponse(
     {
+      method: 'GET',
       status: 200,
       origin: 'https://app.test',
       pathAndQuery: '/',

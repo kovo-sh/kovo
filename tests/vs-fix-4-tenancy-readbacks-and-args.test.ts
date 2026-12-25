@@ -264,6 +264,7 @@ describe('VS-FIX-4 compute_expr expected roles', () => {
   // compute_expr route unresolved (no demanded tag); the `stored` row declares its `afterRead` renders.
   it('same-exchange demands no role tag; stored mode projects its registry roles', () => {
     const empty = {
+      probeAdjudication: null,
       exchanges: [],
       mintKinds: [],
       browserRoleTags: [],

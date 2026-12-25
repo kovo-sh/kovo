@@ -36,12 +36,7 @@ function custodyOf({ state, input, prepared }: PreparedSettlementContext): Timin
   // Closed union: a pre-kernel reject code not registered in `reject-codes/timing-dose.ts` is a compile error.
   const reject = (reasonCode: TimingDoseSettlementRejectCode, hint: string): TimingDoseCustody => ({
     kind: 'settled',
-    result: rejectedSettlement(
-      inferPathTemplate(input, state.exchanges),
-      reasonCode,
-      hint,
-      'timing_dose',
-    ),
+    result: rejectedSettlement(inferPathTemplate(input, state), reasonCode, hint, 'timing_dose'),
   })
   switch (collection.kind) {
     case 'gap':

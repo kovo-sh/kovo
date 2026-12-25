@@ -43,6 +43,7 @@ import {
   writeLabProxyTarget,
 } from './lab-proxy.ts'
 import type { LabConfig, LabContainerRunArgsInput, LabWritableOverlay } from './lab-proxy.ts'
+import { LAB_FORK_SOCKET_FILE } from './runtime/lab/lab-proxy-relay.ts'
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
 import {
   DEFAULT_LAB_BUILD_TIMEOUT_MS, DEFAULT_LAB_HEALTH_TIMEOUT_MS, labRunEvent, parseLabCompose, primaryDataBacking, proveLabRuntime,
@@ -239,9 +240,9 @@ export class LabRunner extends LabRunnerBase {
       if (!profile) throw new Error(`Lab run ${runId} has no launch profile to re-point its primary data.`)
       profile.primaryData = data
     },
-    clone: (runId, data, fromVolume, imageName, signal, tolerableVanishedPaths) =>
+    clone: (runId, data, fromVolume, imageName, signal, content) =>
       cloneLabPrimaryVolume({ docker: this.docker, supervisor: this.supervisor },
-        { runId, data, fromVolume, imageName, signal, tolerableVanishedPaths }),
+        { runId, data, fromVolume, imageName, signal, content }),
   }
 
   /** Per-run lab external services + resolver maps; closed on stop and stopAll. */
@@ -573,6 +574,7 @@ export class LabRunner extends LabRunnerBase {
       sanitizedRepoDir = staged.dir
       labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
       proxyDir = createLabProxyDir(params.runId, containerUser)
+      this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
       proxyContainerName = `kovo-lab-proxy-${shortRand}`
       // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
       const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE))
@@ -585,11 +587,11 @@ export class LabRunner extends LabRunnerBase {
       this.launchProfiles.set(params.runId, newLabLaunchProfile({
         fsSentinelMount: params.fsSentinelMount, bootOrigins: new Map(Object.entries(baseUrls)),
       }))
+      networkCreated = true // named ahead: an aborted `network create` may still have created it
       const subnetSlot = await createLabNetworkOnSubnetSlot({
         docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,
         extraLabelArgs: [], signal: params.signal,
       })
-      networkCreated = true
       labRunEvent(params.storage, params.runId, 'lab.network.subnet_allocated', `Lab bridge on ${subnetSlot.subnet}`, { ...subnetSlot })
       const rawProxyImage = this.env[LAB_PROXY_IMAGE_ENV]
       const proxyImage = assertSafeLabImageReference(
@@ -624,13 +626,11 @@ export class LabRunner extends LabRunnerBase {
         const sidecarPort = sidecar.internalPort ?? defaultLabDatabasePort(sidecarKind ?? 'sqlite')
         if (sidecarPort) {
           if (!sidecarKind) baseUrls[sidecar.name] = `http://${sidecar.name}:${sidecarPort}`
+          // A sidecar that stops (crash, OOM kill) rejects with its state + stdout/stderr tail before teardown.
           await waitForContainerPort(this.docker, launched.containerName, sidecarPort, {
             kind: sidecarKind,
             timeoutMs: 8_000,
             signal: params.signal,
-          }).catch(async (err: unknown) => {
-            // A sidecar that never listens (crash, OOM kill) surfaces its state + stdout/stderr tail before teardown.
-            throw params.signal?.aborted ? err : await withLabContainerExitDiagnostics(this.docker, launched.containerName, err)
           })
         }
       }
@@ -661,13 +661,12 @@ export class LabRunner extends LabRunnerBase {
         proxyDir,
         image: proxyImage,
         user: containerUser,
-        targetHost: primaryLaunched.containerName,
-        targetPort: internalPort,
+        ingress: { kind: 'live_and_forks', targetHost: primaryLaunched.containerName, targetPort: internalPort },
         ownerLabels: this.supervisor.ownerExtraLabels(),
       }), params.signal, 'relay')
       this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')
       try {
-        await waitForLabProxySocket(proxyDir, 15_000, params.signal)
+        await waitForLabProxySocket(proxyDir, [LAB_PROXY_SOCKET_FILE, LAB_FORK_SOCKET_FILE], 15_000, params.signal)
       } catch (err) {
         const status = await this.docker(
           ['inspect', '-f', '{{.State.Status}} exit={{.State.ExitCode}}', proxyContainerName],
@@ -759,6 +758,7 @@ export class LabRunner extends LabRunnerBase {
       })
       safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
+      if (proxyDir) this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, 'removed')
       this.launchProfiles.delete(params.runId)
       forgetLabProvisioning(params.runId)
       throw err

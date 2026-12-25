@@ -1,18 +1,13 @@
 /**
  * Production provider transport opts tool-bearing OpenAI-compatible requests into `parallel_tool_calls: true`
- * (the same shared `withParallelToolCalls` policy the hosted runtime wire builders use), and leaves tool-less
- * requests and the Anthropic `messages` protocol untouched.
+ * (`prepareOutboundPayload`), and leaves tool-less requests and the Anthropic `messages` protocol untouched.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
-import {
-  PARALLEL_TOOL_CALLS_FIELD,
-  acceptsParallelToolCallsField,
-  withParallelToolCalls,
-} from '../src/server/runtime/llm/parallel-tool-calls.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
+import { prepareOutboundPayload } from '../src/server/runtime/llm/provider-wire-capabilities.ts'
 
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
@@ -136,35 +131,35 @@ for (const protocol of ['chat-completions', 'responses'] as const) {
   test(`${protocol}: tool-bearing production request egresses parallel_tool_calls: true`, async () => {
     const body = await captureOutboundBody(protocol, true)
     assert.ok(Array.isArray(body.tools) && body.tools.length === 1, 'tools reach the wire')
-    assert.equal(body[PARALLEL_TOOL_CALLS_FIELD], true)
+    assert.equal(body.parallel_tool_calls, true)
   })
 
   test(`${protocol}: tool-less production request carries no parallel_tool_calls`, async () => {
     const body = await captureOutboundBody(protocol, false)
-    assert.equal(Object.hasOwn(body, PARALLEL_TOOL_CALLS_FIELD), false)
+    assert.equal(Object.hasOwn(body, 'parallel_tool_calls'), false)
   })
 }
 
-test('withParallelToolCalls: protocol scope, empty tools, explicit value, identity when unchanged', () => {
+test('parallel tool calls: protocol scope, empty tools, explicit value, own bytes when unchanged', () => {
+  const prepare = (
+    protocol: 'chat-completions' | 'responses' | 'messages',
+    payload: Record<string, unknown>,
+  ) => {
+    const raw = JSON.stringify(payload, null, 1) // a spelling JSON.stringify(payload) would not reproduce
+    const target = { endpoint: 'https://ptc.example.invalid/v1', model: 'm', protocol }
+    return { raw, wire: prepareOutboundPayload(target, { raw, payload }, payload) }
+  }
   const tooled = { model: 'm', messages: [], tools: [{ type: 'function' }] }
-  assert.deepEqual(withParallelToolCalls('chat-completions', tooled), {
-    ...tooled,
-    parallel_tool_calls: true,
-  })
-  assert.deepEqual(withParallelToolCalls('responses', tooled), {
-    ...tooled,
-    parallel_tool_calls: true,
-  })
-  assert.equal(
-    Object.hasOwn(tooled, PARALLEL_TOOL_CALLS_FIELD),
-    false,
-    'input object is not mutated',
-  )
+  for (const protocol of ['chat-completions', 'responses'] as const) {
+    const { wire } = prepare(protocol, tooled)
+    assert.deepEqual(JSON.parse(wire.body), { ...tooled, parallel_tool_calls: true })
+  }
+  assert.equal(Object.hasOwn(tooled, 'parallel_tool_calls'), false, 'input object is not mutated')
   // Anthropic `messages`: parallel tool use is the default; no `parallel_tool_calls` field exists.
-  assert.equal(acceptsParallelToolCallsField('messages'), false)
-  assert.equal(withParallelToolCalls('messages', tooled), tooled)
-  const emptyTools = { model: 'm', tools: [] }
-  assert.equal(withParallelToolCalls('chat-completions', emptyTools), emptyTools)
-  const explicit = { model: 'm', tools: [{}], parallel_tool_calls: false }
-  assert.equal(withParallelToolCalls('responses', explicit), explicit)
+  for (const { raw, wire } of [
+    prepare('messages', tooled),
+    prepare('chat-completions', { model: 'm', tools: [] }),
+    prepare('responses', { model: 'm', tools: [{}], parallel_tool_calls: false }),
+  ])
+    assert.equal(wire.body, raw)
 })

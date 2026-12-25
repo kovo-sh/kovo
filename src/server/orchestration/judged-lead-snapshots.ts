@@ -163,7 +163,7 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
   const { storage, runId } = input
   const wanted = new Set(
     input.leads.flatMap(l =>
-      l.kisSnapshotId === null ? [] : [l.kisSnapshotId, ...alternateWitnessIdsOf(l)],
+      l.kisSnapshotId === null ? [] : [l.kisSnapshotId, ...(alternateWitnessIdsOf(l) ?? [])],
     ),
   )
   let json: Map<string, string> | null = null

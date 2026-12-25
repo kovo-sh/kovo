@@ -506,7 +506,7 @@ function bodyPlane(
   if (sealedBodyText(body) === null) return gapOf('unreadable_plane')
   const declared = headers.get('content-type')
   if (declared === undefined) return undeclaredBodyPlane(body, sink)
-  const media = declared.split(';')[0]!.trim().toLowerCase()
+  const media = trimLws(declared.split(';')[0]!).toLowerCase()
   if (media === 'application/json' || media.endsWith('+json')) return jsonBodyPlane(body, sink)
   const form =
     media === 'multipart/form-data'
@@ -533,7 +533,14 @@ function trimLws(s: string): string {
   return s.slice(a, b)
 }
 
-/** The strict `;`-separated `name=value` parameters of `text` (quoted without escapes, or token values), or `null`. */
+/** Visible ASCII only: any other character outside quotes is one some servers trim or split at and others keep. */
+const isVisibleAscii = (s: string): boolean => [...s].every(c => c > ' ' && c <= '~')
+
+/**
+ * The strict `;`-separated `name=value` parameters of `text`, or `null`. Outside quotes a name or value
+ * is visible ASCII once space / tab is trimmed: a no-break space or control character left on a name is a padded repeat
+ * to a server that trims Unicode whitespace. A quoted value carries no escape.
+ */
 function strictParams(text: string): ReadonlyMap<string, string> | null {
   const out = new Map<string, string>()
   const n = text.length
@@ -544,8 +551,10 @@ function strictParams(text: string): ReadonlyMap<string, string> | null {
     if (text[i] !== ';') return null
     const eq = text.indexOf('=', i)
     if (eq < 0) return null
-    const name = trimLws(text.slice(i + 1, eq)).toLowerCase()
+    const spelled = trimLws(text.slice(i + 1, eq))
+    const name = spelled.toLowerCase()
     if (name === '' || name.includes(';') || name.includes('"') || out.has(name)) return null
+    if (!isVisibleAscii(spelled)) return null
     i = eq + 1
     let value: string
     if (text[i] === '"') {
@@ -558,7 +567,7 @@ function strictParams(text: string): ReadonlyMap<string, string> | null {
       const semi = text.indexOf(';', i)
       const end = semi < 0 ? n : semi
       value = trimLws(text.slice(i, end))
-      if (value.includes('"')) return null
+      if (value.includes('"') || !isVisibleAscii(value)) return null
       i = end
     }
     out.set(name, value)
@@ -567,8 +576,23 @@ function strictParams(text: string): ReadonlyMap<string, string> | null {
 }
 
 /**
+ * Whether `params` declare at most ONE `boundary` to every server. Beside it only a plain `charset` may stand: an extended
+ * spelling (`boundary*`, `boundary*0`) overrides it where RFC 2231 is decoded, and a substring search finds it in any other
+ * name or value. A `,` / `=` or outer space in the boundary itself ends it early on some servers.
+ */
+function soleBoundary(params: ReadonlyMap<string, string>): boolean {
+  if (!params.has('boundary')) return true
+  return [...params].every(([name, value]) => {
+    if (name !== 'boundary' && name !== 'charset') return false
+    const inner = [...value].every(c => c >= ' ' && c <= '~' && c !== ',' && c !== '=')
+    return inner && trimLws(value) === value
+  })
+}
+
+/**
  * One header value as its lower-cased first `item` and its parameters (names lower-cased, quotes dropped); `params` is
- * `null` on any parameter servers may read apart: repeated, empty, valueless, escaped or unterminated.
+ * `null` on any parameter servers may read apart: repeated, valueless, escaped, unterminated, padded with anything but
+ * space / tab, or able to name a second `boundary` ({@link soleBoundary}).
  */
 export function strictHeaderValue(value: string): {
   readonly item: string
@@ -576,9 +600,10 @@ export function strictHeaderValue(value: string): {
 } {
   const semi = value.indexOf(';')
   const end = semi < 0 ? value.length : semi
+  const params = strictParams(value.slice(end))
   return {
     item: trimLws(value.slice(0, end)).toLowerCase(),
-    params: strictParams(value.slice(end)),
+    params: params !== null && soleBoundary(params) ? params : null,
   }
 }
 
@@ -761,7 +786,7 @@ export function decodeKeyAddressSlots(req: AddressRequest): DecodedKeyAddressPla
   if (raw === null || raw.trim() === '') return decodeKeyCarriers(query, { kind: 'none' })
   if (sealedBodyText(raw) === null) return gap('unreadable_plane')
   const declared = req.headers.entries.get('content-type')
-  const media = declared?.split(';')[0]!.trim().toLowerCase()
+  const media = declared === undefined ? undefined : trimLws(declared.split(';')[0]!).toLowerCase()
   const wire = media === undefined ? parseWireJsonText(raw) : null
   const body: KeyCarrierBody | null =
     media === 'application/json' || media?.endsWith('+json') === true

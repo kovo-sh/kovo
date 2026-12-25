@@ -74,8 +74,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
     if (s.includePersona && s.personaHandle) {
       const issued = parseSetCookieHeaderEntries(s.response.headers, s.url).map(i => ({
-        ...i.entry,
-        value: i.action === 'delete' ? '' : i.entry.value,
+        name: i.entry.cookie.name,
+        value: i.action === 'delete' ? '' : i.entry.cookie.value,
+        sameSite: i.entry.cookie.sameSite,
       }))
       const records = grant.personas?.get(s.personaHandle)?.session?.bundle?.cookies
       this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', s.personaHandle, records, issued)
@@ -145,7 +146,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       records: personaHandle
         ? grant.personas?.get(personaHandle)?.session?.bundle?.cookies
         : undefined,
-      jarCookies: s.jar?.cookies.values(),
+      jarCookies: [...(s.jar?.cookies.values() ?? [])].map(entry => entry.cookie),
       reissued: personaHandle
         ? this.vaultCookieReissues.reissued(s.telemetryRunId ?? 'default', personaHandle)
         : new Set(),
@@ -175,6 +176,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       try {
         req.onRawResponse({
           body: rawBody,
+          rawBytes: response.rawBytes ?? Buffer.from(rawBody, 'utf8'),
           bodyTruncated: response.bodyTruncated === true,
           ...(response.wholeBytes !== undefined ? { wholeBytes: response.wholeBytes } : {}),
           headers: { ...rawResponseHeaders },

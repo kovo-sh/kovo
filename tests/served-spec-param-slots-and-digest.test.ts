@@ -95,7 +95,9 @@ test('a served spec publishes paramSlots after wire_index and source sightings, 
 test('a body Phase-0 already published adds no rows; another document of the target does', t => {
   const { ledger, servedSpec, published } = harness(t)
   const first = specOf('public', { '/items': { get: {} } })
-  ledger.seedServedSpecDigests([createHash('sha256').update(first).digest('hex')])
+  ledger.seedServedSpecDocuments([
+    { bodyDigest: createHash('sha256').update(first).digest('hex'), mount: '' },
+  ])
   servedSpec('/openapi.json', first)
   assert.deepEqual(discoveredOps(ledger), [])
   servedSpec('/v3/api-docs', specOf('internal', { '/audit': { delete: {} } }))

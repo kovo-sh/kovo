@@ -24,6 +24,7 @@ import {
   type Grant,
   LOOPBACK_ORIGIN_MAX_RPS_CAP,
 } from '../../../src/server/boundary/transport/broker.ts'
+import { proveGapKindOf } from '../../../src/server/core/coverage/prove-outcome-classifier.ts'
 import type {
   ProofScriptInput,
   ProofScriptOutcome,
@@ -36,7 +37,6 @@ import { bindRecordedEvidence } from '../../../src/server/verify/coding-prove/pr
 import { createCodingProveHost } from '../../../src/server/verify/coding-prove/prove-host.ts'
 import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-prove-hop.ts'
 import { attestedPersonas, proveHostTestPorts } from '../prove-host-test-ports.ts'
-import { isStructuralRejection } from '../quirk-kit/clean-stressors.ts'
 import { SCRIPT_FAILURE_CODES } from '../quirk-kit/matrix-runner.ts'
 import { SealedRunBroker } from '../sealed-run-broker.ts'
 
@@ -299,7 +299,7 @@ export type VulnVerdict = 'RECALL_CONFIRMED' | 'RECALL_PENDING' | 'RECALL_FLIPPE
 /**
  * How the clean arm's rejection relates to its restoring delta:
  *   `delta_judged`    the kernel judged the clean wire past the point the vulnerable arm reached (the vuln confirmed, or
- *                     rejected for a different reason), and the clean code is never an input-shape gate;
+ *                     rejected for a different reason): a kernel verdict, never a host stage that refused the round;
  *   `pre_delta_gate`  BOTH arms rejected with the identical code before the delta mattered (a pending wave's gap sits
  *                     upstream of the flaw). Still strict 0 FP, but vacuous for the delta: admitted only for a `pending`
  *                     vulnerable arm and surfaced by the suite so it flips to `delta_judged` with its wave.
@@ -356,9 +356,10 @@ export function judgeArchetypePair(vuln: ArmResult, clean: ArmResult): PairVerdi
     !vuln.outcome.confirmed && vuln.outcome.reasonCode === clean.outcome.reasonCode
       ? 'pre_delta_gate'
       : 'delta_judged'
-  const cleanCode = clean.outcome.reasonCode ?? ''
-  if (cleanJudgement === 'delta_judged' && isStructuralRejection(cleanCode))
-    throw new Error(`[STRUCTURAL-CLEAN] ${id}: ${cleanCode} is an input gate, not a verdict`)
+  if (cleanJudgement === 'delta_judged' && proveGapKindOf(clean.outcome) !== 'kernel_open')
+    throw new Error(
+      `[UNJUDGED-CLEAN] ${id}: no kernel verdict at ${describeOutcome(clean.outcome)}`,
+    )
   let verdict: VulnVerdict
   switch (expectation.kind) {
     case 'confirm':

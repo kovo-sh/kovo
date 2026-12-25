@@ -10,7 +10,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
@@ -118,6 +121,7 @@ function round(arms: readonly Arm[]) {
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
+    hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),
   } as unknown as RoundState

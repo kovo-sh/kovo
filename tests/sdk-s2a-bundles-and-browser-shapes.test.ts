@@ -38,7 +38,14 @@ describe('kovo.fetchPageBundles opts', () => {
     const fetchBundles = kovoFetchPageBundles(async () => {
       gets += 1
       return frameProveHttpResponse(
-        { status: 200, origin: APP, pathAndQuery: '/', responseHeaders: {}, exchangeId: 'gx-1' },
+        {
+          method: 'GET',
+          status: 200,
+          origin: APP,
+          pathAndQuery: '/',
+          responseHeaders: {},
+          exchangeId: 'gx-1',
+        },
         '<html></html>',
         t => t,
       )

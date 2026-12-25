@@ -53,6 +53,7 @@ const anonDenied = (seq = 1) =>
 describe('oracle_disagreement terminal arm detail lines', () => {
   const detail = (exchanges: readonly RecordedProveExchange[], failedStage = 'terminal_oracle') =>
     proveRejectionDetailOf({
+      probeAdjudication: null,
       result: { reasonCode: CODE, failedStage, hint: CODE },
       exchanges,
       evidence: { kind: 'unbound', reason: 'no run fact log' },
@@ -83,6 +84,7 @@ describe('oracle_disagreement terminal arm detail lines', () => {
 
   it('stays silent on another terminal reject code', () => {
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result: { reasonCode: 'publicness', failedStage: 'terminal_oracle', hint: 'x' },
       exchanges: [anonDenied(), exchange({ seq: 2, roleTag: 'probe' })],
       evidence: { kind: 'unbound', reason: 'no run fact log' },

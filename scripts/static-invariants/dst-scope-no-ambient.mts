@@ -49,6 +49,7 @@ const DST_SCOPE: readonly string[] = [
   'src/server/runtime/llm/pool-hard-failures.ts',
   'src/server/runtime/llm/provider-circuit.ts',
   'src/server/runtime/llm/provider-core-pool.ts',
+  'src/server/runtime/llm/provider-fetch-transport.ts',
   'src/server/runtime/llm/provider-stream-deadline.ts',
   'src/server/runtime/llm/provider.ts',
   'src/server/runtime/llm/retry-backoff.ts',

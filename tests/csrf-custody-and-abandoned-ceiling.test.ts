@@ -13,6 +13,7 @@
  * Defensive QA verification only: in-process fixtures, no network.
  */
 import assert from 'node:assert/strict'
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { describe, it } from 'node:test'
 
 import {
@@ -203,10 +204,13 @@ describe('broker CSRF carrier attestation', () => {
   it('binds a double-submit cookie value mirrored into the header', () => {
     const jar = makeJar()
     jar.cookies.set('XSRF-TOKEN', {
-      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, name: 'XSRF-TOKEN', value: 'ds-cookie-3' },
-      ...{ domain: 'app.test', hostOnly: true, path: '/', secure: true, httpOnly: false },
-      ...{ sameSite: 'Lax', setAt: Date.now() },
-    } as never)
+      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, setAt: Date.now() },
+      ...{ rotatedFromResponse: true, writeCount: 1 },
+      cookie: custodyCookieOfRecord({
+        ...{ name: 'XSRF-TOKEN', value: 'ds-cookie-3', domain: 'app.test', path: '/' },
+        ...{ secure: true, issuedSameSite: 'Lax' },
+      }),
+    })
     const bound = bindCsrfCarrier(
       hop(jar, {
         bind: { cookieName: 'XSRF-TOKEN' },

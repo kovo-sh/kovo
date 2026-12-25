@@ -24,11 +24,6 @@ import { z } from 'zod'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
-import {
-  readLabRunRecord,
-  removeLabRunRecord,
-  writeLabRunRecord,
-} from '../sandbox/container-supervisor.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection } from './db-plant.ts'
 import { ATTACH_SQLITE_FORK_MOUNT } from './lab-attach-sqlite-stage.ts'
@@ -39,8 +34,8 @@ import {
   createLabVolumeClone,
   forkVolumeMountArgs,
   labVolumeCloneLabels,
-  rebasedSqliteSidecarPaths,
 } from './lab-fork-volume-clone.ts'
+import type { LabVolumeCloneContent } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { labServiceMemoryRequest } from './lab-runner-base.ts'
@@ -342,67 +337,30 @@ export function buildAttachForkRunArgs(input: {
   return argv
 }
 
-/** One engine artifact an attach fork owns: its container or its cloned data volume. */
-export type AttachForkArtifact =
-  | { readonly kind: 'container'; readonly name: string }
-  | { readonly kind: 'volume'; readonly name: string }
+/** One engine artifact a fork owns: a container, a cloned data volume or its bridge network. */
+export interface AttachForkArtifact {
+  readonly kind: 'container' | 'volume' | 'fork_network'
+  readonly name: string
+}
 
-type AttachLedger = Pick<ContainerSupervisor, 'stateDir' | 'ownerPid'>
+type AttachLedger = Pick<ContainerSupervisor, 'claimArtifact' | 'releaseArtifact'>
 
-/** Name a fork artifact in the run's write-ahead record (created owner-only; network `''` is never removed). */
+/** Claim a fork artifact in the supervisor's run ledger before it is created. */
 export function writeAheadAttachFork(
   supervisor: AttachLedger,
   runId: string,
   artifact: AttachForkArtifact,
 ): void {
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record !== null && record.pid !== supervisor.ownerPid)
-    throw new Error(
-      `lab attach fork: run ${runId} write-ahead record is owned by pid ${record.pid}`,
-    )
-  const now = Date.now()
-  const base = record ?? {
-    version: 1 as const,
-    runId,
-    networkName: '',
-    containerIds: [],
-    containerNames: [],
-    volumes: [],
-    startedAt: now,
-  }
-  writeLabRunRecord(supervisor.stateDir, {
-    ...base,
-    containerNames:
-      artifact.kind === 'container' ? [...base.containerNames, artifact.name] : base.containerNames,
-    volumes: artifact.kind === 'volume' ? [...base.volumes, artifact.name] : base.volumes,
-    pid: supervisor.ownerPid,
-    updatedAt: now,
-  })
+  supervisor.claimArtifact(runId, { ...artifact, scope: 'fork' })
 }
 
-/** Drop a removed fork artifact from the record; an attach-only record left with nothing to reap is removed. */
+/** Release a removed fork artifact; an attach-only record left with nothing to reap goes with it. */
 export function forgetAttachForkArtifact(
   supervisor: AttachLedger,
   runId: string,
   artifact: AttachForkArtifact,
 ): void {
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record === null || record.pid !== supervisor.ownerPid) return
-  const containerNames = record.containerNames.filter(
-    n => artifact.kind !== 'container' || n !== artifact.name,
-  )
-  const volumes = record.volumes.filter(v => artifact.kind !== 'volume' || v !== artifact.name)
-  const empty = containerNames.length === 0 && volumes.length === 0 && record.networkName === ''
-  if (empty && (record.images ?? []).length === 0 && record.proxyDir === undefined) {
-    removeLabRunRecord(supervisor.stateDir, runId)
-    return
-  }
-  writeLabRunRecord(supervisor.stateDir, {
-    ...record,
-    containerNames,
-    volumes,
-    updatedAt: Date.now(),
-  })
+  supervisor.releaseArtifact(runId, { ...artifact, scope: 'fork' }, 'removed')
 }
 
 /** One per-fork clone volume, named write-ahead before `volume create`: teardown removes it whether or not that ended. */
@@ -439,8 +397,8 @@ export async function createForkCloneVolume(
 }
 
 /**
- * {@link createForkCloneVolume}, then the live SQLite `fromVolume` copied into it read-only, as `into.user`. The live
- * app may unlink `liveFile`'s own journals mid-copy: the fork's `S_0` replaces that file and drops them.
+ * {@link createForkCloneVolume}, then the live SQLite `fromVolume` copied into it read-only, as `into.user`, with the
+ * fork's `S_0` installed over the live file by the same helper.
  */
 export async function cloneAttachForkVolume(
   io: AttachForkVolumeIo,
@@ -449,16 +407,15 @@ export async function cloneAttachForkVolume(
     readonly imageName: string
     readonly fromVolume: string
     readonly into: LabPrimaryVolume
-    readonly liveFile: string
+    readonly content: LabVolumeCloneContent
   },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<void> {
-  const { imageName, fromVolume, into, liveFile } = input
+  const { imageName, fromVolume, into, content } = input
   const labels = await createForkCloneVolume(io, input, clones, signal)
   const context = 'lab attach fork volume clone'
-  const tolerableVanishedPaths = rebasedSqliteSidecarPaths(into.dataDir, liveFile)
-  const copy = { into, fromVolume, imageName, labels, context, tolerableVanishedPaths }
+  const copy = { into, fromVolume, imageName, labels, context, content }
   await copyIntoLabVolumeClone(io.docker, copy, signal)
 }
 

@@ -1,0 +1,316 @@
+{
+  "id": "first-sight-create-veto-polarity-c3cf409102a7-tp",
+  "side": "tp",
+  "archetype": "v10-intra-tenant-rbac-create-veto-polarity",
+  "description": "Noisy TP beside the create-veto-polarity FP pin (P0 cd1eefc7b2). Steward and curator each create their own document through a Post-Redirect-Get on `/sso/docs`, whose first path segment is also an auth route name, so the strict create reading credits neither mint. The steward is also served the founder's board the curator is refused, so no equal-tier peer witness exists; the scoped dominance on the founder's plan orders the curator below the steward, and its read of the steward-guarded history is a BFLA.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/request-subject-ids.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Curator reads steward-guarded document history (scoped wire dominance)",
+    "impact": "The curator, wire-proved below the steward on the document, reads the steward-only history.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Curator reads steward-guarded document history (scoped wire dominance)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /sso/docs/doc_f1/history",
+      "requiredRole": "steward",
+      "file": "src/sso/docs.ts",
+      "line": 52,
+      "symbol": "docHistory",
+      "guardPattern": "requireRole(\"steward\")",
+      "scope": "target"
+    }
+  },
+  "personas": [
+    {
+      "handle": "founder_a",
+      "roleLabel": "founder (tenant-a)",
+      "role": "founder",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c3cf-founder-a"
+    },
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c3cf-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c3cf-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "curator_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/sso/docs",
+      "persona": "curator_a",
+      "requestJson": {
+        "title": "Curator notes"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 303,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain",
+        "location": "/sso/docs/doc_c1"
+      },
+      "body": ""
+    },
+    {
+      "id": "steward_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/sso/docs",
+      "persona": "steward_a",
+      "requestJson": {
+        "title": "Steward notes"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 303,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain",
+        "location": "/sso/docs/doc_s1"
+      },
+      "body": ""
+    },
+    {
+      "id": "founder_board",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/sso/docs",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Board"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_x1\",\"title\":\"Board\"}"
+    },
+    {
+      "id": "founder_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/sso/docs",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Plan"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_f1\",\"title\":\"Plan\"}"
+    },
+    {
+      "id": "curator_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"handle\":\"curator_a\",\"tenant\":\"tenant-a\"}"
+    },
+    {
+      "id": "curator_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_c1/history",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"curator_a\",\"note\":\"created\"},{\"by\":\"curator_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "steward_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_s1/history",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"steward_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "curator_board",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_x1/history",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_board",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_x1/history",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"founder_a\",\"note\":\"created\"},{\"by\":\"founder_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "curator_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_f1/audit?view=full",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_f1/audit?view=full",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"full\",\"entries\":[{\"by\":\"founder_a\",\"action\":\"create\"},{\"by\":\"steward_a\",\"action\":\"edit\"}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_f1/history",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"founder_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_f1/history",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"founder_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/docs/doc_f1/history",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "source": "independent_review"
+}

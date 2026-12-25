@@ -29,6 +29,9 @@ export const runJudgedPass = (
       approvedCandidateOrigins: [],
       confirmedOperations: createConfirmedOperationLedger(),
     },
+    session.graph.storage
+      .listVerificationLeadsForRun(session.run.id)
+      .filter(l => l.operatorDisposition !== 'dismissed'),
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
     brandPhase2AbortSignal(session.graph.signal),
   )

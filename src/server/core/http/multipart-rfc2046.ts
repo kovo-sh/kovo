@@ -12,7 +12,8 @@ import { REQUEST_BODY_MAX_BYTES } from '../budgets/request-body-budget.ts'
 export interface WireMultipartHead {
   readonly name: string
   readonly filename?: string
-  readonly contentType: string
+  /** `null`: the part carries no `Content-Type` line (a plain text field, as browsers send it). */
+  readonly contentType: string | null
 }
 
 /** One part: its header fields and its exact content (text is sent as UTF-8). */
@@ -40,9 +41,10 @@ const dispositionValue = (v: string): string =>
 export function wireMultipartHead(boundary: string, part: WireMultipartHead): string {
   const filename =
     part.filename === undefined ? '' : `; filename="${dispositionValue(part.filename)}"`
+  const type = part.contentType === null ? '' : `Content-Type: ${part.contentType}\r\n`
   return (
     `--${boundary}\r\nContent-Disposition: form-data; name="${dispositionValue(part.name)}"${filename}\r\n` +
-    `Content-Type: ${part.contentType}\r\n\r\n`
+    `${type}\r\n`
   )
 }
 
@@ -57,12 +59,13 @@ export function encodeWireMultipart(
   const marker = `--${boundary}`
   const chunks: Array<string | Buffer> = []
   for (const [index, part] of parts.entries()) {
-    if (HEADER_BREAK.test(part.contentType))
+    const contentType = part.contentType ?? ''
+    if (HEADER_BREAK.test(contentType))
       return {
         ...{ kind: 'refused', reason: 'invalid_part_header' },
         detail: `the content type of multipart part ${index} holds a line break or NUL`,
       }
-    const values = [part.name, part.filename ?? '', part.contentType]
+    const values = [part.name, part.filename ?? '', contentType]
     if (part.content.includes(marker) || values.some(v => v.includes(marker)))
       return {
         ...{ kind: 'refused', reason: 'boundary_collision' },

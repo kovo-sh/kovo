@@ -13,6 +13,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 
 async function loopbackHost(t: TestContext) {
   const seen: string[] = []
+  const counters: string[] = []
   const listener = await listenDisposable(
     t,
     (req: IncomingMessage, res: ServerResponse) => {
@@ -29,6 +30,7 @@ async function loopbackHost(t: TestContext) {
     ...proveHostTestPorts(),
     runId: `after-each-sync-${randomUUID()}`,
     targetOrigin: listener.origin,
+    onCounter: name => void counters.push(name),
     personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       { id: 'bob', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
@@ -49,12 +51,12 @@ async function loopbackHost(t: TestContext) {
       }
     },
   })
-  return { host, seen }
+  return { host, seen, counters }
 }
 
 describe('kovo.sync inside afterEach rides the post-verdict sub-round', () => {
   it('keeps cleanup arms out of the settled transcript and warns on every non-2xx arm', async t => {
-    const { host, seen } = await loopbackHost(t)
+    const { host, seen, counters } = await loopbackHost(t)
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
       script: `
@@ -82,6 +84,9 @@ describe('kovo.sync inside afterEach rides the post-verdict sub-round', () => {
       ),
       ['0 DELETE /gone/a 404', '0 DELETE /gone/b 404'],
     )
+    // One cleanup sub-round, on the settled round's causal clock.
+    const shared = counters.filter(n => n === 'coding_prove.host_clock.sub_round_shared')
+    assert.equal(shared.length, 1)
   })
 
   it('a clean cleanup barrier leaves no warning and still never touches the settled transcript', async t => {

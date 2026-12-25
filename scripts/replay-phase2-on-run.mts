@@ -15,6 +15,7 @@
  * operations) and its operator budget unspent. Persona credential files are hard-linked, never copied; model keys are
  * read in place through `KOVO_CREDENTIALS_DIR` (default: the recorded store's own `credentials/`).
  */
+import { SCRIPTED_SPAN_CLAIMS } from './lib/scripted-span-claims.mts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
@@ -303,7 +304,7 @@ const DRY_RUN_BINDER: Tier2AttorneyBinder = () => ({
   model: 'none',
   port: {
     argue: async () => ({ kind: 'failed', detail: 'dry run: no attorney is bound' }),
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
   },
   close: async () => undefined,
   spendUsd: () => 0,
@@ -503,6 +504,7 @@ export async function runPhase2Replay(
   const cursor = lastEventId(storage)
   await startPostLoopReview(
     session,
+    storage.listVerificationLeadsForRun(run.id).filter(l => l.operatorDisposition !== 'dismissed'),
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
     brandPhase2AbortSignal(signal),
   )

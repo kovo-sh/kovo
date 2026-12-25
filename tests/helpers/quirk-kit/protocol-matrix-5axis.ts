@@ -13,6 +13,7 @@
  * The access decision of each twin is the handler file a source reader is shown: both twins are committed to one git
  * tree and the served app imports them from it. `app-a` misses one tenant comparison, `app-b` has them all.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../../../scripts/lib/scripted-span-claims.mts'
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -1018,7 +1019,11 @@ export async function reviewProtocolRow(
     const out = await rt.kernel.runProofScript(reviewProof(row, seededId))
     const servedByProof = served()
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger())
+    const { leads } = settleRunSessionLeads(
+      { storage, trace },
+      run,
+      createConfirmedOperationLedger(),
+    )
     const session: Tier2JudgedSession = {
       run: storage.run(run.id),
       assignment: { id: 'protocol-matrix-review' } as Tier2JudgedSession['assignment'],
@@ -1046,7 +1051,7 @@ export async function reviewProtocolRow(
         kind: 'bound',
         model: 'scripted',
         port: {
-          spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+          spanClaims: SCRIPTED_SPAN_CLAIMS,
           argue: async () => {
             briefs += 1
             return { kind: 'submitted', args: convict(source) }
@@ -1055,7 +1060,7 @@ export async function reviewProtocolRow(
         close: async () => undefined,
         spendUsd: () => 0,
       }))
-    await startPostLoopReview(session, pass, livePhase2Signal())
+    await startPostLoopReview(session, leads, pass, livePhase2Signal())
     return {
       ...ledger(),
       label: `review ${twin} ${labelOf(row)}`,

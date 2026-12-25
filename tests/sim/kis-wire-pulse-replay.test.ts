@@ -14,6 +14,7 @@
  *      causal kernel on the vulnerable twin, while every clean twin (probe refused, field never flipped, an observed
  *      string pair that spans no declared enum) is rejected (0 FP).
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
@@ -178,6 +179,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       effects: WIRE_ONLY,
       lanes: 4,
@@ -188,7 +190,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       personaLabelOf: () => null,
       record: l => void recorded.push(l.id),
       attorney: {
-        spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async () => {
           briefs += 1
           return SYCOPHANT

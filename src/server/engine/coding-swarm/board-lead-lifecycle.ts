@@ -6,15 +6,20 @@
  *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked source or wire basis
  *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route and oracle
  *
- * Every transition is one synchronous step on the host, so two workers never both win a claim. An acquittal rules out
- * one exact `(route, oracle)` pair: open leads naming the same pair retire with it, any other oracle on the route stays
- * open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
+ * Every transition is one synchronous step on the host, so two workers never both win a claim. An acquittal retires
+ * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
  * (`LEXICAL_SPAN_LIVENESS`) and no standing wire anomaly on the route; a wire basis needs host-recorded exchanges the
- * holder's own explore round sent to the route after the claim.
+ * holder's own explore round sent to the route after the claim, and never a round whose proof the kernel judged and left
+ * open (`observeProof`): that verdict refuted nothing.
  *
  * A spawned Verifier (`prover`) holds its spawn lead through the same claim, and its brief names the verbs that pull the
  * next one; an Explorer (`finder`) settles no lead, so it never holds one.
  */
+import {
+  classifyProveOutcome,
+  proveGapKindOf,
+  type ProveOutcomeEvidence,
+} from '../../core/coverage/prove-outcome-classifier.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
@@ -86,7 +91,7 @@ export interface LeadAcquittal {
   readonly route: CanonicalOperationKey
   readonly oracle: string | null
   readonly basis: LeadAcquittalBasis
-  /** Every lead this acquittal retired: `seq`, then the open leads naming the same `(route, oracle)`. */
+  /** The leads this acquittal retired: `seq` alone (a list, as the durable event's readers count it). */
   readonly retiredSeqs: readonly number[]
 }
 
@@ -186,6 +191,8 @@ function liveAnchorOf(
 export class BoardLeadLifecycle {
   private readonly leads = new Map<number, BoardLeadRow>()
   private readonly confirmations: ConfirmedEvent[] = []
+  /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
+  private readonly rejectedRounds = new Set<string>()
   private readonly count: (name: string) => void
 
   constructor(count: (name: string) => void) {
@@ -202,6 +209,17 @@ export class BoardLeadLifecycle {
       this.settle(e)
     } else if (e.kind === 'lifecycle' && e.phase === 'stopped')
       this.releaseWorkerClaims(e.workerId, e.seq)
+  }
+
+  /**
+   * Fold one settled proof of `workerId`: `rounds` are its own `p<N>` and the explore round it replayed (`--from`, `r<N>`
+   * or a peer's `w<N>:r<M>`). Only a claim the kernel judged and left open bars its rounds from a wire acquittal: an
+   * enforced control (a refusal, an empty `200 []` answer) is the negative control itself.
+   */
+  observeProof(workerId: string, rounds: readonly string[], outcome: ProveOutcomeEvidence): void {
+    if (classifyProveOutcome(outcome) !== 'open' || proveGapKindOf(outcome) !== 'kernel_open')
+      return
+    for (const r of rounds) this.rejectedRounds.add(r.includes(':') ? r : `${workerId}:${r}`)
   }
 
   /** Lead `seq` is the host's own report of a wire anomaly: source reading alone never retires it. */
@@ -294,18 +312,8 @@ export class BoardLeadLifecycle {
       return checked
     }
     const { basis } = checked
-    const twins = this.rows().filter(
-      r =>
-        oracle !== null &&
-        r.state.kind === 'open' &&
-        r.origin.kind === 'board_lead' &&
-        r.lead.route === route &&
-        r.lead.oracle === oracle,
-    )
-    for (const r of [row, ...twins])
-      this.move(r, { kind: 'acquitted', workerId, basis: basis.kind })
-    const retiredSeqs = [seq, ...twins.map(r => r.lead.seq)]
-    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, retiredSeqs }
+    this.move(row, { kind: 'acquitted', workerId, basis: basis.kind })
+    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, retiredSeqs: [seq] }
     this.count(`board.lead_acquitted_${basis.kind}`)
     host.recordAcquittal(acquittal)
     return { kind: 'acquitted', acquittal }
@@ -314,6 +322,7 @@ export class BoardLeadLifecycle {
   clear(): void {
     this.leads.clear()
     this.confirmations.length = 0
+    this.rejectedRounds.clear()
   }
 
   private sourceBasisOf(
@@ -346,6 +355,11 @@ export class BoardLeadLifecycle {
     host: BoardLeadHost,
   ) {
     const { roundId, text: summary } = offer
+    if (this.rejectedRounds.has(`${workerId}:${roundId}`))
+      return refused(
+        `the kernel judged the proof on round ${roundId} and left its claim open, so that round rules nothing out: ` +
+          'send a negative control with kovo-run and cite its [r<N>]',
+      )
     const exchanges = rowsOnRoute(host.readWire(wireCursor).rows, route).filter(
       r => r.workerId === workerId && r.roundId === roundId,
     )

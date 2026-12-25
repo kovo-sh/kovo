@@ -36,6 +36,7 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const CUT_BYTES = defaultMaxBodyBytes + 1
 const WHOLE_BYTES = 4 * 1024
@@ -103,10 +104,7 @@ function grantFor(origin: string): Grant {
 }
 
 /** A retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
-const NO_EXEC_BACKEND: WorkerBackend = {
-  run: () => Promise.reject(new Error('replay retest must not reach the worker exec boundary')),
-  openSession: () => Promise.reject(new Error('replay retest must not open a worker session')),
-}
+const NO_EXEC_BACKEND: WorkerBackend = stubWorkerBackend()
 
 /** Run the replay retest over the target with the artifact persisted in a real primed `Store`. */
 async function retestOver(t: test.TestContext, size: number) {

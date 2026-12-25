@@ -116,7 +116,7 @@ export function blindExecRoundOf({
   state,
   input,
 }: ProjectorSettlementContext): BlindExecRound {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const gap = (code: string, why: string, path = pathTemplate): BlindExecRound => ({
     kind: 'gap',
     code,

@@ -13,7 +13,7 @@
  *     `retry-backoff.ts`.
  *
  * This module is the one authoritative table. It is pure (type-only imports, no clock reads,
- * no module-level mutable state); every helper takes `now` explicitly so `ModelPool` and the
+ * no module-level mutable state); every helper takes `now` explicitly so `providerPool` and the
  * profile circuit stay deterministic under test.
  */
 import type { ProviderFailureCode } from './retry-backoff.ts'
@@ -127,12 +127,6 @@ export function resolveStatusFailureRule(status: number, policy: FailurePolicy =
   return null
 }
 
-/** True for statuses that are transport-retryable soft failures (429 and 5xx). */
-export function isTransientFailureStatus(status: number, policy: FailurePolicy = FAILURE_POLICY): boolean {
-  const rule = resolveStatusFailureRule(status, policy)
-  return Boolean(rule && rule.retryable && !rule.hard)
-}
-
 /** Clamp a provider `Retry-After` / burst hint into the bounded rate-limit cooldown window. */
 export function clampRateLimitCooldownMs(
   retryAfterMs: number | null | undefined,
@@ -193,7 +187,7 @@ export function decideProfileCooldown(input: ProfileCooldownInput, policy: Failu
 }
 
 /**
- * Pool-local cooldown handed off with a typed in-flight failure (`ModelPool.noteFailure`): hard ->
+ * Pool-local cooldown handed off with a typed in-flight failure (`providerPool`): hard ->
  * long circuit, rate-limited -> clamped `Retry-After`, other soft failures -> none (the persisted
  * streak circuit decides).
  */

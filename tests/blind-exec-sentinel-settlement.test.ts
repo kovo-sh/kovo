@@ -32,7 +32,10 @@ import {
   roundMintApi,
 } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 
@@ -217,6 +220,7 @@ function hostCore(port: ProveHostCore['fsSentinels']): ProveHostCore {
 
 function roundState(): RoundState {
   return {
+    ...newRoundExecLedgers(),
     ...{ round: 1, explore: true, mints: new Map(), canaries: [], mathChallenges: [] },
     ...{ booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [] },
     ...{ seq: 10, notes: new Map(), session: 'blind-exec-settlement' },

@@ -4,6 +4,7 @@
  * (operator-recorded storageState) authentication with auto-refresh.
  */
 
+import { playwrightStorageStateOf } from '../custody/session-snapshot-codec.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
@@ -22,7 +23,7 @@ import {
 import {
   isPersonaRevoked,
   personaRevocationEpoch,
-  readBrowserSessionCredentialFile,
+  readPersonaCapture,
   revokePersona,
 } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
@@ -440,7 +441,7 @@ export async function browserSessionLoginStrategy(
         // stop must still tear Chromium down (page -> context -> browser) instead of leaving a navigation running.
         const ksBound = deps.killSwitch.bindSignal(flight.signal, effectiveTenantId)
         try {
-          const { bundle } = readBrowserSessionCredentialFile(persona.secretPath!)
+          const { capture } = readPersonaCapture(persona.secretPath!)
           const { scopePolicy, modifiedPaths } = deps.resolveBrowserRefresherHostInputs(
             storage,
             projectId,
@@ -451,7 +452,7 @@ export async function browserSessionLoginStrategy(
           const revocationEpoch = personaRevocationEpoch(revocationRunKey, persona.id)
           throwIfRefreshAborted(flight.signal, 'before replaying the stored storageState')
           const refreshed = await refreshBrowserSession({
-            storageState: bundle.storageState,
+            storageState: playwrightStorageStateOf(capture),
             targetOrigin,
             originAllowlist: persona.originAllowlist,
             ...(approvedIdpOrigins && approvedIdpOrigins.length > 0
@@ -465,18 +466,17 @@ export async function browserSessionLoginStrategy(
             verifyPathModifiedByRun: false,
             ...(explicitVerifyPath !== undefined ? { verifyPath: explicitVerifyPath } : {}),
             loginUrl: config.loginUrl,
-            livenessCalibration: bundle.livenessCalibration,
-            custodyManifest: bundle.custodyManifest,
+            livenessCalibration: capture.livenessCalibration ?? undefined,
+            custodyManifest: capture.custodyManifest ?? undefined,
             allowLocalLab,
-            priorObservedHeaders: bundle.observedHeaders,
-            priorObservedHeadersByOrigin: bundle.observedHeadersByOrigin,
-            ...(persist ? { persistBundlePath: persona.secretPath! } : {}),
+            priorObservedHeaders: capture.observedHeaders,
+            priorObservedHeadersByOrigin: capture.observedHeadersByOrigin,
+            ...(persist ? { persistCredentialPath: persona.secretPath! } : {}),
             isRevoked: () => isPersonaRevoked(revocationRunKey, persona.id, revocationEpoch),
             signal: ksBound.signal,
             ...(deps.launchBrowserSession ? { launchBrowser: deps.launchBrowserSession } : {}),
             resolveHost: deps.resolveHost,
           })
-          deps.finishSession(persona.sessionPath, refreshed.session, persist)
           return refreshed
         } catch (err) {
           if (err instanceof KillSwitchTrippedError) throw err
@@ -510,7 +510,7 @@ export async function browserSessionLoginStrategy(
     resolveRefreshCadence('browser_session', {
       credentials: [
         ...Object.values(initial.observedHeaders),
-        ...initial.bundle.storageState.cookies.map(cookie => cookie.value),
+        ...initial.capture.cookies.map(cookie => cookie.value),
       ],
       configuredSec: config.refreshIntervalSec,
       nowMs: Date.now(),

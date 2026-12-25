@@ -47,6 +47,7 @@ import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import type { KernelInputSnapshotV1, KisPersona } from '../replay/kernel-input-snapshot.ts'
+import { kisLosslessPathOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import {
   reviewerFactsOf,
@@ -343,7 +344,7 @@ export function probeObjectSiblingDenied(
 ): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || isAnonymousKisFact(snapshot, probe)) return false
-  const probed = requestObjectOf(lead.pathTemplate, probe.path, probe.query)
+  const probed = requestObjectOf(lead.pathTemplate, kisLosslessPathOf(probe), probe.query)
   return observedDenials.some(
     d =>
       d.refused.persona.handle === probe.actorPersona &&
@@ -382,7 +383,7 @@ function selectDenials(
     const tenant = p.tenantRef ?? personas.get(p.handle)?.tenantRef ?? null
     return actorTenant !== null && tenant === actorTenant
   }
-  const probed = requestObjectOf(lead.pathTemplate, probe.path, probe.query)
+  const probed = requestObjectOf(lead.pathTemplate, kisLosslessPathOf(probe), probe.query)
   const best = new Map<string, { readonly pick: SelectedDenial; readonly shared: number }>()
   for (const d of observedDenials) {
     const { persona, status } = d.refused
@@ -409,7 +410,7 @@ function selectDenials(
  * redacts on the encoded target.
  */
 const requestTargetOf = (f: ReviewerFact): string => {
-  const pairs = Object.entries(f.query ?? {}).map(
+  const pairs = kisQueryPairsOf(f).map(
     ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`,
   )
   return pairs.length === 0 ? f.path : `${f.path}?${pairs.join('&')}`

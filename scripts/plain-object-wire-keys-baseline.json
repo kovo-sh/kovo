@@ -34,15 +34,6 @@
     ],
     "src/server/boundary/auth/persona-auth-cookies.ts": [
       {
-        "symbol": "buildImportedBundle",
-        "binding": "storageByOrigin",
-        "uses": [
-          "storageByOrigin[origin] =",
-          "storageByOrigin[primaryOrigin]",
-          "storageByOrigin[storageOrigins[0]]"
-        ]
-      },
-      {
         "symbol": "captureStorageSnapshot.captured.read",
         "binding": "values",
         "uses": [
@@ -114,18 +105,6 @@
         "uses": [
           "headers[name] =",
           "headers[primaryName] ="
-        ]
-      }
-    ],
-    "src/server/boundary/custody/vault-browser-session.ts": [
-      {
-        "symbol": "buildSessionFromBrowserBundle",
-        "binding": "storageByOrigin",
-        "uses": [
-          "storageByOrigin[originEntry.origin]",
-          "storageByOrigin[originEntry.origin] =",
-          "storageByOrigin[primaryOrigin.origin]",
-          "storageByOrigin[storageOrigins[0]]"
         ]
       }
     ],

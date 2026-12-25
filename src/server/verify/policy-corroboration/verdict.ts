@@ -4,10 +4,10 @@
  * A Judged assessment is advisory corroboration, never wire proof: it never mints a Tier 1 Proven / `CONFIRMED`
  * finding, and its CI exit policy is the literal type `0` on every variant (a non-zero exit is a `tsc` error). The host
  * mints `judged` iff ALL of:
- *   - the reply chose `EXPLICIT_RESTRICTION_VIOLATED` from the per-call label permutation it was offered;
- *   - its `steelmanDefense` (written before the label) is non-empty after trimming;
- *   - it cites >= 1 span and EVERY cited span resolved at the run's pinned intake commit (`git show`) onto executable
- *     source (span-attestor);
+ *   - the shared conviction gate held (`reviewer-reply.ts#settleAdjudicatedConviction`, the same one Tier 3 mints
+ *     behind): the convicting label and fact tuple, a non-blank case and steelman, >= 1 cited span with EVERY one
+ *     resolved at the run's pinned intake commit onto executable source, a verified `restriction` span for an
+ *     access-control class, and a `consistent` span-claim check;
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
  *     (`served_only`) never mints one, whatever the reviewer concluded.
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
@@ -15,20 +15,23 @@
 import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { replyGapOf, type AttorneyOutcome, type ReplyGapReason } from './reviewer-reply.ts'
+import {
+  settleAdjudicatedConviction,
+  type AdjudicatedOutcome,
+  type ConvictionGapReason,
+} from './reviewer-reply.ts'
 import type { CitedSpan } from './span-attestor.ts'
 import type {
   LiveEffectWitness,
   ThinWireRefusalReason,
   ThinWireSettlement,
 } from './thin-wire-effect.ts'
-import type { SourceReviewFacts } from './verdict-facts-shared.ts'
+import type { ReviewPremise, SourceReviewFacts } from './verdict-facts-shared.ts'
 
 export { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 export {
   DEFENSE_ATTORNEY_LABELS,
-  replyGapOf,
-  type AttorneyOutcome,
+  type AdjudicatedOutcome,
   type DefenseAttorneyLabel,
   type DefenseAttorneyReply,
   type LabelPermutation,
@@ -60,11 +63,7 @@ export type JudgedAssessment = PolicyCorroboratedVerdict<JudgedAssessmentFacts>
 export type AbstainReason =
   | 'attorney_failed'
   | 'malformed_reply'
-  | ReplyGapReason
-  /** The fresh-context check found the argued facts contradicted by the cited lines or the probe. */
-  | 'span_claim_mismatch'
-  /** That check returned no usable report. */
-  | 'span_claim_check_failed'
+  | ConvictionGapReason
   /** The probe left no live effect: only a source review (Tier 3) may argue it. */
   | 'effect_served_only'
   | ThinWireRefusalReason
@@ -83,7 +82,11 @@ export type Tier2Assessment = JudgedAssessment | AbstainAssessment
 export interface SettleInput {
   readonly operation: string
   readonly packetSha256: string
-  readonly outcome: AttorneyOutcome
+  readonly outcome: AdjudicatedOutcome
+  /** What the host fixed about the review: the class's fact scope and the decoded request. */
+  readonly premise: ReviewPremise
+  /** The pinned intake commit every cited span must have been read at. */
+  readonly intakeCommitSha: string
   /** The `$0` thin wire over the witness snapshot: only a `live_effect` can settle `judged`. */
   readonly thinWire: ThinWireSettlement
 }
@@ -109,7 +112,7 @@ export function thinWireGapOf(
 
 /** The deterministic host gate (pure): `judged` only on the full conjunction in the module comment. */
 export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
-  const { operation, packetSha256, outcome } = input
+  const { operation, packetSha256, outcome, premise, intakeCommitSha, thinWire } = input
   const abstain = (reason: AbstainReason, detail: string): AbstainAssessment => ({
     tier: 'abstain',
     ciExitPolicy: 0,
@@ -126,19 +129,24 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     case 'replied':
       break
     default:
-      return assertNever(outcome, 'AttorneyOutcome')
+      return assertNever(outcome, 'AdjudicatedOutcome')
   }
-  const { reply, checks } = outcome
-  const settled = replyGapOf(reply, checks)
+  const { reply, checks, spanClaim } = outcome
+  const conviction = settleAdjudicatedConviction({
+    reply,
+    checks,
+    premise,
+    intakeCommitSha,
+    spanClaim,
+  })
   // An acquittal keeps its own reason: the reviewer's answer outranks the wire's silence.
-  if (reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' && 'reason' in settled)
-    return abstain(settled.reason, settled.detail)
-  const { thinWire } = input
+  if (reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' && conviction.kind === 'gap')
+    return abstain(conviction.reason, conviction.detail)
   if (thinWire.kind !== 'live_effect') {
     const gap = thinWireGapOf(thinWire)
     return abstain(gap.reason, gap.detail)
   }
-  if ('reason' in settled) return abstain(settled.reason, settled.detail)
+  if (conviction.kind === 'gap') return abstain(conviction.reason, conviction.detail)
   // The single mint of the Tier 2 brand, reached only after the full conjunction above held (the literal is typed
   // first, so a missing or misspelled fact is a `tsc` error rather than hidden by the brand assertion).
   const judged: JudgedAssessmentFacts & Pick<JudgedAssessment, 'tier' | 'ciExitPolicy'> = {
@@ -154,7 +162,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     restrictionBasis: reply.restrictionBasis,
     requirementBasis: reply.requirementBasis,
     steelmanDefense: reply.steelmanDefense,
-    citedSpans: settled.verified,
+    citedSpans: conviction.spans,
     effect: thinWire.effect,
     packetSha256,
   }

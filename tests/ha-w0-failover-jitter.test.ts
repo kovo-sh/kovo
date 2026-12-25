@@ -4,7 +4,7 @@
  *   - a queued backup no longer clamps a reasoning-tier turn to the fast 10-18s switch window; each tier's window comes
  *     from `PROVIDER_FAILOVER_WINDOW_BOUNDS` and stays at or under that tier's last-candidate watchdog;
  *   - `computeProviderRetryBackoffMs` draws floored full jitter in `[baseMs, cap]` from the injected `random`;
- *   - `spreadSiblingWakeMs` wakes parked pool calls staggered past `recoversAtMs`, within the remaining wait budget.
+ *   - `planSiblingCooldownWait` wakes parked pool calls staggered past `recoversAtMs`, within the remaining wait budget.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -23,7 +23,7 @@ import { FAILURE_POLICY } from '../src/server/runtime/llm/failure-policy.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   computeProviderRetryBackoffMs,
-  spreadSiblingWakeMs,
+  planSiblingCooldownWait,
 } from '../src/server/runtime/llm/retry-backoff.ts'
 
 const { tiers } = PROVIDER_FAILOVER_WINDOW_BOUNDS
@@ -170,31 +170,46 @@ describe('jittered transport retry backoff', () => {
 describe('spread sibling cooldown wake-ups', () => {
   const { maxTotalWaitMs, wakeSpreadMaxMs, wakeSpreadFraction } = LLM_POOL_COOLDOWN_WAIT_BOUNDS
 
+  const wakeMs = (recoversInMs: number, budgetLeftMs: number, random: () => number) =>
+    planSiblingCooldownWait({ siblings: [{ profileId: 'p', recoversInMs }], budgetLeftMs, random })
+      ?.waitMs ?? null
+
+  test('waits for the soonest sibling, and only when it recovers in budget', () => {
+    const siblings = [
+      { profileId: 'slow', recoversInMs: 9_000 },
+      { profileId: 'soon', recoversInMs: 4_000 },
+      { profileId: 'tied', recoversInMs: 4_000 },
+    ]
+    const plan = (budgetLeftMs: number) =>
+      planSiblingCooldownWait({ siblings, budgetLeftMs, random: () => 0 })
+    assert.deepEqual(plan(4_000), { profileId: 'soon', recoversInMs: 4_000, waitMs: 4_000 })
+    assert.equal(plan(3_999), null)
+    assert.equal(
+      planSiblingCooldownWait({ siblings: [], budgetLeftMs: 60_000, random: () => 0 }),
+      null,
+    )
+  })
+
   test('parked calls wake staggered past recoversAtMs, never before it', () => {
     const waitMs = 8_000
     const random = seq(0, 0.25, 0.5, 0.75, 0.999)
-    const wakes = Array.from({ length: 5 }, () =>
-      spreadSiblingWakeMs({ waitMs, budgetLeftMs: maxTotalWaitMs, random }),
-    )
+    const wakes = Array.from({ length: 5 }, () => wakeMs(waitMs, maxTotalWaitMs, random) ?? -1)
     assert.equal(new Set(wakes).size, 5, `distinct wakes: ${wakes.join(',')}`)
     for (const w of wakes) assert.ok(w >= waitMs && w < waitMs + wakeSpreadMaxMs, String(w))
   })
 
   test('the spread scales with short waits and never exceeds the remaining wait budget', () => {
-    assert.ok(
-      spreadSiblingWakeMs({ waitMs: 40, budgetLeftMs: maxTotalWaitMs, random: () => 1 }) <=
-        40 + 40 * wakeSpreadFraction,
-    )
+    assert.ok((wakeMs(40, maxTotalWaitMs, () => 1) ?? Infinity) <= 40 + 40 * wakeSpreadFraction)
     assert.equal(
-      spreadSiblingWakeMs({ waitMs: 5_000, budgetLeftMs: 5_200, random: () => 1 }),
+      wakeMs(5_000, 5_200, () => 1),
       5_200,
     )
     assert.equal(
-      spreadSiblingWakeMs({ waitMs: 5_000, budgetLeftMs: 5_000, random: () => 1 }),
+      wakeMs(5_000, 5_000, () => 1),
       5_000,
     )
     assert.equal(
-      spreadSiblingWakeMs({ waitMs: 0, budgetLeftMs: maxTotalWaitMs, random: () => 1 }),
+      wakeMs(0, maxTotalWaitMs, () => 1),
       0,
     )
   })

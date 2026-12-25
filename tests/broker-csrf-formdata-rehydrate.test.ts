@@ -28,7 +28,14 @@ const placeholder = (session: string, value: string): string =>
 function makeJar(session: string, token: string | null): SessionJar {
   const jar: SessionJar = {
     ...{ jarKey: `jk-${session}`, assignmentKey: 'ak', runId: 'default', assignmentId: 'a1' },
-    ...{ role: 'probe', session, scopeRevision: 0, cookies: new Map(), csrfTokens: new Map() },
+    ...{
+      role: 'probe',
+      session,
+      scopeRevision: 0,
+      cookies: new Map(),
+      cleared: new Map(),
+      csrfTokens: new Map(),
+    },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
     ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
     ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },

@@ -13,7 +13,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   proveWireBodyRequestText,
-  rememberProveWireBody,
   type ProveWireBody,
 } from '../src/server/verify/coding-prove/prove-wire-body.ts'
 
@@ -110,8 +109,11 @@ describe('prove rejection trace: form field keys in sent:[…]', () => {
         },
       ],
     }
-    const ex: RecordedProveExchange = { ...base, requestBody: proveWireBodyRequestText(wire) }
-    rememberProveWireBody(ex, wire)
+    const ex: RecordedProveExchange = {
+      ...base,
+      requestBody: proveWireBodyRequestText(wire),
+      wireRequestBody: wire,
+    }
     assert.equal(sentOf(ex), 'draft,caption,upload')
   })
 

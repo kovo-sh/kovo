@@ -10,6 +10,7 @@
  * The settlement routes an explicit `identity_binding` call (the advertised `auth_state_machine` mode) to the
  * identity-binding kernel, with the host canary ledger (`mintedCanaries`) in the fact graph.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -37,6 +38,7 @@ import { roundMintedCanaries } from '../src/server/verify/coding-prove/prove-fac
 import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const C = 'kovo_c55k2_5d2e8b1f7a3c9e60'
@@ -472,6 +474,7 @@ function round(
   })
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: C }]
   const state = {
+    hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
     canaries,
@@ -521,6 +524,7 @@ const HOPS: readonly Hop[] = [
 const settle = (hops: readonly Hop[], factLog?: HostFactLog) => {
   const { core, state } = round(hops, factLog)
   const r = settleAuthStateMachine({
+    envelope: sealRoundEnvelope(core, state),
     core,
     state,
     input: { oracle: 'identity_binding', script: '' },
@@ -561,6 +565,7 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
       [settle(HOPS, custodyLog([])), 'principal_custody_unattested'],
       [
         settleAuthStateMachine({
+          envelope: sealRoundEnvelope(core, unbound.state),
           core,
           state: unbound.state,
           input: { oracle: 'identity_binding', script: '' },

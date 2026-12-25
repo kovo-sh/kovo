@@ -10,9 +10,9 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   newHardenedBrowserContext,
 } from '../browser/launch.ts'
-import { normalizeBrowserStorageBundle, normalizePlaywrightStorageState } from '../custody/vault.ts'
+import { decodeCapture, normalizePlaywrightStorageState } from '../custody/vault.ts'
 import { readContextStorageState } from './context-storage-state.ts'
-import type { BrowserStorageBundle, PlaywrightStorageState } from '../custody/vault.ts'
+import type { CaptureSnapshot, PlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
@@ -49,7 +49,7 @@ import type {
   PlaywrightPageLike,
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
-import { fingerprintLoginShell, storageStateTokenCandidates } from './session-liveness.ts'
+import { fingerprintLoginShell } from './session-liveness.ts'
 import { attestIssuedSameSite } from './issued-same-site.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
@@ -196,7 +196,7 @@ function buildCapturedBrowserBundle(
   headersByOrigin: AuthWireObservation['headersByOrigin'],
   custodyManifest: ObservedCustodyManifest,
   livenessCalibration?: BrowserLivenessCalibration,
-): BrowserStorageBundle {
+): CaptureSnapshot {
   // H-8 credential isolation: extract observed auth headers ONLY from first-party app origins
   // (never from external IdP origins), preferring `verifyOrigin` last so it wins.
   const appHeaderOrder = [
@@ -207,11 +207,9 @@ function buildCapturedBrowserBundle(
     headersByOrigin,
     appHeaderOrder,
     meta.verifyOrigin,
-    () =>
-      storageStateTokenCandidates(storageState, new Set<string>(meta.capturedAppOrigins))[0]
-        ?.value ?? null,
+    storageState,
   )
-  return normalizeBrowserStorageBundle(
+  return decodeCapture(
     {
       v: 1,
       kind: 'browser_session',
@@ -584,11 +582,11 @@ export async function runInteractiveLoginCapture(
       emit({ type: 'url', url: lastKnownUrl })
       return { url: lastKnownUrl }
     },
-    async completeCapture(): Promise<BrowserStorageBundle> {
+    async completeCapture(): Promise<CaptureSnapshot> {
       assertActive()
       state = 'completed'
       try {
-        const rawState = await readContextStorageState(context)
+        const rawState = await readContextStorageState(context, page)
         const capture = await observer.settleCustody()
         const jar = normalizePlaywrightStorageState(rawState)
         const storageState = {

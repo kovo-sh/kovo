@@ -3,10 +3,10 @@
  * header-ceiling truncation signal. `projectExchangeResult` (`broker-exchange-projection.ts`) is the single caller that
  * projects the Wave-0 reader fields (`rawBytes`, `locationCount`, `headerTruncated`) onto `BrokerExchangeResult`.
  */
-import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
+import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeHostAddedOriginLine,
@@ -264,18 +264,6 @@ export type ResponseBodyCustody =
 const EXACT_SECRET_MIN_CHARS = 4
 
 const sha256Hex = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
-
-/**
- * WHATWG MIME Sniffing "binary data byte" (0x00-0x08, 0x0B, 0x0E-0x1A, 0x1C-0x1F): a resource carrying one is a binary
- * resource, never text, even when its octets happen to be well-formed UTF-8 (a tar of text files, a stored ZIP).
- */
-const isBinaryDataByte = (c: number): boolean =>
-  c <= 0x08 || c === 0x0b || (c >= 0x0e && c <= 0x1a) || (c >= 0x1c && c <= 0x1f)
-function isBinaryResource(bytes: Buffer): boolean {
-  if (!isUtf8(bytes)) return true
-  for (const c of bytes) if (isBinaryDataByte(c)) return true
-  return false
-}
 
 /**
  * M1 lossless binary custody. Text bytes (well-formed UTF-8 with no binary data byte) keep the redacted-text digest and

@@ -8,6 +8,7 @@
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
  */
+import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -30,7 +31,6 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import {
-  ALTERNATE_WITNESSES_EVIDENCE_KEY,
   runTier2JudgedPass,
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -55,6 +55,7 @@ import {
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
@@ -85,7 +86,6 @@ const verdictArgs = (label: string, scope: string, cites: readonly Cite[]) => {
   }
 }
 const CONSISTENT: AttorneyPort['spanClaims'] = {
-  kind: 'model',
   verify: async () => ({ kind: 'consistent' }),
 }
 
@@ -111,6 +111,7 @@ async function siblingRun(
   const route = `${sealed.method} ${sealed.pathTemplate}`
   const argued: string[] = []
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     repo: await stageAppRepo(item.app, dir),
     leads: [sibling, sealed],
     snapshotOf: l => (l.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live),
@@ -211,13 +212,14 @@ test('the attorney pass reviews and stores the served alternate of a refused own
     const [own, ...alternates] = Object.keys(snapshots)
     const recorded: (string | null)[] = []
     const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
       repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
       leads: [
         {
           ...stored,
           admitClass: 'premise_gap',
           kisSnapshotId: own!,
-          evidence: { ...stored.evidence, [ALTERNATE_WITNESSES_EVIDENCE_KEY]: alternates },
+          evidence: { [LEGACY_ALTERNATE_WITNESSES_KEY]: alternates },
         },
       ],
       snapshotOf: l => snapshots[l.kisSnapshotId ?? ''] ?? null,
@@ -374,10 +376,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
     {
       storage,
       broker,
-      backend: {
-        run: async () => assert.fail('no verifier job'),
-        openSession: async () => assert.fail('no sandbox'),
-      },
+      backend: stubWorkerBackend(),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
@@ -414,6 +413,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
   const cite = { path: 'src/docs.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
+    storage.listVerificationLeadsForRun(runId),
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',

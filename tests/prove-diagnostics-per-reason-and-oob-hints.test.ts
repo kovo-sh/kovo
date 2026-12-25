@@ -85,6 +85,7 @@ describe('landed-write rejection on a cross-tenant tenancy claim', () => {
   })
   it('the tenancy rejection carries its reason and stage, never the credential', () => {
     const tenancyRound = {
+      probeAdjudication: null,
       exchanges: [
         ex({ exchangeId: 'hx-s', seq: 0, method: 'POST', roleTag: 'victimSetup' }),
         before,
@@ -123,6 +124,7 @@ describe('a rejection names its reason and stage as structured fields (no per-re
     rejectedProofOutcome({
       round: 1,
       round1: {
+        probeAdjudication: null,
         exchanges: [setup, probe],
         mintKinds,
         browserRoleTags: [],

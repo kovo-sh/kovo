@@ -1,5 +1,5 @@
 /** The Tier 2 Judged attorney's plain sandbox shell: its `bash` arguments and one command's run (`run-session-judged.ts`). */
-import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
+import type { RuntimeSandboxPort } from '../core/ports/kovo-scan-runtime.ts'
 import { renderSandboxResult, shellTimeoutMsOf } from '../engine/coding-swarm/tool-surface.ts'
 
 /** The attorney `bash` call's parsed command line, or the tool-result text of a malformed call. */
@@ -17,7 +17,7 @@ export function attorneyCommandOf(rawArguments: string): { readonly command: str
 
 /** One sandbox command started at `nowMs`; a sandbox fault is the tool result (never a throw). */
 export async function runSandboxCommand(
-  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
+  sandbox: RuntimeSandboxPort,
   command: string,
   nowMs: number,
 ): Promise<string> {

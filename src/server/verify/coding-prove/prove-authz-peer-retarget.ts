@@ -79,7 +79,7 @@ export async function settleTenantWideRbac(
     memberAlive: memberAliveProbeOf(core, state),
     smallDomainK6: (claim: CausalDeltaClaim) => armRbacSmallDomainK6(core, state, claim),
   }
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const marker = settlementMarkerMintOf(state.canaries, state.exchanges)
   const judge = await settleProveIntraTenantRbac(
     plan,

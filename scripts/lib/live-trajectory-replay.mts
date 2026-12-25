@@ -19,6 +19,7 @@
  * are `kovo.kis-replay-row/v1` rows or `proof_gt_cassette_v1` cassettes. Every unreadable / truncated / malformed row
  * counts in `unreadableSnapshots` (by reason) and every unreadable input file lands in `inputErrors`.
  */
+import { SCRIPTED_SPAN_CLAIMS } from './scripted-span-claims.mts'
 import { NO_SOURCE_FACTS } from '../../tests/fixtures/c111-open-by-design/no-source-facts.ts'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
@@ -335,7 +336,7 @@ export type JudgeConfig =
  */
 export function stubAttorney(citations: readonly SpanCitation[]): AttorneyPort {
   return {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => ({
       kind: 'submitted',
       args: {
@@ -466,6 +467,7 @@ async function judgeRun(
   m: ReplayMetrics,
 ): Promise<void> {
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     repo: judge.repo,
     leads: leads.map(l => storedLeadOf(run.runId, l)),

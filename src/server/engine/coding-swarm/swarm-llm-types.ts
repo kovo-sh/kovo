@@ -3,7 +3,7 @@
  * Re-exported by `worker-loop.ts`, its historical home.
  */
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
-import type { TurnToolChoice } from '../../runtime/llm/forced-tool-choice.ts'
+import type { TurnToolChoice } from '../../runtime/llm/provider-wire-capabilities.ts'
 import type { AssistantReasoning } from '../engine-contracts.ts'
 
 /** `true` for a typed provider context-length rejection (`context_overflow`, HTTP 400); never message matching. */

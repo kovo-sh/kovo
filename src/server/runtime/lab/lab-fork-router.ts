@@ -44,7 +44,7 @@ import type { Server as TcpServer } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
 import { canonicalJson } from '../../core/scope/policy-manifest.ts'
-import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
+import { readLabRunRecord } from '../sandbox/container-supervisor.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import {
   closeForwarderBounded,
@@ -105,11 +105,7 @@ import type { LabForkDbEnvLaunch, LabForkDbEnvRewrite, LabForkDbPair } from './l
 export type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
-import {
-  installForkSqliteSnapshot,
-  rebasedSqliteSidecarPaths,
-  removeForkVolume,
-} from './lab-fork-volume-clone.ts'
+import { removeForkVolume } from './lab-fork-volume-clone.ts'
 import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
 import {
   admissionMounts,
@@ -258,22 +254,15 @@ export function buildLabForkRunArgs(
   return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...rest]
 }
 
-/** Name a post-boot fork container in the run's write-ahead record (owned by this process) before `docker run`. */
+/** Claim a post-boot fork container in the run's ledger before `docker run`; a run without a record is not live. */
 function writeAheadForkContainer(
-  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'ownerPid'>,
+  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'claimArtifact'>,
   runId: string,
   containerName: string,
 ): void {
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record === null || record.pid !== supervisor.ownerPid)
-    throw new Error(
-      `lab fork: run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`,
-    )
-  writeLabRunRecord(supervisor.stateDir, {
-    ...record,
-    containerNames: [...record.containerNames, containerName],
-    updatedAt: Date.now(),
-  })
+  if (readLabRunRecord(supervisor.stateDir, runId) === null)
+    throw new Error(`lab fork: run ${runId} has no write-ahead record`)
+  supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'fork' })
 }
 
 interface ReadyStart {
@@ -673,7 +662,11 @@ export class LabForkRouter {
         if (gone) await step(() => stopForkPgIsolation(this.#io, ledger))
         if (forkVolume && gone) {
           const volume = forkVolume
-          await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
+          await step(async () => {
+            await removeForkVolume(docker, volume, TEARDOWN_SIGNAL)
+            const claim = { kind: 'volume', name: volume.volumeName, scope: 'fork' } as const
+            supervisor.releaseArtifact(runId, claim, 'removed')
+          })
         }
         if (gone) await reapForkClones(this.#io, runId, clones, step, TEARDOWN_SIGNAL)
         if (sentinelDir !== null && gone) {
@@ -695,12 +688,10 @@ export class LabForkRouter {
           const { volume: live, liveFile, forkFile } = rewrite
           const { imageName } = template.runArgs
           const from = live.volumeName
-          const sidecars = rebasedSqliteSidecarPaths(live.dataDir, liveFile)
-          const cloned = await volumes.clone(runId, live, from, imageName, signal, sidecars)
+          const content = { kind: 'sqlite_fork', liveFile, forkFile } as const
+          const cloned = await volumes.clone(runId, live, from, imageName, signal, content)
           forkVolume = cloned
           clone = { live, cloneName: cloned.volumeName }
-          const install = { runId, forkVolume: cloned, imageName, liveFile, forkFile }
-          await installForkSqliteSnapshot(docker, install, signal)
         }
       }
       // Every fork, whatever its engine, runs only on its own `--internal` bridge (a pool fork's holds no clone).
@@ -772,7 +763,7 @@ export class LabForkRouter {
       const set = [containerName, targetHost, ...isolation.clones.map(c => c.container)]
       this.#rss.sample(runId, () => measureForkSetRss(docker, set, signal))
       const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
-      const warm = openForkWarmReset(this.#deps.exec, { servers, isolation, connections })
+      const warmReset = openForkWarmReset(this.#deps.exec, { servers, isolation })
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -780,10 +771,10 @@ export class LabForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
-        warmReset: warm.port,
+        warmReset,
         dispose: () => {
           void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
-          return warm.stop().then(dispose)
+          return dispose()
         },
       }
       return { kind: 'forked', fork, readmit: db.readmit }

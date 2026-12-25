@@ -7,10 +7,14 @@
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
-import { cookieValueStrength, forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
+import { forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_SESSION_JAR_CUSTODY_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
-import { browserMirrorCookiesOf, parseCookieHeaderPairs } from './broker-jar-cookies.ts'
+import {
+  cookieRetentionRank,
+  pageReadableCookiesOf,
+  parseCookieHeaderPairs,
+} from './broker-jar-cookies.ts'
 import { BrokerRecordingBase } from './broker-recording.ts'
 import {
   emitRunOriginPurged,
@@ -37,7 +41,9 @@ import { BrokerDenied, type BrokerHttpRequest, normalizeRunKey } from './broker-
 import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { invokeBrokerReauth, reauthSurface } from './broker-reauth-recovery.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import { cookieDomainMatchesHost, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
+import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
+import { cookieExpired, jarReaches, jarredCookieAdmits } from './broker-hop-cookies.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 import {
   type ResolvedJarKey,
@@ -76,28 +82,13 @@ export {
 export { type JarIsolationScope, type ResolvedJarKey, resolveJarKey } from './broker-jar-key.ts'
 
 import {
-  type BrowserMirrorCookie,
   type JarCookieEntry,
+  type JarRotationDelta,
   principalLineage,
   type SessionJar,
   type StoredCsrfToken,
 } from './broker-jar-types.ts'
-export type { BrowserMirrorCookie, JarCookieEntry, SessionJar, StoredCsrfToken }
-
-/**
- * RFC-6265 single custody test: `entry` rides to `origin` (host `originHost`) — it was issued by that origin, or it is
- * a Domain cookie whose scope covers the host. The one predicate a jar purge uses to decide what an origin holds.
- */
-function jarReaches(
-  entry: Pick<JarCookieEntry, 'origin' | 'hostOnly' | 'domain'>,
-  origin: string,
-  originHost: string,
-): boolean {
-  return (
-    entry.origin === origin ||
-    (!entry.hostOnly && cookieDomainMatchesHost(entry.domain, originHost))
-  )
-}
+export type { JarCookieEntry, JarRotationDelta, SessionJar, StoredCsrfToken }
 
 /** Cookie entries a round clone copied from its seed jar (vs the round's own Set-Cookie rotations). */
 const CLONED_COOKIES = new WeakSet<JarCookieEntry>()
@@ -117,16 +108,6 @@ interface CsrfBindOpts {
   wasMutating: boolean
   retiredSecrets: NamedSecret[]
   transientSecrets: NamedSecret[]
-}
-
-/**
- * How late `entry` leaves a full jar (higher = later): session custody the server or app marks structurally (`HttpOnly`,
- * a rotation of a persona Vault cookie, a double-submit carrier) outlasts every other cookie, which rank by value shape.
- */
-function cookieRetentionRank(entry: JarCookieEntry, csrfCarriers: ReadonlySet<string>): number {
-  const sessionCustody =
-    entry.httpOnly || entry.vaultValueAtWrite !== undefined || csrfCarriers.has(entry.name)
-  return sessionCustody ? 4 : cookieValueStrength(entry.value)
 }
 
 /** Cookie-jar layer of `RequestBroker`. */
@@ -463,11 +444,12 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       ),
     )
     for (const [key, entry] of round.cookies) {
-      if (CLONED_COOKIES.has(entry) || !storedCookieHostAdmits(entry, url)) continue
-      if (entry.vaultValueAtWrite === undefined && !carriers.has(entry.name)) continue
+      if (CLONED_COOKIES.has(entry) || !jarredCookieAdmits(entry, url)) continue
+      if (entry.vaultValueAtWrite === undefined && !carriers.has(entry.cookie.name)) continue
       this.makeJarCookieRoom(base, key, bindOpts)
-      const label = `jar:${base.session}:${entry.name}`
-      if (!this.bindJarSecretSlot(base, `cookie:${key}`, label, entry.value, bindOpts)) continue
+      const { name, value } = entry.cookie
+      const label = `jar:${base.session}:${name}`
+      if (!this.bindJarSecretSlot(base, `cookie:${key}`, label, value, bindOpts)) continue
       const write = { kind: 'set', key, entry: { ...entry } } as const
       writeJarCookies(this.lineageRegistry, base, [write], 'bump')
     }
@@ -519,6 +501,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       copySlot(`cookie:${k}`, `cookie:${k}`)
     }
     writeJarCookies(this.lineageRegistry, into, copies, 'bump')
+    for (const [k, slot] of source.cleared) into.cleared.set(k, slot)
     for (const [k, { worker, token }] of cloneSeedCsrfTokens(source)) {
       into.csrfTokens.set(k, { ...token })
       copySlot(`csrf:${csrfSlotKey(worker, k)}`, `csrf:${k}`)
@@ -543,9 +526,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       writeJarCookies(this.lineageRegistry, jar, writes, 'bump')
     }
     const now = Date.now()
-    const expired = [...jar.cookies.values()].filter(
-      c => c.expiresAt !== undefined && c.expiresAt <= now,
-    )
+    const expired = [...jar.cookies.values()].filter(c => cookieExpired(c.cookie, now))
     drop(expired)
     const overflow = jar.cookies.size - this.maxEntriesPerJar() + 1
     if (overflow <= 0) return
@@ -563,8 +544,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     drop(evicted)
     this.emitCustodyEvicted(jar, bindOpts.storage, {
       ...{ custody: 'cookie', evicted: evicted.length, expiredPruned: expired.length },
-      names: evicted.map(c => c.name),
-      httpOnlyEvicted: evicted.filter(c => c.httpOnly).length,
+      names: evicted.map(c => c.cookie.name),
+      httpOnlyEvicted: evicted.filter(c => c.cookie.httpOnly).length,
     })
   }
 
@@ -678,14 +659,24 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     scope: JarKeyScope,
     origin: string,
     grant?: Pick<Grant, 'scopePolicy'>,
-  ): BrowserMirrorCookie[] {
-    const resolved = resolveJarKey(scope, grant)
-    if (!resolved.session && !resolved.persona) return []
-    const jar = this.sessionJars.get(resolved.jarKey)
-    if (!jar) return []
-    return URL.canParse('/', origin)
-      ? browserMirrorCookiesOf(jar.cookies.values(), new URL('/', origin))
-      : []
+  ): readonly CustodyCookie[] {
+    return this.jarRotationDeltaForBrowser(scope, origin, grant).live
+  }
+
+  /** What a page of the jar's session at `origin` must change to observe the jar, server-cleared cookies included. */
+  jarRotationDeltaForBrowser(
+    scope: JarKeyScope,
+    origin: string,
+    grant?: Pick<Grant, 'scopePolicy'>,
+  ): JarRotationDelta {
+    const { jarKey, session, persona } = resolveJarKey(scope, grant)
+    const jar = session || persona ? this.sessionJars.get(jarKey) : undefined
+    const url = URL.parse('/', origin)
+    if (!jar || url === null) return { cleared: [], live: [] }
+    const cleared = [...jar.cleared].flatMap(([key, slot]) =>
+      !jar.cookies.has(key) && recordedCookieAdmitsHost(slot.domain, url.hostname) ? [slot] : [],
+    )
+    return { cleared, live: pageReadableCookiesOf(jar.cookies.values(), url) }
   }
 
   /** Remove one CSRF token of `jar` (in `worker`'s sub-map, or the handle's own map) with its secret slots. */
@@ -707,6 +698,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     if (!jar) return
     jar.vaultRefreshedAt = Date.now()
     bumpJarIncarnation(this.lineageRegistry, jar.runId, jar) // the vault credential the jar pairs with moved
+    jar.cleared.clear() // the new session's cookies are not the ones the server cleared
     this.dropRefreshedCookies(jar, headerCI(refreshedHeaders ?? {}, 'cookie'))
     for (const [worker, key] of sessionBoundCsrfTokens(jar)) this.dropJarCsrfToken(jar, worker, key)
   }
@@ -715,7 +707,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     const refreshedNames = new Set(parseCookieHeaderPairs(cookieHeader).keys())
     const cleared: JarCookieWrite[] = []
     for (const [key, entry] of jar.cookies) {
-      if (!refreshedNames.has(entry.name)) continue
+      if (!refreshedNames.has(entry.cookie.name)) continue
       this.releaseJarSecretSlot(jar, `cookie:${key}`)
       cleared.push({ kind: 'delete', key })
     }

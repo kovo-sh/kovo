@@ -21,8 +21,8 @@ import {
   currentPidNamespace, inspectWorkerImageIdentity, isOwnerPidAlive, isOwnerReapable, parseOwnerPid, readProcStartTicks,
 } from './worker-backend-owner.ts'
 import * as sandboxHelpers from './worker-backend-helpers.ts'
-import type { LinuxWorkerBackendInput } from './worker-backend-exec.ts'
-import { WorkerSessionBackend } from './worker-backend-session.ts'
+import { WorkerContainerCore, type LinuxWorkerBackendInput } from './worker-backend-exec.ts'
+import { openWorkerSession } from './worker-backend-session.ts'
 import {
   dockerArgvBatches, labContainerRmArgs, registerExitReaper, removeContainersSync, type ExitReaper,
 } from './sandbox-exit-hooks.ts'
@@ -33,7 +33,7 @@ import {
   WORKER_POOL_INSTANCE_LABEL, assignmentNamespace, cellNamespace, createdAtNamespace, runNamespace, sessionNamespace, workerNamespace,
   type ContainerArgsInput, type DockerRunner, type DoodScratchConfig, type PreparedReposMount,
   type ShellExecRequest, type ShellExecResult,
-  type StageReposLimits, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
+  type StageReposLimits, type WorkerHost, type WorkerJob, type WorkerResult,
   type WorkerSessionOptions as BaseWorkerSessionOptions,
 } from './worker-backend-types.ts'
 
@@ -44,7 +44,7 @@ export {
 } from './worker-backend-types.ts'
 export type {
   DockerRunner, DoodScratchConfig, PreparedReposMount,
-  ShellExecRequest, ShellExecResult, StageReposLimits, WorkerContainerStats, WorkerJob,
+  ShellExecRequest, ShellExecResult, StageReposLimits, WorkerJob,
   WorkerResult,
 } from './worker-backend-types.ts'
 export type WorkerSessionOptions = BaseWorkerSessionOptions & WorkerScratchMountOptions
@@ -125,11 +125,14 @@ export const WORKER_SESSION_LABEL = sessionNamespace
 
 export interface WorkerSession extends Partial<AsyncDisposable> {
   /** Native `/bin/bash -c` (`shell_exec`) over the stdio bridge (`EXEC=0` safe); the session's only operation. */
-  shellExec?(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
+  shellExec(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
   close(): Promise<void> // `[Symbol.asyncDispose]` (when present) = idempotent `close()` for `RunScope.use` reaping.
 }
 
+/** Sandbox worker port. Every member a run drives is required, so a half-implemented backend never compiles. */
 export interface WorkerBackend {
+  /** Whether `openSession` opens an air-gapped session for script verification (`false`: a replay-only backend). */
+  readonly supportsVerifyScript: boolean
   run(job: WorkerJob, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerResult>
   openSession(assignmentId: string, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerSession>
   /** Container image tag used by this backend (container-visible isolation input). */
@@ -138,12 +141,12 @@ export interface WorkerBackend {
   readonly workerImageId?: string | null
   /** Build-time `kovo.worker.source_hash` LABEL from the worker image, or `null` when unavailable. */
   readonly workerSourceHash?: string | null
-  /** Session container counter (diagnostic seam; optional for test/fake backends). */
-  containerStats?(): WorkerContainerStats | undefined
+  /** Reap containers left behind by earlier workers (a no-op for a backend that creates none). */
+  reclaimInactive(): Promise<void>
   /** Retire the staged `/repos` snapshots owned by `runId` on run disposal. */
-  evictRunWarmPool?(runId: string): Promise<void>
+  evictRunWarmPool(runId: string): Promise<void>
   /** Retire every staged `/repos` snapshot on teardown instead of leaving them on the host. */
-  closeWarmPool?(): Promise<void>
+  closeWarmPool(): Promise<void>
 }
 
 /** Validated endpoint: `DOCKER_HOST`, else the active Docker CLI context (Desktop/Colima/rootless), else the default socket. */
@@ -323,7 +326,9 @@ interface SweptContainer {
   readonly owner: { readonly pid: number; readonly pidNs: string | null; readonly startTime: string | null } | null
 }
 
-export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBackend {
+export class LinuxWorkerBackend implements WorkerBackend {
+  readonly supportsVerifyScript = true
+  private readonly core: WorkerContainerCore
   private readonly staleCreatedMs: number
   private readonly foreignOwnerTtlMs: number
   private readonly ownerPidNs: string | null
@@ -332,7 +337,7 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
   private reclaiming: Promise<void> | undefined
 
   constructor(input: LinuxWorkerBackendInput = {}) {
-    super(input, workerHost)
+    this.core = new WorkerContainerCore(input, workerHost, () => this.reclaimInactive())
     const { staleCreatedMs, foreignOwnerTtlMs, ownerPidNs, isPidAlive, readPidStartTime } = input
     this.staleCreatedMs = Math.max(0, staleCreatedMs ?? DEFAULT_STALE_CREATED_MS)
     this.foreignOwnerTtlMs = Math.max(0, foreignOwnerTtlMs ?? DEFAULT_FOREIGN_OWNER_TTL_MS)
@@ -340,6 +345,23 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
     this.isPidAlive = isPidAlive ?? isOwnerPidAlive
     this.readPidStartTime = readPidStartTime ?? readProcStartTicks
   }
+
+  get workerImage(): string { return this.core.image }
+  get workerImageId(): string | null { return this.core.workerImageId }
+  get workerSourceHash(): string | null { return this.core.workerSourceHash }
+  /** Containers this backend created and has not yet confirmed removed. */
+  protected get activeContainers(): ReadonlySet<string> { return this.core.activeContainers }
+
+  run(job: WorkerJob, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerResult> {
+    return this.core.run(job, signal, options)
+  }
+  openSession(assignmentId: string, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerSession> {
+    return openWorkerSession(this.core, assignmentId, signal, options)
+  }
+  evictRunWarmPool(runId: string): Promise<void> { return this.core.evictRunWarmPool(runId) }
+  closeWarmPool(): Promise<void> { return this.core.closeWarmPool() }
+  /** Retire all cached per-run repo snapshots. */
+  close(): Promise<void> { return this.closeWarmPool() }
 
   /**
    * Reclaim leftovers from earlier workers: on the first `openSession`, on every one-shot `run`, and from Execution's
@@ -355,8 +377,9 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
     return this.reclaiming ??= (async () => {
       try {
         // This workspace's containers in any state, except this process's own.
-        if (this.owner) {
-          await this.sweep([`label=${workerNamespace}=${this.owner}`], c =>
+        const { owner } = this.core
+        if (owner) {
+          await this.sweep([`label=${workerNamespace}=${owner}`], c =>
             c.session !== processSessionId && (c.owner === null || this.ownerReapable(c.owner, c.ageMs)))
         }
         // Any kovo container abandoned before use or after it stopped (a SIGKILLed test process, a crashed CLI).
@@ -388,7 +411,7 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
   private async sweep(filters: string[], reapable: (container: SweptContainer) => boolean): Promise<void> {
     const signal = AbortSignal.timeout(5_000)
     try {
-      const rows = await this.docker([
+      const rows = await this.core.docker([
         'container', 'ls', '--all', '--no-trunc', ...filters.flatMap(filter => ['--filter', filter]),
         '--format',
         [
@@ -411,8 +434,8 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
       })
       for (const batch of dockerArgvBatches(stale)) {
         // `rm --force` alone waits Podman's 10 s stop grace; a failed stop (never started) never blocks the `rm`.
-        await this.docker(['container', 'stop', '--time', '0', ...batch], signal).catch(() => undefined)
-        await this.docker(labContainerRmArgs(...batch), signal)
+        await this.core.docker(['container', 'stop', '--time', '0', ...batch], signal).catch(() => undefined)
+        await this.core.docker(labContainerRmArgs(...batch), signal)
       }
     } catch (error) {
       if (process.env.KOVO_WORKER_DEBUG === '1') {

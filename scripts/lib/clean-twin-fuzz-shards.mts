@@ -190,6 +190,8 @@ interface ScopedLane {
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
  * - `multipart-csrf`: the multipart `csrf_bypass` TP inputs, rewritten only by the Family AW framing mutators (an unauth
  *   control whose last part a strict parser never reads);
+ * - `role-order`: the inline `intraRbacPin` TP inputs, rewritten only by the Family AX peer mutators (the privileged
+ *   persona a wire-equal peer whose own create the strict reading may not credit);
  * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
  *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
  *   a control re-presenting the peer's rendered token);
@@ -213,6 +215,7 @@ export function fuzzScopedSeeds(
     | 'ownerDemotion'
     | 'sqlContainment'
     | 'multipartCsrf'
+    | 'roleOrder'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -269,6 +272,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.multipartCsrf,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_aw_multipart_framing',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'role-order',
+      fixtures: corpus.roleOrder,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_ax_peer_create_answer',
       ),
       evaluate: evaluateFuzzSubject,
     },

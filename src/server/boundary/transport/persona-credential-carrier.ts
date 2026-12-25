@@ -12,7 +12,7 @@ import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { MintedPersonaSession } from '../custody/vault-bundle.ts'
-import { adoptPersonaSession } from '../custody/vault-credential-files.ts'
+import { adoptPersonaSession, recordAdoptedNeedle } from '../custody/session-snapshot-store.ts'
 import { decodeJwtClaims, earliestJwtExpMs } from '../auth/auth-credential-codec.ts'
 import { extractCandidateEphemeralTokens } from './broker-ephemeral-tokens.ts'
 
@@ -81,6 +81,11 @@ export function personaCredentialCarrier(
   const adoptSecret = (format: (token: string) => string) => (token: string) => {
     persona.secretHistory = [...(persona.secretHistory ?? []), persona.secret]
     persona.secret = format(token)
+    recordAdoptedNeedle(
+      persona,
+      persona.authKind === 'cookie' ? 'cookie' : 'header',
+      persona.secret,
+    )
   }
   switch (persona.authKind) {
     case 'login':
