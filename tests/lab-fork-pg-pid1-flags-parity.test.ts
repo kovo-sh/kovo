@@ -177,6 +177,33 @@ test('postgres: neither disposable server archives, replicates or runs a preload
   assert.ok(initEnv.includes("'cron.launch_active_jobs=off'"), initEnv)
 })
 
+/** The value the `S_0` restore server runs a setting with (the last `-c` wins), off its `KOVO_PGOPTIONS` env entry. */
+const restoredSetting = (initEnv: string, name: string): string | undefined =>
+  [...initEnv.matchAll(/'-c' '([^'=]+)=([^']*)'/g)].filter(([, set]) => set === name).at(-1)?.[2]
+
+const READ_ONLY = 'default_transaction_read_only'
+const READ_ONLY_SOURCES: readonly (readonly [string, readonly string[], FileSettings])[] = [
+  ['a -c flag', ['-c', `${READ_ONLY}=on`], []],
+  ['a long flag', ['--default-transaction-read-only=on'], []],
+  ['its config files', [], [[READ_ONLY, 'on']]],
+]
+for (const [source, flags, fileSettings] of READ_ONLY_SOURCES)
+  test(`postgres: read-only by default from ${source}: the S_0 restore writes, the clone stays read-only`, async t => {
+    const pid1 = ['postgres', ...flags]
+    const { command, initEnv } = await cloneAndInit(t, ENGINES.postgres, pid1, fileSettings)
+    assert.equal(restoredSetting(initEnv, READ_ONLY), 'off', initEnv)
+    const served = flagValues(command.args, '-c').map(a => a.replaceAll('-', '_'))
+    assert.deepEqual(
+      served.filter(a => a.startsWith(READ_ONLY)),
+      [`${READ_ONLY}=on`],
+    )
+  })
+
+test('postgres: clean twin: a writable live server adds no read-only default to the clone', async t => {
+  const { command } = await cloneAndInit(t, ENGINES.postgres, ['postgres'])
+  assert.ok(!command.args.some(a => a.includes(READ_ONLY)), command.args.join(' '))
+})
+
 /** A PostgreSQL case whose login reads `pg_authid` and `pg_file_settings` as told, over the given config files. */
 const pgPrivilegeCase = (
   input: Pick<

@@ -287,7 +287,7 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
     `KOVO_PGDATA=${PG_FORK_ENGINE_DATA_DIR}`,
     'KOVO_PGPORT=5432',
     'KOVO_PGSU=postgres',
-    'KOVO_PGOPTIONS=',
+    "KOVO_PGOPTIONS='-c' 'default_transaction_read_only=off'",
   ])
   assert.equal(init[init.indexOf('--') + 1], PG_FORK_ENGINE_IMAGE)
   const script = init.at(-1) ?? ''
