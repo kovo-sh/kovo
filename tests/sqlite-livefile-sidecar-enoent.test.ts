@@ -26,7 +26,10 @@ import { test, type TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
-import { EngineArgvExitError, runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  EngineArgvExitError,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import { inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -297,7 +300,10 @@ test('a SQLite fork clone tolerates exactly the live file journals under the clo
     ['data', '/app/data/app.db'],
   ] as const)
     for (const gone of ['app.db-wal', 'other/app.db-wal', 'sub/app.db-wal', '-wal'])
-      assert.ok(!(await survives(dataDir, liveFile, `/kovo-baseline/${gone}`)), `${liveFile} ${gone}`)
+      assert.ok(
+        !(await survives(dataDir, liveFile, `/kovo-baseline/${gone}`)),
+        `${liveFile} ${gone}`,
+      )
 })
 
 for (const [label, fork] of [
@@ -349,7 +355,11 @@ test('a whole volume clone (a patch-swap) tolerates no vanished journal', async 
     const copy = { into: VOLUME, fromVolume: 'app-a_base', imageName: 'app-a:latest', labels: [] }
     const docker = bench(t, [file]).edge(() => '')
     await assert.rejects(
-      copyIntoLabVolumeClone(docker, { ...copy, context: 'p34 clone', content: { kind: 'whole' } }, signal()),
+      copyIntoLabVolumeClone(
+        docker,
+        { ...copy, context: 'p34 clone', content: { kind: 'whole' } },
+        signal(),
+      ),
       (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(file),
     )
   }

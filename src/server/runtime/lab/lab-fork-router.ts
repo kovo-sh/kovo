@@ -105,9 +105,7 @@ import type { LabForkDbEnvLaunch, LabForkDbEnvRewrite, LabForkDbPair } from './l
 export type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
-import {
-  removeForkVolume,
-} from './lab-fork-volume-clone.ts'
+import { removeForkVolume } from './lab-fork-volume-clone.ts'
 import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
 import {
   admissionMounts,

@@ -438,7 +438,9 @@ describe('openForkWarmReset: the production port of a cloned server', () => {
     assert.deepEqual(await resetWarmPod(port, AbortSignal.timeout(4_000)), { kind: 'reset' })
     const [replay = []] = c.calls
     assert.ok(replay.includes('/var/lib/mysql/kovo-s0-reset.sql'))
-    assert.ok(replay.includes('--init-command=SET SESSION sql_log_off=1, SESSION lock_wait_timeout=1'))
+    assert.ok(
+      replay.includes('--init-command=SET SESSION sql_log_off=1, SESSION lock_wait_timeout=1'),
+    )
     assert.ok(!c.calls.some(argv => argv.includes('mariadb-dump')))
     assert.ok(c.calls.every(argv => argv.includes('clone-1') && !argv.includes('live-db')))
   })

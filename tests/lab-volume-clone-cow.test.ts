@@ -74,7 +74,9 @@ const cpShim = (dir: string, reflink: boolean, then: string): string =>
     '#!/bin/sh',
     `if [ "$1" = --help ]; then echo "usage: cp -a ${reflink ? '--reflink[=WHEN]' : ''}" >&2; exit 1; fi`,
     `echo "$*" >> ${dir}/cp.log`,
-    ...(reflink ? [] : ['case "$*" in *--reflink*) echo "unrecognized option" >&2; exit 1 ;; esac']),
+    ...(reflink
+      ? []
+      : ['case "$*" in *--reflink*) echo "unrecognized option" >&2; exit 1 ;; esac']),
     'PATH=${PATH#*:}',
     'cp "$@"',
     'status=$?',
@@ -347,7 +349,12 @@ test('a MySQL-family reset replays the staged S_0 dump, and refuses an empty one
   type Spec = Parameters<typeof warmReset.replay>[0]['spec']
   const spec = {
     ...{ dataDirectory, clientBin: 'mariadb', flavor: 'mariadb' },
-    login: { engine: 'mariadb', container: 'live-db', user: 'root', auth: { kind: 'container_local' } },
+    login: {
+      engine: 'mariadb',
+      container: 'live-db',
+      user: 'root',
+      auth: { kind: 'container_local' },
+    },
   } as unknown as Spec satisfies ClonedServerSpec
   const calls: string[][] = []
   const bin = join(dataDirectory, 'bin')
