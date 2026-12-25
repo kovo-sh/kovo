@@ -23,6 +23,7 @@ import type {
   QuotientCanary,
   RoundCanaries,
 } from '../../src/server/kernel/causal/effects/observational-quotient-effect.ts'
+import { decodeComponentOrNull } from '../../src/server/kernel/wire-leaves.ts'
 import type { OutcomeExchange } from '../../src/server/kernel/support/typed-outcome.ts'
 
 export type { QueryDiffVerdict, QueryDiffVulnClass }
@@ -105,14 +106,29 @@ const requestTokens = (e: QueryDiffExchange): string[] => {
   return unicodeTokens([...values, body].join(' '))
 }
 
-/** The host canary of one round: positionally differing words of its arms (`model_supplied` when none / unaligned). */
+const pathTokens = (e: QueryDiffExchange): string[] =>
+  unicodeTokens(
+    e.pathAndQuery
+      .split('?', 1)[0]!
+      .split('/')
+      .map(raw => decodeComponentOrNull(raw) ?? raw)
+      .join(' '),
+  )
+const splitWords = (t: readonly string[], f: readonly string[]): string[] =>
+  t.length === f.length ? [...new Set(t.filter((w, i) => w !== f[i]))] : []
+
+/**
+ * The host canary of one round: positionally differing words of its arms' query and body, else (a path-carried operand)
+ * of their path segments; `model_supplied` when none / unaligned.
+ */
 export function roundCanary(
   trueStep: QueryDiffExchange,
   falseStep: QueryDiffExchange,
   entropyBits = FIXTURE_CANARY_BITS,
 ): QuotientCanary {
-  const [t, f] = [requestTokens(trueStep), requestTokens(falseStep)]
-  const words = t.length === f.length ? [...new Set(t.filter((w, i) => w !== f[i]))] : []
+  const carried = splitWords(requestTokens(trueStep), requestTokens(falseStep))
+  const words =
+    carried.length > 0 ? carried : splitWords(pathTokens(trueStep), pathTokens(falseStep))
   return words.length > 0
     ? { kind: 'host_minted', value: words.join(' '), entropyBits }
     : { kind: 'model_supplied' }

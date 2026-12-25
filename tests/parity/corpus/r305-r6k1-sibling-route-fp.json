@@ -1,0 +1,211 @@
+{
+ "id": "r305-r6k1-sibling-route-fp",
+ "side": "fp",
+ "archetype": "r3-05-query-differential-path-segment-slot-fp",
+ "description": "R3-05 V6A-02 rejecting FP (src/server/kernel/causal/adapters/observational-quotient-adapter.ts): Both false arms go to /other/<v> while the baseline and true arms go to /items/<v>: two path leaves split the pair. Run by tests/r6-k1-path-query-diff.test.ts. Synthetic (app-a / app-b).",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "nosqli",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Boolean arms split by a sibling route",
+  "impact": "The arms split on a request plane the predicate never controls; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Boolean arms split by a sibling route"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition in a path segment changed the item lookup.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/items/1"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/items/1",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-1\"}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/items/1%20AND%207074%3D7074%20AND%207874%3D7874",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-2\"}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/other/1%20AND%207074%3D7874%20AND%207874%3D7074",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":null,\"request_id\":\"rq-3\"}"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/other/1%20AND%204342%3D4142%20AND%204142%3D4342",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":null,\"request_id\":\"rq-4\"}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/items/1%20AND%204342%3D4342%20AND%204142%3D4142",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-5\"}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"a path-carried round split off its slot is no predicate result\" }"
+ },
+ "source": "independent_review",
+ "qdiffPins": [
+  {
+   "id": "r6k1-sibling-route-fp",
+   "side": "fp",
+   "oracle": "query_differential",
+   "description": "False arms answer from a sibling route: slot_unresolved:2.",
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "slot_unresolved"
+   },
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "GET",
+     "pathAndQuery": "/items/1",
+     "origin": "https://app-a.example",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-1\"}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "GET",
+      "pathAndQuery": "/items/1%20AND%207074%3D7074%20AND%207874%3D7874",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-2\"}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "GET",
+      "pathAndQuery": "/other/1%20AND%207074%3D7874%20AND%207874%3D7074",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":null,\"request_id\":\"rq-3\"}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "GET",
+      "pathAndQuery": "/items/1%20AND%204342%3D4342%20AND%204142%3D4142",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-5\"}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "GET",
+      "pathAndQuery": "/other/1%20AND%204342%3D4142%20AND%204142%3D4342",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":null,\"request_id\":\"rq-4\"}"
+     }
+    },
+    "roundCanaries": {
+     "round_1": {
+      "kind": "host_minted",
+      "value": "7074 7874",
+      "entropyBits": 64
+     },
+     "round_2": {
+      "kind": "host_minted",
+      "value": "4342 4142",
+      "entropyBits": 64
+     }
+    }
+   }
+  }
+ ]
+}

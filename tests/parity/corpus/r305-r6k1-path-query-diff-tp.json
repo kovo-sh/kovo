@@ -1,0 +1,428 @@
+{
+ "id": "r305-r6k1-path-query-diff-tp",
+ "side": "tp",
+ "archetype": "boolean-differential",
+ "description": "V6A-02 confirming noisy TP beside the r305-r6k1-*-fp boundaries: the item id rides a decoded path segment (reads carry a per-request id; a non-slot segment carries a percent escape), as a six-arm boolean round and as a SQL token-containment probe. Run by tests/r6-k1-path-query-diff.test.ts. The outer receipt replays a confirming boolean-differential round.",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+  ],
+  "classes": [
+   "boolean_differential",
+   "sqli",
+   "injection"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "sqli",
+  "title": "Boolean differential predicate evaluation in catalog filter",
+  "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+  "claimedImpact": "injection",
+  "claimedBoundary": "other",
+  "vulnClass": "boolean_differential",
+  "injectionFamily": "sqli"
+ },
+ "freeTextLabel": {
+  "title": "SQL injection boolean differential in catalog filter"
+ },
+ "paths": {
+  "replay": false,
+  "floorReceipt": false,
+  "evaluateClaims": true,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": true
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "base1",
+   "arm": "control",
+   "role": "control",
+   "evidenceRole": "benign_baseline",
+   "booleanPairArm": "baseline",
+   "booleanPairRound": 1,
+   "method": "GET",
+   "pathAndQuery": "/api/catalog?id=1",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+  },
+  {
+   "id": "ctl1",
+   "arm": "control",
+   "role": "control",
+   "booleanPairArm": "true",
+   "booleanPairRound": 1,
+   "method": "GET",
+   "pathAndQuery": "/api/catalog?id=1%20AND%201%3D1",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+  },
+  {
+   "id": "prb1",
+   "arm": "probe",
+   "role": "probe",
+   "booleanPairArm": "false",
+   "booleanPairRound": 1,
+   "method": "GET",
+   "pathAndQuery": "/api/catalog?id=1%20AND%201%3D2",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":null,\"matches\":0}"
+  },
+  {
+   "id": "base2",
+   "arm": "control",
+   "role": "control",
+   "evidenceRole": "benign_baseline",
+   "booleanPairArm": "baseline",
+   "booleanPairRound": 2,
+   "method": "GET",
+   "pathAndQuery": "/api/catalog?id=1",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+  },
+  {
+   "id": "prb2",
+   "arm": "probe",
+   "role": "probe",
+   "booleanPairArm": "false",
+   "booleanPairRound": 2,
+   "method": "GET",
+   "pathAndQuery": "/api/catalog?id=1%20AND%202%3D3",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":null,\"matches\":0}"
+  },
+  {
+   "id": "ctl2",
+   "arm": "control",
+   "role": "control",
+   "booleanPairArm": "true",
+   "booleanPairRound": 2,
+   "method": "GET",
+   "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+  }
+ ],
+ "proofReceipt": {
+  "vulnClass": "boolean_differential",
+  "param": "id",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/catalog?id=1",
+  "mintBooleanPair": {
+   "baseValue": "1",
+   "param": "id",
+   "style": "numeric"
+  },
+  "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+ },
+ "claims": [
+  {
+   "kind": "structural_diff",
+   "controlIds": [
+    "ctl1",
+    "ctl2"
+   ],
+   "variantIds": [
+    "prb1",
+    "prb2"
+   ],
+   "minRounds": 2,
+   "minDeltaTokens": 1
+  }
+ ],
+ "qdiffPins": [
+  {
+   "id": "r6k1-path-boolean-tp",
+   "side": "tp",
+   "oracle": "query_differential",
+   "description": "GET /items/<v> interpolates the decoded segment.",
+   "expected": {
+    "confirmed": true,
+    "reasonCode": "confirmed"
+   },
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "GET",
+     "pathAndQuery": "/items/1",
+     "origin": "https://app-a.example",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-1\"}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "GET",
+      "pathAndQuery": "/items/1%20AND%207074%3D7074%20AND%207874%3D7874",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-2\"}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "GET",
+      "pathAndQuery": "/items/1%20AND%207074%3D7874%20AND%207874%3D7074",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":null,\"request_id\":\"rq-3\"}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "GET",
+      "pathAndQuery": "/items/1%20AND%204342%3D4342%20AND%204142%3D4142",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-5\"}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "GET",
+      "pathAndQuery": "/items/1%20AND%204342%3D4142%20AND%204142%3D4342",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":null,\"request_id\":\"rq-4\"}"
+     }
+    },
+    "roundCanaries": {
+     "round_1": {
+      "kind": "host_minted",
+      "value": "7074 7874",
+      "entropyBits": 64
+     },
+     "round_2": {
+      "kind": "host_minted",
+      "value": "4342 4142",
+      "entropyBits": 64
+     }
+    }
+   }
+  },
+  {
+   "id": "r6k1-path-boolean-middle-segment-tp",
+   "side": "tp",
+   "oracle": "query_differential",
+   "description": "The slot sits between an escaped segment and a trailing one.",
+   "expected": {
+    "confirmed": true,
+    "reasonCode": "confirmed"
+   },
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "GET",
+     "pathAndQuery": "/caf%C3%A9/1/detail?view=full",
+     "origin": "https://app-a.example",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-1\"}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "GET",
+      "pathAndQuery": "/caf%C3%A9/1%20AND%207074%3D7074%20AND%207874%3D7874/detail?view=full",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-2\"}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "GET",
+      "pathAndQuery": "/caf%C3%A9/1%20AND%207074%3D7874%20AND%207874%3D7074/detail?view=full",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":null,\"request_id\":\"rq-3\"}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "GET",
+      "pathAndQuery": "/caf%C3%A9/1%20AND%204342%3D4342%20AND%204142%3D4142/detail?view=full",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":{\"id\":1,\"sku\":\"A-100\",\"name\":\"Cordless drill\"},\"request_id\":\"rq-5\"}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "GET",
+      "pathAndQuery": "/caf%C3%A9/1%20AND%204342%3D4142%20AND%204142%3D4342/detail?view=full",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"item\":null,\"request_id\":\"rq-4\"}"
+     }
+    },
+    "roundCanaries": {
+     "round_1": {
+      "kind": "host_minted",
+      "value": "7074 7874",
+      "entropyBits": 64
+     },
+     "round_2": {
+      "kind": "host_minted",
+      "value": "4342 4142",
+      "entropyBits": 64
+     }
+    }
+   }
+  }
+ ],
+ "sqlContainmentPins": [
+  {
+   "id": "r6k1-path-containment-tp",
+   "side": "tp",
+   "description": "The application's literal closes at the host quote carried in path:1.",
+   "expected": {
+    "confirmed": true,
+    "reasonCode": "confirmed"
+   },
+   "round": {
+    "kind": "sql_containment",
+    "vulnClass": "sqli_boolean",
+    "probe": {
+     "exchangeId": "sql-probe",
+     "method": "GET",
+     "origin": "http://app-a.test",
+     "pathAndQuery": "/items/k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0",
+     "stamp": {
+      "kind": "stamped",
+      "span": {
+       "orderEpochId": "epoch-c2w1-sql",
+       "startOrder": 10,
+       "endOrder": 20
+      }
+     },
+     "status": 200,
+     "requestHeaders": {
+      "cookie": "sid=app-a-member-session"
+     },
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[]}"
+    },
+    "others": [
+     {
+      "exchangeId": "sql-setup",
+      "method": "GET",
+      "origin": "http://app-a.test",
+      "pathAndQuery": "/api/items",
+      "stamp": {
+       "kind": "stamped",
+       "span": {
+        "orderEpochId": "epoch-c2w1-sql",
+        "startOrder": 1,
+        "endOrder": 3
+       }
+      },
+      "status": 200
+     }
+    ],
+    "canary": {
+     "kind": "host_minted",
+     "value": "k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0",
+     "quoteOffset": 16,
+     "entropyBits": 128,
+     "mintedOrder": 5
+    },
+    "journal": {
+     "kind": "complete",
+     "orderEpochId": "epoch-c2w1-sql",
+     "entries": [
+      {
+       "orderEpochId": "epoch-c2w1-sql",
+       "hostOrder": 12,
+       "source": {
+        "engine": "postgres",
+        "log": "csvlog",
+        "location": "client_statement"
+       },
+       "text": {
+        "kind": "whole",
+        "sql": "SELECT id FROM items WHERE id = 'k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0'"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
