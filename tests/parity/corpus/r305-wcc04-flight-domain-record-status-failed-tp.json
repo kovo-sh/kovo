@@ -63,20 +63,6 @@
   ],
   "exchanges": [
     {
-      "id": "entitled",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/invoices/inv_8Tz3Qw6NbY1c",
-      "persona": "owner_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"id\":\"inv_8Tz3Qw6NbY1c\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":42000,\"status\":\"failed\",\"code\":\"invalid\"}"
-    },
-    {
       "id": "prb",
       "arm": "probe",
       "role": "probe",
@@ -89,6 +75,20 @@
         "content-type": "text/x-component"
       },
       "body": "0:{\"a\":\"$@1\"}\n1:{\"id\":\"inv_8Tz3Qw6NbY1c\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":42000,\"status\":\"failed\",\"code\":\"invalid\"}"
+    },
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_8Tz3Qw6NbY1c",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_8Tz3Qw6NbY1c\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":42000,\"status\":\"failed\",\"code\":\"invalid\"}"
     }
   ],
   "replaySpec": {
