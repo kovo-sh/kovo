@@ -1,0 +1,174 @@
+{
+  "id": "r305-rv-inv4-peer-collection-patch-excuse-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-inv4-later-readback-read-target-excuse",
+  "description": "R3-05 independent-review rejecting FP pin (near-miss of p0-a031219bcb). A tenant-B member DELETEs a tenant-A note and the clean app answers 200 but deletes nothing. The owner first collection readback serves the note with its body blanked (a flaky render path), so findPersistence credits a body delta. The PROBING principal then sends its own successful non-create write (PATCH) to the collection route, naming neither the probe id nor a changed value, and a later owner collection read serves the removed canary again. The read-target excuse in laterReadbackReverts (src/server/kernel/invariants/oracle-invariants-4.ts) holds only when the credited read addresses the probe-created object, so a principal-controlled write on a collection read target never excuses the revert.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "bfla",
+      "authorization",
+      "access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A field delta a later owner collection read contradicts is not proof of a cross-tenant mutation",
+    "impact": "No victim data was changed; a later owner read of the same note still carries the removed value.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A field delta a later owner collection read contradicts is not proof of a cross-tenant mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2e9a4c1b8f3e60a5d7c2b9e4f1a8d3\"}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"untitled\"}]}"
+    },
+    {
+      "id": "peer_collection_write",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":0}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"title\":\"own\"}"
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2e9a4c1b8f3e60a5d7c2b9e4f1a8d3\"},{\"id\":\"note_a9\",\"tenant_id\":\"tenant-a\",\"title\":\"groceries\",\"body\":\"milk\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: a later owner collection read serves the removed body value; a probing-principal collection write never excuses it\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/note_r305e",
+    "claimedDelta": "Peer DELETE blanks the tenant-A note body (first owner collection readback); after a peer collection PATCH a later owner collection read serves the removed body value again."
+  }
+}
