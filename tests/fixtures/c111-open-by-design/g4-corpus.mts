@@ -418,7 +418,11 @@ export async function stageAppRepo(
   gitIn(dir, 'init', '-q')
   gitIn(dir, 'add', '.')
   gitIn(dir, 'commit', '-qm', 'intake')
-  const pin = await pinRepoIntake(dir, scratch, brandPhase2AbortSignal(new AbortController().signal))
+  const pin = await pinRepoIntake(
+    dir,
+    scratch,
+    brandPhase2AbortSignal(new AbortController().signal),
+  )
   if (pin.kind !== 'pinned') throw new G4FixtureError(`${app}: ${pin.detail}`)
   return pin.repo
 }
