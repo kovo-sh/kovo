@@ -7,6 +7,7 @@
  * Pure over the decoded run rows; the caller reads whole exchanges.
  */
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
 import { statePollutionOf } from '../policy-corroboration/state-pollution.ts'
 import {
   dominatesOnWire,
@@ -28,7 +29,8 @@ export interface RunWireView {
 }
 
 const isPolicyRefusal = (r: RunWireSummary): boolean =>
-  r.reading === 'refused_document' || (r.reading === 'refused' && r.status === 403)
+  r.reading === 'refused_document' ||
+  (r.reading === 'refused' && foldStatus(r.status).kind === 'forbidden')
 
 /** The run's object-free reads that served `peer` and refused `actor`, never the reverse, one pair per operation. */
 function rankingPairsOf(
