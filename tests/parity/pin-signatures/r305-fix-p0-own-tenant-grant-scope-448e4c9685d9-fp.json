@@ -1,0 +1,4 @@
+{
+  "id": "r305-fix-p0-own-tenant-grant-scope-448e4c9685d9-fp",
+  "signature": "tenancy_canary/intervening_share_or_grant"
+}
