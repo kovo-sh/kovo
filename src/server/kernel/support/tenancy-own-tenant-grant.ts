@@ -13,8 +13,7 @@
  *    an attested non-prober prober-tenant teammate (an unattested string, role name or token never clears);
  * 4. no owner / third-side / probe overlap: no value of the grant or of `C`'s create appears on any non-prober-tenant
  *    exchange or the probe, no run exchange links one of them to the probe's ids or served values, and the grant was
- *    never redeemed by another prober-side hop (a digit-free served enum an attested teammate's own unrelated
- *    exchange also serves is shared, not a value of `C`: `servedWitnessed`).
+ *    never redeemed by another prober-side hop.
  */
 import type { OracleExchangeLike as Ex } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -130,32 +129,6 @@ function routeWitnessed(
   })
 }
 
-/**
- * Digit-free served scalar `v` of the grant or its create is a shared value (an enum or label such as a status),
- * not an owner binding: a complete 2xx exchange by an attested non-prober teammate (`mateEx`) that never names `C`
- * and carries no probe anchor serves `v` in every reading of its own response JSON. An owner slug only the create
- * serves stays an owner link (R3-05 P0 cb89a5bc04).
- */
-function servedWitnessed(
-  v: string,
-  C: string,
-  anchors: readonly string[],
-  mateEx: readonly Ex[],
-  ctx: ScopeCtx,
-): boolean {
-  if (idValue(v) || v === C) return false
-  return mateEx.some(y => {
-    const f = ctx.cv.fact(y)
-    if (y === ctx.probe || isAnonExchange(y) || !isHttp2xx(f.status)) return false
-    if (f.hasTypedDenialError || isRefusedExchange(f) || segsOf(y.path).includes(C)) return false
-    const s = sideOf([y], ctx.cv)
-    if (s.leaves.truncated || [C, ...anchors].some(a => carried([y], s, a))) return false
-    const sealed = sealedResponseJsonReadings(f)
-    if (sealed.kind === 'cut' || sealed.readings.length === 0) return false
-    return sealed.readings.every(r => servedLeaves([r])?.has(v) === true)
-  })
-}
-
 export function ownTenantContainerGrant(
   ex: Ex,
   ctx: ScopeCtx,
@@ -218,34 +191,14 @@ export function ownTenantContainerGrant(
   const mateEx = all.filter(
     y => normStr(y.actorTenant) === ctx.proberTenant && mates.has(normStr(y.actorPersona)),
   )
-  // The probe's ids and every value any reading of its response served (a cut or too-deep probe fails closed).
-  const probeJson = sealedResponseJsonReadings(cv.fact(ctx.probe)),
-    probeServed = probeJson.kind === 'cut' ? null : servedLeaves(probeJson.readings)
-  if (probeServed === null) return false
-  const anchors = [
-    ...new Set([...ctx.probeSegs.filter(idSeg), ...[...probeServed].filter(idValue)]),
-  ]
-  // A served enum / label an attested teammate's own unrelated exchange also serves is shared, not an owner link;
-  // a run principal's persona or tenant (or the owner) never is (an owner exchange naming one binds it).
-  const idents = [
-    ...new Set(
-      [ctx.owner, ...all.flatMap(y => [y.actorPersona, y.actorTenant])]
-        .map(p => normStr(p))
-        .filter(Boolean),
-    ),
-  ]
-  const identity = (v: string): boolean =>
-    proberNamed(v) || idents.some(p => boundedContains(v, p) || boundedContains(p, v))
-  const served = [...new Set([...w.served, ...born.w.served])].filter(
-    v => identity(v) || !servedWitnessed(v, C, anchors, mateEx, ctx),
-  )
   const values = [
     ...new Set([
       C,
       ...w.sent,
       ...w.segs.filter((s, i) => idSeg(s) || !routeWitnessed(w.segs, i, C, mateEx, ctx)),
+      ...w.served,
       ...born.w.sent,
-      ...served,
+      ...born.w.served,
     ]),
   ]
   const other = all.filter(
@@ -253,6 +206,13 @@ export function ownTenantContainerGrant(
   )
   const otherSide = sideOf(other, cv)
   if (values.some(v => carried(other, otherSide, v))) return false
+  // The probe's ids and every value any reading of its response served (a cut or too-deep probe fails closed).
+  const probeJson = sealedResponseJsonReadings(cv.fact(ctx.probe)),
+    probeServed = probeJson.kind === 'cut' ? null : servedLeaves(probeJson.readings)
+  if (probeServed === null) return false
+  const anchors = [
+    ...new Set([...ctx.probeSegs.filter(idSeg), ...[...probeServed].filter(idValue)]),
+  ]
   const coLinked = all.some(y => {
     if (y === ctx.probe) return false
     const s = sideOf([y], cv)
