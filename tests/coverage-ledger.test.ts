@@ -1,7 +1,6 @@
 /**
- * C39 clean-twin non-convergence regression: real `CodingProveHost` kernel rejections settle their exact obligation
- * (terminal `enforced_control` / `not_applicable`), and worker-explored attempt shapes that stay open never advance
- * the ledger epoch, so `yieldDecision()` reaches a structural fixed point instead of re-dispatching tested rows.
+ * C39 clean-twin settlement: real `CodingProveHost` kernel rejections settle their exact obligation (terminal
+ * `enforced_control` / `not_applicable`), and non-terminal attempts stay owed on their own row.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -10,13 +9,15 @@ import {
   HostCoverageLedger,
   paramShapeHash,
   type CoverageActor,
-  type CoverageWorkItem,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import {
   classifyProveOutcome,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import type { CoverageObligationSignature } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  CoverageObligation,
+  CoverageObligationSignature,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { discoveryEdge, settledRow } from './helpers/coverage-ledger-seed.ts'
 
 const ORIGIN = 'https://clean-twin.test'
@@ -30,12 +31,11 @@ const kernelReject = (code: string): ProveOutcomeEvidence => ({
   reasonCode: code,
 })
 
-const newLedger = (opts: { whiteBox?: boolean; dynamicDiscovery?: boolean } = {}) =>
+const newLedger = () =>
   new HostCoverageLedger({
     actors: [MEMBER, OWNER],
     oracleFamiliesFor: () => ['authz'],
-    whiteBox: opts.whiteBox ?? true,
-    dynamicDiscovery: opts.dynamicDiscovery ?? false,
+    whiteBox: true,
   })
 
 const explored = (n: number, actorRole = 'member'): CoverageObligationSignature => ({
@@ -55,19 +55,14 @@ const seeded = (ledger: HostCoverageLedger) => {
   return ledger
 }
 
-/** Signature of a handed obligation (what the worker's decisive probe exchange resolves to). */
-const sigOf = (w: CoverageWorkItem): CoverageObligationSignature => {
-  if (w.kind !== 'obligation') throw new Error('expected obligation')
-  const o = w.obligation
-  return {
-    origin: o.origin,
-    method: o.method,
-    pathTemplate: o.pathTemplate,
-    actorRole: o.actorRole,
-    oracleFamily: o.oracleFamily,
-    paramOrBodyShapeHash: o.paramOrBodyShapeHash,
-  }
-}
+const sigOf = (o: CoverageObligation): CoverageObligationSignature => ({
+  origin: o.origin,
+  method: o.method,
+  pathTemplate: o.pathTemplate,
+  actorRole: o.actorRole,
+  oracleFamily: o.oracleFamily,
+  paramOrBodyShapeHash: o.paramOrBodyShapeHash,
+})
 
 describe('prove outcome classifier: CodingProveHost kernel rejections', () => {
   test('decisive-probe denials after a passed control stage settle enforced_control', () => {
@@ -142,12 +137,8 @@ describe('prove outcome classifier: CodingProveHost kernel rejections', () => {
   })
 })
 
-/** Best claimable work item while the ledger still says `continue`; `undefined` once it reaches a terminal decision. */
-const nextWork = (ledger: HostCoverageLedger): CoverageWorkItem | undefined =>
-  ledger.yieldDecision() === 'continue' ? ledger.openWork()[0] : undefined
-
-describe('clean-twin convergence through the ledger yield decision', () => {
-  test('real kernel enforcement rejections close every obligation and converge with zero re-dispatch', () => {
+describe('clean-twin settlement through the ledger frontier', () => {
+  test('real kernel enforcement rejections close every obligation', () => {
     const ledger = seeded(newLedger())
     const codes = [
       'probe_not_ok_or_empty_data',
@@ -155,35 +146,18 @@ describe('clean-twin convergence through the ledger yield decision', () => {
       'missing_role_restriction_premise',
       'probe_not_ok',
     ]
-    const handed: string[] = []
-    for (let w = nextWork(ledger); w !== undefined; w = nextWork(ledger)) {
-      assert.equal(w.kind, 'obligation')
-      const sig = sigOf(w)
-      assert.ok(!handed.includes(JSON.stringify(sig)), 'no obligation is handed out twice')
-      handed.push(JSON.stringify(sig))
-      const settled = ledger.recordProveAttempt(
-        sig,
-        kernelReject(codes[handed.length % codes.length]!),
-      )
+    const rows = ledger.frontier().pending
+    assert.equal(rows.length, 4, '2 routes x 2 actors')
+    for (const [i, row] of rows.entries()) {
+      const settled = ledger.recordProveAttempt(sigOf(row), kernelReject(codes[i]!))
       assert.ok(
         settled && (settled.outcome === 'enforced_control' || settled.outcome === 'not_applicable'),
       )
       // The worker also explores an unseeded body shape; the kernel refutes it on the probe.
-      ledger.recordProveAttempt(
-        explored(handed.length % 2),
-        kernelReject('probe_not_ok_or_empty_data'),
-      )
+      ledger.recordProveAttempt(explored(i % 2), kernelReject('probe_not_ok_or_empty_data'))
     }
-    assert.equal(ledger.yieldDecision(), 'coverage_converged')
-    assert.equal(
-      handed.length,
-      4,
-      'every seeded obligation (2 routes x 2 actors) handed exactly once',
-    )
     const summary = ledger.exportSummary()
-    assert.equal(summary.yieldDecision, 'coverage_converged')
-    assert.equal(summary.byOutcome.open, 0)
-    assert.equal(summary.byOutcome.transient_error, 0)
+    assert.deepEqual(summary.frontier, { pending: [], blocked: [] })
     assert.equal(
       summary.byOutcome.enforced_control + summary.byOutcome.not_applicable,
       summary.obligations,
@@ -191,112 +165,29 @@ describe('clean-twin convergence through the ledger yield decision', () => {
     ledger.dispose()
   })
 
-  test('worker-explored open shapes never advance the epoch; the ledger reaches a blocked fixed point', () => {
+  test('script defects and transport errors stay owed with their attempt counts', () => {
     const ledger = seeded(newLedger())
-    const epoch = ledger.epoch
-    const handed = new Map<string, number>()
-    let n = 0
-    for (let w = nextWork(ledger); w !== undefined; w = nextWork(ledger)) {
-      const key = w.kind === 'obligation' ? w.obligation.key : w.kind
-      if (w.kind === 'obligation') {
-        assert.notEqual(
-          w.obligation.kind,
-          'attempt',
-          'an attempted explored shape is never re-dispatched',
-        )
-      }
-      handed.set(key, (handed.get(key) ?? 0) + 1)
-      assert.equal(handed.get(key), 1, `re-dispatched an already-attempted row: ${key}`)
-      // Every turn the worker explores a brand-new request shape whose script misuses the sandbox API, then a
-      // transport error on the claimed row: neither is new knowledge, neither may be re-handed this epoch.
-      ledger.recordProveAttempt(explored((n += 1)), {
+    const rows = ledger.frontier().pending
+    for (const [i, row] of rows.entries()) {
+      ledger.recordProveAttempt(explored(i), {
         confirmed: false,
         failedStage: 'sandbox_api_misuse',
         reasonCode: 'sandbox_api_misuse',
         errorClass: 'script_error',
       })
-      ledger.recordProveAttempt(sigOf(w), {
+      ledger.recordProveAttempt(sigOf(row), {
         confirmed: false,
         reasonCode: 'http_error',
         errorClass: 'http_error',
       })
     }
-    assert.equal(
-      ledger.epoch,
-      epoch,
-      'attempt shapes and open / transient retries are not progress',
-    )
-    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point')
-    assert.equal(
-      handed.size,
-      4,
-      'every seeded obligation (2 routes x 2 actors) handed exactly once',
-    )
-    // Non-terminal attempts are never prematurely closed.
-    const explore = settledRow(ledger, explored(1))
-    assert.equal(explore, null, 'a sandbox_api_misuse attempt is not a terminal witness')
-    const summary = ledger.exportSummary()
-    assert.equal(summary.yieldDecision, 'blocked_fixed_point')
-    assert.equal(summary.byOutcome.open, n)
-    assert.equal(summary.byOutcome.transient_error, 4)
-    assert.equal(summary.byOutcome.enforced_control + summary.byOutcome.not_applicable, 0)
-    ledger.dispose()
-  })
-
-  test('a refuted sibling is not progress; a newly discovered route re-opens parked rows once', () => {
-    const ledger = seeded(newLedger({ whiteBox: false, dynamicDiscovery: true }))
-    const [first, second] = ledger.frontier().pending
-    ledger.recordProveAttempt(explored(1), {
-      confirmed: false,
-      reasonCode: 'script_error',
-      errorClass: 'script_error',
-    })
-    ledger.settle(first!.key, 'open', 'missing_host_victim_canary', null)
-    const before = ledger.epoch
-    ledger.recordProveAttempt(
-      {
-        origin: second!.origin,
-        method: second!.method,
-        pathTemplate: second!.pathTemplate,
-        actorRole: second!.actorRole,
-        oracleFamily: second!.oracleFamily,
-        paramOrBodyShapeHash: second!.paramOrBodyShapeHash,
-      },
-      kernelReject('probe_not_ok_or_empty_data'),
-    )
-    assert.equal(
-      ledger.epoch,
-      before,
-      'a terminal refutation does not re-open already-attempted rows',
-    )
-    const exploredKey = ledger.frontier().pending.find(o => o.kind === 'attempt')?.key
-    assert.ok(exploredKey !== undefined)
-    const claimable = (): Set<string> =>
-      new Set(ledger.openWork().flatMap(w => (w.kind === 'obligation' ? [w.obligation.key] : [])))
-    assert.equal(claimable().has(first!.key), false, 'attempted seeded row is parked')
-    assert.equal(claimable().has(exploredKey), false, 'attempted explored shape is parked')
-
-    ledger.observeDiscoveryEdges([
-      {
-        species: 'endpoint|/reports',
-        source: 'GET /',
-        origin: ORIGIN,
-        pathTemplate: '/reports',
-        method: null,
-      },
-    ])
-    assert.ok(ledger.epoch > before, 'a new route is progress')
-    assert.equal(
-      claimable().has(first!.key),
-      true,
-      'parked seeded row is retryable after discovery',
-    )
-    assert.equal(
-      claimable().has(exploredKey),
-      true,
-      'parked explored shape is retryable after discovery',
-    )
-    assert.equal(claimable().has(second!.key), false, 'terminal witnesses are never re-handed')
+    assert.equal(settledRow(ledger, explored(1)), null, 'a misuse is not a terminal witness')
+    const { byOutcome, frontier } = ledger.exportSummary()
+    assert.equal(byOutcome.open, rows.length)
+    assert.equal(byOutcome.transient_error, rows.length)
+    assert.equal(byOutcome.enforced_control + byOutcome.not_applicable, 0)
+    assert.equal(frontier.pending.length, rows.length * 2)
+    assert.ok(frontier.pending.every(o => o.attempts === 1))
     ledger.dispose()
   })
 })

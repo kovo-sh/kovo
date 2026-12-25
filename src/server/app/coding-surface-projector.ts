@@ -13,7 +13,7 @@
  *                       (`buildSurfaceTopology` / `writeSurfaceTopologyDocs`);
  *   openapi-routes.jsonl (any mode + repo) advisory declared-spec (OpenAPI / Swagger) routes read from that ONE walk's
  *                       file list — leads for the agent, never coverage obligations;
- *   source-modules.json (accelerated + repo) Layer 2: `$0` framework-independent ranked source-module frontier, so a
+ *   source-modules.json (accelerated + repo) Layer 2: `$0` framework-independent path-sorted source-module list, so a
  *                       custom router / unsupported framework (zero declared routes) never yields an empty white-box
  *                       surface.
  *

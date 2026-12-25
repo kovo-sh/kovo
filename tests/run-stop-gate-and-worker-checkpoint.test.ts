@@ -4,8 +4,8 @@
  *     the first trip once, and its `dispose()` teardown aborts WITHOUT a `coding_swarm.stop_gate.*` counter.
  *   - `OperatorBudget` is derived from the engine config (`usd_only` never arms a deadline); `budgetUsd = 0` refuses.
  *   - the terminal disposition and the recorded stop reason are exhaustive over the typed trips.
- *   - the `$0` persona preflight fires primarily on broker custody `degraded` across ALL authenticated personas; the
- *     floor-401 read is the residual fallback; an anonymous-only roster is always healthy.
+ *   - the `$0` persona preflight fires only on broker custody `degraded` across ALL authenticated personas; an
+ *     anonymous-only roster is always healthy.
  *   - `WorkerSession` keeps the PROACTIVE overflow checkpoint (registered checkpoint ratio) and shares the opening
  *     brief budget proportionally to measured section bytes (no fixed share constants).
  */
@@ -148,7 +148,7 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
   })
 })
 
-describe('$0 persona preflight: custody degraded first, floor 401 residual', () => {
+describe('$0 persona preflight: custody degraded only', () => {
   const seeded = [{ persona: 'alice', sends: 3, status401: 0 }]
   it('fails when broker custody reports every authenticated persona degraded', () => {
     const health = new Map([
@@ -173,14 +173,7 @@ describe('$0 persona preflight: custody degraded first, floor 401 residual', () 
     assert.equal(personaAuthPreflightError(p), null)
   })
 
-  it('falls back to the all-401 floor read and never refuses an anonymous-only roster', () => {
-    const dead = [{ persona: 'alice', sends: 2, status401: 2 }]
-    const p = personaAuthPreflight({ authenticated: ['alice'], health: new Map(), seeded: dead })
-    assert.equal(p.kind, 'floor_401')
-    assert.equal(
-      personaAuthPreflightError(p)?.message,
-      'PERSONA_AUTH_UNHEALTHY_PREFLIGHT: persona_401=alice:2/2 ($0.00 LLM)',
-    )
+  it('never refuses an anonymous-only roster', () => {
     const anon = personaAuthPreflight({ authenticated: [], health: new Map(), seeded: [] })
     assert.deepEqual(anon, { kind: 'healthy' })
   })

@@ -2,8 +2,8 @@
  * `--focus-report` boot of the coding-swarm engine (a seeded-lead micro-run over the operator's `--report`, staged at
  * `/kovo-shared/<sharedDoc>` and stamped `scoredBenchmarkEligible: false`): the full-repo deterministic floor crawl and
  * the depth-0 browser seed are skipped, so Root Turn 0 starts right after ONE brokered GET of the target per admitted
- * persona. Those sends fold into the run ledger exactly like floor sends, so the engine's `$0` persona-auth preflight
- * (`personaAuthPreflight`: broker custody health + all-401 sessions) reads the same raw facts before any LLM turn.
+ * persona. Those sends fold into the run ledger exactly like floor sends, and drive the broker's persona custody, whose
+ * health the engine's `$0` persona-auth preflight (`personaAuthPreflight`) reads before any LLM turn.
  * A send throw is never absorbed: the run fails closed before the Root.
  */
 import { HOST_PROBE_CALLER } from '../../core/ports/kovo-scan-runtime-http.ts'
