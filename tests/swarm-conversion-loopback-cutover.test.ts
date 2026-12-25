@@ -4,7 +4,7 @@
  *   - `source_modules`: the Root's `[host progress]` footer (`renderRootFooter`) carries the coverage ledger's own
  *     `source_modules=<inspected>/<total>` through the real `codingSwarmEngine` (the bridge seeds the white-box
  *     modules at bind time; the retired `repo-files.txt` telemetry overlay no longer rewrites it);
- *   - legacy retirements: the per-round `explore-auto-matrix-boarding.ts` module is folded into the one boarding path
+ *   - legacy retirements: explore auto-matrix and auto refused-then-done boarding is gone from the one boarding path
  *     (`host-confirmation-boarding.ts`), and the O(N^2) re-read + rewrite `/kovo-shared/probe-coverage.jsonl` plane is
  *     gone from the shared-plane surface, its README and the session opening.
  */

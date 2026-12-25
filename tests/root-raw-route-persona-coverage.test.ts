@@ -244,7 +244,6 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       unprobedWriteRoutes: { total: 1, added: ['POST /api/gamma'], file: null },
       observedLivePaths: { total: 0, added: [] },
       unprobedLivePrefixOps: { total: 0, added: [] },
-      unsentHtmlAffordances: { total: 0, added: [] },
       noWriteSiblingOps: [],
       observedReadOnlyIdRoutes: [],
       unprobedRouteFamilies: [],

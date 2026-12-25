@@ -622,19 +622,13 @@ test('Check 2: default RunSafetyBudgets scale with assignments and the custody v
   // 2a) Verify RunSafetyBudgets defaults, scaling, env parsing, and strict finite OOM ceilings.
   const defaults = resolveRunSafetyBudgets({ env: {} })
   assert.deepEqual(defaults, RUN_SAFETY_BUDGET_DEFAULTS)
-  assert.equal(defaults.maxCompositeVerifiesPerRun, 1024)
-  assert.equal(defaults.maxSealsPerRun, 4096)
-  assert.equal(defaults.maxSealsPerEndpoint, 256)
   assert.equal(defaults.maxVaultEntries, 4096)
   assert.equal(defaults.maxSealAttempts, 8192)
 
   // Run scaling rises cleanly for larger assignment counts while clamping strictly at finite OOM ceilings.
   const scaled = resolveRunSafetyBudgets({ maxAssignments: 300, dualReplay: true, env: {} })
-  assert.ok(scaled.maxCompositeVerifiesPerRun > defaults.maxCompositeVerifiesPerRun)
-  assert.ok(scaled.maxSealsPerRun > defaults.maxSealsPerRun)
-  assert.ok(scaled.maxSealsPerEndpoint > defaults.maxSealsPerEndpoint)
-  assert.ok(scaled.maxCompositeVerifiesPerRun <= RUN_SAFETY_BUDGET_HARD_CEILINGS.maxCompositeVerifiesPerRun)
-  assert.ok(scaled.maxSealsPerRun <= RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealsPerRun)
+  assert.equal(scaled.maxVaultEntries, 9_600)
+  assert.equal(scaled.maxSealAttempts, 19_200)
 
   const clampedEnv: Record<string, string> = {}
   for (const envKey of Object.values(RUN_SAFETY_BUDGET_ENV_KEYS)) {
@@ -645,14 +639,12 @@ test('Check 2: default RunSafetyBudgets scale with assignments and the custody v
 
   const envConfigured = resolveRunSafetyBudgets({
     env: {
-      KOVO_MAX_COMPOSITE_VERIFIES_PER_RUN: '2048',
-      KOVO_MAX_SEALS_PER_RUN: '6000',
-      KOVO_MAX_SEALS_PER_ENDPOINT: '512',
+      KOVO_MAX_VAULT_ENTRIES: '6000',
+      KOVO_MAX_SEAL_ATTEMPTS: '12000',
     },
   })
-  assert.equal(envConfigured.maxCompositeVerifiesPerRun, 2048)
-  assert.equal(envConfigured.maxSealsPerRun, 6000)
-  assert.equal(envConfigured.maxSealsPerEndpoint, 512)
+  assert.equal(envConfigured.maxVaultEntries, 6000)
+  assert.equal(envConfigured.maxSealAttempts, 12_000)
 
   // 2b) Finite vault capacity enforcement.
   const runId = `run-canary-budgets-${randomUUID().slice(0, 8)}`

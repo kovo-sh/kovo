@@ -167,7 +167,6 @@ function resultInput(snapshot: ProbeSnapshot): ProbeVisitResultInput {
     runtimeSecrets: [],
     origin: ORIGIN,
     initialHref: `${ORIGIN}/inbox`,
-    endpoint: '/inbox',
     identity: {},
     secondOrderStorage: undefined,
     canaryToken: 'kovo-pm-canary',

@@ -17,7 +17,7 @@
  * every persona that holds it while another cookie, at least as strong, is pairwise distinct across
  * those same personas (that other cookie is what tells the identities apart; the uniform one cannot
  * be). With no such distinct witness, a shared non-trivial value fails closed: those personas ride
- * one server session. An actively attested bearer (`ablateIdentityCookies`) is always a carrier.
+ * one server session.
  *
  * Raw cookie values are never retained: the ledger keeps a truncated SHA-256 digest plus shape.
  */
@@ -33,14 +33,8 @@ export interface CookieFingerprint {
 
 export type JarFingerprint = ReadonlyMap<string, CookieFingerprint>
 
-/** Per-origin ledger entry: persona handle → fingerprinted jar (values never stored) + attested bearers. */
-export interface OriginCookieLedger {
-  readonly jars: Map<string, JarFingerprint>
-  readonly attested: Set<string>
-}
-
-/** Per-run ledger keyed by origin. */
-export type PersonaCookieLedger = Map<string, OriginCookieLedger>
+/** Per-run ledger: origin → persona handle → fingerprinted jar (values never stored). */
+export type PersonaCookieLedger = Map<string, Map<string, JarFingerprint>>
 
 export type AuxiliaryCookieReason = 'trivial_value' | 'uniform_with_distinct_witness'
 
@@ -63,7 +57,6 @@ const MAX_TRIVIAL_VALUE_LENGTH = 8
 const MAX_COOKIES_PER_JAR = 64
 const MAX_PERSONAS_PER_ORIGIN = 64
 const MAX_ORIGINS_PER_LEDGER = 256
-const MAX_ABLATION_PROBES = 16
 const jwtShape = /^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*$/
 const urlShape = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i
 const booleanShape = /^(?:true|false)$/i
@@ -137,9 +130,7 @@ function toJarFingerprint(jar: CookieJarInput): JarFingerprint {
 function auxiliaryReason(
   name: string,
   jars: ReadonlyMap<string, JarFingerprint>,
-  attested: ReadonlySet<string>,
 ): AuxiliaryCookieReason | undefined {
-  if (attested.has(name)) return undefined
   const holders: JarFingerprint[] = []
   for (const jar of jars.values()) if (jar.has(name)) holders.push(jar)
   const values = holders.map(jar => jar.get(name)!)
@@ -167,18 +158,16 @@ function auxiliaryReason(
  */
 export function classifyIdentityCookies(
   personaCookiesByHandle: ReadonlyMap<string, CookieJarInput> | Readonly<Record<string, CookieJarInput>>,
-  options: { attested?: Iterable<string> } = {},
 ): IdentityCarrierSet {
   const source = personaCookiesByHandle instanceof Map ? personaCookiesByHandle : new Map(Object.entries(personaCookiesByHandle))
   const jars = new Map<string, JarFingerprint>()
   for (const [handle, cookies] of source) jars.set(handle, toJarFingerprint(cookies))
-  const attested = new Set(options.attested ?? [])
   const carriers = new Set<string>()
   const auxiliary = new Map<string, AuxiliaryCookieReason>()
   for (const jar of jars.values()) {
     for (const name of jar.keys()) {
       if (carriers.has(name) || auxiliary.has(name)) continue
-      const reason = auxiliaryReason(name, jars, attested)
+      const reason = auxiliaryReason(name, jars)
       if (reason) auxiliary.set(name, reason)
       else carriers.add(name)
     }
@@ -194,17 +183,16 @@ export function findPersonaSessionShares(
   jars: ReadonlyMap<string, JarFingerprint>,
   persona: string,
   candidate: JarFingerprint,
-  attested: ReadonlySet<string> = new Set(),
 ): PersonaSessionShare[] {
   const view = new Map(jars)
   view.set(persona, candidate)
-  const { carriers } = classifyIdentityCookies(view, { attested })
+  const { carriers } = classifyIdentityCookies(view)
   const shares: PersonaSessionShare[] = []
   for (const [other, jar] of jars) {
     if (other === persona) continue
     let best: { name: string; strength: number } | null = null
     for (const [name, fp] of candidate) {
-      if ((fp.strength === 0 && !attested.has(name)) || jar.get(name)?.digest !== fp.digest || !carriers.has(name)) continue
+      if (fp.strength === 0 || jar.get(name)?.digest !== fp.digest || !carriers.has(name)) continue
       if (!best || fp.strength > best.strength) best = { name, strength: fp.strength }
     }
     if (best) shares.push({ observed: other, cookie: best.name })
@@ -221,68 +209,28 @@ export function notePersonaCookieJar(
   ledger: PersonaCookieLedger,
   input: { origin: string; persona: string; cookies: ReadonlyMap<string, string> },
 ): PersonaSessionShare[] {
-  const entry = ledger.get(input.origin)
+  const registered = ledger.get(input.origin)
   const candidate = fingerprintCookieJar(input.cookies)
-  const shares = entry ? findPersonaSessionShares(entry.jars, input.persona, candidate, entry.attested) : []
+  const shares = registered ? findPersonaSessionShares(registered, input.persona, candidate) : []
   if (shares.length > 0) return shares
-  const { jars } = entry ?? originLedger(ledger, input.origin)
+  const jars = registered ?? registerOrigin(ledger, input.origin)
   jars.delete(input.persona)
   if (jars.size >= MAX_PERSONAS_PER_ORIGIN) jars.delete(jars.keys().next().value!)
   jars.set(input.persona, candidate)
   return []
 }
 
-function originLedger(ledger: PersonaCookieLedger, origin: string): OriginCookieLedger {
-  let entry = ledger.get(origin)
-  if (!entry) {
-    if (ledger.size >= MAX_ORIGINS_PER_LEDGER) ledger.delete(ledger.keys().next().value!)
-    ledger.set(origin, entry = { jars: new Map(), attested: new Set() })
-  }
-  return entry
+function registerOrigin(ledger: PersonaCookieLedger, origin: string): Map<string, JarFingerprint> {
+  if (ledger.size >= MAX_ORIGINS_PER_LEDGER) ledger.delete(ledger.keys().next().value!)
+  const jars = new Map<string, JarFingerprint>()
+  ledger.set(origin, jars)
+  return jars
 }
 
-/** Record ablation-attested identity bearers for `origin`: they stay carriers even when uniform. */
-export function attestIdentityBearers(ledger: PersonaCookieLedger, origin: string, names: Iterable<string>): void {
-  const { attested } = originLedger(ledger, origin)
-  for (const name of names) if (attested.size < MAX_COOKIES_PER_JAR) attested.add(name)
-}
-
-/** Drop every registered jar of `persona` (re-mint / eviction); attestations are origin facts and stay. */
+/** Drop every registered jar of `persona` (re-mint / eviction). */
 export function forgetPersonaCookieJars(ledger: PersonaCookieLedger, persona: string): void {
-  for (const [origin, entry] of ledger) {
-    entry.jars.delete(persona)
-    if (entry.jars.size === 0 && entry.attested.size === 0) ledger.delete(origin)
+  for (const [origin, jars] of ledger) {
+    jars.delete(persona)
+    if (jars.size === 0) ledger.delete(origin)
   }
-}
-
-export interface IdentityAblationResult {
-  /** Status with the full jar; ablation is only meaningful from an authenticated (2xx) baseline. */
-  readonly baselineStatus: number
-  /** Cookie names whose removal alone turned 2xx into 401/403/3xx (attested identity bearers). */
-  readonly bearers: readonly string[]
-  readonly probes: ReadonlyArray<{ readonly name: string; readonly status: number }>
-}
-
-/**
- * Active 1-shot ablation: replay an authenticated probe with each cookie stripped in turn.
- * `2xx → 401/403/3xx` when one cookie is removed attests that cookie as an identity bearer, whatever
- * its name. `probeAuth` receives the `Cookie` header value and returns the HTTP status.
- */
-export async function ablateIdentityCookies(input: {
-  cookies: ReadonlyMap<string, string> | string
-  probeAuth: (cookieHeader: string) => Promise<number>
-  maxProbes?: number
-}): Promise<IdentityAblationResult> {
-  const jar = typeof input.cookies === 'string' ? parseCookiePairs(input.cookies) : new Map(input.cookies)
-  const header = (skip?: string) => [...jar].filter(([name]) => name !== skip).map(([name, value]) => `${name}=${value}`).join('; ')
-  const baselineStatus = await input.probeAuth(header())
-  if (baselineStatus < 200 || baselineStatus > 299) return { baselineStatus, bearers: [], probes: [] }
-  const limit = Math.max(0, Math.min(input.maxProbes ?? MAX_ABLATION_PROBES, MAX_ABLATION_PROBES))
-  // Strongest-shaped cookies first so the probe cap never starves the likely bearer.
-  const order = [...jar].map(([name, value]) => ({ name, strength: cookieValueStrength(value) }))
-    .sort((a, b) => b.strength - a.strength).slice(0, limit)
-  const probes: Array<{ name: string; status: number }> = []
-  for (const { name } of order) probes.push({ name, status: await input.probeAuth(header(name)) })
-  const lostAuth = (status: number) => status === 401 || status === 403 || (status >= 300 && status <= 399)
-  return { baselineStatus, bearers: probes.filter(probe => lostAuth(probe.status)).map(probe => probe.name), probes }
 }

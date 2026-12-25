@@ -7,12 +7,11 @@
  *   (c) `hint:` / `notes:` precede the evidence, so a spilled result's head keeps them;
  *   (d) repeated reject codes reach the Root's `wait_for_workers` facts; a solo Root reads the full surface, no new hold;
  *   (e) an infra relabel keeps the round's own hint; a lead naming no oracle never cancels its pass@k sibling;
- *   (f) the depth-0 seed's rounds land in the run's ledgers in both modes;
- *   (g) a held `finish_scan` joins the running child: a Root that only re-issues it ends the scan without polling.
+ *   (f) a held `finish_scan` joins the running child: a Root that only re-issues it ends the scan without polling.
  */
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -81,9 +80,9 @@ interface Request {
   readonly messages: readonly string[]
 }
 
-/** One production engine run; `brain` answers by conversation id and turn (`null`: `--no-llm`). */
+/** One production engine run; `brain` answers by conversation id and turn. */
 async function run(
-  brain: ((id: string, turn: number, req: SwarmLlmRequest) => SwarmLlmResponse) | null,
+  brain: (id: string, turn: number, req: SwarmLlmRequest) => SwarmLlmResponse,
   maxChildren: number,
 ) {
   const runScratchDir = mkdtempSync(join(tmpdir(), 'kovo-cf08-'))
@@ -101,7 +100,7 @@ async function run(
       body: JSON.stringify({ hello: persona }),
     }),
   })
-  const llm: SwarmLlmPort | null = brain && {
+  const llm: SwarmLlmPort = {
     model: 'scripted',
     contextWindow: 200_000,
     calls: () => requests.length,
@@ -215,7 +214,7 @@ describe('(b) Root empty-response resets', () => {
   })
 })
 
-describe('(g) a board post that used up the Root wait never strands finish_scan', () => {
+describe('(f) a board post that used up the Root wait never strands finish_scan', () => {
   test('a held finish_scan joins the running child and delivers its report', async () => {
     const held: string[] = []
     let waited = ''
@@ -398,33 +397,5 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       })
     forks.onConfirmed({ workerId: 'w4', oracle: 'bola', operationKey: route })
     assert.deepEqual(cancelled, ['w1'])
-  })
-})
-
-describe('(f) the depth-0 seed runs through the run ledgers', () => {
-  const planeFile = (dir: string, name: string): string => {
-    const hit = readdirSync(dir, { recursive: true, encoding: 'utf8' }).find(f =>
-      f.endsWith(`shared/${name}`),
-    )
-    assert.ok(hit, `${name} under ${dir}`)
-    return readFileSync(join(dir, hit), 'utf8')
-  }
-  const seedRows = (dir: string) =>
-    planeFile(dir, 'route-ledger.jsonl')
-      .trim()
-      .split('\n')
-      .map(l => JSON.parse(l) as { workerId: string; roundId: string })
-      .filter(l => l.roundId.startsWith('seed'))
-
-  test('agentic and --no-llm fold every seed visit under the floor id and spill coverage', async () => {
-    const [agentic, floorOnly] = await Promise.all([run(() => finish(), 0), run(null, 0)])
-    assert.equal(floorOnly.counters.get('coding_swarm.no_llm_floor_only'), 1)
-    for (const { runScratchDir, counters } of [agentic, floorOnly]) {
-      const rows = seedRows(runScratchDir)
-      assert.deepEqual([...new Set(rows.map(l => l.roundId))].sort(), ['seed1', 'seed2'])
-      assert.ok(rows.every(l => l.workerId === 'floor'))
-      assert.match(planeFile(runScratchDir, 'route-coverage.json'), /"unprobedRoutes"/)
-      for (const name of counters.keys()) assert.doesNotMatch(name, /projection_failed/)
-    }
   })
 })

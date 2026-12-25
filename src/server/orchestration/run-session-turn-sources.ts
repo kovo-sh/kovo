@@ -3,9 +3,8 @@
  *
  * - `createLlmTurnSource`: the live coding swarm (`runCodingSwarmOnSeam`; fails fast without a tactical model profile; the
  *   lane fan-out is the Root Agent's `concurrencyTopology`, `sessionSeamRunFields`).
- * - `createNullTurnSource`: `--no-llm` (`$0`-LLM) — the SAME `runCodingSwarmOnSeam` verifier bound `disabled_no_llm`: the
- *   coding swarm's deterministic `coding-prove` floor over the SAME session personas, catalogs, breaker, `FindingSink`
- *   and `ExchangeRecorder` the agentic engine uses (no second `$0` sweep implementation).
+ * - `createNullTurnSource`: a `deterministicOnly` run — the SAME `runCodingSwarmOnSeam` verifier bound
+ *   `disabled_no_llm`, which the coding swarm fails closed (`NO_LLM_RETIRED`; no `$0` sweep implementation remains).
  */
 import {
   assertV9ModelConfigured,
@@ -83,7 +82,7 @@ export function createLlmTurnSource(
 /**
  * The ONE verifier both turn sources drive: the coding swarm on the session's live seam (`runCodingSwarmOnSeam`), whose
  * `v9.option7.completed` / `v9.option7.failed` events + `onComplete` / `onError` settle the run through `RunSession`
- * close. The modes differ ONLY by the seam's LLM binding (`disabled_no_llm`: the deterministic `coding-prove` floor).
+ * close. The modes differ ONLY by the seam's LLM binding (`disabled_no_llm`: the coding swarm fails closed).
  */
 async function driveLiveEngine(
   session: RunSession,
@@ -99,14 +98,13 @@ async function driveLiveEngine(
   )
 }
 
-/** `$0`-LLM turns for `--no-llm`: the same coding-swarm verifier, bound `disabled_no_llm` (zero LLM profiles). */
+/** A run without a model: the same coding-swarm verifier, bound `disabled_no_llm`, which fails closed. */
 export function createNullTurnSource(engine: KovoEngine = codingSwarmEngine): TurnSource<void> {
   return {
     kind: 'null',
     worker: {
-      title: 'Kovo Swarm deterministic floor (--no-llm)',
-      objective:
-        'Execute the $0-LLM coding-prove deterministic floor and host confirmation-kernel verification.',
+      title: 'Kovo Swarm (no model bound)',
+      objective: 'Fail closed: the coding swarm has no path without a model profile.',
     },
     prepare: (_graph, run) => run,
     async drive(session) {

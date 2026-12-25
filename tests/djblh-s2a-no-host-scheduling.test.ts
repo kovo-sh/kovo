@@ -59,14 +59,12 @@ const SCHEDULING_CUES = [
 ]
 
 describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
-  it('the card carries personas + planted counts beside the floor and observed surface', () => {
+  it('the card carries personas + planted counts beside the observed surface', () => {
     const card = buildRootOrientationCard({
       whitebox: true,
       planeHostDir: tempDir('card'),
       observed: [],
-      bootEvidence: [],
       authPaths: [],
-      floorSummary: '3 deterministic probes ran, 0 confirmed.',
       personas: [
         { id: 'owner', canaryMarkers: ['m1', 'm2'] },
         { id: 'peer', canaryMarkers: ['m3'] },
@@ -75,11 +73,7 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
       maxBytes: 16_384,
     })
     const lines = card.text.split('\n')
-    assert.ok(
-      lines.includes(
-        'Host deterministic floor (already ran): 3 deterministic probes ran, 0 confirmed.',
-      ),
-    )
+    assert.ok(!card.text.includes('deterministic floor'))
     assert.ok(lines.includes('Personas (planted record markers): owner=2 peer=1 anon=0'))
     // The raw marker values never render: only their count.
     assert.equal(/\bm[123]\b/.test(card.text), false)

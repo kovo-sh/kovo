@@ -9,11 +9,7 @@ import { describe, it } from 'node:test'
 import { runSettleGraceMs } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  personaAuthPreflight,
-  personaAuthPreflightError,
-  RunStopGate,
-} from '../src/server/engine/coding-swarm/run-stop-gate.ts'
+import { RunStopGate } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const T0 = 1_700_000_000_000
@@ -66,38 +62,6 @@ function harness() {
   const settle = (n: string) => counters.get(`coding_swarm.deadline_settle.${n}`)
   return { clock, gate, kernel: gate.observe(rt).kernel, explore, proof, settle }
 }
-
-describe('persona preflight: floor 401s are a fact, custody is the verdict', () => {
-  const authenticated = ['alice', 'bob']
-  const seeded = authenticated.map(persona => ({ persona, sends: 3, status401: 3 }))
-
-  it('all-401 sends stay healthy while custody is silent or healed', () => {
-    const healed = new Map([
-      ['alice', 'healed'],
-      ['bob', 'healed'],
-    ] as const)
-    for (const health of [new Map<string, never>(), healed]) {
-      const p = personaAuthPreflight({ authenticated, health, seeded })
-      assert.deepEqual(p, { kind: 'healthy' })
-      assert.equal(personaAuthPreflightError(p), null)
-    }
-  })
-
-  it('every persona degraded in custody still fails at $0, with or without send tallies', () => {
-    const health = new Map([
-      ['alice', 'degraded'],
-      ['bob', 'degraded'],
-    ] as const)
-    for (const input of [
-      { authenticated, health, seeded },
-      { authenticated, health },
-    ]) {
-      const p = personaAuthPreflight(input)
-      assert.deepEqual(p, { kind: 'custody_degraded', personas: authenticated })
-      assert.match(personaAuthPreflightError(p)?.message ?? '', /custody_degraded=alice,bob/)
-    }
-  })
-})
 
 describe('deadline grace counts explore rounds', () => {
   it('an explore in flight at the deadline settles inside the grace, then the run aborts', async () => {

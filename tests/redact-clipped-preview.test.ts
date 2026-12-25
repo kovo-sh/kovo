@@ -74,7 +74,6 @@ function input(snap: ProbeSnapshot): ProbeVisitResultInput {
     runtimeSecrets: SECRETS,
     origin: ORIGIN,
     initialHref: `${ORIGIN}/`,
-    endpoint: '/',
     identity: {},
     secondOrderStorage: undefined,
     canaryToken: null,

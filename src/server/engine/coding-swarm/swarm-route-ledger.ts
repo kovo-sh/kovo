@@ -25,10 +25,7 @@
  * writes keep the board.
  */
 import { join } from 'node:path'
-import type {
-  ExploreHtmlAffordances,
-  ExploreScriptExchange,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
@@ -50,9 +47,6 @@ import {
   discoveredWriteShapeMatcher,
   routeShapeKeyOf,
   unprobedRoutesOf,
-  expandMountPrefixAncestors,
-  specProbePrefixesOf,
-  type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
 import { admitRoute, declaredOpOf, specShapesOf, stratumOf } from './route-provenance.ts'
 import { unprobedRoutesByOriginOf } from './route-provenance.ts'
@@ -62,14 +56,11 @@ import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts
 import { methodFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { liveExemplarOf, writeFootholdJoinOf } from './route-write-siblings.ts'
 import { redirectDestinationSplitOf, redirectedWritesOf } from './route-write-siblings.ts'
-import { HtmlAffordanceIndex, type HtmlAffordanceFold } from './html-affordance-indexer.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
-import { probeObservedMountSpecs, type MountSpecProbePort } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
-import { MountPrefixSingleFlight } from './mount-prefix-single-flight.ts'
-import { liveFrontierGapsOf, liveRoutesOf } from './route-live-frontier.ts'
+import { liveRoutesOf, unprobedLivePrefixOpsOf } from './route-live-frontier.ts'
 import { hopTemplateOf, operationShapeKeyOf, transportOf } from './route-ledger-operation.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import type {
@@ -116,12 +107,6 @@ export class SwarmRouteLedger {
   private readonly discovered = new Map<string, DiscoveredRouteOrigin>()
   /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
   private readonly servedSpecs: ServedSpecScan
-  /** The forms and links of every received HTML page (`/kovo-shared/html-affordances.jsonl`). */
-  private readonly html: HtmlAffordanceIndex
-  /** Observed mount prefixes (ancestors included): single-flight in-flight + settled probes (`probeMountSpecs`). */
-  private readonly mountSpecFlights = new MountPrefixSingleFlight()
-  /** Whether the origin root's spec locations are probed: the engine opens them once Phase-0's documents are known. */
-  private rootSpecProbe: 'closed' | 'open' = 'closed'
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
@@ -140,16 +125,10 @@ export class SwarmRouteLedger {
       target: o.target,
       wireOrigins,
       digests: new Set(),
-      mountProbed: new Map(),
       counter: o.counter,
     }
     this.counter = o.counter
     this.settlement = new RouteLedgerSettlement(o.counter)
-    this.html = new HtmlAffordanceIndex({
-      target: o.target,
-      counter: o.counter,
-      routeKeyOf: (method, url) => this.routeKeyOf(method, url),
-    })
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.roster = new Map(o.personas.map(p => [p.id, p]))
     this.onAnomaly = o.onAnomaly
@@ -190,53 +169,9 @@ export class SwarmRouteLedger {
     this.admitServedOps(servedSpecOpsOf(f, this.servedSpecs), f.plane)
   }
 
-  /**
-   * Index one round's received HTML and seed `discovered` with its state-changing form operations (raw `unprobedRoutes`
-   * / `no_write_sibling` telemetry). A link or a `GET` form is an `unsent_html_affordance` row at most; nothing here opens an anomaly.
-   */
-  foldHtmlAffordances(f: HtmlAffordanceFold): ExploreHtmlAffordances | null {
-    const { writeOps, shown } = this.html.fold(f)
-    for (const op of writeOps) admitRoute(this.discovered, op, 'html_form')
-    return shown
-  }
-
-  /**
-   * The origin root's spec locations join every `probeMountSpecs` round. `phase0Digests`: the bodies Phase-0 already
-   * published (it stops at its first root document), so only another document of the root is folded.
-   */
-  openRootSpecProbe(phase0Digests: readonly string[]): void {
+  /** Mark the bodies Phase-0 already published as folded: a worker re-reading one adds no rows. */
+  seedServedSpecDigests(phase0Digests: readonly string[]): void {
     for (const digest of phase0Digests) this.servedSpecs.digests.add(digest)
-    this.rootSpecProbe = 'open'
-  }
-
-  /**
-   * Probe the spec locations of every observed (+ `extra` boot evidence) mount prefix: one probe per prefix over its not
-   * yet probed ancestors, single-flight. A declared spec, or one served elsewhere, never suppresses another prefix; a
-   * document already folded is skipped by digest. The run's stop or a broker refusal ends the remaining prefixes too.
-   * An open origin root (`openRootSpecProbe`) is probed beside the mounts, as the prefix `''`: Turn 0 waits for
-   * the longer of the two walks, never their sum.
-   */
-  async probeMountSpecs(
-    port: MountSpecProbePort,
-    plane: string,
-    extra: readonly MountPrefixEvidence[] = [],
-  ) {
-    const probe = async (batch: readonly string[]): Promise<'stopped' | 'walked'> => {
-      let end: 'stopped' | 'walked' = 'walked'
-      await this.mountSpecFlights.run(batch, async fresh => {
-        this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
-        const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
-        this.admitServedOps(probed.kind === 'absent' ? [] : probed.rows, plane)
-        if (probed.kind === 'unsettled' && probed.reason !== 'send_failed') end = 'stopped'
-        return probed.kind === 'unsettled' ? 'unsettled' : 'settled'
-      })
-      return end
-    }
-    const mounts = async (): Promise<void> => {
-      for (const prefix of specProbePrefixesOf(this.routes, port.authPaths, extra))
-        if ((await probe(expandMountPrefixAncestors([prefix]))) === 'stopped') return
-    }
-    await Promise.all([mounts(), ...(this.rootSpecProbe === 'open' ? [probe([''])] : [])])
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */
@@ -250,7 +185,6 @@ export class SwarmRouteLedger {
           break // a spec row with its param slots is already published
         case null:
         case 'wire_index':
-        case 'html_form':
         case 'source_attested':
           rows.push(row)
           break
@@ -424,12 +358,12 @@ export class SwarmRouteLedger {
       if (foothold.unsentWriteSiblings.length > 0)
         out.push({ kind: 'no_write_sibling', op, ...foothold })
     }
-    // Per shape: a write a spec declares on a GET's own shape is the join above. A write seen in a browser frame, a form
+    // Per shape: a write a spec declares on a GET's own shape is the join above. A write seen in a browser frame
     // or the source does not say the shape's other writes were all discovered, so it never silences this row.
     const joined = discoveredWriteShapeMatcher(specShapes)
     const specless = [...this.routes.values()].filter(e => !joined(e.pathTemplate))
     out.push(...observedReadOnlyIdRoutesOf(specless, this.settlement.ops()))
-    return [...out, ...liveFrontierGapsOf(unprobedRoutes, this.routes, this.html)]
+    return [...out, ...unprobedLivePrefixOpsOf(unprobedRoutes, this.routes)]
   }
 
   /** Unprobed discovered routes (verbatim, also by origin), `404`-only explored routes (+ strata), live routes. */
@@ -574,7 +508,7 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * One tapped, already scrubbed hop (`routeHopOf`). A floor GET or proof-round hop is a plain sighting at once: it
+   * One tapped, already scrubbed hop (`routeHopOf`). A proof-round hop is a plain sighting at once: it
    * surfaces in `unprovedLive2xxOps` / coverage like an explored route and never settles an operation (only `settleProve`
    * does). An explore hop waits for `foldExplore`, which sights its round's exchanges.
    */

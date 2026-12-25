@@ -181,8 +181,10 @@ const onceEach = <F extends Fault>(faults: readonly F[], landed: Fault[]) => {
   const used = new Set<F>()
   return (pick: ChoicePick): F | undefined => {
     if (used.size === faults.length) return undefined
-    const fault = faults[pick(faults.length + 1) - 1]
-    if (fault === undefined || used.has(fault)) return undefined
+    // Drawn from the faults still open, so every recorded choice lands one.
+    const open = faults.filter(f => !used.has(f))
+    const fault = open[pick(open.length + 1) - 1]
+    if (fault === undefined) return undefined
     used.add(fault)
     landed.push(fault)
     return fault

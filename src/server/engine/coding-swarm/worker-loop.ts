@@ -116,7 +116,7 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runScratchDir?: string | null
 }
 
-/** Run ledger: the deterministic floor and every worker write into the same one (agentic adds to the floor). */
+/** Run ledger: the Root and every worker write into the same one. */
 export interface SwarmRunLedger extends SwarmFloorLedger {
   /** Completed LLM turns across all workers (including workers that later fail). */
   turns: number
@@ -635,7 +635,7 @@ class MinimalCodingWorker {
     return { exitCode: out.exitCode, text }
   }
 
-  /** Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`). */
+  /** Tap host-recorded exchanges into the run ledger with the op key (`GET /path`). */
   private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): void {
     const { ledger, target } = this.o
     const targetOrigin = new URL(target).origin

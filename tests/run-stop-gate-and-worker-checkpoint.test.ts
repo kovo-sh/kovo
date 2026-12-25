@@ -23,8 +23,6 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   operatorBudgetOf,
-  personaAuthPreflight,
-  personaAuthPreflightError,
   RunStopGate,
   runStopReason,
   terminalDisposition,
@@ -98,7 +96,7 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
     assert.equal(gate.signal.aborted, true)
     assert.equal(gate.first, null)
     assert.equal(counters.size, 0)
-    assert.equal(runStopReason(gate.first, false, null), 'floor_complete')
+    assert.equal(runStopReason(gate.first, false, null), 'engine_error')
   })
 
   it('a zero USD budget refuses at once; a usd-only budget never arms a deadline', () => {
@@ -131,7 +129,6 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
       ['deadline', 'deadline'],
       ['upstream_aborted', 'inconclusive'],
       ['origin_liveness_lost', 'inconclusive'],
-      ['persona_auth_unhealthy_preflight', 'inconclusive'],
       ['worker_failed', 'inconclusive'],
       ['root_failed', 'inconclusive'],
       ['engine_error', 'inconclusive'],
@@ -145,37 +142,6 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
     assert.equal(runStopReason(null, true, null), 'engine_error')
     assert.equal(runStopReason(null, false, { rootExit: 'empty_response' }), 'root_empty_response')
     assert.equal(runStopReason(null, false, { rootExit: null }), 'finished')
-  })
-})
-
-describe('$0 persona preflight: custody degraded only', () => {
-  const seeded = [{ persona: 'alice', sends: 3, status401: 0 }]
-  it('fails when broker custody reports every authenticated persona degraded', () => {
-    const health = new Map([
-      ['alice', 'degraded'],
-      ['bob', 'degraded'],
-    ] as const)
-    const p = personaAuthPreflight({ authenticated: ['alice', 'bob'], health, seeded })
-    assert.deepEqual(p, { kind: 'custody_degraded', personas: ['alice', 'bob'] })
-    assert.equal(
-      personaAuthPreflightError(p)?.message,
-      'PERSONA_AUTH_UNHEALTHY_PREFLIGHT: custody_degraded=alice,bob ($0.00 LLM)',
-    )
-  })
-
-  it('stays healthy while any authenticated persona is not degraded', () => {
-    const health = new Map([
-      ['alice', 'degraded'],
-      ['bob', 'healed'],
-    ] as const)
-    const p = personaAuthPreflight({ authenticated: ['alice', 'bob'], health, seeded })
-    assert.deepEqual(p, { kind: 'healthy' })
-    assert.equal(personaAuthPreflightError(p), null)
-  })
-
-  it('never refuses an anonymous-only roster', () => {
-    const anon = personaAuthPreflight({ authenticated: [], health: new Map(), seeded: [] })
-    assert.deepEqual(anon, { kind: 'healthy' })
   })
 })
 

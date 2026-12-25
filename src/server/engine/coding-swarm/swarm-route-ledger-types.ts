@@ -4,7 +4,7 @@
  */
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
-import type { UnprobedLivePrefixOpGap, UnsentHtmlAffordanceGap } from './route-live-frontier.ts'
+import type { UnprobedLivePrefixOpGap } from './route-live-frontier.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type {
   ObservedReadOnlyIdRouteGap,
@@ -14,13 +14,12 @@ import type {
 
 /**
  * How the run learned of a discovered operation: the repo's declared spec, a spec document served live, a browser frame,
- * a write form of a received HTML page, or a worker's reading of the source (precedence order, `route-provenance.ts`).
+ * or a worker's reading of the source (precedence order, `route-provenance.ts`).
  */
 export type DiscoveredRouteOrigin =
   | 'declared_spec'
   | 'served_spec'
   | 'wire_index'
-  | 'html_form'
   | 'source_attested'
 
 /** One route named by its method and path template (a declared-spec row or a source-read route). */
@@ -65,15 +64,14 @@ export interface UnprovedLive2xxOp {
  * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
  * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`writeFootholdJoinOf`),
  * or, with no write route a spec declares on its shape, a live-`2xx` id `GET` no write was sent on
- * (`observedReadOnlyIdRoutesOf`), an unprobed op with a live path carrying its ids, or an HTML link /
- * form no round sent and no browser visit fetched (`liveFrontierGapsOf`).
+ * (`observedReadOnlyIdRoutesOf`), or an unprobed op with a live path carrying its ids
+ * (`unprobedLivePrefixOpsOf`).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
   | ({ readonly kind: 'no_write_sibling'; readonly op: string } & WriteFootholdJoin)
   | ObservedReadOnlyIdRouteGap
   | UnprobedLivePrefixOpGap
-  | UnsentHtmlAffordanceGap
 
 /** Raw counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s` and `verbs_sent`). */
 export interface RouteLedgerTally {

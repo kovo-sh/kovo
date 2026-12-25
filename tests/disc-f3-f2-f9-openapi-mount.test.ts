@@ -1,6 +1,6 @@
 /**
  * Discovery seams F3 / F2 / F9 (Rung 1, `$0`, real loopback HTTP + real `Store`):
- *   F3: only `captured` templates are mount evidence and `wire` lines; declared GETs stay on the floor's list;
+ *   F3: only `captured` templates are `wire` lines;
  *   F2: a spec Phase-0 fetched at the root reaches `openapi-routes.jsonl` with its param slots and guards;
  *   F9: each explicit mount is probed on its own, while plain root resources never become mounts.
  */
@@ -23,22 +23,15 @@ import {
   runRuntimeDeclaredSpecDiscovery,
   type RuntimeSpecDiscoveryParams,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
-import { bootMountEvidenceOf } from '../src/server/engine/coding-swarm/boot-mount-evidence.ts'
 import { phase0ServedSpecsOf } from '../src/server/engine/coding-swarm/phase0-served-spec-rows.ts'
-import { bootMountPrefixesOf } from '../src/server/engine/coding-swarm/route-mount-prefix.ts'
 import {
   createSeamSurface,
   planeOpenapiRoutesOf,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import {
-  mountSpecProbePortOf,
-  type MountSpecProbePort,
-} from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
-import {
   buildRootOrientationCard,
   observedSurfaceLines,
 } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
-import { runSwarmDeterministicFloor } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { Store } from '../src/server/store.ts'
@@ -84,7 +77,7 @@ describe('F3: template provenance', () => {
   const CAPTURED = ['/ctx/items', '/ctx/orders', '/ctx/users']
   const DECLARED = ['a', 'b', 'c', 'd', 'e', 'f'].map(r => `/api/v1/${r}`)
 
-  it('declared and placeholder templates never become mount evidence or wire lines; the floor keeps declared GETs', async t => {
+  it('declared and placeholder templates never become wire lines', async t => {
     const h = await target(t, Object.fromEntries(CAPTURED.map(p => [p, '[]'])))
     const rt = await createSeamScanRuntime({
       target: h.origin,
@@ -107,15 +100,6 @@ describe('F3: template provenance', () => {
     })
     t.after(() => rt.dispose())
 
-    const evidence = bootMountEvidenceOf({
-      target: h.origin,
-      vault: rt.vault,
-      ok2xxOps: [],
-      healthPath: null,
-    })
-    assert.deepEqual(evidence.map(e => e.path).sort(), CAPTURED)
-    assert.deepEqual(bootMountPrefixesOf([], evidence), ['/ctx'])
-
     const lines = observedSurfaceLines(rt)
     const pathsOf = (source: string) =>
       lines
@@ -131,13 +115,10 @@ describe('F3: template provenance', () => {
       whitebox: false,
       planeHostDir: tmp(t),
       observed: lines,
-      bootEvidence: evidence,
       authPaths: [],
-      floorSummary: 'floor ok',
       personas: [],
       maxBytes: 16_384,
     })
-    assert.match(text, /^Observed live base prefix\(es\): \/ctx$/m)
     assert.match(text, /\(3 distinct route\(s\)\)/)
     assert.match(text, /^Declared, not observed on the wire: 6 route\(s\)/m)
     assert.ok(!text.includes('/api/v1'), text)
@@ -148,22 +129,6 @@ describe('F3: template provenance', () => {
         templates.some(x => x.pathTemplate === p),
         p,
       )
-    await runSwarmDeterministicFloor({
-      rt,
-      personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
-      target: h.origin,
-      ledger: {
-        sends: 0,
-        sends2xx: 0,
-        sends403: 0,
-        sendsByPersona: new Map(),
-        ok2xxOps: new Set(),
-        confirmedByOracle: {},
-      },
-      shouldStop: () => false,
-      counterPrefix: 't',
-    })
-    for (const p of DECLARED) assert.ok(h.sent.includes(p), `floor probed ${p}`)
   })
 })
 
@@ -304,52 +269,17 @@ const ledgerOf = (origin: string) =>
     onAnomaly: () => {},
   })
 
-const portOf = (authPaths: readonly string[]): MountSpecProbePort =>
-  mountSpecProbePortOf(
-    {
-      broker: {
-        send: async (_persona, req) => {
-          const res = await fetch(req.url)
-          return {
-            status: res.status,
-            headers: Object.fromEntries(res.headers),
-            body: await res.text(),
-          }
-        },
-        factLogCount: () => 0,
-      },
-      personas: [],
-      authPaths,
-    },
-    new AbortController().signal,
-  )
-
 describe('F9: every explicit mount is probed on its own', () => {
   const MOUNTS = {
     '/svc-a/openapi.json': specOf('a', { '/items': { get: {} } }, '/svc-a/api'),
     '/svc-b/v3/api-docs': specOf('b', { '/orders': { post: {} } }, '/svc-b/api'),
   }
 
-  it('the swarm probe folds both mounted specs although a root spec already declared routes', async t => {
-    const h = await target(t, MOUNTS)
-    const plane = tmp(t)
-    const ledger = ledgerOf(h.origin)
-    ledger.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/api/health' }])
-    await ledger.probeMountSpecs(portOf(['/svc-a/api/auth/login']), plane, [
-      { kind: 'health_path', path: '/svc-b/health' },
-    ])
-    assert.deepEqual(
-      planeOpenapiRoutesOf(plane).map(r => `${r.method} ${r.pathTemplate}`),
-      ['GET /svc-a/api/items', 'POST /svc-b/api/orders'],
-    )
-    assert.equal(new Set(h.sent).size, h.sent.length, 'each location is sent once')
-  })
-
-  it('Phase-0 projects both mounted specs too', async t => {
+  it('Phase-0 projects both mounted specs', async t => {
     const h = await target(t, MOUNTS)
     const { storage, runId } = await phase0(t, h.origin, [
       { kind: 'auth_path', path: '/svc-a/api/auth/login' },
-      { kind: 'health_path', path: '/svc-b/health' },
+      { kind: 'root_redirect', path: '/svc-b/' },
     ])
     assert.deepEqual(
       phase0ServedSpecsOf(storage, runId, [h.origin]).rows.map(r => r.opKey),
@@ -368,14 +298,11 @@ describe('F9: every explicit mount is probed on its own', () => {
     assert.deepEqual(inferSpecProbeMountPrefixes([...evidence, ...live('/orders')]), [])
   })
 
-  it('plain root resources stay under the 60% rule: zero prefixes, zero sends', async t => {
+  it('plain root resources stay under the 60% rule: zero prefixes', () => {
     const resources = live(
       ...['/users/7', '/users/me', '/users/search', '/orders/9', '/orders/new', '/orders/export'],
       ...['/admin/users', '/admin/settings', '/admin/audit'],
     )
     assert.deepEqual(inferSpecProbeMountPrefixes(resources), [])
-    const h = await target(t, {})
-    await ledgerOf(h.origin).probeMountSpecs(portOf([]), tmp(t), resources)
-    assert.deepEqual(h.sent, [])
   })
 })

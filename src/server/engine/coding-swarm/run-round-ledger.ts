@@ -1,5 +1,5 @@
 /**
- * The run's one round-observing runtime: every kernel round (Root, sub-worker, depth-0 seed; agentic and `--no-llm`)
+ * The run's one round-observing runtime: every kernel round (Root or sub-worker)
  * settles through `RunRoundLedger.runtimeFor`, which folds it into the run's prove tallies, reject facts, refused-write
  * frontier, route ledger and `/kovo-shared/route-coverage.json` before the caller reads the verdict. A bookkeeping
  * failure is counted (`RoundProjections`), never a lost verdict. `LedgeredSwarmRuntime` is only built here, so a lane
@@ -20,8 +20,7 @@ import { foldExploreRound } from './kovo-run-diff.ts'
 import { proveDispositionOf, settledOracleOf } from './prove-rejection-disposition.ts'
 import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { RoundProjections } from './round-projections.ts'
-import { callerWorkerIdOf, roundCancelOf } from './seam-worker-identity.ts'
-import { mountSpecProbePortOf } from './served-openapi-ops.ts'
+import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import { rejectedProveOf } from './shared-plane-receipts.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 
@@ -34,7 +33,6 @@ export interface LedgeredSwarmRuntime extends MinimalSwarmRuntime {
 
 export interface RunRoundLedgerDeps {
   readonly srt: MinimalSwarmRuntime
-  readonly signal: AbortSignal
   readonly liveness: OriginLivenessMonitor
   readonly routeLedger: SwarmRouteLedger
   readonly receiptCapsules: SharedReceiptCapsules
@@ -118,12 +116,12 @@ export class RunRoundLedger {
     input: Parameters<SwarmKernel['runExploreScript']>[0],
     sessionWorkerId: string,
   ): ReturnType<SwarmKernel['runExploreScript']> {
-    const { srt, signal, routeLedger, counter } = this.d
+    const { srt, routeLedger, counter } = this.d
     const outcome = await srt.kernel.runExploreScript(input)
     // The round ran: its outcome is always delivered; each failed projection below is a host note on it.
     const projections = new RoundProjections('explore', counter)
     const personas = srt.personas ?? []
-    let folded = projections.run('route_ledger', outcome, () =>
+    const folded = projections.run('route_ledger', outcome, () =>
       foldExploreRound({ ledger: routeLedger, input, outcome, personas, sessionWorkerId, counter }),
     )
     // An unbound round (no archive: counted `route_ledger.round_unbound`) has no replay handle to cite.
@@ -137,16 +135,6 @@ export class RunRoundLedger {
         const exchangesDir = exploreExchangesHostDir(scratchDir)
         routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
       })
-      const html = projections.run('html_affordances', null, () =>
-        routeLedger.foldHtmlAffordances({ exchanges: outcome.exchanges, scratchDir, shared }),
-      )
-      if (html !== null) folded = { ...folded, htmlAffordances: html }
-      // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once. A worker's
-      // own stop (`stop_worker`) cancels the walk like the run's, so a stopped round never sends trailing GETs.
-      const probeSignal = roundCancelOf(signal, input.caller) ?? signal
-      await projections.settle('mount_specs', () =>
-        routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, probeSignal), shared.dir),
-      )
     }
     // `/kovo-shared/route-coverage.json` after every round fold and settled prove
     projections.run('route_coverage', undefined, this.d.spillRouteCoverage)

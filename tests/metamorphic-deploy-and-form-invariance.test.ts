@@ -7,21 +7,19 @@
  *   2. The edit page renders its form alone, or after a logout form with its own CSRF token. Each submit carries the
  *      token of its own form, another persona's echoed token stays literal, and the full prove ends in the same verdict.
  * Entry points: the real in-process seam runtime over 127.0.0.1 apps (broker -> hop tap -> fact log -> kernel), the repo
- * surface walk, `SourceRouteSink`, and `SwarmRouteLedger` with its mounted-spec probe.
+ * surface walk, `SourceRouteSink`, and `SwarmRouteLedger` with its served-spec fold.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, it, type TestContext } from 'node:test'
-import { bootMountEvidenceOf } from '../src/server/engine/coding-swarm/boot-mount-evidence.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import {
   buildSurfaceTopology,
   planeOpenapiRoutesOf,
   writeSurfaceTopologyDocs,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import { mountSpecProbePortOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import {
@@ -68,8 +66,9 @@ describe('deployment and page layout', { concurrency: true }, () => {
       const DISCOVERED = {
         declared_spec: [`GET ${NOTES}/:id`, `GET ${NOTES}`, `POST ${NOTES}`],
         source_attested: [`GET ${NOTES}/:id/export`],
-        served_spec: [`GET ${NOTES}/:id/history`],
       }
+      /** What the served spec adds once a round read it. */
+      const SERVED = [`GET ${NOTES}/:id/history`]
 
       /**
        * One full round on `mount`. The twins differ in the export handler alone, which no discovery step sends, so the
@@ -87,7 +86,7 @@ describe('deployment and page layout', { concurrency: true }, () => {
         }
         mkdirSync(planeDir)
 
-        // Boot, in the coordinator's order: repo spec rows, source routes, then the served-spec probe of root and mount.
+        // Boot, in the coordinator's order: repo spec rows, then source routes.
         const target = `${origin}${mount}`
         const counts = new Map<string, number>()
         const counter = (name: string, delta = 1): void =>
@@ -107,20 +106,12 @@ describe('deployment and page layout', { concurrency: true }, () => {
         sink.bind({ repoRoot, plane, routeLedger: ledger })
         const registered = sink.registerRoutes('root', SOURCE_ROUTE)
         assert.equal(registered.kind, 'registered', JSON.stringify(registered))
-        ledger.openRootSpecProbe([])
-        const evidence = bootMountEvidenceOf({
-          target,
-          vault: rt.vault,
-          ok2xxOps: [],
-          healthPath: null,
-        })
-        const probe = mountSpecProbePortOf(rt, new AbortController().signal)
-        await ledger.probeMountSpecs(probe, planeDir, evidence)
-        assert.equal(counts.get('route_ledger.served_spec_documents'), 1)
         const boot = ledger.probeCoverage()
 
-        // One explore round sends the documented collection as documented, and under the target's own path.
-        const paths = [...new Set([NOTES, `${baseOf(mount)}${NOTES}`])]
+        // One explore round reads the served spec and sends the documented collection as documented, and under the
+        // target's own path.
+        const base = baseOf(mount)
+        const paths = [...new Set([`${base}/openapi.json`, NOTES, `${base}${NOTES}`])]
         const input = {
           script: `for (const path of ${JSON.stringify(paths)}) await kovo.user('owner').fetch(path)`,
           caller: rootCaller(),
@@ -136,6 +127,12 @@ describe('deployment and page layout', { concurrency: true }, () => {
           ...{ ledger, input, outcome, counter },
           ...{ personas: rt.personas, sessionWorkerId: 'root' },
         })
+        ledger.foldServedSpecs({
+          exchanges: outcome.exchanges,
+          exchangesDir: join(dir, 'root', 'exchanges'),
+          plane: planeDir,
+        })
+        assert.equal(counts.get('route_ledger.served_spec_documents'), 1)
         const explored = ledger.probeCoverage()
 
         // The proof joins the source route to the base path the wire showed, never to the test's own mount constant.
@@ -171,7 +168,8 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
         })
 
       function assertSameDiscovery(root: Round, mounted: Round): void {
-        for (const { boot } of [root, mounted]) {
+        for (const { boot, explored } of [root, mounted]) {
+          assert.deepEqual(explored.unprobedRoutesByOrigin.served_spec, SERVED)
           assert.deepEqual(boot.unprobedRoutesByOrigin, DISCOVERED)
           assert.deepEqual([...boot.unprobedRoutes].sort(), Object.values(DISCOVERED).flat().sort())
         }
@@ -179,7 +177,7 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
         // At `/` a live answer retires its route; every other route stays listed.
         assert.deepEqual(root.explored.notFoundOnlyRoutes, [])
         const live = new Set(root.proved.liveRoutes.map(r => r.op))
-        const open = root.boot.unprobedRoutes.filter(op => !live.has(op))
+        const open = [...root.boot.unprobedRoutes, ...SERVED].filter(op => !live.has(op))
         assert.deepEqual(root.proved.unprobedRoutes, open)
         // Behind the mount the documented spelling only drew a 404: it is reported dead and still listed, never dropped,
         // rewritten or absorbed by the mounted route that answered.
@@ -187,7 +185,7 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
           mounted.explored.notFoundOnlyRoutes.map(r => r.op),
           [`GET ${NOTES}`],
         )
-        assert.deepEqual(mounted.proved.unprobedRoutes, mounted.boot.unprobedRoutes)
+        assert.deepEqual(mounted.proved.unprobedRoutes, [...mounted.boot.unprobedRoutes, ...SERVED])
         assert.deepEqual(liveBelow(mounted, MOUNTS[1]), liveBelow(root, MOUNTS[0]))
       }
 

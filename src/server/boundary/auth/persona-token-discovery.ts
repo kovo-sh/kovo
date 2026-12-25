@@ -7,7 +7,7 @@
 import { randomBytes } from 'node:crypto'
 import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { isJwtShaped } from './auth-credential-codec.ts'
-import { classifyStorageToken } from './session-wire-truth.ts'
+import { classifyStorageToken, KIND_RANK, OPAQUE_TOKEN_RE } from './session-wire-truth.ts'
 import type { StorageTokenKind } from './session-wire-truth.ts'
 
 export interface LoginTokenCandidate {
@@ -36,9 +36,6 @@ export type TokenReplayProbe = (
 export type LoginTokenSelection =
   | { verdict: 'confirmed'; token: LoginTokenCandidate }
   | { verdict: 'none' | 'ambiguous'; token: null; reason: string }
-
-const OPAQUE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,8192}$/
-const KIND_RANK: Record<StorageTokenKind, number> = { access: 0, unknown: 1, id: 2 }
 
 /** Shannon entropy (bits/char) plus mixed letter/digit classes: random tokens, not words, paths, or numbers. */
 function isHighEntropyOpaque(value: string): boolean {

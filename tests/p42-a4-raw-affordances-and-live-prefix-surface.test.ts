@@ -1,19 +1,14 @@
 /**
  * P42 A4 (Rung 1, hermetic, `$0`, < 5s): the live frontier the Root reads, over the REAL ledger, hop tap and engine.
- *   (a) links and forms of received pages no round sent are named on the idle surface, one row per operation, and links
- *       never enter `unprobedRoutes`;
- *   (b) unprobed operations stay verbatim in discovery order beside the concrete live paths, and carry the one holding
+ *   (a) unprobed operations stay verbatim in discovery order beside the concrete live paths, and carry the one holding
  *       their ids;
- *   (c) one engine run delivers both through `wait_for_workers`.
+ *   (b) one engine run delivers them through `wait_for_workers`.
  * The KV prefix is pinned by `swarm-prompt-kv-prefix.test.ts`; none of these facts is rendered into a prompt.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { unprobedWriteRoutesOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
@@ -24,18 +19,12 @@ import {
 import type { SeamCodingSwarmRuntime } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const TARGET = 'http://app-a.test'
 
-function harness(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'p42-a4-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const scratchDir = join(root, 'scratch')
-  mkdirSync(join(scratchDir, 'exchanges'), { recursive: true })
-  const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
+function harness() {
   const ledger = new SwarmRouteLedger({
     target: TARGET,
     counter: () => {},
@@ -43,23 +32,6 @@ function harness(t: TestContext) {
     onAnomaly: () => {},
   })
   let seq = 0
-  const page = (path: string, html: string) => {
-    const stem = `r${(seq += 1)}-e1`
-    writeFileSync(join(scratchDir, 'exchanges', `${stem}.body`), html)
-    const exchange: ProveExploreExchange = {
-      ...{ exchangeId: stem, persona: 'alice', method: 'GET', path, status: 200 },
-      ...{ bytes: html.length, preview: '', bodyDigest: stem, foreignCanaryHits: [] },
-      archive: {
-        artifact: `/kovo-scratch/exchanges/${stem}.body`,
-        meta: `/kovo-scratch/exchanges/${stem}.meta.json`,
-        contentType: 'text/html',
-        bodyBytes: html.length,
-        bodyDigest: stem,
-        bodyTruncated: false,
-      },
-    }
-    ledger.foldHtmlAffordances({ exchanges: [exchange], scratchDir, shared })
-  }
   const send = (method: string, path: string, status: number) =>
     ledger.recordHop(
       tappedHop({
@@ -78,66 +50,10 @@ function harness(t: TestContext) {
     assert.ok(s?.slots === 'idle')
     return s
   }
-  return { ledger, page, send, idle, facts, deltas }
+  return { ledger, send, idle, facts, deltas }
 }
 
-describe('(a) unsent HTML affordances', () => {
-  const HTML = `<a href="/items?page=2">2</a><a href="/items?page=3&sort=asc">3</a><a href="/items/7/export">e</a>
-    <a href="/items/8/export">e</a><form action="/search"><input name=q></form>
-    <form method=post action="/items/7/share"><input name=to></form><a href="https://other.test/x">o</a>`
-
-  test('are named once per operation, never as an unprobed GET route', t => {
-    const { ledger, page, idle } = harness(t)
-    page('/home', HTML)
-    assert.deepEqual(idle().unsentHtmlAffordances, {
-      total: 4,
-      added: [
-        {
-          ...{ op: 'GET /search', via: 'form', url: `${TARGET}/search`, queryNames: [] },
-          ...{ fields: ['q'], dispatchPairs: [] },
-        },
-        {
-          op: 'POST /items/:id/share',
-          via: 'form',
-          url: `${TARGET}/items/7/share`,
-          queryNames: [],
-          ...{ fields: ['to'], dispatchPairs: [] },
-        },
-        {
-          ...{
-            op: 'GET /items',
-            via: 'link',
-            url: `${TARGET}/items`,
-            queryNames: ['page', 'sort'],
-          },
-          ...{ fields: [], dispatchPairs: [] },
-        },
-        {
-          op: 'GET /items/:id/export',
-          via: 'link',
-          url: `${TARGET}/items/7/export`,
-          queryNames: [],
-          ...{ fields: [], dispatchPairs: [] },
-        },
-      ],
-    })
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['POST /items/:id/share'])
-  })
-
-  test('a send retires a row, a later result names only new rows, a fresh conversation all of them', t => {
-    const { page, send, idle, deltas } = harness(t)
-    page('/home', HTML)
-    idle()
-    send('GET', '/items/9/export', 200)
-    page('/more', '<a href="/reports">r</a>')
-    const { total, added } = idle().unsentHtmlAffordances
-    assert.deepEqual([total, added.map(r => r.op)], [4, ['GET /reports']])
-    deltas.reset()
-    assert.equal(idle().unsentHtmlAffordances.added.length, 4)
-  })
-})
-
-describe('(b) raw live paths beside verbatim unprobed operations', () => {
+describe('(a) raw live paths beside verbatim unprobed operations', () => {
   const declared = [
     ['DELETE', '/legacy/users/{id}'],
     ['PATCH', '/items/{id}'],
@@ -146,8 +62,8 @@ describe('(b) raw live paths beside verbatim unprobed operations', () => {
     ['GET', '/ctx/api/status'],
   ] as const
   const names = declared.map(([m, p]) => `${m} ${p}`)
-  const seeded = (t: TestContext) => {
-    const h = harness(t)
+  const seeded = () => {
+    const h = harness()
     h.ledger.seedDeclaredRoutes(
       declared.map(([method, pathTemplate]) => ({ method, pathTemplate })),
     )
@@ -155,8 +71,8 @@ describe('(b) raw live paths beside verbatim unprobed operations', () => {
     return h
   }
 
-  test('live traffic neither reorders nor rewrites the unprobed list', t => {
-    const { ledger, send, idle, facts } = seeded(t)
+  test('live traffic neither reorders nor rewrites the unprobed list', () => {
+    const { ledger, send, idle, facts } = seeded()
     for (const path of ['/ctx/api/items', '/ctx/api/items/7', '/ctx/api/users'])
       send('GET', path, 200)
     const cov = ledger.probeCoverage()
@@ -178,16 +94,16 @@ describe('(b) raw live paths beside verbatim unprobed operations', () => {
     })
   })
 
-  test('one live id path is enough: no dominant prefix gates its exemplar', t => {
-    const { send, idle } = seeded(t)
+  test('one live id path is enough: no dominant prefix gates its exemplar', () => {
+    const { send, idle } = seeded()
     send('GET', '/ctx/api/teams/3', 200)
     assert.deepEqual(idle().unprobedLivePrefixOps.added, [
       { op: names[3], liveExemplar: '/ctx/api/teams/3' },
     ])
   })
 
-  test('a later result names only new live paths, a fresh conversation all of them', t => {
-    const { send, idle, deltas } = seeded(t)
+  test('a later result names only new live paths, a fresh conversation all of them', () => {
+    const { send, idle, deltas } = seeded()
     send('GET', '/ctx/api/items/7', 200)
     idle()
     send('GET', '/ctx/api/items/8', 200)
@@ -198,8 +114,8 @@ describe('(b) raw live paths beside verbatim unprobed operations', () => {
     assert.deepEqual(idle().observedLivePaths.added, ['/ctx/api/items/7', '/ctx/api/users'])
   })
 
-  test('an id no live path carried is never invented', t => {
-    const { send, idle } = seeded(t)
+  test('an id no live path carried is never invented', () => {
+    const { send, idle } = seeded()
     for (const path of ['/ctx/api/items', '/ctx/api/orders', '/ctx/api/users'])
       send('GET', path, 200)
     send('GET', '/ctx/api/items/7', 403)
@@ -207,12 +123,16 @@ describe('(b) raw live paths beside verbatim unprobed operations', () => {
   })
 })
 
-test('(c) one engine run delivers both facts through wait_for_workers', async t => {
-  const server = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/html' })
-    res.end(
-      '<a href="/help?page=2">h</a><form method="post" action="/ctx/api/items/7/share"></form>',
-    )
+test('(b) one engine run delivers both facts through wait_for_workers', async t => {
+  const spec = JSON.stringify({
+    openapi: '3.0.3',
+    info: { title: 'app-a', version: '1' },
+    paths: { '/ctx/api/items/{id}/share': { post: {} } },
+  })
+  const server = createServer((req, res) => {
+    const isSpec = req.url === '/openapi.json'
+    res.writeHead(200, { 'content-type': isSpec ? 'application/json' : 'text/html' })
+    res.end(isSpec ? spec : 'ok')
   })
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   t.after(() => {
@@ -226,7 +146,7 @@ test('(c) one engine run delivers both facts through wait_for_workers', async t 
     seedTemplates: [],
   })
   t.after(() => rt.dispose())
-  const stdin = ['/ctx/api/items', '/ctx/api/items/7', '/ctx/api/users']
+  const stdin = ['/openapi.json', '/ctx/api/items', '/ctx/api/items/7', '/ctx/api/users']
     .map(path => `await kovo.http('bob', '${path}')`)
     .join('\n')
   const calls: readonly (readonly [string, object])[] = [
@@ -264,5 +184,4 @@ test('(c) one engine run delivers both facts through wait_for_workers', async t 
     waited,
     /"op": "POST \/ctx\/api\/items\/:id\/share",\s*"liveExemplar": "\/ctx\/api\/items\/7"/,
   )
-  assert.match(waited, /"op": "GET \/help",\s*"via": "link"/)
 })

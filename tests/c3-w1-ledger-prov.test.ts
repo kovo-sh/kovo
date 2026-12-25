@@ -74,7 +74,6 @@ const ORDER: readonly DiscoveredRouteOrigin[] = [
   'declared_spec',
   'served_spec',
   'wire_index',
-  'html_form',
   'source_attested',
 ]
 const ORIGINS: ReadonlySet<DiscoveredRouteOrigin> = new Set(ORDER)

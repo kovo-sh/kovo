@@ -383,7 +383,7 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     assert.ok(compareImpactDepth(at({ severity: 'critical' }), at({ severity: 'low' })) > 0, 'severity breaks the final tie')
     assert.equal(compareImpactDepth(at({}), at({})), 0)
   })
-  test('rollupBlastRadius: dedupes equivalent effects, keeps higher rank + findingId, sorts deterministically, bounds, stays immutable', () => {
+  test('rollupBlastRadius: dedupes equivalent effects, keeps higher rank + findingId, sorts deterministically, keeps all, stays immutable', () => {
     const p = DEFAULT_DEDUP_POLICY
     const e = (o: Partial<BlastRadiusImpact>): BlastRadiusImpact => ({ origin: ORIGIN, method: 'GET', routeTemplate: '/v1/a', impactRank: 10, ...o })
     const seed = Object.freeze([e({ findingId: 'f-low', impactRank: 10 })])
@@ -408,14 +408,10 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       `10 ${ORIGIN} /v1/a POST`,
       `10 ${ORIGIN} /v1/b GET`,
     ])
-    // Bounded.
-    const wide = Array.from({ length: 40 }, (_, i) => e({ routeTemplate: `/v1/r${i}`, impactRank: i }))
-    const bounded = wide.reduce<readonly BlastRadiusImpact[]>((acc, x) => rollupBlastRadius(acc, x, p), [])
-    assert.equal(bounded.length, 16)
-    assert.equal(bounded[0]!.impactRank, 39)
-    assert.equal(rollupBlastRadius(wide, e({}), p, 3).length, 3)
-    assert.equal(rollupBlastRadius(wide, e({}), p, 0).length, 0)
-    assert.equal(rollupBlastRadius(wide, e({}), p, Number.NaN).length, 16)
+    // Every distinct lateral impact is kept (no count cap).
+    const wide = Array.from({ length: 17 }, (_, i) => e({ routeTemplate: `/v1/r${i}`, impactRank: i }))
+    const all = wide.reduce<readonly BlastRadiusImpact[]>((acc, x) => rollupBlastRadius(acc, x, p), [])
+    assert.deepEqual(all.map(x => x.impactRank), wide.map(x => x.impactRank).reverse())
   })
   // ---------------------------------------------------------------------------------------------
   // Wiring: composite-chain dedup + submission dedup

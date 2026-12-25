@@ -241,7 +241,6 @@ export function renderExploreOutput(
       ...(out.autoSettle.kind !== 'none' ? { diffSettle: diffSettleJson(id, out.autoSettle) } : {}),
       ...(hint.length > 0 ? { hint: hint[0] } : {}),
       ...(out.prior ? { prior: out.prior } : {}),
-      ...(out.htmlAffordances ? { htmlAffordances: out.htmlAffordances } : {}),
       artifacts,
     }
     return JSON.stringify(doc, null, 2)

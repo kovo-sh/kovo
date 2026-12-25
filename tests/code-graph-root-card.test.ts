@@ -55,9 +55,7 @@ const card = (
     whitebox,
     planeHostDir,
     observed,
-    bootEvidence: [],
     authPaths: [],
-    floorSummary: 'floor ok',
     personas: [],
     maxBytes,
   })

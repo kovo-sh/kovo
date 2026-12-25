@@ -8,7 +8,8 @@
  *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
  *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
  *     actor's own, or the owner's anchor write assigned one of the actor's host-attested identifiers (`to=<actor id>`,
- *     `prober-recipient.ts`): the object was addressed to the actor. A non-authz claim never rests on who may access
+ *     `prober-recipient.ts`): the object was addressed to the actor (a disclosure only: a write or delete that changed
+ *     the object is never vetoed by being addressed to the actor). A non-authz claim never rests on who may access
  *     the object, so its mints are not classified at all;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
  *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead; or
@@ -287,7 +288,7 @@ export function thinWireEffectOf(
 ): ThinWireSettlement {
   const settled = obtainedEffectOf(snapshot, effects)
   if (settled.kind === 'refused') return settled
-  if (settled.kind === 'live_effect' && isAddressedToProber(snapshot))
+  if (isAddressedToProber(snapshot, settled))
     return refuse(
       'own_object_disclosed',
       "the owner's anchor write names the actor by a host-attested identifier: the object was addressed to it",
@@ -306,8 +307,16 @@ export function thinWireEffectOf(
     : settled
 }
 
-/** An access-control / tenancy claim on an object whose owner named the prober as it set the object up. */
-function isAddressedToProber(snapshot: KernelInputSnapshotV1): boolean {
+/**
+ * An access-control / tenancy READ of an object whose owner named the prober as it set the object up. Being named grants
+ * the prober a view of the object, never by itself a write: a `state_delta` (a changed or deleted object) stays a live
+ * effect, and whether the grant reaches that far is the reviewer's question.
+ */
+function isAddressedToProber(
+  snapshot: KernelInputSnapshotV1,
+  settled: Exclude<ThinWireSettlement, { readonly kind: 'refused' }>,
+): boolean {
+  if (settled.kind !== 'live_effect' || settled.effect.kind !== 'disclosure') return false
   const probe = probeOf(snapshot)
   return (
     probe !== undefined &&

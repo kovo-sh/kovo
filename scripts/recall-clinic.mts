@@ -14,8 +14,7 @@
  *   profiles: the operator store's profile ROWS (`--data-dir`, default `$KOVO_DATA_DIR` or `~/guardian-data`, read
  *   through a lock-free `VACUUM INTO` copy that is deleted at once) are seeded into each scan's own store, and the
  *   operator `credentials/` dir is referenced read-only via `KOVO_CREDENTIALS_DIR`, so the scan attaches its store and
- *   no key file is ever copied into a run artifact. `--no-llm` forwards the scan's `$0` deterministic
- *   floor. Per child: `summary.json` (confirmedCount, findingsTotal, spentUsd) and the run's host engine counters
+ *   no key file is ever copied into a run artifact. Per child: `summary.json` (confirmedCount, findingsTotal, spentUsd) and the run's host engine counters
  *   (`v9.option7.completed` / `counters_checkpoint` `engineCounters` in `<out>/data/kovo.sqlite`) for tool adoption
  *   (`coding_prove.matrix.*`, `coding_prove.auth_handshake.*` = `user.loginAs`, `kernel.prove_calls`, ...).
  *   Every child exit goes through `scripts/lib/merge-infra-verdict.mts`: a spawn failure, kill, timeout or a run that
@@ -99,14 +98,13 @@ interface ClinicOptions {
   readonly concurrency: number
   readonly timeoutSec: number
   readonly budgetUsd: number
-  readonly noLlm: boolean
   readonly kovoCli: string
   readonly dataDir: string
   readonly outDir: string | null
 }
 
 const USAGE = `Usage: node scripts/recall-clinic.mts --mode smoke|live [--json] [--archetypes <csv>]
-  live: [--concurrency <n>=10] [--timeout-sec <n>=90 per scan] [--budget-usd <n>=0.25 per scan] [--no-llm]
+  live: [--concurrency <n>=10] [--timeout-sec <n>=90 per scan] [--budget-usd <n>=0.25 per scan]
         [--data-dir <operator data dir>] [--out-dir <dir>] [--kovo-cli <path>=scripts/cli.ts]
   archetypes: ${CLINIC_ARCHETYPES.join(', ')}`
 
@@ -128,7 +126,6 @@ export function parseClinicArgs(argv: readonly string[]): Parsed {
   let concurrency = 10
   let timeoutSec = 90
   let budgetUsd = 0.25
-  let noLlm = false
   let kovoCli = join(REPO_ROOT, 'scripts', 'cli.ts')
   let dataDir = process.env.KOVO_DATA_DIR || join(homedir(), 'guardian-data')
   let outDir: string | null = null
@@ -146,7 +143,6 @@ export function parseClinicArgs(argv: readonly string[]): Parsed {
           throw new Error(`--mode must be smoke or live (got ${m})`)
         mode = m
       } else if (flag === '--json') json = true
-      else if (flag === '--no-llm') noLlm = true
       else if (flag === '--archetypes') {
         const picked = value()
           .split(',')
@@ -181,7 +177,6 @@ export function parseClinicArgs(argv: readonly string[]): Parsed {
       concurrency,
       timeoutSec,
       budgetUsd,
-      noLlm,
       kovoCli,
       dataDir,
       outDir,
@@ -232,7 +227,6 @@ type ClinicGate =
 export interface ClinicReport {
   readonly schema: typeof CLINIC_SCHEMA
   readonly mode: ClinicMode
-  readonly noLlm: boolean
   readonly runDir: string | null
   readonly wallMs: number
   readonly cells: readonly ClinicCell[]
@@ -337,7 +331,7 @@ type SeedProvider = {
 
 /**
  * Model custody of a live run: the operator store's profile ROWS (never keys) plus the operator `credentials/` dir the
- * scans read keys from in place (`KOVO_CREDENTIALS_DIR`, read-only). `--no-llm` scans need neither.
+ * scans read keys from in place (`KOVO_CREDENTIALS_DIR`, read-only). Smoke runs need neither.
  */
 type ModelCustody =
   | { readonly kind: 'no_llm' }
@@ -358,7 +352,7 @@ async function operatorModelCustody(dataDir: string, scratchRoot: string): Promi
   const db = join(dataDir, 'kovo.sqlite')
   if (!existsSync(credentialsDir) || !existsSync(db))
     throw new Error(
-      `operator data dir ${dataDir} has no kovo.sqlite + credentials/ (pass --data-dir or --no-llm)`,
+      `operator data dir ${dataDir} has no kovo.sqlite + credentials/ (pass --data-dir)`,
     )
   mkdirSync(scratchRoot, { recursive: true, mode: 0o700 })
   const copyDir = mkdtempSync(join(scratchRoot, 'operator-profiles-'))
@@ -463,7 +457,6 @@ async function runLiveCell(
     String(opts.budgetUsd),
     '--fail-on',
     'low',
-    ...(opts.noLlm ? ['--no-llm'] : []),
   ]
   const log = openSync(join(cellDir, 'scan.log'), 'w', 0o600)
   try {
@@ -592,7 +585,6 @@ function buildReport(
   return {
     schema: CLINIC_SCHEMA,
     mode: opts.mode,
-    noLlm: opts.noLlm,
     runDir,
     wallMs,
     cells,
@@ -658,7 +650,7 @@ export function formatClinicMarkdown(r: ClinicReport): string {
     r.gate.kind === 'pass' ? 'PASS' : `FAIL (${r.gate.reasons.map(reasonText).join(', ')})`
   const spend = r.spentUsd === null ? 'unknown' : `$${r.spentUsd.toFixed(3)}`
   return [
-    `## Recall Clinic (${r.mode}${r.noLlm ? ', --no-llm' : ''})`,
+    `## Recall Clinic (${r.mode})`,
     '',
     '| archetype | vulnerable | clean twin | matrix calls | lab-IdP sign-ins | wall s | USD |',
     '|---|---|---|---|---|---|---|',
@@ -683,7 +675,7 @@ export async function runClinic(opts: ClinicOptions): Promise<ClinicReport> {
     CLINIC_VARIANTS.map(v => ({ archetype: a, variant: v })),
   )
   const custody: ModelCustody =
-    opts.mode === 'live' && !opts.noLlm && runDir !== null
+    opts.mode === 'live' && runDir !== null
       ? await operatorModelCustody(opts.dataDir, join(runDir, 'tmp'))
       : { kind: 'no_llm' }
   const apps = await Promise.all(specs.map(s => startClinicApp(s.archetype, s.variant)))

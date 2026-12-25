@@ -18,7 +18,7 @@ import { after, describe, test } from 'node:test'
 
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { inferObservedLiveMountPrefixes } from '../src/server/engine/coding-swarm/route-mount-prefix.ts'
+import { inferObservedLiveMountPrefixes } from '../src/server/core/url/mount-prefix.ts'
 import { resolvePersonaAuthPaths } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
@@ -96,32 +96,28 @@ describe('resolvePersonaAuthPaths: non-secret in-scope pathnames only', () => {
 })
 
 describe('dynamic surfacing', () => {
-  const card = (planeHostDir: string, authPaths: readonly string[], wire: readonly string[]) =>
+  const card = (planeHostDir: string, authPaths: readonly string[]) =>
     buildRootOrientationCard({
       whitebox: false,
       planeHostDir,
       observed: [],
-      bootEvidence: wire.map(live),
       authPaths,
-      floorSummary: 'floor ok',
       personas: [],
       maxBytes: 8_000,
     }).text
 
   test('Root card names observed base prefixes with and without declared routes', () => {
     const empty = tmp()
-    const text = card(empty, ['/ctx/api/v1/auth/login'], [])
+    const text = card(empty, ['/ctx/api/v1/auth/login'])
     assert.match(text, /Observed live base prefix\(es\): \/ctx\/api\/v1\/auth/)
-    assert.equal(card(empty, [], []).includes('Observed live base prefix'), false)
-    const wire = ['/ctx/api/v1/a', '/ctx/api/v1/b', '/ctx/api/v1/c']
-    assert.match(card(empty, [], wire), /Observed live base prefix\(es\): \/ctx\/api\/v1$/m)
+    assert.equal(card(empty, []).includes('Observed live base prefix'), false)
     const declared = tmp()
     writeFileSync(
       join(declared, 'openapi-routes.jsonl'),
       `${JSON.stringify({ method: 'GET', pathTemplate: '/a' })}\n`,
     )
-    const both = card(declared, ['/ctx/api/v1/auth/login'], wire)
-    assert.match(both, /^Observed live base prefix\(es\): \/ctx\/api\/v1, \/ctx\/api\/v1\/auth$/m)
+    const both = card(declared, ['/ctx/api/v1/auth/login'])
+    assert.match(both, /^Observed live base prefix\(es\): \/ctx\/api\/v1\/auth$/m)
     assert.match(both, /declared_routes=1 /)
   })
 

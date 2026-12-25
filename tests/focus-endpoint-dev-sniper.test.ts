@@ -68,7 +68,7 @@ test('--focus-endpoint rejects empty / whitespace-only specs and --no-llm', () =
   )
   assert.throws(
     () => parseCliArgs(['scan', '--focus-endpoint', A, '--no-llm']),
-    /--focus-endpoint is agentic only/,
+    /--no-llm was retired/,
   )
 })
 

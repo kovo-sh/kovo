@@ -369,6 +369,16 @@ describe('golden: row-level duplicate matching, sorting and merge upgrade', () =
     const twin = finding({ id: 'twin', reason: 'twin-reason', evidence: { compositeReceipt: checkout2 } })
     assert.equal(mergeChainFindingWithCompositeUpgrade(existing, twin).reason, mergeChainFindings(existing, twin).reason)
   })
+
+  it('mergeChainFindingWithCompositeUpgrade preserves every distinct secondary composite receipt', () => {
+    const secondaries = Array.from({ length: 17 }, (_, i) => ({
+      chainSignature: `sig-${String(i).padStart(2, '0')}`, chainId: null, hopCount: 2, compositeReceipt: checkout2,
+    }))
+    const existing = finding({ id: 'ex', evidence: { compositeReceipt: checkout4, secondaryCompositeReceipts: secondaries.slice(0, 9) } })
+    const incoming = finding({ id: 'in', evidence: { compositeReceipt: checkout4, secondaryCompositeReceipts: secondaries.slice(8) } })
+    const merged = mergeChainFindingWithCompositeUpgrade(existing, incoming) as FindingWithEvidence
+    assert.deepEqual(merged.evidence?.secondaryCompositeReceipts, secondaries)
+  })
 })
 
 describe('golden: class compatibility gates', () => {

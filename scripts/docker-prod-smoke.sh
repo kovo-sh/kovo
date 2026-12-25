@@ -26,20 +26,16 @@
 #      `--rm` hardened sibling worker (UID 10001, --read-only, --network none, --cap-drop ALL,
 #      no-new-privileges) succeed, while `docker -H tcp://docker-proxy:2375 exec` (EXEC=0), volume
 #      (VOLUMES=0) and network (NETWORKS=0) API calls are rejected with HTTP 403;
-#   7. (E2E, skipped by --quick) a real 0-LLM `kovo scan --no-llm` inside the production container against a
-#      hermetic clean HTTP fixture on a dedicated ephemeral Docker bridge network (negative control first:
-#      the same scan WITHOUT --no-llm on 0 model profiles fails fast with V9_MODEL_REQUIRED, exit 1): exit 0,
-#      /data/smoke-out/summary.json `status == "complete"`, report + SARIF written, the CLI SQLite store
-#      on /data recorded the run complete with zero failed assignments / failure events, and 0 confirmed
-#      or non-informational findings on the clean fixture (informational header baselines such as HSTS
-#      stay inconclusive over plain HTTP);
+#   7. (E2E, skipped by --quick) `kovo scan` inside the production container against a hermetic clean HTTP fixture on
+#      a dedicated ephemeral Docker bridge network fails closed without a model: on 0 model profiles it exits 1 with
+#      V9_MODEL_REQUIRED, `summary.json` + the CLI SQLite store on /data record the run failed with 0 findings, and
+#      the retired `--no-llm` flag is refused (exit 1) before any store is opened;
 #   8. (E2E) kovo's own LinuxWorkerBackend, running inside the production container, spawns a REAL
 #      sibling kovo-worker session THROUGH the EXEC=0 proxy (UID 10001, --network none, read-only,
 #      cap-drop ALL, scratch volume subpath, /kovo-ipc mount, no docker.sock), stages + execs inside it,
 #      returns a 72 KiB (> IPC_SPILL_THRESHOLD) payload via the /kovo-ipc spill with SHA-256 parity, issues
 #      0 `docker exec` calls / 0 HTTP 403s, and leaves 0 containers and 0 /dev/shm or /scratch dirs. A
-#      0-LLM scan never opens worker sessions (the source audit + agentic lanes require a model profile),
-#      so this drives the exact production spawn primitive directly;
+#      scan without a model profile never opens worker sessions, so this drives the exact production spawn primitive directly;
 #   9. (E2E) the production `kovo-run --prove` spine (in-process `CodingProveHost` over the run's real
 #      in-process seam) runs a `compute_expr` benign canary against the clean fixture: real brokered 200
 #      exchanges are recorded and the kernel REFUTES the claim (0 FP);
@@ -86,7 +82,6 @@ FIXTURE_PORT=8080
 LOGIN_ALIAS="kovo-smoke-login"
 LOGIN_PORT=8081
 LOGIN_USER="kovo-smoke"
-SMOKE_OUT="/data/smoke-out"
 SMOKE_OUT_MODEL_REQUIRED="/data/smoke-out-model-required"
 # docker-compose.yml services.docker-proxy, applied verbatim (checked against the compose file below).
 PROXY_IMAGE="tecnativa/docker-socket-proxy:0.3"
@@ -141,7 +136,7 @@ Options:
   --kovo-image <image>     Production kovo server image to boot (default: kovo-ci-smoke:local)
   --worker-image <image>   kovo-worker image for KOVO_WORKER_IMAGE + sibling spawn (default: kovo-worker:local)
   --boot-timeout <sec>     Max seconds to wait for GET /health == 200 (default: 45)
-  --scan-timeout <sec>     `kovo scan --timeout-sec` for the 0-LLM E2E scan (default: 90)
+  --scan-timeout <sec>     `kovo scan --timeout-sec` for the E2E scan (default: 90)
   --quick                  Skip the E2E legs (fixture scan, real worker session + /kovo-ipc spill,
                            kovo-run --prove spine, browser-sandbox-e2e, SSR run viewer)
   --dry-run                Print the smoke plan and exit without touching Docker
@@ -249,11 +244,10 @@ Docker prod smoke plan
   8. Through $DOCKER_PROXY_HOST: docker version + image inspect $WORKER_IMAGE + --rm hardened sibling worker;
        EXEC=0 negative control: docker -H $DOCKER_PROXY_HOST exec (and volume ls / network ls) => HTTP 403.
   9. [e2e] Clean HTTP fixture $FIXTURE (alias $FIXTURE_ALIAS:$FIXTURE_PORT on $NETWORK), then
-       negative control: scripts/cli.ts scan --local-lab (NO --no-llm, 0 model profiles)
-       --output-dir $SMOKE_OUT_MODEL_REQUIRED => exit 1, run failed, V9_MODEL_REQUIRED event; then
-       docker exec: node ${NODE_HARDENING_FLAGS[*]} scripts/cli.ts scan --local-lab --no-llm
-       --origin http://$FIXTURE_ALIAS:$FIXTURE_PORT --timeout-sec $SCAN_TIMEOUT_SEC --output-dir $SMOKE_OUT
-       => exit 0, summary.json complete, SQLite run complete, 0 confirmed findings.
+       scripts/cli.ts scan --local-lab (0 model profiles)
+       --origin http://$FIXTURE_ALIAS:$FIXTURE_PORT --timeout-sec $SCAN_TIMEOUT_SEC
+       --output-dir $SMOKE_OUT_MODEL_REQUIRED => exit 1, run failed, V9_MODEL_REQUIRED event, 0 findings; then
+       scripts/cli.ts scan --no-llm => exit 1 (retired flag).
  10. [e2e] kovo LinuxWorkerBackend.openSession inside the container spawns a real $WORKER_IMAGE
        sibling through the EXEC=0 proxy (UID 10001, --network none, read-only, scratch volume, /kovo-ipc),
        stage + exec + ${SPILL_BYTES}-byte /kovo-ipc spill with SHA-256 parity, close; 0 docker exec, 0 HTTP 403,
@@ -265,7 +259,7 @@ Docker prod smoke plan
        chromiumSandbox: true (no --no-sandbox, renderers in nested PID namespaces), signs in via forwarded
        mouse/keyboard input, captures the session cookie, closes with zero Chromium/zombie processes left.
        Negative control: the same launch under Docker's default seccomp fails with "No usable sandbox!".
- 13. [e2e] Read-only viewer server on $SMOKE_OUT/data: authenticated GET /runs/<runId> == 200.
+ 13. [e2e] Read-only viewer server on $SMOKE_OUT_MODEL_REQUIRED/data: authenticated GET /runs/<runId> == 200.
  14. Assert server + docker-proxy still running with zero restarts; trap removes containers, the proxy,
        kovo-spawned workers, both networks, volumes, and temp dir.
 DRY RUN: no containers started.
@@ -794,7 +788,7 @@ expect_proxy_403 'NETWORKS docker network ls' network ls
 say "docker-proxy least privilege OK (docker -H $DOCKER_PROXY_HOST exec / volume ls / network ls -> HTTP 403)"
 
 if [[ "$QUICK" -eq 0 ]]; then
-  # --- 8. Real 0-LLM `kovo scan` against a hermetic clean fixture ---------------------------
+  # --- 8. `kovo scan` without a model fails closed on a hermetic clean fixture --------------
   # Zero-dependency Node HTTP fixture, run from the kovo image itself (hardened: UID 10001, read-only,
   # cap-drop ALL) on the ephemeral bridge network; only the kovo container shares that network.
   # Worker containers stay --network none by design and never reach the fixture directly.
@@ -841,7 +835,7 @@ http.createServer((req, res) => {
   # Negative control (pure-v9 Stage 1): a live scan with 0 model profiles must fail fast with
   # V9_MODEL_REQUIRED (exit 1, run failed, one v9.option7.unconfigured event) -- never a silent zero-LLM
   # fallback. This mirrors the Web RPC MODEL_REQUIRED gate above for the CLI surface.
-  say "running kovo scan WITHOUT --no-llm on 0 model profiles (expect V9_MODEL_REQUIRED fail-fast)..."
+  say "running kovo scan on 0 model profiles (expect V9_MODEL_REQUIRED fail-fast)..."
   MODEL_REQUIRED_LOG="$WORKDIR/scan-model-required.log"
   set +e
   timeout $(( SCAN_TIMEOUT_SEC + 60 )) docker exec -e KOVO_ALLOW_LOCAL_LAB=1 -w /app "$CONTAINER" \
@@ -853,7 +847,7 @@ http.createServer((req, res) => {
   set -e
   if [[ "$mr_rc" -ne 1 ]]; then
     tail -n 15 "$MODEL_REQUIRED_LOG" | sanitize_stream >&2
-    fail_with_logs "kovo scan without --no-llm on 0 model profiles exited $mr_rc (expected 1: V9_MODEL_REQUIRED)."
+    fail_with_logs "kovo scan on 0 model profiles exited $mr_rc (expected 1: V9_MODEL_REQUIRED)."
   fi
   if ! mr_check="$(docker exec -w /app "$CONTAINER" node -e '
     const fs = require("node:fs")
@@ -866,77 +860,25 @@ http.createServer((req, res) => {
     const db = new DatabaseSync(path.join(out, "data", "kovo.sqlite"), { readOnly: true })
     const n = db.prepare("SELECT COUNT(*) AS n FROM events WHERE run_id = ? AND kind = ? AND message LIKE ?").get(s.runId, "v9.option7.unconfigured", "V9_MODEL_REQUIRED%").n
     if (n < 1) fail("no v9.option7.unconfigured V9_MODEL_REQUIRED event recorded")
-    console.log("ok")
+    const findings = db.prepare("SELECT COUNT(*) AS n FROM findings WHERE run_id = ?").get(s.runId).n
+    if (findings) fail(findings + " finding(s) recorded by a run that never had a model")
+    console.log(s.runId)
   ' "$SMOKE_OUT_MODEL_REQUIRED" 2>&1)"; then
     mr_reason="$(grep -m1 '^FAIL' <<<"$mr_check" || tail -n 1 <<<"$mr_check")"
     fail "V9_MODEL_REQUIRED negative control: $(sanitize_stream <<<"$mr_reason" | sed 's/^  | //')"
   fi
-  say "kovo scan without --no-llm on 0 model profiles -> V9_MODEL_REQUIRED fail-fast (exit 1, run failed)"
+  say "kovo scan on 0 model profiles -> V9_MODEL_REQUIRED fail-fast (exit 1, run failed)"
 
-  # --no-llm runs Execution's zero-LLM path (no model profile in this fresh store): the v10 matrix sweep, the sole
-  # --no-llm path since the legacy deterministic floor lane was retired (Tier-B PR-N3).
-  # KOVO_ALLOW_LOCAL_LAB=1 is scoped to this CLI process only (http/port origin on a private bridge).
-  say "running 0-LLM kovo scan --local-lab --no-llm --origin http://${FIXTURE_ALIAS}:${FIXTURE_PORT} inside the production container..."
-  SCAN_LOG="$WORKDIR/scan.log"
-  scan_started="$(date +%s)"
-  set +e
-  timeout $(( SCAN_TIMEOUT_SEC + 60 )) docker exec -e KOVO_ALLOW_LOCAL_LAB=1 -w /app "$CONTAINER" \
-    node "${NODE_HARDENING_FLAGS[@]}" scripts/cli.ts scan --local-lab --no-llm \
-      --origin "http://${FIXTURE_ALIAS}:${FIXTURE_PORT}" \
-      --timeout-sec "$SCAN_TIMEOUT_SEC" \
-      --output-dir "$SMOKE_OUT" >"$SCAN_LOG" 2>&1
-  scan_rc=$?
-  set -e
-  if [[ "$scan_rc" -ne 0 ]]; then
-    echo "docker-prod-smoke: kovo scan output (sanitized, last 15 lines):" >&2
-    tail -n 15 "$SCAN_LOG" | sanitize_stream >&2
-    fail_with_logs "0-LLM kovo scan exited $scan_rc (expected 0 on the clean fixture)."
-  fi
-
-  # Structured checks run inside the container (summary.json + SQLite are mode 0600, UID 10001).
-  if ! scan_check="$(docker exec -w /app "$CONTAINER" node -e '
-    const fs = require("node:fs")
-    const path = require("node:path")
-    const { DatabaseSync } = require("node:sqlite")
-    const out = process.argv[1]
-    const fail = msg => { console.log("FAIL " + msg); process.exit(1) }
-    const summaryPath = path.join(out, "summary.json")
-    if (!fs.existsSync(summaryPath)) fail("summary.json was not written")
-    const s = JSON.parse(fs.readFileSync(summaryPath, "utf8"))
-    if (!/^[0-9a-f-]{36}$/.test(String(s.runId))) fail("summary.json runId is not a UUID")
-    if (s.status !== "complete") fail("summary.json status=" + s.status + " (expected complete)")
-    if (s.exitCode !== 0) fail("summary.json exitCode=" + s.exitCode)
-    if (s.confirmedCount !== 0) fail("confirmedCount=" + s.confirmedCount + " on the clean fixture (false positive)")
-    if (!s.sarifPath || !fs.statSync(s.sarifPath).size) fail("SARIF report missing or empty")
-    const sarif = JSON.parse(fs.readFileSync(s.sarifPath, "utf8"))
-    if (sarif.version !== "2.1.0") fail("SARIF version=" + sarif.version)
-    const reports = fs.readdirSync(out).filter(f => /^kovo-report-.*\.md$/.test(f))
-    if (reports.length < 1) fail("Markdown report missing")
-    const db = new DatabaseSync(path.join(out, "data", "kovo.sqlite"), { readOnly: true })
-    const run = db.prepare("SELECT status, phase FROM runs WHERE id = ?").get(s.runId)
-    if (!run) fail("SQLite store has no row for runId")
-    if (run.status !== "complete") fail("SQLite run status=" + run.status)
-    const journal = db.prepare("PRAGMA journal_mode").get().journal_mode
-    const assignments = db.prepare("SELECT status, COUNT(*) AS n FROM assignments WHERE run_id = ? GROUP BY status").all(s.runId)
-    const total = assignments.reduce((a, r) => a + r.n, 0)
-    const notComplete = assignments.filter(r => r.status !== "complete").map(r => r.status + "=" + r.n)
-    if (total < 1) fail("SQLite recorded zero assignments for the run")
-    if (notComplete.length) fail("non-complete assignments: " + notComplete.join(","))
-    const failures = db.prepare("SELECT COUNT(*) AS n FROM events WHERE run_id = ? AND (kind LIKE ? OR kind LIKE ? OR kind LIKE ?)").get(s.runId, "%.failed", "%crash%", "%.error").n
-    if (failures) fail(failures + " failure/crash events recorded")
-    const findings = db.prepare("SELECT status, severity FROM findings WHERE run_id = ?").all(s.runId)
-    const confirmed = findings.filter(f => f.status === "confirmed" || f.status === "static_verified").length
-    const actionable = findings.filter(f => f.severity !== "informational" && f.status !== "dismissed").length
-    if (confirmed) fail(confirmed + " confirmed/static_verified findings on the clean fixture (false positive)")
-    if (actionable) fail(actionable + " non-informational findings on the clean fixture (false positive)")
-    console.log([s.runId, journal, total, findings.length].join(" "))
-  ' "$SMOKE_OUT" 2>&1)"; then
-    scan_reason="$(grep -m1 '^FAIL' <<<"$scan_check" || tail -n 1 <<<"$scan_check")"
-    fail "0-LLM scan verification failed: $(sanitize_stream <<<"$scan_reason" | sed 's/^  | //')"
-  fi
-  read -r SCAN_RUN_ID scan_journal scan_assignments scan_findings <<<"$(tail -n 1 <<<"$scan_check")"
+  SCAN_RUN_ID="$(tail -n 1 <<<"$mr_check")"
   [[ "$SCAN_RUN_ID" =~ ^[0-9a-f-]{36}$ ]] || fail "could not read the scan runId."
-  say "0-LLM kovo scan OK in $(( $(date +%s) - scan_started ))s (run complete, ${scan_assignments} assignments complete, 0 confirmed, ${scan_findings} informational-only findings, sqlite ${scan_journal})"
+
+  set +e
+  no_llm_out="$(docker exec -w /app "$CONTAINER" node "${NODE_HARDENING_FLAGS[@]}" scripts/cli.ts scan --no-llm 2>&1)"
+  no_llm_rc=$?
+  set -e
+  [[ "$no_llm_rc" -eq 1 ]] && grep -qF -- '--no-llm was retired' <<<"$no_llm_out" \
+    || fail "kovo scan --no-llm exited $no_llm_rc (expected 1: retired flag)."
+  say "kovo scan --no-llm -> refused as retired (exit 1)"
 
   # --- 9. kovo's own LinuxWorkerBackend spawns a real sibling worker session (EXEC=0 proxy) ---
   # Shared probe helpers (prepended to the step 9 probe): every Docker CLI call LinuxWorkerBackend
@@ -1301,19 +1243,19 @@ http.createServer((req, res) => {
   # --- 11. CLI-written SQLite store is served by the production SSR UI ----------------------
   # The CLI keeps its own store under --output-dir and every store is single-process, so a read-only
   # viewer server (no docker.sock) takes it over only after the CLI exited.
-  say "booting read-only viewer server on $SMOKE_OUT/data..."
+  say "booting read-only viewer server on $SMOKE_OUT_MODEL_REQUIRED/data..."
   docker run -d --name "$VIEWER" --label "$LABEL" --restart no \
     "${KOVO_HARDENING[@]}" \
     -p "127.0.0.1::${CONTAINER_PORT}" \
     -v "$DATA_VOLUME:/data" \
-    -e KOVO_DATA_DIR="$SMOKE_OUT/data" \
+    -e KOVO_DATA_DIR="$SMOKE_OUT_MODEL_REQUIRED/data" \
     -e KOVO_WORKER_IMAGE="$WORKER_IMAGE" \
     -e KOVO_WORKER_AUTO_PULL=0 \
     "$KOVO_IMAGE" >/dev/null || fail "docker run failed for the viewer server."
   VIEWER_PORT="$(resolve_host_port "$VIEWER")" || fail "could not resolve the viewer's published loopback port."
   wait_healthy "$VIEWER" "$VIEWER_PORT" "viewer"
   VIEWER_JAR="$WORKDIR/viewer-cookies.txt"
-  bootstrap_login "$VIEWER" "$SMOKE_OUT/data/bootstrap" "$VIEWER_PORT" "$VIEWER_JAR" \
+  bootstrap_login "$VIEWER" "$SMOKE_OUT_MODEL_REQUIRED/data/bootstrap" "$VIEWER_PORT" "$VIEWER_JAR" \
     || { sanitized_logs "$VIEWER" >&2; fail "viewer bootstrap handshake failed."; }
   RUN_HTML="$WORKDIR/run.html"
   run_code="$(curl -sS --max-time 20 --connect-to "127.0.0.1:${CONTAINER_PORT}:127.0.0.1:${VIEWER_PORT}" \
@@ -1327,7 +1269,7 @@ http.createServer((req, res) => {
   say "SSR UI GET /runs/<runId> -> 200 on the CLI-written store ($(wc -c <"$RUN_HTML" | tr -d ' ') bytes)"
   docker rm -f "$VIEWER" >/dev/null 2>&1 || true
 else
-  say "--quick: skipping E2E legs (0-LLM scan, real worker session + spill, kovo-run --prove spine, browser-sandbox-e2e, SSR run viewer)"
+  say "--quick: skipping E2E legs (model-required scan, real worker session + spill, kovo-run --prove spine, browser-sandbox-e2e, SSR run viewer)"
 fi
 
 # --- 12. Server stayed healthy -------------------------------------------------------------

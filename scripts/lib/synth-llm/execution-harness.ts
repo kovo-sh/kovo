@@ -31,7 +31,6 @@ import {
   type VerifySettlementSource,
   verifySettlementSourceOf,
 } from '../../../src/server/engine/coding-swarm/swarm-floor.ts'
-import { createCodingSwarmEngine } from '../../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { CanaryListenerOptions } from '../../../src/server/boundary/transport/canary-broker-types.ts'
 import type { V9TurnTimeoutOverrides } from '../../../src/server/engine/live-turn-driver.ts'
 import { readWorkerSession } from '../../../src/server/worker-session-reader.ts'
@@ -140,8 +139,6 @@ export interface SynthExecutionInput {
    * real Playwright Chromium discovery for `kovo.browser` ({@link harnessEnvFor}).
    */
   readonly verifier?: SynthVerifierKind
-  /** A scripted case can omit the depth-zero browser landing crawl. Defaults to `visit`. */
-  readonly browserFloor?: 'visit' | 'skip'
   /**
    * This run's OOB canary listener, bound on the run's OWN broker before `Execution` starts (never via process-global
    * `KOVO_CANARY_*`), so concurrent runs keep independent canary endpoints; absent = the broker's env/loopback bind.
@@ -497,7 +494,6 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
     execution = new Execution(storage, {
       backend,
       runtime,
-      ...(input.browserFloor === 'skip' ? { engine: createCodingSwarmEngine('skip') } : {}),
       ...(input.turnTimeouts ? { turnTimeouts: input.turnTimeouts } : {}),
     })
     execution.start()

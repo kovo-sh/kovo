@@ -17,7 +17,7 @@
  * session-ending shield (`persona-round-lease.ts`) refuses any write naming a shared persona's attested principal.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
+import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   parseWireJsonText,
