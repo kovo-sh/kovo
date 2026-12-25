@@ -85,7 +85,7 @@ export function canonicalLeadOperationKey(
   method: string,
   rawPath: string,
   opId?: string | null,
-): CanonicalOperationKey {
+): string {
   const named = protocolOpIdOf(opId) || splitOperationSuffix(rawPath).opId
   return canonicalRouteKeyOf(
     method,

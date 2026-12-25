@@ -17,14 +17,20 @@ const REST = { kind: 'rest' } as const
 const UNDECODED = { kind: 'undecoded' } as const
 
 test('route key: rest and multiplexed keys equal the persisted lead keys', () => {
-  assert.equal(canonicalRouteKeyOf('get', '/orgs/{orgId}/items/42?x=1', REST), 'GET /orgs/:id/items/:id')
+  assert.equal(
+    canonicalRouteKeyOf('get', '/orgs/{orgId}/items/42?x=1', REST),
+    'GET /orgs/:id/items/:id',
+  )
   assert.equal(
     canonicalRouteKeyOf('POST', '/graphql', { kind: 'multiplexed', opId: CREATE }),
     canonicalLeadOperationKey('POST', `/graphql#${CREATE}`),
   )
   assert.equal(canonicalLeadOperationKey('POST', '/graphql', CREATE), `POST /graphql#${CREATE}`)
   assert.equal(
-    canonicalRouteKeyOf('GET', '/api/trpc/user.get', { kind: 'multiplexed', opId: 'trpc:user.get' }),
+    canonicalRouteKeyOf('GET', '/api/trpc/user.get', {
+      kind: 'multiplexed',
+      opId: 'trpc:user.get',
+    }),
     'GET /api/trpc/user.get',
   )
   assert.equal(
@@ -52,11 +58,14 @@ test('route key: an undecoded operation neither covers nor is covered, and survi
 })
 
 test('route resolution: the most literal route wins and two spellings of one route never tie', () => {
-  assert.deepEqual(resolveUniqueRouteTemplate(['/items/:id', '/items/export'], '/items/export?f=1'), {
-    kind: 'unique',
-    template: '/items/export',
-    identity: '/items/export',
-  })
+  assert.deepEqual(
+    resolveUniqueRouteTemplate(['/items/:id', '/items/export'], '/items/export?f=1'),
+    {
+      kind: 'unique',
+      template: '/items/export',
+      identity: '/items/export',
+    },
+  )
   assert.deepEqual(resolveUniqueRouteTemplate(['/items/{itemId}', '/items/:id'], '/items/42'), {
     kind: 'unique',
     template: '/items/{itemId}',
