@@ -160,8 +160,10 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     leads: [
       {
         id: 'lead-1',
+        origin: ORIGIN,
         method: 'post',
         pathTemplate: '/api/orgs/{id}/api-keys/rotate',
+        operationKey: 'POST /api/orgs/:id/api-keys/rotate',
         kisSnapshotId: 'kis-1',
         evidence: {},
       } as StoredVerificationLead,

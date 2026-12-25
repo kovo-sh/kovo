@@ -75,7 +75,9 @@ const stripped = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSn
 const publicTwin: KernelInputSnapshotV1 = {
   ...stripped,
   facts: stripped.facts.map(f =>
-    f.exchangeId === 'denied' ? { ...kx('denied', 6, 'POST', ROTATE, null, 200, { ok: true }), seq: 6 } : f,
+    f.exchangeId === 'denied'
+      ? { ...kx('denied', 6, 'POST', ROTATE, null, 200, { ok: true }), seq: 6 }
+      : f,
   ),
 }
 const withProbeStatus = (status: number): KernelInputSnapshotV1 => ({
@@ -121,7 +123,10 @@ function besideLead(
   board: BoardLeadPost,
   effects: SealedEffectSource = WIRE_ONLY,
 ): string {
-  const [wire] = selectWireLeads({ rows: [{ id: 'kis-1', snapshot: stripped }], confirmed: [] }).leads
+  const [wire] = selectWireLeads({
+    rows: [{ id: 'kis-1', snapshot: stripped }],
+    confirmed: [],
+  }).leads
   const intake = selectUnifiedReviewCandidates(
     {
       leads: [storedLeadOf('veto', wire!)],

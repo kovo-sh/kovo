@@ -157,12 +157,7 @@ const sealedAbstainDetailOf = ({ lead, assessment, reply, acquittalKey }: LeadAb
   ciExitPolicy: assessment.ciExitPolicy,
 })
 
-const sourceAbstainDetailOf = ({
-  subject,
-  settlement,
-  reply,
-  acquittalKey,
-}: SourceAbstention) => ({
+const sourceAbstainDetailOf = ({ subject, settlement, reply, acquittalKey }: SourceAbstention) => ({
   review: 'source_only',
   leadId: subject.sourceLeadRef,
   operation: `${subject.method.toUpperCase()} ${subject.pathTemplate}`,

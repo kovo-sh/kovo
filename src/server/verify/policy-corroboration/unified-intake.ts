@@ -606,13 +606,11 @@ export function selectUnifiedReviewCandidates(
     ...decided.flatMap(d =>
       d.kind === 'refused' && refutesOnWire(d.refusal.reason) ? [d.lead] : [],
     ),
-  ].map(
-    ({ origin, operationKey, vulnClass }): AnsweredQuestionRef => ({
-      origin,
-      operationKey,
-      question: reviewedQuestionOf(vulnClass),
-    }),
-  )
+  ].map(({ origin, operationKey, vulnClass }): AnsweredQuestionRef => ({
+    origin,
+    operationKey,
+    question: reviewedQuestionOf(vulnClass),
+  }))
   const leads = decided.map((d): ReviewIntake =>
     d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,
   )
