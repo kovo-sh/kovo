@@ -214,6 +214,7 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
         status: brokerExchanges.status,
         mediaType: brokerExchanges.mediaType,
         reqHeaders: brokerExchanges.reqHeaders,
+        forkId: brokerExchanges.forkId,
       })
       .from(brokerExchanges)
       .where(inArray(brokerExchanges.runId, [...runIds]))
