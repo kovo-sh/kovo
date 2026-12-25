@@ -775,6 +775,9 @@ const fileManifestMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/li
 const fileManifest = fileManifestMod.createGateFileManifest(line => writeFdAllSync(2, `${line}\n`))
 fileManifest.plan(orderedRunFiles)
 fileManifestMod.installGateFileManifestTeardown(fileManifest, process)
+// The run dir holding every sandbox (scripts/lib/test-run-dir.mts) goes on exit; on a signal, after the children are killed.
+const runDirMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/test-run-dir.mts')).href)
+runDirMod.installRunDirSignalTeardown()
 
 // Optional 2-box pool sharding (`--pool` / `KOVO_FAST_TESTS_POOL=1`): splits discovered suites
 // proportionally by live headroom across local + remote (e.g. kovo-worker-1), runs both shards
@@ -1522,7 +1525,7 @@ function unitCacheHitResult(file) {
 }
 
 // GATE-HOST-ISOLATION: a suite child's TMPDIR, data dir, state root and every state override env live in its own
-// prepareHermeticTestDir sandbox, the same short-rooted one the scoped runner (`ks-`) and the warm pool (`kw-`) use, so
+// prepareHermeticTestDir sandbox (`/tmp/kr-*/kf-*`), short-rooted like the scoped runner's (`ks-`) and the warm pool's (`kw-`), so
 // a base re-run sees the paths the gate saw. The runner's own bookkeeping (flake ledger) keeps the real state dir.
 function runOneRaw(file, attempt) {
   const absFile = isDefaultTestsDir ? file : join(testsDirAbs, file.replace(/^tests\//, ''))
