@@ -125,7 +125,7 @@ export type JsonRpcRequestFacts = Pick<CodecRequestMatch<'jsonrpc'>, 'calls' | '
 
 /**
  * Classify a JSON-RPC response (single or batch), fail-closed on bodies without `result` and on reply ids that are not
- * the request's ids ({@link reconcileRpcReplyIds}). WCC-03: a `2xx` event stream that is no `ok` reply keeps the data it
+ * the request's ids ({@link reconcileRpcReplyIds}). WCC-03: a served event stream that is no `ok` reply keeps the data it
  * may have served beside it as veto substance ({@link rpcStreamServesBeside}); an `ok` reply counts its own data only.
  */
 export function decodeJsonRpcResponse(
@@ -137,7 +137,7 @@ export function decodeJsonRpcResponse(
     res.json === undefined
       ? read
       : reconcileRpcReplyIds(req.calls, httpRpcReplyItems(res.json), read)
-  if (body.outcome === 'ok' || res.status < 200 || res.status >= 300) return body
+  if (body.outcome === 'ok' || outcomeFromHttpStatus(res.status) !== 'ok') return body
   return rpcStreamServesBeside(readRpcEventStream(res, req))
     ? { ...body, hasSubstantiveData: true }
     : body
