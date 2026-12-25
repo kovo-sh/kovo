@@ -6,6 +6,7 @@
 import {
   authDenialOf,
   foldOutcome,
+  outcomeIsClientRejection,
   outcomeIsOk,
   outcomeIsRedirect,
   writeAccepted,
@@ -21,6 +22,13 @@ export const wireAuthDenialOf = (ex: OutcomeExchange): AuthDenial =>
 
 /** A `2xx` on the wire alone: an error member in its envelope may still sit beside served data. */
 export const isWireOk = (ex: OutcomeExchange): boolean => outcomeIsOk(foldOutcome(ex, WIRE_ONLY))
+
+/**
+ * A write the wire proves the app refused, so it created nothing: any `4xx`, or a login / SSO redirect. A `5xx`, any
+ * other `3xx` and a refusal only a `2xx` body states may each have committed.
+ */
+export const isWireRefusedWrite = (ex: OutcomeExchange): boolean =>
+  outcomeIsClientRejection(foldOutcome(ex, WIRE_ONLY)) || wireAuthDenialOf(ex).kind === 'denied'
 
 /** A `2xx` its own envelope does not contradict. */
 export const isServedOk = (ex: OutcomeExchange): boolean => outcomeIsOk(foldOutcome(ex))

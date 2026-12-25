@@ -3,7 +3,7 @@
  *   1. PRG flash drain: a server-rendered create answers `POST -> 302 / 303`, and every owner echo still sits in the
  *      kernel's `flashSlot`. In `read` mode the host replays ONE bare owner `GET` of that URL: persisted state echoes
  *      again and anchors; a failed create's one-shot flash vanishes on the re-read and the round stays unbound (strict
- *      0 FP on both twins). `write` / `delete` rounds never get the re-read.
+ *      0 FP on both twins). `write` / `delete` rounds never send the drain: their only host owner reads are post-probe readbacks.
  *   2. `denied_read_pair_gap`: a numeric segment the round's recorded paths share as a static mount prefix of unrelated
  *      routes (`/1/projects` beside `/1/users/me`) is never picked as the `smallIntId`; a genuine leaf id still is.
  */
@@ -34,6 +34,8 @@ async function startPrgApp(t: TestContext, status: 302 | 303) {
   const flashes = new Map<string, string>()
   const items = new Map<string, Item>()
   const ownerGets: string[] = []
+  /** `ownerGets` recorded before the peer's latest GET (the probe). */
+  let ownerGetsAtProbe = 0
   const handle = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
     const cookie = /(?:^|;\s*)sid=([^;]+)/.exec(String(req.headers.cookie ?? ''))?.[1] ?? ''
     const tenant = sessions.get(cookie)
@@ -43,6 +45,7 @@ async function startPrgApp(t: TestContext, status: 302 | 303) {
     }
     const url = new URL(req.url ?? '/', 'http://loopback')
     if (req.method === 'GET' && tenant === 'tenant-a') ownerGets.push(url.pathname)
+    if (req.method === 'GET' && tenant === 'tenant-b') ownerGetsAtProbe = ownerGets.length
     if (url.pathname === '/items' && req.method === 'POST') {
       const form = new URLSearchParams(raw)
       const title = form.get('title') ?? ''
@@ -80,7 +83,10 @@ async function startPrgApp(t: TestContext, status: 302 | 303) {
     req.on('data', c => chunks.push(c as Buffer))
     req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')))
   })
-  return { origin: listener.origin, ownerGets, setClean: () => (clean = true) }
+  return {
+    ...{ origin: listener.origin, ownerGets, setClean: () => (clean = true) },
+    ownerGetsAtProbe: () => ownerGetsAtProbe,
+  }
 }
 
 async function harness(t: TestContext, status: 302 | 303) {
@@ -96,7 +102,13 @@ async function harness(t: TestContext, status: 302 | 303) {
   const prove = (script: string, mode: 'read' | 'write' | 'delete' = 'read') =>
     rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script })
   const drains = () => rt.counters()['coding_prove.prg_flash_drain.sent'] ?? 0
-  return { app, prove, drains }
+  /** The settlement's own post-probe owner readbacks (`tactics/causal-refuters.ts`). */
+  const readbacks = () =>
+    ['after_read_replay', 'after_read_reread'].reduce(
+      (n, arm) => n + (rt.counters()[`coding_prove.${arm}.replayed`] ?? 0),
+      0,
+    )
+  return { app, prove, drains, readbacks }
 }
 
 const SETUP = (valid: boolean) => `
@@ -146,16 +158,22 @@ describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
     })
 
     it(`${status}: write / delete rounds never send the drain (no host re-read of the echo)`, async t => {
-      const { app, prove, drains } = await harness(t, status)
-      for (const mode of ['write', 'delete'] as const) {
-        const before = app.ownerGets.length
-        const out = await prove(`${SETUP(true)}${ONE_READBACK}`, mode)
-        assert.equal(out.confirmed, false, `${mode}: ${JSON.stringify(out)}`)
-        assert.equal(drains(), 0, mode)
-        const gets = app.ownerGets.slice(before)
-        assert.ok(gets.length > 0, mode)
-        assert.equal(new Set(gets).size, gets.length, `${mode}: ${JSON.stringify(gets)}`)
-      }
+      for (const mode of ['write', 'delete'] as const)
+        for (const valid of [true, false]) {
+          const { app, prove, drains, readbacks } = await harness(t, status)
+          const at = `${mode} valid=${valid}`
+          const out = await prove(`${SETUP(valid)}${ONE_READBACK}`, mode)
+          assert.equal(out.confirmed, false, `${at}: ${JSON.stringify(out)}`)
+          assert.equal(drains(), 0, at)
+          // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
+          assert.equal(app.ownerGetsAtProbe(), 1, `${at}: ${JSON.stringify(app.ownerGets)}`)
+          assert.ok(readbacks() > 0, at)
+          assert.equal(
+            app.ownerGets.length,
+            1 + readbacks(),
+            `${at}: ${JSON.stringify(app.ownerGets)}`,
+          )
+        }
     })
 
     it(`${status}: a one-shot flash that vanishes on the drain re-read rejects on both twins (0 FP)`, async t => {
