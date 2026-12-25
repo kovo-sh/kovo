@@ -2,8 +2,7 @@
  * C32-E5 / C32-E6 / C32-E7 `$0` end-to-end loopback tests:
  *   1. Next.js Server Action Tier 1 (`server_page_gate`) with static `SessionPolicySurface` stripped fails closed: the live
  *      page-denial witness carries no host-verified `routeExclusiveVerified: true`, so no premise is synthesized;
- *   2. (retired with the `$0` Autorize stage: `--no-llm` now runs the coding swarm's `disabled_no_llm` floor, so the Tier 2
- *      `dynamic_sibling_denial` TP cassettes no longer apply to this turn source);
+ *   2. (retired with the `$0` Autorize stage: the Tier 2 `dynamic_sibling_denial` TP cassettes have no turn source);
  *   3. Clean twins (`200 OK` hidden button, member `PATCH` vs owner `DELETE 403`, support-ticket create into
  *      read-restricted collection, expired member session) ALL settle `confirmed: false` (`0` FP);
  *   4. Host-verified CAM blueprint guard anchors (`verifyCamGuardAnchor` wired into `resolveHostRolePremises`)
@@ -25,6 +24,7 @@ import { composeRun } from '../../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import type { BrokerHttpRequest } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
+import type { KovoEngine } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { LIVE_DENIAL_LEDGER_PAIRS_RECORDED } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createNullTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
@@ -120,6 +120,42 @@ function loopbackBroker(tokens: Readonly<Record<string, string>>) {
   }
 }
 
+/**
+ * The scripted turn source of these cassettes: every observed parameter-free `GET` is sent as each persona, and each one
+ * two personas could read is put to the kernel, so a clean twin is judged on real live traffic.
+ */
+const DIFFERENTIAL_ENGINE: KovoEngine = {
+  id: 'rbac-loopback-differential',
+  run: async (rt, cfg) => {
+    const paths = new Set(
+      rt.vault.listTemplates().flatMap(t => (t.method === 'GET' ? [t.pathTemplate] : [])),
+    )
+    assert.ok(paths.size > 0, 'the vault names the observed GETs')
+    for (const path of paths) {
+      const ok: string[] = []
+      for (const persona of ['org_a_owner', 'org_a_member', 'anonymous']) {
+        const res = await rt.broker.send(persona, {
+          method: 'GET',
+          url: new URL(path, cfg.target).href,
+          round: { kind: 'no_round', reason: 'scripted_differential' },
+        })
+        const id = res.headers['x-kovo-exchange-id']
+        if (res.status === 200 && id !== undefined) ok.push(id)
+      }
+      if (ok.length >= 2)
+        await rt.kernel.prove({
+          ...{ oracle: 'bola', opId: `GET ${path}`, evidenceRefs: ok },
+          hypothesis: `two personas read GET ${path}`,
+        })
+    }
+    return {
+      ...{ engineId: 'rbac-loopback-differential', target: cfg.target, confirmedCount: 0 },
+      ...{ nonAuthzConfirmedCount: 0, confirmedByOracle: {}, distinct2xxOps: paths.size },
+      ...{ twoXxRate: 1, turnsUsed: 0, spendUsd: 0, elapsedSec: 0 },
+    }
+  },
+}
+
 async function runLoopbackSession(
   t: { after: (fn: () => void | Promise<void>) => void },
   origin: string,
@@ -197,7 +233,7 @@ async function runLoopbackSession(
       hostExchangeId: `ex-p0-c32-${idx + 1}`,
     })
   })
-  const nullSource = createNullTurnSource()
+  const nullSource = createNullTurnSource(DIFFERENTIAL_ENGINE)
   let staticPremiseCount = -1
   await runRunSession(graph, storage.run(runId), {
     ...nullSource,
