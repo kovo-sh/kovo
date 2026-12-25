@@ -390,11 +390,22 @@ export const Q19_EDGE_TURBULENCE = defineAxis({
   applies: () => true,
   wrap: (level, inner, fire) => {
     let n = 0
+    let flapped: string | null = null
     const seen = new Set<string>()
     const revoked = new Set<string>()
     return httpOnly(inner, async req => {
-      n += 1
       const route = `${req.method} ${pathOf(req)}`
+      if (level === '502-flap') {
+        // The immediate retry of a flapped request is served off the schedule: a client's resend never moves the next
+        // flap onto another hop.
+        const cred = req.headers['authorization'] ?? req.headers['cookie'] ?? ''
+        const sent = `${req.method} ${req.url} ${cred}`
+        const isRetry = sent === flapped
+        flapped = null
+        if (isRetry) return inner.http(req)
+        if ((n + 1) % 3 === 0) flapped = sent
+      }
+      n += 1
       if (level === '502-flap' && n % 3 === 0) {
         return (fire(), text(502, '<html><body>502 Bad Gateway</body></html>', 'text/html'))
       }
