@@ -12,20 +12,12 @@
  * finding, never changes confirmed counts / exit codes, and nothing here is model-visible.
  */
 import type { VerificationLead } from '../../lead.ts'
-import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
-import {
-  foldStatus,
-  outcomeIsAuthDenial,
-  outcomeIsOk,
-  outcomeIsRedirect,
-} from '../protocol/wire-outcome.ts'
 import type { Run } from '../store.ts'
 import type { VerificationLeadInput } from '../storage/repos/verification-leads.ts'
 import {
   selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
   type UnprovedExploreSelection,
 } from '../verify/leads/explore-lead-admission.ts'
 import {
@@ -35,6 +27,7 @@ import {
   type WireLeadSelection,
   type WireVetoedOperation,
 } from '../verify/leads/lead-admission.ts'
+import { streamRunWireRows, type WireRowEvent } from '../verify/leads/run-wire-rows.ts'
 import { ALTERNATE_WITNESSES_EVIDENCE_KEY } from '../verify/policy-corroboration/attorney-runner.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
 
@@ -52,6 +45,11 @@ function writeLeadEvent(
     graph.trace.count('seam.lead.event_dropped')
   }
 }
+
+const WIRE_ROW_COUNTER = {
+  hydrated: 'seam.lead.wire_rows_decoded',
+  request_unreadable: 'seam.lead.explore_request_unreadable',
+} as const satisfies Record<WireRowEvent, string>
 
 const leadExchangeIds = (lead: VerificationLead): string[] => [
   ...new Set([lead.probeExchangeId, ...lead.witnesses.flatMap(w => w.exchangeIds)]),
@@ -145,45 +143,6 @@ export const sealedWireVetoesOf = (
   accumulateSealedRows(storage, runId).accumulator.select(confirmed.operations()).wireVetoes
 
 /**
- * The run's served, refused or redirected broker rows with their recorded wire planes, hydrated one at a time: a bare
- * redirect status cannot tell a login bounce from any other, so the intake classifies it with its headers. A response body that
- * fails its hash check rides under the broker cut mark (served, content unknown). An unreadable request body is counted
- * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve.
- */
-function* exploreRowsOf(
-  { storage, trace }: Pick<LiveRunGraph, 'storage' | 'trace'>,
-  runId: string,
-): Generator<ExploreExchangeRow> {
-  for (const r of storage.findingsRepo.listRunBrokerOriginRows(runId)) {
-    const o = foldStatus(r.status)
-    if (!outcomeIsOk(o) && !outcomeIsAuthDenial(o) && !outcomeIsRedirect(o)) continue
-    const x = storage.getExchange(runId, r.id)
-    let requestBody: string | undefined
-    if (x.reqBodyArtifactId !== null) {
-      try {
-        requestBody = storage.readBlob(x.reqBodyArtifactId, runId)
-      } catch {
-        trace.count('seam.lead.explore_request_unreadable')
-      }
-    }
-    yield {
-      id: r.id,
-      origin: r.origin,
-      finalOrigin: r.finalOrigin ?? null,
-      method: r.method,
-      pathAndQuery: r.pathAndQuery,
-      personaHandle: r.personaHandle ?? null,
-      status: r.status,
-      requestHeaders: x.reqHeaders,
-      requestBody,
-      ...(x.sealedBody.kind === 'complete'
-        ? { responseHeaders: x.respHeaders, responseBody: x.sealedBody.text }
-        : { responseHeaders: { ...x.respHeaders, [BROKER_CUT_MARK_HEADER]: '1' } }),
-    }
-  }
-}
-
-/**
  * Pre-close settlement: select from sealed facts and upsert every selected lead into `verification_leads`. A
  * persistence failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or
  * an anonymous 2xx on an operation, so it fails the selection closed (zero leads, counted on the settled event).
@@ -206,7 +165,9 @@ export function settleRunSessionLeads(
     unreadable > 0
       ? { leads: [], drops: new Map() }
       : selectUnprovedExploreLeads({
-          rows: exploreRowsOf(graph, run.id),
+          rows: streamRunWireRows(graph.storage, run.id, event =>
+            graph.trace.count(WIRE_ROW_COUNTER[event]),
+          ),
           attempted: accumulator.attemptedOperations(),
           confirmed: confirmed.operations(),
         })

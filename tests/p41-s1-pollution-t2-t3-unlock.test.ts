@@ -30,6 +30,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { bodylessExchange, wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://app-a.test'
 const DOC = '/api/docs/7'
@@ -137,15 +138,10 @@ const row = (
   status: number,
   forkId: string | null = null,
   id = 'x',
-): AuthorityRow & { readonly id: string } => ({
-  id,
-  forkId,
-  origin: ORIGIN,
-  method,
-  pathAndQuery: path,
-  personaHandle: who,
-  status,
-})
+): AuthorityRow & { readonly id: string } =>
+  wireSummariesOf([
+    { id, forkId, origin: ORIGIN, method, pathAndQuery: path, personaHandle: who, status },
+  ])[0]!
 const flipOn = (path: string, who = 'member_a'): readonly AuthorityRow[] => [
   row(who, 'GET', path, 403),
   row('owner_a', 'PATCH', '/api/users/3', 200),
@@ -218,6 +214,7 @@ describe('2. a persona authority flip', () => {
         personas: new Map(),
         storage: {
           findingsRepo: { listRunBrokerOriginRows: () => rows },
+          getExchange: bodylessExchange,
           listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
           createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
         },
