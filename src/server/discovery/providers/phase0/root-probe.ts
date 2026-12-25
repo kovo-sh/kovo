@@ -10,6 +10,8 @@ import {
   BrokerDenied,
   type BrokerExchangeResult,
 } from '../../../boundary/transport/broker.ts'
+import { headerCI } from '../../../core/http/header-read.ts'
+import { serviceDescTargets } from '../../../core/http/link-relations.ts'
 import { PHASE0_ROOT_PROBE_BUDGETS } from '../../../run-safety-budgets.ts'
 import {
   classifyOriginReachability,
@@ -34,6 +36,8 @@ export type Phase0OriginProbeOutcome = {
   readonly requestsUsed: number
   /** Same-origin redirect / landing paths of the root `GET /` (empty: none, or the root was never answered). */
   readonly rootRedirectPaths: readonly string[]
+  /** Same-origin RFC 8288 `Link: rel="service-desc"` targets of a self-served 2xx root `GET /` (empty: none named). */
+  readonly rootServiceDescPaths: readonly string[]
 } & (
   | { readonly kind: 'probed'; readonly reachability: Phase0OriginReachability }
   | { readonly kind: 'stopped'; readonly reason: Phase0ProbeStopReason }
@@ -73,12 +77,14 @@ export async function probeOriginLiveness(
   const { samplePaths, maxBodyBytes } = PHASE0_ROOT_PROBE_BUDGETS
   const samples: Phase0LivenessSample[] = []
   const rootRedirectPaths: string[] = []
+  const rootServiceDescPaths: string[] = []
   let requestsUsed = 0
   const stopped = (reason: Phase0ProbeStopReason): Phase0OriginProbeOutcome => ({
     kind: 'stopped',
     reason,
     requestsUsed,
     rootRedirectPaths,
+    rootServiceDescPaths,
   })
   for (const path of ['/', ...calibrationPaths(samplePaths - 1)]) {
     if (params.signal.aborted) return stopped('aborted')
@@ -124,13 +130,19 @@ export async function probeOriginLiveness(
           origin,
         })
       }
-      samples.push({
+      const sample: Phase0LivenessSample = {
         kind: 'response',
         path,
         status: ex.status,
         finalOrigin: ex.finalOrigin,
         bodySha256: ex.bodySha256,
-      })
+      }
+      samples.push(sample)
+      if (path === '/' && isSelfServedSuccess(origin, sample)) {
+        // Concatenated, not resolved: a final path starting with `//` is a path, never another host.
+        const base = new URL(`${ex.finalOrigin}${ex.finalPathAndQuery ?? ex.pathAndQuery}`)
+        rootServiceDescPaths.push(...serviceDescTargets(headerCI(ex.respHeaders, 'link'), base))
+      }
     } catch (err) {
       if (params.signal.aborted) return stopped('aborted')
       if (err instanceof BrokerCircuitOpen) return stopped('circuit_open')
@@ -147,5 +159,6 @@ export async function probeOriginLiveness(
     reachability: classifyOriginReachability(samples, samplePaths),
     requestsUsed,
     rootRedirectPaths,
+    rootServiceDescPaths,
   }
 }

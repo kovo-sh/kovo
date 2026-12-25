@@ -94,6 +94,7 @@ async function discover(denylist: AdmissionExplicitDenylist) {
       staticRowsByOrigin: {},
       prepassRequestsUsed: 0,
       observedPathsByOrigin: {},
+      rootServiceDescPathsByOrigin: {},
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)

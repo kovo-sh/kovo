@@ -129,6 +129,7 @@ async function discover(t: TestContext, input: Discovery) {
           staticRowsByOrigin: {},
           prepassRequestsUsed: requestsLeft === undefined ? 0 : ceiling - requestsLeft,
           observedPathsByOrigin: observed,
+          rootServiceDescPathsByOrigin: {},
         },
       })
     } finally {
@@ -208,17 +209,18 @@ describe('every document one linking body names', () => {
     const a = await app(t, grouped)
     const { coverage, endpoints } = await discover(t, {
       live: [a.origin],
-      requestsLeft: full.sent.length - 1,
+      requestsLeft: full.sent.indexOf('/v3/api-docs/admin'),
     })
     assert.equal(a.sent.at(-1), '/v3/api-docs/public')
     assert.deepEqual(endpoints, [`${a.origin} GET /items`])
     assert.deepEqual(coverage.stops, [{ origin: a.origin, reason: 'request_ceiling' }])
   })
 
-  it('still sends no further location guesses once a conventional location serves a document', async t => {
-    const a = await app(t, { '/openapi.json': spec('/items'), '/swagger.json': spec('/items') })
-    await discover(t, { live: [a.origin] })
-    assert.deepEqual(a.sent, ['/openapi.json'])
+  it('reads every conventional location, also after one served a document', async t => {
+    const a = await app(t, { '/openapi.json': spec('/items'), '/swagger.json': spec('/orders') })
+    const { endpoints } = await discover(t, { live: [a.origin] })
+    assert.deepEqual(endpoints, [`${a.origin} GET /items`, `${a.origin} GET /orders`])
+    assert.equal(new Set(a.sent).size, a.sent.length, 'each location is fetched once')
   })
 })
 
