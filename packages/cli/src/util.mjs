@@ -104,6 +104,8 @@ export function defaultRunner(command, args, options = {}) {
         if (stream) createInterface({ input: stream }).on('line', options.onLine)
     }
     if (child.stdin) {
+      // A child may exit or close stdin before reading all its input (EPIPE): its exit code and stderr say why.
+      child.stdin.on('error', () => {})
       if (options.input !== undefined) child.stdin.end(options.input)
       else child.stdin.end()
     }

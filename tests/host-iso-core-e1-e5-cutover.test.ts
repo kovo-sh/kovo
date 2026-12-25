@@ -16,6 +16,7 @@
  * Clean twins (no foreign write, a lease-held window) never reject: 0 FP.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import assert from 'node:assert/strict'
 import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -234,7 +235,14 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
     const clock = { holdForQueueWait: () => () => ({ creditedMs: 0, uncreditedMs: 0 }) }
     const round = { session: 'round-1', clock, caller: { kind: 'test' } } as never
     const signal = AbortSignal.timeout(5_000)
-    const leaseToken = await roundQuiesceHoldOf(core, round, A, signal, 'exclusive_prove')
+    const leaseToken = await roundQuiesceHoldOf(
+      core,
+      round,
+      A,
+      signal,
+      'exclusive_prove',
+      CANONICAL_DIAL,
+    )
     assert.ok(leaseToken)
     const held = [...core.roundLeases.get('round-1')!.keys()].sort()
     assert.deepEqual(held, [A, B].sort())

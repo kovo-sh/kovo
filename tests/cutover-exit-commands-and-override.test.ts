@@ -659,7 +659,7 @@ describe('job-done: handoff_override bypass + host deliverable gate (runJobDone)
       }),
     )
     const logFile = join(f.root, `job-${n}.log`)
-    writeFileSync(logFile, log)
+    writeFileSync(logFile, `${log}[kovo-dispatch] DONE status=clean exit=0 stream=feat\n`)
     const state = join(f.root, 'state')
     mkdirSync(state, { recursive: true })
     const lines: string[] = []

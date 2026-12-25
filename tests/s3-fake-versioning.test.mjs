@@ -1,7 +1,7 @@
 /**
  * Bucket versioning in the lab's S3 fake (`packages/cli/assets/emulate-compat/s3/`): PutBucketVersioning,
- * GetBucketVersioning and ListObjectVersions, version ids on object calls, delete markers, and the signature check on
- * each. Container-free; the official S3 client runs the same calls in `scripts/emulate-compat/run.mts`.
+ * GetBucketVersioning and ListObjectVersions, version ids on object calls, delete markers, the signature check on
+ * each, and the conditions a write or a copy may carry. Container-free; the official S3 client runs the same calls in `scripts/emulate-compat/run.mts`.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -350,4 +350,105 @@ test('an anonymous read of an older version needs that version to be public-read
   assert.equal((await anonymous('GET', `${PUBLIC}/logo`)).text, 'new')
   assert.equal((await anonymous('GET', `${PUBLIC}/logo?versionId=${version}`)).status, 403)
   assert.equal((await anonymous('GET', `${PUBLIC}?versions`)).status, 403)
+})
+
+const REFUSED = [412, 'PreconditionFailed']
+const outcome = answer => [answer.status, answer.code]
+
+test('of two writers holding the same ETag, If-Match lets the first through and refuses the second', async () => {
+  const { ask, setVersioning, put } = fake()
+  const write = (key, body, headers) => ask('PUT', `${B}/${key}`, { body, headers })
+  const read = async key => (await ask('GET', `${B}/${key}`)).text
+  await put('a', 'base')
+  const etag = (await ask('HEAD', `${B}/a`)).headers.get('etag')
+  assert.equal((await write('a', 'first', { 'if-match': etag })).status, 200)
+  assert.deepEqual(outcome(await write('a', 'second', { 'if-match': etag })), REFUSED)
+  assert.equal(await read('a'), 'first')
+  const copyOver = { 'x-amz-copy-source': `${B}/a`, 'if-match': etag }
+  await put('b', 'other')
+  assert.deepEqual(outcome(await write('b', '', copyOver)), REFUSED)
+  assert.equal(await read('b'), 'other')
+
+  assert.deepEqual(outcome(await write('none', 'x', { 'if-match': etag })), [404, 'NoSuchKey'])
+  // S3 takes only `*` in a write's If-None-Match.
+  const notStar = await write('a', 'x', { 'if-none-match': etag })
+  assert.deepEqual(outcome(notStar), [501, 'NotImplemented'])
+  assert.equal(await read('a'), 'first')
+  const dated = { 'if-unmodified-since': new Date(NOW - 60_000).toUTCString() }
+  assert.equal((await write('a', 'dated', dated)).status, 200, 'a write has no date condition')
+  await setVersioning('Enabled')
+  await ask('DELETE', `${B}/a`)
+  assert.equal((await write('a', 'x', { 'if-match': etag })).code, 'NoSuchKey', 'deleted is absent')
+})
+
+test('completing a multipart upload honours If-Match and If-None-Match, and a refused one can be retried', async () => {
+  const { ask, put } = fake()
+  const start = async key => {
+    const [id] = (await ask('POST', `${B}/${key}?uploads`)).all('UploadId')
+    const part = await ask('PUT', `${B}/${key}?partNumber=1&uploadId=${id}`, { body: 'parts' })
+    const etag = part.headers.get('etag')
+    const body = `<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>${etag}</ETag></Part></CompleteMultipartUpload>`
+    return headers => ask('POST', `${B}/${key}?uploadId=${id}`, { body, headers })
+  }
+  const read = async key => (await ask('GET', `${B}/${key}`)).text
+  await put('a', 'base')
+  const etag = (await ask('HEAD', `${B}/a`)).headers.get('etag')
+  const complete = await start('a')
+  assert.deepEqual(outcome(await complete({ 'if-none-match': '*' })), REFUSED)
+  assert.deepEqual(outcome(await complete({ 'if-match': '"stale"' })), REFUSED)
+  assert.equal(await read('a'), 'base')
+  assert.equal((await complete({ 'if-match': etag })).status, 200)
+  assert.equal(await read('a'), 'parts')
+  const fresh = await start('new')
+  assert.equal((await fresh({ 'if-none-match': '*' })).status, 200)
+  assert.equal(await read('new'), 'parts')
+})
+
+test('a copy, whole or as a part, happens only when the conditions on its source hold', async () => {
+  const { ask, put } = fake()
+  await put('src', 'source')
+  await put('dst', 'kept')
+  const etag = (await ask('HEAD', `${B}/src`)).headers.get('etag')
+  const [id] = (await ask('POST', `${B}/dst?uploads`)).all('UploadId')
+  const [before, at, after] = [-60_000, 0, 60_000].map(ms => new Date(NOW + ms).toUTCString())
+  const cases = [
+    [{ match: '"stale"' }, false],
+    [{ 'none-match': etag }, false],
+    [{ 'modified-since': at }, false],
+    [{ 'unmodified-since': before }, false],
+    [{ 'none-match': etag, 'modified-since': before }, false],
+    [{ match: etag }, true],
+    [{ 'none-match': '"stale"' }, true],
+    [{ 'modified-since': before }, true],
+    [{ 'unmodified-since': after }, true],
+    [{ match: etag, 'unmodified-since': before }, true],
+  ]
+  for (const [conditions, holds] of cases) {
+    const headers = { 'x-amz-copy-source': `${B}/src` }
+    for (const [name, value] of Object.entries(conditions))
+      headers[`x-amz-copy-source-if-${name}`] = value
+    const want = holds ? [200, undefined] : REFUSED
+    const name = JSON.stringify(conditions)
+    await put('dst', 'kept')
+    assert.deepEqual(outcome(await ask('PUT', `${B}/dst`, { headers })), want, name)
+    assert.equal((await ask('GET', `${B}/dst`)).text, holds ? 'source' : 'kept', name)
+    const part = await ask('PUT', `${B}/dst?partNumber=1&uploadId=${id}`, { headers })
+    assert.deepEqual(outcome(part), want, `part ${name}`)
+  }
+})
+
+test('a conditional read answers 304 for what the reader has and 412 for what it does not', async () => {
+  const { ask, put } = fake()
+  await put('a', 'one')
+  const etag = (await ask('HEAD', `${B}/a`)).headers.get('etag')
+  const [before, at] = [-60_000, 0].map(ms => new Date(NOW + ms).toUTCString())
+  const status = async headers => (await ask('GET', `${B}/a`, { headers })).status
+  assert.equal(await status({ 'if-match': etag }), 200)
+  assert.equal(await status({ 'if-match': '"stale"' }), 412)
+  assert.equal(await status({ 'if-none-match': `W/${etag}` }), 304)
+  assert.equal(await status({ 'if-none-match': '"stale"', 'if-modified-since': at }), 200)
+  assert.equal(await status({ 'if-modified-since': at }), 304)
+  assert.equal(await status({ 'if-modified-since': before }), 200)
+  assert.equal(await status({ 'if-unmodified-since': before }), 412)
+  assert.equal(await status({ 'if-unmodified-since': at }), 200)
 })

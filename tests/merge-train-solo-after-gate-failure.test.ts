@@ -163,6 +163,22 @@ test('a flake re-arm, a critical ticket and an infra retry after a flake keep ba
   assert.equal(isRearmedAfterGateFailure({}), false, 'a legacy ticket without rows groups')
 })
 
+test('a critical ticket whose last gate reached no verdict claims without riders until a gate decides', t => {
+  const claimed = (requeues: readonly object[], priority = 'critical') =>
+    claim(queueOf(t, [{ branch: 'agents/c', priority, requeues }, { branch: 'agents/v1' }]))
+  const solo = claimed([settleRow('infra_retry'), settleRow('released')])
+  assert.deepEqual(solo.branches, ['agents/c'], 'a speculative release keeps the standing')
+  assert.ok(
+    solo.lines.some(l => l.includes('branch=agents/c reason=critical_gate_no_verdict ')),
+    solo.lines.join(''),
+  )
+  const both = ['agents/c', 'agents/v1']
+  assert.deepEqual(claimed([]).branches, both)
+  assert.deepEqual(claimed([settleRow('infra_retry'), enqueueRow('new_head')]).branches, both)
+  // A shared fault marks a whole batch: its ordinary members keep grouping.
+  assert.deepEqual(claimed([settleRow('infra_retry')], 'high').branches, both)
+})
+
 test('a new-head push over the re-armed ticket keeps the standing until a gate passes', t => {
   // [GATE_FAILED, new_head]: the push over the still queued / in-flight re-armed head records no verdict.
   const newHead = (prevState: string) => ({

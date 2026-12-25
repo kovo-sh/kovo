@@ -38,6 +38,7 @@ function harness(t: TestContext) {
           ...{ exchangeId: stem, persona: 'alice', method: 'GET', path, status: 200 },
           ...{ bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
           archive: {
+            origin: TARGET,
             artifact: `/kovo-scratch/exchanges/${stem}.body`,
             meta: `/kovo-scratch/exchanges/${stem}.meta.json`,
             ...{ contentType: 'application/json', bodyBytes: body.length, bodyDigest },

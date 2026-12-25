@@ -144,6 +144,8 @@ export async function jobDone(
   }
   const ctxFile = join(dir, 'ctx.json')
   writeFileSync(ctxFile, JSON.stringify({ repoRoot: s.repo, resultsDir, jobs: { feat: ctxJob } }))
+  const jobLog = join(dir, 'job.log')
+  writeFileSync(jobLog, '[kovo-dispatch] DONE status=clean exit=0 stream=feat\n')
   const events: string[] = []
   const err: string[] = []
   const preHeads: (string | null)[] = []
@@ -165,6 +167,7 @@ export async function jobDone(
       KOVO_STATE_DIR: dir,
       JOB_NAME: 'feat',
       JOB_EXIT: '0',
+      JOB_LOG: jobLog,
       ...(opts.remote ? { JOB_NODE: 'w1' } : {}),
     }),
     stderr: { write: (l: string) => err.push(l) },

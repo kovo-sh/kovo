@@ -11,8 +11,7 @@
  *   - The throw carries the pool's earliest recovery (`PoolRecovery`) read off the run-shared circuit, so the Root
  *     waits for the soonest profile that can serve again instead of a fixed escalating schedule.
  */
-import { isProfileFailoverStatus } from '../core/ports/kovo-scan-runtime.ts'
-import { failureKindPolicy } from '../runtime/llm/failure-policy.ts'
+import { failureKindPolicy, resolveStatusFailureRule } from '../runtime/llm/failure-policy.ts'
 import { PoolExhaustionFailure } from '../runtime/llm/pool-hard-failures.ts'
 import {
   ProviderFailureError,
@@ -22,6 +21,16 @@ import type {
   ProviderCircuitFailureKind,
   ProviderCircuitState,
 } from '../runtime/llm/provider-circuit.ts'
+
+/**
+ * Statuses where another profile may still serve the same request: every retryable `FAILURE_POLICY` status, transport
+ * (`0`), account exhaustion (402) and a per-request policy rejection (403, e.g. a content filter). 400 / 401 / 404 stay
+ * fatal.
+ */
+function isProfileFailoverStatus(status: number): boolean {
+  const retryable = resolveStatusFailureRule(status)?.retryable === true
+  return retryable || status === 0 || status === 402 || status === 403
+}
 
 /**
  * Upstream status of a provider outage the priority pool could not route around (`0` = status-less transport-retryable

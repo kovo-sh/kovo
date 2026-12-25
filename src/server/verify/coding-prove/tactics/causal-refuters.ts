@@ -8,7 +8,8 @@
  * {@link completeTenancyCausalArms} sends every post-probe arm of a tenancy claim in order: the refuters, then the owner's
  * `afterRead` (its recorded bodiless `beforeRead` replayed verbatim, never a mutating replay or a guessed path) and one
  * more read of it, the persistence witness. An exchange already filling a slot is reused, an owner `afterRead` only when
- * the host sequenced it after the probe; a failed send is counted and the kernel judges the missing arm fail closed.
+ * the host sequenced it after the probe. A failed readback is counted and the kernel judges the missing arm fail closed;
+ * a failed refuter is a veto the kernel cannot miss, so it ends the settlement unjudged (`refuter_unsent`).
  */
 import type {
   ArmDemandCode,
@@ -48,7 +49,7 @@ import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts
 import { isReplayableRead } from '../support/settlement-probe.ts'
 import { assertNever } from '../../../run-status.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
-import { ProveHttpTransportError } from '../prove-transport-error.ts'
+import { ProveHttpTransportError, retryAfterNoteOf } from '../prove-transport-error.ts'
 
 /** The demands whose answer only ever vetoes (closed). */
 export type RefuterArmCode = 'owner_probe_readback' | 'prober_listing' | 'prober_source_read'
@@ -352,10 +353,13 @@ function proberSourceReadOf(
   return postProbeArm('prober_source_read', probe.actorPersona, 'control', request)
 }
 
-/** The broker's result: the host-brokered owner `afterRead` the settlement hands the kernel (`null`: none sent). */
-export interface TenancyArmsCompleted {
-  readonly afterRead: RecordedRoundExchange | null
-}
+/**
+ * The broker's result: every refuter was answered (`afterRead`: the host-brokered owner readback the settlement hands
+ * the kernel, `null`: none sent), or one was not, so the claim must not be judged (`hint` names each unsent read).
+ */
+export type TenancyArmsOutcome =
+  | { readonly kind: 'completed'; readonly afterRead: RecordedRoundExchange | null }
+  | { readonly kind: 'refuter_unsent'; readonly hint: string }
 
 /** The counter family of each post-probe arm (pre-C93 names kept: live dashboards read them). */
 const ARM_COUNTER_FAMILY = {
@@ -373,14 +377,14 @@ type ReadbackArm = PostProbeArm<'after_read_replay' | 'after_read_reread'>
 /**
  * Broker every post-probe arm the tenancy claim demands, in order: the eager refuters (owner readback, prober listing,
  * prober source read: `tactics/causal-refuters.ts`), then the owner's `afterRead` pair. Every caller judges only after
- * this returns, so no verdict precedes a refuter. Counted `coding_prove.causal_arm.tenancy.completed`.
+ * this returns `completed`, so no verdict precedes a refuter. Counted `coding_prove.causal_arm.tenancy.<kind>`.
  */
 export async function completeTenancyCausalArms(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedRoundExchange,
   plan: TenancyArmPlanInput,
-): Promise<TenancyArmsCompleted> {
+): Promise<TenancyArmsOutcome> {
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const replay = afterReadReplayOf(core, probe, plan)
   const refuters = tenancyRefutersOf(core, state, probe, plan)
@@ -407,8 +411,23 @@ export async function completeTenancyCausalArms(
     onCounter(`${ARM_COUNTER_FAMILY[o.arm.code]}.${outcomeSuffixOf(o)}`)
     if (o.arm.code === 'after_read_replay' && o.kind !== 'failed') afterRead = o.exchange
   }
-  onCounter('coding_prove.causal_arm.tenancy.completed')
-  return { afterRead }
+  const unsent = vetoes.flatMap(o => (o.kind === 'failed' ? [unsentReadOf(o)] : []))
+  const kind = unsent.length > 0 ? 'refuter_unsent' : 'completed'
+  onCounter(`coding_prove.causal_arm.tenancy.${kind}`)
+  if (kind === 'completed') return { kind, afterRead }
+  const hint = `the host could not send a read that may disprove this claim, so nothing was judged: ${unsent.join('; ')}. Re-run the same proof.`
+  return { kind, hint }
+}
+
+/** One unsent refuter, by name, route template (a resolved URL may carry a secret) and failure code. */
+function unsentReadOf(o: Extract<SandwichArmOutcome<RefuterArm>, { kind: 'failed' }>): string {
+  const { code, persona, request } = o.arm
+  const cause =
+    o.error instanceof ProveHttpTransportError
+      ? `${o.error.reasonCode}${retryAfterNoteOf(o.error)}`
+      : o.reason
+  const route = normalizePathTemplate(new URL(request.url).pathname)
+  return `${code} (${request.method ?? 'GET'} ${route} as ${persona}): ${cause}`
 }
 
 const intentOf = (mode: TenancyCanaryMode) =>

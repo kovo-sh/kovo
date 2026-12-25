@@ -192,7 +192,7 @@ async function jobDone(outcome: ProofGtGateOutcome) {
   }
   writeFileSync(ctxFile, JSON.stringify({ repoRoot: repo, resultsDir, jobs: { s1: job } }))
   const logFile = join(resultsDir, 'job.log')
-  writeFileSync(logFile, '')
+  writeFileSync(logFile, '[kovo-dispatch] DONE status=clean exit=0 stream=s1\n')
   const lines: string[] = []
   // kovo-dispatch-results.mjs ships no declarations: the real job-done entry, loaded untyped.
   const results = (await import(

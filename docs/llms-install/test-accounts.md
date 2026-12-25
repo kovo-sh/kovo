@@ -149,7 +149,7 @@ to the app, or more than one word that could be the code: a part of the link tha
 
 `kovo persona add` saves the hint with the account: after changing it, remove the persona and add it again. The link must sign
 the account in when it is opened: Kovo does not press a second button on its page, and lets that page send no write. For a code, the
-page must show one input with `autocomplete="one-time-code"` (or `otp` in its name). An app that works another way needs a
+page must show one input with `autocomplete="one-time-code"` (or `otp` as a word of its name). An app that works another way needs a
 cookie account (below).
 
 ### Token accounts for an API that ignores cookies

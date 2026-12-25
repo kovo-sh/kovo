@@ -602,6 +602,7 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
         exchangeId,
         actorPersona: 'alice',
         method: 'GET',
+        origin: 'http://app-a.test',
         pathAndQuery: '/api/notes/n1',
         status: 200,
         responseBody: '{"id":"n1"}',

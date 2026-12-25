@@ -1,6 +1,6 @@
 /**
  * `file_boundary` custody builder (`layer: verify`, synchronous, zero sends): the exhaustive (mode, host capability)
- * gate and the per-mode kernel input the `file_boundary` projector judges, relayed by
+ * gate and the per-mode input the untouched kernel judges through `judgeKernelWithKis`, relayed by
  * `file-boundary/relay.obligation.ts`. FS-sentinel modes need a target-reachable sentinel mount;
  * `archive_entry_traversal` needs none: it seals the broker-captured raw ZIP bytes of the downloads (never script
  * bytes) beside a host-minted `archiveEntryCanary`. A blind `out_of_root_read` the host re-ran under the lab VFS sensor
@@ -31,17 +31,24 @@ import {
 } from '../../oracles/file-boundary/relay.obligation.ts'
 import { sealRoundExchange } from '../../support/seal-round-exchange.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
-import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from '../../prove-round-state.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import {
   firstRoleArm,
   oracleModeContractsOf,
   type OracleCapabilityStatus,
 } from '../../prove-oracle-routing.ts'
-import type { KernelWitnessedVerdict } from '../../../../kernel/index.ts'
+import {
+  evaluateFileBoundaryOracle,
+  type KernelWitnessedVerdict,
+} from '../../../../kernel/index.ts'
 import type { PreparedSettlementContext } from '../../oracle-module-contract.ts'
 import type { VfsReadArm, VfsReadRun, VfsReadSources } from '../../prove-file-boundary-vfs.ts'
-import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
 export const ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE = 'archive_entry_custody_unavailable'
@@ -113,18 +120,20 @@ function attestSentinel(core: ProveHostCore, rec: FsSentinelRecord, read: boolea
   return attestFileBoundarySentinel({ kind, value, runId, origin, path, webRoot, mintedSeq })
 }
 
-type LiveFileBoundaryCustody = LiveCustody<
-  FileBoundaryInput,
-  KernelWitnessedVerdict<FileBoundaryVerdict>
->
 /** What a host re-run of a read round needs (`null`: a write / archive / async-readback round has no blind re-run). */
 type BlindRead = { readonly rec: FsSentinelRecord; readonly sources: VfsReadSources } | null
-type SealedFileBoundary = Extract<LiveFileBoundaryCustody, { kind: 'sealed' }> & {
+type SealedFileBoundary = {
+  readonly kind: 'sealed'
+  readonly custody: FileBoundaryInput
+  /** The variant exchange the kernel judges. */
+  readonly probeId: string
+  readonly relay: (verdict: KernelWitnessedVerdict<FileBoundaryVerdict>) => RoundExecutionResult
   readonly blindRead: BlindRead
 }
+/** The round's sealed kernel input, or the round settled before any kernel call. */
 type FileBoundaryCustody =
   | SealedFileBoundary
-  | Extract<LiveFileBoundaryCustody, { kind: 'settled' }>
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
 
 type Reject = (code: string, why: string) => FileBoundaryCustody
 
@@ -138,6 +147,7 @@ const sealed = (
 ): SealedFileBoundary => ({
   kind: 'sealed',
   custody,
+  probeId: variant.exchangeId,
   blindRead,
   relay: v =>
     relayFileBoundary(
@@ -152,7 +162,17 @@ const sealed = (
 type FileBoundaryRoundContext = Omit<PreparedSettlementContext, 'envelope'>
 
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
-export const settle = settleThroughProjector('file_boundary', fileBoundaryCustodyOf)
+export const settle = (ctx: FileBoundaryRoundContext): RoundExecutionResult => {
+  const built = fileBoundaryCustodyOf(ctx)
+  if (built.kind === 'settled') return built.result
+  const { verdict } = judgeKernelWithKis(ctx.core, {
+    family: 'file_boundary',
+    evaluate: () => evaluateFileBoundaryOracle(built.custody),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: [built.probeId] }),
+  })
+  return built.relay(verdict)
+}
 
 /**
  * A sealed blind read round's kernel input and what its host re-run needs; null when the round is settled, is no read,
