@@ -3,8 +3,8 @@
  * YAML documents carrying an OpenAPI / Swagger version marker (walked under {@link DECLARED_SPEC_ROUTE_IR_BUDGET}).
  *
  * One deterministic DFS (sorted entries, symlinks never followed) that honours nested `.gitignore` files
- * (anchored / unanchored globs, `**`, `!` negation, dir-only `/` suffix), always prunes vendored / build
- * output directories, and stops at physical ceilings (files, bytes, depth). Every ceiling hit is reported as
+ * (anchored / unanchored globs, `**`, `!` negation, dir-only `/` suffix), always prunes installed-dependency, VCS and
+ * tool-cache directories (build output is the repo's own `.gitignore` to declare), and stops at physical ceilings (files, bytes, depth). Every ceiling hit is reported as
  * structured truncation telemetry; nothing is dropped silently. In-memory inputs (a runtime-served spec document) go
  * through the same eligibility + budget filter via `selectRouteIRFiles`.
  */
@@ -42,13 +42,13 @@ export const DECLARED_SPEC_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
 })
 
 /**
- * Residual Heuristic (Debt): a fixed name list of vendored / build-output trees, so a repo keeping first-party source
- * under one of these names loses it. `repo-tree.md` lists every directory skipped by it; do not grow the list.
+ * Residual Heuristic (Debt): a fixed name list of installed-dependency, VCS and tool-cache trees. Names a repo also
+ * commits first-party files under (`dist`, `build`, `out`, `coverage`, `vendor`) are absent: only `.gitignore` skips
+ * those. `repo-tree.md` lists every directory skipped by it; do not grow the list.
  */
 const PRUNED_DIRS_TABLE: Readonly<Record<string, true>> = {
   node_modules: true, '.git': true, '.next': true, '.turbo': true, '.nuxt': true, '.svelte-kit': true, '.vercel': true,
-  dist: true, build: true, out: true, coverage: true, '.cache': true, vendor: true, __pycache__: true, '.venv': true,
-  venv: true, 'site-packages': true,
+  '.cache': true, __pycache__: true, '.venv': true, venv: true, 'site-packages': true,
 }
 export const PRUNED_DIRS: ReadonlySet<string> = new Set(Object.keys(PRUNED_DIRS_TABLE))
 /** Doc-site build output / fixture / mock trees: pruned on every source (walk, list, in-memory) before they consume budget. */
