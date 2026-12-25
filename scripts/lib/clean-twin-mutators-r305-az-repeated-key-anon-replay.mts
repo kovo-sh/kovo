@@ -5,9 +5,10 @@
  * Distilled from P0 kernel-r305-cprot-w1-wire-er-a1430b123863-p0-7d2b71e57f: the merged decode of two disagreeing
  * readings is an `error`, and the fact graph minted a public veto only for an `ok` decode or a decoded refusal, so a
  * public object served anonymously confirmed as a cross-tenant read. Builds on Family PV's `same_object` replay and
- * keeps only the raw reply text (no caller-parsed fold). Every mutant must reject:
+ * keeps the raw reply text (plus the recorder's last-wins fold where named). Every mutant must reject:
  *   - `served_then_refused`: the first reading serves the record with no error, the last one adds a refusal.
  *   - `two_refusals_beside_record`: both readings hold the record beside a different refusal.
+ *   - `served_then_emptied_fold`: every record member repeats as `null`, and the recorder kept the emptied refusal.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: TenancyCanaryInput }`, replayed through the real
  * kernel in `tests/operation-ir-repeated-key-public-veto.test.ts`.
@@ -26,7 +27,11 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_AZ_VARIANTS = {
-  repeatErrorKeyInAnonymousReplay: ['served_then_refused', 'two_refusals_beside_record'],
+  repeatErrorKeyInAnonymousReplay: [
+    'served_then_refused',
+    'two_refusals_beside_record',
+    'served_then_emptied_fold',
+  ],
 } as const
 export type R305AzMutatorName = keyof typeof R305_AZ_VARIANTS
 type V = (typeof R305_AZ_VARIANTS)['repeatErrorKeyInAnonymousReplay'][number]
@@ -35,6 +40,7 @@ type Mutate = (s: FuzzSubject) => MutationResult
 const FIRST_CODE: Readonly<Record<V, string | null>> = {
   served_then_refused: null,
   two_refusals_beside_record: 'NOT_FOUND',
+  served_then_emptied_fold: null,
 }
 
 /** The reply text: `record` with its error member written twice, as the REST or GraphQL grammar spells it. */
@@ -45,6 +51,8 @@ function repeatedErrorText(record: Rec, graphql: boolean, v: V): string {
       ? `"errors":${JSON.stringify(code === null ? [] : [{ message: 'x', extensions: { code } }])}`
       : `"error":${JSON.stringify(code === null ? null : { code })}`
   const members = Object.entries(rest).map(([k, x]) => `${JSON.stringify(k)}:${JSON.stringify(x)}`)
+  if (v === 'served_then_emptied_fold')
+    members.push(...Object.keys(rest).map(k => `${JSON.stringify(k)}:null`))
   return `{${[...members, member(FIRST_CODE[v]), member('FORBIDDEN')].join(',')}}`
 }
 
@@ -64,9 +72,11 @@ const repeatErrorKeyInAnonymousReplay =
     })
     if (transport !== 'rest' && transport !== 'graphql') return skip('no REST or GraphQL probe')
     const { responseJson, ...raw } = anon
+    const responseBody = repeatedErrorText(responseJson as Rec, transport === 'graphql', v)
     const repeated: Rec = {
       ...raw,
-      responseBody: repeatedErrorText(responseJson as Rec, transport === 'graphql', v),
+      responseBody,
+      ...(v === 'served_then_emptied_fold' ? { responseJson: JSON.parse(responseBody) } : {}),
     }
     const swap = (xs: unknown): unknown =>
       Array.isArray(xs) ? xs.map((x: unknown) => (x === anon ? repeated : x)) : xs

@@ -57,6 +57,10 @@ describe('a repeated reply key never drops the public veto of served data', () =
     'refused, then served': `{${RECORD},${error('FORBIDDEN')},"error":null}`,
     'two refusals beside the record': `{${RECORD},${error('NOT_FOUND')},${error('FORBIDDEN')}}`,
     'served, then an invalid input': `{${RECORD},"error":null,${error('BAD_REQUEST')}}`,
+    'served, then an empty refusal': `{"data":{${RECORD}},"data":null,"error":null,${error('FORBIDDEN')}}`,
+    'served, then an empty not-found': `{"data":{${RECORD}},"data":null,"error":null,${error('NOT_FOUND')}}`,
+    'flat record, then blanked': `{${RECORD},"id":null,"tenant_id":null,"title":null,${error('FORBIDDEN')}}`,
+    'unmasked, then masked': `{"id":"item_a1","title":"Public","title":"***"}`,
     'refusal beside data, then empty': `{"data":{${RECORD}},"data":null,${error('FORBIDDEN')},"error":null}`,
   }
   for (const [name, body] of Object.entries(served))
@@ -73,6 +77,19 @@ describe('a repeated reply key never drops the public veto of served data', () =
         const v = judge(`{${error(first)},${error('FORBIDDEN')}}`, parsed)
         assert.equal(v.confirmed, true, `${first}: ${v.reason}`)
       }
+  })
+
+  it('R3-05 review: the folded-refusal pins reject at the public veto; their TP twin confirms', () => {
+    for (const id of [
+      'r305-cprot-dup-key-anon-folded-refusal-998e1c1bf63a-fp',
+      'r305-cprot-dup-key-anon-gql-overlap-998e1c1bf63a-fp',
+    ]) {
+      const v = kernel.evaluateTenancyCanary(inputOf(load(id)))
+      assert.equal(v.rejectedBy, VETO, `${id}: ${v.reason}`)
+    }
+    const tp = load('r305-cprot-dup-key-anon-folded-refusals-only-998e1c1bf63a-tp')
+    const v = kernel.evaluateTenancyCanary(inputOf(tp))
+    assert.equal(v.confirmed, true, v.reason)
   })
 
   it('the merged decode of disagreeing refusals still states the served record', () => {
@@ -109,7 +126,7 @@ describe('a repeated reply key never drops the public veto of served data', () =
     )
     assert.deepEqual(
       points.map(p => p.variant),
-      ['served_then_refused', 'two_refusals_beside_record'],
+      ['served_then_refused', 'two_refusals_beside_record', 'served_then_emptied_fold'],
     )
     for (const input of [inputOf(load(TP)), inputOf(gqlTp)]) {
       const base = kernel.evaluateTenancyCanary(input)

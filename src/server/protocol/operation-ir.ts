@@ -549,7 +549,8 @@ function rpcServedOperations(
  * Public-route veto (B4): an anon data-bearing operation overlaps a probe data-bearing operation / root field. Batches
  * split into sub-operations and GraphQL fragments resolve; disjoint operations (`__typename` vs `getRecord`) never alias.
  * An `opaque` operation on either arm (overflow, undecodable member, truncation, repeated key) is known only in part, so
- * on the same endpoint it overlaps fail-closed. A reply with two JSON readings is judged by each.
+ * on the same endpoint it overlaps fail-closed. A reply with two JSON readings is judged by each, even when the caller
+ * also parsed one fold of its text.
  */
 export function protocolOperationsOverlapForPublicVeto(
   anonReqInput: ProtocolRequestInput,
@@ -569,8 +570,10 @@ export function protocolOperationsOverlapForPublicVeto(
   if (probe.transport === 'ws')
     return anon.operationKey === probe.operationKey || (samePath && opaque)
   if (probe.transport === 'socketio') return samePath && (opaque || subOperationsMeet(anon, probe))
-  const views = (res: ProtocolResponseInput): readonly unknown[] =>
-    toResponseViews(res, toResponseEnvelope(res)).map(v => v.json)
+  const views = (res: ProtocolResponseInput): readonly unknown[] => [
+    ...toResponseViews(res, toResponseEnvelope(res)).map(v => v.json),
+    ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
+  ]
   const probeReplies = views(probeResInput)
   return views(anonResInput).some(anonJson =>
     probeReplies.some(probeJson => {
@@ -587,6 +590,12 @@ export function protocolOperationsOverlapForPublicVeto(
       )
     }),
   )
+}
+
+/** Both JSON readings of a recorded text that repeats a key; none for any other body. */
+function repeatedKeyReadings(body: ProtocolResponseInput['body']): readonly unknown[] {
+  const wire = wireBodyOf(body)
+  return wire.kind === 'json_duplicate_key' ? jsonReadingsOf(wire) : []
 }
 
 const opaqueReasonOf = ({ fidelity }: DecodedOperation) =>
