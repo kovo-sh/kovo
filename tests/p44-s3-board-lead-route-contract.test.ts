@@ -1,6 +1,6 @@
 /**
- * `kovo-board lead` names one exact `--route 'METHOD /path'`: a missing or wildcard route exits 2 with its recovery and
- * posts nothing, a template route is stored in the one spelling `source-routes.jsonl` uses, and the Tier 3 intake
+ * `kovo-board lead` names one exact `--route 'METHOD /path'` or anchors with `--at` (`t23-unrouted-anchored-leads`): a
+ * lead with neither, or a wildcard route, exits 2 with its recovery and posts nothing, a template route is stored in the one spelling `source-routes.jsonl` uses, and the Tier 3 intake
  * excludes a stored lead without one instead of reviewing a `method: '*'` subject.
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -64,13 +64,13 @@ function harness(t: TestContext) {
   }
 }
 
-describe('kovo-board lead requires one exact --route', () => {
-  it('a missing or wildcard route exits 2, names the recovery and posts nothing', t => {
+describe('kovo-board lead --route is one exact endpoint', () => {
+  it('an unanchored missing route, a late or a wildcard one exits 2, names the recovery and posts nothing', t => {
     const h = harness(t)
     const refused: readonly (readonly string[])[] = [
       ['lead', 'src', 'no owner check'],
-      ['lead', '--at', 'src/a.ts:10', 'no owner check'],
       // A flag after the text is text: the hint says where --route goes.
+      ['lead', '--at', 'src/a.ts:10', 'no owner check', '--route', 'GET /api/items'],
       ['lead', 'src', 'no owner check', '--route', 'GET /api/items'],
       ...['* /api/items', 'ANY /api/items', 'GET /*', 'GET /api/*', 'GET /api/*rest'].map(route => [
         'lead',
@@ -85,9 +85,9 @@ describe('kovo-board lead requires one exact --route', () => {
       assert.equal(out.exitCode, 2, argv.join(' '))
       assert.match(
         out.text,
-        /name the exact HTTP verb and path of the vulnerable endpoint before the text/,
+        /name the exact HTTP verb and path of the request that carries the input or causes the change/,
       )
-      assert.match(out.text, /--route 'DELETE \/api\/items\/:id'; nothing was posted$/)
+      assert.match(out.text, /--route 'DELETE \/api\/items\/:id'.*; nothing was posted$/)
     }
     for (const route of ['*', 'GET', 'GET *', '/api/items'])
       assert.equal(h.run('lead', 'src', '--route', route, 'x').exitCode, 2, route)
@@ -117,11 +117,13 @@ describe('kovo-board lead requires one exact --route', () => {
   })
 
   it('the usage and the finder brief both ask for it', () => {
-    assert.ok(KOVO_BOARD_USAGE.includes("kovo-board lead <area> --route 'METHOD /path' [--at"))
+    assert.ok(KOVO_BOARD_USAGE.includes("kovo-board lead <area> [--route 'METHOD /path'] [--at"))
+    const brief = renderWorkerModeLine('finder')
     assert.match(
-      renderWorkerModeLine('finder'),
-      /the read route for a disclosure, the write route for an unauthorized write/,
+      brief,
+      /names the request that carries the input or causes the change; for a stored defect, name the write\./,
     )
+    assert.doesNotMatch(brief, /disclosure|unauthorized/)
   })
 })
 

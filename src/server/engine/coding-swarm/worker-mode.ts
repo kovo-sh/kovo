@@ -34,8 +34,8 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         '[finder] Explore your area: read its source, work out how requests reach it and what each one can return or ' +
         'change, and register every route you read with `kovo-board route`. Post each concrete suspected flaw the ' +
         "moment you see it, one lead per flaw: `kovo-board lead <area> --at <file:line> --route 'METHOD /path' " +
-        '--oracle <id> <text>`. --route is the exact endpoint that triggers the flaw: the read route for a ' +
-        'disclosure, the write route for an unauthorized write. The text says briefly what looks wrong and why. ' +
+        '--oracle <id> <text>`. --route names the request that carries the input or causes the change; for a ' +
+        'stored defect, name the write. Route not known yet: post with --at alone. The text says briefly what looks wrong and why. ' +
         'Black-box run: explore the live surface and anchor with --route alone. Leads are your whole deliverable: ' +
         'you owe no proof, a prover takes each lead from there. Keep reading until your area is covered, then close ' +
         'with what you read and what is still unread.'

@@ -1,6 +1,6 @@
 /**
  * The `kovo-board` host builtin: `note` / `fact` / `lead` posts on the run's one `SwarmBoard`, the lead lifecycle verbs
- * `leads` / `claim` / `acquit` (`board-lead-lifecycle.ts`), and `route` rows for the run's `SourceRouteSink` (never a
+ * `leads` / `claim` / `attach` / `acquit` (`board-lead-lifecycle.ts`), and `route` rows for the run's `SourceRouteSink` (never a
  * board post). `source-leads.ts` serves it to every session; `tool-surface.ts` renders
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
@@ -11,6 +11,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import {
   leadStateLabel,
+  unroutedLeadHint,
   type AcquittalOffer,
   type BoardLeadHost,
   type BoardLeadRow,
@@ -38,31 +39,33 @@ import type { CodingSwarmToolOutput } from './tool-surface.ts'
  */
 export const KOVO_BOARD_USAGE =
   "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
-  "kovo-board lead <area> --route 'METHOD /path' [--at <file:line>] [--oracle <id>] <text> | " +
-  'kovo-board leads [--open] | kovo-board claim <lead#> | ' +
+  "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] <text> " +
+  '(--route, --at or both) | kovo-board leads [--open] | kovo-board claim <lead#> | ' +
+  "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] | " +
   'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
   'kovo-board route - (stdin rows: METHOD /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
 
-/** How to recover from a lead whose `--route` is missing or a wildcard. */
+/** How to recover from a `--route` that is missing, misplaced or a wildcard. */
 const LEAD_ROUTE_HINT =
-  'name the exact HTTP verb and path of the vulnerable endpoint before the text (the read route for a disclosure, ' +
-  "the write route for an unauthorized write), e.g. --route 'DELETE /api/items/:id'; nothing was posted"
+  'name the exact HTTP verb and path of the request that carries the input or causes the change; for a stored ' +
+  "defect, name the write, e.g. --route 'DELETE /api/items/:id'"
 
 /**
  * `kovo-board note <text>` (one untargeted Root-only note, rendered `#N note`) / `kovo-board fact [--route "METHOD /path"]
  * [--oracle X] <text>` (a shared fact delivered to every sibling worker and mirrored to the durable plane, rendered `#N
  * fact`; a `--route` / `--oracle` anchor scopes a rule-out to that exact pair, rendered `#N fact (w) [route oracle]`) /
  * `kovo-board lead
- * <targetArea> --route "METHOD /path" [--oracle X] <text>` (a hand-off to the overlapping workers and the
+ * <targetArea> [--route "METHOD /path"] [--oracle X] <text>` (a hand-off to the overlapping workers and the
  * Root, rendered `#N lead`; only a confirmation of the exact route settles it) on the run's one `SwarmBoard`. For
  * `note` and `fact` every word (an area included) is the text.
  *
  * `fact --prelude` also offers the fact to the write-once app prelude every sub-worker opens with. `lead --at file:line`
- * is refused unless the line exists in `/repos`; its area defaults to that file. A lead without one exact `--route` is
- * refused: neither a prover nor the source review can act on it. `route` registers a stdin batch of
+ * is refused unless the line exists in `/repos`; its area defaults to that file. With an
+ * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request or `acquit` closes it, and
+ * the source review never reads it. A lead with neither is refused. `route` registers a stdin batch of
  * source-declared routes with `sources`.
  *
  * `leads [--open]` lists the whole run's leads with their state, `claim` takes one for this worker, and `acquit` rules a
@@ -79,6 +82,7 @@ export function runKovoBoardCommand(
   const [kind, ...rest] = argv
   if (kind === 'leads') return listBoardLeads(board, rest)
   if (kind === 'claim') return claimBoardLead(board, workerId, rest, sources, host)
+  if (kind === 'attach') return attachLeadRoute(board, workerId, rest, sources)
   if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, sources, host)
   if (kind === 'route') return registerSourceRoutes(sources, workerId, boardTextOf(rest, stdin))
   if (
@@ -118,11 +122,15 @@ function postBoardLead(
   const parsed = leadFlagsOf(named === null ? rest : rest.slice(1))
   if (typeof parsed === 'string') return boardUsageError(`kovo-board lead: ${parsed}`)
   const { origin, route, routePath, oracle, at } = parsed
-  if (route === null) return boardUsageError(`kovo-board lead: missing --route: ${LEAD_ROUTE_HINT}`)
-  const { method, path } = splitLeadOperationKey(route)
-  if (!isExactOperation(method, path))
+  // A flag after the text is text, so a late --route would be lost without a word.
+  if (route === null && (at === null || parsed.words.includes('--route')))
     return boardUsageError(
-      `kovo-board lead: --route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`,
+      `kovo-board lead: missing --route before the text: ${LEAD_ROUTE_HINT}, ` +
+        'or anchor the lead with --at <file:line> alone; nothing was posted',
+    )
+  if (route !== null && !isOneEndpoint(route))
+    return boardUsageError(
+      `kovo-board lead: --route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}; nothing was posted`,
     )
   let packet: SourceAnchorPacket | null = null
   if (at !== null) {
@@ -145,20 +153,74 @@ function postBoardLead(
     routePath,
   )
   if (packet !== null) sources.followLead(e.seq, packet)
-  const registered =
-    packet === null
-      ? null
-      : sources.registerRoutes(workerId, `${route.replace(' ', '\t')}\t${anchor}`)
   const area = e.kind === 'note' && e.audience === 'lead' ? e.targetArea : targetArea
   const verified = packet === null ? '' : ` (${anchor} verified)`
-  const unregistered =
-    registered?.kind === 'refused' ? `; route not registered: ${registered.reasons.join('; ')}` : ''
+  const next =
+    route === null
+      ? `; no route yet: name its request with kovo-board attach ${e.seq} --route 'METHOD /path'`
+      : registerLeadRoute(sources, workerId, route, packet)
   return kind === 'posted'
-    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${unregistered}` }
+    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${next}` }
     : {
         exitCode: 0,
         text: `lead already on the board as #${e.seq} (same area, route and text; not re-posted)`,
       }
+}
+
+const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
+  const { method, path } = splitLeadOperationKey(route)
+  return isExactOperation(method, path)
+}
+
+/** Register an anchored lead's route as source-attested; the reply's suffix when the sink refuses it, else `''`. */
+function registerLeadRoute(
+  sources: SourceRouteSink,
+  workerId: string,
+  route: NonNullable<LeadAnchor['route']>,
+  packet: SourceAnchorPacket | null,
+): string {
+  if (packet === null) return ''
+  const row = `${route.replace(' ', '\t')}\t${packet.path}:${packet.line}`
+  const registered = sources.registerRoutes(workerId, row)
+  return registered.kind === 'refused'
+    ? `; route not registered: ${registered.reasons.join('; ')}`
+    : ''
+}
+
+/** `kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>]`: the unrouted lead, posted again on its route. */
+function attachLeadRoute(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  sources: SourceRouteSink,
+): CodingSwarmToolOutput {
+  const refuse = (reason: string) =>
+    boardUsageError(`kovo-board attach: ${reason}; nothing was attached`)
+  const seq = leadSeqOf(rest[0])
+  if (seq === null) return refuse(`name one lead number; ${COMPOUND_NUMBER_HINT}`)
+  const parsed = leadFlagsOf(rest.slice(1))
+  if (typeof parsed === 'string') return refuse(parsed)
+  const { origin, route, routePath, oracle, at, words } = parsed
+  if (at !== null || words.length > 0)
+    return refuse('takes only --route and --oracle: the lead keeps its text and its anchor')
+  if (route === null) return refuse(`missing --route: ${LEAD_ROUTE_HINT}`)
+  if (!isOneEndpoint(route)) return refuse(`--route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`)
+  const out = board.leads.attachRoute(seq, workerId, lead => {
+    const anchor = { origin, route, oracle: oracle ?? lead.oracle }
+    return board.postLead(workerId, lead.targetArea, board.uncutTextOf(lead), anchor, routePath)
+      .event
+  })
+  if (out.kind === 'refused') return refuse(out.reason)
+  const { lead, state } = out.routed
+  const source = sources.leadPacket(seq)
+  const packet = source.kind === 'read' ? source.packet : null
+  if (packet !== null) sources.followLead(lead.seq, packet)
+  const unread = source.kind === 'refused' ? `; source not read: ${source.reason}` : ''
+  const registered = registerLeadRoute(sources, workerId, route, packet)
+  return {
+    exitCode: 0,
+    text: `#${seq} is now lead #${lead.seq} on [${route}] (${leadStateLabel(state)})${unread}${registered}`,
+  }
 }
 
 /** A lead's board number, `14` or `#14` (`null`: neither). */
@@ -220,6 +282,8 @@ function claimBoardLead(
     const { path, startLine, endLine, text } = source.packet
     lines.push(`${path}:${startLine}-${endLine}`, text)
   } else if (source.kind === 'refused') lines.push(`source not read: ${source.reason}`)
+  const unrouted = unroutedLeadHint(claim.row.lead)
+  if (unrouted !== '') lines.push(unrouted)
   return { exitCode: 0, text: lines.join('\n') }
 }
 
@@ -269,7 +333,7 @@ function acquitBoardLead(
   if (out.kind === 'refused')
     return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
   const { route, oracle, retiredSeqs } = out.acquittal
-  const pair = oracle === null ? route : `${route} ${oracle}`
+  const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
   const leads = retiredSeqs.map(s => `#${s}`).join(' ')
   return { exitCode: 0, text: `acquitted ${leads} for [${pair}] on ${offer.kind} evidence` }
 }
