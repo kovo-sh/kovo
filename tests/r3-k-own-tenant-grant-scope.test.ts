@@ -48,7 +48,8 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
     'fp-owner-slug-create-served',
     'fp-empty-body-self-join',
   ])
-    it(`rejecting clean twin ${k} keeps vetoing on mate_add`, () => assertVetoed(load(`${P0}-${k}`)))
+    it(`rejecting clean twin ${k} keeps vetoing on mate_add`, () =>
+      assertVetoed(load(`${P0}-${k}`)))
 
   describe('P0 cb89a5bc04: digit-free values of the grant and its create are compared', () => {
     it('a digit-free owner slug served by the grant itself vetoes', () => {
@@ -66,7 +67,11 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
       assertVetoed(c)
     })
     it('a route segment witnessed only by a refused teammate read is not route structure', () => {
-      const c = withEx(NOISY_TP, 'mate_me', x => ({ ...x, status: 403, body: '{"message":"Forbidden"}' }))
+      const c = withEx(NOISY_TP, 'mate_me', x => ({
+        ...x,
+        status: 403,
+        body: '{"message":"Forbidden"}',
+      }))
       assertVetoed(c)
     })
     it('a route segment witnessed only by a later teammate read naming the container is not route structure', () => {

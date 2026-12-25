@@ -122,7 +122,10 @@ function routeWitnessed(
       ys = segsOf(y.path)
     if (!isHttp2xx(f.status) || f.hasTypedDenialError || isRefusedExchange(f) || ys.includes(C))
       return false
-    return ys[i] === segs[i] && segs.slice(0, i).every((s, j) => ys[j] === s || (idSeg(s) && idSeg(ys[j] ?? '')))
+    return (
+      ys[i] === segs[i] &&
+      segs.slice(0, i).every((s, j) => ys[j] === s || (idSeg(s) && idSeg(ys[j] ?? '')))
+    )
   })
 }
 
