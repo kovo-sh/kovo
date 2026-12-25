@@ -116,7 +116,10 @@ type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> &
   HostUniverseStamp
 
 /** P46: the one universe the dispatch ledger attests `fact` reached (no stamp when no dispatch covered it). */
-function universeStampOf(factLog: HostFactLog, fact: Readonly<HostExchangeFact>): HostUniverseStamp {
+function universeStampOf(
+  factLog: HostFactLog,
+  fact: Readonly<HostExchangeFact>,
+): HostUniverseStamp {
   const universes = originDispatchLedgerOf(factLog).universesOf([fact])
   if (universes.kind === 'any') return {}
   const [id, ...others] = universes.ids
