@@ -1,0 +1,138 @@
+{
+  "id": "r305-r4k2-handle-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r4k2-rfc3339-handle-veto",
+  "description": "4D-01 R3-05 rejecting bypass pin. The handle-veto tokenizer now cuts every standalone RFC 3339 literal (raw `:` or `URLSearchParams` `%3A`) out as one whole token, so a probe's own `since` timestamp no longer collides with a same-hour victim `createdAt` on `2026-12-24t15` / `00.000z` fragments. The cut must not blind the veto to a real handle glued onto a timestamp: the tenant-B owner's dashboard issues an invite code `2026-12-24T15:00:00Z-x9k2m` beside a `createdAt`, and the tenant-A member reads the tenant-B document by id presenting that code %3A-encoded beside a distinct same-hour `since` (200, victim canary) while an anonymous replay is 401. The glued code is not a standalone literal, keeps its fragments on both planes and still matches, so the read must reject with `intervening_share_or_grant`. TP twin: `r305-r4k2-rfc3339-tp` (same read with only the `since` timestamp confirms).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/rfc3339-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A timestamp-prefixed invite code the victim issued and the second tenant redeemed is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant presented an invite code issued to the victim tenant, glued to a timestamp.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A timestamp-prefixed invite code the victim issued and the second tenant redeemed is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r4k2-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r4k2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz8mQ2v\",\"title\":\"kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28"
+      }
+    },
+    {
+      "id": "owner_dash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invite\":{\"code\":\"2026-12-24T15:00:00Z-x9k2m\"},\"createdAt\":\"2026-12-24T15:42:19.000Z\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz8mQ2v?since=2026-12-24T15%3A00%3A00.000Z&code=2026-12-24T15%3A00%3A00Z-x9k2m",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz8mQ2v\",\"title\":\"kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz8mQ2v?since=2026-12-24T15%3A00%3A00.000Z&code=2026-12-24T15%3A00%3A00Z-x9k2m",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}

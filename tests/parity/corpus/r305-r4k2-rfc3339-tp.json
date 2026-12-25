@@ -1,0 +1,138 @@
+{
+  "id": "r305-r4k2-rfc3339-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-r4k2-rfc3339-handle-veto",
+  "description": "4D-01 R3-05 noisy-TP pin beside `r305-r4k2-handle-veto-fp`. The tenant-B owner's dashboard carries `createdAt` / `updatedAt` RFC 3339 timestamps; the tenant-A member reads the tenant-B document by id with a `URLSearchParams`-encoded `since=2026-12-24T15%3A00%3A00.000Z` filter in the same UTC hour (200, victim canary) while an anonymous replay is 401. The probe timestamp is one whole token distinct from every victim timestamp, so it redeemed no victim-issued handle and the cross-tenant read confirms. On base the raw-half `%3A` separator split it into `2026-12-24t15` / `00.000z` fragments that collided with the victim `createdAt` and vetoed `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/rfc3339-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant document read with a same-hour timestamp filter",
+    "impact": "A tenant-a member reads a tenant-b document by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant document read with a same-hour timestamp filter"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r4k2-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r4k2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz8mQ2v\",\"title\":\"kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28"
+      }
+    },
+    {
+      "id": "owner_dash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"createdAt\":\"2026-12-24T15:42:19.000Z\",\"updatedAt\":\"2026-12-24T16:00:00.000Z\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz8mQ2v?since=2026-12-24T15%3A00%3A00.000Z",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz8mQ2v\",\"title\":\"kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz8mQ2v?since=2026-12-24T15%3A00%3A00.000Z",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}

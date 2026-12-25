@@ -434,6 +434,7 @@
     "src/server/kernel/support/response-body-names.ts",
     "src/server/kernel/support/response-leaves.ts",
     "src/server/kernel/support/response-skeleton.ts",
+    "src/server/kernel/support/rfc3339-token.ts",
     "src/server/kernel/support/round-setup-grant.ts",
     "src/server/kernel/support/same-parent-collection.ts",
     "src/server/kernel/support/schemeful-site.ts",
@@ -6536,6 +6537,16 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/rfc3339-token.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {

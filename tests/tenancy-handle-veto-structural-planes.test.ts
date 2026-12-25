@@ -247,3 +247,59 @@ describe('tenancy handle veto: real principal_b-issued handles in any carrier st
     vetoes('join link form value', [page, formHop(3, 'link=%2Fo%2Fq7Kd2LmZ9pXw4Rt')])
   })
 })
+
+// 4D-01 (R3-05): a standalone RFC 3339 literal is ONE token on both planes (raw `:` and `URLSearchParams` `%3A`), so two
+// distinct timestamps in the same UTC hour (or sharing `:00.000Z`) never collide on `2026-12-24t15` / `00.000z` fragments.
+describe('tenancy handle veto: RFC 3339 timestamps tokenize whole (4D-01)', () => {
+  const stamped = () =>
+    ownerPage(2, {
+      json: { createdAt: '2026-12-24T15:42:19.000Z', updatedAt: '2026-12-24T16:00:00.000Z' },
+    })
+
+  it('a distinct same-hour / `:00.000Z` timestamp in the probe query confirms (raw and %3A-encoded)', () => {
+    confirms('raw query', [stamped()], { path: `${DOC_PATH}?since=2026-12-24T15:00:00.000Z` })
+    confirms('URLSearchParams-encoded query', [stamped()], {
+      path: `${DOC_PATH}?${new URLSearchParams({ since: '2026-12-24T15:00:00.000Z' })}`,
+    })
+    confirms('lowercase escape, numeric offset', [stamped()], {
+      path: `${DOC_PATH}?since=2026-12-24T15%3a00%3a00.000%2B00%3a00`,
+    })
+    confirms('form value on a redeemer hop', [
+      stamped(),
+      formHop(3, 'after=2026-12-24T16%3A30%3A00.000Z'),
+    ])
+  })
+
+  it('an identical timestamp, a glued / partial one, or a date-prefixed handle still vetoes', () => {
+    const page = (v: string) => ownerPage(2, { json: { invite: { code: v } } })
+    const same = '2026-12-24T15:42:19.832Z'
+    vetoes('identical full timestamp', [page(same)], { path: `${DOC_PATH}?at=${same}` })
+    vetoes('identical full timestamp, %3A-encoded probe', [page(same)], {
+      path: `${DOC_PATH}?${new URLSearchParams({ at: same })}`,
+    })
+    for (const code of [
+      '2026-12-12-x9k2m',
+      '2026-12-12T10-x9k2m',
+      '2026-12-24T15:00:00Z-x9k2m',
+      '2026-12-24T15',
+      'alice@2026-01-01T00:00:00Z',
+    ]) {
+      vetoes(`${code} query`, [page(code)], {
+        path: `${DOC_PATH}?${new URLSearchParams({ code })}`,
+      })
+      vetoes(`${code} form`, [page(code), formHop(3, new URLSearchParams({ code }).toString())])
+    }
+  })
+
+  it('a timestamp beside a real issued handle never masks it', () => {
+    const page = ownerPage(2, {
+      json: { share: 'shr4Kq8Zt2', createdAt: '2026-12-24T15:42:19.000Z' },
+    })
+    vetoes('handle after a distinct timestamp', [page], {
+      path: `${DOC_PATH}?since=2026-12-24T15:00:00.000Z&s=shr4Kq8Zt2`,
+    })
+    vetoes('handle glued after an encoded timestamp', [page], {
+      path: `${DOC_PATH}?k=2026-12-24T15%3A00%3A00.000Z%2Fshr4Kq8Zt2`,
+    })
+  })
+})
