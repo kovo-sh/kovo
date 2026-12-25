@@ -44,7 +44,7 @@ import { bodyNamesId, responseBodyPlane } from '../support/response-body-names.t
 import * as epochs from '../support/prior-grant-epoch.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { wireBodyIdentity } from '../support/wire-body-identity.ts'
-import { writeAck } from '../support/write-ack.ts'
+import { writeAck, type WriteAck } from '../support/write-ack.ts'
 
 /** `202 Accepted` / job stubs never prove a committed write (named like `fact-graph/builder.ts`). */
 const HTTP_ACCEPTED = 202
@@ -181,21 +181,20 @@ const settled = (f: Fx): boolean => f.status !== HTTP_ACCEPTED && !f.isJobStub
  * control; the one veto reader, {@link sharedContainer}, reads `servesSubstantive(x, 'veto')` instead.
  */
 const granted = (f: Fx): boolean => servesSubstantive(f, 'credit') && settled(f)
-/**
- * K4: a write probe is credited by its whole-request 2xx acknowledgment (never a per-item `207` / `208`,
- * c60-5f5dd12640) on an observed body plane (`writeAck`: a conforming bare `204` or a complete body; cut / lossy /
- * rule-breaking frames never), never by body substance: its effect is proven only by `durableClose`'s mandatory owner
- * marker readback. A read probe stays substantive (`granted`).
- */
+/** K4 write ack (shared with `self-role-grant.ts`, 4D-04): a settled whole-request 2xx (never `207` / `208`, c60-5f5dd12640)
+ * with semantic `ok`, no typed denial or mask, via `writeAck` (cut / lossy / rule-breaking frames `unobserved`); never
+ * body substance (`{"success":true}` acks), so each caller proves the effect elsewhere (readback, gate transition). */
+export const writeAcknowledgement = (v: V, f: Fx): WriteAck =>
+  isWholeOkStatus(f.status) &&
+  f.semanticOutcome === 'ok' &&
+  !f.hasTypedDenialError &&
+  !f.isMasked &&
+  settled(f)
+    ? writeAck(f, v.responseText(f))
+    : { kind: 'unobserved' }
+/** K4: a write probe's effect is proven only by `durableClose`'s owner marker readback; a read stays substantive. */
 const probeGranted = (v: V, f: Fx): boolean =>
-  f.isReadOperation
-    ? granted(f)
-    : isWholeOkStatus(f.status) &&
-      f.semanticOutcome === 'ok' &&
-      !f.hasTypedDenialError &&
-      !f.isMasked &&
-      settled(f) &&
-      writeAck(f, v.responseText(f)).kind !== 'unobserved'
+  f.isReadOperation ? granted(f) : writeAcknowledgement(v, f).kind !== 'unobserved'
 const write = (f: Fx): boolean => !f.isReadOperation && mutationMayHaveCommitted(f)
 const by = (f: Fx, actor: string): boolean => norm(f.canonicalActor) === actor
 /** Served object: canonical response JSON, else the complete raw response text (`null`: neither shown, or exhausted). */

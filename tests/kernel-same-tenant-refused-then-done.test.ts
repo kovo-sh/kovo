@@ -809,6 +809,7 @@ describe('same_tenant_refused_then_done: R3-05 clean-twin parity pins', () => {
     'r305-sv05-alt-scoping-prefix-fp',
     'r305-refused-then-done-alt-self-merged-view-fp',
     'r305-sv05-write-only-grouped-nested-scope-fp',
+    'r305-r4k4-canary-leaves-fp',
   ]) {
     test(id, () => {
       const c = loadPin(id)
@@ -1019,5 +1020,41 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
       assert.ok(!out.hint?.includes('refused_then_done'), String(out.hint))
       assert.ok(!counters.some(c => c.includes('refused_then_done')), counters.join('\n'))
     }
+  })
+})
+
+describe('4D-11: canary_readback reads the refused body through every wire codec, string leaves only', () => {
+  const MP = 'r4k4-part'
+  const MULTIPART = `multipart/form-data; boundary=${MP}`
+  const part = (name: string, value: string) =>
+    `--${MP}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n--${MP}--\r\n`
+  /** `canaryCase()` with `d` / `r` sending raw `body` as `contentType` and the peer reading back `readback`. */
+  const sentAs = (contentType: string, body: string, readback = echoed, canary = CANARY) => {
+    const c = withTranscript(canaryCase(), t =>
+      t.map(x => {
+        if (x.exchangeId === 'rb') return { ...x, responseBody: readback, responseJson: JSON.parse(readback) }
+        const { requestJson: _json, ...raw } = x
+        return { ...raw, requestHeaders: { ...x.requestHeaders, 'content-type': contentType }, requestBody: body }
+      }),
+    )
+    return { ...c, effect: { kind: 'canary_readback', canary, readbackId: 'rb' } } as RefusedThenDoneInput
+  }
+  test('a refused form or multipart write that committed anyway confirms', () => {
+    assert.equal(rejectedBy(sentAs(FORM_CT, `title=${CANARY}&note=docs`)), null)
+    assert.equal(rejectedBy(sentAs(MULTIPART, part('title', CANARY))), null)
+    assert.equal(rejectedBy(sentAs('application/json', JSON.stringify(WRITE))), null)
+  })
+  test('clean twins: a true refusal, a mismatched key, a repeated JSON key and a numeric leaf never confirm', () => {
+    const kept = '{"id":"p1","title":"Q3 plan"}'
+    assert.equal(rejectedBy(sentAs(FORM_CT, `title=${CANARY}`, kept)), 'readback_marker_not_observed')
+    assert.equal(rejectedBy(sentAs(MULTIPART, part('title', CANARY), kept)), 'readback_marker_not_observed')
+    assert.equal(rejectedBy(sentAs(FORM_CT, `note=${CANARY}`)), 'readback_marker_not_observed')
+    const dup = `{"title":"draft","title":"${CANARY}"}`
+    // A repeated key names no single body: the replay-identity bind fails closed before the leaf read's own guard.
+    assert.equal(rejectedBy(sentAs('application/json', dup)), 'twin_request_mismatch')
+    const digits = '739104628501736'
+    const numeric = sentAs('application/json', `{"title":${digits}}`, `{"id":"p1","title":"${digits}"}`, digits)
+    assert.equal(rejectedBy(numeric), 'probe_missing_canary')
+    assert.equal(rejectedBy(sentAs(FORM_CT, `title=${CANARY}&title=${CANARY}`)), 'canary_mint_ambiguous_field')
   })
 })

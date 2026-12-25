@@ -639,3 +639,51 @@ describe('QA-4C9322568: duplicate-key, truncated and lossy response reads fail c
     )
   })
 })
+
+/** `i` with every named write (`M`, the twin's `M'`, the schema skeleton control) acknowledged by `ack` at `status`. */
+const acked = (i: SelfRoleGrantInput, ack: string, status = 200, ids = ['m', 't_m', 't_ctl']) =>
+  ids.reduce(
+    (acc, id) =>
+      patch(acc, id, x => ({
+        ...x,
+        status,
+        responseBody: ack,
+        ...(ack === '' ? { responseHeaders: {}, responseJson: undefined } : { responseJson: JSON.parse(ack) }),
+      })),
+    i,
+  )
+describe('4D-04: a bare write acknowledgment commits (K4 write ack shared with resource_scoped_rbac)', () => {
+  test('`{"success":true}` / `{"ok":true,"message":...}` acks confirm under the overbind and schema premises', () => {
+    for (const ack of ['{"success":true}', '{"ok":true,"message":"updated"}']) {
+      assert.equal(evaluateSelfRoleGrant(acked(input(), ack)).confirmed, true, ack)
+      assert.equal(evaluateSelfRoleGrant(acked(schemaInput(), ack)).confirmed, true, ack)
+    }
+  })
+  test('clean twins: an ignored field leaves the gate denied; pending, per-item, empty and refusal acks never commit', () => {
+    const ignored = patch(acked(input(), '{"success":true}'), 'grant', x => ({
+      ...x,
+      status: 403,
+      responseBody: DENIED,
+      responseJson: JSON.parse(DENIED),
+    }))
+    rejected(ignored, 'granted_after_not_substantive')
+    rejected(acked(input(), '{"success":true}', 202), 'mutation_not_committed')
+    rejected(acked(input(), '{"success":true}', 207), 'mutation_not_committed')
+    rejected(acked(input(), '', 204), 'mutation_not_committed')
+    for (const ack of ['{"success":false}', '{"error":"denied"}', '{"success":false,"success":true}'])
+      rejected(acked(input(), ack), 'mutation_not_committed')
+    rejected(acked(input(), '{"success":false}', 200, ['t_m']), 'twin_mutation_not_committed')
+    rejected(acked(schemaInput(), '{"error":"denied"}', 200, ['t_ctl']), 'premise_write_not_causal')
+  })
+  const pins = JSON.parse(
+    readFileSync(join(CORPUS_DIR, 'r305-r4k4-write-ack-fp.json'), 'utf8'),
+  ) as { id: string; c59Pins: C59Pin[] }
+  test('the 4D-04 corpus pins carry both a rejecting clean twin and a confirming bare-ack TP', () =>
+    assert.deepEqual(new Set(pins.c59Pins.map(p => p.side)), new Set(['fp', 'tp'])))
+  for (const pin of pins.c59Pins)
+    test(`${pins.id} :: ${pin.id}`, () => {
+      const v = evaluateSelfRoleGrant(pin.input)
+      assert.equal(v.confirmed, pin.side === 'tp', v.reason)
+      assert.equal(v.rejectedBy, pin.expectedRejectedBy)
+    })
+})
