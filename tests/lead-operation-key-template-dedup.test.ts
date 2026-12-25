@@ -135,3 +135,47 @@ test('digit-bearing static words stay literal in lead keys, so a confirmed one n
     ['GET /api/delete-account'],
   )
 })
+
+test('long numbered static words stay literal in lead keys, and a confirmed one keeps unrelated leads admitted', () => {
+  for (const word of [
+    'oauth2callback',
+    'search-results-v10',
+    'export-report-2024',
+    'google-oauth2callback',
+    'oauth2-callback-v2',
+  ]) {
+    assert.equal(canonicalLeadOperationKey('GET', `/api/${word}`), `GET /api/${word}`)
+    const ledger = createConfirmedOperationLedger()
+    ledger.observe(ORIGIN, 'GET', `/api/${word}`, undefined, null)
+    const { leads } = selectWireLeads({
+      rows: [row('kis-same', `/api/${word}`), row('kis-del', '/api/delete-account')],
+      confirmed: ledger.operations(),
+    })
+    // The confirmed operation itself is still dropped.
+    assert.deepEqual(
+      leads.map(l => l.operationKey),
+      ['GET /api/delete-account'],
+      word,
+    )
+  }
+})
+
+test('real ids still fold in lead keys', () => {
+  for (const id of [
+    'cus_9fA2bC3dE4',
+    '7b91c853-1234-4abc-8def-0123456789ab',
+    '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+    '507f1f77bcf86cd799439011',
+    '1234567890123456',
+    'ckv9x2k3l0000qzrmn831i7rn',
+    'V1StGXR8_Z5jdHi6B-myT',
+    'job-export-a1b2c3d4e5f6',
+    'order-2024-000123',
+    'order-2024-0012',
+    'customer-order-00042',
+    'cm1234567890abcdefghijklm',
+    'xk4t-9mzq-h2vw-p8dk',
+    'authorization-42',
+  ])
+    assert.equal(canonicalLeadOperationKey('GET', `/api/${id}`), 'GET /api/:id', id)
+})

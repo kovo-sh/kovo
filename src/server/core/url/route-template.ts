@@ -32,7 +32,8 @@ export interface RouteTemplateOptions {
   collapseConcreteIds?: boolean
   /**
    * Fold a `<word>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `usr_123`), so digit-bearing
-   * static route words (`search-v2`, `upload-s3`, `login-2fa`) stay literal. Lead operation identity mode, where a
+   * static route words (`search-v2`, `upload-s3`, `login-2fa`) stay literal; the opaque-token shapes likewise skip a
+   * {@link isNumberedWords} segment (`oauth2callback`, `search-results-v10`). Lead operation identity mode, where a
    * folded `:id` is a coverage wildcard. Default `false`.
    */
   literalDigitBearingWords?: boolean
@@ -187,14 +188,14 @@ function isPrefixedOrBareHex(v: string): boolean {
 
 /**
  * `<1-12 letters>[_-]` then `[0-9a-z_-]*` whose first digit precedes its first separator (`inv_2024a`, `job-7`);
- * with `digitsOnly`, the token after the separator must be all digits (`job-7`, never `search-v2` / `login-2fa`).
+ * with `digitsOnly`, one word of any length then an all-digit token (`job-7`, never `search-v2` / `login-2fa`).
  */
 function isPrefixedDigitId(v: string, digitsOnly: boolean): boolean {
   const prefix = leadRun(v, isLetter)
-  if (prefix < 1 || prefix > 12 || !isIdSep(v[prefix] ?? '')) return false
+  if (prefix < 1 || !isIdSep(v[prefix] ?? '')) return false
   const rest = v.slice(prefix + 1)
   if (digitsOnly) return isDigits(rest)
-  return every(rest, isAlnumOrSep) && leadRun(rest, isAlnum) > leadRun(rest, isLetter)
+  return prefix <= 12 && every(rest, isAlnumOrSep) && leadRun(rest, isAlnum) > leadRun(rest, isLetter)
 }
 
 /** `<2-6 lowercase>_` then >= 4 alphanumerics mixing upper and lower case (`cus_NffrFeUfNV2Hib`). */
@@ -205,13 +206,38 @@ function isPrefixedMixedCaseId(v: string): boolean {
   return rest.length >= 4 && every(rest, isAlnum) && some(rest, isUpper) && some(rest, isLower)
 }
 
+/** A year is the longest number a route word carries (`export-report-2024`); a longer digit run is an id. */
+const YEAR_DIGITS = 4
+
+/**
+ * Words that carry a number rather than a random token: one digit run in the whole text (`oauth2callback`,
+ * `export-report-2024`), or a number only at the end of each `_`/`-` separated word (`oauth2-callback-v2`), never longer
+ * than a year. Random tokens interleave digits and letters (`a1b2c3d4e5f6`), and compound ids carry a second bare number
+ * (`order-2024-0012`) or a long one (`cm1234567890abcd`).
+ */
+function isNumberedWords(v: string): boolean {
+  const digitRuns = [...v].flatMap((ch, i) =>
+    isDigit(ch) && !isDigit(v[i - 1] ?? '') ? [leadRun(v.slice(i), isDigit)] : [],
+  )
+  if (digitRuns.some(length => length > YEAR_DIGITS)) return false
+  if (digitRuns.length <= 1) return true
+  return v
+    .replaceAll('_', '-')
+    .split('-')
+    .every(word => {
+      const letters = leadRun(word, isLetter)
+      return letters > 0 && every(word.slice(letters), isDigit)
+    })
+}
+
 /**
  * Multi-word prefixed opaque IDs (`envelope_item_ylfvlhhyhfvvbvxd`, `job-export-a1b2c3d4e5f6`): one or more letter
  * words joined by `_`/`-`, then a separator-free trailing token that is either >= 16 alphanumerics (random-alphabet
  * ids, letters-only included) or >= 12 alphanumerics mixing digits and letters. Static snake/kebab route words
- * (`user_profile`, `export_csv`, `health_check`) never carry such a token, so they stay literal.
+ * (`user_profile`, `export_csv`, `health_check`) never carry such a token, so they stay literal. With `literalWords`,
+ * a 12-15 character numbered word (`google-oauth2callback`) is no token either.
  */
-function isPrefixedOpaqueId(v: string): boolean {
+function isPrefixedOpaqueId(v: string, literalWords: boolean): boolean {
   const words: string[] = ['']
   for (const ch of v) {
     if (isIdSep(ch)) words.push('')
@@ -220,7 +246,9 @@ function isPrefixedOpaqueId(v: string): boolean {
   const token = words.pop()!
   if (words.length === 0 || !words.every(w => w.length > 0 && every(w, isLetter))) return false
   if (!every(token, isAlnum)) return false
-  return token.length >= 16 || (token.length >= 12 && some(token, isDigit) && some(token, isLetter))
+  if (token.length >= 16) return true
+  if (literalWords && isNumberedWords(token)) return false
+  return token.length >= 12 && some(token, isDigit) && some(token, isLetter)
 }
 
 /** `<2-8 letters><3+ digits>` (`inv00042`), except an `es20xx` language-edition literal. */
@@ -230,13 +258,17 @@ function isCompactPrefixNumId(v: string): boolean {
   return !(v.length === 6 && asciiLower(v.slice(0, 4)) === 'es20')
 }
 
-/** Random-alphabet opaque tokens: >= 14 alphanumerics with a digit and a letter, with `_`/`-` and >= 2 digits, or >= 12 mixed-case. */
-function isOpaqueToken(v: string): boolean {
+/**
+ * Random-alphabet opaque tokens: >= 12 mixed-case with a digit, >= 14 alphanumerics with a digit and a letter, or >= 14
+ * with `_`/`-` and >= 2 digits. With `literalWords`, single-case numbered words are no token; mixed case still is.
+ */
+function isOpaqueToken(v: string, literalWords: boolean): boolean {
   if (!every(v, isAlnumOrSep)) return false
+  if (v.length >= 12 && some(v, isLower) && some(v, isUpper) && some(v, isDigit)) return true
+  if (literalWords && isNumberedWords(v)) return false
   const hasLetter = some(v, isLetter)
   if (v.length >= 14 && hasLetter && every(v, isAlnum) && some(v, isDigit)) return true
-  if (v.length >= 14 && hasLetter && countOf(v, isDigit) >= 2) return true
-  return v.length >= 12 && some(v, isLower) && some(v, isUpper) && some(v, isDigit)
+  return v.length >= 14 && hasLetter && countOf(v, isDigit) >= 2
 }
 
 /** Framework (non-Express) named param: Next.js `[id]` / `[...slug]` / `[[...slug]]`, OpenAPI `{id}`, Django `<int:id>`. */
@@ -308,9 +340,9 @@ function isConcreteIdSegment(decoded: string, literalDigitBearingWords: boolean)
     isPrefixedOrBareHex(decoded) ||
     isPrefixedDigitId(decoded, literalDigitBearingWords) ||
     isPrefixedMixedCaseId(decoded) ||
-    isPrefixedOpaqueId(decoded) ||
+    isPrefixedOpaqueId(decoded, literalDigitBearingWords) ||
     isCompactPrefixNumId(decoded) ||
-    isOpaqueToken(decoded) ||
+    isOpaqueToken(decoded, literalDigitBearingWords) ||
     isRedactedPlaceholderSegment(decoded) ||
     isCapabilityHandleSegment(decoded)
   )
