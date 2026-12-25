@@ -16,18 +16,12 @@ import {
   assertNoOpaqueLiveTunnel,
   assertNoUnprovenLiveMessage,
 } from './prove-live-principal-seal.ts'
+import { admitPageHop, withheldPageWriteOf } from './prove-live-page-write-seal.ts'
 import type { RoundState } from './prove-round-state.ts'
 
-/** The first refused cross-site hop of each round (an entry dies with its round's state). */
-const refusedHops = new WeakMap<Pick<RoundState, 'fork'>, Error>()
-
-/** Why the live-write guard refused a cross-site hop of the round (`null`: it refused none). */
-export const refusedCrossSiteHopOf = (state: Pick<RoundState, 'fork'>): Error | null =>
-  refusedHops.get(state) ?? null
-
-/** Throw the round's refused cross-site hop, if any, before its pages are read as evidence. */
+/** Throw the round's withheld page hop, if any, before its cross-site pages are read as evidence. */
 export function assertNoRefusedCrossSiteHop(state: Pick<RoundState, 'fork'>): void {
-  const refused = refusedCrossSiteHopOf(state)
+  const refused = withheldPageWriteOf(state)
   if (refused !== null) throw refused
 }
 
@@ -69,15 +63,8 @@ export function canonicalCrossSitePortOf(
   if (core.browser.kind === 'unavailable') return core.browser
   const port = core.browser.crossSite
   if (port.kind === 'unavailable') return port
-  const admit = async (hop: LoopbackForwardHop): Promise<void> => {
-    try {
-      await assertLiveHopAdmitted(core, state, hop)
-    } catch (err) {
-      if (!refusedHops.has(state))
-        refusedHops.set(state, err instanceof Error ? err : new Error(String(err)))
-      throw err
-    }
-  }
+  const admit = (hop: LoopbackForwardHop): Promise<void> =>
+    admitPageHop(state, () => assertLiveHopAdmitted(core, state, hop))
   return {
     kind: 'bound',
     open: async req => {

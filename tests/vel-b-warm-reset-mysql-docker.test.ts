@@ -152,6 +152,18 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
   assert.deepEqual(await resetWarmPod(port, signal), { kind: 'reset' }, 'an untouched clone resets')
   assert.equal(await digest(), before)
 
+  // Two texts `latin1` cannot tell apart (both `??`) must move the digest.
+  await sqlOn(clone, "UPDATE app.users SET name = CONVERT(X'E697A5E69CAC' USING utf8mb4)")
+  const japan = await digest()
+  await sqlOn(clone, "UPDATE app.users SET name = CONVERT(X'E4B8ADE59BBD' USING utf8mb4)")
+  assert.notEqual(await digest(), japan, 'a non-ASCII change is seen')
+  const readers = "SELECT COUNT(*) FROM information_schema.processlist WHERE USER = 'app'"
+  assert.notEqual(await sqlOn(clone, readers), '0', 'the persistent sessions are open')
+  await (db.kind === 'bound' ? db.drainSessions() : assert.fail('unbound'))
+  assert.equal(await sqlOn(clone, readers), '0', 'a drain leaves no client connected')
+  assert.deepEqual(await resetWarmPod(port, signal), { kind: 'reset' })
+  assert.equal(await digest(), before)
+
   const nextKey = () => sqlOn(clone, 'SHOW CREATE TABLE app.sessions')
   const keyBefore = await nextKey()
   for (let round = 0; round < 2; round++) {

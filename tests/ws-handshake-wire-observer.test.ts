@@ -9,6 +9,7 @@ import http from 'node:http'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import { describe, test } from 'node:test'
 import { createCrossSiteWsRecorder } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
 import {
   createWsHandshakeWireObserver,
@@ -285,7 +286,7 @@ describe('cross-site loopback proxy tap (real sockets)', () => {
     const authority = `127.0.0.1:${(target.address() as AddressInfo).port}`
     const proxy = await createCrossSiteLoopbackProxy(
       new URL(`http://${authority}`),
-      new Map(),
+      { targetDial: CANONICAL_TARGET_DIAL, virtualUpstreams: new Map() },
       {
         kind: 'sealed',
         hmac,

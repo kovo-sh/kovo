@@ -21,7 +21,7 @@
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { sqlRunner } from './db-plant-sql-client.ts'
+import { pgServerSettingsRunner } from './db-plant-sql-client.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { authEnv } from './db-plant-read-session.ts'
 import { snapshotLivePrimary } from './lab-fork-live-primary.ts'
@@ -161,7 +161,7 @@ async function inspectPgEngine(input: {
   readonly signal: AbortSignal
 }) {
   const { live, signal } = input
-  const sql = sqlRunner(live, input.exec)
+  const sql = pgServerSettingsRunner(live, input.exec)
   const show = async (setting: string): Promise<string> =>
     (await sql(`SHOW ${setting}`, 'read', signal)).trim()
   const portText = await show('port')

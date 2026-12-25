@@ -34,6 +34,7 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserSeedCookie } from '../src/server/boundary/browser/scoped-browser.ts'
 import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 
 // ---------------------------------------------------------------------------------------------
@@ -296,12 +297,15 @@ describe('loopback proxy virtual upstreams', () => {
     const host = mintCrossSiteVirtualHost()
     const proxy = await createCrossSiteLoopbackProxy(
       new URL(target.origin),
-      new Map([
-        [
-          `http://${host}:80`,
-          { host: '127.0.0.1' as const, port: virtualPort, allowConnect: false },
-        ],
-      ]),
+      {
+        targetDial: CANONICAL_TARGET_DIAL,
+        virtualUpstreams: new Map([
+          [
+            `http://${host}:80`,
+            { host: '127.0.0.1' as const, port: virtualPort, allowConnect: false },
+          ],
+        ]),
+      },
       { kind: 'unobserved' },
       { kind: 'read_only' },
     )
@@ -418,6 +422,8 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       target.seen.filter(r => r.path === '/api/read').map(r => r.cookie),
       ['none_secure=none_secure-value'],
     )
+    // The page's promise settles before CDP reports the response that ties the ExtraInfo to this one hop.
+    await session.witness.drain(AbortSignal.timeout(5_000))
     const extra = session.witness.requests().find(r => r.url === url && r.extraInfoSeen)
     assert.ok(extra, 'Network.requestWillBeSentExtraInfo observed for the cross-site read')
     assert.deepEqual(extra.attachedCookieNames, ['none_secure'])

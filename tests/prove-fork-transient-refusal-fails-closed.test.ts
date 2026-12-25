@@ -35,16 +35,14 @@ import {
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { openExactOriginProxy } from './helpers/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import {
-  canonicalCrossSitePortOf,
-  refusedCrossSiteHopOf,
-} from '../src/server/verify/coding-prove/prove-fork-cross-site.ts'
+import { canonicalCrossSitePortOf } from '../src/server/verify/coding-prove/prove-fork-cross-site.ts'
 import { targetIsForkable } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { runTwinForks } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
@@ -205,6 +203,7 @@ const browserOver = (
 })
 
 const NO_UPSTREAMS: VirtualUpstreamMap = new Map()
+const LIVE_ROUTES = { targetDial: CANONICAL_TARGET_DIAL, virtualUpstreams: NO_UPSTREAMS }
 
 /** One plain-HTTP request over a real proxy: its status, `null` when the proxy severed it unanswered. */
 const sendVia = (
@@ -313,7 +312,7 @@ async function crossSiteRound(t: TestContext, reason: ProveForkRefusal) {
   const browser = browserOver(async req => {
     const wsCookies = { kind: 'unobserved' } as const
     const target = new URL(req.targetOrigin)
-    const opened = await createCrossSiteLoopbackProxy(target, NO_UPSTREAMS, wsCookies, req.custody)
+    const opened = await createCrossSiteLoopbackProxy(target, LIVE_ROUTES, wsCookies, req.custody)
     proxy = opened
     t.after(() => opened.close())
     return {
@@ -440,10 +439,10 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
     const xs = await crossSiteRound(t, 'pool_exhausted')
     assert.equal(await xs.send('GET', BOB), 200)
     assert.equal(await xs.send('POST', NOTE), 200)
-    assert.equal(refusedCrossSiteHopOf(xs.state), null)
+    assert.equal(withheldPageWriteOf(xs.state), null)
     assert.equal(await xs.send('PATCH', BOB), null, 'no status a control could read as a denial')
     assert.deepEqual(xs.live.writes, [`POST ${NOTE}`])
-    assert.match(String(refusedCrossSiteHopOf(xs.state)), /fork_scope_unsupported/)
+    assert.match(String(withheldPageWriteOf(xs.state)), /fork_scope_unsupported/)
     await assert.rejects(xs.origin.close(), /fork_scope_unsupported/)
   })
 
@@ -698,7 +697,7 @@ describe('a read-only cross-site session admits reads alone', () => {
     const live = await serveLive(t)
     const proxy = await createCrossSiteLoopbackProxy(
       new URL(live.origin),
-      NO_UPSTREAMS,
+      LIVE_ROUTES,
       { kind: 'unobserved' },
       { kind: 'read_only' },
     )

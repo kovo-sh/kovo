@@ -21,6 +21,7 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
+import { R305_AO_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-ao-related-issuer-carrier.mts'
 import {
   computeDbSnapshotDigest,
   type HostDbRowSnapshotFact,
@@ -236,9 +237,9 @@ describe('Family M DB-create clean-twin mutators (real kernel)', () => {
       new Set(
         report.applied.filter(a => at(a.fixture)).map(a => `${a.mutator}(${String(a.variant)})`),
       )
-    // The same seed also feeds the `tenancy-related-issuer` lane (Family AO: a related issuer carrying its read's value).
-    const relatedIssuer = ['identity_header', 'request_body'].map(
-      v => `relatedIssuerCarriesDisplayedValue(${v})`,
+    // The same seed also feeds the `tenancy-related-issuer` lane (Family AO: a prober-side hop carrying a value a role read displayed).
+    const relatedIssuer = Object.entries(R305_AO_VARIANTS).flatMap(([name, vs]) =>
+      vs.map(v => `${name}(${v})`),
     )
     assert.deepEqual(
       [...on(f => f === SEED_ID)].sort(),

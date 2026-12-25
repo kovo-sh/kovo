@@ -178,13 +178,13 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    Lens returns `{file, ms, cost class (real sleep | Chromium | cold tsc | serial fixture setup | fuzz iterations), proposed fix}`. Fix the mechanism (inject clocks, share fixtures, seeded corpus + full sweep in `sim-gate`), never the assertion.
 
 2. **C2 — Isolated vs batched census:** `node scripts/lib/fast-test-batches.mjs --json`; log `fastFiles`, `isolated`, `warm`, top 3 `byReason`. Flag increases in `isolated`; propose `agents/test-batch-<slug>` for `global:*` / `header:@isolated` files with self-restoring fixes.
-3. **C3 — New flakes within 24h (daily):**
+3. **C3 — Test files failing across branches now (daily):** 3 or more branches in 24 h and again in the last 6 h, so one-branch breakage and fixed files drop out. `logs: 0` is `NO_DATA`.
 
    ```bash
-   node -e 'const fs=require("fs"),p=require("path"),os=require("os");const D=p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"merge-logs"),T0=Date.now()-864e5,c={};
-   for(const f of fs.readdirSync(D)){const st=fs.statSync(p.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;
-   for(const m of fs.readFileSync(p.join(D,f),"utf8").matchAll(/^\s+FAIL (tests\/[\w./-]+\.test\.ts)/gm))c[m[1]]=(c[m[1]]||0)+1}
-   console.log(JSON.stringify(c))'
+   node -e 'const fs=require("fs"),p=require("path"),os=require("os");const D=p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"merge-logs"),T0=Date.now()-864e5,c={};let logs=0;
+   for(const f of fs.readdirSync(D)){const st=fs.statSync(p.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;logs++;const b=(/agents_(.+?)-\d{13}/.exec(f)||[0,f.replace(/\.log.*/,"")])[1];
+   for(const m of fs.readFileSync(p.join(D,f),"utf8").matchAll(/^\s+FAIL (tests\/[\w./-]+\.test\.ts)/gm)){const e=c[m[1]]??={b:new Set(),last:0};e.b.add(b);e.last=Math.max(e.last,st.mtimeMs)}}
+   console.log(JSON.stringify({logs,failing:Object.fromEntries(Object.entries(c).filter(([,e])=>e.b.size>=3&&e.last>=Date.now()-216e5).map(([f,e])=>[f,e.b.size]))}))'
    gh run list --workflow verify.yml --status failure --limit 20 --json databaseId,headBranch,createdAt,conclusion
    ```
 

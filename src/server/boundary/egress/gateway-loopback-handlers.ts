@@ -26,12 +26,14 @@ import {
 } from './connect-tunnel-cargo.ts'
 import { bindEgressKillSwitchSignal, parseRawHeadersNullProto } from './gateway-headers.ts'
 import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
-import { EgressDeniedError } from './gateway-types.ts'
+import { EgressDeniedError, type EgressDenyCode } from './gateway-types.ts'
 import {
-  decideVirtualConnectUpstream,
-  decideVirtualHttpUpstream,
-} from './gateway-virtual-upstream.ts'
-import type { VirtualUpstream, VirtualUpstreamDecision } from './gateway-virtual-upstream.ts'
+  routeConnect,
+  routeHttpRequest,
+  targetSocketOf,
+  type LoopbackRoute,
+} from './gateway-target-dial.ts'
+import type { VirtualUpstream } from './gateway-virtual-upstream.ts'
 import type { EgressGatewayHost, LoopbackForwardHop, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
 import { parseConnectAuthority, plaintextTwinOrigin } from './wire-target.ts'
@@ -194,8 +196,8 @@ function strippedForwardHeaders(rawHeaders: readonly string[]): Record<string, s
   return out
 }
 
-/** The fixed loopback dial of a registered virtual upstream (no DNS, no caller-chosen port). */
-function virtualDialTarget(url: URL, upstream: VirtualUpstream): ValidatedDial {
+/** The fixed loopback dial of a virtual upstream or a fork's forwarder (no DNS, no caller-chosen port). */
+function fixedDialTarget(url: URL, upstream: Pick<VirtualUpstream, 'host'>): ValidatedDial {
   return { url, hostname: url.hostname, addresses: [{ address: upstream.host, family: 4 }] }
 }
 
@@ -315,7 +317,7 @@ export async function handleLoopbackHttpRequest(
 
   // `Proxy-Authorization` (and every connection-specific field) is stripped before any upstream decision.
   const forwardHeaders = strippedForwardHeaders(req.rawHeaders)
-  const virtual = decideVirtualHttpUpstream(state.virtualUpstreams, targetUrl, forwardHeaders.host)
+  const virtual = routeHttpRequest(state, targetUrl, forwardHeaders.host)
   if (virtual.kind === 'refused') {
     policy.onDenied?.({
       url: targetUrl.href,
@@ -326,13 +328,14 @@ export async function handleLoopbackHttpRequest(
     writeProxyErrorResponse(res, virtual.status, virtual.code, virtual.reason)
     return
   }
-  const validated =
-    virtual.kind === 'dial'
-      ? virtualDialTarget(targetUrl, virtual.upstream)
-      : await validateLoopbackHttpTarget(res, targetUrl, method, policy, scopePolicy)
-  if (validated === null) return
+  const hostServed = virtual.kind === 'dial'
+  const socket = hostServed ? virtual.upstream : targetSocketOf(state.targetDial)
+  const checked = hostServed
+    ? fixedDialTarget(targetUrl, virtual.upstream)
+    : await validateLoopbackHttpTarget(res, targetUrl, method, policy, scopePolicy)
+  if (checked === null) return
+  const validated = socket ? fixedDialTarget(checked.url, socket) : checked
   const hop = { kind: 'request', method, url: targetUrl } as const
-  const hostServed = virtual.kind === 'dial' && virtual.serves === 'host'
   if (!hostServed && !(await forwardAdmitted(state, hop, validated, req.socket))) return
 
   const pinned = validated.addresses[0]!
@@ -355,13 +358,13 @@ export async function handleLoopbackHttpRequest(
       validated,
       state,
     })
-  // A virtual upstream dials ONLY its registered loopback port; every other target dials its validated pinned IP.
+  // A virtual upstream or a fork dials ONLY its fixed loopback port; the live target dials its validated pinned IP.
   const upstream: ClientRequest =
-    virtual.kind === 'dial'
+    socket !== null
       ? runtime.host.httpRequest(
           {
-            host: virtual.upstream.host,
-            port: virtual.upstream.port,
+            host: socket.host,
+            port: socket.port,
             path: `${validated.url.pathname}${validated.url.search}`,
             method,
             headers: forwardHeaders,
@@ -542,47 +545,34 @@ export async function handleLoopbackConnect(
     !isLoopbackOriginGranted(policy, candidateOrigin) &&
     isLoopbackOriginGranted(policy, httpAltOrigin)
 
-  const { ks, tenantId } = runtime.host.resolveEgressKillSwitch(policy)
-  if (ks.isActive(tenantId)) {
-    policy.onDenied?.({
-      url: candidateOrigin,
-      origin: candidateOrigin,
-      code: 'kill_switch_active',
-      reason: `Kill switch active for ${killSwitchScopeLabel(tenantId)} scope.`,
-    })
-    writeConnectError(clientSocket, 403, 'Forbidden', 'kill_switch_active')
-    return
+  const deny = (code: EgressDenyCode, reason: string): void => {
+    policy.onDenied?.({ url: candidateOrigin, origin: candidateOrigin, code, reason })
+    writeConnectError(clientSocket, 403, 'Forbidden', code)
   }
+
+  const { ks, tenantId } = runtime.host.resolveEgressKillSwitch(policy)
+  if (ks.isActive(tenantId))
+    return deny(
+      'kill_switch_active',
+      `Kill switch active for ${killSwitchScopeLabel(tenantId)} scope.`,
+    )
 
   // Host-owned virtual upstreams: decided after auth + kill switch; the tunnel never carries `Proxy-Authorization`.
   const { host: hostHeader } = parseRawHeadersNullProto(req.rawHeaders)
-  const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, hostHeader)
+  const virtual = routeConnect(state, parsed, hostHeader)
   const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head }
-  if (virtual.kind !== 'not_virtual') return openVirtualConnectTunnel(tunnel, virtual, parsed)
+  if (virtual.kind !== 'target') return openVirtualConnectTunnel(tunnel, virtual, parsed)
 
   if (state.allowConnectPort) {
-    if (!state.allowConnectPort(parsed.port, parsed.hostname)) {
-      policy.onDenied?.({
-        url: candidateOrigin,
-        origin: candidateOrigin,
-        code: 'proxy_connect_denied',
-        reason: `CONNECT port ${parsed.port} is not permitted.`,
-      })
-      writeConnectError(clientSocket, 403, 'Forbidden', 'proxy_connect_denied')
-      return
-    }
+    if (!state.allowConnectPort(parsed.port, parsed.hostname))
+      return deny('proxy_connect_denied', `CONNECT port ${parsed.port} is not permitted.`)
   } else if (!allowLocalLab && !plaintextLoopbackGranted) {
     const defaultPorts = runtime.host.collectAllowedPortsFromPolicy(policy, scopePolicy)
-    if (!defaultPorts.has(parsed.port)) {
-      policy.onDenied?.({
-        url: candidateOrigin,
-        origin: candidateOrigin,
-        code: 'proxy_connect_denied',
-        reason: `CONNECT port ${parsed.port} is not permitted outside local-lab.`,
-      })
-      writeConnectError(clientSocket, 403, 'Forbidden', 'proxy_connect_denied')
-      return
-    }
+    if (!defaultPorts.has(parsed.port))
+      return deny(
+        'proxy_connect_denied',
+        `CONNECT port ${parsed.port} is not permitted outside local-lab.`,
+      )
   }
 
   if (scopePolicy) {
@@ -595,16 +585,8 @@ export async function handleLoopbackConnect(
       }).allowed
     const httpsOk = checkScope(candidateOrigin)
     const httpAltOk = (allowLocalLab || plaintextLoopbackGranted) && checkScope(httpAltOrigin)
-    if (!httpsOk && !httpAltOk) {
-      policy.onDenied?.({
-        url: candidateOrigin,
-        origin: candidateOrigin,
-        code: 'scope_denied',
-        reason: `CONNECT origin "${candidateOrigin}" is denied by ScopePolicy.`,
-      })
-      writeConnectError(clientSocket, 403, 'Forbidden', 'scope_denied')
-      return
-    }
+    if (!httpsOk && !httpAltOk)
+      return deny('scope_denied', `CONNECT origin "${candidateOrigin}" is denied by ScopePolicy.`)
   }
 
   // In local-lab mode, Chromium may tunnel `ws://` via CONNECT to a port allowlisted as `http://`.
@@ -656,11 +638,17 @@ export async function handleLoopbackConnect(
   }
 
   // Where a plaintext origin is granted, the tunnel may carry a `ws://` socket the gate must read.
-  const kind = tunnelCargoOf(policy, new URL(candidateOrigin))
+  const cargo = tunnelCargoOf(policy, new URL(candidateOrigin))
+  // A fork's forwarder speaks no TLS: its tunnel is the gate's to read, and one with no plaintext grant is refused.
+  const fork = targetSocketOf(state.targetDial)
+  if (fork !== null && cargo === 'opaque')
+    return deny('scope_denied', `No plaintext socket is granted at ${parsed.hostHeader}.`)
+  const kind = fork === null ? cargo : 'plaintext_ws'
   const hop = { kind: 'tunnel', url: validated.url } as const
   if (kind === 'opaque' && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
-  openLoopbackConnectTunnel(tunnel, validated, parsed.port, {
+  const dial = fork === null ? validated : fixedDialTarget(validated.url, fork)
+  openLoopbackConnectTunnel(tunnel, dial, fork?.port ?? parsed.port, {
     kind,
     authority: parsed.hostHeader,
     tap,
@@ -752,7 +740,7 @@ function openLoopbackConnectTunnel(
 /** A CONNECT decided by the virtual-upstream table: refused fail-closed, or tunnelled to its fixed loopback port. */
 function openVirtualConnectTunnel(
   flow: ConnectTunnelContext,
-  virtual: Exclude<VirtualUpstreamDecision, { kind: 'not_virtual' }>,
+  virtual: Exclude<LoopbackRoute, { kind: 'target' }>,
   parsed: { hostHeader: string },
 ): void {
   const url = new URL(`https://${parsed.hostHeader}`)
@@ -769,7 +757,7 @@ function openVirtualConnectTunnel(
     return
   }
   const { upstream } = virtual
-  openLoopbackConnectTunnel(flow, virtualDialTarget(url, upstream), upstream.port, {
+  openLoopbackConnectTunnel(flow, fixedDialTarget(url, upstream), upstream.port, {
     kind: 'opaque',
     authority: parsed.hostHeader,
     tap: null,

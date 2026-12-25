@@ -364,6 +364,7 @@ describe('(c2) what a verdict may retire', () => {
     persona,
     protocolOp,
     dispatch: '',
+    accessDecision: 'observed' as const,
   })
 
   it('a preflight refusal settles no operation, whatever its reason code', () => {

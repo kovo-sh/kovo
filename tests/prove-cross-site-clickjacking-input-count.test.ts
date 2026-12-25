@@ -99,7 +99,12 @@ function arm(opts: {
   const session = {
     browserContextId: contextId,
     authenticated: opts.authenticated,
-    exchanges: () => [framedLoad(frameId, contextId, base + 20)],
+    // The framed document's own fetch carries the same frame id: it is no second document.
+    exchanges: () => {
+      const load = framedLoad(frameId, contextId, base + 20)
+      const fetched = { ...load.exchange, resourceType: 'fetch', url: `${TARGET}/api/me` }
+      return [load, { ...load, exchange: fetched }]
+    },
     dispatchedInputs: () => opts.inputs,
     witness: {
       dispatchedClicks: () => [click],

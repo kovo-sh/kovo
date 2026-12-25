@@ -57,7 +57,17 @@ describe('closed RejectReasonCode union', () => {
       const got = classifyProveOutcome({ confirmed: false, reasonCode: code })
       const cls = REASON_CLASS[code]
       // `host_unarmed` only splits the gap telemetry: its obligation outcome stays `open`.
-      assert.equal(got, cls === 'host_unarmed' ? 'open' : cls, code)
+      // `probe_refusal` settles as the denial unless the host saw the probe's answer decide no access.
+      const want =
+        cls === 'host_unarmed' ? 'open' : cls === 'probe_refusal' ? 'enforced_control' : cls
+      assert.equal(got, want, code)
+      if (cls !== 'probe_refusal') continue
+      const decisive = { probe: { accessDecision: 'unobserved' } } as const
+      assert.equal(
+        classifyProveOutcome({ confirmed: false, reasonCode: code, decisive }),
+        'open',
+        code,
+      )
     }
     assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: 'not_a_known_code' }), 'open')
   })

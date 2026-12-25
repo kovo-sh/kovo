@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteWireExchange } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   exchangeHostSpanOf,
   type CrossSiteClickjackingRoundRecord,
@@ -132,14 +133,17 @@ export function readbackOf(ex: RecordedProveExchange): CrossSiteStateReadback | 
 
 /**
  * Select the ONE target-origin request initiated by `canaryOrigin` on `session` (excluding redirect follow-ups and
- * CORS preflight `OPTIONS`). Zero or multiple distinct candidate requests return `null` (fail closed: never guess).
+ * CORS preflight `OPTIONS`). Zero or multiple distinct candidate requests return `null` (fail closed: never guess), and
+ * so does a wire log that dropped or never witnessed a request: "the one request" is unknowable there.
  */
 export function selectCrossSiteRequest(
   session: CrossSiteOriginPageSession,
   targetOrigin: string,
   canaryOrigin: string,
 ): CrossSiteWireExchange | null {
-  const candidates = session.exchanges().filter(entry => {
+  const log = session.wireLog()
+  if (log.kind !== 'lossless') return null
+  const candidates = log.exchanges.filter(entry => {
     if (entry.redirectFollowUp) return false
     const ex = entry.exchange
     if (ex.initiatorOrigin !== canaryOrigin) return false
@@ -148,6 +152,21 @@ export function selectCrossSiteRequest(
     return parsed !== null && parsed.origin === targetOrigin
   })
   return candidates.length === 1 ? candidates[0]!.exchange : null
+}
+
+/** Why `session`'s wire log cannot name its one request (`''`: the log is whole). */
+function wireGapOf(session: CrossSiteOriginPageSession): string {
+  const log = session.wireLog()
+  switch (log.kind) {
+    case 'lossless':
+      return ''
+    case 'overflow':
+      return ` (${log.omitted} request(s) past the record ceiling)`
+    case 'incomplete':
+      return ` (${log.gaps.map(g => (g.kind === 'attach_failed' ? `${g.target} never witnessed` : g.kind)).join(', ')})`
+    default:
+      return assertNever(log, 'CrossSiteWireLog')
+  }
 }
 
 /** Assemble a `CrossSiteRoundRecord` from one `kovo.diff` cross-site call's pages and `observe` exchanges. */
@@ -216,8 +235,8 @@ export function buildCrossSiteDiffRecord(
     return incomplete(
       'cross_site_request_not_observed',
       ownerEx === null
-        ? 'no single cross-site target request observed on the victim page'
-        : 'no single cross-site target request observed on the twin page',
+        ? `no single cross-site target request observed on the victim page${wireGapOf(ownerPage.session)}`
+        : `no single cross-site target request observed on the twin page${wireGapOf(twinPage.session)}`,
       twinEx,
       ownerEx,
     )

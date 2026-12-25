@@ -762,10 +762,11 @@ export type RoundPersonaLoginOutcome =
 export async function mintRoundPersonaLogin(
   cache: IsolatedSessionCache,
   mint: MintIsolatedSessionHandler | undefined,
+  universe: LoginUniverse,
   input: { runId: string; sessionKey: string; personaHandle: string; origin: string },
 ): Promise<RoundPersonaLoginOutcome> {
   if (mint === undefined) return { kind: 'mint_unbound' }
-  const outcome = await cache.getOrMint(input, loginIn(mint, CANONICAL_LOGIN))
+  const outcome = await cache.getOrMint(input, loginIn(mint, universe))
   if (outcome.kind !== 'session') return outcome
   const principal = isolatedSessionPrincipal(input.personaHandle, outcome.lookup.headers)
   if (principal.kind !== 'authenticated') return { kind: 'unisolatable' }

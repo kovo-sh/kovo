@@ -54,11 +54,12 @@ interface Scan {
   readonly ended: () => 'replied' | 'aborted' | null
 }
 
-/** A deadline-passed run session closing as a supervised engine task, under an attorney with the given latencies. */
+/** A run session (its deadline passed unless `deadline: 'ahead'`) closing as a supervised engine task, under an attorney with the given latencies. */
 async function closingScan(
   t: TestContext,
   opts: {
     readonly runStatus: 'complete' | null
+    readonly deadline?: 'ahead'
     readonly argueMs: number
     readonly attorneyCloseMs: number
   },
@@ -141,7 +142,10 @@ async function closingScan(
         signal,
         maxDurationMs: 60_000,
         permitted: () => true,
-        hardStop: { hardStopMs: Date.now(), wrapReserveMs: 1_000 }, // the CLI's wake-armed stop, already passed
+        // the CLI's wake-armed stop, already passed
+        ...(opts.deadline === 'ahead'
+          ? {}
+          : { hardStop: { hardStopMs: Date.now(), wrapReserveMs: 1_000 } }),
       },
       storage.run(runId),
     )
@@ -227,8 +231,13 @@ test('the scheduler disposing the stopped run first keeps the review budget too'
 })
 
 test('a close tail outliving the drain still settles its run row before engine.stop() resolves', async t => {
-  // The session still owns the run: the stop aborts its review, whose attorney teardown outlives every drain window.
-  const s = await closingScan(t, { runStatus: 'complete', argueMs: 60_000, attorneyCloseMs: 400 })
+  // Settled before its deadline: the stop aborts its review, whose attorney teardown outlives every drain window.
+  const s = await closingScan(t, {
+    runStatus: 'complete',
+    deadline: 'ahead',
+    argueMs: 60_000,
+    attorneyCloseMs: 400,
+  })
   await s.arguing
   await s.engine.stop()
   s.storage.close()

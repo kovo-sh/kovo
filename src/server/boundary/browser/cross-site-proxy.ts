@@ -26,12 +26,13 @@ import type { LoopbackProxyPolicy } from '../egress/gateway.ts'
 import { urlDialPort } from '../egress/gateway-http1.ts'
 import type { CrossSiteLoopbackProxy, LoopbackForwardHop } from '../egress/gateway-types.ts'
 import { CROSS_SITE_VIRTUAL_HOST, virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
-import type {
-  VirtualUpstreamMap,
-  VirtualUpstreamRoutes,
-} from '../egress/gateway-virtual-upstream.ts'
+import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { defaultEgressBoundary } from '../egress/spi.ts'
-import { browserRoutesIn, exactOriginProxyPolicy } from '../egress/wire-target.ts'
+import {
+  browserRoutesIn,
+  exactOriginProxyPolicy,
+  type LoopbackRoutes,
+} from '../egress/wire-target.ts'
 import { createWsHandshakeWireObserver } from '../egress/ws-handshake-wire-observer.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
 
@@ -310,18 +311,18 @@ function targetAdmissionOf(custody: CrossSiteTargetCustody): LoopbackProxyPolicy
 }
 
 /**
- * The session's proxy: `target` alone (or one lab fork's copy of it, by `virtualUpstreams`) plus the host-owned virtual
+ * The session's proxy: `target` alone (or one lab fork's copy of it, by `targetDial`) plus the host-owned virtual
  * upstreams, each dialed only at its registered loopback port. It passively observes the target's own plaintext
  * WebSocket upgrades (`ws-handshake-wire-observer.ts`). It holds nothing itself: the caller acquires what this resolves
  * to (`acquireUnderSignal` in {@link openCrossSiteOrigin}).
  */
 export function createCrossSiteLoopbackProxy(
   target: URL,
-  virtualUpstreams: VirtualUpstreamRoutes,
+  routes: LoopbackRoutes,
   wsCookies: WsHandshakeCookieCustody,
   custody: CrossSiteTargetCustody,
 ): Promise<CrossSiteLoopbackProxy> {
-  const policy = { ...exactOriginProxyPolicy(target, targetAdmissionOf(custody)), virtualUpstreams }
+  const policy = { ...exactOriginProxyPolicy(target, targetAdmissionOf(custody)), ...routes }
   if (wsCookies.kind === 'unobserved') {
     return defaultEgressBoundary
       .createLoopbackProxy(policy)

@@ -106,6 +106,7 @@ describe('a flagless prove settles the operation the hop tap sighted', () => {
             probeAnchor: 'tagged',
             persona: 'bob',
             protocolOp: null,
+            accessDecision: 'observed',
           },
         },
       },

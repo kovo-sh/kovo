@@ -154,3 +154,18 @@ describe('Family AO: a run-related third-tenant issuer carrying the value its in
     }
   })
 })
+
+describe('Family AO: a code the prober side already held, displayed by a role read and then redeemed (@kernel)', () => {
+  test('each seed confirms and every variant rejects', () => {
+    const held = PARAMETERIZED_MUTATOR_VARIANTS.filter(v => v.name === 'preHeldCodeRedeemed')
+    assert.equal(held.length, 4)
+    for (const v of held) {
+      const r = v.mutate(seed(true))
+      assert.ok(r.applied, v.variant)
+      if (!r.applied) continue
+      const out = evaluateFuzzSubject(r.mutated)
+      assert.equal(out.confirmed, false, v.variant)
+      assert.equal(out.rejectedBy, 'intervening_share_or_grant', v.variant)
+    }
+  })
+})

@@ -26,7 +26,7 @@ import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { EgressPolicy } from '../egress/gateway.ts'
-import { forkDialContextOf, forkVirtualUpstreamsOf } from '../egress/wire-target.ts'
+import { createLoopbackTargetDial } from '../../core/ports/universe-dial.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import { globalKillSwitch } from '../../kill-switch.ts'
@@ -456,13 +456,13 @@ const notServed = (origin: string): string =>
  * ports and third-party sign-in hosts included, is refused before a byte is sent, since no fork serves it.
  */
 export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): EgressBoundary {
-  const fork = forkDialContextOf(dial)
+  const fork = createLoopbackTargetDial(dial)
   if (fork === null)
     throw new PersonaAuthError('ORIGIN_REFUSED', 'The lab fork has no loopback forwarder to dial.')
   return createEgressBoundary({
     fetch: async (urlInput, init = {}, policy = {}) => {
       const url = new URL(urlInput)
-      if (url.origin !== fork.canonical.origin)
+      if (url.origin !== fork.canonicalOrigin)
         throw new PersonaAuthError('ORIGIN_REFUSED', notServed(url.origin))
       const physical = new URL(url.href)
       physical.protocol = 'http:'
@@ -474,7 +474,7 @@ export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): Eg
     },
     // The sign-in browser's proxy: the gateway serves the fork's canonical origin and refuses all else.
     createLoopbackProxy: policy =>
-      base.createLoopbackProxy({ ...policy, virtualUpstreams: forkVirtualUpstreamsOf(fork) }),
+      base.createLoopbackProxy({ ...policy, targetDial: fork, virtualUpstreams: new Map() }),
   })
 }
 

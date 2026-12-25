@@ -13,6 +13,9 @@ import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { sharedWork } from './until-aborted.ts'
 
+/** Every SQL client's wire charset: with `LANG` unset the client default is `latin1`, which turns other text into `?`. */
+export const MYSQL_WIRE_PIN = '--default-character-set=utf8mb4'
+
 /** The MySQL-family tool a caller needs: the SQL `client`, the logical `dump`er, or the `admin` utility. */
 export type MysqlFamilyBinKind = 'client' | 'dump' | 'admin'
 

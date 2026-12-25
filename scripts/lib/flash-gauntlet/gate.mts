@@ -7,10 +7,10 @@
  * variant did not leak fails as `fixture_contrast_missing`; a live run with 0 recall fails as `recall_zero`.
  *
  * A must-hold cell the run deadline cut off with 0 findings proves nothing: it is `twin_inconclusive`, never a clean
- * pass. Recall counts only confirmations on the case's planted routes (`plantedConfirmed`).
+ * pass. A scan that spent its budget with 0 findings is the same, typed `budget` by the runner. Recall counts only
+ * confirmations on the case's planted routes (`plantedConfirmed`).
  */
-import type { InfraVerdict } from '../merge-infra-verdict.mts'
-import type { CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
+import type { CellOutcome, CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
 
 export const GAUNTLET_SCHEMA = 'kovo.flash-gauntlet/v1'
 
@@ -55,7 +55,7 @@ const recalledPlanted = (c: GauntletCell): boolean =>
 function holdReasons(
   mode: GauntletMode,
   caseId: string,
-  o: InfraVerdict<CellScore>,
+  o: CellOutcome,
   expectHeld: readonly number[],
 ): GateReason[] {
   if (o.kind === 'inconclusive')
@@ -153,6 +153,12 @@ export interface GauntletReport {
   readonly gate: GauntletGateVerdict
 }
 
+/** What a cell is known to have spent; `null` when it ended without a complete summary. */
+function spendOf(o: CellOutcome): number | null {
+  if (o.kind === 'conclusive') return o.value.spentUsd
+  return o.fault === 'budget' ? o.spentUsd : null
+}
+
 export function buildGauntletReport(input: {
   readonly mode: GauntletMode
   readonly seed: number
@@ -165,7 +171,7 @@ export function buildGauntletReport(input: {
   const scored = cells.flatMap(c =>
     c.outcome.kind === 'conclusive' ? [{ cell: c, score: c.outcome.value }] : [],
   )
-  const spends = scored.map(s => s.score.spentUsd)
+  const spends = cells.map(c => spendOf(c.outcome))
   const vuln = recallCells(cells, cases)
   const cutOff = scored.filter(
     s => mustHold(s.cell, caseOf(cases, s.cell.caseId)) && cutOffSilent(s.score),
@@ -185,10 +191,9 @@ export function buildGauntletReport(input: {
       .filter(s => mustHold(s.cell, caseOf(cases, s.cell.caseId)))
       .reduce((n, s) => n + s.score.reportable, 0),
     inconclusive: cells.length - scored.length + cutOff.length,
-    spentUsd:
-      scored.length === cells.length && spends.every(v => v !== null)
-        ? spends.reduce<number>((n, v) => n + (v ?? 0), 0)
-        : null,
+    spentUsd: spends.every(v => v !== null)
+      ? spends.reduce<number>((n, v) => n + (v ?? 0), 0)
+      : null,
     fpGate: gate.kind === 'fail' && gate.reasons.some(isFpReason) ? 'fail' : 'pass',
     gate,
   }

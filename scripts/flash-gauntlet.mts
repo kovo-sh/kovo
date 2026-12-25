@@ -31,7 +31,7 @@
  *   inconclusive cells.
  *
  * Gate (fail closed, `scripts/lib/flash-gauntlet/gate.mts`): exit 1 on ANY clean-twin finding (`twin_fp`), any
- * inconclusive or deadline-stopped silent clean twin (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
+ * inconclusive, budget-stopped or deadline-stopped silent clean twin (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
  * (`twin_held_unpinned`), a leaking decoy (`decoy_leak`), zero discovered cases (`no_cases`), a smoke contrast that did not show
  * (`fixture_contrast_missing`) or 0 live recall (`recall_zero`). Exit 2 = usage. Reports are stamped
  * `scoredBenchmarkEligible: false`: a gauntlet replay is never an unassisted benchmark score.
@@ -62,7 +62,7 @@ import type { GauntletCell, GauntletMode, ScanTopology } from './lib/flash-gaunt
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
   cases:  [--cases <csv> | --pick <n> | --preset fast|nasty|scale|split|mounted] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
-  live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
+  live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=240 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
           [--solo | --topology solo|multi_worker|burn_sized|both]=solo  (both = solo + burn_sized: twice the scans and spend)
           [--worker-concurrency <n>=3]  (total agents of a multi_worker scan, 2..${maxWorkerConcurrency}; implies --topology multi_worker)
@@ -172,6 +172,12 @@ function scanTopologies(flag: TopologyFlag, workerConcurrency: number): readonly
   }
 }
 
+/**
+ * `--timeout-sec` when the flag is absent. live: solo `--preset fast` scans need up to ~230 s to conclude; at 60 s, 9 of 10
+ * (2026-12-23) and 7 of 10 (2026-12-25) stopped on the deadline, at 240 s none did. `--budget-usd` still bounds spend.
+ */
+const DEFAULT_TIMEOUT_SEC: Readonly<Record<GauntletMode, number>> = { smoke: 60, live: 240 }
+
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
   | { readonly kind: 'freeze'; readonly req: FreezeRequest; readonly json: boolean }
@@ -190,7 +196,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
   let seed = 1
   let concurrency = 4
   let budgetUsd = 0.05
-  let timeoutSec = 60
+  let timeoutSec: number | null = null
   let kovoCli = DEFAULT_KOVO_CLI
   let casesDir = DEFAULT_CASES_DIR
   let dataDir = process.env.KOVO_DATA_DIR || join(homedir(), 'guardian-data')
@@ -312,7 +318,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       seed,
       concurrency,
       budgetUsd,
-      timeoutSec,
+      timeoutSec: timeoutSec ?? DEFAULT_TIMEOUT_SEC[mode],
       kovoCli,
       casesDir,
       dataDir,
@@ -347,7 +353,10 @@ function reasonText(r: GateReason): string {
 function cellText(c: GauntletCell | undefined): string {
   if (c === undefined) return '-'
   const o = c.outcome
-  if (o.kind === 'inconclusive') return `inconclusive (${o.fault})`
+  if (o.kind === 'inconclusive') {
+    const spent = o.fault === 'budget' && o.spentUsd !== null ? `, $${o.spentUsd.toFixed(3)}` : ''
+    return `inconclusive (${o.fault}${spent})`
+  }
   const { confirmed, plantedConfirmed, reportable, stopReason } = o.value
   const offRoute =
     confirmed > plantedConfirmed ? ` (${confirmed - plantedConfirmed} off the planted route)` : ''

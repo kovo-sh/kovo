@@ -24,6 +24,7 @@ import {
 import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -760,6 +761,7 @@ test('H-2: EgressGateway.egress* entrypoints enforce global and per-tenant Globa
 
   // Loopback proxy enforces tenant kill switch (returns 403 kill_switch_active)
   const proxy = await EgressGateway.createLoopbackProxy({
+    targetDial: CANONICAL_TARGET_DIAL,
     admitForward: admitAnyForward,
     allowLocalLab: true,
     killSwitch: ks,

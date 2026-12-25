@@ -123,7 +123,12 @@ const REPORT = z.object({
               spentUsd: z.number().nullable(),
             }),
           }),
-          z.object({ kind: z.literal('inconclusive'), detail: z.string() }),
+          z.object({
+            kind: z.literal('inconclusive'),
+            detail: z.string(),
+            /** Only a budget-stopped cell names its spend. */
+            spentUsd: z.number().nullable().optional(),
+          }),
         ]),
       }),
     )
@@ -180,7 +185,8 @@ function scoreOf(r: ProbeReport, label: string): InfraVerdict<Score> {
 function actualSpend(r: ProbeReport, reservedUsd: number): number {
   if (r.spentUsd !== null) return r.spentUsd
   const known = r.cells.reduce(
-    (n, c) => n + (c.outcome.kind === 'conclusive' ? (c.outcome.value.spentUsd ?? 0) : 0),
+    (n, c) =>
+      n + ((c.outcome.kind === 'conclusive' ? c.outcome.value.spentUsd : c.outcome.spentUsd) ?? 0),
     0,
   )
   return Math.max(reservedUsd, known)

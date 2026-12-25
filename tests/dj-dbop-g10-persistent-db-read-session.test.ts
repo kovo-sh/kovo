@@ -18,6 +18,7 @@ import {
   persistentReadFrame,
   type DbReadSessionSpawner,
 } from '../src/server/runtime/lab/db-plant-read-session.ts'
+import { sqliteSessionArgv } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import { sqlRunner } from '../src/server/runtime/lab/db-plant-sql-client.ts'
 import { type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -132,7 +133,7 @@ describe('G10 persistent read session', () => {
   })
 
   it('admits engine-native interactive argv and frames a fresh sentinel per query', () => {
-    const conns: DbConnection[] = [
+    const conns: Exclude<DbConnection, { engine: 'sqlite' }>[] = [
       pg,
       { ...pg, auth: { kind: 'container_local' } },
       {
@@ -149,16 +150,20 @@ describe('G10 persistent read session', () => {
         database: 'd',
         auth: { kind: 'container_local' },
       },
-      { engine: 'sqlite', container: 'app-c', file: '/data/app.db' },
     ]
-    const bin = (conn: DbConnection): string =>
-      conn.engine === 'postgres' ? 'psql' : conn.engine === 'sqlite' ? 'sqlite3' : conn.engine
-    for (const conn of conns) {
-      const argv = persistentReadArgv(conn, bin(conn))
+    const bin = (conn: DbConnection): string => (conn.engine === 'postgres' ? 'psql' : conn.engine)
+    const file = { engine: 'sqlite', container: 'app-c', file: '/data/app.db' } as const
+    const sqlite = (
+      [{ kind: 'sqlite3_cli' }, { kind: 'python3_stdlib' }, { kind: 'node_sqlite' }] as const
+    ).map(client => sqliteSessionArgv(file, client))
+    for (const argv of [...conns.map(conn => persistentReadArgv(conn, bin(conn))), ...sqlite]) {
       assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'exec')
       assert.deepEqual(argv.slice(0, 2), ['exec', '-i'])
     }
-    assert.ok(persistentReadArgv(conns[4]!, bin(conns[4]!)).includes('-readonly'))
+    assert.ok(sqlite[0]!.includes('-readonly'))
+    const helper = sqliteSessionArgv(file, { kind: 'helper_container', user: '1000:1000' })
+    assert.equal(assertSandboxRuleArgv(helper, 'lab'), 'run')
+    assert.deepEqual(helper.slice(0, 3), ['run', '-i', '--rm'])
     assert.ok(persistentReadArgv(conns[0]!, bin(conns[0]!)).includes('PGPASSWORD=pw'))
     assert.ok(persistentReadArgv(conns[2]!, bin(conns[2]!)).includes('MYSQL_PWD=p'))
     assert.equal(persistentReadFrame('postgres', 'SELECT 1;  ', 'S'), 'SELECT 1\n;\n\\echo S\n')
@@ -206,9 +211,11 @@ describe('G10 persistent read session', () => {
     const file = join(dir, 'ladder.db')
     new DatabaseSync(file).exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('via-node')")
     const e = engine(
-      () => ({
+      argv => ({
         cmd: process.execPath,
-        args: ['-e', 'process.stderr.write("exec: sqlite3: not found\\n"); process.exit(127)'],
+        args: argv.includes('node')
+          ? argv.slice(argv.indexOf('node') + 1)
+          : ['-e', 'process.stderr.write("exec: sqlite3: not found\\n"); process.exit(127)'],
       }),
       async argv => {
         assertSandboxRuleArgv(argv, 'lab')
@@ -225,8 +232,8 @@ describe('G10 persistent read session', () => {
     )
     const run = sqlRunner({ engine: 'sqlite', container: 'app-c', file }, e.executor)
     assert.equal(await run('SELECT v FROM t', 'read', live()), 'via-node\n')
-    assert.equal(e.spawned.length, 1)
-    assert.ok(e.oneShot.some(argv => argv.includes('node') && argv.includes('SELECT v FROM t')))
+    assert.equal(e.spawned.length, 2, 'the absent CLI, then one node session')
+    assert.ok(!e.oneShot.some(argv => argv.includes('SELECT v FROM t')), 'the ladder only probes')
   })
 
   const hasSqlite3 = spawnSync('sqlite3', ['-version']).status === 0
