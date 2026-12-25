@@ -86,6 +86,8 @@ test(
             // The bearer replay probe needs the fixture's authenticated view (a lone token is never trusted unprobed).
             verifyPath: '/me',
             headers: { 'content-type': fixture.contentType },
+            // This stack's own login flag is the operator's to declare: Kovo adds no body field of its own.
+            ...(stack.kind === 'nextauth' ? { extraBodyFields: { json: true } } : {}),
           },
         })
         const result = await manager.authenticatePersona(storage, projectId, id, t.signal)

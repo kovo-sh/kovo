@@ -8,6 +8,7 @@ import type {
   RuntimeBrowserSubresources,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -145,7 +146,7 @@ export interface BrowserVisitRequest {
   onCapturedFrame?: (frame: BrowserCapturedFrame) => void
   /** Structural sink for same-grant script chunks (route/action discovery). */
   onJsChunk?: (chunk: BrowserJsChunk) => void
-  onExchange?: (exchange: BrokerExchangeResult) => string | void
+  onExchange?: (...hop: Parameters<VisitExchangeSink>) => string | void
 }
 
 export interface BrowserFormSummary {

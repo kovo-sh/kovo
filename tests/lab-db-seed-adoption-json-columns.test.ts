@@ -127,7 +127,7 @@ function scriptedJsonPlant(conn: DbConnection, log: string[]) {
       if (catalog('pg_index', 'information_schema.STATISTICS')) return '[]'
       if (catalog("contype = 'p'", "CONSTRAINT_NAME = 'PRIMARY'"))
         return JSON.stringify([{ t: 'documents', c: 'id', seq: 1 }])
-      if (catalog('information_schema.columns', 'information_schema.COLUMNS'))
+      if (catalog('attisdropped', 'information_schema.COLUMNS'))
         return JSON.stringify([
           {
             t: 'documents',

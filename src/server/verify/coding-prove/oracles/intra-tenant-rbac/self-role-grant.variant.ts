@@ -34,7 +34,6 @@ import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { dispatchExchange } from '../../prove-host-dispatch.ts'
-import { roundFactOf, withAttestedCredential } from '../../prove-exchange-views.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
 import {
@@ -86,13 +85,14 @@ import {
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
 import { attestTwinFreshness } from '../../prove-twin-freshness.ts'
-import { replayProveWireBody } from '../../prove-wire-body.ts'
+import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
 import { refetchKnownSchema } from '../../prove-self-grant-schema-refetch.ts'
 import { synthesizeSelfGrantTwin } from '../../prove-self-grant-twin-synth.ts'
+import { authzRoundFacts, sealRoundEnvelope } from '../../prove-round-envelope.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import {
   factLogMembersOf,
@@ -691,12 +691,11 @@ async function settleSelfGrantSlots(
     state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e)) ?? s('aliveAfter')
   // C_0 -> C_1: the principal's round login generation the post-grant reads ride (host custody, never a tag alone).
   const bridge = selfGrantSessionBridgeOf(core, state, probe, [s('grantedAfter'), s('aliveAfter')])
+  // Sealed after the last send, in the turn that judges it: broker custody and arm identity as the run log holds them.
+  const round = sealRoundEnvelope(core, state)
   const obs: SelfGrantObservations = {
-    transcript: state.exchanges.map(ex =>
-      bridge.factOf({
-        ...roundFactOf(withAttestedCredential(ex), { kind: 'round_tick', state }),
-        requestJson: ex.requestJson,
-      }),
+    transcript: authzRoundFacts(round, round.exchanges).map((fact, n) =>
+      bridge.factOf({ ...fact, requestJson: round.exchanges[n]!.requestJson }),
     ),
     superiorControlG: s('superiorControl').exchangeId,
     anonGate: anon.exchangeId,

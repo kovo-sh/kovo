@@ -88,7 +88,7 @@ function priorRunGrantsOf(hop: BrokerExchangeResult): readonly TenancyCanaryExch
     persist: () => 'warmup_root',
     roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
   })
-  recorder.record(hop)
+  recorder.record(hop, null)
   const evidence = { kind: 'recorded', factLog, recordedIds: new Set<string>() } as const
   return provePriorRunGrantsWithCustody(evidence, [{ exchangeId: 'prb' }], dir).priorRunGrants
 }

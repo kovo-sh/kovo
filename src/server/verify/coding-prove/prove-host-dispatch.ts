@@ -15,7 +15,11 @@ import { hopJarLineageOf } from '../../boundary/transport/broker-response-custod
 import { sendWithOriginDownResend } from './auto-armer/engine.ts'
 import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-custody.ts'
-import { resolveProveWire, sendChainDecoyFirst } from './prove-chain-ablation.ts'
+import {
+  ChainAblationNotSent,
+  resolveProveWire,
+  sendChainDecoyFirst,
+} from './prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -50,12 +54,12 @@ import {
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
 import {
   proveWireBodyHandleCarrier,
   proveWireBodyOf,
   proveWireBodyTranscript,
-  type ProveWireBody,
-} from './prove-wire-body.ts'
+} from './prove-recorded-wire-body.ts'
 import {
   roundHopQuiesceOf,
   yieldRoundSubspanHold,
@@ -97,7 +101,6 @@ import {
   hopDialOf,
   ROUND_DIAL,
   recordForkScope,
-  sendForkIsolatedDecoy,
   type HopDial,
   type HopDialSource,
 } from './prove-fork-universe.ts'
@@ -141,20 +144,19 @@ export async function dispatchPreparedExchange(
       core.targetOrigin,
       { ...prepared, authenticated },
       async d => {
+        // P5C: the decoy rides its hop's own dial; a forked twin's wire takes no extra hop.
+        if (prepared.dial.kind === 'fork' && prepared.dial.role !== 'probe')
+          throw new ChainAblationNotSent('fork_scope_unsupported')
         const decoy: PreparedExchange = {
           ...{ ...prepared, ...d, wireArm: 'chain_ablation_decoy' },
           secrets: NO_HOP_SECRETS,
         }
-        // P5C: inside a probe fork the decoy runs on its own replayed sibling fork (`prove-fork-universe.ts`).
-        const isolated = await sendForkIsolatedDecoy(core, state, decoy, async hop => {
-          const decoySent = await sendAdmittedExchange(core, state, hop, admission).catch(err => {
-            throw proveSendFailureOf(err, 'http')
-          })
-          admission = decoySent.admission
-          return decoySent.sent
+        const decoySent = await sendAdmittedExchange(core, state, decoy, admission).catch(err => {
+          throw proveSendFailureOf(err, 'http')
         })
-        const ledger: PreparedExchange = { ...isolated.decoy, persona: d.ledgerActor }
-        return recordPreparedExchange(core, state, ledger, isolated.sent).exchangeId
+        admission = decoySent.admission
+        const ledger: PreparedExchange = { ...decoy, persona: d.ledgerActor }
+        return recordPreparedExchange(core, state, ledger, decoySent.sent).exchangeId
       },
       (name, delta) => core.onCounter?.(name, delta),
     )
@@ -479,7 +481,7 @@ async function sendAdmittedExchange(
         },
         p.signal,
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
-        state.explore || p.wireArm === 'fork_replay'
+        state.explore
           ? undefined
           : p.wireArm === 'chain_ablation_decoy'
             ? chainAblationStamper
@@ -575,7 +577,7 @@ export function recordPreparedExchange(
     }),
   })
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
-  recordForkScope(state, committed.exchangeId, p, res.status)
+  recordForkScope(state, committed.exchangeId, p)
   if (wire.jarSnapshot) state.jarSnapshots.set(committed.exchangeId, wire.jarSnapshot)
   return committed
 }

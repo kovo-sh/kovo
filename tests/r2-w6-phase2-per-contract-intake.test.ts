@@ -46,6 +46,7 @@ const post = (oracle: string | null): BoardLeadPost => ({
   id: `post-${oracle}`,
   area: 'src',
   route: 'GET /api/docs/{id}',
+  routePath: null,
   oracle,
   text: 'claim',
 })
@@ -235,7 +236,7 @@ test('the live run threads the class from the sink and the store into the review
   ] as const)
     board({
       ...{ source: 'board_lead', workerId: 'w1', area: 'src', targetArea: null, mode: 'child' },
-      ...{ route, oracle, text: `claim ${oracle}` },
+      ...{ route, routePath: null, oracle, text: `claim ${oracle}` },
     })
 
   const cite = { path: 'src/docs.js', startLine: 1, endLine: 1, role: 'unguarded_path' }

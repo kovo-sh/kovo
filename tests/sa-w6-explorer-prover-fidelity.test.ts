@@ -313,7 +313,12 @@ describe('F-15: one operation key from the prover to the board', () => {
           ...NO_SOURCE_FACTS,
           approvedOrigins: [primary, second],
           routes: [{ origin: second, method: 'POST', pathTemplate: '/graphql' }],
-          boardLeads: [{ id: 'p1', area: 'src', route: OP_A, oracle: 'bola', text: 'No check.' }],
+          boardLeads: [
+            {
+              ...{ id: 'p1', area: 'src', route: OP_A, routePath: null },
+              ...{ oracle: 'bola', text: 'No check.' },
+            },
+          ],
         },
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),

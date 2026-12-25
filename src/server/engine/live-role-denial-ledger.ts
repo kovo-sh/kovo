@@ -169,15 +169,19 @@ export class LiveRoleDenialLedger {
   /** The ledgers of the forks this run's proof rounds dial: never merged into this (canonical) one. */
   readonly forks: ForkRoleDenialLedgers
 
-  constructor(opts: LiveRoleDenialLedgerOptions) {
+  /** `canonical`: the login identities a proof fork's ledger starts from (`null`: this is the run's canonical ledger). */
+  constructor(
+    opts: LiveRoleDenialLedgerOptions,
+    canonical: PersonaLoginIdentities<AliveEvent> | null = null,
+  ) {
     this.count = opts.count ?? (() => undefined)
     this.maxPairs = Math.min(opts.maxPairs ?? B.maxPairs, B.maxPairs)
     const truncated = () => this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
-    this.identities = new PersonaLoginIdentities(opts.custodyOf, truncated)
+    this.identities = new PersonaLoginIdentities(opts.custodyOf, truncated, canonical)
     this.windows = new LiveDenialAliveWindows(truncated)
     this.markup = new MarkupAliveObserver(k => this.identities.custodyFor(k), truncated)
     this.transcript = new SameOriginTranscriptLog(truncated)
-    this.forks = new ForkRoleDenialLedgers(() => new LiveRoleDenialLedger(opts))
+    this.forks = new ForkRoleDenialLedgers(() => new LiveRoleDenialLedger(opts, this.identities))
   }
 
   /** Host order stamp: read synchronously when a request is handed to the transport (feeds `dispatchedAfter`). */

@@ -54,7 +54,6 @@ import {
 } from './vm-rejection-scope.ts'
 import {
   buildProveSandboxGlobals,
-  normalizeProveByteHttpCall,
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
   type ProveScriptNote,
@@ -172,7 +171,7 @@ function scopeSessionEndingLogins(
   state.deferred.push(() => core.wire.endSession(plan.roundJar))
   if (plan.lifecycle.endingRole === 'revocationEvent') openSessionEndingShield(core, state)
   const boundKind = () => effectiveProveArgs(state.bindings)['revocationKind']
-  const send: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
+  const sendFn: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
     const hop = { persona, method: req.method, boundKind: boundKind() }
     const shared = temporalSharedSubjectPreWireRefusal(core, state, plan.lifecycle, hop)
     if (shared !== null) throw new ProveSandboxApiMisuseError(shared, SHARED_SUBJECT_USAGE)
@@ -186,8 +185,6 @@ function scopeSessionEndingLogins(
       custody,
     )
   }
-  const sendFn =
-    core.sendFn.byteBodies === true ? Object.assign(send, { byteBodies: true as const }) : send
   return { ...core, sendFn }
 }
 
@@ -296,7 +293,6 @@ export function openRoundSandbox(
   // Round teardown closes every websocket the round still holds (host cleanup, beside `afterEach`).
   state.deferred.push(() => closeRoundSockets(state))
 
-  const normalize = core.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
   const scriptFile = proveScriptFilenameOf(round)
   // C96 M2: a `kovo.*` entry's call site, captured synchronously before the gate queues work (presentation only).
   const frameAt = (site: ScriptCallCapture) => (recorded: RecordedRoundExchange) => {
@@ -336,11 +332,11 @@ export function openRoundSandbox(
   const http = (...args: unknown[]) => {
     const framed = frameAt(captureScriptCall(http, scriptFile, 'kovo.http'))
     // Inside a `kovo.sync` thunk the request is captured (sent at the barrier release), never sent here.
-    const captured = captureSyncArm(() => normalize(...args))
+    const captured = captureSyncArm(() => normalizeProveHttpCall(...args))
     if (captured !== null) return captured
     const cleanup = inAfterEachCleanup()
     return callGate(async () => {
-      const call = normalize(...args)
+      const call = normalizeProveHttpCall(...args)
       assertNoPostSyncSerialTwin(state, call)
       await readBeforeFirstArm(state, call)
       const on = cleanup
@@ -378,7 +374,7 @@ export function openRoundSandbox(
     core,
     state,
     scriptFile,
-    normalizeScoped: normalize,
+    normalizeScoped: normalizeProveHttpCall,
     frameAt,
     gate: op => callGate(op),
     cleanupWarnings,

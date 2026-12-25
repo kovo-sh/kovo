@@ -20,6 +20,24 @@ export function ambiguousProbeTagOf(
   return steps.length > 1 ? { kind: AMBIGUOUS_PROBE_TAG_CODE, steps } : null
 }
 
+/** Telemetry of a consumer that failed closed on an ambiguous {@link ProbeSlot}. */
+export const AMBIGUOUS_PROBE_SLOT_COUNTER = 'coding_prove.probe_slot.ambiguous'
+
+/** A round's probe slot by arity: a consumer names what `ambiguous` means for it, never the first match. */
+export type ProbeSlot<E> =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'one'; readonly probe: E }
+  | { readonly kind: 'ambiguous'; readonly tag: AmbiguousProbeTag }
+
+export function probeSlotOf<E extends { readonly roleTag?: string | undefined }>(
+  exchanges: readonly E[],
+): ProbeSlot<E> {
+  const tag = ambiguousProbeTagOf(exchanges)
+  if (tag !== null) return { kind: 'ambiguous', tag }
+  const probe = exchanges.find(e => e.roleTag === 'probe')
+  return probe === undefined ? { kind: 'none' } : { kind: 'one', probe }
+}
+
 /** Structured settlement rejection for an {@link AmbiguousProbeTag}. */
 export function ambiguousProbeTagRejection(
   ambiguous: AmbiguousProbeTag,

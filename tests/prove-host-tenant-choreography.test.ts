@@ -19,7 +19,7 @@ import {
   mapProveWireBodyText,
   proveWireBodyHandleCarrier,
   proveWireBodyRequestText,
-} from '../src/server/verify/coding-prove/prove-wire-body.ts'
+} from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {

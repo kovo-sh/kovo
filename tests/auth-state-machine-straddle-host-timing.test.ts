@@ -18,6 +18,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
+import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4183'
 const MEMBER = { authorization: 'Bearer member-strong-session-token-83' }
@@ -136,6 +137,7 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
     runId: 'run-bh83-auth-state-machine',
     targetOrigin: ORIGIN,
     kernel: createProveHostKernel(),
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
     evidence: {
       kind: 'recorded',
       factLog: { getExchange: (id: string) => facts.get(id) },

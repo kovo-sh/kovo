@@ -17,6 +17,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCli, type FoldPin } from '../scripts/check-plain-object-wire-keys.mts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
+import { NO_LIVE_LEASE } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { bindRootDocumentPage } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
@@ -69,6 +70,7 @@ describe('fulfillHeaders round-trips Object.prototype-named wire headers', () =>
       },
       () => undefined,
       () => [],
+      () => NO_LIVE_LEASE,
     )
     let headers: Record<string, string> | undefined
     const route: WireTapRoute = {

@@ -6,8 +6,8 @@
  * - `interactive_capture`: the operator-driven sign-in browser. Any admissible public HTTPS origin (SSO, CDNs,
  *   challenge widgets), local-lab loopback/plaintext only on operator-granted target origins, ScopePolicy denylist.
  * - `headless_refresh`: the unattended `storageState` refresher. Exactly the persona origins (+ `apex <-> www.`
- *   sibling) and approved IdP origins, intersected with the ScopePolicy; mutations only to IdP POST or an exact
- *   custody-manifest minter tuple.
+ *   sibling) and approved IdP origins, intersected with the ScopePolicy; mutations only to an exact custody-manifest
+ *   minter tuple, on the persona and IdP origins alike.
  * - `form_login`: the form/OIDC login browser. Exact allowlisted auth origins, read-only in-scope subresources; what it
  *   may write there is `form-login-write-guard.ts`'s to decide.
  * - `credential_fetch`: a direct credential request. HTTPS in-scope credential-scope hosts; loopback only when
@@ -407,8 +407,9 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
   const scope = effectiveScope
   /**
    * R3-H-3 / R4-H-3: ONLY `allowed` origins, enforcing scheme, `allowLocalLab`, ScopePolicy (`routeDenylist`), and
-   * blocking non-GET/HEAD mutations unless they POST to an approved IdP origin or match an exact custody-manifest
-   * `(origin, method, path)` minter tuple (no manifest admits no first-party mutation).
+   * blocking non-GET/HEAD mutations unless they match an exact custody-manifest `(origin, method, path)` minter tuple.
+   * Approving an IdP origin admits its reads, never its writes (a revoke or logout endpoint lives there too); no
+   * manifest admits no mutation.
    */
   const evaluateEgress = ({ origin, method, url }: AuthEgressRequest): EgressVerdict => {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
@@ -444,16 +445,13 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     ) {
       return ALLOWED
     }
-    const allowedMutation =
-      (upperMethod === 'POST' && idpOrigins.has(normalized)) ||
-      isRefreshRequestAllowed(custodyManifest, { method: upperMethod, url })
-    return allowedMutation
+    return isRefreshRequestAllowed(custodyManifest, { method: upperMethod, url })
       ? ALLOWED
       : {
           allowed: false,
           reason:
             `Browser session refresher blocked non-GET/HEAD method "${upperMethod}" to "${normalized}${url.pathname}" ` +
-            '(only approved IdP token endpoints or custody-manifest minters may accept mutations).',
+            '(only custody-manifest minters may accept mutations).',
         }
   }
   const isAllowed = (origin: string) => {

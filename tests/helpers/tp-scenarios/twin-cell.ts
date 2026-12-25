@@ -359,10 +359,7 @@ export async function executeTwinCell(
       onWireBodyRecorded: () => undefined,
     })
   }
-  const recording = bindRecordedEvidence(
-    factLog,
-    Object.assign(send, { byteBodies: true as const }),
-  )
+  const recording = bindRecordedEvidence(factLog, send)
   let prove: ProofScriptOutcome
   try {
     const host = createCodingProveHost({
@@ -372,7 +369,7 @@ export async function executeTwinCell(
       allowedOrigins: [origin],
       send: recording.send,
       personas: provePersonasOfGrant(grant),
-      kernelSnapshots: { kind: 'bound', ...taps },
+      kernelSnapshots: { kind: 'bound', ...taps, onDirectKernelEvaluated: () => undefined },
     })
     prove = await host.runProofScript(variant.proof(recipe))
   } finally {

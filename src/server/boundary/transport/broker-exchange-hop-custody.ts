@@ -291,8 +291,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     const { plane, method, address } = hop
     const { url } = s
     const forkDial = req.forkDial ?? null
-    const originRemap = grant.originRemap ?? null
-    const dial = brokerDialOf({ url, address, forkDial, originRemap })
+    const dial = brokerDialOf({ url, address, forkDial })
     const verdict = await this.authCustody.liveEgress
       .judgeOf(hop.runKey, req.egress.roundId)
       .judge({ kind: 'http_request', plane, method, url, dial }, hop.signal)

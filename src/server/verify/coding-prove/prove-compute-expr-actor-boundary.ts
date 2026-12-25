@@ -24,7 +24,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { declaredPersonaPrivilege, personaPrivilegeLookup } from './prove-persona-privilege.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 /** A declared lower-tier persona's host-dispatched verbatim replay of the challenge-B (store) request. */
 interface ComputeExprLowerReplay {

@@ -146,7 +146,7 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
     // The page write lands AFTER the readback (fact seq 3) and is closed by the visit recorder.
     const x = pageWrite('/api/reset')
     hop.bind(x)
-    const exchangeId = run.recorder.record(x)
+    const exchangeId = run.recorder.record(x, null)
     hop.settle()
     const fact = run.log.getExchange(exchangeId)!
     assert.ok(fact.seq > 2, 'the page write completed after the readback')
@@ -166,7 +166,7 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
     hop.onQuiesceAdmitted()
     const x = pageWrite('/api/reset')
     hop.bind(x)
-    run.recorder.record(x)
+    run.recorder.record(x, null)
     hop.settle()
     const proof = windowOf(run.log)
     assert.equal(proof.foreignMutationsInWindow, 0)

@@ -39,11 +39,12 @@ import {
   mintFormattedCanary,
 } from './db-plant-insert.ts'
 import {
+  type CellMode,
   columnSql,
   DbPlantProtocolError,
   existingRoots,
   type JsonRow,
-  num,
+  readFrom,
   type ReadMany,
   readSelectMany,
   rowKey,
@@ -51,8 +52,8 @@ import {
   scopeVerdict,
   type SelectSpec,
   singlePkOf as singlePk,
+  str,
   tableScanSpec,
-  tableSql,
   walkClosures,
 } from './db-plant-reads.ts'
 import { buildSchemaGraph } from './db-plant-schema-graph.ts'
@@ -87,8 +88,16 @@ export interface DbPlantExecutor {
   readonly readSession?: DbReadSessionSpawner
 }
 
+/**
+ * Where a foreign key points: a table of the graph, or none of it (`outside_graph`: another database's table, one the
+ * session may not read, a partition, a missing one). Its `refTable` then only names the target, and no walk follows it.
+ */
+export type DbFkScope = 'in_graph' | 'outside_graph'
+
 export interface DbForeignKey {
   readonly column: string
+  readonly target: DbFkScope
+  /** The referenced table's graph key; outside the graph, a name no table of it has. */
   readonly refTable: string
   /** Referenced column (sqlite's implicit parent-primary-key reference resolved to the parent PK column). */
   readonly refColumn: string
@@ -99,15 +108,18 @@ export interface DbForeignKey {
  * nothing (the engine never checks the others); with every component non-NULL the whole tuple names one parent row.
  */
 export interface DbCompositeForeignKey {
+  readonly target: DbFkScope
   readonly refTable: string
   readonly columns: readonly { readonly column: string; readonly refColumn: string }[]
 }
 
-/** How SQL addresses a table: its catalog name, under its schema when the engine has them (each quoted on its own). */
-export interface DbRelation {
-  readonly schema: string | null
-  readonly name: string
-}
+/**
+ * How SQL addresses a table: its catalog name, under its schema when the engine has them (each quoted on its own). Every
+ * row a `partitioned` (Postgres) table answers with is stored in its partitions; a `plain` table is read for its own.
+ */
+export type DbRelation =
+  | { readonly kind: 'plain'; readonly schema: string | null; readonly name: string }
+  | { readonly kind: 'partitioned'; readonly schema: string; readonly name: string }
 
 export interface DbTableSchema {
   readonly relation: DbRelation
@@ -120,6 +132,8 @@ export interface DbTableSchema {
   readonly compositeForeignKeys: readonly DbCompositeForeignKey[]
   /** Key columns (in key order) of every non-primary UNIQUE index / constraint over plain columns. */
   readonly uniqueKeys: readonly (readonly string[])[]
+  /** The `DbSchemaGraph.unreadableTables` a foreign key of which references this table: rows no read can see. */
+  readonly unreadableReferrers: readonly string[]
 }
 
 /**
@@ -138,13 +152,18 @@ export type DbValueClass =
   | 'enum'
   | 'other'
 
+/**
+ * How SQL reads a column's cells: as `text`, a raw-byte type (`BINARY` / `BLOB` / `bytea`) as lowercase hex
+ * (`bytes_hex`), or each cell by its own storage class (`by_storage_class`: SQLite, whose declared types bind no cell).
+ */
+export type DbCellForm = 'text' | 'bytes_hex' | 'by_storage_class'
+
 export interface DbColumnSchema {
   readonly declaredType: string
   readonly valueClass: DbValueClass
   /** Declared character length (null: unbounded / not declared). */
   readonly maxLength: number | null
-  /** The catalog types the column as raw bytes (`BINARY` / `BLOB` / `bytea`): SQL reads it as lowercase hex. */
-  readonly binary: boolean
+  readonly form: DbCellForm
   /** How a fresh row's INSERT fills it (`DbColumnFill`). */
   readonly fill: DbColumnFill
 }
@@ -160,6 +179,11 @@ export interface DbSchemaGraph {
   readonly engine: DbEngine
   /** By graph key: the table's name, or `schema.table` outside the Postgres session's own schema. */
   readonly tables: ReadonlyMap<string, DbTableSchema>
+  /**
+   * Graph keys of the tables the catalog names but the session may not read whole, never in `tables`: a read of named
+   * tables works without them, a claim over every row of the database refuses (`unreadableTablesOf`).
+   */
+  readonly unreadableTables: ReadonlySet<string>
 }
 
 /** A row addressed by its single-column primary-key value (text form, as the catalog renders it). */
@@ -291,6 +315,11 @@ export interface DbPlant {
   /** Batched whole-table scans: one outcome per request, every row of each table. */
   scanRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
+   * `scanRows` for hashing alone (`db-row-digest-stream.ts`): each cell tells its storage class and exact bytes apart
+   * (`Dialect.digestCell`), so it is no key, canary or value any other read would match.
+   */
+  scanDigestRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
+  /**
    * Runs `body` over a view of this port whose every read rides ONE `REPEATABLE READ READ ONLY` transaction, so reads
    * of several tables never straddle a concurrent write (`SqlClient.readSnapshot`). The view refuses writes and is
    * dead once `body` settles. Rejects when the transaction cannot be opened.
@@ -342,16 +371,20 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
 
   /** Every read of the port: any number of `SelectSpec`s in as few engine execs as the ceilings allow. */
   const read: ReadMany = async (specs, signal) =>
-    readSelectMany(d, state.schema ?? (await introspect(signal)), specs, query, signal)
+    readSelectMany(d, state.schema ?? (await introspect(signal)), specs, query, signal, 'text')
 
   /** The catalog reads this engine release runs. */
   const catalogReads = async (signal: AbortSignal): Promise<typeof d.introspection> => {
     if (d.olderCatalog === null) return d.introspection
     const [row] = await query(d.olderCatalog.probe, 'catalog_version', signal)
     if (row === undefined) throw new DbPlantProtocolError('catalog_version: expected one row')
-    return num(row, 'current', 'catalog_version') === 1
-      ? d.introspection
-      : d.olderCatalog.introspection
+    const version = str(row, 'version', 'catalog_version')
+    const [major, minor] = version.split('.').map(Number)
+    if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor))
+      throw new DbPlantProtocolError(`catalog_version: ${JSON.stringify(version)} is no version`)
+    const [sinceMajor, sinceMinor] = d.olderCatalog.currentSince
+    const current = major! > sinceMajor || (major === sinceMajor && minor! >= sinceMinor)
+    return current ? d.introspection : d.olderCatalog.introspection
   }
 
   const introspect = async (signal: AbortSignal): Promise<DbSchemaGraph> => {
@@ -433,7 +466,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     const pk = singlePk(graph, cell.table)!
     await write(
       [
-        `UPDATE ${tableSql(d, graph, cell.table)} SET ${d.ident(cell.column)} = ${canaryCellSql(d, format, plaintext)} ` +
+        `UPDATE ${readFrom(d, graph, cell.table)} SET ${d.ident(cell.column)} = ${canaryCellSql(d, format, plaintext)} ` +
           `WHERE ${d.equals(columnSql(d, graph, cell.table, pk), cell.pk)}`,
       ],
       signal,
@@ -485,7 +518,6 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
   const selectRows = async (
     reqs: readonly DbRowSelect[],
     signal: AbortSignal,
-    scans: readonly DbTableScan[] = [],
   ): Promise<DbRowSelectOutcome[]> => {
     const graph = state.schema ?? (await introspect(signal))
     const staged = reqs.map((req): DbRowSelectOutcome | SelectSpec => {
@@ -496,10 +528,29 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       const { keyColumn, key, columns } = req
       return { table: req.table, keyColumns: [keyColumn], keys: [key], columns, match: 'exact' }
     })
-    staged.push(...scans.map(req => tableScanSpec(graph, req)))
+    return selected(graph, staged, 'text', signal)
+  }
+
+  /** The staged reads' outcomes, aligned: a refusal as is, every spec's rows from ONE batched read. */
+  const selected = async (
+    graph: DbSchemaGraph,
+    staged: readonly (DbRowSelectOutcome | SelectSpec)[],
+    cellMode: CellMode,
+    signal: AbortSignal,
+  ): Promise<DbRowSelectOutcome[]> => {
     const specs = staged.filter((s): s is SelectSpec => !('kind' in s))
-    const rows = await read(specs, signal)
+    const rows = await readSelectMany(d, graph, specs, query, signal, cellMode)
     return staged.map(s => ('kind' in s ? s : { kind: 'rows', rows: rows[specs.indexOf(s)]! }))
+  }
+
+  const scan = async (
+    reqs: readonly DbTableScan[],
+    cellMode: CellMode,
+    signal: AbortSignal,
+  ): Promise<DbRowSelectOutcome[]> => {
+    const graph = state.schema ?? (await introspect(signal))
+    const staged = reqs.map(req => tableScanSpec(graph, req))
+    return selected(graph, staged, cellMode, signal)
   }
 
   return {
@@ -514,8 +565,9 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     readback,
     lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),
     lookupContainingKeys: (reqs, signal) => keyLookups(reqs, 'contains', signal),
-    selectRows: (reqs, signal) => selectRows(reqs, signal),
-    scanRows: (reqs, signal) => selectRows([], signal, reqs),
+    selectRows,
+    scanRows: (reqs, signal) => scan(reqs, 'text', signal),
+    scanDigestRows: (reqs, signal) => scan(reqs, 'digest', signal),
     readSnapshot: (signal, body) =>
       client.readSnapshot(signal, run => {
         // A snapshot asked of a view is the one it already rides.
@@ -547,7 +599,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
         rows.map((r, at) => {
           const cell = (column: string): string => columnSql(d, graph, r.table, column)
           const where = `${d.equals(cell(specs[at]!.keyColumns[0]!), r.pk)} AND ${d.equals(cell(r.column), r.plaintext)}`
-          return `DELETE FROM ${tableSql(d, graph, r.table)} WHERE ${where}`
+          return `DELETE FROM ${readFrom(d, graph, r.table)} WHERE ${where}`
         }),
         signal,
       )

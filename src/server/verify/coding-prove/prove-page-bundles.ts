@@ -25,8 +25,10 @@ import { createContext, Script } from 'node:vm'
 import { isRegExp } from 'node:util/types'
 import ts from 'typescript-v6'
 
-import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
-import type { CapturedResponseBody } from '../../boundary/transport/broker-captured-body.ts'
+import {
+  type CapturedResponseBody,
+  readCompleteBrokerBody,
+} from '../../boundary/transport/broker-response-custody.ts'
 import type { PageBundleArchive, PageBundleFile } from '../../core/ports/kovo-scan-runtime.ts'
 import { decodeHtmlAndNumericEntities } from '../../proof-kernel/reflection.ts'
 import { htmlAttributeOf, htmlTokens, type HtmlToken } from '../../core/http/html-wire-codec.ts'

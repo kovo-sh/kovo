@@ -160,7 +160,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
   const spies = { aliveSends: 0, anonControls: 0, kernelEvals: 0 }
   const counters = new Map<string, number>()
   let exchanges: RecordedProveExchange[] = []
-  const deps: ProveRbacSettlementDeps = {
+  const deps: Omit<ProveRbacSettlementDeps, 'sealEnvelope'> = {
     kernel: createProveHostKernel(),
     personas,
     personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
@@ -175,6 +175,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
       onProjectorSettled: () => undefined,
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
     },
     onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
     hostOrder: sequentialRoundHostOrder(() => exchanges),

@@ -17,9 +17,9 @@ import {
   takeVisitDispatchSpan,
   type BrowserDispatchSpan,
 } from '../boundary/browser/wire-tap-dispatch-span.ts'
-import { takeVisitRawCustody } from '../boundary/browser/wire-tap-raw-custody.ts'
+import type { VisitExchangeSink } from '../boundary/browser/wire-tap-page-response.ts'
 import type { BrokerExchangeResult, Grant } from '../boundary/transport/broker.ts'
-import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-text.ts'
+import { octetFaithfulResponseBody } from '../boundary/transport/broker-response-custody.ts'
 import type { SeamCounter } from '../core/ports/run-graph.ts'
 import type { ExchangeOriginKind } from '../evidence-provenance.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
@@ -62,7 +62,7 @@ const BROWSER_DISPATCH_UNADMITTED_COUNTER =
 
 export interface BrowserVisitRecorder {
   /** `bindLiveSeamBrowser`'s `onExchange`: persist, stamp in the fact log, feed the ledger; returns the exchange id. */
-  record(exchange: BrokerExchangeResult): string
+  readonly record: VisitExchangeSink
   /** Visits dropped from the ledger as unattested (no wire-tap fingerprint or no host fact-log stamp); each cuts its origin. */
   readonly dropped: number
 }
@@ -81,15 +81,14 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
       return dispatch
     })
   return {
-    record(x) {
+    record(x, raw) {
       const span = takeVisitDispatchSpan(x)
       const dispatch = span ? opened.get(span) : undefined
       const exchangeId = deps.persist(x)
       const credKey = x.personaHandle,
         pRec = credKey ? grant.personas?.get(credKey) : undefined
       const requestBody = x.reqBody?.text ?? null
-      // Pre-redaction wire bytes + headers for host custody only; `persist(x)` keeps the redacted projection.
-      const raw = takeVisitRawCustody(x)
+      // `raw`: pre-redaction wire bytes + headers for host custody only; `persist(x)` keeps the redacted projection.
       const traceBody = raw?.body ?? x.body,
         traceHeaders = { ...(raw?.headers ?? x.respHeaders), ...bodyTruncatedMark(x) }
       const factBody = octetFaithfulResponseBody(x) ?? traceBody

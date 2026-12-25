@@ -76,7 +76,7 @@ function labHost(mount: LabFsSentinelMount) {
     targetOrigin: 'http://127.0.0.1:9',
     personas: [],
     fsSentinels: labFsSentinelPortOf(mount, 'unused'),
-    send: Object.assign(send, { byteBodies: true as const }),
+    send: send,
   })
   return { host, sent }
 }

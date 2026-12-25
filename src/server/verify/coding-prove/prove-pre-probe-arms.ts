@@ -55,7 +55,8 @@ import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
-import { mapProveWireBodyText, type ProveWireBody } from './prove-wire-body.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
+import { mapProveWireBodyText } from './prove-recorded-wire-body.ts'
 import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
 
 /** The resolved (handles substituted, scope pinned) probe hop, before it reaches the wire. */

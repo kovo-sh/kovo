@@ -48,6 +48,7 @@ const postOf = (oracle: string | null): BoardLeadPost => ({
   id: 'post-1',
   area: 'src/keys',
   route: `POST ${ROTATE}`,
+  routePath: null,
   oracle,
   text: 'The key filter is concatenated into the query.',
 })

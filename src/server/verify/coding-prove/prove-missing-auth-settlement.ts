@@ -28,6 +28,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
 import {
   confirmedSettlement,
@@ -110,7 +111,8 @@ function anonymousCreateClaimOf({
       return assertNever(core.evidence, 'ProveEvidenceBinding')
   }
   const { factLog, recordedIds } = core.evidence
-  const recorded = state.exchanges.filter(e => recordedIds.has(e.exchangeId))
+  const round = sealRoundEnvelope(core, state)
+  const recorded = round.exchanges.filter(e => recordedIds.has(e.exchangeId))
   if (recorded.length === 0)
     return gap(
       'evidence_not_in_fact_log',
@@ -129,7 +131,7 @@ function anonymousCreateClaimOf({
     ...(control ? { controlId: control.exchangeId } : {}),
     ...(probe ? { probeId: probe.exchangeId } : {}),
     ...(probe ? { target: { method: probe.method, pathAndQuery: probe.pathAndQuery } } : {}),
-    hostMints: state.canaries.map(c => c.plaintext),
+    hostMints: round.canaries.map(c => c.plaintext),
   }
   return {
     ...{ kind: 'sealed', differential, probe },

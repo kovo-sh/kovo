@@ -24,6 +24,7 @@ import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import { AMBIGUOUS_PROBE_SLOT_COUNTER, probeSlotOf } from './prove-probe-tag.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
 import {
   planRoleOrderMirrors,
@@ -31,7 +32,6 @@ import {
   type AliveProbeRequest,
   type ReplayHop,
 } from './prove-rbac-witness-plumbing.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 const WITNESS_BROKER = 'coding_prove.rbac.witness_broker'
@@ -91,14 +91,17 @@ async function brokeredRead(
 /**
  * The round's probe when it is a replayable read by `credKey` (only then may that principal's prior denials be replayed
  * and mirrored), as its exact replay hop: the probe's non-credential framing (`probeAnonReplayHeaders`) and body.
+ * Several tagged probes name no one request to replay: `null`, so no replay or mirror is ever sent.
  */
 function readProbeHopOf(
   core: ProveHostCore,
   state: RoundState,
   credKey: string,
 ): { readonly exchangeId: string; readonly hop: ReplayHop } | null {
-  const probe: RecordedProveExchange | undefined = state.exchanges.find(e => e.roleTag === 'probe')
-  if (probe === undefined) return null
+  const slot = probeSlotOf(state.exchanges)
+  if (slot.kind === 'ambiguous') core.onCounter?.(AMBIGUOUS_PROBE_SLOT_COUNTER)
+  if (slot.kind !== 'one') return null
+  const { probe } = slot
   if (probe.actorPersona.trim().toLowerCase() !== credKey.trim().toLowerCase()) return null
   const read = replayableReadOf(probe)
   if (read.kind !== 'replayable') return null

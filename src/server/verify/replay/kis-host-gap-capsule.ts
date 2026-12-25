@@ -2,7 +2,8 @@
  * `custody: 'host_gap'` Kernel-Input Snapshot codec: a proof round the HOST rejected before any kernel oracle ran (an
  * unarmed write, a missing arm). It seals the round's recorded wire facts under the route's oracle name and the host's
  * own reject code, and carries no kernel input: `evaluateSnapshot` answers `null` for it and `check-kis-flips` counts it
- * apart, so a host gap can never read as a kernel veto shift.
+ * apart, so a host gap can never read as a kernel veto shift. A codec-less kernel's rejection that can still carry a
+ * review lead has no replayable input either and is sealed the same way (`seam-role-witness-port.ts`).
  *
  * One constructor for both directions: the reader rebuilds a persisted row through {@link captureHostGapSnapshot}, so a
  * row in any other shape (a confirmation, a kernel body beside the tag, an uncited probe) is refused, never coerced.

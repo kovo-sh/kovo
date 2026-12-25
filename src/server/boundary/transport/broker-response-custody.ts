@@ -1,6 +1,6 @@
 /**
- * Broker response custody (council `c54` M1/M3, Seam Edge E1): lossless redacted binary body custody and the
- * header-ceiling truncation signal. `projectExchangeResult` (`broker-exchange-projection.ts`) is the single caller that
+ * Broker response custody (council `c54` M1/M3, Seam Edge E1): lossless redacted binary body custody, the
+ * complete-or-truncated view of a captured body, its octet-faithful text, and the header-ceiling truncation signal. `projectExchangeResult` (`broker-exchange-projection.ts`) is the single caller that
  * projects the Wave-0 reader fields (`rawBytes`, `locationCount`, `headerTruncated`) onto `BrokerExchangeResult`.
  */
 import { createHash } from 'node:crypto'
@@ -20,7 +20,7 @@ import { type NamedSecret, redactHeaders } from '../../redact.ts'
 import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { REDACTION_SENTINEL_RE } from '../custody/derived.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
-import type { BrokerExchangeResult } from './broker-types.ts'
+import type { BrokerExchangeResult, RawHttpResponse } from './broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
 import {
@@ -373,4 +373,89 @@ export function emitBinaryCustodyEvents(
     // Telemetry sink failures (closed storage) must never fail the already-settled exchange.
     void err
   }
+}
+
+/** A brokered response body: the whole text, or the prefix of a capture the broker cut at its ceiling. */
+export type CapturedResponseBody =
+  | { readonly kind: 'complete'; readonly text: string }
+  | { readonly kind: 'truncated'; readonly prefix: string }
+
+/**
+ * Narrow a brokered capture (exchange result, raw host capture or transport `RawHttpResponse`) onto
+ * {@link CapturedResponseBody}: the broker's `bodyTruncated` cut flag selects `truncated`; an absent body is empty text.
+ * A consumer that treats a body as WHOLE (absence of a value, "sanitized", drift, digests) must narrow
+ * `kind === 'complete'` first, so a broker-cut prefix can never read as a complete response.
+ */
+export function readCompleteBrokerBody({
+  body = '',
+  bodyTruncated,
+}: Pick<RawHttpResponse, 'body' | 'bodyTruncated'>): CapturedResponseBody {
+  return bodyTruncated === true
+    ? { kind: 'truncated', prefix: body }
+    : { kind: 'complete', text: body }
+}
+
+/**
+ * The captured text of a brokered body for a consumer that knowingly takes a cut prefix (session custody, jar capture,
+ * a recorded plane that stamps the reserved cut mark beside it). Whole-body consumers switch on `kind` instead.
+ */
+export function capturedBodyText(body: CapturedResponseBody): string {
+  switch (body.kind) {
+    case 'complete':
+      return body.text
+    case 'truncated':
+      return body.prefix
+    default:
+      return assertNever(body)
+  }
+}
+
+/** RFC 3629 strict: the byte length of the well-formed UTF-8 sequence at `i`, `0` when ill-formed (overlong, surrogate, > U+10FFFF, cut). */
+function wellFormedLength(b: Uint8Array, i: number): number {
+  const b0 = b[i]!
+  if (b0 < 0x80) return 1
+  const cont = (k: number, lo = 0x80, hi = 0xbf): boolean =>
+    i + k < b.length && b[i + k]! >= lo && b[i + k]! <= hi
+  if (b0 >= 0xc2 && b0 <= 0xdf) return cont(1) ? 2 : 0
+  if (b0 >= 0xe0 && b0 <= 0xef) {
+    const ok = cont(1, b0 === 0xe0 ? 0xa0 : 0x80, b0 === 0xed ? 0x9f : 0xbf) && cont(2)
+    return ok ? 3 : 0
+  }
+  if (b0 >= 0xf0 && b0 <= 0xf4) {
+    const ok = cont(1, b0 === 0xf0 ? 0x90 : 0x80, b0 === 0xf4 ? 0x8f : 0xbf) && cont(2) && cont(3)
+    return ok ? 4 : 0
+  }
+  return 0
+}
+
+const SUBSTITUTE_OCTET = 0x3f
+
+function octetFaithfulText(bytes: Uint8Array): string {
+  const out = Buffer.allocUnsafe(bytes.length)
+  for (let i = 0; i < bytes.length;) {
+    const n = wellFormedLength(bytes, i)
+    if (n === 0) out[i++] = SUBSTITUTE_OCTET
+    else {
+      out.set(bytes.subarray(i, i + n), i)
+      i += n
+    }
+  }
+  return out.toString('utf8')
+}
+
+/**
+ * The octet-faithful text of a broker exchange's clean binary body (`rawResponseBodyBase64`: the exact captured bytes,
+ * attested secret-free by {@link projectResponseBodyCustody}), the host fact log's raw body; `null` for a UTF-8 /
+ * secret-scrubbed body (no exact bytes: the broker's text stays the record).
+ *
+ * WHATWG UTF-8 decoding turns an ill-formed sequence into U+FFFD (3 bytes), so a COMPLETE binary download would no longer
+ * match its `Content-Length` (`declared_length_mismatch`, a blind body). Here each octet of an ill-formed sequence is ONE
+ * `?` and everything else is verbatim: the UTF-8 length IS the captured octet count, a cut capture's included. U+FFFD and
+ * `?` are both non-word separators, so no token is joined or split differently than by the broker's decode.
+ */
+export function octetFaithfulResponseBody(res: {
+  readonly rawResponseBodyBase64?: string | undefined
+}): string | null {
+  const b64 = res.rawResponseBodyBase64
+  return b64 === undefined ? null : octetFaithfulText(Buffer.from(b64, 'base64'))
 }

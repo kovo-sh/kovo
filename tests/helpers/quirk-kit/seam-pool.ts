@@ -39,9 +39,8 @@ import { join } from 'node:path'
 import { duplexPair, type Duplex } from 'node:stream'
 import { parseRawHeadersNullProto } from '../../../src/server/boundary/egress/gateway-headers.ts'
 import {
-  bindRawWirePath,
+  originFormOf,
   rawHeaderCustody,
-  rawWirePathOf,
   readCappedResponseBody,
 } from '../../../src/server/boundary/egress/gateway-http1.ts'
 import type { Transport } from '../../../src/server/boundary/transport/broker.ts'
@@ -281,10 +280,6 @@ function inProcessExchange(
   const method = options?.method ?? 'GET'
   const cap = Math.min(options?.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)
   const readBody = options?.readBody ?? false
-  const wireUrl =
-    options?.rawPath && rawWirePathOf(url) === undefined
-      ? bindRawWirePath(new URL(url.href), options.rawPath)
-      : url
   return new Promise<RawHttpResponse>((resolve, reject) => {
     const [client, served] = duplexPair()
     let done = false
@@ -300,7 +295,7 @@ function inProcessExchange(
       {
         createConnection: () => client,
         method,
-        path: rawWirePathOf(wireUrl) ?? `${url.pathname}${url.search}`,
+        path: originFormOf(url, options?.rawPath),
         headers: wireHeaders(url, options?.headers ?? {}, options?.body),
         signal,
       },

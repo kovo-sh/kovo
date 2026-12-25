@@ -42,7 +42,7 @@ import {
   redemptionLineageOf,
 } from './prove-redemption-leaf-paths.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 /**
  * A host replay of an anchor arm: only a script anonymous call of the same operation sent AFTER the anchor stands in

@@ -1,7 +1,7 @@
 /**
  * `egress_exfil` custody builder (`layer: verify`, synchronous, zero sends): the round's recorded transcript beside the
- * OOB callbacks the host already drained (`preparations/egress-exfil.ts`) -> the `egress_exfil` projector -> the
- * untouched kernel, relayed verbatim. Two modes share the arms, the drain and the relay:
+ * OOB callbacks the host already drained (`preparations/egress-exfil.ts`) -> the untouched kernel assessor of the mode
+ * through `judgeKernelWithKis`, relayed verbatim. Two modes share the arms, the drain and the relay:
  *   - cross-principal (`assessEgressExfil`): b's `role:'victimSetup'` stores an owner canary, then a's `role:'control'`
  *     (silent twin) and `role:'probe'` each carry exactly one round `oobCanary` token;
  *   - `fs_sentinel_egress` (`assessSentinelEgress`; Audit 12 unlock 2): the round's freshly planted
@@ -13,17 +13,14 @@
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { hasRecordedRequestPlane, type HostExchangeFact } from '../../../../host-fact-log.ts'
+import { assessEgressExfil, assessSentinelEgress } from '../../../../kernel/index.ts'
 import { assertNever } from '../../../../run-status.ts'
 import {
   oobRoundDrainReject,
   type OobRoundDrain,
   type OobRoundDrainIncomplete,
 } from '../../oob-round-drain.ts'
-import type {
-  PreparedSettlementContext,
-  ProjectorSettlementContext,
-} from '../../oracle-module-contract.ts'
-import type { EgressRoundInput, EgressVerdict } from '../../oracles/egress_exfil.projector.ts'
+import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints-nonauthz.ts'
 import {
   evidenceFactLog,
@@ -49,7 +46,7 @@ import {
   egressHitsOf,
   egressTranscriptOf,
 } from '../../support/outbound-canary-assembly.ts'
-import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** The mode whose watched secret is the round's host-planted fs sentinel. */
 const FS_SENTINEL_EGRESS_MODE = 'fs_sentinel_egress'
@@ -58,6 +55,19 @@ const STAGE = 'egress_exfil'
 /** The closed watch and every round callback of the drained round, or why the drain did not complete. */
 export type EgressDrain = OobRoundDrain<{ readonly observedUntilMs: number }, null>
 type Drained = Exclude<EgressDrain, OobRoundDrainIncomplete>
+
+/** One settled round: the owner canary another principal exported, or the host-planted sentinel the target sent out. */
+type EgressRoundInput =
+  | {
+      readonly mode: 'cross_principal'
+      readonly round: Parameters<typeof assessEgressExfil>[0]
+    }
+  | {
+      readonly mode: typeof FS_SENTINEL_EGRESS_MODE
+      readonly round: Parameters<typeof assessSentinelEgress>[0]
+    }
+
+type EgressVerdict = ReturnType<typeof assessEgressExfil> | ReturnType<typeof assessSentinelEgress>
 
 type Fact = Readonly<HostExchangeFact>
 interface BoundArm {
@@ -235,42 +245,50 @@ function sentinelRoundOf(
   }
 }
 
-export const settle = settleThroughProjector(STAGE, custodyOf)
+/** The untouched kernel assessor of the round's mode. */
+function assess(input: EgressRoundInput): EgressVerdict {
+  switch (input.mode) {
+    case 'cross_principal':
+      return assessEgressExfil(input.round)
+    case FS_SENTINEL_EGRESS_MODE:
+      return assessSentinelEgress(input.round)
+    default:
+      return assertNever(input, 'egress_exfil mode')
+  }
+}
 
-function custodyOf(ctx: PreparedSettlementContext): LiveCustody<EgressRoundInput, EgressVerdict> {
+export const settle: ProjectorSettle = ctx => {
   const { core, state, input, prepared } = ctx
   const no = (code: string, why: string, path: string | undefined): RoundExecutionResult =>
     rejectedSettlement(path, code, `${why} ${resolveOracleRoute(STAGE)?.note ?? ''}`, STAGE)
   const pathTemplate = inferPathTemplate(input, state)
   const round = egressRoundOf(ctx)
-  if (round.kind === 'gap')
-    return { kind: 'settled', result: no(round.code, round.why, pathTemplate) }
+  if (round.kind === 'gap') return no(round.code, round.why, pathTemplate)
   if (prepared.kind !== 'oob_drain')
     throw new Error(`egress_exfil settled without its drained callbacks (${prepared.kind})`)
   const { drain } = prepared
-  if (drain.kind !== 'drained')
-    return { kind: 'settled', result: no(...oobRoundDrainReject(drain), pathTemplate) }
-  const custody = round.inputOf(drain)
+  if (drain.kind !== 'drained') return no(...oobRoundDrainReject(drain), pathTemplate)
+  const sealed = round.inputOf(drain)
+  const { verdict } = judgeKernelWithKis(core, {
+    family: STAGE,
+    evaluate: () => assess(sealed),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: [round.probe.exchangeId] }),
+  })
   const counter =
-    custody.mode === FS_SENTINEL_EGRESS_MODE ? 'egress_exfil.fs_sentinel' : 'egress_exfil'
-  return {
-    kind: 'sealed',
-    custody,
-    relay: verdict => {
-      core.onCounter?.(`coding_prove.${counter}.${verdict.confirmed ? 'confirmed' : verdict.code}`)
-      const path = normalizePathTemplate(round.probe.path)
-      if (!verdict.confirmed)
-        return no(
-          machineCode('egress_exfil_rejected', verdict.code),
-          `${verdict.reason} Round callbacks: ${drain.callbacks.length}.`,
-          path,
-        )
-      return confirmedSettlement(verdict, path, 'confirmed', {
-        ...{ oracle: STAGE, mode: verdict.kind, ...provenSecretOf(verdict) },
-        exchangeIds: [...round.cited, verdict.controlExchangeId, verdict.probeExchangeId],
-      })
-    },
-  }
+    sealed.mode === FS_SENTINEL_EGRESS_MODE ? 'egress_exfil.fs_sentinel' : 'egress_exfil'
+  core.onCounter?.(`coding_prove.${counter}.${verdict.confirmed ? 'confirmed' : verdict.code}`)
+  const path = normalizePathTemplate(round.probe.path)
+  if (!verdict.confirmed)
+    return no(
+      machineCode('egress_exfil_rejected', verdict.code),
+      `${verdict.reason} Round callbacks: ${drain.callbacks.length}.`,
+      path,
+    )
+  return confirmedSettlement(verdict, path, 'confirmed', {
+    ...{ oracle: STAGE, mode: verdict.kind, ...provenSecretOf(verdict) },
+    exchangeIds: [...round.cited, verdict.controlExchangeId, verdict.probeExchangeId],
+  })
 }
 
 /** The secret a confirmation proves left the target (digest only) and the class its kind settles. */

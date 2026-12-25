@@ -7,6 +7,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 240,
   personas: 'any',
   route: ['xff_ratelimit_bypass', 'missing_authentication', 'auth_bypass'],

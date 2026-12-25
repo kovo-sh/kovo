@@ -178,6 +178,7 @@ async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
             onProjectorSettled: () => undefined,
             onCausalProofEvaluated: () => undefined,
             onScenarioOracleEvaluated: () => undefined,
+            onDirectKernelEvaluated: () => undefined,
           }
         : { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: () => {},

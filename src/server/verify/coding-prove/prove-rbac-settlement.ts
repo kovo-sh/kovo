@@ -72,6 +72,7 @@ import {
   refusedThenDoneNote,
   settleRefusedThenDone,
   type RbacRefusedThenDone,
+  type RbacRefusedThenDoneDeps,
 } from './prove-rbac-refused-then-done.ts'
 import { isTenantWideDenial, RBAC_PROBE_DENIED } from './prove-rbac-refusal-class.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -108,6 +109,8 @@ export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
     window: readonly RecordedProveExchange[],
     mode: 'read' | 'write',
   ) => ProveQuiesceWindow
+  /** The round as one refused-then-done judgment reads it, sealed on that judgment's own counters. */
+  readonly sealEnvelope: RbacRefusedThenDoneDeps['sealEnvelope']
   /** BH83: the round's host event-order stamps of an exchange (kernel readback windows / chronology compare them). */
   readonly hostOrder: (exchangeId: string) => HostOrderFields
   /**

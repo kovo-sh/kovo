@@ -95,14 +95,21 @@ const exampleOf = (witness: Witness): string => {
   return m.exampleScript
 }
 
-async function proveOn(t: T, twin: Twin, witness: Witness, script = exampleOf(witness)) {
+async function proveRun(t: T, twin: Twin, witness: Witness, script = exampleOf(witness)) {
   const rt = await createSeamScanRuntime({
     target: await startSquatApp(t, twin),
     personas: PERSONAS,
   })
   t.after(() => rt.dispose())
-  return rt.kernel.runProofScript({ oracle: 'tenancy_handle_squat', mode: witness, script })
+  const out = await rt.kernel.runProofScript({
+    oracle: 'tenancy_handle_squat',
+    mode: witness,
+    script,
+  })
+  return { out, counters: rt.counters() }
 }
+
+const proveOn = async (...args: Parameters<typeof proveRun>) => (await proveRun(...args)).out
 
 describe('tenancy_handle_squat prove-host settlement', () => {
   it('routes as a tenancy-settled bola route with both witness modes', () => {
@@ -128,9 +135,13 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     })
 
     it(`${witness}: the tenant-scoped clean twin rejects (0 FP)`, async t => {
-      const out = await proveOn(t, 'clean', witness)
+      const { out, counters } = await proveRun(t, 'clean', witness)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, CLEAN_REJECT[witness], JSON.stringify(out))
+      // The kernel judged this round, so its rejection is never sealed as a host gap.
+      assert.ok((counters['kis.direct.tenancy_handle_squat_evaluated'] ?? 0) > 0)
+      assert.equal(counters['kis.host_gap.kernel_sealed'], 1)
+      assert.equal(counters['kis.host_gap.captured'] ?? 0, 0)
     })
   }
 

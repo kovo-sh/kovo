@@ -146,6 +146,7 @@ const post = (id: string, oracle: string | null, route = 'GET /api/docs/{id}'): 
   id,
   area: 'src',
   route,
+  routePath: null,
   oracle,
   text: `claim ${id}`,
 })
@@ -407,6 +408,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
     targetArea: null,
     mode: 'child',
     route: 'GET /api/docs/{id}',
+    routePath: null,
     oracle: 'bola',
     text: 'The read has no owner check.',
   })

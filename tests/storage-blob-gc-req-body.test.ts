@@ -336,7 +336,7 @@ test('live-seam browser onExchange persists visit write exchanges with their req
         const write = await sendLab(broker, g, 'POST', '/items', formBody)
         const read = await sendLab(broker, g, 'GET', '/items')
         visitExchangeIds = [write, read]
-          .map(ex => req.onExchange?.(ex))
+          .map(ex => req.onExchange?.(ex, null))
           .filter(id => typeof id === 'string')
         return visitResult(req.origin)
       },

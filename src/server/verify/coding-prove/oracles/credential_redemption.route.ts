@@ -9,6 +9,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',
+  anonControlPolicy: 'host_role_legs',
+  preProbeIntent: 'none',
 }
 
 /** Universal `kovo-run --prove` candidate: Never a universal candidate: explicit `--prove credential_redemption`. */

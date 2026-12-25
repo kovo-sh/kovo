@@ -10,6 +10,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
   effectPlane: 'state',
+  anonControlPolicy: 'host_replay',
+  preProbeIntent: 'none',
 }
 
 /**

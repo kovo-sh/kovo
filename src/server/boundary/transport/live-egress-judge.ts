@@ -49,7 +49,6 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import { isCrossSiteVirtualHost } from '../egress/gateway-virtual-upstream.ts'
-import type { GrantLoopbackOriginRemap } from './broker-origin-remap.ts'
 import { normalizeRunKey, type PublicAddress } from './broker-types.ts'
 import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 
@@ -112,24 +111,21 @@ function liveOriginOf(
 
 /**
  * Where a broker hop is dialed. A fork dial covers its own canonical origin alone: a redirect that leaves it (another
- * spelling of the loopback host included) is dialed live, as the origin remap leaves it.
+ * spelling of the loopback host included) is dialed live, as `broker-fork-dial.ts` leaves it.
  */
 export function brokerDialOf(hop: {
   readonly url: URL
   readonly address: PublicAddress
   readonly forkDial: RuntimeForkDial | null
-  readonly originRemap: GrantLoopbackOriginRemap | null
 }): EgressDialTarget {
-  const { url, address, forkDial, originRemap } = hop
+  const { url, address, forkDial } = hop
   if (forkDial !== null && url.origin === forkDial.canonicalOrigin)
     return { kind: 'fork', forkId: forkDial.forkId }
-  const remapped = originRemap !== null && url.origin === originRemap.logicalOrigin
-  const dialed = remapped ? new URL(originRemap.physicalOrigin) : url
   return {
     kind: 'pinned',
-    origin: dialed.origin,
-    address: remapped ? originRemap.physicalAddress.address : address.address,
-    port: Number(portOf(dialed)),
+    origin: url.origin,
+    address: address.address,
+    port: Number(portOf(url)),
   }
 }
 

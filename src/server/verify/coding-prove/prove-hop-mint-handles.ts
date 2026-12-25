@@ -10,7 +10,7 @@
 import type { ProveRawWire } from './prove-chain-ablation.ts'
 import { extractHandles, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { proveWireBodyHandleCarrier } from './prove-wire-body.ts'
+import { proveWireBodyHandleCarrier } from './prove-recorded-wire-body.ts'
 
 const STALE_HANDLE_USAGE =
   "const h = kovo.mint('victimCanary') // mint inside this script: every round re-runs it and mints fresh handles"

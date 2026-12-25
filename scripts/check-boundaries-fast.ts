@@ -102,10 +102,9 @@ export const PER_FILE_MAX_NON_LITERAL_REGEXP: Readonly<Record<string, number>> =
 export const EGRESS_CALL_ALLOWLIST: Readonly<Record<string, number>> = Object.freeze({
   'src/server/egress-gateway.ts': Number.POSITIVE_INFINITY,
   'src/server/boundary/egress/spi.ts': Number.POSITIVE_INFINITY,
-  'src/server/broker.ts': Number.POSITIVE_INFINITY,
+  'src/server/broker.ts': 1,
   'src/server/runtime/llm/provider.ts': 1,
   'src/server/runtime/llm/provider-fetch-transport.ts': 1,
-  'src/server/persona-auth.ts': Number.POSITIVE_INFINITY,
   'src/server/verify-rpc.ts': 0,
   'src/server/app/update-check.ts': 1,
   'src/server/app/rpc/lab.ts': 1,
@@ -116,8 +115,6 @@ export const EGRESS_CALL_ALLOWLIST: Readonly<Record<string, number>> = Object.fr
 export const LOOPBACK_PROXY_ALLOWLIST: readonly string[] = Object.freeze([
   'src/server/egress-gateway.ts',
   'src/server/boundary/egress/spi.ts',
-  'src/server/persona-auth.ts',
-  'src/server/browser-session-auth.ts',
   'src/server/scoped-browser.ts',
 ])
 

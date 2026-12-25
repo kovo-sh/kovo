@@ -12,6 +12,9 @@
  *  4. Admission: `warmSourceFacts` + `warmEligibility` pick warm vs isolated and the env-profile / repo-guard affinity.
  *  5. Runner e2e: warm by default, trap hits re-run isolated (authoritative), a warm-only failure is a
  *     WARM_FALLBACK_RED isolated re-run, never a silent green.
+ *  6. Base re-run parity: under the gate's long `TMPDIR`, a gate-isolated file and a scoped (`--files`) file get the
+ *     same short sandbox. The fleet orphan reaper covers older branches' `/tmp/kf-*` (processes and leftover dirs);
+ *     run dirs are covered in `test-sandbox-lifetime.test.ts`.
  */
 import assert from 'node:assert/strict'
 import {
@@ -21,6 +24,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -37,6 +41,7 @@ import {
   warmEligibility,
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
+import { reapLocalOrphans } from '../scripts/lib/pool-orphan-reaper.mts'
 import { buildHermeticTestEnv, parseTapOutput, tracerImports } from '../scripts/runtime-profile.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -375,6 +380,99 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       /ISOLATION_REQUIRED tests\/chdir\.test\.ts: process\.chdir; routed to isolated execution/,
     )
     assert.match(res.stderr, /WARM_FALLBACK_RED tests\/warm-only-red\.test\.ts: warm failed/)
+  })
+
+  test('a long TMPDIR gives gate-isolated and scoped files the same short sandbox; a nested AF_UNIX socket binds', async t => {
+    const dir = makeTempDir(t, 'kovo-parity-')
+    const root = join(dir, 'root')
+    const longTmp = join(dir, 'long-scratch-root-like-the-one-worker-gate-exports')
+    mkdirSync(join(root, 'tests'), { recursive: true })
+    mkdirSync(longTmp)
+    for (const d of ['scripts', 'node_modules', 'src'])
+      symlinkSync(join(REPO_ROOT, d), join(root, d), 'dir')
+    const log = join(dir, 'seen.jsonl')
+    writeFileSync(
+      join(root, 'tests/sock.test.ts'),
+      `// ${HDR}: pinned to its own process
+import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+test('binds', async () => {
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify([tmpdir(), ${PENV}.KOVO_STATE_DIR]) + '\\n')
+  const lab = join(mkdtempSync(join(tmpdir(), 'kovo-multirun-lab-')), 'tmp')
+  mkdirSync(lab)
+  const server = createServer()
+  await new Promise((res, rej) => {
+    server.once('error', rej)
+    server.listen(join(mkdtempSync(join(lab, 'kovo-lab-proxy-')), 'sink.sock'), res)
+  })
+  await new Promise(res => server.close(res))
+})
+`,
+    )
+    const quarantine = join(dir, 'QUARANTINE.json')
+    writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
+    const env = {
+      ...process.env,
+      TMPDIR: longTmp,
+      KOVO_TMPDIR: longTmp,
+      KOVO_FAST_TEST_TIMINGS: '0',
+      KOVO_FAST_TEST_COMPILE_CACHE: '0',
+      KOVO_NO_FLAKE_RETRY: '1',
+      KOVO_CACHE_DIR: join(dir, 'kovo-cache'),
+    }
+    const runner = join(root, 'scripts/run-fast-tests.sh')
+    const gateArgs = ['--suites-only', '--json', '--tests-dir', join(root, 'tests')]
+    const opts = { cwd: root, env, signal: t.signal }
+    for (const args of [
+      [runner, ...gateArgs, '--quarantine', quarantine],
+      [runner, '--files', 'tests/sock.test.ts'],
+    ]) {
+      const res = await spawnAsync(t, 'bash', args, opts)
+      assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+    }
+    const seen = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as [string, string])
+    assert.equal(seen.length, 2, 'one run per runner')
+    for (const [i, prefix] of ['kf', 'ks'].entries()) {
+      const [tmp, state] = seen[i] as [string, string]
+      assert.match(tmp, new RegExp(`^/tmp/kr-\\w{6}/${prefix}-\\w+/t$`))
+      assert.equal(state, join(tmp, '..', 's'), 'the state root shares the sandbox')
+      assert.equal(existsSync(join(tmp, '..')), false, 'the sandbox is removed after the file')
+    }
+  })
+
+  test('the orphan reaper covers /tmp/kf-* processes and stale dirs, never fresh ones', async t => {
+    const dir = makeTempDir(t, 'kovo-reap-')
+    const [bin, tmp] = [join(dir, 'bin'), join(dir, 'tmp')]
+    mkdirSync(bin)
+    const old = new Date(Date.now() - 3 * 3600_000)
+    for (const name of ['kf-stale1', 'kf-fresh1', 'other-1']) {
+      mkdirSync(join(tmp, name, 't'), { recursive: true })
+      if (name !== 'kf-fresh1') utimesSync(join(tmp, name), old, old)
+    }
+    // Host boundary only: `ps` starts one aged and one young runner stand-in (reaped with the script's process group),
+    // `find` searches the fixture dir in place of `/tmp`.
+    const shim = (name: string, body: string) =>
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    const row = (age: number) =>
+      `sleep 60 >/dev/null 2>&1 &\necho "$! ${age} node --test-reporter-destination=/tmp/kf-abc123/r.tap"`
+    shim('ps', `${row(2000)}\n${row(60)}`)
+    shim('find', `[ "$1" = /tmp ] || exit 9\nshift\nPATH="\${PATH#*:}" exec find '${tmp}' "$@"`)
+    const said: string[] = []
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+    const run = (script: string) =>
+      spawnAsync(t, '/bin/sh', ['-c', script], { cwd: dir, env, signal: t.signal })
+    await reapLocalOrphans('local', run, line => said.push(line))
+    assert.deepEqual(said, ['[pool-scheduler] ORPHAN_KF_REAPED node=local count=1'])
+    assert.deepEqual(
+      ['kf-stale1', 'kf-fresh1', 'other-1'].map(n => existsSync(join(tmp, n))),
+      [false, true, true],
+    )
   })
 })
 

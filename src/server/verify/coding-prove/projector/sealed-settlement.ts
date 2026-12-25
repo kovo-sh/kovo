@@ -11,12 +11,11 @@
  * Fail closed: an expected confirmation no sealed judgment backs is never sealed, and a live verdict that disagrees with
  * its expected one throws (the judge read something that was not sealed), so preparation can never settle a round.
  */
-import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { openSettlementTap, tapSettlement } from '../prove-settlement-tenancy-tap.ts'
+import type { JudgePort } from './kernel-kis-judge.ts'
 
-/** All a judge may reach: the pure kernel, the run's KIS tap and its counters (never the wire). */
-export type JudgePort = Pick<ProveHostCore, 'kernel' | 'kernelSnapshots' | 'onCounter'>
+export type { JudgePort } from './kernel-kis-judge.ts'
 
 /** The verdict a planned result stands for, under the port the calling judge runs on. */
 type VerdictOf = (earlier: RoundExecutionResult) => RoundExecutionResult

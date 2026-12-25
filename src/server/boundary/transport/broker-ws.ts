@@ -595,8 +595,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         const custody = wsRoundCustodyOf(req.custody)
         const judge = this.authCustody.liveEgress.judgeOf(wsScopeRunKey, custody.roundId)
         const { forkDial } = custody
-        const originRemap = grant.originRemap ?? null
-        const dial = brokerDialOf({ url, address: chosen, forkDial, originRemap })
+        const dial = brokerDialOf({ url, address: chosen, forkDial })
         const planned = [...sendMessages, ...gqlFrames].map(message => {
           const { opcode, data } = outboundFrameOf(message)
           return { opcode, payload: data }

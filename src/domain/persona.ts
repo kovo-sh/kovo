@@ -121,6 +121,12 @@ export type MailSignIn = (typeof mailSignIns)[number]
 /** The name a login persona types into the sign-in field. */
 const personaSignInNames = ['email', 'username'] as const
 
+/**
+ * How a JSON login persona renews its session at `refreshUrl`: the RFC 6749 §6 form grant, a JSON `refresh_token` body,
+ * or the session's own cookies with no body. Declared, never probed: a refresh token may be single-use.
+ */
+const personaRefreshGrantKinds = ['rfc6749_form', 'json_body', 'cookie_only'] as const
+
 const personaLoginConfigFields = z.object({
   adapter: z.preprocess(
     raw => canonicalPersonaLoginAdapter(raw) ?? raw,
@@ -158,6 +164,8 @@ const personaLoginConfigFields = z.object({
   // Optional M2 session-hardening knobs (URLs/paths only — never tokens).
   refreshUrl: personaLoginUrl.optional(),
   refreshTokenJsonPath: z.string().trim().min(1).max(160).optional(),
+  // The one wire format `refreshUrl` is sent (absent: `json_body`).
+  refreshGrantKind: z.enum(personaRefreshGrantKinds).optional(),
   csrfPrefetchUrl: personaLoginUrl.optional(),
   // Optional browser_session verification & IdP allowlist hints (origins/paths only — never tokens).
   verifyOrigin: scopedAssetOrigin.optional(),
@@ -166,7 +174,7 @@ const personaLoginConfigFields = z.object({
   // Optional non-secret JSON login body fields (e.g. tenant selector for multi-membership personas);
   // the email/password fields always win and can never be overridden by these.
   extraBodyFields: z
-    .record(z.string().trim().min(1).max(64), z.string().trim().max(512))
+    .record(z.string().trim().min(1).max(64), z.union([z.string().trim().max(512), z.boolean()]))
     .optional(),
 })
 
@@ -184,6 +192,13 @@ export const personaLoginConfigSchema = personaLoginConfigFields.superRefine((va
       path: ['signInVia'],
       message:
         'Only a browser sign-in can go through the lab sign-in provider or a mailed link or code.',
+    })
+  }
+  if (val.refreshGrantKind !== undefined && val.refreshUrl === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['refreshGrantKind'],
+      message: 'A refresh grant kind needs the refresh URL it is sent to.',
     })
   }
   const byMail = isMailSignIn(val.signInVia)

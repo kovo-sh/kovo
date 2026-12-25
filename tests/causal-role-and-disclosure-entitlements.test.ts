@@ -411,6 +411,7 @@ function round(steps: readonly Step[], roles: Readonly<Record<string, string>> =
       kind: 'bound',
       onCausalProofEvaluated: (r: CausalProofRequest) => taps.push(r),
       onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
     },
     onCounter: () => undefined,
   } as unknown as ProveHostCore

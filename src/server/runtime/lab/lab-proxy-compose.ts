@@ -320,7 +320,8 @@ export function assertLabNamedVolumesUnshared(services: readonly LabServiceSpec[
  * Structural primary-service choice (no image, port or service-name tables): the only service, else the one listening
  * on the operator-pinned `internalPort`. Otherwise the dependency sinks (no other service `depends_on` them, so a
  * depended-on backing store is never the target): the only one, else the only one built from the repo, else the only
- * one listening on a port. A surviving tie fails closed: the operator pins `internalPort`, the lab never guesses.
+ * one listening on a port. A surviving tie fails closed: the lab never guesses. A pin only selects a service that
+ * declares its port, so the remedy names both halves (the declaration and the pin).
  */
 export function choosePrimaryService(
   services: readonly LabServiceSpec[],
@@ -348,8 +349,12 @@ export function choosePrimaryService(
   if (chosen === undefined) {
     throw new LabBootError(
       'LAB_PRIMARY_SERVICE_AMBIGUOUS',
-      `lab services ${pool.map(s => `"${s.name}"`).join(', ')} could each be the target: set labConfig.internalPort ` +
-        'to the port the application listens on.',
+      `lab services ${pool.map(s => `"${s.name}"`).join(', ')} could each be the target` +
+        (pinned === undefined
+          ? ''
+          : ` and labConfig.internalPort ${pinned} is not the declared port of exactly one service`) +
+        ': declare the application port on exactly one service (first compose `expose:` entry, or ' +
+        '`internalPort` in labConfig.services) and set labConfig.internalPort to that port.',
     )
   }
   return chosen

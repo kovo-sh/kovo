@@ -14,9 +14,11 @@ import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
+  capturedBodyText,
   emitBinaryCustodyEvents,
   headersExceedCeiling,
   projectResponseBodyCustody,
+  readCompleteBrokerBody,
   responseBodyCaptureProjection,
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
@@ -38,7 +40,6 @@ import {
   normalizeRunKey,
 } from './broker-types.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
-import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
 import type { Grant } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { JarLineage, WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'

@@ -6,7 +6,6 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
@@ -258,26 +257,6 @@ export function toOutcomeOracleExchange(ex: RecordedRoundExchange): ComputeExprE
     pathAndQuery: ex.pathAndQuery,
     requestJson: ex.requestJson,
     responseJson: ex.responseJson,
-  }
-}
-
-/**
- * Kernel fact view of a round exchange (raw recorded wire, host persona / tenant / role stamps, host order on
- * `axis`); an anonymous hop carries no actor or tenant, and the kernel decodes the raw request body itself. Callers project the
- * broker credential first (`withAttestedCredential`).
- */
-export function roundFactOf(ex: RecordedRoundExchange, axis: RoundOrderAxis): RawFactExchangeInput {
-  const anonymous = ex.actorPersona === 'anonymous'
-  return {
-    ...kernelWireCoreOf(ex, RECORDED_MASKED),
-    pathAndQuery: ex.pathAndQuery,
-    actorPersona: anonymous ? null : ex.actorPersona,
-    tenant: anonymous ? null : ex.actorTenant,
-    role: ex.actorRole,
-    attestedAuthHeaders: ex.wireRequest?.hostAddedHeaders ?? null,
-    requestBody: ex.requestBody ?? null,
-    responseJson: ex.responseJson,
-    ...kernelOrderOf(axis, ex.exchangeId),
   }
 }
 

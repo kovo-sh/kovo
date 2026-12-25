@@ -98,6 +98,13 @@ export function attachedSameSite({
   }
 }
 
+const partitionOf = (
+  cookie: Pick<PersonaCookieRecord, 'partitioned' | 'partitionKey'>,
+): CustodyCookie['partition'] =>
+  cookie.partitionKey !== undefined
+    ? { kind: 'keyed', topLevelSite: cookie.partitionKey }
+    : { kind: cookie.partitioned === true ? 'declared' : 'none' }
+
 export function custodyCookieOfRecord(cookie: PersonaCookieRecord): CustodyCookie {
   return {
     name: cookie.name,
@@ -107,7 +114,7 @@ export function custodyCookieOfRecord(cookie: PersonaCookieRecord): CustodyCooki
     secure: cookie.secure === true,
     httpOnly: cookie.httpOnly === true,
     sameSite: sameSiteOf(cookie),
-    partition: cookie.partitioned === true ? { kind: 'declared' } : { kind: 'none' },
+    partition: partitionOf(cookie),
     lifetime: lifetimeOf(epochMs(cookie.expires)),
   }
 }
@@ -124,6 +131,7 @@ export function recordOfCustodyCookie(cookie: CustodyCookie): PersonaCookieRecor
     ...(sameSite !== undefined ? { sameSite } : {}),
     ...(cookie.sameSite.kind === 'wire_attested' ? { issuedSameSite: cookie.sameSite.issued } : {}),
     ...(cookie.partition.kind !== 'none' ? { partitioned: true } : {}),
+    ...(cookie.partition.kind === 'keyed' ? { partitionKey: cookie.partition.topLevelSite } : {}),
     ...(cookie.lifetime.kind === 'until' ? { expires: cookie.lifetime.at } : {}),
   }
 }
@@ -132,10 +140,6 @@ function custodyCookieOfPlaywright(cookie: PlaywrightStorageCookie): CustodyCook
   const record = custodyCookieOfRecord({ ...cookie, expires: 0 })
   return {
     ...record,
-    partition:
-      cookie.partitionKey !== undefined
-        ? { kind: 'keyed', topLevelSite: cookie.partitionKey }
-        : record.partition,
     lifetime: lifetimeOf(wireSecondsToEpochMs(cookie.expires)),
   }
 }

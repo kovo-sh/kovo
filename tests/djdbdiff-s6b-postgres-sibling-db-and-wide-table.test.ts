@@ -51,6 +51,7 @@ function maxCallArgs(sql: string): number {
 const sqliteOfPostgres = (sql: string): string =>
   sql
     .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
+    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
     .replaceAll('json_agg((json_build_object(', 'json_agg(json_build_object(')
     .replaceAll(')::jsonb || json_build_object(', ', ')
     .replaceAll(')::jsonb)::json)', '))')
@@ -113,7 +114,7 @@ function pgExec(pg: PgServer): DbPlantExecutor {
       if (sql.includes("contype = 'f'")) return '[]'
       if (sql.includes("contype = 'p'"))
         return JSON.stringify(database === 'app_default' ? [{ t: 'wide', c: 'id', seq: 1 }] : [])
-      if (sql.includes('information_schema.columns')) return JSON.stringify(columnsOf(database))
+      if (sql.includes('attisdropped')) return JSON.stringify(columnsOf(database))
       const db = new DatabaseSync(pg.files.get(database)!)
       try {
         return String(Object.values(db.prepare(sqliteOfPostgres(sql)).get() ?? {})[0] ?? '')

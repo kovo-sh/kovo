@@ -57,6 +57,7 @@ interface Step {
   readonly status: number
   readonly body?: unknown
   readonly response: unknown
+  readonly location?: string
   readonly role?: string
 }
 
@@ -84,7 +85,10 @@ function exchange(s: Step, seq: number): RecordedProveExchange {
     requestBody: body,
     requestJson: s.body,
     status: s.status,
-    responseHeaders: { 'content-type': 'application/json' },
+    responseHeaders: {
+      'content-type': 'application/json',
+      ...(s.location === undefined ? {} : { location: s.location }),
+    },
     responseBody: JSON.stringify(s.response),
     responseJson: s.response,
     actorPersona: s.who,
@@ -127,6 +131,10 @@ interface Twin {
   readonly probeCarriesMint?: boolean
   /** The owner create's status (default `201`; a refused setup never landed the canary). */
   readonly setupStatus?: number
+  /** The owner create answers a redirect here (its body then names nothing). */
+  readonly setupLocation?: string
+  /** An owner setup attempt before the create, answered by a redirect here. */
+  readonly bouncedAttemptTo?: string
 }
 
 /**
@@ -135,7 +143,12 @@ interface Twin {
  */
 async function settle(t: Twin) {
   const served = t.probeStatus < 300
+  const bounced = (location: string): Step => ({
+    ...{ id: 'attempt', who: 'owner', method: 'POST', path: '/api/requests', status: 302 },
+    ...{ body: { note: 'draft' }, response: {}, role: 'victimSetup', location },
+  })
   const steps: Step[] = [
+    ...(t.bouncedAttemptTo === undefined ? [] : [bounced(t.bouncedAttemptTo)]),
     {
       id: 'create',
       who: 'owner',
@@ -143,8 +156,9 @@ async function settle(t: Twin) {
       path: '/api/requests',
       status: t.setupStatus ?? 201,
       body: { note: CANARY },
-      response: BASE,
+      response: t.setupLocation === undefined ? BASE : {},
       role: 'victimSetup',
+      ...(t.setupLocation === undefined ? {} : { location: t.setupLocation }),
     },
     read('before', {}, 'beforeRead'),
     approve('anon', 'anonymous', t.anonStatus ?? 401, 'anon'),
@@ -244,6 +258,39 @@ describe('PULSE4: an owner victimCanary beside an HTTP victimSetup settles canar
     })
     assert.equal(settled.kind, 'not_applicable')
     assert.equal(captured.length, 0)
+  })
+
+  test('a PRG victimSetup is an accepted create; its clean twins never confirm (0 FP)', async () => {
+    const prg = { setupStatus: 303, setupLocation: ITEM, mints: ['victimCanary'] } as const
+    const { settled } = await settle({ ...prg, probeStatus: 200 })
+    assert.ok(settled.kind === 'settled', settled.kind)
+    assert.equal(settled.result.confirmed, true, JSON.stringify(settled.result))
+    for (const twin of [{ probeStatus: 403 }, { probeStatus: 200, anonStatus: 200 }]) {
+      const clean = (await settle({ ...prg, ...twin })).settled
+      assert.ok(clean.kind === 'settled', clean.kind)
+      assert.equal(clean.result.confirmed, false)
+    }
+  })
+
+  test('a victimSetup bounced to a login page is refused (not_applicable)', async () => {
+    const { settled } = await settle({
+      ...{ probeStatus: 200, setupStatus: 303, setupLocation: '/login', mints: ['victimCanary'] },
+    })
+    assert.equal(settled.kind, 'not_applicable')
+  })
+
+  test('a login-bounced attempt beside the served create is no second setup; a PRG one is', async () => {
+    const mints = ['victimCanary'] as const
+    const login = (await settle({ probeStatus: 200, mints, bouncedAttemptTo: '/login' })).settled
+    assert.ok(login.kind === 'settled', login.kind)
+    assert.equal(login.result.confirmed, true, JSON.stringify(login.result))
+    const clean = (await settle({ probeStatus: 403, mints, bouncedAttemptTo: '/login' })).settled
+    assert.ok(clean.kind === 'settled', clean.kind)
+    assert.equal(clean.result.confirmed, false)
+    const prg = await settle({ probeStatus: 200, mints, bouncedAttemptTo: '/api/requests/rq-0' })
+    assert.ok(prg.settled.kind === 'settled', prg.settled.kind)
+    assert.equal(prg.settled.result.confirmed, false)
+    assert.ok(prg.counters.includes('coding_prove.causal_write.unarmed.victim_setup_ambiguous'))
   })
 
   test('a refused victimSetup (non-2xx) keeps the legacy setup diagnostics (not_applicable)', async () => {

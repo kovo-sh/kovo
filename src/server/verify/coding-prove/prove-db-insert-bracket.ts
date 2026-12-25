@@ -48,6 +48,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -155,7 +156,7 @@ export async function armDbInsertBracket(
   const dispatch = hostPreProbeArmDispatch(core, state, 'round', ROUND_DIAL)
   const ledger = state.dbRowSnapshots
   /**
-   * Replay `ex`'s resolved wire request (its transport-set content type and body) as `persona`, credentials stripped
+   * Replay `ex`'s resolved wire request (its content type and body, a multipart / binary one byte for byte) as `persona`, credentials stripped
    * (a persona's are the broker's), each bracket member its own demand per `tag`.
    */
   const send = async (tag: string, ex: RecordedProveExchange, persona: string) => {
@@ -171,6 +172,7 @@ export async function armDbInsertBracket(
         url,
         headers: scriptAnonReplayHeaders(core, ex.actorPersona, ex.requestHeaders),
         ...(body === undefined ? {} : { body }),
+        ...replayProveWireBody(ex),
         role: `db_insert_${tag}`,
       },
       demandKey: `db_insert\0${tag}\0${ledger.epochId}`,

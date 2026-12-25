@@ -174,10 +174,7 @@ export function createSeamRoundCustody(
   }
   return {
     runtime: broker.runtime,
-    send: Object.assign(
-      send,
-      (proveSend as { byteBodies?: true }).byteBodies ? { byteBodies: true as const } : {},
-    ),
+    send,
     sendWebsocket: seamWebsocketPort(st, leases),
     browser: seamBrowserBinding(st, leases),
     endSession,

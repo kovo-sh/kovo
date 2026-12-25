@@ -5,8 +5,11 @@
  * differs. Every check, `GET` or `POST`, is judged here.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { capturedBodyText, readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
-import type { CapturedResponseBody } from '../transport/broker-captured-body.ts'
+import {
+  capturedBodyText,
+  type CapturedResponseBody,
+  readCompleteBrokerBody,
+} from '../transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import { stableAuthDocument } from './session-liveness.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'

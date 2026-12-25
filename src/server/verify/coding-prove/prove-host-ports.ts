@@ -205,7 +205,7 @@ export function bindRecordedEvidence(
     }
   }
   return {
-    send: send.byteBodies === true ? Object.assign(recording, { byteBodies: true }) : recording,
+    send: recording,
     evidence: { kind: 'recorded', factLog, recordedIds },
     websocket,
   }

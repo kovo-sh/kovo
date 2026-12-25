@@ -1,6 +1,6 @@
 /**
  * DJBLH W1-A1 projector parity, fixture shard A: the direct families no corpus pin array replays yet
- * (`anti_abuse_parity`, `xff_ratelimit_bypass`, `signed_url_upload_policy`, `identity_binding`,
+ * (`anti_abuse_parity`, `signed_url_upload_policy`, `identity_binding`,
  * `auth_state_machine`) settle through their `oracles/<family>.projector.ts` to exactly the verdict the incumbent
  * kernel call returns, on the incumbent suites' own vulnerable cases and clean twins (builders copied from
  * `kernel-m6b-anti-abuse-parity`, `kern-modern-saas-oracles`, `kernel-m6a-k4-identity-binding` and
@@ -22,8 +22,6 @@ import {
   type MintedCanaryInput,
   type RawFactExchangeInput,
   type SignedUrlUploadPolicyInput,
-  type XffRateLimitBypassInput,
-  type XffRateLimitExchange,
 } from '../src/server/kernel/index.ts'
 import type {
   AuthStateMachineClaim,
@@ -138,53 +136,11 @@ function antiAbuseCases(): FixtureCase<AntiAbuseParityInput>[] {
   ]
 }
 
-// --- xff_ratelimit_bypass + signed_url_upload_policy (`kern-modern-saas-oracles.test.ts`) ---
+// --- signed_url_upload_policy (`kern-modern-saas-oracles.test.ts`) ---
 const HIGH_ENTROPY_SIG = '8f3a9c2e7b41d0f6a82c5e91b37d4f20a6c8e1f4b9d2a5c7e0f3b6a9d1c4e7f2'
 const NOW_MS = Date.UTC(2026, 5, 1, 12, 0, 0)
 const VALID_ISO_DATE = '20260601T115500Z'
 const witness = (id: string) => createHostVerifiedExchangeWitness(id, 'broker_transcript')
-
-function xffCases(): FixtureCase<XffRateLimitBypassInput>[] {
-  const rl = (remaining: string, reset: string) => ({
-    'RateLimit-Limit': '10',
-    'RateLimit-Remaining': remaining,
-    'RateLimit-Reset': reset,
-  })
-  const spoofHeaders = { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.100.77' }
-  const x = (id: string, ts: number, responseHeaders: Record<string, string>, spoof = false) =>
-    ({
-      hostWitness: witness(id),
-      origin: 'https://api.example.test',
-      method: 'POST',
-      path: '/api/auth/login',
-      status: 401,
-      ts: NOW_MS + ts,
-      actor: 'anon',
-      credentialFingerprint: 'a'.repeat(64),
-      requestBodyHash: '11111111111111111111111111111111',
-      egressIp: '203.0.113.5',
-      requestHeaders: spoof ? spoofHeaders : { 'content-type': 'application/json' },
-      responseHeaders,
-    }) satisfies XffRateLimitExchange
-  const input = (followUpRemaining: string): XffRateLimitBypassInput => ({
-    baseline: [
-      x('ex-b1', 0, rl('9', '60')),
-      x('ex-b2', 1000, rl('8', '59')),
-      x('ex-b3', 2000, rl('7', '58')),
-    ],
-    spoofed: x('ex-sp1', 3000, rl('9', '60'), true),
-    spoofedFollowUp: x('ex-sp2', 4000, rl(followUpRemaining, '59'), true),
-    postSpoofControl: x('ex-ctrl', 5000, rl('6', '55')),
-  })
-  return [
-    tp('xff spoofed bucket resets and decrements consistently', input('8')),
-    fp(
-      'xff multi-replica inconsistent follow-up decrement',
-      input('6'),
-      'xff_spoof_followup_inconsistent_decrement',
-    ),
-  ]
-}
 
 function signedUrlCases(): FixtureCase<SignedUrlUploadPolicyInput>[] {
   const ANON = {
@@ -419,8 +375,6 @@ function authStateMachineCases(): FixtureCase<AuthStateMachineInput>[] {
 describe('DJBLH W1-A1 direct projector parity (incumbent suite fixtures, shard A)', () => {
   test('anti_abuse_parity', () =>
     fixtureParity('anti_abuse_parity', antiAbuseCases(), evaluateAntiAbuseParity))
-  test('xff_ratelimit_bypass', () =>
-    fixtureParity('xff_ratelimit_bypass', xffCases(), i => kernel.evaluateXffRateLimitBypass(i)))
   test('signed_url_upload_policy', () =>
     fixtureParity('signed_url_upload_policy', signedUrlCases(), i =>
       kernel.evaluateSignedUrlUploadPolicy(i),

@@ -7,6 +7,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 220,
   personas: 'any',
   route: ['blind_exec_sentinel', 'blind_exec_sentinel', 'rce'],

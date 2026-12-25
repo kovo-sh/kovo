@@ -41,15 +41,6 @@
         ]
       }
     ],
-    "src/server/boundary/auth/persona-auth-probe.ts": [
-      {
-        "symbol": "lowercaseHeaders",
-        "binding": "out",
-        "uses": [
-          "out[k.toLowerCase()] ="
-        ]
-      }
-    ],
     "src/server/boundary/browser/har-scratch-sink.ts": [
       {
         "symbol": "scrubHeaders",
@@ -234,18 +225,6 @@
         "binding": "structuralHeaders",
         "uses": [
           "structuralHeaders[lower] ="
-        ]
-      }
-    ],
-    "src/server/boundary/transport/broker-origin-remap.ts": [
-      {
-        "symbol": "GrantLoopbackOriginRemap.#requestHeaders",
-        "binding": "out",
-        "uses": [
-          "out[name] =",
-          "out[name] =",
-          "out[name] =",
-          "out[name] ="
         ]
       }
     ],

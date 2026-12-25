@@ -42,6 +42,7 @@ interface BoardSourceLeadColumns {
   readonly source: string
   readonly area: string
   readonly route: string | null
+  readonly routePath: string | null
   readonly oracle: string | null
   readonly rawBody: string
 }
@@ -52,6 +53,8 @@ export interface StoredBoardLead {
   readonly id: string
   readonly area: string
   readonly route: string | null
+  /** The path as posted, ids unfolded; `null`: posted by `route` alone, or before the column existed. */
+  readonly routePath: string | null
   readonly oracle: string | null
   readonly text: string
 }
@@ -67,12 +70,13 @@ export function writeBoardSourceLead(
     value === null ? null : redact(value, secrets)
   client
     .prepare(
-      'UPDATE board_messages SET source = ?, area = ?, route = ?, oracle = ?, raw_body = ? WHERE id = ?',
+      'UPDATE board_messages SET source = ?, area = ?, route = ?, route_path = ?, oracle = ?, raw_body = ? WHERE id = ?',
     )
     .run(
       lead.source,
       clean(lead.area),
       clean(lead.route),
+      clean(lead.routePath),
       clean(lead.oracle),
       clean(lead.rawBody),
       messageId,
@@ -85,6 +89,7 @@ const boardLeadCodec: RowCodec<StoredBoardLead> = {
     id: sqlText,
     area: sqlText,
     route: sqlNullable(sqlText),
+    routePath: sqlNullable(sqlText),
     oracle: sqlNullable(sqlText),
     text: sqlText,
   },
@@ -96,7 +101,7 @@ export function listStoredBoardLeads(client: DatabaseSync, runId: string): Store
     boardLeadCodec,
     client
       .prepare(
-        `SELECT id, area, route, oracle, raw_body AS text FROM board_messages
+        `SELECT id, area, route, route_path AS routePath, oracle, raw_body AS text FROM board_messages
          WHERE run_id = ? AND kind = 'lead' AND source = 'board_lead' AND tainted = 0 ORDER BY seq`,
       )
       .all(runId),

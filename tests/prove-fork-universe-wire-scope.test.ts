@@ -2,12 +2,12 @@
  * P5C fork wire scope (post-merge P0s): inside a `kovo.fork` round, every round send rides the fork universe or fails
  * closed. The CSRF control-jar warm-up dials the hop's fork (never the live target), a `user.loginAs` handshake refuses
  * with zero hops, and a hop to a second allowed origin is refused instead of being answered by the primary target's
- * fork (host `roundHopDialOf` and the broker's `exchangeOriginRemapOf` both). An explore round that installed its
+ * fork (host `roundHopDialOf` and the broker's `brokerForkDialOf` both). An explore round that installed its
  * auto-fork is committed to it: neither a later fork entry nor a hop after the release reaches another universe.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { exchangeOriginRemapOf } from '../src/server/boundary/transport/broker-origin-remap.ts'
+import { brokerForkDialOf } from '../src/server/boundary/transport/broker-fork-dial.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
@@ -180,10 +180,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       loopbackOrigin: FORK_ORIGIN,
       canonicalOrigin: ORIGIN,
     }
-    assert.ok(exchangeOriginRemapOf(undefined, { origin: ORIGIN, forkDial }))
-    assert.throws(
-      () => exchangeOriginRemapOf(undefined, { origin: SECOND, forkDial }),
-      /canonical target origin/,
-    )
+    assert.ok(brokerForkDialOf({ origin: ORIGIN, forkDial }))
+    assert.throws(() => brokerForkDialOf({ origin: SECOND, forkDial }), /canonical target origin/)
   })
 })
