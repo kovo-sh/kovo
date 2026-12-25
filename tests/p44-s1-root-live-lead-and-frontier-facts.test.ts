@@ -2,7 +2,7 @@
  * P44 S1 (Rung 1, hermetic, `$0`, < 5s): the Root's `[host progress]` line names unassigned leads and unsent frontier
  * rows whatever tool the turn called.
  *   (a) one real engine run whose Root never calls `wait_for_workers` and whose only worker slot is busy;
- *   (b) a spawn on a lead takes it out of `unassigned_leads`; each row is named once per conversation;
+ *   (b) a spawn on a lead takes it out of `unassigned_leads` while its worker runs; each row is named once per conversation;
  *   (c) the Root prompt carries one dispatch sentence beside the untouched scoring objective.
  */
 import { operationKey, repoPath } from './helpers/branded-seams.ts'
@@ -158,16 +158,16 @@ function harness(leadPacket: LeadPacketReader = () => null) {
   const counters: string[] = []
   const gaps: RouteCoverageFacts['routeStrataGaps'][number][] = []
   let launchFails = false
-  let running = 0
+  const running = new Set<string>()
   const host: RootOrchestrationHost = {
-    launch: () => {
+    launch: spec => {
       if (launchFails) throw new Error('launch failed')
-      running += 1
+      running.add(spec.workerId)
     },
-    isRunning: () => false,
+    isRunning: id => running.has(id),
     stopWorker: () => 'not_running',
-    activeChildren: () => running,
-    activeModes: () => ({ finder: 0, prover: running }),
+    activeChildren: () => running.size,
+    activeModes: () => ({ finder: 0, prover: running.size }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),

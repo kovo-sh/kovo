@@ -29,8 +29,8 @@
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
- *     (never a prefix rewrite). `turnFacts()` adds the rows new since the previous one (`RootFooterRows`): leads no
- *     worker was spawned on (`spawnedLeadSeqs`, an observation that never forces a spawn) and unsent live frontier rows.
+ *     (never a prefix rewrite). `turnFacts()` adds the rows new since the previous one (`RootFooterRows`): unsettled leads
+ *     no running worker follows (`RootLeadAssignment`, never forces a spawn) and unsent live frontier rows.
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
 import {
@@ -98,6 +98,7 @@ import {
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
+import { RootLeadAssignment } from './root-lead-assignment.ts'
 import {
   focusedWorkerBrief,
   parseSpawnFocus,
@@ -217,9 +218,9 @@ export interface RootFrontierLead {
   readonly outcome: ObligationOutcome
 }
 
-/** The open frontier the Root's facts read (complete, best tier first). */
+/** The open frontier the Root's facts read (every tier, best tier first). */
 export interface RootOpenFrontier {
-  /** Tier-0 obligations still owed an attempt. */
+  /** Every obligation still owed an attempt, whatever its tier. */
   readonly tier0Open: readonly RootFrontierLead[]
 }
 
@@ -307,8 +308,7 @@ export class RootOrchestrator {
   private routeCoverageFile: string | null = null
   private readonly writeRouteDeltas = new UnprobedWriteRouteDeltas()
   private readonly footerRows = new RootFooterRows()
-  /** Board `#seq`s of the leads the Root spawned a worker on (observed at launch, any mode; never a gate). */
-  private readonly spawnedLeadSeqs = new Set<number>()
+  private readonly leadAssignment = new RootLeadAssignment()
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -427,7 +427,7 @@ export class RootOrchestrator {
   }
 
   private unassignedLeads(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
-    return boardLeadRows(events).filter(l => !this.spawnedLeadSeqs.has(l.seq))
+    return this.leadAssignment.unassigned(events, id => this.o.host.isRunning(id))
   }
 
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
@@ -546,7 +546,7 @@ export class RootOrchestrator {
         : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) {
-      this.spawnedLeadSeqs.add(focus.lead.seq)
+      this.leadAssignment.assign(focus.lead.seq, workerId)
       host.counter('root.spawn.lead_followup')
     }
     if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')

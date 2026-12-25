@@ -33,7 +33,7 @@ import {
   type WriteFootholdJoin,
 } from './route-write-siblings.ts'
 import type { RouteLedgerCoverage, RouteLedgerTally, RouteStrataGap } from './swarm-route-ledger.ts'
-import type { SwarmBoardEvent } from './swarm-board.ts'
+import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
@@ -159,7 +159,7 @@ export interface RootFooterFacts {
   readonly activeChildren: number
   /** The running sub-workers by mode (`active_finders`, `active_provers`). */
   readonly activeModes: WorkerModeCounts
-  /** Board leads the Root has spawned no worker on yet (`unassigned_leads`; an observed count, never a gate). */
+  /** Unsettled board leads no running worker follows (`unassigned_leads`; an observed count, never a gate). */
   readonly unassignedLeads: number
   readonly maxChildren: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
@@ -420,12 +420,10 @@ export function renderRootFooterDelta(
  * re-dispatch it without re-reading the board history. Raw board facts only: whether a lead is covered or settled is
  * the Root's judgment from worker reports and confirmations, never a host-side claim fold.
  */
-export interface OpenBoardLead {
+export interface OpenBoardLead extends LeadAnchor {
   readonly seq: number
   readonly workerId: string
   readonly targetArea: string
-  readonly route: string | null
-  readonly oracle: string | null
   readonly text: string
 }
 
@@ -454,7 +452,7 @@ export interface FinishFacts<Lead> {
   readonly repeatedRejectClasses: readonly RejectClassCount[]
   /** Every `kovo-board lead` note on the run board (board order). */
   readonly boardLeads: readonly OpenBoardLead[]
-  /** The open tier-0 frontier, every row (ledger frontier order). */
+  /** The open frontier, every row of every tier (ledger frontier order). */
   readonly tier0Open: readonly Lead[]
 }
 

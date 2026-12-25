@@ -390,7 +390,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     assertKvPrefix(seen)
   })
 
-  it('(b)+(d) carries the ledger tier-0 count in every footer and accepts call #1 with 11 unattempted', async () => {
+  it('(b)+(d) counts every pending tier in the footer and accepts call #1 with 12 unattempted', async () => {
     const pending = [
       ...Array.from({ length: 11 }, (_, i) =>
         obligation({ tier: 0, kind: 'blackbox_frontier', attempts: 0, i }),
@@ -420,7 +420,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     // The session's first footer is full; the next carries only changed facts (DJ-BL5 delta footer).
     const first = appended(seen, 1)
     assert.match(first, / active_children=0 idle_worker_slots=0 max_children=0 proves_run=1 /)
-    assert.match(first, / tier0_open=11 source_modules=2\/2/)
+    assert.match(first, / tier0_open=13 source_modules=2\/2/)
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
     assert.doesNotMatch(footer, /active_children=|tier0_open=/)
@@ -432,7 +432,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       'root.reflection.tier0_unattempted_truncated',
     ])
       assert.equal(counters.get(`coding_swarm.${gone}`), undefined, gone)
-    // The accepted finish ends the run's ONE Root session even with 11 tier-0 obligations open and runway left.
+    // The accepted finish ends the run's ONE Root session even with 13 obligations open and runway left.
     assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
     assertKvPrefix(seen)
   })
