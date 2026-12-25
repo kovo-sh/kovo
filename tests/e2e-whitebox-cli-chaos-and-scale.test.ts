@@ -449,8 +449,8 @@ async function persistedEvent(
   }
 }
 
-/** `engine.stop()` records its last metrics in the turn it starts the run's drain in. */
-const DRAIN_STARTED_EVENT = 'agentic.assignment_metrics'
+/** The CLI's hard-stop `stop` command saves the partial report in the turn its `engine.stop()` starts the drain in. */
+const DRAIN_STARTED_EVENT = 'report.partial'
 
 /**
  * Bring the run's own deadline to now, then the CLI's hard stop behind it once Phase 1's stop gate tripped on the
