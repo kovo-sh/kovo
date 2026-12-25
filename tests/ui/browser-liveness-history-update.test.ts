@@ -7,7 +7,10 @@
  */
 import assert from 'node:assert/strict'
 import { playwrightStorageStateOf } from '../../src/server/boundary/custody/session-snapshot-codec.ts'
-import { writeCaptureCredential } from '../helpers/persona-capture-file.ts'
+import {
+  assertCaptureNotRefreshed,
+  writeCaptureCredential,
+} from '../helpers/persona-capture-file.ts'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -100,7 +103,7 @@ async function loopbackApp(t: { after(fn: () => unknown): void }) {
       persistCredentialPath: bundlePath,
     })
   }
-  return { refresh, dir, origin }
+  return { refresh, dir, origin, storageState }
 }
 
 test('Chromium: handshake landing whose query is stripped by replaceState refreshes and persists the fresh cookie', async t => {
@@ -132,7 +135,7 @@ test('Chromium: handshake landing whose query is stripped by replaceState refres
 test('Chromium: sign-in landings (redirect or replaceState) and a 401 handshake still fail closed', async t => {
   const missing = await chromiumMissing()
   if (missing) return t.skip(missing)
-  const { refresh, dir } = await loopbackApp(t)
+  const { refresh, dir, origin, storageState } = await loopbackApp(t)
   const cases: Array<[Mode, number | null]> = [
     ['redirect_sign_in', 200],
     ['replace_to_sign_in', null],
@@ -146,6 +149,6 @@ test('Chromium: sign-in landings (redirect or replaceState) and a 401 handshake 
       assert.equal(err.evidence?.httpStatus, httpStatus, mode)
       return true
     })
-    assert.equal(existsSync(bundlePath), false, mode)
+    assertCaptureNotRefreshed(bundlePath, storageState, origin, mode)
   }
 })

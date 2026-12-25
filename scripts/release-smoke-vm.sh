@@ -1070,7 +1070,7 @@ try {
   for (let i = 0; i < 150 && path(session.currentUrl()) !== "/dashboard"; i++) await sleep(100)
   if (path(session.currentUrl()) !== "/dashboard") fail("sign-in did not reach /dashboard")
   const bundle = await session.completeCapture()
-  const cookies = bundle.storageState?.cookies ?? []
+  const { cookies } = bundle
   const cookie = cookies.find(c => c.name === "kovo_smoke_session")
   if (!cookie) fail(`session cookie was not captured (${cookies.length} cookies)`)
   if (cookie.value !== "sess-" + createHash("sha256").update(pass).digest("hex")) fail("captured session cookie value mismatch")
