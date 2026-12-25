@@ -29,6 +29,9 @@ export type WireMultipartEncoding =
       readonly detail: string
     }
 
+// @syntactic-regex: rfc RFC 9110 §5.5 — a field value holds no CR, LF or NUL.
+const HEADER_BREAK = /[\r\n\0]/
+
 /** WHATWG form-data name / filename escaping: the quote and line breaks that would end the parameter. */
 const dispositionValue = (v: string): string =>
   v.replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll('"', '%22')
@@ -54,7 +57,7 @@ export function encodeWireMultipart(
   const marker = `--${boundary}`
   const chunks: Array<string | Buffer> = []
   for (const [index, part] of parts.entries()) {
-    if (['\r', '\n', '\0'].some(c => part.contentType.includes(c)))
+    if (HEADER_BREAK.test(part.contentType))
       return {
         ...{ kind: 'refused', reason: 'invalid_part_header' },
         detail: `the content type of multipart part ${index} holds a line break or NUL`,
