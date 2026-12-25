@@ -1,14 +1,11 @@
 /**
  * The ONE Phase-0 `endpoint_params` write, shared by declared-spec ingestion, the declared RouteGuardIR tail, and the
- * operation-ledger fold. It stores no name-derived semantics: endpoint rank is the neutral schema default (ordering is
- * the reasoning layer's job), a bare parameter name never implies an anti-forgery token or an object identifier, and
+ * operation-ledger fold. It stores no name-derived semantics (ordering is the reasoning layer's
+ * job): a bare parameter name never implies an anti-forgery token or an object identifier, and
  * only the wire-safety check filters. The object-identifier fact is structural: a declared path-template slot.
  */
 import type { ParamLocation } from '../../../../domain.ts'
 import type { Store } from '../../../store.ts'
-
-/** Neutral rank for every Phase-0 row: the `endpoints.risk_score` column default (no magic structural weights). */
-export const NEUTRAL_ENDPOINT_RISK = 50
 
 /**
  * Wire ceiling for one declared parameter name (deep nested bracket paths such as `a[b][0][c]` stay well inside it).

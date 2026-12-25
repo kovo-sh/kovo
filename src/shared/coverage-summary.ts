@@ -23,11 +23,9 @@ export type RunCoverageSettlementTier = 0 | 1 | 2
 export interface RunCoverageOpenObligation {
   readonly itemKey: string
   readonly lane: string
-  readonly protocol: string
   readonly origin: string
   readonly classSig: string
   readonly status: string
-  readonly score: number
   readonly tieKey: string
   readonly features: Readonly<Record<string, string | number | boolean>>
   /** Secret-redacted engine payload as JSON text; `null` when redaction could not round-trip it (fail closed, never raw). */
@@ -63,11 +61,9 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 function isOpenObligation(v: unknown): v is RunCoverageOpenObligation {
   if (!isRecord(v)) return false
-  const strings = ['itemKey', 'lane', 'protocol', 'origin', 'classSig', 'status', 'tieKey'] as const
+  const strings = ['itemKey', 'lane', 'origin', 'classSig', 'status', 'tieKey'] as const
   return (
     strings.every(k => typeof v[k] === 'string') &&
-    typeof v.score === 'number' &&
-    Number.isFinite(v.score) &&
     isCount(v.attempts) &&
     isRecord(v.features) &&
     (v.payloadJson === null || typeof v.payloadJson === 'string')

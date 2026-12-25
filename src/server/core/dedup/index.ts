@@ -1,6 +1,5 @@
 /**
- * Pure `core/dedup` primitives barrel (W2-D / W2-P2): the dedup SPI (incl. the `root_violation_quotient`
- * rule), the D2=B origin policy, composite-chain DAG dedup, the
+ * Pure `core/dedup` primitives barrel (W2-D / W2-P2): the dedup subject/policy types, the D2=B origin policy, composite-chain DAG dedup, the
  * `RootViolationEdge` quotient + blast-radius rollup, and finding fingerprints.
  *
  * Deliberately excludes `./finding-codec.ts` (SQLite row codec): import it directly so

@@ -237,7 +237,6 @@ test('M5-6 Surface Graph SSR route renders endpoints, endpoint_params, and api_d
       method: 'POST',
       pathTemplate: '/api/orders',
       source: 'openapi',
-      riskScore: 85,
     })
     const consumer = storage.upsertEndpoint({
       runId,
@@ -246,8 +245,6 @@ test('M5-6 Surface Graph SSR route renders endpoints, endpoint_params, and api_d
       method: 'GET',
       pathTemplate: '/api/orders/{orderId}',
       source: 'openapi',
-      riskScore: 90,
-      coveragePct: 45,
     })
     storage.upsertEndpointParam({
       runId,

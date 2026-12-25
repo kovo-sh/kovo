@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { phase0MountedRepos } from '../src/server/discovery/providers/phase0/repo-files.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
 import type { Run } from '../src/server/store.ts'
@@ -58,6 +59,7 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     run: { id: 'run_org_surface' } as Run,
     assignmentId: 'asg_org',
     repoDir: root,
+    mountedRepos: phase0MountedRepos(root, undefined),
     deadlineMs: Number.POSITIVE_INFINITY,
   })
   const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
@@ -107,6 +109,7 @@ test('a single (non-org) repo mount reports one detected repo', () => {
     run: { id: 'run_single' } as Run,
     assignmentId: 'asg_single',
     repoDir: root,
+    mountedRepos: [],
     deadlineMs: Number.POSITIVE_INFINITY,
   })
   const built = events.find(e => e.kind === 'session.static_surface.built')?.detail

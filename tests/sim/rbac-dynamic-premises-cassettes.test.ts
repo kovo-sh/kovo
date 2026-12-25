@@ -233,20 +233,11 @@ async function runLoopbackSession(
       hostExchangeId: `ex-p0-c32-${idx + 1}`,
     })
   })
-  const nullSource = createNullTurnSource(DIFFERENTIAL_ENGINE)
-  let staticPremiseCount = -1
-  await runRunSession(graph, storage.run(runId), {
-    ...nullSource,
-    drive: async session => {
-      staticPremiseCount = session.hostRolePremises.length
-      return nullSource.drive(session)
-    },
-  })
+  await runRunSession(graph, storage.run(runId), createNullTurnSource(DIFFERENTIAL_ENGINE))
   const events = storage.eventsAfter(runId, 0)
   const findings = storage.queryFindings(runId, {})
   return {
     summary: { confirmedPersisted: findings.filter(f => f.status === 'confirmed').length },
-    staticPremiseCount,
     pairsRecorded: graph.trace.get(LIVE_DENIAL_LEDGER_PAIRS_RECORDED),
     dynamicEvaluatedEvents: events.filter(e => e.kind === DYNAMIC_PREMISE_EVALUATED_COUNTER_KIND),
     findings,
@@ -355,11 +346,6 @@ describe('C32-E6 Tier-1 & Tier-2 dynamic RBAC loopback confirmation (0 static pr
       ],
     )
 
-    assert.equal(
-      res.staticPremiseCount,
-      0,
-      'static SessionPolicySurface must be completely stripped',
-    )
     assert.ok(res.pairsRecorded > 0, 'rbac.live_denial_ledger.pairs_recorded > 0')
     // Route exclusivity is a witness fact, never inferred from transport shape: absent => no server_page_gate premise.
     assert.equal(

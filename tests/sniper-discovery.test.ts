@@ -14,7 +14,6 @@ const route = (method: string, pathTemplate: string): StaticExtractedRoute => ({
   authRequirement: null,
   ownershipGuard: null,
   sinkKinds: [],
-  riskScore: 50,
   params: [],
   codeLocation: { repo: 'r', file: 'f.ts', startLine: 1, endLine: 1 },
 })

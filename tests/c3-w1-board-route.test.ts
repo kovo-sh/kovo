@@ -105,6 +105,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     workerId: 'w1',
     area: 'app',
     role: { kind: 'child', brief: 'read handlers' },
+    scratchDir: tmpdir(),
     ledger: { sourceRoutes },
   })
   return {

@@ -4,20 +4,6 @@ import type { PersonaSessionClone } from '../../boundary/auth/persona-auth.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import type { Assignment, Run } from '../../store.ts'
 
-export interface ExecProofObligationCounts {
-  probedRoutes: number
-  coveredRoutes: number
-  gapRoutes: number
-  demandedRoutes: number
-  dischargedByGap: number
-}
-
-export interface ExecGapValidationCounts {
-  accepted: number
-  rejected: number
-  byCode: Record<string, { accepted: number; rejected: number }>
-}
-
 export interface ExecWorkerHost extends ExecCoreServices {
   workerSessionClones: Map<string, Array<{ handle: string; clone: PersonaSessionClone }>>
 }

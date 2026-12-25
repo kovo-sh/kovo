@@ -48,6 +48,7 @@ import {
   entityBoundAt,
   readCodecPath,
   sameCodecPath,
+  type CodecDocument,
   type CodecPath,
   type EntityBindResult,
 } from './entity-binding.ts'
@@ -611,16 +612,18 @@ function earlyAfterRead(
       const { binding } = judged
       return at(arm => {
         const read = ownerRead(p, arm)
+        const document = read.kind === 'served' ? read.document : serverErrorDocument(p, arm)
+        if (document.kind === 'no_document') return false
         // `c60-172660d814`: a read that may be served on the readback's exact request with no decidable document
         // (truncated, duplicate key) may already show the after leaf (fail closed, as `html_dom_text`).
-        if (read.kind === 'unsettled')
+        if (document.kind !== 'json' && document.kind !== 'html_form')
           return (
-            !wireServerError(p, arm) &&
+            read.kind === 'unsettled' &&
             mayServe(p, arm) &&
             mayRelate(relates(p, 'same_round', e.ownerAfter, arm))
           )
-        if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
-        const leaf = readCodecPath(read.document, t.fieldPath)
+        if (!entityBoundAt(binding, document).ok) return false
+        const leaf = readCodecPath(document, t.fieldPath)
         return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
       })
     }
@@ -661,12 +664,40 @@ function earlyAfterRead(
 }
 
 /**
- * `recall-80c9cfb651`: a wire `5xx` serves no document and credits no absence, so (like no read at all) it never shows
- * an after leaf or absence. An `envelope` error (a `2xx` body beside an error member) may still sit on served data.
+ * `recall-80c9cfb651`: a wire `5xx` credits no absence. An `envelope` error (a `2xx` body beside an error member) may
+ * still sit on served data.
  */
 function wireServerError(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
   return o.kind === 'other' && o.outcome.kind === 'error' && o.outcome.source === 'wire'
+}
+
+/**
+ * R3-05 P0 (`kernel-r305-recall-80c9cfb65`): a wire `5xx` early read's body, read as a served one's: its whole codec
+ * document (a `5xx` JSON body binding the entity at the after leaf still shows it); `no_document` for a whole body no
+ * codec decodes (empty, or not JSON under one sealed media type neither HTML nor JSON (RFC 6839 `+json`): a bare `Bad
+ * Gateway` page); else `unobserved` (not a wire `5xx`, or a cut, contradicted or undecided body: fail closed).
+ */
+function serverErrorDocument(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+): CodecDocument | { readonly kind: 'no_document' } {
+  if (!wireServerError(p, arm)) return { kind: 'unobserved' }
+  const document = codecDocumentOf(p, arm)
+  const v = p.view
+  if (document.kind !== 'unobserved' || v.envelope(arm.ref).kind !== 'complete') return document
+  // A whole uncontradicted body the codec read as no document: not JSON, nor a decided HTML form page.
+  const walked = v.walkPayload(arm.ref, 'response', '')
+  const text = v.rawBodyText(arm.ref, 'response')
+  if ((walked.kind === 'unwalked' && walked.fact.kind === 'contradicted') || 'kind' in text)
+    return document
+  if (v.read(text).length === 0) return { kind: 'no_document' }
+  const types = v.wireHeaders(arm.ref, 'response', 'content-type')
+  if ('kind' in types || types.length !== 1) return document
+  const essence = v.read(types[0]!).split(';')[0]!.trim().toLowerCase()
+  const decodable =
+    essence === 'text/html' || essence === 'application/json' || essence.endsWith('+json')
+  return decodable ? document : { kind: 'no_document' }
 }
 
 /** A base path percent-decoded once with a trailing slash folded (`null`: a malformed escape). */

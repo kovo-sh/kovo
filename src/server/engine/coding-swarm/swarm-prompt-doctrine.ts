@@ -32,14 +32,10 @@ export const SWARM_IMPACT_GOAL =
   'confirmation-kernel oracles, before any informational noise; a real Medium-impact defect you ' +
   'can already reproduce is still worth proving, never dropped for its severity alone.'
 
-/**
- * The ground-truth objective (static head of every session kind): only a host-confirmed prove scores, and the live wire
- * (never a source-level guard read as strict) settles whether a check holds.
- */
-const PROVE_ONLY_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script counts; source reading alone scores zero. A ' +
-  "guard that looks strict in source is unverified until the live wire shows it: send the handler's real HTTP verb " +
-  '(GET / POST / PATCH / DELETE).'
+/** The scoring objective (static head of every session kind): only a host-confirmed prove confirms a defect. */
+const SCORING_OBJECTIVE =
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
@@ -69,13 +65,17 @@ export const ROUND_TARGET_FACT =
   'Off-lab, or when the lab cannot fork, explore reaches the live target too: a [prove-only] persona or a ' +
   'destructive write is refused there, so send it inside kovo.prove on a record your script created.'
 
-/** Research workflow for sessions with live verification tools. */
+/**
+ * Research workflow of both sub-worker modes (their own steps ride the `[finder]` / `[prover]` brief line, never this
+ * shared head): how a shown differential is proved, and when reading source may settle a suspect check at all.
+ */
 export const WORKER_WORKFLOW_LINE =
-  'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers ' +
-  '(user.loginAs adds a principal); prove a differential a round already shows by marking its probe with ' +
-  '`kovo.prove({ ... })` and running it with plain `kovo-run` (no flag: the mark settles it). ' +
-  'A suspect check is a hypothesis to falsify on the wire, never to dismiss from reading code alone: send a ' +
-  'cheap control-vs-variant differential before ruling it out.'
+  'Research workflow: your brief opens with your role, [finder] or [prover], and its steps. Prove a differential a ' +
+  'round already shows by marking its probe with `kovo.prove({ ... })` and running it with plain `kovo-run` (no flag: ' +
+  'the mark settles it); user.loginAs adds a principal. ' +
+  'Source settles a suspect check only when a direct guard, read on the full call path, plainly covers the exact ' +
+  'operation. An indirect or run-time guard, a live response that disagrees with the code, or a run without source ' +
+  'is settled on the wire: send a cheap control-vs-variant differential before ruling it out.'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
@@ -189,7 +189,8 @@ export const ROOT_RUNWAY_FRAMING =
 
 /** Root static head: what the footer's lead and slot counts are for (guidance; the host never forces a spawn). */
 const ROOT_LEAD_DISPATCH_LINE =
-  "When unassigned_leads > 0 and idle_worker_slots > 0, spawn mode: 'prover' on those leads, not solo Root bash probes."
+  "When unassigned_leads > 0 and idle_worker_slots > 0, spawn mode: 'prover' on those leads; one prover can settle " +
+  'several, triaging each in source before any live proof.'
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
@@ -207,7 +208,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     'You are the Root agent of a defensive QA swarm verifying an authorized target, and you own the full loop: ' +
       'read source, explore the live target with kovo-run and prove each differential with a kovo.prove script.',
     SWARM_IMPACT_GOAL,
-    PROVE_ONLY_OBJECTIVE,
+    SCORING_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,
     ROOT_LEAD_DISPATCH_LINE,
     NON_DESTRUCTIVE_SAFETY_RULES,
@@ -218,7 +219,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   child_verify: [
     'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
     SWARM_IMPACT_GOAL,
-    PROVE_ONLY_OBJECTIVE,
+    SCORING_OBJECTIVE,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
@@ -226,7 +227,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     CODING_SWARM_PROOF_API_PREAMBLE,
     BOARD_VISIBILITY_LINE,
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
-      'confirmed, ruled out (only by an observed live wire differential, never a source inference) and left open.',
+      'confirmed, ruled out (by a guard line you read, or by an observed live differential) and left open.',
   ].join('\n'),
 }
 
@@ -237,9 +238,9 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
     'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-    '(one disjoint area each, mode finder); then spawn a prover per kovo-board lead worth proving.',
+    '(one disjoint area each, mode finder); then spawn provers to settle the kovo-board leads.',
   child_verify:
-    'Act on your brief now: probe your area live with kovo-run, or prove a differential a round shows with kovo.prove.',
+    'Act on your brief now: a finder reads and posts leads; a prover triages in source, then proves survivors live.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */

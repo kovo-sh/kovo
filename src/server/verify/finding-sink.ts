@@ -249,7 +249,6 @@ function resolveFindingEndpoint(
   for (let offset = 0; ; offset += ENDPOINT_SCAN_PAGE) {
     const page = storage.listEndpoints(run.id, {
       method,
-      orderBy: 'updated',
       limit: ENDPOINT_SCAN_PAGE,
       offset,
     })

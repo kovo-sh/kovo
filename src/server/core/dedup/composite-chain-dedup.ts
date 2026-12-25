@@ -9,28 +9,20 @@ import type { Finding } from '../../../domain.ts'
 import { mergeChainFindings } from '../../../report-summary.ts'
 import { DEFAULT_ORIGIN_POLICY } from './origin-policy.ts'
 import type { OriginPolicy } from './origin-policy.ts'
-import { isGenericSharedAuthOrUtilityEndpoint } from './root-violation-edge.ts'
-import { dedupe } from './spi.ts'
 import { resolveFindingChainPromotion, withAssessmentSnapshot } from './finding-chain-promotion.ts'
-import { isSameTerminalCompositeClassCompatible } from './composite-chain-dedup-class-compat.ts'
 import { rollupRootViolationBlastRadius } from './composite-chain-dedup-root-violation.ts'
 import type { HopActorMap, RootViolationFindingLike } from './composite-chain-dedup-root-violation.ts'
-import {
-  compositeChainRichnessScore, compositeMethodsCompatible, extractCompositeChainDedupSignature,
-  extractRowCompositeSignature, setIntersectionCount, classifyCompositeChainOverlap,
-} from './composite-chain-dedup-signature.ts'
-import type { CompositeChainDedupSignature } from './composite-chain-dedup-signature.ts'
+import { extractCompositeChainDedupSignature } from './composite-chain-dedup-signature.ts'
 
 export { isGenericSharedAuthOrUtilityEndpoint } from './root-violation-edge.ts'
 export { brokerOriginExchangesOf, canonicalAliasOrigin, originPolicyFromBrokerExchanges } from './origin-policy.ts'
 export type { BrokerExchangeOriginLike, OriginPolicy } from './origin-policy.ts'
 export {
-  classifyCompositeChainOverlap, compositeChainRichnessScore, extractCompositeChainDedupSignature, extractRowCompositeSignature,
+  compositeChainRichnessScore, extractCompositeChainDedupSignature,
 } from './composite-chain-dedup-signature.ts'
-export type { CompositeChainDedupSignature, CompositeChainOverlapDecision } from './composite-chain-dedup-signature.ts'
+export type { CompositeChainDedupSignature } from './composite-chain-dedup-signature.ts'
 export { classifyRootViolationQuotientPair, planRestoredChainRededup, rollupRootViolationBlastRadius } from './composite-chain-dedup-root-violation.ts'
 export type { RootViolationFindingLike } from './composite-chain-dedup-root-violation.ts'
-export { isSameTerminalCompositeClassCompatible } from './composite-chain-dedup-class-compat.ts'
 
 /**
  * Chain-finding merge. When both confirmed findings flow from one equivalent host-anchored `RootViolationEdge`,
@@ -112,68 +104,4 @@ function mergeSecondaryCompositeReceipts(
   const secondaryCompositeReceipts = [...current, ...added]
     .sort((a, b) => (b.hopCount - a.hopCount) || (a.chainSignature < b.chainSignature ? -1 : a.chainSignature > b.chainSignature ? 1 : 0))
   return { ...(target ?? {}), secondaryCompositeReceipts }
-}
-
-export function matchesSameClassCompositeDuplicateRow(
-  candidateOrigin: string,
-  candidateSig: CompositeChainDedupSignature | null,
-  row: { finding: Finding; sourceOrigins?: readonly string[] | null },
-  policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
-): { matched: boolean; rowSig: CompositeChainDedupSignature | null } {
-  if (!candidateSig || candidateSig.hopCount < 2) return { matched: false, rowSig: null }
-  const rowSig = extractRowCompositeSignature(row)
-  if (!rowSig || rowSig.hopCount < 2) return { matched: false, rowSig }
-  const originsEquivalent = dedupe(
-    { origin: candidateOrigin },
-    { origin: row.finding.origin, ...(row.sourceOrigins !== undefined ? { sourceOrigins: row.sourceOrigins } : {}) },
-    { origin: policy },
-  ).duplicate
-  const decision = classifyCompositeChainOverlap(candidateSig, rowSig, {
-    originsEquivalent,
-    vulnClassesEquivalent: true,
-  })
-  return { matched: decision === 'collapse_in_place', rowSig }
-}
-
-/**
- * Same-terminal cross-class composite duplicate (store chokepoint): two >=2-hop composites with DIFFERENT CWEs collapse
- * only when both CWEs are same-terminal compatible (`isSameTerminalCompositeClassCompatible`: authz / privesc /
- * economic / integrity forgery; injection-class CWEs never), the terminals are the exact same route + method on
- * policy-equivalent origins, and the two chains SHARE a real (non-generic) upstream hop. Different classes reaching one
- * terminal over fully disjoint upstream routes are distinct defects and never collapse.
- */
-export function matchesSameTerminalCrossClassCompositeRow(
-  candidate: { origin: string; cwe?: string | null },
-  candidateSig: CompositeChainDedupSignature | null,
-  row: { finding: Finding; sourceOrigins?: readonly string[] | null },
-  policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
-): { matched: boolean; rowSig: CompositeChainDedupSignature | null } {
-  if (!candidateSig || candidateSig.hopCount < 2) return { matched: false, rowSig: null }
-  if (!isSameTerminalCompositeClassCompatible(
-    { ...(row.finding.cwe !== undefined ? { cwe: row.finding.cwe } : {}) },
-    { ...(candidate.cwe !== undefined ? { cwe: candidate.cwe } : {}) },
-  )) return { matched: false, rowSig: null }
-  const rowSig = extractRowCompositeSignature(row)
-  const sameTerminal = Boolean(rowSig && rowSig.hopCount >= 2
-    && candidateSig.terminalNormalizedEndpoint && candidateSig.terminalNormalizedEndpoint === rowSig.terminalNormalizedEndpoint
-    && !isGenericSharedAuthOrUtilityEndpoint(candidateSig.terminalNormalizedEndpoint)
-    && compositeMethodsCompatible(candidateSig.terminalMethod, rowSig.terminalMethod))
-  if (!rowSig || !sameTerminal || setIntersectionCount(candidateSig.upstreamNonGenericKeys, rowSig.upstreamNonGenericKeys) === 0) return { matched: false, rowSig }
-  const originsEquivalent = dedupe(
-    { origin: candidate.origin },
-    { origin: row.finding.origin, ...(row.sourceOrigins !== undefined ? { sourceOrigins: row.sourceOrigins } : {}) },
-    { origin: policy },
-  ).duplicate
-  return { matched: originsEquivalent, rowSig }
-}
-
-export function sortChainDuplicateRows<T extends { id: string; finding: Finding }>(
-  matches: T[],
-  statusOrder: Readonly<Record<Finding['status'], number>>,
-  sigLookup: (row: T) => CompositeChainDedupSignature | null,
-): T[] {
-  return matches.sort((a, b) =>
-    (statusOrder[a.finding.status] - statusOrder[b.finding.status])
-    || (compositeChainRichnessScore(sigLookup(b)) - compositeChainRichnessScore(sigLookup(a))),
-  )
 }

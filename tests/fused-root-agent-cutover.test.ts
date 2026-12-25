@@ -319,8 +319,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[2]!.content ?? ''
     assert.match(
       w2Opening,
-      /probe your area live with kovo-run/,
-      'a child keeps the live opening tail',
+      /Act on your brief now: a finder reads and posts leads/,
+      'a child keeps the child opening tail',
     )
     assert.ok(
       seen.some(s => s.id === 'w2' && s.turn === 2),

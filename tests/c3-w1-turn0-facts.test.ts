@@ -264,9 +264,8 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
 describe('Root and worker doctrine', () => {
   /** Verbatim: the scoring objective is locked, so any edit to it must fail here. */
   const OBJECTIVE =
-    'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script counts; source reading alone scores zero. A ' +
-    "guard that looks strict in source is unverified until the live wire shows it: send the handler's real HTTP verb " +
-    '(GET / POST / PATCH / DELETE).'
+    'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+    "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
   const rt: WorkerPromptRuntime = {
     allowedOrigins: [TARGET],
     personas: [],
@@ -284,7 +283,7 @@ describe('Root and worker doctrine', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
       'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-        '(one disjoint area each, mode finder); then spawn a prover per kovo-board lead worth proving.',
+        '(one disjoint area each, mode finder); then spawn provers to settle the kovo-board leads.',
     )
   })
 })

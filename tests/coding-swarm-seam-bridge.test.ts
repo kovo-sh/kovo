@@ -1694,8 +1694,8 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     const next = new FrontierStore({ db, runId: 'run-2' })
     try {
       hydrateResumeRunFrontier(next, persisted.openFrontierSnapshot ?? [])
-      const row = { lane: 'lead', protocol: 'rest', origin: ORIGIN, classSig: 'x', status: 'open' }
-      const base = { ...row, score: 0, tieKey: 't', features: {}, attempts: 0 }
+      const row = { lane: 'lead', origin: ORIGIN, classSig: 'x', status: 'open' }
+      const base = { ...row, tieKey: 't', features: {}, attempts: 0 }
       next.put({ ...base, itemKey: 'coverage:forged', payload: { tier: 1 } })
       next.put({ ...base, itemKey: 'other-lead', payload: null })
     } finally {

@@ -1,99 +1,48 @@
 /**
- * Endpoint inventory writes behind `FindingsRepository` (`./findings.ts`): endpoint upserts, coverage
- * updates, exercised-request probes (404s never self-register unrecorded routes), and the exchange
+ * Endpoint inventory writes behind `FindingsRepository` (`./findings.ts`): endpoint upserts,
+ * exercised-request probes (404s never self-register unrecorded routes), and the exchange
  * evidence summary that backs a coverage status. Facade collaborators arrive via `FindingsFacadeHost`.
  */
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { CodeLocation, EndpointSource } from '../../../domain.ts'
 import { normalizeOriginForCoverage } from '../../coverage-category.ts'
-import { ROUTE_PROBE_EXCHANGE_PAGE_ROWS } from '../../core/budgets/run-safety-budgets-storage.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/finding-fingerprint.ts'
 import { RESOURCE_STATIC_ASSET_RE } from '../../resource-harvest.ts'
 import * as tables from '../schema.ts'
 import type { DbSession, EndpointRow } from '../store-session.ts'
 import type { FindingsFacadeHost } from './findings-host.ts'
 
-/** Exchange evidence summary that backs a coverage status (`FindingsRepository.inspectCoverageExchangeEvidence`). */
-export type CoverageExchangeEvidence = {
-  verifiedExchangeIds: string[]
-  inferredRouteFromExchange: string | null
-  distinctPersonas: string[]
-  distinctExchanges: number
-  statuses: number[]
-  allDenial403Or404: boolean
-}
-
+/** Exchanges of the run that back a coverage status, and the route the first of them exercised. */
 export function inspectCoverageExchanges(
   db: DbSession['db'],
   runId: string,
-  origins: string | readonly string[],
-  candidateExchangeIds?: readonly string[],
-  assignmentId?: string,
-): CoverageExchangeEvidence {
-  const targetOrigins = new Set(
-    (Array.isArray(origins) ? origins : [origins]).map(normalizeOriginForCoverage),
-  )
-  const ids = [...new Set((candidateExchangeIds ?? []).map(id => id.trim()).filter(Boolean))]
-  if (!ids.length && !assignmentId) {
-    return {
-      verifiedExchangeIds: [],
-      inferredRouteFromExchange: null,
-      distinctPersonas: [],
-      distinctExchanges: 0,
-      statuses: [],
-      allDenial403Or404: false,
-    }
-  }
-  const matchedRows = db
+  origin: string,
+  candidateExchangeIds: readonly string[],
+): { verifiedExchangeIds: string[]; inferredRouteFromExchange: string | null } {
+  const targetOrigin = normalizeOriginForCoverage(origin)
+  const ids = [...new Set(candidateExchangeIds.map(id => id.trim()).filter(Boolean))]
+  const rows = db
     .select({
       id: tables.brokerExchanges.id,
       origin: tables.brokerExchanges.origin,
       method: tables.brokerExchanges.method,
       pathAndQuery: tables.brokerExchanges.pathAndQuery,
-      personaHandle: tables.brokerExchanges.personaHandle,
-      status: tables.brokerExchanges.status,
     })
     .from(tables.brokerExchanges)
-    .where(
-      and(
-        eq(tables.brokerExchanges.runId, runId),
-        ids.length > 0
-          ? inArray(tables.brokerExchanges.id, ids)
-          : eq(tables.brokerExchanges.assignmentId, assignmentId!),
-      ),
-    )
+    .where(and(eq(tables.brokerExchanges.runId, runId), inArray(tables.brokerExchanges.id, ids)))
     .all()
-  const rowById = new Map(matchedRows.map(r => [r.id, r]))
-  const orderedRows =
-    ids.length > 0
-      ? ids.map(id => rowById.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r))
-      : matchedRows
-  const verifiedExchangeIds: string[] = []
-  const seenIds = new Set<string>()
-  const personas = new Set<string>()
-  const statuses: number[] = []
-  let inferredRouteFromExchange: string | null = null
-  for (const row of orderedRows) {
-    if (!targetOrigins.has(normalizeOriginForCoverage(row.origin))) continue
-    if (seenIds.has(row.id)) continue
-    seenIds.add(row.id)
-    verifiedExchangeIds.push(row.id)
-    personas.add(row.personaHandle?.trim() || 'unauthenticated')
-    statuses.push(row.status)
-    if (!inferredRouteFromExchange) {
-      const pathOnly = row.pathAndQuery.split('?')[0] || '/'
-      inferredRouteFromExchange = `${row.method.toUpperCase()} ${pathOnly}`
-    }
-  }
+  const rowById = new Map(rows.map(r => [r.id, r]))
+  const verified = ids.flatMap(id => {
+    const row = rowById.get(id)
+    return row && normalizeOriginForCoverage(row.origin) === targetOrigin ? [row] : []
+  })
+  const first = verified[0]
   return {
-    verifiedExchangeIds,
-    inferredRouteFromExchange,
-    distinctPersonas: [...personas],
-    distinctExchanges: verifiedExchangeIds.length,
-    statuses,
-    allDenial403Or404:
-      verifiedExchangeIds.length > 0 && statuses.every(s => s === 403 || s === 404),
+    verifiedExchangeIds: verified.map(row => row.id),
+    inferredRouteFromExchange: first
+      ? `${first.method.toUpperCase()} ${first.pathAndQuery.split('?')[0] || '/'}`
+      : null,
   }
 }
 
@@ -109,8 +58,6 @@ export type UpsertEndpointInput = {
   ownershipGuard?: string | null
   sinkKinds?: readonly string[]
   testedClasses?: readonly string[]
-  coveragePct?: number | null
-  riskScore?: number
   codeLocation?: CodeLocation | null
 }
 
@@ -122,17 +69,6 @@ export function upsertEndpointWith(
   const method = input.method.trim().toUpperCase()
   const pathTemplate = input.pathTemplate.trim()
   const now = Date.now()
-  const clampRisk = (v: number) =>
-    Number.isFinite(v)
-      ? Math.max(0, Math.min(100, Math.round(v)))
-      : v === Infinity
-        ? 100
-        : v === -Infinity
-          ? 0
-          : 50
-  const clampCoverage = (v: number | null | undefined) =>
-    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null
-
   return host.session.transaction(
     () => {
       const resolvedScopeRev =
@@ -158,11 +94,6 @@ export function upsertEndpointWith(
       if (existing) {
         const nextSinks = [...new Set([...existing.sinkKinds, ...(input.sinkKinds ?? [])])]
         const nextTested = [...new Set([...existing.testedClasses, ...(input.testedClasses ?? [])])]
-        const nextRisk = clampRisk(
-          Math.max(existing.riskScore, input.riskScore ?? existing.riskScore),
-        )
-        const nextCov =
-          input.coveragePct !== undefined ? clampCoverage(input.coveragePct) : existing.coveragePct
         return host.session.db
           .update(tables.endpoints)
           .set({
@@ -172,8 +103,6 @@ export function upsertEndpointWith(
             ownershipGuard: input.ownershipGuard ?? existing.ownershipGuard,
             sinkKinds: nextSinks,
             testedClasses: nextTested,
-            coveragePct: nextCov,
-            riskScore: nextRisk,
             codeLocation: input.codeLocation ?? existing.codeLocation,
             updatedAt: now,
           })
@@ -196,8 +125,6 @@ export function upsertEndpointWith(
           ownershipGuard: input.ownershipGuard ?? null,
           sinkKinds: [...new Set(input.sinkKinds ?? [])],
           testedClasses: [...new Set(input.testedClasses ?? [])],
-          coveragePct: clampCoverage(input.coveragePct),
-          riskScore: clampRisk(input.riskScore ?? 50),
           codeLocation: input.codeLocation ?? null,
           createdAt: now,
           updatedAt: now,
@@ -209,91 +136,7 @@ export function upsertEndpointWith(
   )
 }
 
-export function updateEndpointCoverageWith(
-  host: FindingsFacadeHost,
-  endpointId: string,
-  coveragePct: number | null,
-  testedClasses?: readonly string[],
-): EndpointRow {
-  return host.session.transaction(
-    () => {
-      const existing = host.session.db
-        .select()
-        .from(tables.endpoints)
-        .where(eq(tables.endpoints.id, endpointId))
-        .get()
-      if (!existing) throw new Error('Endpoint not found.')
-      host.session.requireRun(existing.runId)
-      const nextCov =
-        typeof coveragePct === 'number' && Number.isFinite(coveragePct)
-          ? Math.max(0, Math.min(100, coveragePct))
-          : coveragePct === null
-            ? null
-            : existing.coveragePct
-      const nextTested = testedClasses
-        ? [...new Set([...existing.testedClasses, ...testedClasses])]
-        : existing.testedClasses
-      return host.session.db
-        .update(tables.endpoints)
-        .set({
-          coveragePct: nextCov,
-          testedClasses: nextTested,
-          updatedAt: Date.now(),
-        })
-        .where(eq(tables.endpoints.id, endpointId))
-        .returning()
-        .get()!
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-function isUnrecorded404Probe(
-  host: FindingsFacadeHost,
-  runId: string,
-  origin: string,
-  method: string,
-  pathAndQuery: string,
-  status?: number,
-): boolean {
-  if (typeof status === 'number') return status === 404
-  const tmpl = normalizeEndpointTemplate(pathAndQuery.split('?')[0] || '/', { preserveCase: true })
-  const recent = host.recentRouteNon404.get(`${runId}\0${origin.trim()}\0${method}\0${tmpl}`)
-  if (recent !== undefined) return !recent
-  // Exact verdict over the run's whole exchange history for this origin+method, paged (never a fixed newest-N
-  // window: a route whose exchanges fall outside such a window would read as "no evidence" and self-register).
-  let sawRoute = false
-  for (let offset = 0; ; offset += ROUTE_PROBE_EXCHANGE_PAGE_ROWS) {
-    const page = host.session.db
-      .select({
-        status: tables.brokerExchanges.status,
-        pathAndQuery: tables.brokerExchanges.pathAndQuery,
-      })
-      .from(tables.brokerExchanges)
-      .where(
-        and(
-          eq(tables.brokerExchanges.runId, runId),
-          eq(tables.brokerExchanges.origin, origin),
-          eq(tables.brokerExchanges.method, method),
-        ),
-      )
-      .orderBy(desc(tables.brokerExchanges.createdAt), desc(tables.brokerExchanges.id))
-      .limit(ROUTE_PROBE_EXCHANGE_PAGE_ROWS)
-      .offset(offset)
-      .all()
-    for (const r of page) {
-      const rowTmpl = normalizeEndpointTemplate(r.pathAndQuery.split('?')[0] || '/', {
-        preserveCase: true,
-      })
-      if (rowTmpl !== tmpl) continue
-      if (r.status !== 404) return false
-      sawRoute = true
-    }
-    if (page.length < ROUTE_PROBE_EXCHANGE_PAGE_ROWS) return sawRoute
-  }
-}
-
-/** Record one exercised request against its normalized route template and recompute real coverage (404s never self-register unrecorded routes). */
+/** Record one exercised request against its normalized route template (404s never self-register unrecorded routes). */
 export type NoteEndpointProbeInput = {
   runId: string
   scopeRevision?: number
@@ -302,8 +145,8 @@ export type NoteEndpointProbeInput = {
   pathAndQuery: string
   testedClass: string
   source?: EndpointSource
-  riskScore?: number
-  status?: number
+  /** Observed wire status of the exercised request. */
+  status: number
 }
 
 export function noteEndpointProbeWith(
@@ -315,7 +158,7 @@ export function noteEndpointProbeWith(
     host.assertTenantRun(input.runId)
     const method = input.method.trim().toUpperCase()
     // Endpoint rows are replayed as live request routes (matrix sweep base routes): case-sensitive segments
-    // (mixed-case RPC procedure / resource names) must survive, matching `isUnrecorded404Probe`'s template key.
+    // (mixed-case RPC procedure / resource names) must survive.
     const pathTemplate = normalizeEndpointTemplate(input.pathAndQuery.split('?')[0] || '/', {
       preserveCase: true,
     })
@@ -331,32 +174,16 @@ export function noteEndpointProbeWith(
         ),
       )
       .get()
-    if (
-      !existing &&
-      isUnrecorded404Probe(
-        host,
-        input.runId,
-        input.origin,
-        method,
-        input.pathAndQuery,
-        input.status,
-      )
-    )
-      return null
-    const ep = host.upsertEndpoint({
+    if (!existing && input.status === 404) return null
+    return host.upsertEndpoint({
       runId: input.runId,
       origin: input.origin,
       method,
       pathTemplate,
       source: input.source ?? 'surface_probe',
+      testedClasses: [input.testedClass],
       ...(typeof input.scopeRevision === 'number' ? { scopeRevision: input.scopeRevision } : {}),
-      ...(typeof input.riskScore === 'number' ? { riskScore: input.riskScore } : {}),
     })
-    return host.updateEndpointCoverage(
-      ep.id,
-      Math.min(100, new Set([...ep.testedClasses, input.testedClass]).size * 25),
-      [input.testedClass],
-    )
   } catch {
     return null
   }

@@ -26,10 +26,9 @@ import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-const PROVE_ONLY_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script counts; source reading alone scores zero. A ' +
-  "guard that looks strict in source is unverified until the live wire shows it: send the handler's real HTTP verb " +
-  '(GET / POST / PATCH / DELETE).'
+const SCORING_OBJECTIVE_PIN =
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: object]
 type Message = { readonly role: string; readonly content?: unknown }
@@ -245,8 +244,8 @@ describe('(b) spawned lead seqs', () => {
 
 test('(c) the Root head carries one dispatch sentence beside the untouched scoring objective', () => {
   const { head } = sessionPromptText('root')
-  assert.equal(head.split(PROVE_ONLY_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
+  assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
   assert.equal(head.split('When unassigned_leads > 0 and idle_worker_slots > 0').length, 2)
   const child = sessionPromptText('child_verify').head
-  assert.ok(child.includes(PROVE_ONLY_OBJECTIVE_PIN) && !child.includes('unassigned_leads'))
+  assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('unassigned_leads'))
 })

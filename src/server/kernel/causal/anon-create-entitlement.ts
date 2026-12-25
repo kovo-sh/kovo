@@ -125,8 +125,11 @@ export type {
 
 const ANON_HANDLE_RE = /^(?:anon(?:ymous)?|guest|unauth(?:enticated)?|public)$/i
 const MAX_JSON_DEPTH = 3
-/** Response keys naming a freshly minted resource identifier (`id`, `uuid`, `documentId`, `document_id`, ...). */
-const MINTED_ID_KEY_RE = /^(?:id|uuid|guid|[a-z][a-z0-9]*(?:_id|_uuid|Id|Uuid|ID))$/
+/**
+ * Response keys naming a freshly minted resource identifier: the kernel's shared primary-id vocabulary (`id`, `_id`,
+ * `uuid`), `guid`, and scoped forms (`documentId`, `document_id`, ...).
+ */
+const MINTED_ID_KEY_RE = /^(?:_?id|uuid|guid|[a-z][a-z0-9]*(?:_id|_uuid|Id|Uuid|ID))$/
 /** Transport / telemetry / session identifiers: they rotate on every request and never prove persistence. */
 const VOLATILE_ID_KEY_RE =
   /^(?:request|req|trace|span|correlation|session|csrf|xsrf|nonce|idempotency|build|deploy|version|client|device)[_-]?(?:id|uuid)$/i

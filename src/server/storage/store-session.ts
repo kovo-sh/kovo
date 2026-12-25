@@ -89,7 +89,6 @@ export type {
   SerializableFact,
   SerializableReplaySpecRow,
   StoreDb,
-  StoreFootprint,
   StoreSessionConfig,
   TenantAuditLogEntry,
   TenantAuditOutcome,
@@ -119,7 +118,6 @@ export {
 export {
   artifactBucket,
   artifactShardFile,
-  boundedArtifactSize,
   capUtf8Bytes,
   cleanupRunFilesOnDisk,
   isSafePathSegment,

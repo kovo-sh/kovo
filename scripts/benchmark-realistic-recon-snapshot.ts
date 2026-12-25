@@ -133,7 +133,7 @@ export interface ReconCaptureResult {
  * Snapshot the persisted Phase-0 surface. Rows created after Phase-0 completion (investigation,
  * verification) are excluded via `createdAt <= phase0CompletedAt`, so a warm run starts from the
  * exact surface a cold run had at the same boundary. Row fields that probing mutates in place after
- * the boundary (endpoint `testedClasses` / `coveragePct`, dependency `testedBola`) are never read: a
+ * the boundary (endpoint `testedClasses`, dependency `testedBola`) are never read: a
  * `createdAt` filter cannot rewind them, so the warm run starts them at their fresh-row defaults.
  */
 export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResult {
@@ -142,7 +142,7 @@ export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResu
   const endpointRows = input.storage
     .listEndpoints(input.runId, { limit: 2_000 })
     .filter(row => included(row.createdAt))
-  // SQLite rowid gives the exact Phase-0 insertion order; ties in risk rank by it.
+  // SQLite rowid gives the exact Phase-0 insertion order; warm rehydration replays it.
   const insertionOrder = new Map<string, number>()
   try {
     const rows = input.storage.client
@@ -173,7 +173,6 @@ export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResu
         authRequirement: row.authRequirement ?? null,
         ownershipGuard: row.ownershipGuard ?? null,
         sinkKinds: [...row.sinkKinds],
-        riskScore: row.riskScore,
         codeLocation: row.codeLocation ?? null,
         createdAt: row.createdAt,
       }
@@ -325,7 +324,6 @@ export function applyReconSnapshot(input: ApplyReconInput): ApplyReconResult {
       authRequirement: endpoint.authRequirement,
       ownershipGuard: endpoint.ownershipGuard,
       sinkKinds: endpoint.sinkKinds,
-      riskScore: endpoint.riskScore,
       codeLocation: endpoint.codeLocation,
     })
     ids.set(endpoint.ref, row.id)

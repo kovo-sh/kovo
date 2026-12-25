@@ -929,7 +929,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
                 method: p === 0 ? 'GET' : 'PATCH',
                 pathTemplate: `/v1/w${w}/r${round}/res${p}/:id`,
                 source: 'surface_probe',
-                riskScore: Math.floor(rng() * 100),
                 testedClasses: ['bola'],
                 sinkKinds: ['db_read'],
               }),
@@ -945,7 +944,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
               method: 'GET',
               pathTemplate: sharedPath,
               source: 'surface_probe',
-              riskScore: Math.floor(rng() * 100),
             }),
         ])
         if (round < stepPath.length)

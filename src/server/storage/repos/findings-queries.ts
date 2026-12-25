@@ -7,7 +7,6 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { EndpointSource } from '../../../domain.ts'
-import { normalizeEndpointTemplate } from '../../core/dedup/finding-fingerprint.ts'
 import {
   resolveSealedStoredBody,
   type SealedStoredBody,
@@ -37,8 +36,6 @@ export type EndpointFilter = {
   method?: string
   source?: EndpointSource
   untestedClass?: string
-  minRiskScore?: number
-  maxCoveragePct?: number
 }
 
 /** Every hop of an exchange (origin, final origin, each redirect) is in the non-empty `approved` list; SQL-pushed before any `LIMIT`. */
@@ -50,17 +47,6 @@ export function exchangeOriginsApprovedSql(approved: readonly string[]): SQL {
   )
   return sql`(${t.origin} IN (${list}) AND ${t.finalOrigin} IN (${list}) AND NOT EXISTS (
     SELECT 1 FROM json_each(${t.redirectOrigins}) WHERE json_each.value NOT IN (${list})))`
-}
-
-/** C7 keyset walker: re-query `page(lastRow)` until a short page — yields EVERY row with O(pageSize) memory, zero truncation. */
-export function* keysetWalk<T>(
-  pageSize: number,
-  page: (after: T | undefined) => T[],
-): Generator<T, void, undefined> {
-  for (let rows = page(undefined); ; rows = page(rows[rows.length - 1])) {
-    yield* rows
-    if (rows.length < pageSize) return
-  }
 }
 
 export interface PruneExchangesWithProtectionOptions extends PruneExchangesOptions {
@@ -218,25 +204,8 @@ export function listProtectedExchangeIdsForRun(client: DatabaseSync, runId: stri
 export abstract class FindingsQueriesRepository {
   protected readonly session: DbSession
 
-  protected readonly recentRouteNon404 = new Map<string, boolean>()
-
   constructor(session: DbSession) {
     this.session = session
-  }
-
-  protected rememberRouteStatus(
-    runId: string,
-    origin: string,
-    method: string,
-    pathAndQuery: string,
-    status: number,
-  ): void {
-    const key = `${runId}\0${origin.trim()}\0${method.trim().toUpperCase()}\0${normalizeEndpointTemplate(pathAndQuery.split('?')[0] || '/', { preserveCase: true })}`
-    const prev = this.recentRouteNon404.get(key)
-    if (prev !== undefined) this.recentRouteNon404.delete(key)
-    else if (this.recentRouteNon404.size >= 4096)
-      this.recentRouteNon404.delete(this.recentRouteNon404.keys().next().value!)
-    this.recentRouteNon404.set(key, Boolean(prev) || status !== 404)
   }
 
   protected assertTenantRun(runId: string): void {

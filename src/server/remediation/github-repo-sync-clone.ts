@@ -599,18 +599,7 @@ async function finalizeStagedRepo(
   })
 
   const mountPath = `/repos/${owner}/${repo}`
-  const specs = githubRepoSyncHost().buildClonedRepoSpecs({
-    fullName,
-    defaultBranch,
-    commitSha,
-    mountPath,
-    treeCount: walked.treeCount,
-    topLevelDirs: walked.topLevelDirs,
-    topLevelFiles: walked.topLevelFiles,
-    manifestPaths: walked.manifestPaths,
-    schemaFiles: walked.schemaFiles,
-    dependencies: walked.dependencies,
-  })
+  const specs = githubRepoSyncHost().buildClonedRepoSpecs(fullName, walked.schemaFiles)
 
   return {
     fullName,
@@ -619,8 +608,7 @@ async function finalizeStagedRepo(
     description: null,
     language: null,
     treeCount: walked.treeCount,
-    files: walked.files,
-    dependencies: walked.dependencies,
+    files: walked.schemaFiles,
     specs,
     warnings,
     mountPath,

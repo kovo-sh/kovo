@@ -93,8 +93,8 @@ export interface ExecVerifyHost extends ExecCoreServices {
     method: string,
     pathAndQuery: string,
     probeClass: string,
+    status: number,
   ) => void
-  markReplaySpecCoverage: (run: Run, spec: DeclarativeReplaySpec, probeClass: string) => void
   waitForTier3Approval: (
     job: Active,
     input: ExecTier3ApprovalInput,
@@ -319,16 +319,14 @@ export class ExecVerifier extends ExecVerifierReplay {
         job.controller.signal,
         reposDir,
         createExchangeRecorder(this.storage, () => run, job.assignment.id, currentSecrets, {
-          trackResources: true,
-          markCoverage: (r, o, m, p) =>
-            this.host.markEndpointCoverage(r, o, m, p, `replay:${specRow.spec.kind}`),
+          markCoverage: (r, o, m, p, status) =>
+            this.host.markEndpointCoverage(r, o, m, p, `replay:${specRow.spec.kind}`, status),
         }),
       ),
       envelopeTrust:
         findingRow.provenance === 'floor' ? ('host_persisted' as const) : ('untrusted' as const),
     }
     const result = await verifyReplaySpec(verifyParams)
-    this.host.markReplaySpecCoverage(run, specRow.spec, `replay:${specRow.spec.kind}`)
     if (result.receipt && !result.receipt.verification.confirmed) {
       // Receipt rejection telemetry (strict mode vetoes confirmation; shadow mode is advisory).
       try {

@@ -1,6 +1,6 @@
 /**
  * Findings repository, layer 2 of the class chain behind `FindingsRepository` (`./findings.ts`):
- * exchange retention pruning internals, storage footprint, facts and graph edges, finding
+ * exchange retention pruning internals, facts and graph edges, finding
  * counts/rollups, coverage + open-proof-gap reads, and run origin policy.
  */
 import { randomUUID } from 'node:crypto'
@@ -27,10 +27,8 @@ import * as tables from '../schema.ts'
 import { isSqliteBusyError } from '../../core/result/stage-result.ts'
 import {
   artifactBucket,
-  boundedArtifactSize,
   clampInteger,
   normalizeFactKind,
-  safeFileSize,
   tenantBlobSegment,
   type Assignment,
   type CoverageEntry,
@@ -39,7 +37,6 @@ import {
   type GraphEdge,
   type PruneExchangesResult,
   type Run,
-  type StoreFootprint,
 } from '../store-session.ts'
 import {
   FindingsQueriesRepository,
@@ -78,45 +75,6 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
       )
     }
     return result
-  }
-
-  /** Current on-disk DB/WAL/artifact sizes plus FTS/exchange row counts. */
-  storeFootprint(): StoreFootprint {
-    this.session.flushNow()
-    const mainDbBytes = safeFileSize(join(this.session.directory, 'kovo.sqlite'))
-    const walBytes = safeFileSize(join(this.session.directory, 'kovo.sqlite-wal'))
-    const shmBytes = safeFileSize(join(this.session.directory, 'kovo.sqlite-shm'))
-    const { total: artifactBytes, blobs: blobBytes } = boundedArtifactSize(
-      join(this.session.directory, 'artifacts'),
-    )
-    let ftsRows = 0
-    if (this.session.ftsTableExists) {
-      try {
-        const row = this.session.client
-          .prepare('SELECT count(*) AS c FROM broker_exchanges_fts')
-          .get() as { c?: number } | undefined
-        ftsRows = Number(row?.c ?? 0)
-      } catch {
-        ftsRows = 0
-      }
-    }
-    const exchangeRow = this.session.client
-      .prepare('SELECT count(*) AS c FROM broker_exchanges')
-      .get() as { c?: number } | undefined
-    return {
-      directory: this.session.directory,
-      mainDbBytes,
-      walBytes,
-      shmBytes,
-      dbBytes: mainDbBytes + walBytes + shmBytes,
-      artifactBytes,
-      blobBytes,
-      ftsRows,
-      exchangeRows: Number(exchangeRow?.c ?? 0),
-      ftsMode: this.session.ftsMode,
-      ftsMaxBodyBytes: this.session.ftsMaxBodyBytes,
-      maxFullFtsDbBytes: this.session.maxFullFtsDbBytes,
-    }
   }
 
   /** Rowid of the oldest exchange that must be kept by `keepLatest` (null when the run is short). */

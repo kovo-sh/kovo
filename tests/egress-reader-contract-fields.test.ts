@@ -11,6 +11,13 @@ import { createServer, get as httpGet, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { PassThrough } from 'node:stream'
 import { test, type TestContext } from 'node:test'
+import {
+  brotliCompressSync,
+  deflateRawSync,
+  deflateSync,
+  gzipSync,
+  zstdCompressSync,
+} from 'node:zlib'
 import { egressRawHttp1 } from '../src/server/boundary/egress/gateway.ts'
 import { readCappedResponseBody } from '../src/server/boundary/egress/gateway-http1.ts'
 import type { CappedResponseBody } from '../src/server/boundary/egress/gateway-http1.ts'
@@ -83,14 +90,19 @@ function grantFor(origin: string): Grant {
   }
 }
 
-test('shared capped reader settles the CappedResponseBody contract with exact (non-UTF-8) rawBytes', async () => {
+/** Settle `chunks` through the shared capped reader. */
+function readCapped(
+  headers: Record<string, string>,
+  chunks: readonly Buffer[],
+  cap = 1024,
+): Promise<CappedResponseBody> {
   const wire = new PassThrough()
   const settled = new Promise<CappedResponseBody>((resolve, reject) => {
     let done = false
     readCappedResponseBody({
       wire,
-      headers: { 'content-type': 'application/octet-stream' },
-      cap: 1024,
+      headers,
+      cap,
       wholeBodyMaxBytes: null,
       label: 'contract wire',
       isDone: () => done,
@@ -101,14 +113,79 @@ test('shared capped reader settles the CappedResponseBody contract with exact (n
         done = true
         resolve(body)
       },
-      fail: reject,
+      fail: err => {
+        done = true
+        reject(err)
+      },
     })
   })
-  wire.end(BINARY_BODY)
-  const body = await settled
+  for (const chunk of chunks) wire.write(chunk)
+  wire.end()
+  return settled
+}
+
+test('shared capped reader settles the CappedResponseBody contract with exact (non-UTF-8) rawBytes', async () => {
+  const body = await readCapped({ 'content-type': 'application/octet-stream' }, [BINARY_BODY])
   assert.deepEqual(body.rawBytes, BINARY_BODY)
   assert.equal(body.body, BINARY_BODY.toString('utf8'))
   assert.deepEqual(Object.keys(body).sort(), [...CAPPED_BODY_CONTRACT].sort())
+})
+
+test('shared capped reader undoes every supported content coding, right to left, whatever the chunking', async () => {
+  const text = JSON.stringify({ rows: Array.from({ length: 4_000 }, (_, id) => ({ id })) })
+  const cases: [string, Buffer][] = [
+    ['gzip, br', brotliCompressSync(gzipSync(text))],
+    ['deflate, gzip', gzipSync(deflateSync(text))],
+    ['GZIP , identity', gzipSync(text)],
+    ['deflate', deflateSync(text)],
+    ['deflate', deflateRawSync(text)],
+    ['deflate', deflateRawSync(text, { level: 0 })],
+    ['zstd', zstdCompressSync(text)],
+    ['identity', Buffer.from(text)],
+  ]
+  for (const [coding, wire] of cases) {
+    for (const chunks of [[wire], [wire.subarray(0, 1), wire.subarray(1)]]) {
+      const read = await readCapped({ 'content-encoding': coding }, chunks, 1024 * 1024)
+      assert.equal(read.body, text, coding)
+      assert.equal(read.bodyTruncated, false, coding)
+      assert.equal(read.headers['content-encoding'], coding === 'identity' ? coding : undefined)
+    }
+    const cut = readCapped({ 'content-encoding': coding }, [wire.subarray(0, -9)], 1024 * 1024)
+    if (coding !== 'identity') await assert.rejects(cut, /unexpected end of file/, coding)
+    else assert.equal((await cut).body.length, text.length - 9)
+  }
+})
+
+test('an unsupported content coding settles an empty cut capture, never raw bytes stamped complete', async () => {
+  for (const type of ['application/json', 'text/event-stream', 'application/x-ndjson']) {
+    for (const coding of ['x-unknown', 'gzip, x-unknown', 'x-unknown, gzip']) {
+      const headers = { 'content-type': type, 'content-encoding': coding }
+      const read = await readCapped(headers, [gzipSync('{"a":1}')])
+      assert.equal(read.bodyTruncated, true, `${type} ${coding}`)
+      assert.equal(read.body, '')
+      assert.equal(read.bodyBytes, 0)
+      assert.equal(read.wholeBytes, undefined)
+      assert.equal(read.headers['content-encoding'], coding)
+    }
+  }
+})
+
+test('a coded response with no body bytes is a whole empty body', async () => {
+  for (const coding of ['gzip', 'br', 'zstd', 'deflate, gzip', 'x-unknown']) {
+    const read = await readCapped({ 'content-encoding': coding }, [])
+    assert.deepEqual([read.body, read.bodyTruncated], ['', false], coding)
+  }
+})
+
+test('an event stream in stacked codings is decoded before its events are read', async () => {
+  const wire = brotliCompressSync(gzipSync('data: one\n\ndata: two\n\n'))
+  const headers = { 'content-type': 'text/event-stream', 'content-encoding': 'gzip, br' }
+  const read = await readCapped(headers, [wire])
+  assert.deepEqual(
+    read.sseCapture?.events.map(e => e.data),
+    ['one', 'two'],
+  )
+  assert.equal(read.bodyTruncated, false)
 })
 
 test('pinned HTTP/1.1 dial settles wire custody and nothing outside EgressRawHttp1Response (body + HEAD)', async t => {

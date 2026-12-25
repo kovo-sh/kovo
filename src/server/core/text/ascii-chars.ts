@@ -1,8 +1,8 @@
 /**
  * ASCII character-class primitives for structural token parsing (pure, zero deps).
  *
- * Every test is ASCII-exact: no Unicode case folding, so `K` (U+212A KELVIN SIGN) never reads as `k` and
- * `asciiLower` only maps `A-Z`. Inputs are single characters (`undefined` past the end of a string is `false`).
+ * Every test is ASCII-exact: no Unicode case folding, so `K` (U+212A KELVIN SIGN) never reads as `k`.
+ * Inputs are single characters (`undefined` past the end of a string is `false`).
  */
 export type CharTest = (ch: string | undefined) => boolean
 
@@ -19,13 +19,6 @@ export const isWordChar: CharTest = ch => isAsciiAlnum(ch) || ch === '_'
 export const isUrlSafeChar: CharTest = ch => isWordChar(ch) || ch === '-'
 /** ECMAScript `WhiteSpace` / `LineTerminator` (regex `\s`; the exact set `String.prototype.trim` strips). */
 export const isSpaceChar: CharTest = ch => ch !== undefined && ch.length > 0 && ch.trim() === ''
-
-/** `text` with only `A-Z` lowered (non-ASCII characters are kept verbatim). */
-export function asciiLower(text: string): string {
-  let out = ''
-  for (const ch of text) out += isAsciiUpper(ch) ? ch.toLowerCase() : ch
-  return out
-}
 
 /** Every character of `text` passes `test` (vacuously true for `''`). */
 export function everyChar(text: string, test: CharTest): boolean {

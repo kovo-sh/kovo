@@ -1,15 +1,8 @@
 /** Public types, quota defaults and quota/busy error classes for GitHub repo sync (split from `github-repo-sync.ts`). */
 
-export interface RepoDependency {
-  ecosystem: string
-  package: string
-  version: string
-  sourceFile: string
-}
-
 export interface SyncedRepoFile {
   path: string
-  category: 'manifest' | 'lockfile' | 'openapi' | 'graphql'
+  category: 'openapi' | 'graphql'
   size: number
   truncated: boolean
   content: string
@@ -17,7 +10,7 @@ export interface SyncedRepoFile {
 
 export interface SyncedRepoSpec {
   name: string
-  kind: 'openapi' | 'graphql' | 'routes' | 'notes'
+  kind: 'openapi' | 'graphql'
   content: string
 }
 
@@ -29,7 +22,6 @@ export interface SyncedGithubRepo {
   language: string | null
   treeCount: number
   files: SyncedRepoFile[]
-  dependencies: RepoDependency[]
   specs: SyncedRepoSpec[]
   warnings: string[]
   mountPath?: string

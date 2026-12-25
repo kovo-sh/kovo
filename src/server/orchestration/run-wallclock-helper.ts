@@ -101,11 +101,3 @@ export class RunWallClockBudgets {
     return undefined
   }
 }
-
-export interface BoundedSeedHost<R, O> {
-  /** Whether the stage already succeeded for this run (no further attempts). */
-  seeded(runId: string): boolean
-  seed(run: R, options: O): Promise<unknown>
-  warn(runId: string, site: string, err: unknown, detail?: Record<string, unknown>): void
-  event(runId: string, kind: string, message: string, detail: Record<string, unknown>): void
-}

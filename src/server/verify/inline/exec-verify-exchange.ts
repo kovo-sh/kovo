@@ -98,14 +98,18 @@ export interface ExecTier3ApprovalInput {
 }
 
 export interface RecordBrokerExchangeOptions {
-  trackResources?: boolean
-  markCoverage?: (run: Run, origin: string, method: string, pathAndQuery: string) => void
+  markCoverage?: (
+    run: Run,
+    origin: string,
+    method: string,
+    pathAndQuery: string,
+    status: number,
+  ) => void
   onSaved?: (run: Run, ex: BrokerExchangeResult, exchangeId: string) => void
 }
 
 /**
- * Persist a brokered HTTP/WebSocket exchange with consistent redaction, optional resource
- * harvesting, endpoint coverage tracking, and caller-provided post-save hooks.
+ * Persist a brokered HTTP/WebSocket exchange with consistent redaction, endpoint coverage tracking, and caller-provided post-save hooks.
  */
 export function recordBrokerExchange(
   storage: Store,
@@ -116,15 +120,7 @@ export function recordBrokerExchange(
   options: RecordBrokerExchangeOptions = {},
 ): { id: string } {
   const saved = recordWireExchange(storage, { run, assignmentId, exchange: ex, secrets })
-  if (options.trackResources) {
-    storage.trackExchangeResources({
-      runId: run.id,
-      scopeRevision: run.scopeRevision,
-      exchange: ex,
-      source: 'surface_probe',
-    })
-  }
-  options.markCoverage?.(run, ex.origin, ex.method, ex.pathAndQuery)
+  options.markCoverage?.(run, ex.origin, ex.method, ex.pathAndQuery, ex.status)
   options.onSaved?.(run, ex, saved.id)
   return saved
 }

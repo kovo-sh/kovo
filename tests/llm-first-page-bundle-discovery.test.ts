@@ -202,7 +202,6 @@ function seamRuntime(): RuntimeUnderTest {
       return transport(req)
     },
     allowedOrigins: [origin],
-    hostRolePremises: [],
     principals: [
       {
         id: 'principal_a',

@@ -114,3 +114,21 @@ test('an approval card redacts named secrets and its resolution reports the deci
   assert.equal(resolution?.kind, 'status')
   assert.match(resolution?.body ?? '', /^Tier-3 denied · POST/)
 })
+
+test('a board post keeps every cited fact, exchange and finding id', t => {
+  const { store, run } = fixture(t)
+  const ids = (kind: string) => Array.from({ length: 51 }, (_, i) => `${kind}-${i}`)
+  store.postBoardMessage(run, {
+    authorHandle: 'system',
+    authorRole: 'system',
+    kind: 'status',
+    body: 'Cites 51 of each reference',
+    refFactIds: ids('fact'),
+    refExchangeIds: ids('exchange'),
+    refFindingIds: ids('finding'),
+  })
+  const [post] = store.listBoardMessages(run.id)
+  assert.deepEqual(post?.refFactIds, ids('fact'))
+  assert.deepEqual(post?.refExchangeIds, ids('exchange'))
+  assert.deepEqual(post?.refFindingIds, ids('finding'))
+})

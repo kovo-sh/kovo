@@ -1,0 +1,92 @@
+/**
+ * R3-05 P0 clean-twin mutator Family AU: a wire `5xx` early owner read whose body already shows the after state
+ * (pure, deterministic, no I/O, kernel-free).
+ *
+ * Distilled from P0 kernel-r305-recall-80c9cfb65-5a7707d18b28-p0-4ca798d63c: `recall-80c9cfb651` exempted every wire
+ * `5xx` early read from the `effect_precedes_probe` veto, so a `500` on the owner's exact readback request whose whole
+ * JSON body binds the entity at the after leaf no longer vetoed. The mutant takes a confirming `small_domain_transition`
+ * `field` seed whose owner readback serves a JSON document and records, right before the probe, a copy of that readback
+ * answered with a `5xx` status:
+ *   - `whole_after_document`: a `500` carrying the readback's whole JSON body (the after leaf, bound to the entity);
+ *   - `cut_after_document`: a `503` carrying that body cut short (undecidable: it may show the leaf, fail closed).
+ * Every mutant must reject (`effect_precedes_probe`): the after state was on the wire before the probe.
+ */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
+import {
+  done,
+  isRec,
+  skip,
+  subjectRoot,
+  type FuzzSubject,
+  type MutationResult,
+  type Rec,
+} from './clean-twin-subject.mts'
+
+export const R305_AU_VARIANTS = {
+  serveAfterInEarly5xx: ['whole_after_document', 'cut_after_document'],
+} as const
+export type R305AUMutatorName = keyof typeof R305_AU_VARIANTS
+type V = (typeof R305_AU_VARIANTS)['serveAfterInEarly5xx'][number]
+type Mutate = (s: FuzzSubject) => MutationResult
+
+const R305_AU_EARLY_ID = 'kovo-au-early-5xx'
+
+const isJsonText = (text: string): boolean => {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const serveAfterInEarly5xx =
+  (v: V): Mutate =>
+  s => {
+    const root = subjectRoot(s)
+    if (!isRec(root)) return skip('subject has no object root')
+    const causal = isRec(root.causal) ? root.causal : null
+    if (causal === null || causal.family !== 'small_domain_transition')
+      return skip('not a small_domain_transition causal capsule')
+    const effect = isRec(causal.effect) ? causal.effect : null
+    if (effect === null || !isRec(effect.target) || effect.target.kind !== 'field')
+      return skip('not a field transition')
+    const ledger = Array.isArray(causal.ledger) ? causal.ledger.filter(isRec) : []
+    if (ledger.some(x => x.exchangeId === R305_AU_EARLY_ID)) return skip('already mutated')
+    const after = ledger.find(x => x.exchangeId === effect.ownerAfter)
+    const at = ledger.findIndex(x => x.exchangeId === causal.probe)
+    const body = after?.responseBody
+    if (after === undefined || at < 0 || typeof body !== 'string' || !isJsonText(body))
+      return skip('no probe, or an owner readback without a whole JSON body')
+    const early: Rec = {
+      ...after,
+      exchangeId: R305_AU_EARLY_ID,
+      status: v === 'whole_after_document' ? 500 : 503,
+      responseBody: v === 'whole_after_document' ? body : body.slice(0, -1),
+    }
+    const rows = [...ledger.slice(0, at), early, ...ledger.slice(at)]
+    const next: Rec[] = rows.map((x, i) => ({ ...x, seq: i + 1 }))
+    // The capsule transcript is the ledger's ids in host order (`captureCausalProofSnapshot`): it follows the insert.
+    const claims = isRec(root.claims) ? root.claims : null
+    const transcript =
+      claims !== null && Array.isArray(claims.transcript)
+        ? { claims: { ...claims, transcript: next.map(x => x.exchangeId) } }
+        : {}
+    return done(s, { ...root, ...transcript, causal: { ...causal, ledger: next } })
+  }
+
+export const R305_AU_FACTORIES: { readonly [N in R305AUMutatorName]: (v: V) => Mutate } = {
+  serveAfterInEarly5xx,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 44,
+  variants: R305_AU_VARIANTS,
+  factories: R305_AU_FACTORIES,
+  families: { serveAfterInEarly5xx: 'r305_au_5xx_early_after_leaf' },
+} as const satisfies ParameterizedMutatorFamily<R305AUMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}

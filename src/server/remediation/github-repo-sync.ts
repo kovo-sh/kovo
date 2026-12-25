@@ -1,17 +1,6 @@
-import {
-  parseGoMod,
-  parsePackageJson,
-  parsePackageLock,
-  parsePnpmLock,
-  parsePoetryLock,
-  parsePyproject,
-  parseRequirements,
-  parseYarnLock,
-  type RawDep,
-} from '../core/sca/lockfile-parsers.ts'
-import type { MeasureDirectoryOptions, RepoDependency, SyncedRepoSpec } from './github-repo-sync-types.ts'
+import type { MeasureDirectoryOptions, SyncedRepoFile, SyncedRepoSpec } from './github-repo-sync-types.ts'
 import { measureDirectoryUsage } from './github-repo-sync-api.ts'
-import { bindGithubRepoSyncHostPort, type ClonedRepoSpecInput } from './github-repo-sync-host.ts'
+import { bindGithubRepoSyncHostPort } from './github-repo-sync-host.ts'
 
 export {
   DEFAULT_CLONE_DEPTH,
@@ -31,7 +20,6 @@ export type {
   MeasureDirectoryOptions,
   OrphanCleanupResult,
   ProjectMountedRepo,
-  RepoDependency,
   SyncedGithubRepo,
   SyncedRepoFile,
   SyncedRepoSpec,
@@ -87,8 +75,6 @@ export async function measureDirectoryBytes(
   return usage.bytes
 }
 
-const defaultMaxLockfileBytes = 8 * 1024 * 1024
-
 /** Generated / dependency / VCS directory basenames the cloned-tree walk never descends into. */
 const SKIPPED_DIR_TABLE: Readonly<Record<string, true>> = {
   '.git': true,
@@ -106,112 +92,13 @@ const SKIPPED_DIR_TABLE: Readonly<Record<string, true>> = {
 }
 const skippedDirNames: ReadonlySet<string> = new Set(Object.keys(SKIPPED_DIR_TABLE))
 
-/** Lowercased basenames `parseDependenciesFromFile` dispatches to an authoritative SCA parser. */
-const dependencyFileParsers: ReadonlyMap<string, (text: string, warnings: string[], label: string) => RepoDependency[]> = new Map([
-  ['package.json', (text, warnings, label) => toRepoDeps('npm', parsePackageJson(text, warnings, label), label)],
-  ['package-lock.json', (text, warnings, label) => toRepoDeps('npm', parsePackageLock(text, warnings, label), label)],
-  ['pnpm-lock.yaml', (text, _warnings, label) => toRepoDeps('npm', parsePnpmLock(text), label)],
-  ['yarn.lock', (text, _warnings, label) => toRepoDeps('npm', parseYarnLock(text), label)],
-  ['requirements.txt', (text, _warnings, label) => toRepoDeps('PyPI', parseRequirements(text), label)],
-  ['pyproject.toml', (text, _warnings, label) => toRepoDeps('PyPI', parsePyproject(text), label)],
-  ['poetry.lock', (text, _warnings, label) => toRepoDeps('PyPI', parsePoetryLock(text), label)],
-  ['uv.lock', (text, _warnings, label) => toRepoDeps('PyPI', parsePoetryLock(text), label)],
-  ['go.mod', (text, _warnings, label) => toRepoDeps('Go', parseGoMod(text), label)],
-])
-
-/** Manifest/lockfile basenames (other than `package.json`) the cloned-tree walk indexes and parses. */
-const lockfileNames: ReadonlySet<string> = new Set([...dependencyFileParsers.keys()].filter(name => name !== 'package.json'))
-
-function toRepoDeps(ecosystem: string, raw: readonly RawDep[], sourceFile: string): RepoDependency[] {
-  return raw.map(dep => ({ ecosystem, package: dep.name, version: dep.version, sourceFile }))
-}
-
-/**
- * Thin dispatcher onto the authoritative SCA lockfile parsers (`core/sca/lockfile-parsers.ts`), keyed by
- * lowercased basename. Parser diagnostics (e.g. invalid JSON) are appended to `warnings` when supplied (the
- * cloned-tree walk passes its per-repo warnings); ad-hoc callers that only want the dependency list get a
- * throwaway array by default. Unsupported basenames yield `[]`.
- */
-export function parseDependenciesFromFile(filePath: string, content: string, warnings: string[] = []): RepoDependency[] {
-  const base = (filePath.split('/').pop() ?? filePath).toLowerCase()
-  const parse = dependencyFileParsers.get(base)
-  return parse ? parse(content, warnings, filePath) : []
-}
-
-function deduplicateDependencies(allDependencies: readonly RepoDependency[]): RepoDependency[] {
-  const depMap = new Map<string, RepoDependency>()
-  for (const dep of allDependencies) {
-    const key = `${dep.ecosystem}:${dep.package}`
-    const existing = depMap.get(key)
-    const isManifest = dep.sourceFile.endsWith('package.json') || dep.sourceFile.endsWith('pyproject.toml')
-    const existingIsManifest = existing
-      ? (existing.sourceFile.endsWith('package.json') || existing.sourceFile.endsWith('pyproject.toml'))
-      : false
-    if (!existing || (!isManifest && existingIsManifest)) {
-      depMap.set(key, dep)
-    }
-  }
-  return [...depMap.values()]
-}
-
-function buildDependenciesSpec(fullName: string, dependencies: readonly RepoDependency[]): SyncedRepoSpec | null {
-  if (dependencies.length === 0) return null
-  const depLines = dependencies
-    .slice(0, 600)
-    .map(d => `${d.ecosystem}:${d.package}@${d.version} (${d.sourceFile})`)
-  return {
-    name: `${fullName}:dependencies`.slice(0, 160),
-    kind: 'notes',
-    content: `# Extracted Dependencies for ${fullName} (${dependencies.length} total)\n\n${depLines.join('\n')}`,
-  }
-}
-
-function buildClonedRepoSpecs(input: ClonedRepoSpecInput): SyncedRepoSpec[] {
-  const specs: SyncedRepoSpec[] = []
-
-  const inventoryLines = [
-    `# Cloned Repository Inventory: ${input.fullName}`,
-    '',
-    `- Repository: ${input.fullName}`,
-    `- Branch: ${input.defaultBranch}${input.commitSha ? ` (${input.commitSha})` : ''}`,
-    `- Container Mount Path (read-only): ${input.mountPath}`,
-    `- Total Files: ${input.treeCount}`,
-    `- Top-Level Directories: ${input.topLevelDirs.length ? input.topLevelDirs.join(', ') : '(none)'}`,
-    `- Top-Level Files: ${input.topLevelFiles.length ? input.topLevelFiles.slice(0, 40).join(', ') : '(none)'}`,
-    `- Manifests & Lockfiles Scanned (${input.manifestPaths.length}): ${input.manifestPaths.length ? input.manifestPaths.slice(0, 40).join(', ') : '(none)'}`,
-    `- Dependencies Extracted: ${input.dependencies.length}`,
-    '',
-    'Explore this full codebase inside `derive_evidence` using standard bash commands:',
-    `- \`find ${input.mountPath} -maxdepth 3\``,
-    `- \`grep -rn "pattern" ${input.mountPath}\` or \`rg -n "pattern" ${input.mountPath}\``,
-    `- \`sed -n '1,120p' ${input.mountPath}/path/to/file\``,
-  ]
-  specs.push({
-    name: `${input.fullName}:inventory`.slice(0, 160),
-    kind: 'notes',
-    content: inventoryLines.join('\n'),
-  })
-
-  for (const file of input.schemaFiles) {
-    if (file.category === 'openapi') {
-      specs.push({
-        name: `${input.fullName}:${file.path}`.slice(0, 160),
-        kind: 'openapi',
-        content: file.content.slice(0, 512 * 1024),
-      })
-    } else if (file.category === 'graphql') {
-      specs.push({
-        name: `${input.fullName}:${file.path}`.slice(0, 160),
-        kind: 'graphql',
-        content: file.content.slice(0, 512 * 1024),
-      })
-    }
-  }
-
-  const depSpec = buildDependenciesSpec(input.fullName, input.dependencies)
-  if (depSpec) specs.push(depSpec)
-
-  return specs
+/** One importable spec per API schema document found in the cloned tree. */
+function buildClonedRepoSpecs(fullName: string, schemaFiles: readonly SyncedRepoFile[]): SyncedRepoSpec[] {
+  return schemaFiles.map(file => ({
+    name: `${fullName}:${file.path}`.slice(0, 160),
+    kind: file.category,
+    content: file.content.slice(0, 512 * 1024),
+  }))
 }
 
 bindGithubRepoSyncHostPort({
@@ -219,10 +106,6 @@ bindGithubRepoSyncHostPort({
   parsePositiveEnvBytes,
   gitProcessEnv: () => ({ PATH: process.env.PATH, HOME: process.env.HOME }),
   resolveFetch: fetchImpl => fetchImpl ?? fetch,
-  parseDependenciesFromFile,
-  deduplicateDependencies,
   buildClonedRepoSpecs,
-  defaultMaxLockfileBytes,
   skippedDirNames,
-  lockfileNames,
 })

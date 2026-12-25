@@ -17,8 +17,7 @@ import {
   extractCompositeChainDedupSignature,
 } from './composite-chain-dedup-signature.ts'
 import { DEFAULT_ORIGIN_POLICY, type OriginPolicy } from './origin-policy.ts'
-import { compareImpactDepth } from './root-violation-edge.ts'
-import { rootViolationQuotient } from './spi.ts'
+import { compareImpactDepth, rootViolationQuotientMatches } from './root-violation-edge.ts'
 
 type Brand<T extends string> = string & { readonly __brand: T }
 /** Canonical persisted `findings.id` a chain merge writes onto (minted only by `findingIdOf`). */
@@ -179,7 +178,7 @@ export function resolveFindingChainPromotion(
   }
   const inSubject = chainFindingSubject(incoming)
   const exSubject = chainFindingSubject(existing)
-  if (rootViolationQuotient.matches(inSubject, exSubject, { origin: policy })) {
+  if (rootViolationQuotientMatches(inSubject, exSubject, { origin: policy })) {
     return compareImpactDepth(inSubject, exSubject) > 0
       ? {
           kind: 'superseded',

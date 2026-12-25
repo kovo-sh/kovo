@@ -1,6 +1,7 @@
 /**
- * The `kovo-board` host builtin: `note` / `fact` / `lead` posts on the run's one `SwarmBoard`, and `route` rows for the
- * run's `SourceRouteSink` (never a board post). `source-leads.ts` serves it to every session; `tool-surface.ts` renders
+ * The `kovo-board` host builtin: `note` / `fact` / `lead` posts on the run's one `SwarmBoard`, the lead lifecycle verbs
+ * `leads` / `claim` / `acquit` (`board-lead-lifecycle.ts`), and `route` rows for the run's `SourceRouteSink` (never a
+ * board post). `source-leads.ts` serves it to every session; `tool-surface.ts` renders
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
 import { isExactOperation } from '../../core/url/exact-operation.ts'
@@ -9,12 +10,24 @@ import {
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import {
+  leadStateLabel,
+  type AcquittalOffer,
+  type BoardLeadHost,
+  type BoardLeadRow,
+  type LeadWireRow,
+} from './board-lead-lifecycle.ts'
+import {
   APP_PRELUDE_FILE,
   KOVO_SHARED_DIR,
   SHARED_FACTS_FILE,
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
-import { UNANCHORED_LEAD, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
+import {
+  renderSwarmBoardEvent,
+  UNANCHORED_LEAD,
+  type LeadAnchor,
+  type SwarmBoard,
+} from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -26,6 +39,8 @@ import type { CodingSwarmToolOutput } from './tool-surface.ts'
 export const KOVO_BOARD_USAGE =
   "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
   "kovo-board lead <area> --route 'METHOD /path' [--at <file:line>] [--oracle <id>] <text> | " +
+  'kovo-board leads [--open] | kovo-board claim <lead#> | ' +
+  'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
   'kovo-board route - (stdin rows: METHOD /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
@@ -49,6 +64,9 @@ const LEAD_ROUTE_HINT =
  * is refused unless the line exists in `/repos`; its area defaults to that file. A lead without one exact `--route` is
  * refused: neither a prover nor the source review can act on it. `route` registers a stdin batch of
  * source-declared routes with `sources`.
+ *
+ * `leads [--open]` lists the whole run's leads with their state, `claim` takes one for this worker, and `acquit` rules a
+ * held lead's `(route, oracle)` out on a basis the host checks. A refused verb exits 2 and changes nothing.
  */
 export function runKovoBoardCommand(
   board: SwarmBoard,
@@ -56,8 +74,12 @@ export function runKovoBoardCommand(
   argv: readonly string[],
   stdin: string | undefined,
   sources: SourceRouteSink,
+  host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const [kind, ...rest] = argv
+  if (kind === 'leads') return listBoardLeads(board, rest)
+  if (kind === 'claim') return claimBoardLead(board, workerId, rest, sources, host)
+  if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, sources, host)
   if (kind === 'route') return registerSourceRoutes(sources, workerId, boardTextOf(rest, stdin))
   if (
     kind === 'fact' &&
@@ -131,6 +153,110 @@ function postBoardLead(
         exitCode: 0,
         text: `lead already on the board as #${e.seq} (same area, route and text; not re-posted)`,
       }
+}
+
+/** A lead's board number, `14` or `#14` (`null`: neither). */
+function leadSeqOf(raw: string | undefined): number | null {
+  const digits = raw?.startsWith('#') ? raw.slice(1) : (raw ?? '')
+  const seq = Number(digits)
+  return digits !== '' && Number.isSafeInteger(seq) && seq >= 1 ? seq : null
+}
+
+const leadLine = (r: BoardLeadRow): string =>
+  `[${leadStateLabel(r.state)}] ${renderSwarmBoardEvent(r.lead)}`
+
+/** `kovo-board leads [--open]`: every area's leads, one per line. */
+function listBoardLeads(board: SwarmBoard, rest: readonly string[]): CodingSwarmToolOutput {
+  const openOnly = rest[0] === '--open'
+  if (rest.length > (openOnly ? 1 : 0))
+    return boardUsageError(`kovo-board leads: takes only --open (usage: ${KOVO_BOARD_USAGE})`)
+  const rows = board.leads.rows().filter(r => !openOnly || r.state.kind === 'open')
+  const none = openOnly ? 'no open leads' : 'no leads'
+  return { exitCode: 0, text: rows.map(leadLine).join('\n') || none }
+}
+
+/** Each distinct answer the host recorded on a route, with the first round that drew it. */
+function observedWireOf(rows: readonly LeadWireRow[]): string {
+  const first = new Map<string, string>()
+  for (const { persona, status, workerId, roundId } of rows) {
+    const answer = `${persona} ${status}`
+    if (!first.has(answer)) first.set(answer, `${answer} ${workerId}:${roundId}`)
+  }
+  return [...first.values()].join(', ') || 'unprobed'
+}
+
+/** `kovo-board claim <lead#>`: the lead, what the wire already answered on its route, and its anchored source lines. */
+function claimBoardLead(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  sources: SourceRouteSink,
+  host: BoardLeadHost,
+): CodingSwarmToolOutput {
+  const seq = leadSeqOf(rest[0])
+  if (seq === null || rest.length !== 1)
+    return boardUsageError('kovo-board claim: name one lead number (kovo-board leads --open)')
+  const claim = board.leads.claim(seq, workerId, host)
+  if (claim.kind === 'refused') return boardUsageError(`kovo-board claim: ${claim.reason}`)
+  const mode = host.repoRoot() === null ? 'blackbox' : 'whitebox'
+  const source = sources.leadPacket(seq)
+  const lines = [
+    `claimed #${seq} target_mode=${mode} observed_wire=${observedWireOf(claim.wire)}`,
+    renderSwarmBoardEvent(claim.row.lead),
+  ]
+  if (source.kind === 'read') {
+    const { path, startLine, endLine, text } = source.packet
+    lines.push(`${path}:${startLine}-${endLine}`, text)
+  } else if (source.kind === 'refused') lines.push(`source not read: ${source.reason}`)
+  return { exitCode: 0, text: lines.join('\n') }
+}
+
+/** The leading `--basis` / `--at` / `--round` flags of an acquittal (each at most once), then its text. */
+function acquittalOfferOf(
+  tail: readonly string[],
+  stdin: string | undefined,
+): AcquittalOffer | string {
+  const flags = new Map<string, string>()
+  let i = 0
+  for (; i < tail.length; i += 2) {
+    const flag = tail[i]!
+    if (flag !== '--basis' && flag !== '--at' && flag !== '--round') break
+    if (flags.has(flag)) return `duplicate ${flag}`
+    flags.set(flag, tail[i + 1]?.trim() ?? '')
+  }
+  const text = boardTextOf(tail.slice(i), stdin).trim()
+  const [basis, at, roundId] = [flags.get('--basis'), flags.get('--at'), flags.get('--round')]
+  if (basis !== 'source' && basis !== 'wire') return 'name --basis source or --basis wire'
+  if (text === '') return 'say what rules the lead out after the flags'
+  if (basis === 'source')
+    return at && roundId === undefined
+      ? { kind: 'source', at, text }
+      : '--basis source takes exactly --at <file:line>'
+  return roundId && at === undefined
+    ? { kind: 'wire', roundId, text }
+    : '--basis wire takes exactly --round r<N>'
+}
+
+/** `kovo-board acquit <lead#> --basis ... <text>`. */
+function acquitBoardLead(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  stdin: string | undefined,
+  sources: SourceRouteSink,
+  host: BoardLeadHost,
+): CodingSwarmToolOutput {
+  const seq = leadSeqOf(rest[0])
+  if (seq === null) return boardUsageError('kovo-board acquit: name the lead number you claimed')
+  const offer = acquittalOfferOf(rest.slice(1), stdin)
+  if (typeof offer === 'string') return boardUsageError(`kovo-board acquit: ${offer}`)
+  const out = board.leads.acquit(seq, workerId, offer, sources, host)
+  if (out.kind === 'refused')
+    return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
+  const { route, oracle, retiredSeqs } = out.acquittal
+  const pair = oracle === null ? route : `${route} ${oracle}`
+  const leads = retiredSeqs.map(s => `#${s}`).join(' ')
+  return { exitCode: 0, text: `acquitted ${leads} for [${pair}] on ${offer.kind} evidence` }
 }
 
 interface LeadFlags extends LeadAnchor {
