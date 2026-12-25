@@ -15,11 +15,12 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(REPO_ROOT, 'scripts/release-smoke-vm.sh')
 
-function bash(t: TestContext, args: string[], env: NodeJS.ProcessEnv = {}, input = '') {
+/** Without `input` stdin is `/dev/null`: a pipe to a child that never reads it (`bash -n`) races its exit (`EPIPE`). */
+function bash(t: TestContext, args: string[], env: NodeJS.ProcessEnv = {}, input?: string) {
   return spawnAsync(t, 'bash', args, {
     cwd: REPO_ROOT,
     env: { ...process.env, ...env },
-    input,
+    ...(input === undefined ? {} : { input }),
     signal: t.signal,
   })
 }

@@ -128,6 +128,26 @@ test('the same error member served to both callers is no redaction (vulnerable t
   }
 })
 
+test('refusal prose in place of an error-bearing record the owner is served never confirms', () => {
+  const prose = `Template ${CANARY} belongs to another workspace`
+  for (const { why, wrap, key } of cases)
+    for (const slot of [
+      'hint',
+      'description',
+      'user-message',
+      'userMessage',
+      'err_msg',
+      'error_msg',
+    ])
+      for (const refusal of [
+        { error: 'Access denied', [slot]: prose },
+        wrap({ id: 'tpl_a1', [key]: LOG, [slot]: prose }),
+      ]) {
+        const v = evaluateTenancyCanary(readInput(wrap({ ...shared, [key]: LOG }), refusal))
+        assert.equal(v.confirmed, false, `${why} ${slot}: ${JSON.stringify(refusal)}`)
+      }
+})
+
 test('an empty error member, or one naming the canary, is no redaction evidence', () => {
   for (const { why, wrap, key } of cases) {
     confirmed(readInput(wrap({ ...shared, [key]: [] }), wrap(shared)), `${why} empty`)
