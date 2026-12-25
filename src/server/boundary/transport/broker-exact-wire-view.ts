@@ -5,7 +5,8 @@
  * tokens, signed URLs and cookies stay readable, so the view keeps the wire's own bytes beside the wire
  * `Content-Length`: a heuristic / jar-custody placeholder is longer than the value it replaces, and a redacted body
  * would seal as a cut capture. Persisted surfaces (store, transcripts, UI, receipts) keep their full heuristic
- * `redact()`. Shared by every prove seam that hands a script a brokered response (the live seam and the retest tail).
+ * `redact()`. Shared by every prove seam that hands a script a brokered response (the live seam and the retest tail) and
+ * by the live page hops a proof round commits to its ledger.
  */
 import { cookieHeaderPairs, createSecretNeedleBuilder } from '../custody/vault-secret-needles.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
@@ -13,7 +14,7 @@ import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { Grant } from './broker.ts'
 import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
-import type { BrokerHttpRequest } from './broker-types.ts'
+import type { BrokerExchangeResult, BrokerHttpRequest } from './broker-types.ts'
 
 /** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
 export type BrokerRawCapture = Parameters<NonNullable<BrokerHttpRequest['onRawResponse']>>[0]
@@ -71,15 +72,42 @@ export function currentWireSecrets(input: {
   return [...input.secrets, ...builder.build()]
 }
 
+/** The body and header plane of one exchange as the agent (and the round ledger) reads it. */
+export type ExactWireView = Readonly<Pick<BrokerRawCapture, 'body' | 'headers'>>
+
 /** One raw capture's agent view: every header value and the body exact-scrubbed of `secrets` (nothing else). */
 export function exactScrubbedWireView(
-  raw: Pick<BrokerRawCapture, 'body' | 'headers'>,
+  raw: ExactWireView,
   secrets: readonly NamedSecret[],
-): Pick<BrokerRawCapture, 'body' | 'headers'> {
+): ExactWireView {
   return {
     headers: Object.fromEntries(
       Object.entries(raw.headers).map(([k, v]) => [k, redactExactValues(v, secrets)]),
     ),
     body: redactExactValues(raw.body, secrets),
   }
+}
+
+/**
+ * The agent view of one live page hop, scrubbed with the needles a `kovo.http` hop uses. `null`: the broker delivered
+ * no capture, or one without its header plane, so the hop keeps the broker's redacted projection.
+ */
+export function pageHopWireView(
+  raw: { readonly body: string; readonly headers: HeaderBag } | null,
+  exchange: Pick<BrokerExchangeResult, 'personaHandle' | 'wireCredentialProvenance'>,
+  grant: Pick<Grant, 'personas' | 'secrets'>,
+): ExactWireView | null {
+  const headers = raw?.headers ?? null
+  if (raw === null || headers === null) return null
+  const rotation = {
+    persona: exchange.personaHandle,
+    rawHeaders: headers,
+    vaultCookieNames: exchange.wireCredentialProvenance?.vaultCookieNames ?? [],
+  }
+  const secrets = currentWireSecrets({
+    secrets: grant.secrets ?? [],
+    personas: grant.personas,
+    rotation,
+  })
+  return exactScrubbedWireView({ body: raw.body, headers }, secrets)
 }

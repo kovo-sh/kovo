@@ -163,6 +163,7 @@ function openLease(tap: LiveRoundTap, persona: string) {
               body,
             },
             exchange,
+            wireView: null,
             exchangeRef: `${persona}-${spec.path}-${++hopSerial}`,
             sentOrder,
             doneOrder: tap.tick(),

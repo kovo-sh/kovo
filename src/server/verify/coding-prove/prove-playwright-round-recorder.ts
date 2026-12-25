@@ -82,6 +82,7 @@ import { bodyTruncatedMark } from './prove-web-response.ts'
 import {
   capturedBodyText,
   readCompleteBrokerBody,
+  responseBinaryCustodyOf,
 } from '../../boundary/transport/broker-response-custody.ts'
 
 /** Counter: a round-bound page hop carried a non-UTF-8 request body and was kept out of the round ledger. */
@@ -241,7 +242,10 @@ export function openPlaywrightRoundRecorder(
       const usedHandles = masked.usedHandles
       // The broker-attested principal of the hop (a hop the WireTap sent with no persona is anonymous on the wire).
       const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
-      const responseText = capturedBodyText(readCompleteBrokerBody(exchange))
+      // The wire's own bytes beside the wire `Content-Length`, as a `kovo.http` hop records them: a redaction marker is
+      // longer than the token it replaces. Without a raw capture both planes stay the broker's redacted projection.
+      const resHeaders = hop.wireView?.headers ?? exchange.respHeaders
+      const resBody = hop.wireView?.body ?? capturedBodyText(readCompleteBrokerBody(exchange))
       const pInfo = personaInfoOf(core, persona)
       const attested = exchange.credentialFingerprint
       const credentialFingerprint = exchangeCredentialFingerprintOf(core, persona, {
@@ -273,9 +277,10 @@ export function openPlaywrightRoundRecorder(
           requestJson: tryParseJson(body),
           status: exchange.status,
           // A broker-cut body rides with the reserved cut mark, so no reader takes the prefix as the whole response.
-          responseHeaders: { ...exchange.respHeaders, ...bodyTruncatedMark(exchange) },
-          responseBody: responseText,
-          responseJson: parseStructuredProveResponse(responseText, exchange.respHeaders),
+          responseHeaders: { ...resHeaders, ...bodyTruncatedMark(exchange) },
+          responseBody: resBody,
+          responseJson: parseStructuredProveResponse(resBody, resHeaders),
+          ...responseBinaryCustodyOf(exchange),
           ...(typeof exchange.egressIp === 'string' ? { egressIp: exchange.egressIp } : {}),
           actorPersona: persona,
           actorTenant: pInfo.tenant,

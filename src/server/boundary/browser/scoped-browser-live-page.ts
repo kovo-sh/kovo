@@ -19,6 +19,7 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
+import { pageHopWireView } from '../transport/broker-exact-wire-view.ts'
 import {
   type PlaywrightBrowserContext as BrowserContext,
   type PlaywrightLivePage as Page,
@@ -463,6 +464,7 @@ export async function openIsolatedLivePage(
             url: event.url,
             request,
             exchange,
+            wireView: pageHopWireView(raw, exchange, grant),
             exchangeRef,
             sentOrder,
             doneOrder: round.tick(),
