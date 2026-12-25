@@ -15,7 +15,7 @@
  * OB-W2A prep 6: beyond the synthetic pins, every REAL tenancy-canary TP of the corpus is replayed through the live
  * canary (`tenancyTpReplays`) with its `selectBoundObjectLeg` calls recorded (`helpers/bound-leg-spy.ts`): every
  * confirmed TP whose node reaches the graph selects an object (0 `not_addressed` / `ambiguous` / `foreign_held`
- * vetoes). OB-B1: the selector is the sole anchor authority, started from the innermost canary record; the whole-corpus
+ * vetoes; a multi-call JSON-RPC batch probe alone stays `not_addressed`, see `probesWithRpcBatch`). OB-B1: the selector is the sole anchor authority, started from the innermost canary record; the whole-corpus
  * FP side is `tests/kernel-parity-pin.test.ts`, which replays every corpus case through the live canary. OB-W2A prep 8:
  * the selector's PRG leg (`prgObjectLeg`) vetoes no real TP (`prg_unbound`), and a PRG-created TP node selects through it
  * (the standalone legacy-PRG parity over the whole corpus is `object-binding-prep8-prg-parity.test.ts`).
@@ -558,6 +558,30 @@ import(workerData.hooks).then(() => Promise.all([import(workerData.spy), import(
   }).finally(() => worker.terminate())
 }
 
+/**
+ * The TP's probe is a multi-call JSON-RPC batch. Its object key rides a list, which the address plane never reads as ONE
+ * slot, so the selector leaves the node to the oracle's own gates (`not_addressed`: `tenancy-graph-binding.ts` maps it to
+ * no refutation) and the canary still confirms the TP. Any other veto of such a TP is a lost node.
+ */
+function probesWithRpcBatch(id: string): boolean {
+  const c = JSON.parse(readFileSync(join(CORPUS_DIR, `${id}.json`), 'utf8')) as {
+    readonly exchanges?: readonly { readonly arm: string; readonly requestJson?: unknown }[]
+  }
+  const probes = (c.exchanges ?? []).filter(x => x.arm === 'probe')
+  const isBatch = (body: unknown): boolean =>
+    Array.isArray(body) &&
+    body.length > 1 &&
+    body.every(call => (call as { readonly jsonrpc?: unknown } | null)?.jsonrpc === '2.0')
+  return probes.length > 0 && probes.every(x => isBatch(x.requestJson))
+}
+const losesNode = (r: RealTpRow): boolean => {
+  const vetoes = r.selections.filter(s => s.outcome.startsWith('vetoed:'))
+  return (
+    vetoes.length > 0 &&
+    !(vetoes.every(s => s.outcome === 'vetoed:not_addressed') && probesWithRpcBatch(r.id))
+  )
+}
+
 const selectionTag = (s: RecordedSelection): string =>
   s.promoted ? `${s.outcome} (promoted)` : s.outcome
 
@@ -574,7 +598,7 @@ test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the grap
   const reached = rows.filter(r => r.selections.length > 0)
   assert.ok(reached.length > 0, 'no real tenancy TP reached the bound-object selector')
   const lost = reached
-    .filter(r => r.selections.some(s => s.outcome.startsWith('vetoed:')))
+    .filter(losesNode)
     .map(r => `${r.id}: ${r.selections.map(selectionTag).join(', ')}`)
   assert.deepEqual(lost, [], `${lost.length} of ${reached.length} real tenancy TPs lose their node`)
 })
