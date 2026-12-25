@@ -1,8 +1,7 @@
 /**
  * Zero-flag mode parity (Council 15 C15-2A, DJ-BL S4): `agentic` and `--no-llm` open the SAME `RunSession` over a
  * composed `RunGraph` and differ only by `TurnSource`. On a white-box run the ONE deterministic declared-spec static
- * pass (OpenAPI route IR + declared GraphQL SDL) feeds both modes identically, and the retired static policy / ORM
- * extractors contribute nothing in either mode (`policyLeads: 0`), so `RunSession.digest()` is byte-identical.
+ * pass (OpenAPI route IR + declared GraphQL SDL) feeds both modes identically, so `RunSession.digest()` is byte-identical.
  *
  * Hermetic: temp data dir, loopback-free egress stub (no request leaves the process), < 5s.
  */
@@ -141,9 +140,6 @@ test('agentic and --no-llm open an identical RunSession digest over the declared
   )
   assert.deepEqual(noLlm.session.staticSurface, agentic.session.staticSurface)
   assert.ok(agentic.digest.sdlOperations >= 1, 'disk SDL feeds the session SDL catalog')
-  // Retired static extractors: no policy leads / host role premises in either mode.
-  assert.equal(agentic.digest.policyLeads, 0)
-  assert.deepEqual(agentic.session.staticSurface.hostRolePremises, [])
   assert.deepEqual(agentic.digest.personas, ['member-b', 'owner-a'])
   assert.deepEqual(agentic.digest.approvedOrigins, [ORIGIN])
 })

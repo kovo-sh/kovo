@@ -80,9 +80,6 @@ export function wakeExecution(ctx: ExecutionContext): void {
   for (const [runId, task] of ctx.threatModeling) {
     if (!currentCoordinator(ctx, runId, task)) task.controller.abort(runTaskAbortReason(ctx, runId))
   }
-  for (const [runId, task] of ctx.plannerTasks) {
-    if (!currentCoordinator(ctx, runId, task)) task.controller.abort()
-  }
 
   // Stop background login-persona session refreshers for any run that paused, stopped, failed, or completed.
   // As with tracked runs below, only a typed missing-run lookup means the run is gone; any other read fault is

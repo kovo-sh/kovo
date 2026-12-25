@@ -7,8 +7,7 @@
  *   2. declared GraphQL SDL operations (the repo's `.graphql` / `.gql` documents), walked once;
  *   3. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
- * Source reading (routes, guards, tenancy) is the LLM's job (bash over the warm repo plane); the retired static policy / ORM
- * extractors leave `policyLeads` and `hostRolePremises` empty in both modes.
+ * Source reading (routes, guards, tenancy) is the LLM's job (bash over the warm repo plane).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
  * an empty slice; a stage the run's deadline or abort overtook degrades (`aborted`) before it starts. Telemetry is
@@ -30,7 +29,6 @@ import {
 } from '../discovery/route-ir/graphql-sdl.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
-import { detectRepoLayout, repoForRelPath } from '../engine/multirepo-layout.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 import {
   readLabProvisioning,
@@ -44,10 +42,6 @@ export interface SessionStaticSurface {
   readonly routeIr: readonly RouteGuardIRRecord[]
   /** Root operations of the repo's declared GraphQL SDL documents. */
   readonly diskSdlOperations: readonly GraphqlSdlOperation[]
-  /** Retired static extractor: always empty (source reading is the LLM's job). */
-  readonly policyLeads: readonly []
-  /** Retired static extractor: always empty (source reading is the LLM's job). */
-  readonly hostRolePremises: readonly []
 }
 
 export interface BuildSessionStaticSurfaceInput {
@@ -55,6 +49,8 @@ export interface BuildSessionStaticSurfaceInput {
   readonly run: Run
   readonly assignmentId: string
   readonly repoDir: string | null
+  /** Mounted repos as `owner/repo` (`phase0MountedRepos`); two or more mean `repoDir` is their shared parent. */
+  readonly mountedRepos: readonly string[]
   /**
    * The run's session deadline (`RunSession.deadlineMs`). The walks are synchronous, so neither a deadline timer nor a
    * timer-driven abort can preempt them: every stage re-checks it (and `graph.signal`) before starting.
@@ -63,7 +59,7 @@ export interface BuildSessionStaticSurfaceInput {
 }
 
 function emptySurface(): SessionStaticSurface {
-  return { routeIr: [], diskSdlOperations: [], policyLeads: [], hostRolePremises: [] }
+  return { routeIr: [], diskSdlOperations: [] }
 }
 
 /** `attempt` gated on the live run: a passed deadline / abort degrades the stage (`aborted`) without running it. */
@@ -145,11 +141,9 @@ export function buildSessionStaticSurface(
   const surface: SessionStaticSurface = {
     routeIr,
     diskSdlOperations: sdlStage.value?.operations ?? [],
-    policyLeads: [],
-    hostRolePremises: [],
   }
   event('session.static_surface.built', 'Run session static surface built', {
-    ...repoCoverage(repoDir, routeIr, sdlStage.value?.walkedRels ?? []),
+    ...repoCoverage(input.mountedRepos, routeIr, sdlStage.value?.walkedRels ?? []),
     routeIrRecords: routeIr.length,
     routeIrTruncated: (routeIrStage.value?.truncated.length ?? 0) > 0,
     // Counts-only walk coverage (`emptyReason` tells a no-spec-file repo from a degraded walk); null when degraded.
@@ -184,22 +178,14 @@ function labProvisioningCounts(lab: LabProvisioningMetadata | undefined): Record
   }
 }
 
-/**
- * Counts-only multi-repo coverage from the walked repo topology: mounted repos detected, and how many of them any
- * session walk reached (declared-spec route IR source files plus the SDL walk's indexed files).
- */
+/** Counts-only coverage: host-mounted repos, and how many of them the session's walks (route IR, SDL) reached. */
 function repoCoverage(
-  repoDir: string,
+  mountedRepos: readonly string[],
   routeIr: readonly RouteGuardIRRecord[],
   walkedRels: readonly string[],
 ): { reposDetected: number; reposIndexed: number } {
-  const layout = detectRepoLayout(repoDir)
-  if (layout.kind !== 'repo_parent')
-    return { reposDetected: 1, reposIndexed: routeIr.length + walkedRels.length > 0 ? 1 : 0 }
-  const indexed = new Set<string>()
-  for (const rel of [...routeIr.map(r => r.sourceFile), ...walkedRels]) {
-    const repo = repoForRelPath(layout, rel)
-    if (repo) indexed.add(repo.relRoot)
-  }
-  return { reposDetected: layout.repos.length, reposIndexed: indexed.size }
+  const rels = [...routeIr.map(r => r.sourceFile), ...walkedRels]
+  if (mountedRepos.length < 2) return { reposDetected: 1, reposIndexed: rels.length > 0 ? 1 : 0 }
+  const indexed = mountedRepos.filter(repo => rels.some(rel => rel.startsWith(`${repo}/`)))
+  return { reposDetected: mountedRepos.length, reposIndexed: indexed.length }
 }

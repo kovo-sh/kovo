@@ -291,7 +291,3 @@ export function cancelSiblingTrialsForStep(
   }
   return canceledStepIds
 }
-
-export function phaseRequestRemaining(ctx: ExecutionContext, run: Run): number | null {
-  return ctx.budgetTracker.remaining(run)
-}

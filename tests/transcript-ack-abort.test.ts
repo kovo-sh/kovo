@@ -97,7 +97,6 @@ describe('durable transcript commit acknowledgments', () => {
         Promise.reject(new Error('fixture: no adjudicator egress')),
       v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
       allowedOrigins: ['http://app.test:8080'],
-      hostRolePremises: [],
       principals: [],
       swarmRuntime: {
         persistSwarmLead: () => {}, // no durable run board in this harness

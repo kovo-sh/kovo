@@ -106,7 +106,6 @@
     "src/server/engine/live-seam-helpers.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
     "src/server/engine/live-transcript-writer.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/engine/live-turn-driver.ts": { "ARBITRARY-SLICE": 1 },
-    "src/server/engine/multirepo-layout.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/engine/run-provider-circuit.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/engine/run-world-state.ts": { "UNPAGED-STORE-READ": 1 },
     "src/server/github-auth.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 2 },

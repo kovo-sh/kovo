@@ -11,70 +11,23 @@ import type { OobDrainResult } from './oob-drain.ts'
 // Unified per-run orchestration state (Move O5: replaces 40+ parallel Maps/Sets)
 // ============================================================================
 
-export interface RunAgenticLaneJob {
-  controller: AbortController
-  promise: Promise<void>
-  key: string
-  assignmentId: string
-  allowThreatModelPhase?: boolean
-}
-
-export interface RunProofObligationCounts {
-  probedRoutes: number
-  coveredRoutes: number
-  gapRoutes: number
-  demandedRoutes: number
-  dischargedByGap: number
-}
-
-export interface RunGapValidationCounts {
-  accepted: number
-  rejected: number
-  byCode: Record<string, { accepted: number; rejected: number }>
-}
-
 /** Last bounded pre-report OOB drain outcome per run (discriminated drained / timed_out). */
 export type RunOobDrainSummary = OobDrainResult
 
 /**
- * Single cohesive per-run orchestration record (Move O5) consolidating planner, lane, auth, lab,
- * telemetry, and staging bookkeeping so run disposal reclaims every field atomically.
+ * Single cohesive per-run orchestration record (Move O5) consolidating coordinator, auth, vault,
+ * and staging bookkeeping so run disposal reclaims every field atomically.
  */
 export interface RunOrchestrationState {
   readonly runId: string
-  // Coordinator & planner lifecycle
+  // Coordinator lifecycle
   coordinatorTask?: ExecCoordinatorTask
   threatModelingTask?: ExecCoordinatorTask
-  plannerTask?: ExecCoordinatorTask
-  plannerTimerCancel?: () => void
-  plannerDirty: boolean
-  stepIds?: Set<string>
-  runLifecycleUnsub?: () => void
-  // Auth / floor / vault / trace (lab targets are owned by LabRunner, keyed by run id)
+  // Auth / vault (lab targets are owned by LabRunner, keyed by run id)
   runAuthStarted?: string
   runAuthInFlight?: AbortController
-  agenticLaneJob?: RunAgenticLaneJob
   verificationDraining: boolean
-  laneStartedAt?: number
-  laneWallMs?: number
-  agenticFloorDispatchedAt?: number
-  agenticFloorStartedAt?: number
-  agenticFloorFinishedAt?: number
   capabilityVault?: DerivedCapabilityVault
-  detLeadConsumedIds?: Set<string>
-  // Phase-B throughput & stall telemetry
-  assignmentWalls?: number[]
-  completedAssignmentWalls?: number[]
-  turnLatencies?: number[]
-  earlyExitTurnsSaved?: number
-  proofObligation?: RunProofObligationCounts
-  gapValidation?: RunGapValidationCounts
-  providerStallTurns?: number
-  providerStallRetries?: number
-  providerStallTimeouts?: number
-  providerStallWallSaved?: number
-  wallClockRotations?: number
-  warmPoolPolicyRotations?: number
   // Staging isolation
   stagingTaggedMutations?: number
   stagingUntaggedSkipped?: number
@@ -88,7 +41,6 @@ export interface RunOrchestrationState {
 export function createRunOrchestrationState(runId: string): RunOrchestrationState {
   return {
     runId,
-    plannerDirty: false,
     verificationDraining: false,
     circuitNotified: new Set(),
   }
@@ -115,11 +67,6 @@ export type RunSubSetField = NonNullable<
 export function extractPrefixedRunId(key: string, delimiter: ':' | '\0'): string {
   const idx = key.indexOf(delimiter)
   return idx > 0 ? key.slice(0, idx) : key
-}
-
-export interface DisposeRunStateHooks {
-  onStepIds?: (stepIds: ReadonlySet<string>) => void
-  onDetLeadConsumedIds?: (factIds: ReadonlySet<string>) => void
 }
 
 export function makeBackedMap<V>(ops: {

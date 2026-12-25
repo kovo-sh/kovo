@@ -226,7 +226,6 @@ function seamRuntime(): RuntimeUnderTest {
       return transport(req)
     },
     allowedOrigins: [origin],
-    hostRolePremises: [],
     principals: [principal('victim', 'tenant-a'), principal('peer', 'tenant-b')],
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness

@@ -73,12 +73,10 @@ export function scheduleFinalReport(ctx: ExecutionContext, run: Run): void {
 export function reapOrphanedAssignments(ctx: ExecutionContext, run: Run): number {
   const activeLeases = new Set<string>(ctx.claimRegistry.activeLeases())
   for (const j of ctx.active.values()) if (j.assignment.lease) activeLeases.add(j.assignment.lease)
-  const hasActiveDet = ctx.agenticLaneJobs.has(run.id)
   return reapOrphanedRunningAssignments(ctx.storage, run, {
     activeAssignmentIds: new Set(ctx.active.keys()),
     activeLeases,
     claimRegistry: ctx.claimRegistry,
-    hasActiveDeterministicPass: hasActiveDet,
     reportError: (id, k, m, d) => ctx.safeEvent(id, k, m, d),
     onVerificationOrRetestExpired: (w, reason) => {
       recordVerificationOrRetestFailure(
