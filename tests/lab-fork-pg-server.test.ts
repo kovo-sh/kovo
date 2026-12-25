@@ -11,12 +11,12 @@
  *   init container (`initdb` as the live bootstrap role, local `trust` / host `scram-sha-256` offline only, the dump's
  *   one colliding `CREATE ROLE <bootstrap>` dropped) that installs the live `pg_hba.conf`; a failed restore reaps the
  *   init container and the volume, and the host staging files never outlive the call.
- * - `startForkPgIsolation` / `stopForkPgIsolation`: every container / volume is named write-ahead, the ledger records
+ * - `startForkIsolation` / `stopForkIsolation`: every container / volume is named write-ahead, the ledger records
  *   each resource, and stop reaps them all (newest first) on success AND after a partial start; a bridged peer that
  *   fails to detach keeps its bridge (no `network rm`) ledgered for a retry or recovery.
- * - `startForkIngressRelay`: a `relay` container on the live network (loopback publish in attach mode) that proves it
- *   listens before it joins the fork bridge, dialing the fork's attested bridge address.
- * - `startForkPgIsolation`'s bridge is `--internal` with `inhibit_ipv4` (no gateway address for host services).
+ * - `exposeFork`: the run's one proxy joins the fork bridge (once: an admitted peer already did) and dials the fork's
+ *   attested bridge address; the target file and the forwarder go with the fork's lifetime.
+ * - `startForkIsolation`'s bridge is `--internal` with `inhibit_ipv4` (no gateway address for host services).
  * - `hasSharedPgMount`: socket dirs and shared mount sources refuse, compared as the host stores them (symlinked
  *   bind paths, bind-driver volume devices, volume mountpoints; non-local drivers fail closed); unrelated app mounts
  *   pass.
@@ -25,11 +25,23 @@
  *   a mutually read-only share, the live primary itself and this run's own forks admit.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
+import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import { fromTest } from './helpers/disposable.ts'
+import { CANNED_OK, serveForkSocket } from './helpers/fork-ingress-engine.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
@@ -37,16 +49,9 @@ import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.t
 import { attestedShare } from './helpers/live-mount-share.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import {
-  PG_ADAPTER,
-  startForkIngressRelay,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type {
   PgServerSpec,
-  PgForkIo,
-  ForkPgLedger,
   PgLiveConnection,
   PgServerS0,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
@@ -54,6 +59,10 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   freezeServerS0,
   inspectClonedServerSpec,
+  type ForkIo,
+  type ForkLedger,
+  startForkIsolation,
+  stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -83,7 +92,7 @@ const inspectPgServerSpec = (
   },
 ) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
 const freezePgServerS0 = (
-  io: PgForkIo,
+  io: ForkIo,
   input: {
     readonly runId: string
     readonly spec: PgServerSpec
@@ -420,7 +429,7 @@ for (const major of [12, 13])
   test(`PostgreSQL ${major}: the clone starts with the journal settings its live server has`, async t => {
     const h = harness(t, { major })
     const s0 = await frozen(h)
-    await startForkPgIsolation(
+    await startForkIsolation(
       h.io,
       {
         ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
@@ -444,11 +453,11 @@ async function frozen(h: ReturnType<typeof harness>): Promise<PgServerS0> {
   return freezePgServerS0(h.io, { runId: 'run-iso', spec, identities: [LIVE], signal: signal() })
 }
 
-test('startForkPgIsolation runs a hardened clone only on a fresh --internal bridge; stop reaps everything', async t => {
+test('startForkIsolation runs a hardened clone only on a fresh --internal bridge; stop reaps everything', async t => {
   const h = harness(t)
   const s0 = await frozen(h)
-  const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
-  const iso = await startForkPgIsolation(
+  const ledger: ForkLedger = { runId: 'run-iso', created: [] }
+  const iso = await startForkIsolation(
     h.io,
     {
       runId: 'run-iso',
@@ -503,14 +512,14 @@ test('startForkPgIsolation runs a hardened clone only on a fresh --internal brid
   assert.ok(record?.containerNames.includes(cloneName))
   assert.equal(record?.volumes.length, 2, 'S_0 + the clone volume')
 
-  await stopForkPgIsolation(h.io, ledger)
+  await stopForkIsolation(h.io, ledger)
   assert.deepEqual(ledger.created, [])
   assert.deepEqual(h.engine.removedNetworks, [iso.network])
   assert.equal(releaseLabNetworkSubnet(iso.network), false, 'stop returned the bridge subnet block')
   assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(cloneName)))
   assert.deepEqual(readLabRunRecord(h.stateDir, 'run-iso')?.volumes, [s0.volume])
   const rmCalls = h.calls.length
-  await stopForkPgIsolation(h.io, ledger) // idempotent
+  await stopForkIsolation(h.io, ledger) // idempotent
   assert.equal(h.calls.length, rmCalls)
 })
 
@@ -519,9 +528,9 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
     fail: argv => argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-forkpg-')),
   })
   const s0 = await frozen(h)
-  const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
+  const ledger: ForkLedger = { runId: 'run-iso', created: [] }
   await assert.rejects(
-    startForkPgIsolation(
+    startForkIsolation(
       h.io,
       {
         runId: 'run-iso',
@@ -540,7 +549,7 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
     ['network', 'volume', 'container'],
     'the clone was named write-ahead before its run',
   )
-  await stopForkPgIsolation(h.io, ledger)
+  await stopForkIsolation(h.io, ledger)
   assert.deepEqual(ledger.created, [])
   assert.equal(h.engine.removedNetworks.length, 1)
   const record = readLabRunRecord(h.stateDir, 'run-iso')
@@ -571,8 +580,8 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
     readyTimeoutMs: 2_000,
     signal: signal(),
   }
-  const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
-  await assert.rejects(startForkPgIsolation(h.io, isolate, ledger), /network connect failed/)
+  const ledger: ForkLedger = { runId: 'run-iso', created: [] }
+  await assert.rejects(startForkIsolation(h.io, isolate, ledger), /network connect failed/)
   const network = h.engine.networks[0]!
   assert.deepEqual(h.engine.connects, [
     ['network', 'connect', '--alias', 'cache', network, cache.container],
@@ -586,7 +595,7 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
   // A failed detach of a peer the engine still lists keeps it in the ledger and rejects; the bridge it is still on is
   // never removed (no `network rm` while a peer may stay dual-homed): it stays ledgered and in the run record.
   mailListed = true
-  await assert.rejects(stopForkPgIsolation(h.io, ledger), (err: unknown) => {
+  await assert.rejects(stopForkIsolation(h.io, ledger), (err: unknown) => {
     const text = err instanceof AggregateError ? err.errors.map(String).join('\n') : String(err)
     assert.match(text, /network disconnect failed/)
     assert.match(text, /network rm .* skipped: a bridged peer failed to detach/)
@@ -602,7 +611,7 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
   )
   // Once the engine no longer lists it, stop settles; `cache` was detached before the bridge `rm`.
   mailListed = false
-  await stopForkPgIsolation(h.io, ledger)
+  await stopForkIsolation(h.io, ledger)
   assert.deepEqual(ledger.created, [])
   const detach = ['network', 'disconnect', '--force', network, cache.container].join(' ')
   const at = (line: string) => h.calls.findIndex(a => a.join(' ') === line)
@@ -612,9 +621,9 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
 test('a clone that never accepts connections fails the start at the deadline (fail closed)', async t => {
   const h = harness(t, { fail: argv => argv[0] === 'exec' && argv.includes('pg_isready') })
   const s0 = await frozen(h)
-  const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
+  const ledger: ForkLedger = { runId: 'run-iso', created: [] }
   await assert.rejects(
-    startForkPgIsolation(
+    startForkIsolation(
       h.io,
       {
         runId: 'run-iso',
@@ -628,96 +637,89 @@ test('a clone that never accepts connections fails the start at the deadline (fa
     ),
     /not ready after 300ms/,
   )
-  await stopForkPgIsolation(h.io, ledger)
+  await stopForkIsolation(h.io, ledger)
   assert.deepEqual(ledger.created, [])
 })
 
-test('startForkIngressRelay listens on the live network first, then joins the bridge, dialing the fork address', async t => {
+/** A fork app on its own bridge, and what `exposeFork` opens it with (a booted run's `fork.sock`). */
+async function exposable(t: TestContext, h: ReturnType<typeof harness>, forkNetwork: string) {
+  const proxyDir = mkdtempSync(join(tmpdir(), 'kfxp-'))
+  t.after(() => rmSync(proxyDir, { recursive: true, force: true }))
+  const socket = await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
+  const container = 'kovo-lab-fork-0011aabbccdd'
+  await h.io.docker(['run', '-d', '--name', container, '--network', forkNetwork], signal())
+  const lifetime = openForkLifetime('kovo_fork_a', async () => ({ kind: 'gone', faults: [] }))
+  t.after(() => lifetime.close())
+  const proxyContainer = 'kovo-lab-proxy-0011aabb'
+  const input = {
+    ...{ runId: 'run-iso', forkId: 'kovo_fork_a', container, forkNetwork, port: 3000 },
+    binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer },
+    originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
+    signal: signal(),
+  } as const
+  const targetFile = join(proxyDir, 'fork-kovo_fork_a.target')
+  return { input, lifetime, proxyContainer, targetFile, routed: socket.routed }
+}
+
+test('exposeFork joins the run proxy to the bridge, dials the fork address on it, and ends with the lifetime', async t => {
   const h = harness(t)
   const s0 = await frozen(h)
-  const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
-  const iso = await startForkPgIsolation(
+  const ledger: ForkLedger = { runId: 'run-iso', created: [] }
+  const iso = await startForkIsolation(
     h.io,
     {
-      runId: 'run-iso',
-      servers: [s0],
-      peers: [],
-      resolver: ENGINE,
-      readyTimeoutMs: 2_000,
-      signal: signal(),
+      ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
+      ...{ readyTimeoutMs: 2_000, signal: signal() },
     },
     ledger,
   )
-  const app = 'kovo-lab-fork-0011aabbccdd'
-  await h.io.docker(['run', '-d', '--name', app, '--network', iso.network], signal())
-  const relay = await startForkIngressRelay(
-    h.io,
-    {
-      runId: 'run-iso',
-      liveNetwork: LIVE_NET,
-      forkNetwork: iso.network,
-      target: app,
-      port: 3000,
-      exposure: { kind: 'loopback_publish', bind: '127.0.0.1' },
-      image: { kind: 'lab_proxy_default' },
-      readyTimeoutMs: 2_000,
-      signal: signal(),
-    },
-    ledger,
-  )
-  const [run] = h.engine.relays
-  assert.ok(run)
-  assertSandboxRuleArgv(run, 'relay')
-  assert.deepEqual(flagValues(run, '--network'), [LIVE_NET])
-  assert.deepEqual(flagValues(run, '--publish'), ['127.0.0.1:0:3000'])
-  assert.deepEqual(flagValues(run, '--log-driver'), ['none'])
-  assert.ok(run.includes('dev.kovo.role=fork-relay'))
-  assert.deepEqual(JSON.parse(run.at(-1) ?? ''), {
-    listenPort: 3000,
-    targetHost: '10.89.0.10',
-    targetPort: 3000,
-  })
-  const at = (pred: (a: string[]) => boolean): number => h.calls.findIndex(pred)
-  const started = at(a => a[0] === 'run' && a.includes(relay.container))
-  const probed = at(a => a[0] === 'exec' && a[1] === relay.container)
-  const joined = at(a => a[0] === 'network' && a[1] === 'connect')
-  assert.ok(started < probed && probed < joined, 'listening is proven before the bridge is joined')
-  assert.deepEqual(h.engine.connects, [['network', 'connect', iso.network, relay.container]])
-  assert.deepEqual(ledger.created.slice(-2), [
-    { kind: 'container', name: relay.container },
-    { kind: 'attachment', network: iso.network, container: relay.container },
-  ])
-  await stopForkPgIsolation(h.io, ledger)
-  assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(relay.container)))
+  const x = await exposable(t, h, iso.network)
+  const { origin } = await exposeFork(h.io, { ...x.input, peers: [] }, ledger, x.lifetime)
+  assert.equal((await fetch(origin)).status, 200)
+  assert.deepEqual(x.routed, ['FORK kovo_fork_a -> 10.89.0.10:3000'])
+  assert.deepEqual(h.engine.connects, [['network', 'connect', iso.network, x.proxyContainer]])
+  const attachment = { kind: 'attachment', network: iso.network, container: x.proxyContainer }
+  assert.deepEqual(ledger.created.at(-1), attachment)
+  await x.lifetime.close()
+  assert.equal(existsSync(x.targetFile), false, 'no target names a fork that is ending')
+  await assert.rejects(fetch(origin), 'the forwarder is closed')
+  await stopForkIsolation(h.io, ledger)
+  assert.deepEqual(h.engine.removedNetworks, [iso.network])
 })
 
-test('startForkIngressRelay refuses a fork target without a private address on the bridge', async t => {
+test('exposeFork never joins a proxy admission already bridged, by its name or its id', async t => {
+  const network = 'kovo-lab-forknet-0011aabbccdd'
+  for (const peer of [
+    { name: 'kovo-lab-proxy-0011aabb', container: 'f'.repeat(64) },
+    { name: 'renamed', container: 'kovo-lab-proxy-0011aabb' },
+  ]) {
+    const h = harness(t)
+    h.engine.networks.push(network)
+    const x = await exposable(t, h, network)
+    const ledger: ForkLedger = { runId: 'run-iso', created: [] }
+    const peers = [{ ...peer, aliases: ['kovo-egress'] }]
+    await exposeFork(h.io, { ...x.input, peers }, ledger, x.lifetime)
+    assert.deepEqual(h.engine.connects, [])
+    assert.deepEqual(ledger.created, [], 'the peer endpoint is already in the isolation ledger')
+  }
+})
+
+test('exposeFork refuses a fork without a private address on the bridge, before it joins or writes anything', async t => {
+  const network = 'kovo-lab-forknet-aa'
   const h = harness(t, {
     answer: argv =>
       argv[4] === '{{json .NetworkSettings.Networks}}'
-        ? JSON.stringify({ 'kovo-lab-forknet-aa': { IPAddress: '8.8.8.8' } })
+        ? JSON.stringify({ [network]: { IPAddress: '8.8.8.8' } })
         : undefined,
   })
-  const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
+  const x = await exposable(t, h, network)
+  const ledger: ForkLedger = { runId: 'run-iso', created: [] }
   await assert.rejects(
-    startForkIngressRelay(
-      h.io,
-      {
-        runId: 'run-iso',
-        liveNetwork: LIVE_NET,
-        forkNetwork: 'kovo-lab-forknet-aa',
-        target: 'kovo-lab-fork-x',
-        port: 3000,
-        exposure: { kind: 'live_network' },
-        image: { kind: 'lab_proxy_default' },
-        readyTimeoutMs: 1_000,
-        signal: signal(),
-      },
-      ledger,
-    ),
+    exposeFork(h.io, { ...x.input, peers: [] }, ledger, x.lifetime),
     /no private IPv4/,
   )
-  assert.deepEqual(ledger.created, [])
+  assert.deepEqual([ledger.created, h.engine.connects], [[], []])
+  assert.equal(existsSync(x.targetFile), false)
 })
 
 test('hasSharedPgMount refuses socket dirs and shared mount sources as the host stores them', async t => {
@@ -1095,9 +1097,9 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
   }
   // Control: the cloned server's own front (every name a clone answers) and an alias-free relay of this run are exempt.
   const ownRelay: PgForkEngineHost = {
-    container: 'kovo-lab-forkrelay-0011',
+    container: 'kovo-lab-attachproxy-0011',
     aliases: [],
-    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'fork-relay' },
+    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'attach-proxy' },
   }
   assert.deepEqual(await attest([tap('kovo-lab-dbtap-0011', ['db', 'pg-primary']), ownRelay]), {
     bridgeable: [],

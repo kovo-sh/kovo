@@ -2,7 +2,7 @@
  * The fork port of a run bound to no lab (`layer: runtime`): a remote target, decided once when the run opens. Nothing
  * is asked of any engine, and every call answers the same standing `run_has_no_lab`.
  */
-import type { LabForkPort } from './lab-fork-router.ts'
+import type { LabForkPort } from './lab-fork-coordinator.ts'
 import { attestS0Forkability, ContainerSpawnMeter } from './lab-s0-forkability.ts'
 import type { S0Finding, S0Reading } from './lab-s0-forkability.ts'
 

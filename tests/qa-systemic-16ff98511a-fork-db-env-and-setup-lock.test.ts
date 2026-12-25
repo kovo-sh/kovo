@@ -3,7 +3,7 @@
  *
  * - `rewriteForkDbEnv` keeps every postgres env value verbatim (the fork runs isolated on its own bridge against a
  *   clone of the live server), and still refuses a SQLite env value that names the live file.
- * - `LabForkRouter`: one caller's `AbortSignal` never reaches the run's shared `S_0` freeze, and a fork launch racing
+ * - `bootedLabForks`: one caller's `AbortSignal` never reaches the run's shared `S_0` freeze, and a fork launch racing
  *   `disposeRun` is torn down (container, server clone, bridge, target file, `S_0`) before `disposeRun` resolves.
  * - `setup-lock.mjs`: a lock whose pid was recycled (boot / start-time identity mismatch) or belongs to another user
  *   (`EPERM`) is stale and taken over.
@@ -18,7 +18,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -26,13 +25,12 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
-import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
-import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
+import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
@@ -136,11 +134,12 @@ async function routerHarness(
     servers: [{ container: LIVE_PG.container, aliases: [LIVE_PG.container, 'db'] }],
     primary: { ...PRIMARY, mountArgs: [] },
   })
-  const docker: DockerRunner = async args => {
+  const engineCli: DockerRunner = async args => {
     calls.push(args)
     if (args[0] === 'run' && args.includes('dev.kovo.role=fork')) await opts.dockerRun()
     return engine.answer(args) ?? ''
   }
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -153,12 +152,7 @@ async function routerHarness(
     updatedAt: Date.now(),
     pid: process.pid,
   })
-  const onFork = (socket: Socket): void => {
-    socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n'))
-  }
-  await listenDisposableStream(fromTest(t), onFork, {
-    socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE),
-  })
+  await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const startSignals: AbortSignal[] = []
   // A Postgres universe has ONE `S_0` (its frozen servers): the warm DB pool is never started nor checked out.
   const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
@@ -191,6 +185,7 @@ async function routerHarness(
     },
     primaryContainer: PRIMARY,
     primaryData: { kind: 'none' },
+    proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
     services: [],
     liveOrigin: 'http://127.0.0.1:18080',
@@ -198,7 +193,7 @@ async function routerHarness(
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = new LabForkRouter({
+  const router = bootedLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -212,7 +207,6 @@ async function routerHarness(
       },
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
-    volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
     supervisor,
     universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),

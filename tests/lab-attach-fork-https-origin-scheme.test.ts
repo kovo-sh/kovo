@@ -1,9 +1,9 @@
 /**
  * Attach fork (hermetic, < 5s, scripted engine edge) of a TLS-serving primary attached by an `https://` loopback
- * origin (`--local-lab --origin https://127.0.0.1:8443`). The fork's ingress relay forwards TCP bytes unchanged, so
- * the fork speaks TLS on its published port: its health probe must open with a TLS handshake and the fork origin it
+ * origin (`--local-lab --origin https://127.0.0.1:8443`). The run's `fork.sock` proxy forwards bytes unchanged, so
+ * the fork speaks TLS on its loopback origin: its health probe must open with a TLS handshake and the fork origin it
  * hands out must keep the attached origin's `https:` scheme and host name (`localhost`, `[::1]`), the only one the
- * certificate names. The fork's published port is a real HTTPS server that
+ * certificate names. The fork app is a real HTTPS server that
  * counts completed handshakes and failed ones (a plaintext request fails its handshake). Its throwaway certificate joins
  * this process's trust store: certificate checks stay on.
  */
@@ -17,13 +17,15 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
-import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { fromTest } from './helpers/disposable.ts'
+import { withForkIngress } from './helpers/fork-ingress-engine.ts'
+import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
-/** Each attached origin, the only name its certificate holds, and the address its fork publishes on. */
+/** Each attached origin, the only name its certificate holds, and the address its fork listens on. */
 const ATTACHED = [
   { host: '127.0.0.1', subjectAltName: 'IP:127.0.0.1', bind: '127.0.0.1' },
   { host: 'localhost', subjectAltName: 'DNS:localhost', bind: '127.0.0.1' },
@@ -85,8 +87,6 @@ async function forksOverTls(
         Config: { Env: env, Cmd: ['/server'], User: '1000:1000' },
         NetworkSettings: { Ports: attachedPorts, Networks: { 'app-a_backend': {} } },
       })
-    if (format === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify(portsOn(String(forkPort), bind))
     if (format === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     if (args.includes('{{json .State}}'))
@@ -94,15 +94,22 @@ async function forksOverTls(
     if (args.includes('{{json .Config.Env}}')) return JSON.stringify(env)
     return ''
   }
-  const docker: DockerRunner = async (args, signal) => {
+  const engineCli: DockerRunner = async (args, signal) => {
     signal?.throwIfAborted()
     return answer(args)
   }
+  const ingress = withForkIngress(fromTest(t), engineCli, {
+    kind: 'loopback',
+    host: bind,
+    port: forkPort,
+  })
+  const { docker } = ingress
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker,
     exec: { run: (argv, signal) => docker([...argv], signal) },
     discover: async () => ({
       kind: 'discovered',
@@ -141,9 +148,11 @@ async function forksOverTls(
     [],
     `a fork health probe of a TLS primary failed TLS (${launchError})`,
   )
-  assert.ok(handshakes > 0, `the fork's published port was never probed over TLS (${launchError})`)
+  assert.ok(handshakes > 0, `the fork was never probed over TLS (${launchError})`)
   assert.ok(forkOrigin !== null, `no fork was handed out: ${launchError}`)
-  assert.equal(forkOrigin, `https://${host}:${forkPort}`)
-  const published = bind === '::1' ? '[::1]:0:3000' : '127.0.0.1:0:3000'
-  assert.deepEqual(flagValues(pg.relays[0] ?? [], '--publish'), [published])
+  const { protocol, hostname, port } = new URL(forkOrigin)
+  assert.deepEqual([protocol, hostname], ['https:', host])
+  assert.notEqual(port, '8443', 'the fork answers on its own forwarder port')
+  assert.ok(ingress.routed().length > 0, 'every probe went through the run fork.sock')
+  assert.equal(ingress.proxies.length, 1)
 }

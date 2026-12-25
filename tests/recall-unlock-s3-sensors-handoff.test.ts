@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { openCliLabSensorsHandoff } from '../scripts/lib/cli-lab-sensors.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
-import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import {

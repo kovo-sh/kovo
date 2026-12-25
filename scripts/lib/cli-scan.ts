@@ -56,7 +56,7 @@ import {
   getSharedLabRunner,
   LabRunner,
 } from '../../src/server/lab-runner.ts'
-import { labRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
+import { labRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
   acquireScanFsSentinel,
   type ScanFsSentinel,

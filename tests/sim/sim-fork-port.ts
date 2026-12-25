@@ -5,18 +5,18 @@
  */
 import type { HostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { RunForkSource } from '../../src/server/engine/live-bootstrap.ts'
-import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
+import type { ForkUnavailable } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
+import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type {
   LabForkPort,
-  LabForkUnavailableReason,
   LabForkUniverse,
-} from '../../src/server/runtime/lab/lab-fork-router.ts'
+} from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { checkoutFaultOf } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { forkableAtS0 } from '../helpers/forkable-at-s0.ts'
 import type { LoopbackSimTarget } from './sim-transport.ts'
 import type { RecordsApp } from './synth-records-twin.ts'
-import { NO_WARM_RESET } from '../helpers/fork-db-ports.ts'
+import { pooledFork } from '../helpers/fork-db-ports.ts'
 
 /** What the simulated engine does with a fork. */
 export type SimForkBehavior =
@@ -24,7 +24,7 @@ export type SimForkBehavior =
   /** Every prewarm and checkout is refused. */
   | {
       readonly kind: 'unavailable'
-      readonly reason: Extract<LabForkUnavailableReason, 'fork_peers_unreachable'>
+      readonly reason: Extract<ForkUnavailable['reason'], 'fork_peers_unreachable'>
     }
   /** Every boot takes `bootMs` of the run's clock. */
   | { readonly kind: 'slow_boot'; readonly bootMs: number }
@@ -84,7 +84,7 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
   const events: SimForkEvent[] = []
   const log = (kind: SimForkEvent['kind'], forkId: string): void =>
     void events.push({ kind, forkId, atMs: runtime.monotonicNow() })
-  /** Attached and booted labs tear down separately, as the LabRunner's two routers do. */
+  /** Attached and booted labs tear down separately, as the LabRunner's two fork coordinators do. */
   const runs: Readonly<Record<LabRunAttachScope['kind'], Map<string, RunForks>>> = {
     attach_origin: new Map(),
     lab: new Map(),
@@ -110,15 +110,16 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
     run.open.add(forkId)
     log('booted', forkId)
     const containerName = `kovo-lab-fork-${forkId}`
-    return {
-      forkId,
-      backend: 'sqlite_tmpfs',
-      origin,
-      containerName,
-      connections: [{ engine: 'sqlite', container: 'sim-target', file: ':memory:' }],
-      fsSentinel: { kind: 'not_mounted' },
-      warmReset: NO_WARM_RESET,
-      dispose: async () => {
+    return pooledFork(
+      {
+        forkId,
+        backend: 'sqlite_tmpfs',
+        origin,
+        containerName,
+        connections: [{ engine: 'sqlite', container: 'sim-target', file: ':memory:' }],
+        fsSentinel: { kind: 'not_mounted' },
+      },
+      async () => {
         if (behavior.kind !== 'dispose_fails') return close(run, forkId, 'disposed')
         log('dispose_failed', forkId)
         throw new AggregateError(
@@ -126,7 +127,7 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
           `lab fork ${forkId} teardown failed`,
         )
       },
-    }
+    )
   }
   const launch = (run: RunForks, signal: AbortSignal): Launch => {
     const forkId = `kovo_fork_${String((minted += 1)).padStart(16, '0')}`

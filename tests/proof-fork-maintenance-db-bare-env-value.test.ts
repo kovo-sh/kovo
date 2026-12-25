@@ -16,23 +16,21 @@
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
-import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
-import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
-import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
-import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
+import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
@@ -90,7 +88,7 @@ async function bootedRun(
     const database = argv.find(a => a.startsWith('--dbname='))?.slice('--dbname='.length)
     return JSON.stringify(['app', 'postgres'].filter(n => n !== database).map(n => ({ n })))
   }
-  const docker: DockerRunner = async args => {
+  const engineCli: DockerRunner = async args => {
     calls.push([...args])
     return engine.answer(args) ?? ''
   }
@@ -100,6 +98,7 @@ async function bootedRun(
       return engine.answer(argv) ?? siblings(argv) ?? assert.fail(argv.join(' '))
     },
   }
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -112,11 +111,7 @@ async function bootedRun(
     updatedAt: Date.now(),
     pid: process.pid,
   })
-  await listenDisposableStream(
-    fromTest(t),
-    (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
-    { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
-  )
+  const ingress = await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
     disposeRun: async () => {},
     start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
@@ -143,6 +138,7 @@ async function bootedRun(
     },
     primaryContainer: PRIMARY,
     primaryData: { kind: 'none' },
+    proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
     services: [],
     liveOrigin: 'http://127.0.0.1:18080',
@@ -150,7 +146,7 @@ async function bootedRun(
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = new LabForkRouter({
+  const router = bootedLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -160,7 +156,6 @@ async function bootedRun(
       assert.deepEqual(expanded.gaps, [])
       return { kind: 'discovered', conns: expanded.conns }
     },
-    volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
     supervisor,
     universe,
     templateFor: runId => (runId === 'run-pf' ? template : undefined),
@@ -170,7 +165,7 @@ async function bootedRun(
     fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
-  return { router, engine, calls }
+  return { router, engine, calls, ingress }
 }
 
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
@@ -218,17 +213,11 @@ for (const user of ['postgres', 'app']) {
           { ...appConn(user), container: nameOf(clone) },
           { ...appConn(user), database: 'postgres', container: nameOf(clone) },
         ])
-        // The relay: started on the live network only, dialing the fork's bridge address, then joined to it.
-        const [relay] = h.engine.relays
-        assert.ok(relay && h.engine.relays.length === 1)
-        assertSandboxRuleArgv(relay, 'relay')
-        assert.deepEqual(flagValues(relay, '--network'), [LIVE_NET])
-        assert.deepEqual(JSON.parse(relay.at(-1) ?? ''), {
-          listenPort: 3000,
-          targetHost: '10.89.0.10',
-          targetPort: 3000,
-        })
-        assert.deepEqual(h.engine.connects, [['network', 'connect', forkNet, nameOf(relay)]])
+        // Ingress: the lab's own proxy joins the bridge and dials the fork's address on it.
+        assert.deepEqual(h.engine.connects, [
+          ['network', 'connect', forkNet, 'kovo-lab-proxy-0011aabb'],
+        ])
+        assert.deepEqual(h.ingress.routed, [`FORK ${outcome.fork.forkId} -> 10.89.0.10:3000`])
         await h.router.disposeRun('run-pf')
         assert.deepEqual(h.engine.removedNetworks, [forkNet])
         assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())

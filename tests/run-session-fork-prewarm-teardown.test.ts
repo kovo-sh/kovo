@@ -40,9 +40,30 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+/** `node proxy.cjs <proxy dir> <fork port>`: the attach proxy container's process. */
+const PROXY_PROCESS = `
+const fs = require('node:fs'), net = require('node:net'), path = require('node:path')
+const [dir, port] = process.argv.slice(2)
+net.createServer({ allowHalfOpen: true }, client => {
+  client.on('error', () => client.destroy())
+  client.once('data', chunk => {
+    const end = chunk.indexOf(10)
+    const target = path.join(dir, 'fork-' + chunk.subarray(5, end) + '.target')
+    if (chunk.subarray(0, 5).toString() !== 'FORK ' || !fs.existsSync(target)) return client.destroy()
+    const app = net.connect({ port: Number(port), host: '127.0.0.1', allowHalfOpen: true })
+    app.on('error', () => client.destroy())
+    app.write(chunk.subarray(end + 1))
+    client.pipe(app).pipe(client)
+  })
+}).listen(path.join(dir, 'fork.sock'))
+setInterval(() => fs.existsSync(dir) || process.exit(0), 200)
+`
+
 /**
  * The `docker` CLI shim: one attached compose container (`cfg.user`, no named volume, SQLite at `/data/app.db`)
- * publishing `cfg.port`; every fork container publishes `cfg.forkPort`, and its staged DB is `cfg.dbFile`'s bytes.
+ * publishing `cfg.port`; every fork's staged DB is `cfg.dbFile`'s bytes. The run's attach proxy is a detached process
+ * serving `fork.sock` in its mounted dir (every fork answers from `cfg.forkPort`) until its container is stopped or its
+ * dir is gone.
  * Every argv is logged to `calls.jsonl`; while `gate-freeze` exists the `S_0` freeze (`VACUUM INTO` from the live
  * file) blocks, while `gate-run` exists a fork `run` blocks, and either logs `{exit}` when it leaves (SIGTERM
  * included). Engine reads this fixture does not model exit 1.
@@ -89,16 +110,24 @@ if (a[0] === 'inspect' && a.at(-1) === ID) {
     }) + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) ok(JSON.stringify(['/app-a-web-1', ENV, '/', [], null]) + '\\n')
 }
-// Every fork runs on its own bridge (\`net-<fork>\` records it) behind an ingress relay publishing the fork port.
+// Every fork runs on its own bridge (\`net-<fork>\` records it), which the run's proxy joins.
 if (a[0] === 'network' && a[1] === 'inspect') ok(JSON.stringify({ [ID]: { Name: 'app-a-web-1' } }) + '\\n')
 if (a[0] === 'network' && a[1] === 'create') ok(a.at(-1) + '-id\\n')
 if (a[0] === 'network' && ['connect', 'disconnect', 'rm'].includes(a[1])) ok('')
 if (a[0] === 'inspect' && fmt === '{{json .NetworkSettings.Networks}}' && String(a.at(-1)).startsWith('kovo-lab-fork-'))
   ok(JSON.stringify({ [fs.readFileSync(path.join(DIR, 'net-' + a.at(-1)), 'utf8')]: { IPAddress: '10.89.0.10' } }) + '\\n')
-if (a[0] === 'run' && a.includes('dev.kovo.role=fork-relay')) ok('e'.repeat(64) + '\\n')
-if (a[0] === 'exec' && String(a[1]).startsWith('kovo-lab-forkrelay-')) ok('')
-if (a[0] === 'inspect' && fmt === '{{json .NetworkSettings.Ports}}' && String(a.at(-1)).startsWith('kovo-lab-fork'))
-  ok(JSON.stringify({ '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: String(CFG.forkPort) }] }) + '\\n')
+const pidOf = name => path.join(DIR, 'pid-' + name)
+if (a[0] === 'run' && a.includes('dev.kovo.role=attach-proxy')) {
+  const name = a[a.indexOf('--name') + 1]
+  const dir = /source=([^,]+),target=.kovo-proxy/.exec(a[a.indexOf('--mount') + 1])[1]
+  const proxy = require('node:child_process').spawn(
+    process.execPath, [path.join(DIR, 'proxy.cjs'), dir, String(CFG.forkPort)], { detached: true, stdio: 'ignore' })
+  fs.writeFileSync(pidOf(name), String(proxy.pid))
+  proxy.unref()
+  ok('e'.repeat(64) + '\\n')
+}
+if (fmt === '{{.Name}}\\t{{.State.Status}}')
+  ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
 if (a[0] === 'exec' && a[1] === ID) {
   if (a[2] === 'od') ok(' 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00\\n')
   if (a[2] === 'sqlite3' && String(a.at(-1)).startsWith('VACUUM INTO ')) {
@@ -111,9 +140,17 @@ if (a[0] === 'exec' && a[1] === ID) {
 if (a[0] === 'run' && a.includes('dev.kovo.role=fork'))
   fs.writeFileSync(path.join(DIR, 'net-' + a[a.indexOf('--name') + 1]), a[a.indexOf('--network') + 1])
 if (a[0] === 'run' && a.includes('dev.kovo.role=fork')) return blockOn('gate-run', 'fork_run', () => ok('f'.repeat(64) + '\\n'))
-if (a[0] === 'container' && (a[1] === 'stop' || a[1] === 'rm')) ok('')
+if (a[0] === 'container' && (a[1] === 'stop' || a[1] === 'rm')) {
+  if (fs.existsSync(pidOf(a.at(-1)))) {
+    process.kill(Number(fs.readFileSync(pidOf(a.at(-1)), 'utf8')), 'SIGKILL')
+    fs.rmSync(pidOf(a.at(-1)))
+  }
+  ok('')
+}
+if (a[0] === 'stats') ok(a.filter(n => n.startsWith('kovo-lab-')).map(n => n + '\\t48MiB / 2GiB\\n').join(''))
 fail('unhandled ' + JSON.stringify(a))
 `
+  writeFileSync(join(dir, 'proxy.cjs'), PROXY_PROCESS)
   writeFileSync(join(dir, 'docker'), shim)
   chmodSync(join(dir, 'docker'), 0o755)
 }

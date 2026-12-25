@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { LabRunner, type DockerRunner } from '../src/server/lab-runner.ts'
-import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type {
   LabExtHostPlaneCaptures,
   LabRunExtServicesBinding,

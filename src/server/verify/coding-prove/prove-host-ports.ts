@@ -393,7 +393,7 @@ export type ProvePlaneCapturePort =
 
 /**
  * One checked-out fork as the prove host sees it: the lab's `LabForkUniverse` structurally, declared here so the
- * strict-scope prove host never imports the lab runtime (`lab-fork-router.ts` and its container launch graph).
+ * strict-scope prove host never imports the lab runtime (`lab-fork-coordinator.ts` and its container launch graph).
  */
 export interface ProveForkUniverse {
   readonly forkId: string

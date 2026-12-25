@@ -4,8 +4,8 @@
  * its engine facts, `SHOW port` / `data_directory` / `unix_socket_directories` / `hba_file` and its `pg_authid` read
  * privilege through its client, and its `pg_hba.conf` through `cat`; `volume inspect` answers a plain local volume
  * (or a test's `volumes` doc); `stat`,
- * `pg_dumpall`, the `S_0` init container, volume / network creation, the cloned servers, their readiness probes, the
- * ingress relay, its probe, a fork bridge's own `kovo-net-sinkhole`, `network connect` and `network disconnect` all
+ * `pg_dumpall`, the `S_0` init container, volume / network creation, the cloned servers, their readiness probes, a
+ * fork bridge's own `kovo-net-sinkhole`, `network connect` and `network disconnect` all
  * succeed and are recorded. A fork app launched on a fork bridge
  * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
  * server the fork inspected (the discovered universe), every front and every extra `peers` member (a compose sibling, a
@@ -63,8 +63,6 @@ export interface PgForkEngine {
   readonly s0Inits: string[][]
   /** Every cloned server `run` argv. */
   readonly clones: string[][]
-  /** Every ingress relay `run` argv. */
-  readonly relays: string[][]
   /** Every fork bridge sinkhole `run` argv. */
   readonly sinkholes: string[][]
   /** Every fork app `run` argv on a fork bridge. */
@@ -152,7 +150,6 @@ export function pgForkEngine(input: {
     dumps: [],
     s0Inits: [],
     clones: [],
-    relays: [],
     sinkholes: [],
     forkApps: [],
     connects: [],
@@ -300,7 +297,6 @@ export function pgForkEngine(input: {
       const recorded: readonly (readonly [string, string[][]])[] = [
         ['kovo-lab-pgs0init-', engine.s0Inits],
         ['kovo-lab-forkpg-', engine.clones],
-        ['kovo-lab-forkrelay-', engine.relays],
         ['kovo-lab-sinkhole-', engine.sinkholes],
       ]
       for (const [prefix, list] of recorded)
@@ -319,7 +315,6 @@ export function pgForkEngine(input: {
       return undefined
     }
     if (verb === 'exec' && (argv[1] ?? '').startsWith('kovo-lab-forkpg-')) return ''
-    if (verb === 'exec' && (argv[1] ?? '').startsWith('kovo-lab-forkrelay-')) return ''
     if (verb === 'inspect' && argv[4] === '{{json .NetworkSettings.Networks}}') {
       const app = appIps.get(target)
       if (app === undefined) return undefined

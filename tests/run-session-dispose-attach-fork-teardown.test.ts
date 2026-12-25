@@ -114,7 +114,8 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
   })
 
   // A real attach fork universe over the container-CLI shim: the run's SQLite DB is frozen and its standby minted,
-  // the fork itself stops at the env rewrite (no container launch), and teardown's frozen-baseline `rm` exits 1.
+  // the fork itself stops at the env rewrite (no container launch). That refusal is standing, so the universe goes at
+  // once: its frozen-baseline `rm` exits 1, the caller still reads the refusal, and the session close reports the fault.
   const labRunner = getSharedLabRunner()
   const forked = await labRunner
     .forkPortFor(runId, { kind: 'attach_origin', origin: `http://127.0.0.1:${PORT}` })
@@ -124,7 +125,6 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
   t.mock.method(console, 'warn', (...args: unknown[]) => {
     warnings.push(args.map(String).join(' '))
   })
-  const callsBeforeClose = callsOf(shimDir).length
 
   const graph = composeRun(
     {
@@ -159,10 +159,10 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
     outcome = { kind: 'rejected', error }
   }
 
-  const teardown = callsOf(shimDir).slice(callsBeforeClose)
+  const teardown = callsOf(shimDir)
   assert.ok(
     teardown.some(c => c[0] === 'exec' && c[2] === 'rm' && c.some(p => p.includes('/kovo-s0-'))),
-    `session close tears down the run attach forks: ${JSON.stringify(teardown)}`,
+    `the run attach universe is torn down: ${JSON.stringify(teardown)}`,
   )
   assert.deepEqual(
     warnings.filter(w => w.includes('lab.attach_forks')),

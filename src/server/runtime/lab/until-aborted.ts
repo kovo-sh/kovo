@@ -1,6 +1,7 @@
 /**
  * Abort ownership of shared lab work (`layer: runtime`): the one "stop waiting, keep the shared work running" race, and
- * the one single-flight over it, so no caller's abort ever cancels work another caller still waits on.
+ * the one single-flight over it, so no caller's abort ever cancels work another caller still waits on. Beside them,
+ * {@link settledWithin}: a teardown's bounded wait for work it cannot abort.
  */
 
 /** `promise`, or `signal`'s reason as soon as the caller aborts (the shared work itself keeps running). */
@@ -24,6 +25,24 @@ export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promi
       },
     )
   })
+}
+
+/** Whether `work` settled (fulfilled or rejected) within `graceMs`; it is only waited for, never cancelled. */
+export async function settledWithin(
+  work: Promise<unknown>,
+  graceMs: number,
+): Promise<'settled' | 'expired'> {
+  const settled = work.then(
+    () => 'settled' as const,
+    () => 'settled' as const,
+  )
+  const grace = Promise.withResolvers<'expired'>()
+  const timer = setTimeout(() => grace.resolve('expired'), graceMs)
+  try {
+    return await Promise.race([settled, grace.promise])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** One run of shared work: its result, the abort of its own signal, and the callers still waiting on it. */

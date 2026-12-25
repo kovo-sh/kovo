@@ -20,7 +20,6 @@ import { chownSync, mkdtempSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { removeDockerArtifact } from '../sandbox/container-supervisor-proxy-denial.ts'
 import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
-import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
@@ -92,7 +91,11 @@ export async function removeForkBridge(io: ForkIo, runId: string, network: strin
   const outcome = await removeDockerArtifact(io.docker, ['network', 'rm', network], new Set())
   if (outcome === 'retained') throw new Error(`lab fork server: network ${network} was not removed`)
   releaseLabNetworkSubnet(network)
-  forgetAttachForkArtifact(io.supervisor, runId, { kind: 'fork_network', name: network })
+  io.supervisor.releaseArtifact(
+    runId,
+    { kind: 'fork_network', name: network, scope: 'fork' },
+    outcome,
+  )
 }
 
 /**
@@ -130,7 +133,7 @@ export async function startForkSinkhole(
     ownerLabels: io.supervisor.ownerExtraLabels(),
     signal: input.signal,
     onContainerNamed: name => {
-      writeAheadAttachFork(io.supervisor, runId, { kind: 'container', name })
+      io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
       ledger.created.push({ kind: 'container', name })
     },
     emit: spec.emit,

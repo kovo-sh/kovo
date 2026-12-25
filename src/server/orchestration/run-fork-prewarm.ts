@@ -12,7 +12,7 @@ import { runtimeConfigEnv } from '../core/config/index.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
-import type { LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
+import type { LabRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
 import type { DbConnection } from '../runtime/lab/db-plant.ts'
 import { createLabDbExecutor } from '../runtime/lab/db-plant-read-session.ts'
 import { bindLabDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
@@ -20,7 +20,9 @@ import type {
   LabForkOutcome,
   LabForkPort,
   LabForkUniverse,
-} from '../runtime/lab/lab-fork-router.ts'
+} from '../runtime/lab/lab-fork-coordinator.ts'
+import { forkBoundExecutor } from '../runtime/lab/lab-fork-lifetime.ts'
+import type { ForkLifetime } from '../runtime/lab/lab-fork-pool-types.ts'
 import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
 import type {
   ProveDbSnapshotPort,
@@ -33,19 +35,19 @@ type RunForkUniverse =
   | { readonly kind: 'bound'; readonly port: DbBoundForkPort }
   | Exclude<ProveForkUniversePort, { readonly kind: 'bound' }>
 
-/** Binds the snapshot port over one fork's own databases, live until `lifetime` (the fork's teardown) aborts. */
+/** Binds the snapshot port over one fork's own databases, for as long as the fork lives. */
 export type ForkDbSnapshotBinder = (
   connections: readonly DbConnection[],
-  lifetime: AbortSignal,
+  lifetime: ForkLifetime,
 ) => ProveDbSnapshotPort
 
 /**
  * CF-01: each checked-out fork's snapshot port reads that fork's OWN clones (index-aligned with the live DBs they
- * redirect), never the live lab's; its read sessions end with the fork's lifetime.
+ * redirect), never the live lab's; its read sessions and one-shot calls end with the fork, whose removal waits for them.
  */
 export const labForkDbSnapshots: ForkDbSnapshotBinder = (conns, lifetime) =>
   bindLabDbSnapshotPort({
-    exec: createLabDbExecutor(runtimeConfigEnv(), lifetime),
+    exec: forkBoundExecutor(createLabDbExecutor(runtimeConfigEnv(), lifetime.signal), lifetime),
     connections: async () => conns,
   })
 
@@ -62,7 +64,7 @@ type DbBoundForkPort = Omit<LabForkPort, 'fork'> & {
   >
 }
 
-/** `port` with each checked-out fork bound to its own databases; the binding's read sessions end with the fork. */
+/** `port` with each checked-out fork bound to its own databases, whoever ends the fork. */
 function forkDbBound(port: LabForkPort, bind: ForkDbSnapshotBinder): DbBoundForkPort {
   return {
     forkability: signal => port.forkability(signal),
@@ -71,13 +73,8 @@ function forkDbBound(port: LabForkPort, bind: ForkDbSnapshotBinder): DbBoundFork
       const out = await port.fork(signal)
       if (out.kind !== 'forked') return out
       const { fork } = out
-      const lifetime = new AbortController()
-      const dispose = async (): Promise<void> => {
-        lifetime.abort()
-        await fork.dispose()
-      }
-      const dbSnapshots = bind(fork.connections, lifetime.signal)
-      return { kind: 'forked', fork: { ...fork, dbSnapshots, dispose } }
+      const dbSnapshots = bind(fork.connections, fork.lifetime)
+      return { kind: 'forked', fork: { ...fork, dbSnapshots } }
     },
   }
 }

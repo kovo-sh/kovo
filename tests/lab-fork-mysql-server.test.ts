@@ -37,7 +37,7 @@ import {
   MYSQL_ADAPTER,
   type MysqlLiveConnection,
 } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
-import { hasSharedServerMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
 import { waitForContainerPort } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -626,9 +626,9 @@ test('mounts: packaged socket dirs and a writable shared datadir refuse; a mutua
     { ...files, readOnly: false },
     { ...config, readOnly: true },
   ]
-  const shared = (primary: Parameters<typeof hasSharedServerMount>[1]['primaryMounts']) =>
+  const shared = (primary: Parameters<typeof hasSharedPgMount>[1]['primaryMounts']) =>
     attestedShare(
-      hasSharedServerMount(
+      hasSharedPgMount(
         exec,
         {
           primaryMounts: primary,

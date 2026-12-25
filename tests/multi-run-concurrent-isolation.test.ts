@@ -41,14 +41,11 @@ import { ContainerSupervisor, LabRunner } from '../src/server/lab-runner.ts'
 import {
   freezeServerS0,
   inspectClonedServerSpec,
+  type ForkLedger,
+  startForkIsolation,
+  stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import {
-  PG_ADAPTER,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-  type ForkPgLedger,
-  type PgLiveConnection,
-} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import { Store } from '../src/server/store.ts'
@@ -397,12 +394,12 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
     exec,
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
-  const ledgers: Record<Tag, ForkPgLedger> = {
+  const ledgers: Record<Tag, ForkLedger> = {
     A: { runId: A.cell.run.id, created: [] },
     B: { runId: B.cell.run.id, created: [] },
   }
   t.after(async () => {
-    for (const tag of TAGS) await stopForkPgIsolation(io, ledgers[tag])
+    for (const tag of TAGS) await stopForkIsolation(io, ledgers[tag])
   })
   const fork = async (tag: Tag) => {
     const runId = ledgers[tag].runId
@@ -414,7 +411,7 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
       signal,
     })
     const s0 = await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal })
-    const iso = await startForkPgIsolation(
+    const iso = await startForkIsolation(
       io,
       { runId, servers: [s0], peers: [], resolver: ENGINE, readyTimeoutMs: 2_000, signal },
       ledgers[tag],
@@ -454,7 +451,7 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   }
 
   // Stopping A's fork reaps A's bridge + clone volume only; B's stay live.
-  await stopForkPgIsolation(io, ledgers.A)
+  await stopForkIsolation(io, ledgers.A)
   assert.deepEqual(engine.removedNetworks, [fa.iso.network])
   assert.ok(!engine.removedNetworks.includes(fb.iso.network))
   assert.ok(!engine.removedVolumes.some(v => [fb.s0.volume, ...names('B', 'volume')].includes(v)))

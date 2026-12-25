@@ -1,6 +1,6 @@
 /**
  * The frozen `S_0` forkability of a run's target (`layer: runtime`): {@link attestS0Forkability} is the only place a
- * branded `TargetForkability` is minted (`core/ports/target-forkability.ts`), once per run (`lab-fork-run-state.ts`).
+ * branded `TargetForkability` is minted (`core/ports/target-forkability.ts`), once per run (`lab-fork-pool.ts`).
  *
  *   - A survey reads the engine and answers an {@link S0Finding}. `standing` carries the topology that proves it: the
  *     primary itself, or running services of its own compose project the engine attested twice, once in the survey and
