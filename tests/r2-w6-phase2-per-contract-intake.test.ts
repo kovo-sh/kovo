@@ -1,7 +1,7 @@
 /**
- * Rung-1 (<5s, no network, no LLM): a settled operation excludes the post-loop review of its own CONTRACT only.
+ * Rung-1 (<5s, no network, no LLM): a settled operation excludes the post-loop review of its own QUESTION only.
  *   a. a confirm (Tier 1) or a corroboration (Tier 2) of one contract leaves a lead of another contract open;
- *   b. a lead of the settled contract stays excluded, also where the kernel class and the lead's oracle differ in name;
+ *   b. a lead of the settled contract and actors stays excluded, also where the kernel class and the lead's oracle differ in name;
  *   c. a settled row that names no class excludes the whole operation.
  * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`; only the model behind
  * `AttorneyPort` is scripted.
@@ -84,11 +84,19 @@ test('a. a lead of another contract on a settled operation is still reviewed', (
   assert.deepEqual(decide(['bola'], { proved: proved('compute_expr') }), ['review'])
 })
 
-test('b. a lead of the settled contract stays excluded', () => {
-  for (const oracle of ['bola', 'intra_tenant_rbac', null]) {
+test('b. a lead of the settled contract and actors stays excluded', () => {
+  for (const oracle of ['bola', 'idor', null]) {
     const settled = proved('cross_tenant_read')
     assert.deepEqual(decide([oracle], { proved: settled }), ['already_proved'])
     assert.deepEqual(decide([oracle], { corroborated: settled }), ['already_corroborated'])
+  }
+  // A cross-tenant settlement leaves the same-tenant role question open, and the reverse.
+  for (const [settled, claimed] of [
+    ['cross_tenant_read', 'intra_tenant_rbac'],
+    ['bfla', 'bola'],
+  ] as const) {
+    assert.deepEqual(decide([claimed], { proved: proved(settled) }), ['review'])
+    assert.deepEqual(decide([claimed], { corroborated: proved(settled) }), ['review'])
   }
   // A second confirm on the operation never replaces the first one's class.
   assert.deepEqual(

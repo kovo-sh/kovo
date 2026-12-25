@@ -44,14 +44,14 @@ import {
 } from '../../core/text/prove-timeline-text.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisClaims,
-  type KisFact,
-  type KisPersona,
-} from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisPersona } from '../replay/kernel-input-snapshot.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
+import {
+  reviewerFactsOf,
+  type CaseSlot,
+  type ReviewerFact,
+  type ReviewerFacts,
+} from './blindness.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import { RESTRICTION_BASIS_GUIDE, WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
 import {
@@ -64,10 +64,8 @@ import {
 } from './denial-object-binding.ts'
 import {
   isAnonymousKisFact,
-  priorRunExchangesOf,
   privilegeRankOf,
   rankRelationOf,
-  restrictingPeerDenials,
   type RankRelation,
 } from './wire-facts.ts'
 
@@ -211,17 +209,6 @@ export interface CaseExchangeRow {
   readonly body: CaseBodyPreview
 }
 
-/** Neutral exchange slots (kernel claim names are never emitted); `prior`: a run-wide state change touching the probe. */
-export type CaseSlot =
-  | 'setup'
-  | 'probe'
-  | 'before'
-  | 'after'
-  | 'baseline'
-  | 'control'
-  | 'prior'
-  | 'other'
-
 /** One side of an observed denial as shown to the attorney: neutral party, redacted path, raw status. */
 export interface CaseObservedExchange {
   readonly party: CaseParty
@@ -284,41 +271,12 @@ export interface CaseLead {
   readonly pathTemplate: string
 }
 
-/** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
-const SINGLE_SLOTS: readonly (readonly [keyof KisClaims, CaseSlot])[] = [
-  ['probe', 'probe'],
-  ['anchor', 'setup'],
-  ['before', 'before'],
-  ['after', 'after'],
-  ['capabilityUnlockBefore', 'before'],
-  ['capabilityUnlockAfter', 'after'],
-  ['attackerBaseline', 'baseline'],
-  ['privilegedControl', 'control'],
-]
-
-function slotsOf(claims: KisClaims): Map<string, CaseSlot> {
-  const out = new Map<string, CaseSlot>()
-  for (const id of [...claims.anonControls, ...claims.controls]) out.set(id, 'control')
-  for (const [key, slot] of SINGLE_SLOTS) {
-    const id = claims[key]
-    if (typeof id === 'string' && !out.has(id)) out.set(id, slot)
-  }
-  return out
-}
-
-/** The snapshot's facts minus the run-wide siblings no other claim field cites and nothing ties to the probe. */
-function claimFactsOf(snapshot: KernelInputSnapshotV1): readonly KisFact[] {
-  const unrelated = new Set(priorRunExchangesOf(snapshot).unrelated)
-  return snapshot.facts.filter(f => !unrelated.has(f))
-}
-
 /** `<canonicalName>/<mode>`: the registry spec whose name or alias is the capsule's oracle identity, else it as is. */
-function contractOf(snapshot: KernelInputSnapshotV1): string {
-  const oracle = kisOracleIdentityOf(snapshot)
+function contractOf({ oracle, mode }: ReviewerFacts): string {
   const spec = ORACLE_SPEC_REGISTRY.find(
     s => s.canonicalName === oracle || ('aliases' in s && (s.aliases ?? []).includes(oracle)),
   )
-  return `${spec?.canonicalName ?? oracle}/${snapshot.claims.mode ?? 'unspecified'}`
+  return `${spec?.canonicalName ?? oracle}/${mode ?? 'unspecified'}`
 }
 
 const rankOf = (role: string | null, anonymous: boolean): string => {
@@ -333,7 +291,7 @@ const rankOf = (role: string | null, anonymous: boolean): string => {
  * canary-bearing probe body is never projected as a bare `[redacted]` beside an empty control.
  */
 function previewOf(
-  fact: KisFact,
+  fact: ReviewerFact,
   secrets: readonly NamedSecret[],
   canaries: readonly string[],
 ): CaseBodyPreview {
@@ -410,7 +368,7 @@ interface SelectedDenial {
  */
 function selectDenials(
   observedDenials: readonly ObservedDenialFact[],
-  probe: KisFact,
+  probe: ReviewerFact,
   lead: CaseLead,
   personas: ReadonlyMap<string, KisPersona>,
 ): SelectedDenial[] {
@@ -448,7 +406,7 @@ function selectDenials(
  * `encodeURIComponent`-encoded, the exact form `redact` registers as a secret variant, so a secret in a query value
  * redacts on the encoded target.
  */
-const requestTargetOf = (f: KisFact): string => {
+const requestTargetOf = (f: ReviewerFact): string => {
   const pairs = Object.entries(f.query ?? {}).map(
     ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`,
   )
@@ -456,36 +414,42 @@ const requestTargetOf = (f: KisFact): string => {
 }
 
 /** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
-export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
-  const { lead, snapshot, secrets, draw, observedDenials } = input
-  const facts = [...claimFactsOf(snapshot)]
+export const defenseCaseDocOf = ({ snapshot, ...context }: DefenseCaseInput): DefenseCaseDoc =>
+  caseDocOf(reviewerFactsOf(snapshot), context)
+
+/** Render the projected facts: the capsule itself, with what its judge concluded, is out of reach here. */
+function caseDocOf(
+  reviewed: ReviewerFacts,
+  context: Omit<DefenseCaseInput, 'snapshot'>,
+): DefenseCaseDoc {
+  const { lead, secrets, draw, observedDenials } = context
+  const { personas, canaries, slots } = reviewed
+  const facts = [...reviewed.facts]
     .map((f, i) => ({ f, i }))
     .sort(
       (a, b) =>
         (a.f.seq ?? Number.MAX_SAFE_INTEGER) - (b.f.seq ?? Number.MAX_SAFE_INTEGER) || a.i - b.i,
     )
     .map(({ f }) => f)
-  const personaOfHandle = new Map(snapshot.personas.map(p => [p.handle, p]))
-  const roleOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.role]))
-  const tenantOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.tenantRef]))
-  const isAnon = (f: KisFact): boolean => isAnonymousKisFact(snapshot, f)
+  const personaOfHandle = new Map(personas.map(p => [p.handle, p]))
+  const roleOfHandle = new Map(personas.map(p => [p.handle, p.role]))
+  const tenantOfHandle = new Map(personas.map(p => [p.handle, p.tenantRef]))
+  const isAnon = (f: ReviewerFact): boolean => f.isAnonymous
   const labelOf = (handle: string): string | null => {
-    const label = input.personaLabelOf(handle)
+    const label = context.personaLabelOf(handle)
     return label === null ? null : redact(label, secrets)
   }
-  const probeFact = facts.find(f => f.exchangeId === snapshot.claims.probe)
+  const probe = facts.find(f => f.exchangeId === slots.probe)
   // Only a persona actor's refusals are attested by the broker (an anonymous broker row is not an identity). A refusal
   // of an unrelated object on another route is shown only when the probe's own operation recorded a restricting peer
   // denial: otherwise it is no restriction fact about this operation and is left out (never argued as corroboration).
   // A 404 is shown for the probed object alone.
-  const sameOpDenied =
-    probeFact !== undefined && restrictingPeerDenials(snapshot, probeFact).length > 0
   const denials =
-    probeFact === undefined || isAnon(probeFact)
+    probe === undefined || isAnon(probe)
       ? []
-      : selectDenials(observedDenials, probeFact, lead, personaOfHandle).filter(
+      : selectDenials(observedDenials, probe, lead, personaOfHandle).filter(
           ({ relation, outcome }) =>
-            relation === 'probed_object' || (sameOpDenied && outcome === 'refused'),
+            relation === 'probed_object' || (reviewed.peerRestricted && outcome === 'refused'),
         )
   const denialPersonas = denials.flatMap(({ d }) => [d.refused.persona, d.served.persona])
   const personaTokens = tokensFor(
@@ -496,7 +460,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     'P',
     draw,
   )
-  const tenantOf = (f: KisFact): string | null =>
+  const tenantOf = (f: ReviewerFact): string | null =>
     f.actorTenant ?? (f.actorPersona === null ? null : (tenantOfHandle.get(f.actorPersona) ?? null))
   const tenantOfPersona = (p: KisPersona): string | null =>
     p.tenantRef ?? tenantOfHandle.get(p.handle) ?? null
@@ -514,7 +478,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     'T',
     draw,
   )
-  const partyOf = (f: KisFact): CaseParty => {
+  const partyOf = (f: ReviewerFact): CaseParty => {
     const anonymous = isAnon(f)
     const role =
       f.actorRole ?? (f.actorPersona === null ? null : (roleOfHandle.get(f.actorPersona) ?? null))
@@ -528,7 +492,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     }
   }
   // A denial party the claim already shows keeps its claim party; any other persona uses its provisioned role.
-  const factOfHandle = new Map<string, KisFact>()
+  const factOfHandle = new Map<string, ReviewerFact>()
   for (const f of facts)
     if (!isAnon(f) && !factOfHandle.has(f.actorPersona!)) factOfHandle.set(f.actorPersona!, f)
   const partyOfPersona = (p: KisPersona): CaseParty => {
@@ -549,13 +513,11 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     path: redact(x.path, secrets),
     status: x.status,
   })
-  const canaries = snapshot.canaries.map(c => c.value)
-  const slots = slotsOf(snapshot.claims)
-  for (const f of priorRunExchangesOf(snapshot).touching) slots.set(f.exchangeId, 'prior')
+  const grants = new Set(reviewed.priorRunGrants)
+  const slotOf = (id: string): CaseSlot =>
+    grants.has(id) ? 'prior' : (slots.nameOf.get(id) ?? 'other')
   const byId = new Map(facts.map(f => [f.exchangeId, f]))
-  const probe = probeFact
-  const anchorId = snapshot.claims.anchor ?? null
-  const anchor = anchorId === null ? undefined : byId.get(anchorId)
+  const anchor = slots.anchor === null ? undefined : byId.get(slots.anchor)
   const actor = probe === undefined ? 'none' : partyOf(probe)
   const counterparty =
     anchor === undefined || probe === undefined || anchor.actorPersona === probe.actorPersona
@@ -573,14 +535,14 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   }))
   const rows: CaseExchangeRow[] = facts.map((f, i) => ({
     step: i + 1,
-    slot: slots.get(f.exchangeId) ?? 'other',
+    slot: slotOf(f.exchangeId),
     party: partyOf(f),
     status: f.status,
     body: previewOf(f, secrets, canaries),
   }))
-  const opId = snapshot.opId === null ? '' : `#${snapshot.opId}`
+  const opId = reviewed.opId === null ? '' : `#${reviewed.opId}`
   return {
-    contract: contractOf(snapshot),
+    contract: contractOf(reviewed),
     operation: `${lead.method.toUpperCase()} ${lead.pathTemplate}${opId}`,
     actor,
     counterparty,

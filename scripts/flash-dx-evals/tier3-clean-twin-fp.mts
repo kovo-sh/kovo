@@ -87,8 +87,12 @@ interface Scenario {
   readonly prompt: string
 }
 
-/** Both production intakes of one app's items, as `(item, case)` pairs. */
+/**
+ * One production intake of one app's items, as `(item, case)` pairs. Each kind is its own intake: beside a sealed lead, a
+ * post asking the same question is never a second review.
+ */
 function sourceCasesOf(
+  kind: SourceOnlyCase['origin']['kind'],
   items: readonly G4Case[],
   exchanges: Awaited<ReturnType<typeof exchangesOf>>,
 ): { item: G4Case; sourceCase: SourceOnlyCase }[] {
@@ -97,7 +101,10 @@ function sourceCasesOf(
   const rows = items.map(c => ({ id: c.id, snapshot: snapshots.get(c.id)! }))
   const intake = selectUnifiedReviewCandidates(
     {
-      leads: selectWireLeads({ rows, confirmed: [] }).leads.map(l => storedLeadOf('flash-t3', l)),
+      leads:
+        kind === 'kernel_reject'
+          ? selectWireLeads({ rows, confirmed: [] }).leads.map(l => storedLeadOf('flash-t3', l))
+          : [],
       witnessesOf: lead => {
         const snapshot = snapshots.get(lead.kisSnapshotId ?? '')
         return {
@@ -113,7 +120,7 @@ function sourceCasesOf(
       secrets: [],
       personaLabelOf: () => null, // fixture items carry no operator persona labels
       source: {
-        boardLeads: items.map(c => ({
+        boardLeads: (kind === 'board_lead' ? items : []).map(c => ({
           id: c.id,
           area: 'src',
           route: `${c.method} ${c.pathTemplate}`,
@@ -145,7 +152,9 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
   const scenarios: Scenario[] = []
   for (const app of new Set(cases.map(c => c.app))) {
     const items = cases.filter(c => c.app === app)
-    const pairs = sourceCasesOf(items, exchanges)
+    const pairs = (['kernel_reject', 'board_lead'] as const).flatMap(kind =>
+      sourceCasesOf(kind, items, exchanges),
+    )
     if (pairs.length !== items.length * 2)
       throw new Error(`${app}: ${pairs.length} cases for ${items.length} items (expected 2x)`)
     const source = inlineSource(app)
