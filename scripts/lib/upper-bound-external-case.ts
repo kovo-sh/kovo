@@ -57,7 +57,6 @@ import { shellManifest, SHELL_PROVE_TOOL } from './synth-llm/shell-surface.ts'
 import type { SynthExecutionResult } from './synth-llm/execution-harness.ts'
 import { confirmationCounts } from './synth-llm/invariants.ts'
 import type { SynthChainStep } from './synth-llm/types.ts'
-import { externalBrowserFloor } from './upper-bound-runtime-capabilities.ts'
 import {
   oobRelayRequired,
   resolveFarmOobRelay,
@@ -78,7 +77,6 @@ export interface ExternalUpperBoundCase {
   readonly spec: UpperBoundCaseSpec
   readonly origin: string
   readonly personasFile: string
-  readonly browserFloor: 'visit' | 'skip'
   readonly oobRelay: ExternalOobRelaySource
   /** Case-declared white-box source tree (`repoDir` / `cleanRepoDir`, absolute); `null` = derive from the farm root. */
   readonly repoDir: string | null
@@ -196,7 +194,6 @@ export function parseExternalCase(
   const app = requiredString(c, 'app', where)
   const oracleRoute = requiredString(c, 'oracleRoute', where).trim()
   const proveScript = requiredString(c, 'proveScript', where)
-  const browserFloor = externalBrowserFloor(oracleRoute, proveScript)
   const protocol = requiredString(c, 'protocol', where) as UpperBoundProtocol
   if (!UPPER_BOUND_PROTOCOLS.includes(protocol))
     throw new ExternalCaseError(`${where}: \`protocol\` must be ${UPPER_BOUND_PROTOCOLS.join('|')}`)
@@ -262,7 +259,6 @@ export function parseExternalCase(
       spec: spec('vuln'),
       origin: httpOrigin(vulnRaw, 'targetOrigin', where),
       personasFile: personas,
-      browserFloor,
       oobRelay,
       repoDir,
       quarantine,
@@ -272,7 +268,6 @@ export function parseExternalCase(
       spec: spec('clean'),
       origin: httpOrigin(cleanTarget, 'cleanOrigin', where),
       personasFile: cleanPersonas,
-      browserFloor,
       oobRelay,
       repoDir: cleanRepoDir,
       quarantine,

@@ -37,10 +37,6 @@ import {
   UNANCHORED_LEAD,
   WHOLE_TARGET_LEASE_AREA,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  runSwarmDeterministicFloor,
-  swarmFloorPersonasOf,
-} from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
@@ -207,7 +203,7 @@ describe('(b) seen_before round footer', () => {
     )
   })
 
-  test('floor GETs over a live loopback target are sightings: covered routes and later repeats', async t => {
+  test('direct GETs over a live loopback target are sightings: covered routes and later repeats', async t => {
     const server = createServer((req, res) => {
       res.statusCode = req.headers['x-persona'] === 'alice' ? 200 : 403
       res.end('{}')
@@ -233,14 +229,11 @@ describe('(b) seen_before round footer', () => {
     ledger.seedDeclaredRoutes([declared('GET', '/api/reports')])
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['GET /api/reports'])
     rt.hopTap.subscribe(hop => ledger.recordHop(hop))
-    await runSwarmDeterministicFloor({
-      rt,
-      personas: swarmFloorPersonasOf(PERSONAS),
-      target,
-      ledger: createSwarmRunLedger(),
-      shouldStop: () => false,
-      counterPrefix: 'link3',
-    })
+    for (const { id } of PERSONAS)
+      await rt.broker.send(id, {
+        ...{ method: 'GET', url: `${target}/api/reports` },
+        round: { kind: 'no_round', reason: 'test' },
+      })
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
     assert.match(
       round('r1', [ex('bob', 'GET', '/api/reports', 403)]),

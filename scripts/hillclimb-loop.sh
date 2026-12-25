@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
 # Fast hill-climb loop. Runs the cheap, independent checks in parallel:
-#   - product deterministic floor: realistic dev matrix (seed 42, 3 apps), every cell is
-#     real `Execution --no-llm` via scripts/benchmark-agentic-matrix.ts --no-llm ->
-#     scripts/benchmark-realistic.ts --no-llm (never the deleted procedural harness)
 #   - agentic smoke matrix (Execution, 90 s / $0.25 per cell); always runs, and fails the loop
 #     when Docker is unreachable (never a silent skip)
 #   - typecheck
 #
 # Usage: scripts/hillclimb-loop.sh [--smoke|--full]
-#   --smoke (default): one dev seed + agentic smoke; use between tweaks.
-#   --full:            full dev matrix (3 seeds) + 600 s agentic matrix; use once per batch.
+#   --smoke (default): agentic smoke; use between tweaks.
+#   --full:            600 s agentic matrix; use once per batch.
 #
 # Env:
 #   HILLCLIMB_OUT              output directory (default /tmp/hillclimb-loop-<timestamp>)
 #   KOVO_DATA_DIR          model data dir (default $HOME/guardian-data)
-#   HILLCLIMB_SKIP_REALISTIC=1 skip the realistic leg
 #
 # Agentic needs the docker group: run as
 #   newgrp docker -c 'bash scripts/hillclimb-loop.sh'
@@ -35,16 +31,6 @@ run() {
   ( "$@" >"$OUT/$name.log" 2>&1; echo $? >"$OUT/$name.rc" ) &
 }
 
-if [[ "${HILLCLIMB_SKIP_REALISTIC:-0}" != "1" ]]; then
-  if [[ "$MODE" == "--full" ]]; then
-    run realistic env KOVO_ALLOW_LOCAL_LAB=1 node "$ROOT/scripts/benchmark-agentic-matrix.ts" --no-llm \
-      --apps acme-saas,shopflow,opsportal --seeds 42,1,2 --concurrency 9 --out-dir "$OUT/rb"
-  else
-    run realistic env KOVO_ALLOW_LOCAL_LAB=1 node "$ROOT/scripts/benchmark-agentic-matrix.ts" --no-llm \
-      --apps acme-saas,shopflow,opsportal --seeds 42 --concurrency 9 --out-dir "$OUT/rb"
-  fi
-fi
-
 if ! docker ps >/dev/null 2>&1; then
   echo "agentic: FAILED (docker socket unavailable; run under: newgrp docker -c 'bash scripts/hillclimb-loop.sh')" >"$OUT/agentic.log"
   echo 1 >"$OUT/agentic.rc"
@@ -64,15 +50,6 @@ wait
 
 status=0
 section() { printf '\n== %s ==\n' "$1"; }
-
-section "realistic Execution --no-llm ($MODE)"
-if [[ -f "$OUT/realistic.log" ]]; then
-  summary="$(grep -E 'TOTAL|confirmed=|status=' "$OUT/realistic.log" | tail -4)"
-  if [[ -n "$summary" ]]; then printf '%s\n' "$summary"; else tail -2 "$OUT/realistic.log"; fi
-  [[ "$(cat "$OUT/realistic.rc" 2>/dev/null)" == "0" ]] || status=1
-else
-  echo "skipped"
-fi
 
 section "agentic ($MODE)"
 if [[ -f "$OUT/agentic.log" ]]; then

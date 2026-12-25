@@ -121,7 +121,6 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
     const dir = join(import.meta.dirname, '..', 'src', 'server', 'engine', 'coding-swarm')
     assert.ok(!existsSync(join(dir, 'explore-auto-matrix-boarding.ts')))
     assert.equal(typeof boarding.exploreAutoMatrixConfirmationsOf, 'function')
-    assert.equal(typeof boarding.floorAutoMatrixConfirmationsOf, 'function')
     assert.equal(typeof boarding.autoRefusedThenDoneConfirmationsOf, 'function')
     assert.ok(!('appendProbeCoverage' in planeSurface))
     assert.ok(!('PROBE_COVERAGE_FILE' in planeSurface))

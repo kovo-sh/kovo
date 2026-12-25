@@ -5,8 +5,7 @@
  *   - `slots: 'idle'` (a worker slot is free): open obligations (every tier), `unprovedLive2xxOps` verbatim, the unprobed
  *     write routes new since the previous idle result, risk-first (`UnprobedWriteRouteDeltas`), every live-`2xx` GET joined with its unsent write siblings
  *     (spec-less: the live-`2xx` id GETs no write was sent on, `observedReadOnlyIdRoutes`),
- *     the concrete live `2xx` paths, the unprobed ops a live path carries ids for, the received pages' links and forms no
- *     round sent (all as deltas like the write routes),
+ *     the concrete live `2xx` paths, the unprobed ops a live path carries ids for (as deltas like the write routes),
  *     unprobed route families, 404-only routes and the prove thrash rows (a read row joined with its unsent write
  *     siblings). The flat `unprobedRoutes` list stays in `/kovo-shared/route-coverage.json` (its count and path here);
  *   - `slots: 'busy'` (every slot taken) with a live-`2xx` GET whose write siblings were never sent: those rows only
@@ -31,11 +30,7 @@ import {
   type RejectClassCount,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
-import {
-  affordanceFactsOf,
-  type UnprobedLivePrefixOpGap,
-  type UnsentHtmlAffordanceGap,
-} from './route-live-frontier.ts'
+import type { UnprobedLivePrefixOpGap } from './route-live-frontier.ts'
 import type { NotFoundOnlyRoute, ThrashRoute } from './root-route-probe-coverage.ts'
 import { isStateChangingOp, templateOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
 
@@ -64,13 +59,8 @@ export interface LivePathDelta {
 
 interface LiveFrontierRows {
   readonly unprobed_live_prefix_op: UnprobedLivePrefixOpGap
-  readonly unsent_html_affordance: UnsentHtmlAffordanceGap
 }
 type LiveFrontierKind = keyof LiveFrontierRows
-
-/** The facts one frontier row states: it is new to a reader while any of them is. */
-const frontierFactsOf = (g: LiveFrontierRows[LiveFrontierKind]): string[] =>
-  g.kind === 'unsent_html_affordance' ? affordanceFactsOf(g) : [g.op]
 
 /** Which unprobed write routes, live paths and live-frontier rows the Root's current conversation was already given (one per run). */
 export class UnprobedWriteRouteDeltas {
@@ -103,9 +93,9 @@ export class UnprobedWriteRouteDeltas {
       (g): g is LiveFrontierRows[K] & RouteStrataGap => g.kind === kind,
     )
     const before = this.frontier.get(kind)
-    this.frontier.set(kind, new Set(rows.flatMap(frontierFactsOf)))
+    this.frontier.set(kind, new Set(rows.map(r => r.op)))
     const added = rows
-      .filter(r => frontierFactsOf(r).some(fact => before?.has(fact) !== true))
+      .filter(r => before?.has(r.op) !== true)
       .map(({ kind: _kind, ...row }) => row)
     return { total: rows.length, added }
   }
@@ -139,18 +129,9 @@ function renderLeadRow(l: OpenBoardLead, leadPacket: LeadPacketReader): string {
 const renderWriteSiblingRow = (r: NoWriteSiblingRow): string =>
   `${r.op} liveExemplar=${r.liveExemplar ?? 'none'} unsent=${r.unsentWriteSiblings.join(',')}`
 
-/** ` label=a,b` of page-controlled names: percent-encoded, so none can open a line or a field of its own (`''`: none). */
-const renderNames = (label: string, names: readonly string[]): string =>
-  names.length === 0 ? '' : ` ${label}=${names.map(encodeURIComponent).join(',')}`
-
-/** A dispatch pair is URL-literal by construction (`dispatchPairsOf`), so it is shown as the query spells it. */
-const renderAffordanceRow = (r: UnsentHtmlAffordanceGap): string =>
-  `${r.op} via=${r.via} url=${r.url}${renderNames('query', r.queryNames)}${renderNames('fields', r.fields)}` +
-  (r.dispatchPairs.length === 0 ? '' : ` dispatch=${r.dispatchPairs.join(',')}`)
-
 /**
  * The rows every Root `[host progress]` line appends below its footer, whichever tool the turn called and however many
- * slots are busy: `new_leads`, `noWriteSiblingOps` and `unsent_html_affordance`, one line per kind that has a row this
+ * slots are busy: `new_leads` and `noWriteSiblingOps`, one line per kind that has a row this
  * conversation's footers have not named yet. Complete, never a gate; one tracker per run.
  */
 export class RootFooterRows {
@@ -163,9 +144,6 @@ export class RootFooterRows {
     const siblings = noWriteSiblingRowsOf(routes).filter(
       r => r.unsentWriteSiblings.filter(s => this.name(`sibling ${r.op} ${s}`)).length > 0,
     )
-    const affordances = routes.routeStrataGaps
-      .filter(g => g.kind === 'unsent_html_affordance')
-      .filter(g => affordanceFactsOf(g).filter(f => this.name(`affordance ${f}`)).length > 0)
     const line = (label: string, rows: readonly string[]): string => {
       if (rows.length === 0) return ''
       counter(`root.footer_rows.${label}`)
@@ -178,7 +156,6 @@ export class RootFooterRows {
         leads.map(l => renderLeadRow(l, leadPacket)),
       ),
       line('noWriteSiblingOps', siblings.map(renderWriteSiblingRow)),
-      line('unsent_html_affordance', affordances.map(renderAffordanceRow)),
     ].join('')
   }
 
@@ -217,8 +194,6 @@ export interface RootIdleSlotSurface {
   readonly observedLivePaths: LivePathDelta
   /** Unprobed operations, each with a concrete `2xx` path carrying ids for it. */
   readonly unprobedLivePrefixOps: LiveFrontierDelta<'unprobed_live_prefix_op'>
-  /** Same-origin links and forms received pages showed that no round sent, one row per operation. */
-  readonly unsentHtmlAffordances: LiveFrontierDelta<'unsent_html_affordance'>
   /** Live-`2xx` GETs and their discovered-but-unsent write siblings, one per method. */
   readonly noWriteSiblingOps: readonly NoWriteSiblingRow[]
   /** No discovered write route (spec-less): live-`2xx` id GETs no state-changing method was sent on. */
@@ -288,7 +263,6 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
     unprobedWriteRoutes: i.writeRouteDeltas.next(routes, i.routeCoverageFile),
     observedLivePaths: i.writeRouteDeltas.nextLivePaths(routes),
     unprobedLivePrefixOps: i.writeRouteDeltas.nextFrontier(routes, 'unprobed_live_prefix_op'),
-    unsentHtmlAffordances: i.writeRouteDeltas.nextFrontier(routes, 'unsent_html_affordance'),
     noWriteSiblingOps,
     observedReadOnlyIdRoutes,
     unprobedRouteFamilies: i.unprobedRouteFamilies(),

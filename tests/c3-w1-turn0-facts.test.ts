@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { REPO_FILES_DOC, topDirectoryRows } from '../src/server/discovery/repo-topology.ts'
-import { createCodingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   renderRootProgressLegend,
@@ -82,9 +82,7 @@ describe('Turn-0 top-level directory rows', () => {
       whitebox,
       planeHostDir,
       observed: [],
-      bootEvidence: [],
       authPaths: [],
-      floorSummary: 'floor ok',
       personas: [],
       maxBytes,
     })
@@ -185,7 +183,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
     },
   } as unknown as MinimalSwarmRuntime
   try {
-    await createCodingSwarmEngine('skip')
+    await codingSwarmEngine
       .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal })
       .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
   } finally {

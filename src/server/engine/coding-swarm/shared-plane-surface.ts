@@ -47,9 +47,8 @@ import { assertNever } from './seam-contracts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { readCodeGraphSummary } from './code-graph-plane.ts'
 import {
-  bootMountPrefixesOf,
+  authMountPrefixesOf,
   routeShapeKeyOf,
-  type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
 import {
   APP_PRELUDE_FILE,
@@ -216,11 +215,10 @@ function declaredRoutesFact(planeHostDir: string, whitebox: boolean): string {
 
 /**
  * `Observed live base prefix(es): …`, whether or not a spec declared routes (a repo spec may omit the deployment mount):
- * the prefixes of the run's boot wire evidence and attested auth pathnames, the same inference the boot spec probe
- * walks (`bootMountPrefixesOf`); `''` when none, so a run without the fact pays zero prompt bytes.
+ * the prefixes of the personas' attested auth pathnames (`authMountPrefixesOf`); `''` when none, so a run without the fact pays zero prompt bytes.
  */
 function observedLivePrefixesFact(i: RootOrientationCardInput): string {
-  const prefixes = bootMountPrefixesOf(i.authPaths, i.bootEvidence)
+  const prefixes = authMountPrefixesOf(i.authPaths)
   return prefixes.length === 0 ? '' : `Observed live base prefix(es): ${prefixes.join(', ')}`
 }
 
@@ -363,11 +361,8 @@ export interface RootOrientationCardInput {
   /** Host dir of the run-shared plane (its docs are counted and pointed at; only the code-graph summary is inlined). */
   readonly planeHostDir: string
   readonly observed: readonly ObservedSurfaceLine[]
-  /** The run's pre-Turn-0 wire evidence (`bootMountEvidenceOf`), the same facts the boot spec probe walks. */
-  readonly bootEvidence: readonly MountPrefixEvidence[]
   /** Non-secret pathnames of the personas' attested auth URLs (base-prefix evidence; never a query). */
   readonly authPaths: readonly string[]
-  readonly floorSummary: string
   /** The run's configured personas (`id` + operator-registered canary markers of their planted records). */
   readonly personas: readonly Pick<SwarmFloorPersona, 'id' | 'canaryMarkers'>[]
   /** The registered opening ceiling the card renders within (`resolveSwarmSessionBriefMaxBytes`). */
@@ -387,7 +382,7 @@ export interface RootOrientationCard {
 
 /**
  * The Root's Turn-0 orientation card (c90 M3): pure structural facts the Root slices areas from, rendered ONCE at boot
- * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, every configured persona
+ * into its brief (so every checkpoint reset re-delivers it verbatim): every configured persona
  * with its planted-record count, the observed live base prefixes, the declared route count, the distinct observed routes
  * by canonical API namespace with their HTTP methods and (white-box) the file count, the on-disk topology docs, one
  * row per top-level directory and (once built) the plane's `code-graph.md` summary. Deeper directories stay on disk
@@ -397,7 +392,6 @@ export interface RootOrientationCard {
  */
 export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrientationCard {
   const title = '[orientation card] host $0 structural facts (full docs on the run-shared plane):'
-  const floor = `Host deterministic floor (already ran): ${i.floorSummary}`
   const personas = personaPlantedFact(i.personas)
   const livePrefixes = observedLivePrefixesFact(i)
   const declared = declaredRoutesFact(i.planeHostDir, i.whitebox)
@@ -415,7 +409,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     i.observed.filter(l => l.record.source === 'declared'),
     routes,
   )
-  const head = [title, floor, personas, livePrefixes, topology, declaredOnly]
+  const head = [title, personas, livePrefixes, topology, declaredOnly]
     .filter(Boolean)
     .join('\n')
   const reserve = (sectionTitle: string, doc: string): number =>

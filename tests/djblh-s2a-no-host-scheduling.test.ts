@@ -83,9 +83,7 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
       whitebox: true,
       planeHostDir: tempDir('card'),
       observed: [],
-      bootEvidence: [],
       authPaths: [],
-      floorSummary: '3 deterministic probes ran, 0 confirmed.',
       personas: [
         { id: 'owner', canaryMarkers: ['m1', 'm2'] },
         { id: 'peer', canaryMarkers: ['m3'] },

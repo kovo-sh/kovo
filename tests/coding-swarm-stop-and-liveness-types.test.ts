@@ -35,13 +35,11 @@ function stopClassOf(r: SwarmStopReason): StopClass {
       return 'operator_budget'
     case 'upstream_aborted':
     case 'origin_liveness_lost':
-    case 'persona_auth_unhealthy_preflight':
       return 'host_stop'
     case 'worker_failed':
     case 'root_failed':
     case 'engine_error':
       return 'failure'
-    case 'floor_complete':
     case 'root_empty_response':
     case 'finished':
       return 'body_end'
@@ -137,11 +135,9 @@ describe('coding-swarm stop + liveness ADTs (C87 W0-S1)', () => {
       'turn_budget',
       'upstream_aborted',
       'origin_liveness_lost',
-      'persona_auth_unhealthy_preflight',
       'worker_failed',
       'root_failed',
       'engine_error',
-      'floor_complete',
       'root_empty_response',
       'finished',
     ]

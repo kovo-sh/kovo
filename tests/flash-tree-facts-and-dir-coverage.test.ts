@@ -81,9 +81,7 @@ describe('folded repo-tree.md', () => {
         whitebox: true,
         planeHostDir: dir,
         observed: [],
-        bootEvidence: [],
         authPaths: [],
-        floorSummary: 'floor ok',
         personas: [],
         maxBytes: 64 * 1024,
       })

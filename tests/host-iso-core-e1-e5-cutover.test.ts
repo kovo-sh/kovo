@@ -34,7 +34,7 @@ import {
   resolvePersonas,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { withWorkerIdentity } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
-import { swarmFloorPersonasOf } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
@@ -190,7 +190,7 @@ function assertCleanTwin(proof: ReturnType<typeof windowOf>): void {
   assert.equal(reject, null)
 }
 
-describe('M1: one roster, custody-scoped boot floor', () => {
+describe('M1: one roster, custody-scoped recon lane', () => {
   it('E1: kovo.personas renders exactly the shared roster, in configured order', () => {
     const seam = seamOf(GRANT)
     const { prove } = resolvePersonas(seam)
@@ -207,11 +207,9 @@ describe('M1: one roster, custody-scoped boot floor', () => {
     edges.E1 += views.length
   })
 
-  it('E2: a recon lane keeps prove-lane accounts out of boot; a shared recon/prove tenant fails closed', () => {
+  it('E2: a recon lane keeps prove-lane accounts out of recon; a shared recon/prove tenant fails closed', () => {
     const { summaries } = resolvePersonas(seamOf(GRANT))
-    const floor = swarmFloorPersonasOf(summaries)
-    assert.equal(floor.kind, 'roster')
-    const booted = floor.kind === 'roster' ? floor.personas.map(p => p.id) : []
+    const booted = exploreReconPersonasOf(summaries).map(p => p.id)
     assert.deepEqual(booted, ['anonymous', 'a-user', 'b-user'])
     edges.E2 += summaries.filter(s => !booted.includes(s.id)).length
     const collision = [...GRANT, grantPersona('a-prover', 'tenant-a', 'prove_lane')]

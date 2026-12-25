@@ -114,10 +114,10 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   readonly personas: readonly SeamSwarmPersona[]
   /** Non-secret pathnames of the personas' attested auth URLs (`resolvePersonaAuthPaths`). */
   readonly authPaths: readonly string[]
-  /** Every agent / floor hop of the seam send, scrubbed, as it lands (`swarm-hop-tap.ts`). */
+  /** Every agent hop of the seam send, scrubbed, as it lands (`swarm-hop-tap.ts`). */
   readonly hopTap: RouteHopTap
   readonly transcript: RuntimeTranscriptPort
-  /** The run's live turn driver as the swarm LLM port (`null`: the engine runs its deterministic floor only). */
+  /** The run's live turn driver as the swarm LLM port (`null`: the engine fails the run closed). */
   readonly llm: SwarmLlmPort | null
   readonly kernel: SeamKernelPort
   /** The run's earned-completion ledger + completion barrier (`runtime-coverage-binding.ts`). */

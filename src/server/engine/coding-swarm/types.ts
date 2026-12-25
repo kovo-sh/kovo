@@ -212,7 +212,6 @@ export type SwarmGateStopReason =
   | 'turn_budget'
   | 'upstream_aborted'
   | 'origin_liveness_lost'
-  | 'persona_auth_unhealthy_preflight'
   | 'worker_failed'
   | 'root_failed'
   | 'engine_error'
@@ -221,7 +220,6 @@ export type SwarmGateStopReason =
 /** How the run body ended when no stop gate tripped (`unGatedStopReason`). */
 export type SwarmBodyStopReason =
   | 'engine_error'
-  | 'floor_complete'
   | 'root_empty_response'
   | 'finished'
 

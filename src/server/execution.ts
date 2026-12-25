@@ -229,8 +229,8 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
   personaAuth?: PersonaAuthManager
   labRunner?: LabRunner
   /**
-   * Explicit `--no-llm` deterministic path: the deterministic engine runs and no model profile is
-   * ever loaded. When false (default) pure v9 owns every live run (it fails loudly without a model).
+   * No model profile is ever loaded: the default engine fails such a run closed (`NO_LLM_RETIRED`).
+   * When false (default) pure v9 owns every live run (it fails loudly without a model).
    */
   deterministicOnly?: boolean
   /**
@@ -682,7 +682,7 @@ export class Execution {
   }
 
   startThreatModel(run: Run, profiles: readonly ResolvedModelProfile[]): void {
-    const useV9 = !this.deterministicOnly, controller = new AbortController() // pure v9 owns live runs; `--no-llm` always runs the Recall v10 matrix sweep (the sole `--no-llm` path)
+    const useV9 = !this.deterministicOnly, controller = new AbortController() // pure v9 owns live runs; a `deterministicOnly` run has no engine path and fails closed
     const task: CoordinatorTask = { controller, goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
     this.threatModeling.set(run.id, task)
     let spawned: ReturnType<typeof this.spawnRunTask>

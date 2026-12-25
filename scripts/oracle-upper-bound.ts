@@ -17,7 +17,6 @@
  *     a case's declared `quarantine` code yields a `quarantined` row: benchmark-cohort-integrity.mts)
  *   node scripts/oracle-upper-bound.ts --external-cases <manifest.json> | --external-cases-stdin
  *     (JSON array or NDJSON stream of requests, with one scorecard response per request; see upper-bound-batch.ts)
- *   [--force-browser-floor]  (keep the browser landing crawl even on HTTP-only external cases)
  *   [--dump-snapshot <path>]  (single case only: write the run's sealed `KernelInputSnapshotV1` JSON, else `null`)
  *
  * Exit codes: 0 >= 1 case ran and every ran case matched `expectedConfirmed`; 1 mismatch / clean-twin FP / error /
@@ -325,7 +324,6 @@ export async function runUpperBoundCase(
   ctx: CaseRunContext,
   canaryListener: oobRelay.CaseCanaryListener | null,
   fsSentinelMount: LabFsSentinelMount | null,
-  browserFloor: 'visit' | 'skip' = 'visit',
 ): Promise<UpperBoundCaseResult> {
   const origin = target.origin.toLowerCase()
   const rt: UpperBoundRuntime = {
@@ -366,7 +364,6 @@ export async function runUpperBoundCase(
     sessionIds: [sid],
     timeoutMs: ctx.timeoutMs,
     verifier: ctx.verifier,
-    browserFloor,
     ...(canaryListener ? { canaryListener } : {}),
     ...(fsSentinelMount ? { fsSentinelMount } : {}),
     onBeforeTeardown: (storage, runId) => {
@@ -435,7 +432,6 @@ export interface UpperBoundRunOptions extends FarmTargetOptions, ProveGuardAncho
   readonly verifier?: SynthVerifierKind
   /** External `kovo.proof-gt-case/v1` variants: when non-empty they REPLACE the built-in catalog selection. */
   readonly externalCases?: readonly ExternalUpperBoundCase[]
-  readonly forceBrowserFloor?: boolean
   /** `KOVO_LAB_FS_SENTINEL_MAP` (loaded once at CLI entry): each case's origin -> its containerized lab's sentinels. */
   readonly fsSentinels: LabFsSentinelMap
   /** Single-case only: export the run's sealed `KernelInputSnapshotV1` (or `null`) to this path before teardown. */
@@ -530,9 +526,7 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
       const sentinel = resolveLabFsSentinelForOrigins(opts.fsSentinels, [target.origin])
       const mount = sentinel.kind === 'mounted' ? sentinel.mount : null
       const { listener } = canary
-      // The HTTP floor still supplies persona-auth preflight evidence for scripted cases.
-      const browserFloor = opts.forceBrowserFloor ? 'visit' : (ext?.browserFloor ?? 'visit')
-      return await runUpperBoundCase(spec, target, ctx, listener, mount, browserFloor)
+      return await runUpperBoundCase(spec, target, ctx, listener, mount)
     } finally {
       await canary?.release()
       await target.stop()

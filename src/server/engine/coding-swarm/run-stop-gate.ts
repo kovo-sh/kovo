@@ -18,13 +18,11 @@
  */
 import { runSettleGraceMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
-import type { PersonaAuthHealthEvent } from '../../boundary/transport/persona-auth-custody.ts'
 import type {
   KovoEngineConfig,
   KovoScanRuntime,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import { assertNever, type RunTimeHorizon } from './seam-contracts.ts'
 import {
   STOP_GATE_TRIPPED_COUNTER_PREFIX,
@@ -69,7 +67,6 @@ function tripEffect(trip: RunStopTrip): 'drain' | 'settle' | 'abort' {
       return 'settle'
     case 'upstream_aborted':
     case 'origin_liveness_lost':
-    case 'persona_auth_unhealthy_preflight':
     case 'worker_failed':
     case 'root_failed':
     case 'engine_error':
@@ -275,7 +272,6 @@ export function terminalDisposition(
       return 'deadline'
     case 'upstream_aborted':
     case 'origin_liveness_lost':
-    case 'persona_auth_unhealthy_preflight':
     case 'worker_failed':
     case 'root_failed':
     case 'engine_error':
@@ -285,13 +281,12 @@ export function terminalDisposition(
   }
 }
 
-/** How the body ended when no gate tripped (`agentic === null`: the Root never ran). */
+/** How the body ended when no gate tripped (`agentic === null`: the Root never ran, which only a failure explains). */
 function bodyStopReason(
   failed: boolean,
   agentic: { readonly rootExit: MinimalWorkerStopReason | null } | null,
 ): SwarmBodyStopReason {
-  if (failed) return 'engine_error'
-  if (agentic === null) return 'floor_complete'
+  if (failed || agentic === null) return 'engine_error'
   return agentic.rootExit === 'empty_response' ? 'root_empty_response' : 'finished'
 }
 
@@ -302,44 +297,4 @@ export function runStopReason(
   agentic: { readonly rootExit: MinimalWorkerStopReason | null } | null,
 ): SwarmStopReason {
   return trip ?? bodyStopReason(failed, agentic)
-}
-
-/**
- * The `$0` seeded-session preflight verdict, read after the floor and before the Root's Turn 0. `custody_degraded`: the
- * broker's persona custody reports EVERY host-attested authenticated persona `degraded` (its known-good liveness
- * endpoint rejects the credential and nothing healed it). Floor 401s alone never fail a run: a target may answer 401
- * to a live session on every floor route, so they stay a raw host fact (`persona_401`).
- */
-export type PersonaAuthPreflight =
-  | { readonly kind: 'healthy' }
-  | { readonly kind: 'custody_degraded'; readonly personas: readonly string[] }
-
-export interface PersonaAuthPreflightInput {
-  /** Host-attested authenticated persona ids (roster order). */
-  readonly authenticated: readonly string[]
-  /** Each persona's latest custody health (the broker's run-keyed feed). */
-  readonly health: ReadonlyMap<string, PersonaAuthHealthEvent['kind']>
-  /** The floor's authenticated-persona send tallies: accepted from the coordinator, never part of the verdict. */
-  readonly seeded?: readonly PersonaSendTally[]
-}
-
-export function personaAuthPreflight(i: PersonaAuthPreflightInput): PersonaAuthPreflight {
-  const { authenticated, health } = i
-  if (authenticated.length > 0 && authenticated.every(p => health.get(p) === 'degraded'))
-    return { kind: 'custody_degraded', personas: authenticated }
-  return { kind: 'healthy' }
-}
-
-const PERSONA_PREFLIGHT = 'PERSONA_AUTH_UNHEALTHY_PREFLIGHT'
-
-/** The run failure of an unhealthy preflight (`null` when healthy); no LLM turn ran, so it costs `$0.00`. */
-export function personaAuthPreflightError(p: PersonaAuthPreflight): Error | null {
-  switch (p.kind) {
-    case 'healthy':
-      return null
-    case 'custody_degraded':
-      return new Error(`${PERSONA_PREFLIGHT}: custody_degraded=${p.personas.join(',')} ($0.00 LLM)`)
-    default:
-      return assertNever(p, 'PersonaAuthPreflight')
-  }
 }

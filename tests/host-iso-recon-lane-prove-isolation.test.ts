@@ -19,7 +19,7 @@ import { after, before, describe, it } from 'node:test'
 import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { swarmFloorPersonasOf } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
@@ -64,11 +64,11 @@ function seamOf(grant: readonly ResolvedPersona[]): V9Option7ExecutionSeam {
   } as unknown as V9Option7ExecutionSeam
 }
 
-/** The authenticated ids the production boot roster sends as. */
+/** The authenticated ids the production recon lane sends as. */
 function bootedAccounts(grant: readonly ResolvedPersona[]): string[] {
-  const floor = swarmFloorPersonasOf(resolvePersonas(seamOf(grant)).summaries)
-  assert.equal(floor.kind, 'roster')
-  return floor.kind === 'roster' ? floor.personas.filter(p => p.authenticated).map(p => p.id) : []
+  return exploreReconPersonasOf(resolvePersonas(seamOf(grant)).summaries)
+    .filter(p => p.authenticated)
+    .map(p => p.id)
 }
 
 let server: Server

@@ -1,7 +1,7 @@
 /**
  * Host bookkeeping over ONE finished kernel round (route ledger, served specs, coverage spill, shared archives). Each
- * step is a projection of an outcome the kernel already returned, so a failing step (`ENOSPC`, a failed shared spec
- * walk) is counted and named, and never replaces the outcome: a round reported as a host error (`kovo-run` exit 3,
+ * step is a projection of an outcome the kernel already returned, so a failing step (`ENOSPC`, an unwritable
+ * plane) is counted and named, and never replaces the outcome: a round reported as a host error (`kovo-run` exit 3,
  * documented retryable) would make the worker re-send live traffic the target already served.
  */
 import type { ExploreScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
@@ -25,15 +25,6 @@ export class RoundProjections {
     } catch (err) {
       this.fail(step, err)
       return fallback
-    }
-  }
-
-  /** {@link run} for an awaited step without a result. */
-  async settle(step: string, project: () => Promise<void>): Promise<void> {
-    try {
-      await project()
-    } catch (err) {
-      this.fail(step, err)
     }
   }
 

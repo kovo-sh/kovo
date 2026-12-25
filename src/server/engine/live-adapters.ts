@@ -154,7 +154,7 @@ export function assertV9ModelConfigured(
   profiles: readonly ResolvedModelProfile[],
 ): void {
   if (resolveProfilePoolForRole('tactical', profiles).length > 0) return
-  const message = `${V9_MODEL_REQUIRED_CODE}: Kovo Swarm needs an enabled model profile (tactical role); configure an AI model provider in Settings, or run with --no-llm.`
+  const message = `${V9_MODEL_REQUIRED_CODE}: Kovo Swarm needs an enabled model profile (tactical role); configure an AI model provider in Settings.`
   try {
     storage.event(run.id, 'v9.option7.unconfigured', message, {
       code: V9_MODEL_REQUIRED_CODE,
@@ -169,8 +169,8 @@ export function assertV9ModelConfigured(
 
 /**
  * How the live seam serves its LLM port (the `live` / `disabled_no_llm` members of the canonical `RunLlmBinding`):
- * `live` binds the run's tactical provider pool (fail fast without one); `disabled_no_llm` binds none, so the coding
- * swarm runs its deterministic `coding-prove` floor only (`--no-llm`, zero model profiles).
+ * `live` binds the run's tactical provider pool (fail fast without one); `disabled_no_llm` binds none: the seam's
+ * host ports still work, but a coding-swarm run over it fails closed (`NO_LLM_RETIRED`).
  */
 export type LiveSeamLlmBinding = Extract<
   RunLlmBinding,
@@ -484,7 +484,7 @@ export function buildV9LiveSeam(
   }
 }
 
-/** The seam's LLM port per binding (`disabled_no_llm`: no port, so the engine runs its deterministic floor only). */
+/** The seam's LLM port per binding (`disabled_no_llm`: no port, so an engine run fails closed). */
 function bindLiveSeamLlm(
   binding: LiveSeamLlmBinding,
   session: LiveRunSession,

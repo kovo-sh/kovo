@@ -32,9 +32,7 @@ const card = (planeHostDir: string, whitebox: boolean) =>
     whitebox,
     planeHostDir,
     observed: [],
-    bootEvidence: [],
     authPaths: [],
-    floorSummary: 'floor ok',
     personas: [],
     maxBytes,
   })

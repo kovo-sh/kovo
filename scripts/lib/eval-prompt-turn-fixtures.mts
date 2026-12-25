@@ -96,7 +96,6 @@ type FixtureSession =
       readonly kind: 'root'
       /** The brief facts minus the orientation card, which renders from the synthetic plane at turn time. */
       readonly facts: Omit<RootBriefFacts, 'orientationCard'>
-      readonly floorSummary: string
     }
   | { readonly kind: 'child_verify'; readonly area: string; readonly brief: string }
 
@@ -438,7 +437,6 @@ function rootFixture(p: Product, i: number): DecisionFixture {
     session: {
       kind: 'root',
       facts,
-      floorSummary: `${3 + i} deterministic probes ran, 0 confirmed.`,
     },
     history: [],
     positive: reply([
@@ -630,9 +628,7 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
               whitebox: f.repoTree !== null,
               planeHostDir: plane.hostDir,
               observed: f.observed,
-              bootEvidence: [],
               authPaths: [],
-              floorSummary: f.session.floorSummary,
               personas: f.personas,
               maxBytes,
             }).text,

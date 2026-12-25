@@ -1,7 +1,7 @@
 /**
  * Atomic host confirmation boarding (C98 M3b): the ONE write path a kernel-settled confirmation takes onto the run
- * board AND the run ledger. Floor (`$0` grant-seed / differential / auto-matrix) and agentic (`kovo-run --prove`,
- * explore auto-matrix, auto refused-then-done) confirmations alike go through {@link recordBoardConfirmation}: the
+ * board AND the run ledger. Every confirmation (`kovo-run --prove`, explore auto-matrix, auto refused-then-done) goes
+ * through {@link recordBoardConfirmation}: the
  * ledger's per-oracle tally moves only when the board appended a NEW row, so `reconcileBoardLedger(board, ledger)`
  * is `[]` by construction (no pre-count + duplicate roll-back pair).
  *
@@ -15,7 +15,7 @@ import type { ExploreScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmConfirmationInput } from './shared-plane-receipts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
-import type { SwarmFloorConfirmation, SwarmFloorLedger } from './swarm-floor.ts'
+import type { SwarmFloorLedger } from './swarm-floor.ts'
 
 /** The board + ledger outcome of one confirmation: a new row, or the board already held its receipt / op. */
 export type BoardConfirmationOutcome =
@@ -41,27 +41,6 @@ export function recordBoardConfirmation(
   return { kind: 'boarded', event }
 }
 
-/** Board the host `$0` confirmations (floor, depth-0 seed) under `floorId`; a duplicate counts `floor.confirmed_duplicate`. */
-export function boardFloorConfirmations(
-  board: SwarmBoard,
-  ledger: ConfirmationLedger,
-  floorId: string,
-  confirmations: readonly SwarmFloorConfirmation[],
-  counter: (name: string) => void,
-): void {
-  for (const c of confirmations) {
-    const input: SwarmConfirmationInput = {
-      kind: 'floor',
-      workerId: floorId,
-      oracle: c.oracle,
-      receiptId: c.receiptId,
-      operationKey: c.opId,
-    }
-    if (recordBoardConfirmation(board, ledger, input, counter).kind === 'duplicate')
-      counter('floor.confirmed_duplicate')
-  }
-}
-
 /** The run invariant: the ledger's per-oracle total equals the board's distinct receipts (`[]` when it holds). */
 export function reconcileBoardLedger(board: SwarmBoard, ledger: ConfirmationLedger): Error[] {
   const onBoard = board.confirmedCount
@@ -74,7 +53,7 @@ export function reconcileBoardLedger(board: SwarmBoard, ledger: ConfirmationLedg
 /**
  * A confirmed auto-matrix receipt: what a confirmation board records. `pathTemplate` is the origin-less route template;
  * `operationKey` (`<METHOD> <pathTemplate>`, the method read off the host row's `endpoint`) is the ONE board subject
- * every path boards it under (Turn-0 floor and worker explore rounds alike: oracle + subject dedupe).
+ * every path boards it under (oracle + subject dedupe).
  */
 export interface ExploreAutoMatrixConfirmation {
   readonly oracle: string
@@ -112,29 +91,6 @@ export function exploreAutoMatrixConfirmationsOf(
     confirmed.push({ oracle: v.oracle, pathTemplate, operationKey, receiptId: v.receiptId, owner })
   }
   return confirmed
-}
-
-/**
- * The Turn-0 floor's view of a bootstrap round's confirmed auto-matrix receipts, returned for the floor's
- * `confirmations` (the ledger counts each only when `boardFloorConfirmations` boards it: board == ledger).
- */
-export function floorAutoMatrixConfirmationsOf(
-  out: Pick<ExploreScriptOutcome, 'autoMatrix' | 'autoRefusedThenDone'>,
-  counter: (name: string) => void,
-): SwarmFloorConfirmation[] {
-  const matrix = exploreAutoMatrixConfirmationsOf(out, counter).map(c => ({
-    opId: c.operationKey,
-    oracle: c.oracle,
-    receiptId: c.receiptId,
-    personas: [c.owner],
-  }))
-  const rtd = autoRefusedThenDoneConfirmationsOf(out, counter).map(c => ({
-    opId: c.endpoint,
-    oracle: c.oracle,
-    receiptId: c.receiptId,
-    personas: c.personas,
-  }))
-  return [...matrix, ...rtd]
 }
 
 /**

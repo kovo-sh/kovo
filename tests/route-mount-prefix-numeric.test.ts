@@ -10,7 +10,6 @@ import {
   type MountPrefixEvidence,
 } from '../src/server/core/url/mount-prefix.ts'
 import { buildMountedSpecProbePlan } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
-import { bootMountEvidenceOf } from '../src/server/engine/coding-swarm/boot-mount-evidence.ts'
 
 const live = (...paths: string[]): MountPrefixEvidence[] =>
   paths.map(path => ({ kind: 'live_shape', path }))
@@ -82,36 +81,6 @@ describe('numeric mount inference', () => {
       '/lang/123/auth',
     ])
     assert.deepEqual(withEvidence({ kind: 'root_redirect', path: '/lang/123/home' }), [])
-    assert.deepEqual(withEvidence({ kind: 'target_path', path: '/lang/123/' }), [])
-    assert.deepEqual(withEvidence({ kind: 'health_path', path: '/lang/123/ops/health' }), [
-      '/lang/123/ops',
-    ])
     assert.deepEqual(withEvidence({ kind: 'auth_path', path: '/lang/9/auth/login' }), [])
-  })
-})
-
-describe('boot evidence to spec probes', () => {
-  it('probes the spec under the concrete mount when the vault also lists folded templates', () => {
-    const routes = ['/lang/123/items/42', '/lang/123/users', '/lang/123/orders']
-    const templates = ['/lang/:id/items/:id', '/lang/:id/users', '/lang/:id/orders']
-    const evidence = bootMountEvidenceOf({
-      target: 'http://127.0.0.1:9/',
-      vault: {
-        listTemplates: () =>
-          templates.map(pathTemplate => ({ method: 'GET', pathTemplate, provenance: 'captured' })),
-        listConcreteGets: () =>
-          routes.map((pathAndQuery, i) => ({
-            method: 'GET',
-            origin: 'http://127.0.0.1:9',
-            pathAndQuery,
-            pathTemplate: templates[i]!,
-          })),
-      },
-      ok2xxOps: [],
-      healthPath: null,
-    })
-    const prefixes = inferObservedLiveMountPrefixes(evidence)
-    assert.deepEqual(prefixes, ['/lang/123'])
-    assert.ok(buildMountedSpecProbePlan(prefixes).directPaths.includes('/lang/123/openapi.json'))
   })
 })

@@ -7,11 +7,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { readBrokerRefusalCode } from '../src/server/engine/coding-swarm/broker-refusal.ts'
-import {
-  runSwarmDeterministicFloor,
-  swarmFloorPersonasOf,
-  type SwarmFloorLedger,
-} from '../src/server/engine/coding-swarm/swarm-floor.ts'
 
 const PERSONAS = ['org_a_owner', 'org_a_member', 'org_b_owner'] as const
 

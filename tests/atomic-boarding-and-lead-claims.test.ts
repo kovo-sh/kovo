@@ -1,6 +1,6 @@
 /**
  * Atomic host confirmation boarding + raw board lead rows:
- *   1. `recordBoardConfirmation` moves the ledger only when the board appended a NEW row, so floor + agentic boarding
+ *   1. `recordBoardConfirmation` moves the ledger only when the board appended a NEW row, so boarding
  *      (duplicates included) always leaves `reconcileBoardLedger(board, ledger) === []`;
  *   2. `boardLeadRows` lists every `kovo-board lead` note verbatim: the host folds no coverage / settlement claim
  *      over spawns, stops or confirmations (the Root judges that), so the footer's `board_leads` only grows.
@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
-  boardFloorConfirmations,
   reconcileBoardLedger,
   recordBoardConfirmation,
 } from '../src/server/engine/coding-swarm/host-confirmation-boarding.ts'
@@ -52,32 +51,6 @@ describe('recordBoardConfirmation: board and ledger move together', () => {
     )
     assert.deepEqual(ledger.confirmedByOracle, { bola: 1 })
     assert.deepEqual(counters, ['host_side_confirmation.boarded'])
-    assert.deepEqual(reconcileBoardLedger(board, ledger), [])
-  })
-
-  it('floor confirmations duplicating an agentic receipt keep reconcile empty (no pre-count roll-back)', () => {
-    const board = newBoard()
-    const ledger = { confirmedByOracle: {} as Record<string, number> }
-    const counters: string[] = []
-    const count = (n: string) => void counters.push(n)
-    recordBoardConfirmation(board, ledger, agentic('w1', 'r1', 'GET /a'), count)
-    boardFloorConfirmations(
-      board,
-      ledger,
-      'floor',
-      [
-        { opId: 'GET /a', oracle: 'bola', receiptId: 'r9', personas: ['a', 'b'] },
-        { opId: 'GET /c', oracle: 'tenancy_canary', receiptId: 'r3', personas: ['a'] },
-      ],
-      count,
-    )
-    assert.deepEqual(ledger.confirmedByOracle, { bola: 1, tenancy_canary: 1 })
-    assert.equal(board.confirmedCount, 2)
-    assert.deepEqual(counters, [
-      'host_side_confirmation.boarded',
-      'floor.confirmed_duplicate',
-      'host_side_confirmation.boarded',
-    ])
     assert.deepEqual(reconcileBoardLedger(board, ledger), [])
   })
 

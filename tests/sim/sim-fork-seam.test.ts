@@ -14,7 +14,6 @@ import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
 import { recordOriginBootFacts } from '../../src/server/boundary/transport/origin-recovery-probe.ts'
-import { createCodingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../src/server/verify/coding-prove/prove-host.ts'
@@ -170,7 +169,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
     })
     const topology = { approvedHosts: () => 1, mountedRepos: () => 0, explicitOverride: 2 }
     await runtime.run(() =>
-      runRunSession(graph, run, createLlmTurnSource(topology, createCodingSwarmEngine('skip'))),
+      runRunSession(graph, run, createLlmTurnSource(topology)),
     )
     unsubscribe()
     const rows = (sql: string): Row[] => storage.client.prepare(sql).all(runId) as Row[]

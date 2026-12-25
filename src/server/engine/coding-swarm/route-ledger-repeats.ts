@@ -1,6 +1,6 @@
 /**
  * The `seen_before` repeats of one explore round: every `(METHOD template, persona, status)` it sent that an earlier
- * round (any worker's, or the deterministic floor) already drew, with that first sighting. A raw fact on the round
+ * round (any worker's) already drew, with that first sighting. A raw fact on the round
  * footer (Harness Law 3): the round still ran and nothing is refused, deduplicated by the model alone.
  */
 import type { RouteLedgerRepeat, RouteSighting } from './swarm-route-ledger-types.ts'
