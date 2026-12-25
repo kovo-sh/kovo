@@ -151,6 +151,10 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
      Return `{tier, symbol, file:line, proof, est LOC}` with no code bodies.
 3. **Update `~/.config/kovo/vestigial-ledger.md`** (deduped rows: `id · tier · file:line · proof cmd · first-seen · status (open | batched | deleted | rejected: <why>)`). Re-verify every `open` row each sweep and close stale rows.
 4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, and validate (`targeted tests`, `npx tsc --noEmit --incremental`, `bash scripts/worker-gate.sh --preflight`, `bash scripts/sim-gate.sh`). Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs: hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Kernel/telemetry stays report-only.
+5. **Weekly stale-script sweep (`~/guardian`, `~/foundry`, `~/dev-aux`; standing approval, so no step 4 card):** `@qa-bug-hunt-hygiene-ops` keeps the script invocation ledger and opens the sweep PRs, one per repo, landing through each repo's owner room.
+   - **Delete** a script with 0 static callers (`package.json`, `worker-gate.sh`, `systemd`, `cron`, imports or spawns) and 0 recorded runs in 14 days (7 days for an unreferenced one-off). Missing or shorter ledger history is not proof of 0 runs: keep the script.
+   - **Index** each deletion as one line with its last SHA in that repo's own `scripts/archived-scripts.md`; private foundry names never go in the public guardian file.
+   - **Opt out** rare but critical scripts (release cuts, onboarding, P0 recovery) with a one-line `// @keep-rare: <reason>` or `# @keep-rare: <reason>` header, never a central exemption list.
 
 ## Playbook C — Test suite health
 
