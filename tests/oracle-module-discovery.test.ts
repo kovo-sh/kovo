@@ -505,6 +505,7 @@ describe('zero-contention wiring', () => {
       'scripts/static-invariants/no-script-bloat.mts',
       'scripts/lib/static-check-spawn-meter.mts',
       'scripts/static-invariants/static-check-findings-cache.mts',
+      'scripts/static-invariants/no-round-side-channel-weakmap.mts',
     ])
     assert.equal((await runZcCheck(['--root', root])).status, 0)
     writeFileSync(
@@ -534,6 +535,7 @@ describe('zero-contention wiring', () => {
       'scripts/static-invariants/no-script-bloat.mts',
       'scripts/lib/static-check-spawn-meter.mts',
       'scripts/static-invariants/static-check-findings-cache.mts',
+      'scripts/static-invariants/no-round-side-channel-weakmap.mts',
     ])
     const clean = await runZcCheck(['--root', root, '--json'])
     assert.equal(clean.status, 0, clean.stderr)
