@@ -44,7 +44,11 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
   })
 
   test('the core shows one class-neutral shape and no per-class recipe', () => {
-    assert.equal(CORE.match(/^ *(?:await )?kovo\.prove\(\{$/gm)?.length, 1, 'one multi-line example')
+    assert.equal(
+      CORE.match(/^ *(?:await )?kovo\.prove\(\{$/gm)?.length,
+      1,
+      'one multi-line example',
+    )
     assert.equal(SHAPE.split('\n').length, 3)
     // One user throughout: the shape shows syntax, never which actor pair (or class) to hunt.
     assert.deepEqual([...new Set(SHAPE.match(/\b\w+(?=\.fetch\()/g))], ['alice'])
@@ -316,8 +320,14 @@ describe('proofs over the documented signature run end to end on a loopback app'
   test('the syntax shape runs as printed and never confirms a user reading its own record', async () => {
     const { out, dump } = await run('vulnerable', 'shape')
     assert.equal(out.confirmed, false, dump)
-    assert.ok(wire.some(hop => /^owner POST \/api\/items 201$/.test(hop)), dump)
-    assert.ok(wire.some(hop => /^owner GET \/api\/items\/[^/ ]+ 200$/.test(hop)), dump)
+    assert.ok(
+      wire.some(hop => /^owner POST \/api\/items 201$/.test(hop)),
+      dump,
+    )
+    assert.ok(
+      wire.some(hop => /^owner GET \/api\/items\/[^/ ]+ 200$/.test(hop)),
+      dump,
+    )
   })
 
   // The probe each recipe must land on the wire: a clean twin rejects the proof, never a script that failed to run.
