@@ -44,12 +44,6 @@ function isWireSafeParamName(name: string): boolean {
   return !PARAM_NAME_REJECT_RE.test(name)
 }
 
-/** Wire-safe parameter name with no prototype accessor; dotted paths never travel in a query. */
-function isUsefulParamForLocation(name: string, location: ParamLocation): boolean {
-  if (!isWireSafeParamName(name) || hasPrototypePollutionSegment(name)) return false
-  return !(location === 'query' && name.includes('.'))
-}
-
 export interface SurfaceParamRow {
   readonly runId: string
   readonly endpointId: string
@@ -66,7 +60,7 @@ export function upsertSurfaceParam(
   storage: Pick<Store, 'upsertEndpointParam'>,
   row: SurfaceParamRow,
 ): boolean {
-  if (!isUsefulParamForLocation(row.name, row.location)) return false
+  if (!isWireSafeParamName(row.name) || hasPrototypePollutionSegment(row.name)) return false
   storage.upsertEndpointParam({ ...row, isCsrf: false, isObjectId: row.location === 'path' })
   return true
 }

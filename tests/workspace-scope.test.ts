@@ -119,6 +119,16 @@ describe('code-routes workspace scope', () => {
   })
 })
 
+describe('code-routes declared path fidelity', () => {
+  test('a dotted RPC path segment stays a declared route', () => {
+    const root = fixture({ 'openapi.json': oas({ '/rpc/org.acme.getSummary': ['get'] }) })
+    assert.deepEqual(
+      codeRoutes(root, [ORIGIN]).endpoints.map(e => `${e.method} ${e.routeTemplate}`),
+      ['GET /rpc/org.acme.getSummary'],
+    )
+  })
+})
+
 describe('route-IR declared-spec walk', () => {
   test('non-spec documents never consume the maxFiles budget', () => {
     const files: Record<string, string> = {
