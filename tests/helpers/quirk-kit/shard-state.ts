@@ -83,14 +83,7 @@ const DEFECTS: readonly MatrixDefect[] = [
     inapplicable: {
       Q15: ['cookie+expires-maxage', 'cookie+rotate-on-write'],
       Q17: ['idempotency-replay'],
-      Q20: [
-        'auth_state_machine',
-        'defer-throw',
-        'file_boundary',
-        'header_contract',
-        'missing_authentication',
-        'signed_url_upload_policy',
-      ],
+      Q20: ['defer-throw'],
     },
     proof: () => ({
       oracle: 'serial_twin_race',
