@@ -606,3 +606,31 @@ export const approvedEndpointPatternSchema = z.object({
   scopeRevision: z.number().int().nonnegative().optional(),
   createdAt: z.number().int().nonnegative().optional(),
 })
+
+export const sandboxWriteAllowlistSchema = z
+  .array(approvedEndpointPatternSchema)
+  .max(100, 'A project can have at most 100 approved write rules.')
+
+/** What an approved write rule allows; two entries with the same key are the same rule. */
+export const sandboxWriteRuleKeySchema = approvedEndpointPatternSchema.pick({
+  origin: true,
+  method: true,
+  pathPattern: true,
+})
+export type SandboxWriteRuleKey = z.output<typeof sandboxWriteRuleKeySchema>
+
+export function isSameSandboxWriteRule(a: SandboxWriteRuleKey, b: SandboxWriteRuleKey): boolean {
+  return a.origin === b.origin && a.method === b.method && a.pathPattern === b.pathPattern
+}
+
+/** One edit to a project's approved write rules, applied to the stored list (never a client's copy of it). */
+export const sandboxWriteRuleChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('add'), rule: sandboxWriteRuleKeySchema }),
+  z.object({
+    kind: z.literal('change'),
+    target: sandboxWriteRuleKeySchema,
+    rule: sandboxWriteRuleKeySchema,
+  }),
+  z.object({ kind: z.literal('remove'), target: sandboxWriteRuleKeySchema }),
+])
+export type SandboxWriteRuleChange = z.output<typeof sandboxWriteRuleChangeSchema>

@@ -7,12 +7,21 @@ import type { z } from 'zod'
 import {
   assetOriginForEnvironment,
   isLocalLabEnvEnabled,
+  isSameSandboxWriteRule,
   LabSeedCommandRetiredError,
   legacyLabSeedCommandMigration,
   maxProjectSeeds,
+  sandboxWriteAllowlistSchema,
   shortText,
 } from '../../domain.ts'
-import type { ApprovedEndpointPattern, LabConfig, newProject } from '../../domain.ts'
+import type {
+  ApprovedEndpointPattern,
+  LabConfig,
+  newProject,
+  SandboxWriteRuleChange,
+  SandboxWriteRuleKey,
+} from '../../domain.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
 import {
@@ -65,6 +74,69 @@ function unmaskLabConfigEnv(next: LabConfig | null, stored: LabConfig | null): L
           ),
         }
       : {}),
+  }
+}
+
+/** Applies one rule edit to the stored list; an edit made against an outdated list fails instead of overwriting it. */
+function applySandboxWriteRuleChange(
+  stored: readonly ApprovedEndpointPattern[],
+  change: SandboxWriteRuleChange,
+  environment: Parameters<typeof assetOriginForEnvironment>[0],
+): ApprovedEndpointPattern[] {
+  const normalize = (rule: SandboxWriteRuleKey): SandboxWriteRuleKey => {
+    const pathPattern = rule.pathPattern.trim()
+    if (!pathPattern.startsWith('/')) {
+      throw new Error('Allowlist path pattern must start with "/".')
+    }
+    return {
+      origin: assetOriginForEnvironment(environment).parse(rule.origin),
+      method: rule.method.trim().toUpperCase(),
+      pathPattern,
+    }
+  }
+  const requireStored = (target: SandboxWriteRuleKey): ApprovedEndpointPattern => {
+    const found = stored.find(entry => isSameSandboxWriteRule(entry, target))
+    if (!found) {
+      throw new Error(
+        'This write rule was changed or removed since the page loaded. Reload the page and try again.',
+      )
+    }
+    return found
+  }
+  const requireUnused = (rule: SandboxWriteRuleKey, others: readonly ApprovedEndpointPattern[]) => {
+    if (others.some(entry => isSameSandboxWriteRule(entry, rule))) {
+      throw new Error('This write rule is already approved. Reload the page to see the current rules.')
+    }
+  }
+  switch (change.kind) {
+    case 'add': {
+      const rule = normalize(change.rule)
+      requireUnused(rule, stored)
+      const next = sandboxWriteAllowlistSchema.safeParse([...stored, { ...rule, createdAt: Date.now() }])
+      if (!next.success) throw new Error(next.error.issues[0]?.message ?? 'Invalid write rule.')
+      return next.data
+    }
+    case 'change': {
+      const found = requireStored(change.target)
+      const rule = normalize(change.rule)
+      requireUnused(
+        rule,
+        stored.filter(entry => !isSameSandboxWriteRule(entry, change.target)),
+      )
+      // A legacy list may hold the same rule twice: the edit replaces every copy with one changed rule.
+      return stored.flatMap(entry =>
+        entry === found
+          ? [{ ...entry, ...rule }]
+          : isSameSandboxWriteRule(entry, change.target)
+            ? []
+            : [entry],
+      )
+    }
+    case 'remove':
+      requireStored(change.target)
+      return stored.filter(entry => !isSameSandboxWriteRule(entry, change.target))
+    default:
+      return assertNever(change, 'SandboxWriteRuleChange')
   }
 }
 
@@ -320,31 +392,18 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
   updateProjectSandboxWriteAllowlist(input: {
     requestId: string
     projectId: string
-    sandboxWriteAllowlist: ApprovedEndpointPattern[]
+    change: SandboxWriteRuleChange
   }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const originValidator = assetOriginForEnvironment(project.environment)
-      const validated: ApprovedEndpointPattern[] = []
-      for (const entry of input.sandboxWriteAllowlist) {
-        const origin = originValidator.parse(entry.origin)
-        const method = entry.method.trim().toUpperCase()
-        const pathPattern = entry.pathPattern.trim()
-        if (!pathPattern.startsWith('/')) {
-          throw new Error('Allowlist path pattern must start with "/".')
-        }
-        validated.push({
-          origin,
-          method,
-          pathPattern,
-          ...(entry.scopeRevision !== undefined ? { scopeRevision: entry.scopeRevision } : {}),
-          ...(entry.source !== undefined ? { source: entry.source } : {}),
-          createdAt: entry.createdAt ?? Date.now(),
-        })
-      }
+      const sandboxWriteAllowlist = applySandboxWriteRuleChange(
+        project.sandboxWriteAllowlist,
+        input.change,
+        project.environment,
+      )
       this.session.db
         .update(tables.projects)
-        .set({ sandboxWriteAllowlist: validated })
+        .set({ sandboxWriteAllowlist })
         .where(eq(tables.projects.id, project.id))
         .run()
       this.session.event(
@@ -353,10 +412,10 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         'Project sandbox write allowlist updated.',
         {
           projectId: project.id,
-          count: validated.length,
+          count: sandboxWriteAllowlist.length,
         },
       )
-      return { id: project.id, sandboxWriteAllowlist: validated }
+      return { id: project.id, sandboxWriteAllowlist }
     })
   }
 }

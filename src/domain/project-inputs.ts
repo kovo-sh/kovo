@@ -1,6 +1,6 @@
 /** Lab config, scoped asset origin schemas, and project/run/asset/spec creation inputs. */
 import { z } from 'zod'
-import { approvalPolicies, approvedEndpointPatternSchema } from './approval.ts'
+import { approvalPolicies, sandboxWriteAllowlistSchema } from './approval.ts'
 import {
   defaultBudgetRequests,
   defaultBudgetUsd,
@@ -282,7 +282,7 @@ export const newProject = z
     environment: z.enum(['public', 'local-lab']).default('public'),
     includeSubdomains: z.boolean().optional(),
     labConfig: labConfigSchema.optional(),
-    sandboxWriteAllowlist: z.array(approvedEndpointPatternSchema).max(100).optional(),
+    sandboxWriteAllowlist: sandboxWriteAllowlistSchema.optional(),
   })
   .transform((data, ctx) => {
     const originSchema = assetOriginForEnvironment(data.environment)
