@@ -17,6 +17,12 @@
  *     bisect half, unavailable speculative gate) runs fresh.
  *   - Otherwise the speculative result is discarded and N+1's claims are released without charging an attempt
  *     (not its fault): they re-gate on the actual <base> as the next head (of this cycle, see below).
+ *   - Timing re-gate keep: a head that did not land because its gate failed on timing evidence only (every head row
+ *     re-queued and its gate log `timingOnlyGateLog`, merge-train-head-refusal.mts) while main stayed where the head
+ *     gated keeps a PASSED candidate: `SPECULATIVE_KEEP reason=head_timing_regate gate=<k> on=<C_N> tip=<sha>`. The
+ *     head's exact tickets are re-claimed and re-gated at once (the candidate's claims stay attached) and the kept
+ *     verdict is reused exactly as above when the re-gated head lands C_N; any other end discards it as above. A kept
+ *     candidate is kept once: the head's own re-gate bounds it.
  *
  * Pipeline across heads: a head pass that leaves no reusable speculation (none gated, or discarded) claims the next
  * head in the same cycle (`PIPELINE_CONTINUE gate=<k> on=<main> branches=...`) instead of ending it; a red main, a dry
@@ -76,7 +82,7 @@
  * this process's event loop under that gate's async placement probe (a stall past the probe's ssh timeout reads every
  * remote as offline). Once placed, any lane (full included) overlaps: pool admission, not a static freeze, decides.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   isRearmedAfterGateFailure,
@@ -88,6 +94,7 @@ import { entryPriority, type ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { ClaimWindow } from './merge-batch-landing-timing.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
+import { timingOnlyGateLog } from './merge-train-head-refusal.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import type {
   TipSelection,
@@ -314,6 +321,8 @@ export interface QueueOpts {
   readonly max?: number
   /** A speculative candidate's claim: stacked on the head batch's pass-rate lane (head claims omit it). */
   readonly role?: ClaimRole
+  /** Claim only admitted tickets (merge-train-queue.mjs `admit`): a timing re-gate re-claims exactly its head. */
+  readonly admit?: (e: QueueClaim) => boolean
 }
 export interface GateRequest {
   readonly baseSha: string
@@ -347,6 +356,8 @@ export type Gate = (req: GateRequest) => Promise<GateResult>
 export interface BatchRow {
   readonly branch: string
   readonly status: string
+  /** The gate log of a failed row (merge-batch.mjs `row`). */
+  readonly logPath?: string
 }
 export interface BatchSummary {
   readonly base: string
@@ -788,6 +799,29 @@ export async function runSpeculativeBatches(
     return claims
   }
 
+  /**
+   * SPECULATIVE_KEEP (module doc): the head's exact tickets re-claimed for an immediate re-gate when `last` (the head
+   * pass, main unmoved since its gate) re-queued every head on timing evidence alone and `spec` PASSED; else null.
+   */
+  const timingRegate = async (spec: Speculation, last: Pass): Promise<readonly QueueClaim[] | null> => {
+    if (!spec.result || !last.claims.every(c => last.settled.requeued.includes(c.branch))) return null
+    const rows = new Map(last.s.results.map(r => [r.branch, r]))
+    const timingOnly = (path: string | undefined) =>
+      !!path && existsSync(path) && timingOnlyGateLog(readFileSync(path, 'utf8'))
+    if (!last.claims.every(c => timingOnly(rows.get(c.branch)?.logPath))) return null
+    const r = await spec.result
+    if (r.ok !== true || r.unavailable) return null
+    const shas = new Map(last.claims.map(c => [c.branch, c.sha]))
+    const claims = io.queue.dequeueReadyBatch({ ...queueOpts, admit: e => shas.get(e.branch) === e.sha })
+    if (claims.length !== shas.size || claims.some(c => shas.get(c.branch) !== c.sha)) {
+      if (claims.length) io.queue.releaseClaims(claims, queueOpts)
+      return null
+    }
+    log(`SPECULATIVE_KEEP reason=head_timing_regate gate=${spec.k} on=${spec.onSha} tip=${spec.tip}`)
+    return claims
+  }
+
+  let kept: Speculation | null = null // a candidate kept across its head's timing re-gate (SPECULATIVE_KEEP)
   let head: readonly QueueClaim[] = io.queue.dequeueReadyBatch(queueOpts)
   if (!head.length) return null
   const reuse: { spec: Speculation | null } = { spec: null } // one exact-match reuse per speculative verdict
@@ -795,7 +829,11 @@ export async function runSpeculativeBatches(
   let claimWindow: ClaimWindow = { kind: 'head' }
   for (let k = 1; ; k++) {
     for (const c of head) seen.add(c.branch)
-    let next: Promise<SpecOutcome> = Promise.resolve({ ok: true, spec: null })
+    // A kept candidate (SPECULATIVE_KEEP) is this re-gated head's speculation: nothing new stacks beside it.
+    const keptSpec = kept
+    kept = null
+    let next: Promise<SpecOutcome> = Promise.resolve({ ok: true, spec: keptSpec })
+    let headGateBase: string | null = null
     let lane: Promise<CriticalLaneEnd | null> = Promise.resolve(null) // never rejects (fault = logged outcome)
     let headDone: () => void = () => {}
     const headSettled = new Promise<void>(res => (headDone = res))
@@ -820,7 +858,8 @@ export async function runSpeculativeBatches(
             r => void (on.red = !r.ok),
             () => void (on.red = true),
           )
-          next = startSpeculation(k + 1, on, headSettled, head)
+          headGateBase = req.baseSha
+          if (!keptSpec) next = startSpeculation(k + 1, on, headSettled, head)
           lane = runCriticalLane(head, headSettled, seen, laneIo(on)) // the head holds the merge lock from here on
         }
         first = false
@@ -870,6 +909,16 @@ export async function runSpeculativeBatches(
         head = spec.claims
         reuse.spec = spec
         claimWindow = claimWindowOf(spec, settledAt)
+        continue
+      }
+      const regated =
+        why === 'head_not_landed' && spec !== keptSpec && headGateBase === actual
+          ? await timingRegate(spec, settledHead)
+          : null
+      if (regated) {
+        head = regated
+        kept = spec
+        claimWindow = { kind: 'head' }
         continue
       }
       discard(spec, why)
