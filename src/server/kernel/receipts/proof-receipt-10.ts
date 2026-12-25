@@ -22,15 +22,16 @@ import {
   type ReceiptTranscriptEntry,
   type ReceiptOobEvent,
   rejectOffOrigin,
-  inlineWebhookSignature,
   webhookAcknowledged,
   webhookReadbackBound,
 } from './proof-receipt-2.ts'
+import { inlineWebhookSignature, refusesWebhookSignature } from './webhook-inline-signature.ts'
 import { entryHasVaultScrubbedRequestPlane } from './proof-receipt-3.ts'
 import {
   normalizeOrigin,
   deriveDifferingParam,
   entryWireBody,
+  hostOrderRanks,
   statusDifferentialWireArms,
   stripBodyParamPrefix,
   statusDifferentialRounds,
@@ -496,19 +497,27 @@ export function verifyWebhookRule(ctx: ReceiptRuleContext): ReceiptVerification 
       'An inline-key webhook receipt needs a rejected control and an accepted probe delivery.',
     )
   const entries = receipt.exchangeIds.map(id => entriesById.get(id)!)
-  const control = entries.find(
-    entry =>
-      entry.step.arm === 'control' &&
-      entry.step.status !== null &&
-      entry.step.status >= 400 &&
-      entry.step.status < 500,
+  const refused = entries.filter(
+    entry => entry.step.arm === 'control' && refusesWebhookSignature(entry.step.status),
   )
   const probe = entries.find(entry => entry.step.arm === 'probe' && is2xxStatus(entry.step.status))
-  if (!control || !probe)
+  if (refused.length === 0 || !probe)
     return reject(
       receipt,
       rule,
-      'An inline-key webhook receipt needs a 4xx control and a 2xx probe on the recorded receiver route.',
+      'An inline-key webhook receipt needs a control refused with 400, 401 or 403 and a 2xx probe on the recorded receiver route.',
+    )
+  // c60-ceb3de985e: a refusal not strictly before the accepted delivery may be a replay / duplicate answer to it.
+  const control = refused.find(entry => {
+    const ranks = hostOrderRanks([entry, probe])
+    const [refusedAt, acceptedAt] = [ranks.get(entry), ranks.get(probe)]
+    return refusedAt !== undefined && acceptedAt !== undefined && refusedAt < acceptedAt
+  })
+  if (!control)
+    return reject(
+      receipt,
+      rule,
+      'The webhook control was not refused strictly before the accepted delivery was sent (host order).',
     )
   if (
     control.step.method.toUpperCase() !== probe.step.method.toUpperCase() ||
@@ -596,11 +605,11 @@ export function verifyWebhookRule(ctx: ReceiptRuleContext): ReceiptVerification 
       'The webhook control and probe use different inline key/signature fields.',
     )
   }
-  if (controlSignature.delivery !== probeSignature.delivery) {
+  if (controlSignature.delivery === null || controlSignature.delivery !== probeSignature.delivery) {
     return reject(
       receipt,
       rule,
-      'The webhook control and probe differ beyond their key, timestamp, and signature fields.',
+      'The webhook control and probe bodies differ beyond the signature value: send the same body, key and timestamp included.',
     )
   }
   const steps = entries.map(entry => entry.step)
