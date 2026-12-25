@@ -104,7 +104,7 @@ import { needsProofGtCassettes, normalizeProofGtJobFields, PROOF_GT_JOB_KEYS, pr
 import { syncProofGtCassettesForJobs } from './lib/pool-cassette-sync.mts'
 import { effectiveMergeLane, parseDrumId, readActiveDrum } from './lib/merge-train-drum.mts'
 import { normalizeTicketPriority, parseCriticalReason } from './lib/merge-train-priority.mts'
-import { CRITICAL_REASON_FLAG, jobCriticalReason, withMergeTrainPressure } from './lib/kovo-dispatch-pressure.mts'
+import { CRITICAL_REASON_FLAG, namedCriticalReason, withMergeTrainPressure } from './lib/kovo-dispatch-pressure.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC, runMergeStreamOffLoop } from './lib/kovo-dispatch-dag.mjs'
 import { landWithLeaseGate, nodeTicketFacts, supersededP0Row } from './lib/kovo-dispatch-dag-lease.mjs'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
@@ -243,7 +243,7 @@ JOB_KEYS.add(SYNC_KERNEL_REVIEW_REASON_KEY) // ENCODE-ASYNC-R305-DEFAULT: the sy
 JOB_KEYS.add('closesPostReviews') // parent post-review ids the sync R3-05 host commit closes (kernel P0 fix-forward)
 JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('reviewEffort').add('mergePriority').add('autoEscalate')
 JOB_KEYS.add('priority').add('reviewModel').add('extraRef').add('resliceOf').add('drum') // resliceOf: merge-train-reslice.mts lineage
-JOB_KEYS.add('criticalReason') // p0|merge-infra|main-red; a critical job without one defaults to p0 (jobCriticalReason)
+JOB_KEYS.add('criticalReason') // p0|merge-infra|main-red: named, never defaulted, on the merge ticket (namedCriticalReason)
 JOB_KEYS.add('sniperVerify') // warm-farm pre-merge live check (kovo-dispatch-sniper-verify.mts)
 JOB_KEYS.add('attach') // read-only input files shipped to the worker (dispatch-attachments.mts)
 JOB_KEYS.add('originRoom').add('milestoneId') // design-jam sign-off ledger key (kovo-dispatch-signoff.mts)
@@ -381,7 +381,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --critical-reason <r>  merge-infra|main-red|p0: operator exemption from merge-train backpressure (each new implement
                          job is admitted by scripts/lib/merge-train-pressure.mts before it spawns and parks at $0 with
                          PRESSURE_PARK while a queued ticket has waited > 20 min; --queue-poll-ms / --queue-max-wait-sec).
-                         Defaults to p0 for a critical job (DAG job field "criticalReason"); critical never parks.
+                         A critical job never parks, but lands at high unless this (or DAG "criticalReason") is named.
   --drum <id>            value-stream drum the single job's high merge-train ticket feeds (DAG job field "drum";
                          scripts/lib/merge-train-drum.mts). Needs --merge-priority/--priority high; else exit 2.
   --origin-room <slug> --milestone-id <id>  design-jam room + milestone this job serves (declared together; DAG job
@@ -1170,8 +1170,8 @@ export function buildJobPlan(job, ctx, opts = {}) {
     ...(job.allowGeminiImplement ? { allowGeminiImplement: true } : {}),
     autoMerge: implement && autoMerge ? { cmd: buildMergeCommand(branch), lock: ctx.mergeLockDir } : null,
     ...(implement && autoMerge && mergePriority ? { mergePriority } : {}),
-    // A critical ticket carries its reason (default p0) so admitTicketLane never caps it to `high`.
-    ...(implement && autoMerge && mergePriority === 'critical' ? { criticalReason: jobCriticalReason(job, opts) } : {}),
+    // Only a named reason rides on the ticket: without one admitTicketLane lands a critical job at `high`.
+    ...(implement && autoMerge && mergePriority === 'critical' ? { criticalReason: namedCriticalReason(job, opts) } : {}),
     ...(implement && autoMerge && job.drum ? { drum: job.drum } : {}),
     ...(implement && autoMerge && job.resliceOf ? { resliceOf: job.resliceOf } : {}),
     ...(implement && autoMerge ? proofGtJobCtx(job) : {}), // proveFlip / allowPlanDoc gates (job-done, before R3-05)
