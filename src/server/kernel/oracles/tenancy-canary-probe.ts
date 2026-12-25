@@ -211,6 +211,19 @@ function restDataBesideError(f: FactExchange, canary: string): unknown {
   return hasSubstantiveJson(view) && subtreeContainsCanary(view, canary, 0) ? view : null
 }
 
+/**
+ * WCC-06: the surviving roots of a whole GraphQL `2xx` reply whose every error carries a `path`, else `null`. An `error`
+ * outcome (short batch, oversized or unreadable reply) has no trusted slot-to-reply binding, so it never credits. Error
+ * subtrees nested in `data` are dropped like on a clean reply. A baseline id keeps the typed-denial shape only.
+ */
+function gqlDataBesideError(f: FactExchange, isBaseline: boolean): unknown {
+  if (f.transport !== 'graphql' || f.isMasked || f.isJobStub) return null
+  if (!statusAdmitsOk(f.status, 'credit') || f.semanticOutcome === 'error') return null
+  if (!f.hasTypedDenialError && (isBaseline || f.semanticOutcome === 'ok')) return null
+  const view = stripErrorSubtrees(gqlPartialSurvivingData(f.responseJson, 'probe'))
+  return hasSubstantiveJson(view) ? view : null
+}
+
 /** Stage 2: verify the probe against the admitted claim (and, for a baseline id, principal_a's own collection). */
 export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | ProbedClaim {
   const { input, mode, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
@@ -222,14 +235,8 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
   const no = stageExit(c.fail)
   const apGap = orderGap(anchor, probe, ev) // C85-W1-K1: carries the unmet `Before` diff
   if (apGap) return no('probe_precedes_victim_anchor', 'probe precedes victim anchor', apGap)
-  const gqlSurviving =
-    mode === 'read' &&
-    probeFact.transport === 'graphql' &&
-    isHttp2xx(probeFact.status) &&
-    probeFact.hasTypedDenialError
-      ? gqlPartialSurvivingData(probeFact.responseJson, 'probe')
-      : null
-  // Beside-error credit is for a seed canary only: a baseline id may be echoed by the refusal itself.
+  const gqlSurviving = mode === 'read' ? gqlDataBesideError(probeFact, isBaseline) : null
+  // REST beside-error credit is for a seed canary only: a baseline id may be echoed by the refusal itself.
   const partial =
     mode === 'read' && !isBaseline && gqlSurviving === null
       ? restDataBesideError(probeFact, input.victimCanary)
