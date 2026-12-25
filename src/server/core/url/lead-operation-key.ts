@@ -36,22 +36,62 @@ import { normalizeRouteTemplate } from './route-template.ts'
 
 export type { CanonicalOperationKey }
 
+/** What is known about the operation behind one `METHOD path`; every {@link canonicalRouteKeyOf} caller states it. */
+export type OperationDiscriminator =
+  /** The path alone names the operation. */
+  | { readonly kind: 'rest' }
+  /** One operation of a shared endpoint, named by its protocol opId (`gql:mutation:createWidget`). */
+  | { readonly kind: 'multiplexed'; readonly opId: string }
+  /** A shared endpoint whose operation was not recovered: its key covers nothing and nothing covers it. */
+  | { readonly kind: 'undecoded' }
+
+/** Key suffix of an `undecoded` operation (no protocol opId has this shape). */
+const UNDECODED_OP = 'undecoded'
+
+const isUndecodedKey = (operationKey: string): boolean =>
+  operationKey.trim().endsWith(`#${UNDECODED_OP}`)
+
 /**
- * Canonical lead operation key from a method, a raw/template path (may carry a protocol `#<opId>` suffix), and an
- * optional explicit protocol opId (wins over the path suffix; REST opIds are ignored so REST keys stay suffix-free).
+ * THE lead route key: `METHOD /template[#opId]`. `disc` alone decides the suffix; a `#<opId>` carried by `rawPath` is
+ * ignored. A `multiplexed` opId of no known protocol shape is `undecoded`, never a silent REST key.
+ */
+export function canonicalRouteKeyOf(
+  method: string,
+  rawPath: string,
+  disc: OperationDiscriminator,
+): CanonicalOperationKey {
+  // A folded `:id` is a coverage wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
+  const shaped = normalizeRouteTemplate(splitOperationSuffix(rawPath).path, {
+    literalDigitBearingWords: true,
+  })
+  switch (disc.kind) {
+    case 'rest':
+      return mintOperationKey({ method, endpoint: shaped })
+    case 'multiplexed': {
+      const opId = protocolOpIdOf(disc.opId)
+      if (opId === '') return canonicalRouteKeyOf(method, rawPath, { kind: 'undecoded' })
+      return mintOperationKey({ method, endpoint: withOperationSuffix(shaped, opId) })
+    }
+    case 'undecoded':
+      return serializeOperationKey(canonicalMethod(method) || '*', shaped, UNDECODED_OP, false)
+  }
+}
+
+/**
+ * {@link canonicalRouteKeyOf} of a path that may carry a protocol `#<opId>` suffix and an optional explicit protocol
+ * opId (wins over the path suffix; REST opIds are ignored so REST keys stay suffix-free).
  */
 export function canonicalLeadOperationKey(
   method: string,
   rawPath: string,
   opId?: string | null,
 ): string {
-  const split = splitOperationSuffix(rawPath)
-  // A folded `:id` is a coverage wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
-  const shaped = normalizeRouteTemplate(split.path, { literalDigitBearingWords: true })
-  return mintOperationKey({
+  const named = protocolOpIdOf(opId) || splitOperationSuffix(rawPath).opId
+  return canonicalRouteKeyOf(
     method,
-    endpoint: withOperationSuffix(shaped, protocolOpIdOf(opId) || split.opId),
-  })
+    rawPath,
+    named === '' ? { kind: 'rest' } : { kind: 'multiplexed', opId: named },
+  )
 }
 
 /** Split a `METHOD path[#opId]` key into its method and path (method `''` when the key has no method token). */
@@ -66,16 +106,20 @@ export function splitLeadOperationKey(operationKey: string): { method: string; p
 /** Re-canonicalize any stored / minted `METHOD path[#opId]` key (e.g. `GET /orgs/{orgId}/x` -> `GET /orgs/:id/x`). */
 export function canonicalizeLeadOperationKey(operationKey: string): string {
   const { method, path } = splitLeadOperationKey(operationKey)
-  return method ? canonicalLeadOperationKey(method, path) : operationKey.trim()
+  if (!method) return operationKey.trim()
+  return isUndecodedKey(path)
+    ? canonicalRouteKeyOf(method, path, { kind: 'undecoded' })
+    : canonicalLeadOperationKey(method, path)
 }
 
 /**
  * Template coverage between two canonical lead keys: same method, same protocol opId (a multiplexed operation never
  * covers a different one, nor an opId-less key on the same transport), same segment count, and every segment of
- * `templateOp` either `:id` or equal to `concreteOp`'s.
+ * `templateOp` either `:id` or equal to `concreteOp`'s. An `undecoded` key covers nothing, not even an equal key: two
+ * unread bodies on one endpoint may be two operations.
  */
 export function leadOperationKeyCovers(templateOp: string | null, concreteOp: string): boolean {
-  if (!templateOp) return false
+  if (!templateOp || isUndecodedKey(templateOp) || isUndecodedKey(concreteOp)) return false
   if (templateOp === concreteOp) return true
   const t = splitLeadOperationKey(templateOp)
   const c = splitLeadOperationKey(concreteOp)

@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -116,6 +117,33 @@ test('a committed blob is read from git once per pin; every citation is still ch
   assert.equal(check(first, 'other.js', 1), 'not_a_committed_file')
   assert.equal(check({ ...first }, 'keys.js', 3), 'not_a_committed_file')
   assert.equal(check(second, 'keys.js', 1), 'export const rotated = 1')
+})
+
+test('a path the intake commit does not hold is looked up once per pin; a rejection by a git fault is never kept', async t => {
+  const dir = scratch(t)
+  const root = committed(dir, { 'keys.js': KEYS_JS })
+  const repo = await pinned(t, root, join(dir, 'pins'))
+  const away = `${repo.gitDir}.away`
+  renameSync(repo.gitDir, away)
+  assert.equal(check(repo, 'keys.js', 2), 'not_a_committed_file')
+  assert.equal(check(repo, 'late.js', 1), 'not_a_committed_file')
+  renameSync(away, repo.gitDir)
+  assert.equal(check(repo, 'keys.js', 2), `  ${GUARD}`)
+  // `HEAD` moving to a commit that holds the path never changes what the pinned commit holds.
+  writeFileSync(join(root, 'late.js'), KEYS_JS)
+  gitIn(root, 'add', '.')
+  gitIn(root, 'commit', '-qm', 'after intake')
+  const calls = join(dir, 'git-calls.log')
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  const git = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho x >> '${calls}'\nexec '${git}' "$@"\n`, {
+    mode: 0o755,
+  })
+  await withEnv({ PATH: `${bin}:${process.env.PATH}` }, async () => {
+    for (let i = 0; i < 3; i++) assert.equal(check(repo, 'late.js', 1), 'not_a_committed_file')
+  })
+  assert.equal(readFileSync(calls, 'utf8'), 'x\n')
 })
 
 const conviction = {

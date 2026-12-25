@@ -38,6 +38,17 @@ export function recordedCookieDomain(domain: string, hostOnly: boolean): string 
   return hostOnly || isIpLiteralHost(domain) ? domain : `.${domain}`
 }
 
+/**
+ * The jar-slot spelling of a recorded cookie `domain` (RFC 6265 §5.3 step 11 identity): `.example.com` for a `Domain`
+ * cookie, the bare host for a host-only one, so the two never collide. Browsers store an IP literal or single-label
+ * (`localhost`) `Domain` as host-only, so those share the host's slot.
+ */
+export function cookieSlotDomain(domain: string): string {
+  const bare = stripBracketsAndZone(canonicalCookieDomain(domain))
+  const shared = domain.trim().startsWith('.') && bare.includes('.') && !isIpLiteralHost(bare)
+  return shared ? `.${bare}` : bare
+}
+
 /** Whether a recorded cookie `domain` ({@link recordedCookieDomain}) admits `host`: a dotless one is host-only. */
 export function recordedCookieAdmitsHost(domain: string, host: string): boolean {
   if (domain.startsWith('.')) return cookieDomainMatchesHost(domain, host)

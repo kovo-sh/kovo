@@ -19,9 +19,9 @@ import {
 const party = (persona: string, tenant: string): CaseParty => ({
   persona,
   tenant,
-  role: 'member',
-  rank: 'member',
-  roleLabel: null,
+  unverifiedConfigRole: 'member',
+  unverifiedConfigRank: 'member',
+  unverifiedConfigLabel: null,
 })
 const P1 = party('P1', 'T1')
 const P2 = party('P2', 'T2')

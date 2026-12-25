@@ -1,0 +1,267 @@
+/**
+ * Persona and broker cookie custody keep what a browser keeps: the CHIPS `Partitioned` flag through both sign-ins (so a
+ * cross-site probe never stages such a cookie), one jar slot per (name, host-only | `Domain` scope, path, partition),
+ * comma-folded bracketed names, verbatim trailing-slash paths, epoch-ms expiries up to year 9999, IPv6 loopback hosts,
+ * and long tokens / large web storage without a silent cut.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { cookieCodec, isJwtShaped } from '../src/server/boundary/auth/auth-credential-codec.ts'
+import {
+  droppedSecureCookieOrigins,
+  keepLabSecureCookies,
+} from '../src/server/boundary/auth/lab-secure-cookie.ts'
+import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
+import {
+  captureStorageSnapshot,
+  personaCookieRecords,
+} from '../src/server/boundary/auth/persona-auth-cookies.ts'
+import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
+import type { PlaywrightFormPage } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
+import { toPlaywrightSeedCookie } from '../src/server/boundary/browser/session-seed.ts'
+import { custodySetCookieLines } from '../src/server/boundary/custody/set-cookie-lines.ts'
+import { selectEligibleJarCookies } from '../src/server/boundary/transport/broker-hop-cookies.ts'
+import {
+  browserMirrorCookiesOf,
+  parseSetCookieHeaderEntries,
+} from '../src/server/boundary/transport/broker-jar-cookies.ts'
+import type { JarCookieEntry } from '../src/server/boundary/transport/broker-jar-types.ts'
+import { cookieSlotDomain } from '../src/server/core/http/cookie-scope.ts'
+
+const APP = new URL('https://app.example.test/login')
+const ORIGIN = APP.origin
+const YEAR_9999_S = 253_402_300_799
+
+const responseHeaders = (...lines: string[]): Headers => {
+  const headers = new Headers()
+  for (const line of lines) headers.append('set-cookie', line)
+  return headers
+}
+
+/** The broker jar after `lines` were received from `url`, one response each. */
+function jarOf(url: URL, ...lines: string[]): Map<string, JarCookieEntry> {
+  const jar = new Map<string, JarCookieEntry>()
+  for (const line of lines)
+    for (const { action, entry } of parseSetCookieHeaderEntries({ 'set-cookie': [line] }, url))
+      if (action === 'delete') jar.delete(entry.key)
+      else jar.set(entry.key, entry)
+  return jar
+}
+
+const sentTo = (jar: Map<string, JarCookieEntry>, href: string): Record<string, string> =>
+  Object.fromEntries(
+    [
+      ...selectEligibleJarCookies({
+        cookies: jar.values(),
+        url: new URL(href),
+        isCrossOriginHop: false,
+        activeMethod: 'GET',
+      }),
+    ].map(([name, entry]) => [name, entry.value]),
+  )
+
+describe('CHIPS Partitioned', () => {
+  test('JSON and password sign-in both keep the flag, and Mode 2 drops only the partitioned cookie', () => {
+    const json = cookieCodec.readSetCookie(
+      responseHeaders(
+        'sid=json-session; Secure; SameSite=None; Path=/; Partitioned',
+        'plain=json-plain; Secure; SameSite=None; Path=/',
+      ),
+      APP,
+    )
+    const shared = { domain: APP.hostname, path: '/', secure: true, sameSite: 'None' as const }
+    const password = personaCookieRecords([
+      { ...shared, name: 'sid', value: 'form-session', partitionKey: 'https://example.test' },
+      { ...shared, name: 'plain', value: 'form-plain' },
+    ])
+    for (const records of [json, password]) {
+      assert.deepEqual(
+        records.map(c => [c.name, c.partitioned]),
+        [
+          ['sid', true],
+          ['plain', undefined],
+        ],
+      )
+      const { seeds, dropped } = crossSiteSeedCookies(records, APP)
+      assert.deepEqual(dropped, [{ name: 'sid', reason: 'partitioned' }])
+      assert.deepEqual(
+        seeds.map(c => c.name),
+        ['plain'],
+      )
+    }
+  })
+
+  test('a clear without Partitioned keeps the partitioned cookie in both jars; the matching clear removes it', () => {
+    const set = 'sid=v1; Secure; Path=/; Partitioned'
+    const plainClear = 'sid=; Secure; Path=/; Max-Age=0'
+    const clear = `${plainClear}; Partitioned`
+    assert.equal(jarOf(APP, set, plainClear).size, 1)
+    assert.equal(jarOf(APP, set, clear).size, 0)
+
+    const record = (line: string) => cookieCodec.parseSetCookieRecord(line, APP)!
+    const bundle = cookieCodec.merge(undefined, [record(set)])
+    assert.equal(cookieCodec.merge(bundle, [record(plainClear)])?.cookies?.length, 1)
+    assert.equal(cookieCodec.merge(bundle, [record(clear)])?.cookies, undefined)
+  })
+
+  test('the lab transform drops Partitioned with Secure (browsers refuse it alone), and nothing elsewhere', () => {
+    const line = 'sid=v; Path=/; Secure; Partitioned; HttpOnly'
+    const transform = keepLabSecureCookies(origin => origin === 'http://app:3000')
+    const through = (href: string, value: string) =>
+      transform(new URL(href), { 'set-cookie': [value] })['set-cookie']
+    assert.deepEqual(through('http://app:3000/', line), ['sid=v; Path=/; HttpOnly'])
+    assert.deepEqual(through('https://app.example.test/', line), [line])
+    assert.deepEqual(through('http://app:3000/', `__Host-${line}`), [`__Host-${line}`])
+  })
+})
+
+describe('jar slot identity', () => {
+  test('host-only and Domain cookies are two slots; IP and single-label Domains share the host slot', () => {
+    assert.equal(cookieSlotDomain('App.Example.test.'), 'app.example.test')
+    assert.equal(cookieSlotDomain('.App.Example.test'), '.app.example.test')
+    assert.equal(cookieSlotDomain('.localhost'), cookieSlotDomain('localhost'))
+    assert.equal(cookieSlotDomain('.127.0.0.1'), '127.0.0.1')
+    assert.equal(cookieSlotDomain('[::1]'), cookieSlotDomain('::1'))
+
+    const apex = new URL('https://example.test/')
+    const records = cookieCodec.readSetCookie(
+      responseHeaders('sid=host; Path=/', 'sid=shared; Domain=example.test; Path=/'),
+      apex,
+    )
+    assert.deepEqual(
+      cookieCodec.merge(undefined, records)?.cookies?.map(c => [c.domain, c.value]),
+      [
+        ['example.test', 'host'],
+        ['.example.test', 'shared'],
+      ],
+    )
+  })
+
+  test('a rotation of either scope replaces a pair known only from a Cookie header, never beside it', () => {
+    const values = (setCookie: string): string[] => {
+      const pool = new PersonaSessionPool()
+      pool.register('alice', {
+        session: { headerType: 'cookie', value: 'sid=imported; theme=dark', adapterUsed: 'import' },
+        allowlist: [ORIGIN],
+      })
+      const clone = pool.clone('alice')!
+      clone.applySetCookie(ORIGIN, [setCookie])
+      return clone.cookiesFor(ORIGIN).map(c => `${c.name}=${c.value}`)
+    }
+    for (const attributes of ['Path=/', 'Domain=app.example.test; Path=/'])
+      assert.deepEqual(values(`sid=rotated; ${attributes}`).sort(), ['sid=rotated', 'theme=dark'])
+    assert.deepEqual(values('sid=; Domain=app.example.test; Path=/; Max-Age=0'), ['theme=dark'])
+  })
+
+  test('an IPv6 loopback host keeps its cookies in both jars', () => {
+    const loopback = new URL('http://[::1]:3000/')
+    const [record] = cookieCodec.readSetCookie(responseHeaders('sid=v6; Path=/; Secure'), loopback)
+    assert.equal(record?.value, 'v6')
+    assert.deepEqual(sentTo(jarOf(loopback, 'sid=v6; Path=/'), loopback.href), { sid: 'v6' })
+  })
+})
+
+describe('Set-Cookie wire lines', () => {
+  test('a comma fold splits before a bracketed name in both jars, never inside a date or a quoted value', () => {
+    const folded = 'a=1; Expires=Wed, 21 Oct 2099 07:28:00 GMT, app[session]=v2; HttpOnly'
+    assert.deepEqual(custodySetCookieLines(folded), [
+      'a=1; Expires=Wed, 21 Oct 2099 07:28:00 GMT',
+      'app[session]=v2; HttpOnly',
+    ])
+    assert.deepEqual(sentTo(jarOf(APP, folded), `${ORIGIN}/`), { a: '1', 'app[session]': 'v2' })
+    assert.deepEqual(
+      cookieCodec.readSetCookie(responseHeaders(folded), APP).map(c => c.name),
+      ['a', 'app[session]'],
+    )
+    for (const whole of [
+      'a="x, b[c]=1"; Path=/',
+      'a=x,b[c]=1; Path=/',
+      'a=x, y; Path=/',
+      'prefs={"k":1, "x=y":2}',
+    ])
+      assert.deepEqual(custodySetCookieLines(whole), [whole])
+    assert.deepEqual(custodySetCookieLines(['a=1', 'b=2\nc[d]=3']), ['a=1', 'b=2', 'c[d]=3'])
+    assert.deepEqual(custodySetCookieLines(undefined), [])
+  })
+
+  test('a Secure cookie folded behind another is still named as dropped over plain HTTP', () => {
+    const exchange = {
+      url: 'http://app.example.test/login',
+      responseHeaders: { 'set-cookie': 'theme=dark, app[session]=v; Secure' },
+    } as unknown as CapturedExchange
+    assert.deepEqual(droppedSecureCookieOrigins([exchange]), ['http://app.example.test'])
+  })
+
+  test('Path=/app/ stays verbatim: it reaches /app/x, not /app, and outranks /app', () => {
+    const jar = jarOf(APP, 'sid=slash; Path=/app/')
+    assert.deepEqual(sentTo(jar, `${ORIGIN}/app/x`), { sid: 'slash' })
+    assert.deepEqual(sentTo(jar, `${ORIGIN}/app`), {})
+    const both = jarOf(APP, 'sid=slash; Path=/app/', 'sid=bare; Path=/app')
+    assert.equal(both.size, 2)
+    assert.deepEqual(sentTo(both, `${ORIGIN}/app/x`), { sid: 'slash' })
+    assert.deepEqual(sentTo(both, `${ORIGIN}/app`), { sid: 'bare' })
+  })
+})
+
+describe('epoch-ms expiry', () => {
+  test('a year-9999 or unbounded Max-Age cookie reaches the page with an expiry Playwright accepts', () => {
+    for (const attribute of [
+      'Expires=Fri, 31 Dec 9999 23:59:59 GMT',
+      'Max-Age=99999999999999',
+      `Max-Age=${'9'.repeat(400)}`,
+    ]) {
+      const jar = jarOf(APP, `XSRF-TOKEN=token; Path=/; ${attribute}`)
+      const [mirrored] = browserMirrorCookiesOf(jar.values(), APP)
+      assert.equal(mirrored?.expires, YEAR_9999_S * 1000, attribute)
+      assert.equal(toPlaywrightSeedCookie(mirrored!, ORIGIN)?.expires, YEAR_9999_S, attribute)
+    }
+  })
+
+  test('a near expiry keeps its second, and an expired cookie is never mirrored', () => {
+    const jar = jarOf(APP, 'near=1; Path=/; Max-Age=3600')
+    const [near] = browserMirrorCookiesOf(jar.values(), APP)
+    const [entry] = jar.values()
+    assert.equal(near?.expires, entry!.expiresAt)
+    assert.equal(
+      toPlaywrightSeedCookie(near!, ORIGIN)?.expires,
+      Math.floor(entry!.expiresAt! / 1000),
+    )
+    entry!.expiresAt = Date.now() - 1
+    assert.deepEqual(browserMirrorCookiesOf(jar.values(), APP), [])
+  })
+})
+
+describe('no silent size cut', () => {
+  test('a JWT over 8 KB is still JWT-shaped; long non-JWT text is not', () => {
+    const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const claims = { sub: 'alice', groups: 'g'.repeat(12_000) }
+    assert.equal(isJwtShaped(`${segment({ alg: 'RS256' })}.${segment(claims)}.signature`), true)
+    assert.equal(isJwtShaped(`eyJ${'a'.repeat(12_000)}`), false)
+  })
+
+  test('web storage with more than 128 entries is captured whole', async () => {
+    const entries = Array.from({ length: 160 }, (_, i) => [`key_${i}`, `value_${i}`] as const)
+    const localStorage = {
+      length: entries.length,
+      key: (i: number) => entries[i]?.[0] ?? null,
+      getItem: (key: string) => entries.find(([name]) => name === key)?.[1] ?? null,
+    }
+    const sessionStorage = { length: 0, key: () => null, getItem: () => null }
+    const globals = globalThis as { window?: unknown }
+    const page = {
+      url: () => `${ORIGIN}/home`,
+      evaluate: async <T>(fn: () => T | Promise<T>): Promise<T> => {
+        const previous = globals.window
+        globals.window = { localStorage, sessionStorage }
+        try {
+          return await fn()
+        } finally {
+          globals.window = previous
+        }
+      },
+    } as unknown as PlaywrightFormPage
+    const captured = await captureStorageSnapshot(page, [ORIGIN])
+    assert.deepEqual(captured.get(ORIGIN)?.localStorage, Object.fromEntries(entries))
+  })
+})

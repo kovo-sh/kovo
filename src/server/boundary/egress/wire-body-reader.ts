@@ -3,6 +3,7 @@
  * decodes the content codings, captures at most `cap` decoded bytes losslessly, and settles exactly one
  * {@link WireBodyCapture}. Every way a body can end short (cap, stream budget, unknown coding, corrupt coding) is its own
  * arm; a wire failure (abort, reset, premature close) rejects through `fail` and is never a capture.
+ * A charset mislabeled as a coding (`utf-8`) names no transform, so its body reads as sent.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { Duplex } from 'node:stream'

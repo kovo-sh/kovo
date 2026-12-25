@@ -20,7 +20,7 @@ import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import type { BoundKernel, RefusedThenDoneEffect } from '../../kernel/index.ts'
 import { roundFactOf, toRbacExchange, withAttestedCredential } from './prove-exchange-views.ts'
-import { afterPreRound, preRoundShift, type HostOrderFields } from './prove-host-order.ts'
+import { preRoundShift, type HostOrderFields } from './prove-host-order.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
@@ -136,10 +136,11 @@ export function settleRefusedThenDone(
     // round records the script's headers while the broker injects the persona credential, so without the attested
     // stamp an authenticated refusal reads credential-free and the kernel rejects it `principal_unbound`.
     transcript: exchanges.map(ex =>
-      roundFactOf(
-        withAttestedCredential(ex),
-        afterPreRound(deps.hostOrder(ex.exchangeId), preRoundShift([])),
-      ),
+      roundFactOf(withAttestedCredential(ex), {
+        kind: 'shifted_witness',
+        order: deps.hostOrder(ex.exchangeId),
+        shift: preRoundShift([]),
+      }),
     ),
     deniedId: d.exchangeId,
     replayId: replay.exchangeId,

@@ -82,12 +82,12 @@ import {
 } from '../core/ports/recorded-exchange.ts'
 import {
   brokerBodyFields,
-  projectExactScrubbedWireView,
   factWireRequestHeaders,
   recordedRequestBody,
   requestBinaryPayloads,
   requestBodyTextView,
-} from './live-wire-body.ts'
+} from '../boundary/transport/broker-wire-body.ts'
+import { projectExactScrubbedWireView } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import {

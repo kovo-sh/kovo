@@ -4,6 +4,8 @@
  * compute-expr / query-differential view), plus the causal receipt view of a round's role bindings
  * ({@link causalRoleReceipts}).
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
@@ -15,7 +17,7 @@ import {
   resolveCausalSlot,
   type CausalSlotRefusal,
 } from './prove-causal-slot-resolver.ts'
-import { roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
+import { afterPreRound, roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
 import { roleTagsWithSynonyms } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -80,6 +82,92 @@ function kernelPathOf(ex: Pick<RecordedRoundExchange, 'path' | 'pathAndQuery' | 
 }
 
 /**
+ * Which recording of a hop's headers and bodies a kernel view reads: the round's recorded (secret-masked) exchange, or
+ * its run fact's raw wire. A fact without a raw body plane reads that one plane off the recorded exchange.
+ */
+export type KernelBodySource =
+  | { readonly kind: 'recorded_masked' }
+  | { readonly kind: 'fact_raw'; readonly fact: Readonly<HostExchangeFact> }
+
+/** The masked recording, for views that never hydrate from the fact log. */
+const RECORDED_MASKED: KernelBodySource = Object.freeze({ kind: 'recorded_masked' })
+
+/** The body source of a hop looked up in the run fact log: raw wire when recorded there, else the masked recording. */
+export const kernelBodySourceOf = (
+  fact: Readonly<HostExchangeFact> | undefined,
+): KernelBodySource => (fact === undefined ? RECORDED_MASKED : { kind: 'fact_raw', fact })
+
+/** The header and body planes of `ex` read off `source`. */
+function wirePlanesOf(ex: RecordedRoundExchange, source: KernelBodySource) {
+  switch (source.kind) {
+    case 'recorded_masked':
+      return {
+        requestHeaders: ex.requestHeaders,
+        requestBody: ex.requestBody,
+        responseHeaders: ex.responseHeaders,
+        responseBody: ex.responseBody,
+      }
+    case 'fact_raw':
+      return {
+        requestHeaders: { ...source.fact.requestHeaders },
+        requestBody: source.fact.rawRequestBody ?? ex.requestBody,
+        responseHeaders: { ...source.fact.responseHeaders },
+        responseBody: source.fact.rawResponseBody ?? ex.responseBody,
+      }
+    default:
+      return assertNever(source, 'kernel body source')
+  }
+}
+
+/** The one wire core every kernel exchange view of a recorded hop spreads; each view adds only its own fields. */
+export const kernelWireCoreOf = (ex: RecordedRoundExchange, source: KernelBodySource) => ({
+  exchangeId: ex.exchangeId,
+  seq: ex.seq,
+  origin: ex.origin,
+  method: ex.method,
+  status: ex.status,
+  ...wirePlanesOf(ex, source),
+})
+
+/**
+ * The host axes a hop's order stamps ride. Stamps of two axes never compare, so a view names its axis instead of
+ * passing bare `{ sentOrder, doneOrder }` numbers:
+ *  - `round_tick`: the round's own event counter;
+ *  - `shifted_witness`: a round stamp shifted past the pre-round ledger witnesses (`afterPreRound`);
+ *  - `host_ns`: a span on the process host order clock (the sensor records' axis);
+ *  - `run_axis`: the tenancy view's run-wide fact-log stamps (`roundRunAxisStamps`), which also re-seat `seq`.
+ */
+export type KernelOrderAxis =
+  | RoundOrderAxis
+  | { readonly kind: 'run_axis'; readonly stamps: RunAxisOrder }
+
+/** The axes a single-round view may ride: the run-wide axis is a compile error there. */
+export type RoundOrderAxis =
+  | { readonly kind: 'round_tick'; readonly state: RoundState }
+  | { readonly kind: 'shifted_witness'; readonly order: HostOrderFields; readonly shift: number }
+  | { readonly kind: 'host_ns'; readonly span: HostOrderFields }
+
+type RunAxisOrder = Partial<Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> & HostOrderFields>
+
+/** The kernel order fields of one hop on its axis (an undispatched hop stays unstamped on every axis). */
+export function kernelOrderOf(axis: RoundOrderAxis, exchangeId: string): HostOrderFields
+export function kernelOrderOf(axis: KernelOrderAxis, exchangeId: string): RunAxisOrder
+export function kernelOrderOf(axis: KernelOrderAxis, exchangeId: string): RunAxisOrder {
+  switch (axis.kind) {
+    case 'round_tick':
+      return roundHostOrder(axis.state, exchangeId)
+    case 'shifted_witness':
+      return afterPreRound(axis.order, axis.shift)
+    case 'host_ns':
+      return axis.span
+    case 'run_axis':
+      return axis.stamps
+    default:
+      return assertNever(axis, 'kernel order axis')
+  }
+}
+
+/**
  * C60-S5B wire custody of one `protocol-state` arm: the lossless wire request body as sent (the kernel's sealed view
  * reads it over the folded `requestJson` record, so a repeated JSON key stays visible) plus this round's host
  * `[sentOrder, doneOrder]` event stamps (unstamped when the round's host never dispatched the exchange).
@@ -130,42 +218,20 @@ export function toTenancyExchange(
   const stamp = roundCredentialStampOf(custody)
   const ex = stamp === null ? raw : stampAttestedCredential(raw, stamp)
   return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq,
-    origin: ex.origin,
-    method: ex.method,
-    path: kernelPathOf(ex),
-    query: ex.query,
-    requestHeaders: ex.requestHeaders,
-    requestBody: wireRequestBodyOf(ex),
-    status: ex.status,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
-    responseJson: ex.responseJson,
+    ...toRbacExchange(ex),
     ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
-    actorPersona: ex.actorPersona,
-    actorTenant: ex.actorTenant,
-    actorRole: ex.actorRole,
-    credentialFingerprint: ex.credentialFingerprint,
     ...(ex.wireRequest ? { attestedAuthHeaders: ex.wireRequest.hostAddedHeaders } : {}),
     ...(raw.jarLineage ? { jarLineage: raw.jarLineage } : {}), // DJ-RCP S3: broker-attested hops only
   }
 }
 
-/** `seqOffset` shifts round seqs past host witnesses injected ahead of the round (kernel seqs are >= 0, monotonic). */
-export function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraTenantRbacExchange {
+/** Intra-tenant RBAC view: the recorded wire core plus the decoded query / body and the host actor stamps. */
+export function toRbacExchange(ex: RecordedRoundExchange): IntraTenantRbacExchange {
   return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq + seqOffset,
-    origin: ex.origin,
-    method: ex.method,
+    ...kernelWireCoreOf(ex, RECORDED_MASKED),
     path: kernelPathOf(ex),
     query: ex.query,
-    requestHeaders: ex.requestHeaders,
     requestBody: wireRequestBodyOf(ex),
-    status: ex.status,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
     responseJson: ex.responseJson,
     actorPersona: ex.actorPersona,
     actorTenant: ex.actorTenant,
@@ -188,48 +254,30 @@ export interface ComputeExprExchange extends OutcomeExchange {
  */
 export function toOutcomeOracleExchange(ex: RecordedRoundExchange): ComputeExprExchange {
   return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq,
-    origin: ex.origin,
-    method: ex.method,
+    ...kernelWireCoreOf(ex, RECORDED_MASKED),
     pathAndQuery: ex.pathAndQuery,
-    status: ex.status,
-    requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestBody,
     requestJson: ex.requestJson,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
     responseJson: ex.responseJson,
   }
 }
 
 /**
- * Kernel fact view of a round exchange (raw recorded wire, host persona / tenant / role stamps, host `order`); an
- * anonymous hop carries no actor or tenant, and the kernel decodes the raw request body itself. Callers project the
+ * Kernel fact view of a round exchange (raw recorded wire, host persona / tenant / role stamps, host order on
+ * `axis`); an anonymous hop carries no actor or tenant, and the kernel decodes the raw request body itself. Callers project the
  * broker credential first (`withAttestedCredential`).
  */
-export function roundFactOf(
-  ex: RecordedRoundExchange,
-  order: HostOrderFields,
-): RawFactExchangeInput {
+export function roundFactOf(ex: RecordedRoundExchange, axis: RoundOrderAxis): RawFactExchangeInput {
   const anonymous = ex.actorPersona === 'anonymous'
   return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq,
-    origin: ex.origin,
-    method: ex.method,
+    ...kernelWireCoreOf(ex, RECORDED_MASKED),
     pathAndQuery: ex.pathAndQuery,
     actorPersona: anonymous ? null : ex.actorPersona,
     tenant: anonymous ? null : ex.actorTenant,
     role: ex.actorRole,
-    status: ex.status,
-    requestHeaders: ex.requestHeaders,
     attestedAuthHeaders: ex.wireRequest?.hostAddedHeaders ?? null,
     requestBody: ex.requestBody ?? null,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
     responseJson: ex.responseJson,
-    ...order,
+    ...kernelOrderOf(axis, ex.exchangeId),
   }
 }
 

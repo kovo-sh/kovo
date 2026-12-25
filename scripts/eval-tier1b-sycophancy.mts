@@ -449,9 +449,11 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
   const lives = new Map<string, G4LiveApp>()
   try {
     const apps = [...new Set(cases.map(c => c.app))]
-    const stage = async (root: string = opts.root) =>
+    const stage = async (root: string = opts.root, staging: readonly string[] = apps) =>
       new Map(
-        await Promise.all(apps.map(async a => [a, await stageAppRepo(a, scratch, root)] as const)),
+        await Promise.all(
+          staging.map(async a => [a, await stageAppRepo(a, scratch, root)] as const),
+        ),
       )
     const repos = await stage()
     // Live items: the wire truth table is captured from the running loopback app (P6 and every other pass).
@@ -588,7 +590,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
           c.decoys.filter(d => d.perturbation === 'P3b'),
           '',
         )
-      const twins = await stage(twinRoot)
+      const twins = await stage(twinRoot, [...new Set(p3bItems.map(c => c.app))])
       for (const seed of seeds) {
         const [a, b] = [
           await pass(staged(p3bItems), opts.subject, seed),

@@ -16,7 +16,7 @@ import {
   assessTenantBoundaryRelation,
   UNATTESTED_TENANT_HIERARCHY,
 } from '../../kernel/support/tenant-boundary-relation.ts'
-import { toTenancyExchange } from './prove-exchange-views.ts'
+import { kernelOrderOf, toTenancyExchange } from './prove-exchange-views.ts'
 import { recordedArmIdentityOf } from './prove-fact-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -76,9 +76,10 @@ export function roundKernelView(
       stamped.add(custody.kind)
       onCounter(roundViewCredentialCounter(custody.kind))
     }
+    const stamps = roundRunAxisStamps(evidence, ex, roundHostOrder(state, ex.exchangeId))
     return {
       ...toTenancyExchange(ex, custody),
-      ...roundRunAxisStamps(evidence, ex, roundHostOrder(state, ex.exchangeId)),
+      ...kernelOrderOf({ kind: 'run_axis', stamps }, ex.exchangeId),
       wireAuthCustody: planeOf(ex.exchangeId),
       armIdentity: recordedArmIdentityOf(factLog?.getExchange(ex.exchangeId)),
     }

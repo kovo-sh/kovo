@@ -77,12 +77,10 @@ test('cookieCodec.readSetCookie rejects Secure cookies over plain HTTP and publi
   assert.deepEqual(names, ['ok'])
 })
 
-test('combined Set-Cookie header fallback still parses through the jar codec', () => {
-  const headers = {
-    getSetCookie: () => [],
-    get: (name: string) =>
-      name === 'set-cookie' ? 'a=1; Expires=Wed, 09 Jun 2100 10:18:14 GMT, b=2; Path=/x' : null,
-  } as unknown as Headers
+test('a comma-folded Set-Cookie line still parses through the jar codec', () => {
+  const headers = new Headers({
+    'set-cookie': 'a=1; Expires=Wed, 09 Jun 2100 10:18:14 GMT, b=2; Path=/x',
+  })
   const live = liveSetCookies(headers, new URL(`${APP}/`))
   assert.deepEqual(
     live.map(c => `${c.name}=${c.value}@${c.path}`),

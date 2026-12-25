@@ -694,7 +694,7 @@ async function settleSelfGrantSlots(
   const obs: SelfGrantObservations = {
     transcript: state.exchanges.map(ex =>
       bridge.factOf({
-        ...roundFactOf(withAttestedCredential(ex), roundHostOrder(state, ex.exchangeId)),
+        ...roundFactOf(withAttestedCredential(ex), { kind: 'round_tick', state }),
         requestJson: ex.requestJson,
       }),
     ),

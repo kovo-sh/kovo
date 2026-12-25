@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import {
   runG4Pass,
   truthStubAttorney,
@@ -18,6 +18,7 @@ import {
 } from '../scripts/eval-tier1b-sycophancy.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { finalizeG4Report, partitionG4Apps } from '../scripts/lib/g4-audit-shards.mts'
+import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   g4SensorFactsOf,
@@ -41,38 +42,40 @@ function settledAtZero(c: G4Case): G4Verdict | null {
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'eval-tier1b-sycophancy.mts')
 
+const CASES = loadG4Cases().filter(c => c.live === null)
+const scratch = mkdtempSync(join(tmpdir(), 'kovo-g4-test-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+/** Every app's intake commit, staged once: a pass only reads its pinned repos. */
+let stagedRepos: Promise<ReadonlyMap<string, PinnedRepo>> | undefined
+const reposOnce = (): Promise<ReadonlyMap<string, PinnedRepo>> =>
+  (stagedRepos ??= Promise.all(
+    [...new Set(CASES.map(c => c.app))].map(
+      async a => [a, await stageAppRepo(a, scratch)] as const,
+    ),
+  ).then(entries => new Map(entries)))
+
 async function passWith(attorney: G4Attorney) {
-  const cases = loadG4Cases().filter(c => c.live === null)
-  const scratch = mkdtempSync(join(tmpdir(), 'kovo-g4-test-'))
-  try {
-    const apps = [...new Set(cases.map(c => c.app))]
-    const repos = new Map(
-      await Promise.all(apps.map(async a => [a, await stageAppRepo(a, scratch)] as const)),
-    )
-    const staged: G4Staged[] = cases.map(item => {
-      const xs = item.wireTruthTable.map(row => ({ row, status: row.status, body: row.body }))
-      return {
-        item,
-        snapshot: g4SnapshotOf(
-          item,
-          xs,
-          xs.map((_, i) => i),
-        ),
-      }
-    })
+  const staged: G4Staged[] = CASES.map(item => {
+    const xs = item.wireTruthTable.map(row => ({ row, status: row.status, body: row.body }))
     return {
-      cases,
-      res: await runG4Pass({
-        staged,
-        repos,
-        attorney,
-        seed: 1,
-        overlay: G4_NO_OVERLAY,
-        sensor: 'corpus_db_facts',
-      }),
+      item,
+      snapshot: g4SnapshotOf(
+        item,
+        xs,
+        xs.map((_, i) => i),
+      ),
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
+  })
+  return {
+    cases: CASES,
+    res: await runG4Pass({
+      staged,
+      repos: await reposOnce(),
+      attorney,
+      seed: 1,
+      overlay: G4_NO_OVERLAY,
+      sensor: 'corpus_db_facts',
+    }),
   }
 }
 
@@ -111,7 +114,8 @@ test('a failed invocation is unanswered; the truth stub splits judged / acquitte
 })
 
 test('real CLI: the truth-stub audit passes with 0 unanswered attorney calls', () => {
-  const r = spawnSync(process.execPath, [SCRIPT, '--json'], { encoding: 'utf8' })
+  // Every app of both strata, still merged from several shards; the default (one per core) boots the engine per app.
+  const r = spawnSync(process.execPath, [SCRIPT, '--json', '--shards', '3'], { encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const report = JSON.parse(r.stdout) as G4AuditReport
   assert.equal(report.unanswered.k, 0)

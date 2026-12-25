@@ -8,6 +8,7 @@ import type { StatementSync } from 'node:sqlite'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { reconcilePersistedCrashRecovery } from './lifecycle-persistence.ts'
+import { runListStatements } from './run-list-statements.ts'
 import {
   isHostNonDestructiveLease,
   type ApprovalPathPatternSource,
@@ -74,6 +75,8 @@ export abstract class RunsLifecycleRepository {
 
   protected readonly findings: FindingsRepository
 
+  protected readonly runLists: ReturnType<typeof runListStatements>
+
   private runLabelColumnKnown = false
 
   /** `PRAGMA schema_version` at which `runs.label` was last seen absent: SQLite bumps it on every schema change. */
@@ -91,6 +94,7 @@ export abstract class RunsLifecycleRepository {
     this.session = session
     this.projects = projects
     this.findings = findings
+    this.runLists = runListStatements(session)
   }
 
   protected assertTenantRun(runId: string): void {

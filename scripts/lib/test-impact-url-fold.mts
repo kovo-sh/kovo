@@ -86,7 +86,9 @@ function optionsOf(v: Value): Value[] {
 
 export function alts(values: readonly Value[]): Value {
   const seen = new Map<string, Value>()
-  for (const o of values.flatMap(optionsOf)) seen.set(JSON.stringify(o), o)
+  const options = values.flatMap(optionsOf)
+  if (options.length === 1) return options[0]
+  for (const o of options) seen.set(JSON.stringify(o), o)
   const uniq = [...seen.values()]
   return uniq.length === 1 ? uniq[0] : { k: 'alts', options: uniq }
 }
@@ -318,36 +320,53 @@ function matchName(
   return undefined
 }
 
-function bindingIn(
-  stmts: readonly ts.Statement[],
-  want: string,
-  top: boolean,
-): Binding | undefined {
-  for (const s of stmts) {
+/** Every name a binding pattern declares, in source order (the first match of `matchName` for each). */
+function patternNames(name: ts.BindingName, out: string[] = []): string[] {
+  if (ts.isIdentifier(name)) out.push(name.text)
+  else for (const el of name.elements) if (!ts.isOmittedExpression(el)) patternNames(el.name, out)
+  return out
+}
+
+type BindingScope = ts.SourceFile | ts.Block | ts.ModuleBlock | ts.CaseOrDefaultClause
+/** Per-scope binding tables (weakly held: they live exactly as long as the parsed source they index). */
+const SCOPE_BINDINGS = new WeakMap<BindingScope, ReadonlyMap<string, Binding>>()
+
+/** The names `scope`'s own statements bind (first declaration wins; imports only at the top of a file). */
+function bindingsOf(scope: BindingScope): ReadonlyMap<string, Binding> {
+  const known = SCOPE_BINDINGS.get(scope)
+  if (known) return known
+  const out = new Map<string, Binding>()
+  const add = (name: string, b: Binding): void => {
+    if (!out.has(name)) out.set(name, b)
+  }
+  for (const s of scope.statements) {
     if (ts.isVariableStatement(s)) {
-      for (const decl of s.declarationList.declarations) {
-        const m = matchName(decl.name, want)
-        if (m) return { kind: 'var', decl, path: m.path, dflt: m.dflt }
-      }
-    } else if (ts.isFunctionDeclaration(s) && s.name?.text === want) return { kind: 'fn', fn: s }
-    else if ((ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name?.text === want)
-      return { kind: 'other', why: `declaration ${want}` }
-    else if (top && ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
-      const at = {
-        kind: 'import',
-        from: s.getSourceFile().fileName,
-        module: s.moduleSpecifier.text,
-      } as const
+      for (const decl of s.declarationList.declarations)
+        for (const name of patternNames(decl.name)) {
+          const m = out.has(name) ? undefined : matchName(decl.name, name)
+          if (m) add(name, { kind: 'var', decl, path: m.path, dflt: m.dflt })
+        }
+    } else if (ts.isFunctionDeclaration(s)) {
+      if (s.name) add(s.name.text, { kind: 'fn', fn: s })
+    } else if (ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) {
+      if (s.name) add(s.name.text, { kind: 'other', why: `declaration ${s.name.text}` })
+    } else if (
+      ts.isSourceFile(scope) &&
+      ts.isImportDeclaration(s) &&
+      ts.isStringLiteral(s.moduleSpecifier)
+    ) {
+      const at = { kind: 'import', from: scope.fileName, module: s.moduleSpecifier.text } as const
       const clause = s.importClause
       const nb = clause?.namedBindings
-      if (clause?.name?.text === want) return { ...at, name: 'default' }
-      if (nb && ts.isNamespaceImport(nb) && nb.name.text === want) return { ...at, name: '*' }
-      const el =
-        nb && ts.isNamedImports(nb) ? nb.elements.find(x => x.name.text === want) : undefined
-      if (el) return { ...at, name: (el.propertyName ?? el.name).text }
+      if (clause?.name) add(clause.name.text, { ...at, name: 'default' })
+      if (nb && ts.isNamespaceImport(nb)) add(nb.name.text, { ...at, name: '*' })
+      if (nb && ts.isNamedImports(nb))
+        for (const el of nb.elements)
+          add(el.name.text, { ...at, name: (el.propertyName ?? el.name).text })
     }
   }
-  return undefined
+  SCOPE_BINDINGS.set(scope, out)
+  return out
 }
 
 /** Lexical (parser-only) binding lookup: parameters, block/module declarations, loop and catch variables. */
@@ -361,7 +380,7 @@ function findBinding(want: string, from: ts.Node): Binding | undefined {
       if (ts.isFunctionExpression(n) && n.name?.text === want) return { kind: 'fn', fn: n }
     }
     if (ts.isSourceFile(n) || ts.isBlock(n) || ts.isModuleBlock(n) || ts.isCaseOrDefaultClause(n)) {
-      const hit = bindingIn(n.statements, want, ts.isSourceFile(n))
+      const hit = bindingsOf(n).get(want)
       if (hit) return hit
     }
     const loopInit =
@@ -394,17 +413,29 @@ function findBinding(want: string, from: ts.Node): Binding | undefined {
 
 const isGlobal = (name: string, at: ts.Node): boolean => !findBinding(name, at)
 
+/** The names each file assigns or updates anywhere (weakly held, like `SCOPE_BINDINGS`). */
+const REASSIGNED = new WeakMap<ts.SourceFile, ReadonlySet<string>>()
+
 /** `let x = …` folds only when no assignment / update in the file targets the name `x` (name-based: conservative). */
 function reassigned(sf: ts.SourceFile, name: string): boolean {
-  const isName = (e: ts.Expression): boolean => ts.isIdentifier(e) && e.text === name
-  const visit = (n: ts.Node): boolean =>
-    (ts.isBinaryExpression(n) &&
+  const known = REASSIGNED.get(sf)
+  if (known) return known.has(name)
+  const names = new Set<string>()
+  const visit = (n: ts.Node): void => {
+    const target =
+      ts.isBinaryExpression(n) &&
       n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      n.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      isName(n.left)) ||
-    ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && isName(n.operand)) ||
-    (ts.forEachChild(n, visit) ?? false)
-  return visit(sf)
+      n.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+        ? n.left
+        : ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)
+          ? n.operand
+          : undefined
+    if (target && ts.isIdentifier(target)) names.add(target.text)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  REASSIGNED.set(sf, names)
+  return names.has(name)
 }
 
 function returnExprs(fn: FnLike): ts.Expression[] | undefined {
@@ -423,6 +454,12 @@ function returnExprs(fn: FnLike): ts.Expression[] | undefined {
 
 const isConstDecl = (d: ts.VariableDeclaration): boolean =>
   (d.parent.flags & ts.NodeFlags.Const) !== 0
+
+/** No JSDoc nodes: `forEachChild` never visits them, so no fold or walk reads one. */
+const PARSE_OPTIONS: ts.CreateSourceFileOptions = {
+  languageVersion: ts.ScriptTarget.Latest,
+  jsDocParsingMode: ts.JSDocParsingMode.ParseNone,
+}
 
 /** Per-root folder: parsed files and stat results are cached for one analyzer. */
 export class SpecifierFolder {
@@ -448,12 +485,17 @@ export class SpecifierFolder {
           : rel.endsWith('.jsx')
             ? ts.ScriptKind.JSX
             : ts.ScriptKind.JS
-      sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, kind)
+      sf = ts.createSourceFile(rel, text, PARSE_OPTIONS, true, kind)
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
     }
     this.sources.set(rel, sf)
     return sf
+  }
+
+  /** Drop a parsed file no later lookup is expected to need (a lookup parses it again): its tree is then collectable. */
+  release(rel: string): void {
+    this.sources.delete(rel)
   }
 
   kindOf(rel: string): 'file' | 'dir' | null {
@@ -645,7 +687,7 @@ export class SpecifierFolder {
       )
         for (const el of s.exportClause.elements)
           if (el.name.text === b.name) local = (el.propertyName ?? el.name).text
-    const hit = bindingIn(sf.statements, local, true)
+    const hit = bindingsOf(sf).get(local)
     if (hit?.kind !== 'var' || hit.path.length > 0)
       return hole('data', `import ${b.module}#${b.name}`)
     return this.evBinding(hit, local, new Map())

@@ -61,6 +61,7 @@ async function brokeredHop(t: TestContext) {
       grant,
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
   return { response, hop }
 }
