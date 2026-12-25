@@ -68,7 +68,8 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { sealJudgment, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
+import type { JudgeBuffer } from './projector/judge-buffer.ts'
+import type { JudgePort } from './projector/kernel-kis-judge.ts'
 import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
 import { selectOwnerReadbacks } from './support/settlement-probe.ts'
 import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
@@ -89,7 +90,7 @@ export type CanarylessWriteMode = 'write' | 'delete'
 
 /** Settles a canary-less write / delete round's causal claim (module doc); `mode` stamps the readbacks and receipt. */
 export async function settleCanarylessCausalWrite(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -123,7 +124,7 @@ export async function settleCanarylessCausalWrite(
   // Judged at most ONCE per round (DJ-DBOP G3b): the peer's own-row run is sent once, every later exit relays it.
   let judged: Promise<CanarylessWriteSettlement | null> | undefined
   const dbRowDiff = () =>
-    (judged ??= settleBracketedDbRowDiff(plan, core, state, probe, pathTemplate, mode))
+    (judged ??= settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode))
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   // S2-R7: the DB plane cites its own row custody, not the HTTP setup, so a named setup miss never shadows a bracket.
   const setupMiss = async (reason: string) => (await dbRowDiff()) ?? unarmed(reason)
@@ -223,7 +224,7 @@ export async function settleCanarylessCausalWrite(
         arming.kind === 'armed' ? arming.request.create : arming.request.effect.create,
         ...[baseline, probe, readback].map(e => e.exchangeId),
       ]
-      const result = sealJudgment(plan, port => {
+      const result = buffer.settle(port => {
         const verdict = evaluateCausalProofWithKis(port, arming.request)
         if (!verdict.ok) {
           port.onCounter?.(`coding_prove.causal_write.vetoed.${verdict.rejectCode}`)
@@ -265,7 +266,7 @@ function unarmedSettlement(
  * command-envelope write response (`isCommandEnvelopeWriteMiss`): the DB row, not the response body, witnesses it.
  */
 export async function settleBracketedDbRowDiff(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
@@ -281,7 +282,7 @@ export async function settleBracketedDbRowDiff(
     return unarmedSettlement(core, state, probe, pathTemplate, 'db_bracket_incomplete')
   const request = { ...arming.request, dbRowDiff }
   const { exchangeIds } = arming
-  const result = sealJudgment(plan, port =>
+  const result = buffer.settle(port =>
     relayDbRowDiff(port, request, exchangeIds, pathTemplate, mode),
   )
   return { kind: 'settled', result }

@@ -215,6 +215,8 @@ export function loopbackBrokerSend(
 
 /** The prove host seam ports a loopback test may bind beyond the canonical test ports. */
 export interface LoopbackProveHostPorts {
+  /** The production kernel unless bound (e.g. the same kernel with its evaluations counted). */
+  readonly kernel?: CodingProveHostOptions['kernel']
   /** `unavailable` unless bound (e.g. `loopbackKisCapture(...).port`, the live KIS taps). */
   readonly kernelSnapshots?: CodingProveHostOptions['kernelSnapshots']
   /** `unavailable` unless bound (e.g. a real `CanaryBroker` through `bindBrokerOobCustody`). */

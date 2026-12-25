@@ -301,26 +301,6 @@ describe('projector settlement structure', () => {
     }
   })
 
-  it('a round settled without its host preparation fails loudly, never as a verdict', () => {
-    const core = testProveHostCore()
-    const state = { round: 1, exchanges: [], canaries: [], bindings: {} } as unknown as RoundState
-    const prepared = { kind: 'timing_dose' } as never
-    for (const [arm, oracle] of [
-      ['terminal', 'oob_custody'],
-      ['missing_authentication', 'missing_authentication'],
-    ] as const)
-      assert.throws(
-        () =>
-          GENERATED_PROJECTOR_SETTLEMENTS[arm]({
-            envelope: sealRoundEnvelope(core, state),
-            ...{ core, state, prepared },
-            input: { oracle, script: '' },
-          }),
-        /settled without its/,
-        arm,
-      )
-  })
-
   it('no arm settles through an async adapter', () => {
     assert.deepEqual(Object.keys(GENERATED_ROUTE_SETTLEMENTS), [])
     const root = fileURLToPath(new URL('..', import.meta.url))

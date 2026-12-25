@@ -4,9 +4,9 @@
  * synchronous, zero sends) -> untouched kernel.
  *   - live (prove host -> 127.0.0.1 target): the vulnerable twin confirms in both rounds and its clean twin rejects with
  *     its pinned kernel code (0% FP);
- *   - sealed: every kernel input the builder judged re-evaluates to the same verdict on a fresh kernel, and preparation's
- *     own planning reads never reach the KIS tap or a counter (one capture per counted judgment);
- *   - guards: a sealed round fails loudly on a confirmation no judgment backs and on a judgment that diverges.
+ *   - sealed: every kernel input the round judged re-evaluates to the same verdict on a fresh kernel (one capture per
+ *     counted judgment);
+ *   - guards: a confirmation no kernel evaluation backs is never sealed (`projector/judge-buffer.ts`).
  * Loopback fills (labelled): a toy document store and a toy member-role record.
  */
 import assert from 'node:assert/strict'
@@ -24,14 +24,8 @@ import {
   GENERATED_PROJECTOR_SETTLEMENTS,
   GENERATED_ROUTE_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
-import {
-  type JudgePort,
-  judgeSealedRound,
-  newSettlementPlan,
-  sealJudgment,
-  sealRelay,
-  sealRound,
-} from '../src/server/verify/coding-prove/projector/sealed-settlement.ts'
+import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
+import type { JudgePort } from '../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type {
   RoundExecutionResult,
@@ -279,58 +273,36 @@ describe('sealed round guards', () => {
     return { counted, port }
   }
 
-  it('runs every judgment live once, in order; planning never counts', () => {
+  it('commits every evaluation once, in order; nothing counts before the commit', () => {
     const { counted, port } = livePort()
-    const plan = newSettlementPlan(port)
+    const buffer = openJudgeBuffer(port)
     const judge = (name: string, confirmed: boolean) =>
-      sealJudgment(plan, p => {
+      buffer.settle(p => {
         p.onCounter?.(name)
         return result(confirmed, name)
       })
     judge('first', false)
     const own = judge('second', true)
-    const standing = sealRelay(plan, own, r => ({ ...r, hint: 'relabelled' }))
-    assert.equal(
-      sealRelay(plan, standing, r => r),
-      standing,
-      'a relay that changes nothing keeps its judgment',
-    )
+    const standing = buffer.relay(own, r => ({ ...r, hint: 'relabelled' }))
     assert.deepEqual(counted, [])
-    const round = sealRound(plan, standing)
-    const out = judgeSealedRound(port, round)
+    const round = buffer.seal(standing)
+    const out = round.commit()
     assert.equal(out.confirmed, true)
     assert.equal(out.hint, 'relabelled')
     assert.deepEqual(counted, ['first', 'second'])
-    judgeSealedRound(port, round)
-    assert.deepEqual(counted, ['first', 'second'], 'a settled judgment is never captured again')
+    round.commit()
+    assert.deepEqual(counted, ['first', 'second'], 'a committed evaluation is never captured again')
   })
 
-  it('a host gap may stand alone; a confirmation no judgment backs is never sealed', () => {
-    const { port } = livePort()
+  it('a host gap may stand alone; a confirmation no evaluation backs is never sealed', () => {
+    const buffer = openJudgeBuffer(livePort().port)
     const gap = result(false, 'missing_privileged_control')
-    const relayed = sealRelay(newSettlementPlan(port), gap, r => r)
-    assert.equal(judgeSealedRound(port, sealRound(newSettlementPlan(port), relayed)), gap)
-    const forged = result(true, 'kernel_confirmed')
-    assert.throws(
-      () => sealRound(newSettlementPlan(port), forged),
-      /confirmation without a sealed judgment/,
-    )
-    assert.throws(
-      () => judgeSealedRound(port, { judgments: [], standing: forged }),
-      /confirmation without a sealed judgment/,
-    )
-  })
-
-  it('a judgment that reads unsealed state diverges loudly, in either direction', () => {
-    for (const planned of [true, false]) {
-      const { port } = livePort()
-      const plan = newSettlementPlan(port)
-      let confirmed = planned
-      const standing = sealJudgment(plan, () => result(confirmed, 'kernel_verdict'))
-      const round = sealRound(plan, standing)
-      confirmed = !planned
-      assert.throws(() => judgeSealedRound(port, round), /sealed judgment diverged/)
-    }
+    assert.equal(buffer.seal(buffer.relay(gap, r => r)).commit(), gap)
+    const unbacked = /confirmation without a kernel evaluation/
+    assert.throws(() => buffer.seal(result(true, 'kernel_confirmed')), unbacked)
+    const refuted = buffer.settle(() => result(false, 'kernel_verdict'))
+    const upgraded = buffer.relay(refuted, r => ({ ...r, confirmed: true }))
+    assert.throws(() => buffer.seal(upgraded), unbacked)
   })
 })
 
@@ -341,21 +313,5 @@ describe('projector settlement structure', () => {
       assert.equal(typeof GENERATED_ARM_PREPARATIONS[arm], 'function', arm)
       assert.equal(typeof GENERATED_PROJECTOR_SETTLEMENTS[arm], 'function', arm)
     }
-  })
-
-  it('a round settled without its host preparation fails loudly, never as a verdict', () => {
-    const core = testProveHostCore()
-    const state = { round: 1, exchanges: [], canaries: [], bindings: {} } as unknown as RoundState
-    for (const arm of ARMS)
-      assert.throws(
-        () =>
-          GENERATED_PROJECTOR_SETTLEMENTS[arm]({
-            envelope: sealRoundEnvelope(core, state),
-            ...{ core, state, input: { oracle: arm, script: '' } },
-            prepared: { kind: 'transcript' },
-          }),
-        /settled without its sealed round/,
-        arm,
-      )
   })
 })

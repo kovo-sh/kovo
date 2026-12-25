@@ -32,7 +32,7 @@ import {
 } from '../../../kernel/index.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../../kernel/support/host-order.ts'
 import { assertNever } from '../../../run-status.ts'
-import type { PreparedRound, RouteSettlementContext } from '../oracle-module-contract.ts'
+import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import {
   ANTI_ABUSE_PARITY_ORACLE,
   type PreparedAntiAbuse,
@@ -58,17 +58,16 @@ import { rejectedSettlement } from '../prove-terminal-evidence.ts'
  */
 export async function prepareAntiAbuseParityVariant(
   ctx: RouteSettlementContext,
-): Promise<PreparedRound | null> {
+): Promise<PreparedAntiAbuse | null> {
   if (ctx.plan.route.canonical !== ANTI_ABUSE_PARITY_ORACLE) return null
   const { core, state, input } = ctx
-  const round = await prepareAntiAbuseParity(
+  return prepareAntiAbuseParity(
     core,
     state,
     input,
     (src, swaps) => replayExchange(core, state, src, swaps),
     drive => driveFormLoginAntiAbuseRound({ ...drive, core, state }),
   )
-  return { kind: 'anti_abuse', round }
 }
 
 /** The host form-login drive port (`driveFormLoginAntiAbuseRound` bound to the round's core and state). */

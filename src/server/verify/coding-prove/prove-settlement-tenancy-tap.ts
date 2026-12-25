@@ -66,6 +66,13 @@ export function tapSettlement<T>(sink: SettlementTap, phase: () => T): T {
   return settlementTap.run(sink, phase)
 }
 
+/** Append one committed evaluation's isolated records to the enclosing phase's sink (none open: nothing is recorded). */
+export function commitSettlementTap(records: SettlementTap): void {
+  const sink = settlementTap.getStore()
+  sink?.tenancy.push(...records.tenancy)
+  sink?.causal.push(...records.causal)
+}
+
 /** The DB-row stage reject a quiet-window replay may clear (a concurrent mutator raced the bracket's seq span). */
 export const DB_ROW_QUIESCE_RACE_REJECT = 'db_row_diff_origin_not_quiesced'
 

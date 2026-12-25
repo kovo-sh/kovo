@@ -8,7 +8,7 @@
  *   - Hook 2 (`beforeSettle`, {@link prepare}): after the script's last hop, before the builder shapes the round.
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
-import type { ArmPrepare } from '../oracle-module-contract.ts'
+import type { ArmPrepare, TranscriptRound } from '../oracle-module-contract.ts'
 import { protocolSubOracleOf } from '../projector/builders/protocol-state.ts'
 import { selectCsrfControl } from '../prove-csrf-control-selection.ts'
 import { causalRoleReceipts } from '../prove-exchange-views.ts'
@@ -129,8 +129,8 @@ export async function protocolStateDiffAfterControl(
 }
 
 /** Hook 2: the host legs a tag-free `kovo.diff` round leaves to the host go out before the round is shaped. */
-export const prepare: ArmPrepare = async ({ core, state, input }) => {
+export const prepare: ArmPrepare<TranscriptRound> = async ({ core, state, input }) => {
   const oracle = protocolSubOracleOf(input, state)
   if (oracle !== null) await HOST_LEGS[oracle].beforeSettle(core, state)
-  return { kind: 'transcript' }
+  return { kind: 'ready', evidence: { kind: 'transcript' } }
 }

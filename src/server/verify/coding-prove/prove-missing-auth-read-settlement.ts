@@ -14,13 +14,7 @@ import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
 import { settleTenancy } from './prove-tenancy-settlement.ts'
 import { selectSettlementProbe } from './support/settlement-probe.ts'
-import {
-  newSettlementPlan,
-  sealRelay,
-  sealRound,
-  type SealedRound,
-  type SettlementPlan,
-} from './projector/sealed-settlement.ts'
+import { openJudgeBuffer, type JudgeBuffer, type SealedRound } from './projector/judge-buffer.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The `missing_authentication` mode an unauthenticated private-object read settles under (`oracle-spec-authz-rows.ts`). */
@@ -33,12 +27,12 @@ const ANON_READ_RECIPE =
 export async function prepareMissingAuthenticationRead(
   ctx: RouteSettlementContext,
 ): Promise<SealedRound> {
-  const plan = newSettlementPlan(ctx.core)
-  return sealRound(plan, await settleAnonymousRead(plan, ctx))
+  const buffer = openJudgeBuffer(ctx.core)
+  return buffer.seal(await settleAnonymousRead(buffer, ctx))
 }
 
 async function settleAnonymousRead(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> {
   const { core, state, input, usedPlaintexts } = ctx
@@ -70,7 +64,7 @@ async function settleAnonymousRead(
     )
   }
   const settled = await settleTenancy(
-    plan,
+    buffer,
     core,
     state,
     { ...input, mode: MISSING_AUTH_READ_MODE },
@@ -80,7 +74,7 @@ async function settleAnonymousRead(
     },
   )
   if (!settled.confirmed) return settled
-  return sealRelay(plan, settled, r => ({
+  return buffer.relay(settled, r => ({
     ...r,
     receipt: { ...r.receipt, vulnClass: 'missing_authentication' },
   }))

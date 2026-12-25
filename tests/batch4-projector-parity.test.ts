@@ -294,30 +294,14 @@ describe('projector settlement structure', () => {
       assert.equal(typeof GENERATED_ARM_PREPARATIONS[arm], 'function', arm)
     }
     // An empty round names its own gap synchronously: nothing to replay, nothing on the wire.
-    for (const arm of ['compute_expr', 'header_contract'] as const) {
-      const input = { oracle: arm, script: '' }
-      const prepared = { kind: 'transcript' } as const
-      const out = GENERATED_PROJECTOR_SETTLEMENTS[arm]({
-        envelope: sealRoundEnvelope(core, state),
-        core,
-        state,
-        input,
-        prepared,
-      })
-      assert.equal(out instanceof Promise, false, arm)
-      assert.equal(out.confirmed, false, `${arm}: an empty round proves nothing`)
-    }
-    // A query round the host never prepared windows for fails loudly, never as a verdict.
-    const input = { oracle: 'query_differential', mode: 'sqli_boolean', script: '' }
-    assert.throws(
-      () =>
-        GENERATED_PROJECTOR_SETTLEMENTS.query_differential({
-          envelope: sealRoundEnvelope(core, state),
-          ...{ core, state, input },
-          prepared: { kind: 'transcript' },
-        }),
-      /without its host windows/,
-    )
+    const envelope = sealRoundEnvelope(core, state)
+    const input = { oracle: 'header_contract', script: '' }
+    const out = GENERATED_PROJECTOR_SETTLEMENTS.header_contract({
+      ...{ envelope, core, state, input },
+      prepared: { kind: 'unpaired' },
+    })
+    assert.equal(out instanceof Promise, false)
+    assert.equal(out.confirmed, false, 'an empty round proves nothing')
   })
 
   it('builders and projectors hold no async construct and import no sending host module', () => {

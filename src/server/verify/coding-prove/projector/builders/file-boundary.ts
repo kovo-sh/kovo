@@ -46,7 +46,7 @@ import {
   evaluateFileBoundaryOracle,
   type KernelWitnessedVerdict,
 } from '../../../../kernel/index.ts'
-import type { PreparedSettlementContext } from '../../oracle-module-contract.ts'
+import type { PreparedSettlementContext, TranscriptRound } from '../../oracle-module-contract.ts'
 import type { VfsReadArm, VfsReadRun, VfsReadSources } from '../../prove-file-boundary-vfs.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
@@ -158,8 +158,13 @@ const sealed = (
     ),
 })
 
+/** The round as recorded, or the sensor-fenced re-run of its blind read. */
+export type FileBoundaryEvidence =
+  | TranscriptRound
+  | { readonly kind: 'file_boundary_vfs'; readonly run: VfsReadRun }
+
 /** What the round's custody reads: the preparation reads it too, before any envelope is sealed. */
-type FileBoundaryRoundContext = Omit<PreparedSettlementContext, 'envelope'>
+type FileBoundaryRoundContext = Omit<PreparedSettlementContext<FileBoundaryEvidence>, 'envelope'>
 
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
 export const settle = (ctx: FileBoundaryRoundContext): RoundExecutionResult => {

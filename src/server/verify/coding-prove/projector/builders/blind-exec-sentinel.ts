@@ -74,6 +74,13 @@ export type BlindExecRound =
       readonly pairs: readonly [BlindExecCausalPair, BlindExecCausalPair]
     }
 
+type BoundBlindExecRound = Extract<BlindExecRound, { readonly kind: 'bound' }>
+
+/** The round's custody gap, or its bound arms beside the watch the host closed over them. */
+export type BlindExecEvidence =
+  | Exclude<BlindExecRound, BoundBlindExecRound>
+  | { readonly kind: 'watched'; readonly round: BoundBlindExecRound; readonly watch: DropWatch }
+
 const STAGE = 'blind_exec_sentinel'
 
 /** The host-attested sentinel mount: the port's reach plus the planted record's access (never the script's claim). */
@@ -108,7 +115,7 @@ const pairOf = (
   exchangeId: ex.exchangeId,
 })
 
-/** Reads the round's sentinel, challenge and handle-bound arms (pure: the preparation and the builder read the same). */
+/** Reads the round's sentinel, challenge and handle-bound arms (pure). */
 export function blindExecRoundOf({
   core,
   state,
@@ -175,7 +182,7 @@ const evaluatePair = (core: ProveHostCore, request: BlindExecCausalRequest) =>
 /** Which builder arms each pair for the round's custody, or the round's rejection when its watch never closed. */
 function armerOf(
   ctx: ProjectorSettlementContext,
-  round: Extract<BlindExecRound, { kind: 'bound' }>,
+  round: BoundBlindExecRound,
   watch: DropWatch,
 ):
   | { readonly arm: (pair: BlindExecCausalPair) => BlindExecCausalArming; readonly mode: string }
@@ -213,20 +220,18 @@ function armerOf(
   }
 }
 
-export const settle: ProjectorSettle = ctx => {
+export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
   const { core, prepared } = ctx
   const count = (name: string) => core.onCounter?.(`coding_prove.blind_exec.${name}`)
   const reject = (code: string, path: string | undefined, why: string): RoundExecutionResult => {
     count(`rejected.${code}`)
     return rejectedSettlement(path, code, why, STAGE)
   }
-  const round = blindExecRoundOf(ctx)
-  if (round.kind === 'gap') return reject(round.code, round.path, round.why)
-  if (prepared.kind !== 'drop_watch')
-    throw new Error(`blind_exec_sentinel settled without its closed drop watch (${prepared.kind})`)
+  if (prepared.kind === 'gap') return reject(prepared.code, prepared.path, prepared.why)
+  const { round, watch } = prepared
   const { path, literal, pairs, custody } = round
-  if (prepared.watch.kind === 'exec_closed') count(`exec_observer.${prepared.watch.close.kind}`)
-  const armer = armerOf(ctx, round, prepared.watch)
+  if (watch.kind === 'exec_closed') count(`exec_observer.${watch.close.kind}`)
+  const armer = armerOf(ctx, round, watch)
   if ('unlisted' in armer) return reject('missing_fs_snapshots', path, armer.unlisted)
 
   // Both pairs settle on the kernel (each its own capsule); the first refusal is the round's rejection.

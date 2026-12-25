@@ -10,7 +10,7 @@ import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { settleAlgebraicEvalRound } from '../../../../kernel/index.ts'
 import { algebraicEvalOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
 import type {
-  PreparedSettlementContext,
+  ProjectorSettle,
   ProjectorSettlementContext,
 } from '../../oracle-module-contract.ts'
 import {
@@ -100,6 +100,11 @@ export type ComputeExprReplay =
       /** Extra coaching a rejection of this replay carries. */
       readonly rejectionNote: string | null
     }
+
+/** The round's evidence gap, or what the host's replays of its challenges recorded. */
+export type ComputeExprEvidence =
+  | Extract<ComputeExprRound, { readonly kind: 'gap' }>
+  | ComputeExprReplay
 
 /** Reads the round's challenge arms (pure). */
 export function computeExprRoundOf({ state, input }: ProjectorSettlementContext): ComputeExprRound {
@@ -253,17 +258,12 @@ function storedRenderGapHint(f: StoredRenderGapFacts): string {
   )
 }
 
-export const settle = (ctx: PreparedSettlementContext): RoundExecutionResult => {
-  const { prepared } = ctx
-  if (prepared.kind !== 'compute_expr') {
-    const round = computeExprRoundOf(ctx)
-    if (round.kind === 'gap') {
-      ctx.core.onCounter?.('coding_prove.compute_expr.gap_facts')
-      return round.result
-    }
-    throw new Error(`compute_expr settled without its host-replayed twins (${prepared.kind})`)
+export const settle: ProjectorSettle<ComputeExprEvidence> = ctx => {
+  const { prepared: replay } = ctx
+  if (replay.kind === 'gap') {
+    ctx.core.onCounter?.('coding_prove.compute_expr.gap_facts')
+    return replay.result
   }
-  const { replay } = prepared
   if (replay.kind === 'refused')
     return rejectedSettlement(
       replay.path,
@@ -280,7 +280,7 @@ export const settle = (ctx: PreparedSettlementContext): RoundExecutionResult => 
  * round the host cannot twin or slot never reaches the kernel (an inconclusive host code, never a refutation).
  */
 function settleTwinned(
-  { core, state }: PreparedSettlementContext,
+  { core, state }: ProjectorSettlementContext,
   replay: Extract<ComputeExprReplay, { readonly kind: 'twinned' }>,
 ): RoundExecutionResult {
   const { path, vulnClass, control, challenges, actorBoundary, rejectionNote } = replay

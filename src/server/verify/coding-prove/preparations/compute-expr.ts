@@ -8,6 +8,7 @@ import { assertNever } from '../../../run-status.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
 import {
   computeExprRoundOf,
+  type ComputeExprEvidence,
   type ComputeExprReplay,
   type ComputeExprRound,
   type ComputeExprVulnClass,
@@ -32,15 +33,20 @@ type RoundOf<K extends ComputeExprRound['kind']> = Extract<ComputeExprRound, { r
 type ReplayContext = Pick<RouteSettlementContext, 'core' | 'state' | 'usedPlaintexts'>
 
 /** A round with an evidence gap has nothing to replay: its builder names the gap. */
-export const prepare: ArmPrepare = async ctx => {
+export const prepare: ArmPrepare<ComputeExprEvidence> = async ctx => ({
+  kind: 'ready',
+  evidence: await evidenceOf(ctx),
+})
+
+async function evidenceOf(ctx: RouteSettlementContext): Promise<ComputeExprEvidence> {
   const round = computeExprRoundOf(ctx)
   switch (round.kind) {
     case 'gap':
-      return { kind: 'transcript' }
+      return round
     case 'same_exchange':
-      return { kind: 'compute_expr', replay: await replaySameExchange(ctx, round) }
+      return replaySameExchange(ctx, round)
     case 'stored':
-      return { kind: 'compute_expr', replay: await replayStored(ctx, round) }
+      return replayStored(ctx, round)
     default:
       return assertNever(round, 'compute_expr round')
   }

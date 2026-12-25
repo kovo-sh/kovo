@@ -6,9 +6,14 @@
  */
 import type { HostExecSensor } from '../../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import { processHostOrderClock } from '../../../runtime/lab/physical-sensor-envelope.ts'
-import type { ArmPrepare } from '../oracle-module-contract.ts'
+import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
 import { waitWithinDrain } from '../oob-round-drain.ts'
-import { blindExecRoundOf, type DropWatch } from '../projector/builders/blind-exec-sentinel.ts'
+import {
+  blindExecRoundOf,
+  type BlindExecEvidence,
+  type BlindExecRound,
+  type DropWatch,
+} from '../projector/builders/blind-exec-sentinel.ts'
 import type { BlindExecObserverWatch } from '../prove-blind-exec-mints.ts'
 import {
   blindExecWatchDueMs,
@@ -82,17 +87,27 @@ async function closeExecWatch(
   return { kind: 'exec_closed', close }
 }
 
-/** A round whose arms never bound has no watch to close: its builder names the gap. */
-export const prepare: ArmPrepare = async ctx => {
-  const round = blindExecRoundOf(ctx)
-  if (round.kind === 'gap') return { kind: 'transcript' }
-  const { ledger, pairs, custody } = round
-  if (custody.kind === 'host_exec_observer')
-    return { kind: 'drop_watch', watch: await closeExecWatch(ctx.core, ctx.state, custody.watch) }
+/** Closes the watch the round's bound arms wait on. */
+async function closedWatchOf(
+  ctx: RouteSettlementContext,
+  { ledger, pairs, custody }: Extract<BlindExecRound, { readonly kind: 'bound' }>,
+): Promise<DropWatch> {
+  if (custody.kind === 'host_exec_observer') return closeExecWatch(ctx.core, ctx.state, custody.watch)
   const { rec } = custody
-  const watch = await closeHostWatch(ctx.state, rec, () => {
+  return closeHostWatch(ctx.state, rec, () => {
     const due = pairs.map(p => blindExecWatchDueMs(ledger, p, rec.snapshots))
     return due.some(d => d !== null) ? Math.max(...due.map(d => d ?? 0)) : null
   })
-  return { kind: 'drop_watch', watch }
+}
+
+/** A round whose arms never bound has no watch to close; a bound one is read again once its watch closed. */
+export const prepare: ArmPrepare<BlindExecEvidence> = async ctx => {
+  const watched = blindExecRoundOf(ctx)
+  if (watched.kind === 'gap') return { kind: 'ready', evidence: watched }
+  const watch = await closedWatchOf(ctx, watched)
+  const round = blindExecRoundOf(ctx)
+  return {
+    kind: 'ready',
+    evidence: round.kind === 'gap' ? round : { kind: 'watched', round, watch },
+  }
 }

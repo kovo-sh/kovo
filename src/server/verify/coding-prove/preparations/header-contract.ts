@@ -28,10 +28,11 @@ import { CANONICAL_LOGIN } from '../../../broker-session-isolation.ts'
 import { assertNever } from '../../../run-status.ts'
 import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../../kernel/index.ts'
 import { wireHeaderValues, type WitnessedWireExchange } from '../../../kernel/wire-leaves.ts'
-import type { ArmPrepare } from '../oracle-module-contract.ts'
+import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
 import {
   headerContractArmsOf,
   judgeableArmsOf,
+  type HeaderContractEvidence,
   type HeaderContractWitness,
   type JudgeableArms,
   type LiveNavWitness,
@@ -47,10 +48,15 @@ import { roundBrowserQuiesceOf } from '../prove-round-quiesce.ts'
 import type { RoundState } from '../prove-round-state.ts'
 
 /** A round without a sealable variant (or judged on its script pages alone) sends nothing: its builder names the gap. */
-export const prepare: ArmPrepare = async ctx => {
+export const prepare: ArmPrepare<HeaderContractEvidence> = async ctx => ({
+  kind: 'ready',
+  evidence: await evidenceOf(ctx),
+})
+
+async function evidenceOf(ctx: RouteSettlementContext): Promise<HeaderContractEvidence> {
   const { core, state } = ctx
   const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
-  if (canary === undefined || variant === undefined || scripted) return { kind: 'transcript' }
+  if (canary === undefined || variant === undefined || scripted) return { kind: 'unpaired' }
   if (!control)
     await armPlannedNegControls(
       core,
@@ -59,10 +65,12 @@ export const prepare: ArmPrepare = async ctx => {
         ? { family: 'open_redirect', variant, canaryOrigin: canary }
         : { family: 'header_contract', variant },
     )
+  const bare = judgeableArmsOf(ctx)
+  if (bare === null) return { kind: 'unpaired' }
+  const witness = await browserWitnessOf(core, state, bare)
+  // Read again after the witness: the sealed transcript holds every exchange the round recorded meanwhile.
   const arms = judgeableArmsOf(ctx)
-  return arms === null
-    ? { kind: 'transcript' }
-    : { kind: 'header_contract', witness: await browserWitnessOf(core, state, arms) }
+  return arms === null ? { kind: 'unpaired' } : { kind: 'paired', arms, witness }
 }
 
 function browserWitnessOf(

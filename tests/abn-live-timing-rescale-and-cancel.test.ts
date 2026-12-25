@@ -138,7 +138,7 @@ async function settle(mechanism: string, unitSeconds: number, budgetMs: number) 
       core,
       state,
       input,
-      prepared: { kind: 'timing_dose', collection },
+      prepared: collection,
     })
     return { out, minted, doses, counters }
   } finally {
