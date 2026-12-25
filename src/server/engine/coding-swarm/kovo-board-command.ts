@@ -4,14 +4,16 @@
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
 import { isExactOperation } from '../../core/url/exact-operation.ts'
-import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  parseSourceOperationKey,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import {
   APP_PRELUDE_FILE,
   KOVO_SHARED_DIR,
   SHARED_FACTS_FILE,
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
-import { namedOperationOf } from './prove-rejection-disposition.ts'
 import { UNANCHORED_LEAD, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
@@ -139,7 +141,7 @@ interface LeadFlags extends LeadAnchor {
 
 /** Leading `--route "METHOD /path"` / `--oracle <oracle>` / `--at <file:line>` flags (each at most once), then text. */
 function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
-  let route: string | null = null
+  let route: LeadAnchor['route'] = null
   let oracle: string | null = null
   let at: string | null = null
   let i = 0
@@ -148,7 +150,7 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
     const value = tail[i + 1]?.trim() ?? ''
     if (flag === '--route') {
       if (route !== null) return 'duplicate --route'
-      const named = namedOperationOf(value)
+      const named = parseSourceOperationKey(value)
       if (named === null)
         return `--route '${value}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
       route = named

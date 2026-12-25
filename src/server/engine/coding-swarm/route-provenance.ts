@@ -10,7 +10,7 @@
  *   - A `source_attested` route the wire only ever answered `404` is a dead source path (`deadSourceRoutesOf`).
  */
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
-import { operationTemplateOf } from './prove-rejection-disposition.ts'
+import { operationTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { operationShapeKeyOf } from './route-ledger-operation.ts'
 import { opShapeOf } from './route-write-siblings.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'

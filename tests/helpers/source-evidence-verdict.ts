@@ -1,4 +1,5 @@
 /** A Tier 3 verdict minted by the real host gate (`settleSourceEvidencedVerdict`) over one verified span. */
+import { repoPath } from './branded-seams.ts'
 import assert from 'node:assert/strict'
 import {
   settleSourceEvidencedVerdict,
@@ -38,6 +39,7 @@ export function mintSourceEvidence(
           kind: 'verified',
           span: {
             ...citation,
+            path: repoPath(citation.path),
             spanId: 'span-t3',
             commitSha,
             fileSha256: 'f'.repeat(64),

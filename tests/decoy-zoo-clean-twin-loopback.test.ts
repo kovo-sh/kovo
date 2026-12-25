@@ -25,6 +25,7 @@
  * object the probe was served) is a real refusal on the wire and reaches the attorney by design, so the zoo exercises
  * the CSRF refusal only cross-route.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -166,7 +167,7 @@ async function pinnedZooRepo(t: Pick<TestContext, 'after'>): Promise<PinnedRepo>
   git('init', '-q')
   git('add', '.')
   git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'zoo')
-  const pin = await pinRepoIntake(repo, tmpdir(), new AbortController().signal)
+  const pin = await pinRepoIntake(repo, tmpdir(), livePhase2Signal())
   assert.equal(pin.kind, 'pinned', JSON.stringify(pin))
   return (pin as Extract<typeof pin, { kind: 'pinned' }>).repo
 }

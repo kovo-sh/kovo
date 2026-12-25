@@ -6,9 +6,9 @@
  */
 import { createHash } from 'node:crypto'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
-import { BROKER_OWNED_HEADERS, CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
+import { BROKER_OWNED_HEADERS } from '../core/http/credential-headers.ts'
 import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
-import { isVolatileTransportHeader } from '../core/http/header-read.ts'
+import { framingHeadersOf } from '../core/http/framing-headers.ts'
 import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
@@ -96,9 +96,8 @@ const EXTRA_ANTI_FORGERY: Readonly<Record<ExtraAntiForgeryHeader, true>> = {
 }
 /** Anti-forgery carriers (incl. broker-injected `Origin`, cookie-session personas on unsafe methods only). */
 const ANTI_FORGERY_CARRIERS = headerNameTable(CSRF_HEADER_NAMES, Object.keys(EXTRA_ANTI_FORGERY))
-/** Credential-carrying + anti-forgery + broker-owned + hop-by-hop framing: excluded from the request-header parity. */
+/** Anti-forgery + broker-owned + hop-by-hop names: excluded from the parity on top of `framingHeadersOf`'s own. */
 const PARITY_EXCLUDED = headerNameTable(
-  CREDENTIAL_HEADERS,
   BROKER_OWNED_HEADERS,
   Object.keys(ANTI_FORGERY_CARRIERS),
   HOP_BY_HOP_HEADERS,
@@ -124,21 +123,14 @@ function canonicalBody(body: string | null | undefined): string {
   const parsed = parseJsonSafe(body)
   return (parsed.ok ? stable(parsed.value, 0) : null) ?? body.trim()
 }
-/** Request-header parity hash: volatile transport names (trace ids, `date`, user agent) are no request identity. */
+/** Request-header parity hash over the request's framing (`framingHeadersOf`). */
 function parityOf(
   headers: Readonly<Record<string, string>> | undefined,
   attested: ReadonlySet<string>,
 ): string {
-  const rows = Object.entries(headers ?? {}).map(
-    ([k, v]) => [k.trim().toLowerCase(), String(v).trim()] as const,
-  )
   return sha(
-    rows
-      .filter(
-        ([k]) =>
-          !hasHeaderName(PARITY_EXCLUDED, k) && !isVolatileTransportHeader(k) && !attested.has(k),
-      )
-      .map(([k, v]) => `${k}:${v}`)
+    framingHeadersOf(headers, k => hasHeaderName(PARITY_EXCLUDED, k) || attested.has(k))
+      .map(([k, v]) => `${k.trim().toLowerCase()}:${v.trim()}`)
       .sort()
       .join('\n'),
   )

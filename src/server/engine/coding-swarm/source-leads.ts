@@ -17,7 +17,7 @@ import {
   type LeadAnchor,
   type SwarmBoard,
 } from './swarm-board.ts'
-import { operationRouteOf } from './prove-rejection-disposition.ts'
+import { parseCanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -109,7 +109,10 @@ export interface WireFactLeadSink {
 export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   const { rt, board, workerId, area, sources } = sink
   const text = renderWireAnomaly(a)
-  const anchor = { route: operationRouteOf(`${a.method} ${a.pathTemplate}`), oracle: null }
+  const anchor = {
+    route: parseCanonicalOperationKey(`${a.method} ${a.pathTemplate}`),
+    oracle: null,
+  }
   const targetArea =
     a.kind === 'unexplored_template'
       ? ROOT_ONLY_LEAD_AREA

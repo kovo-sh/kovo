@@ -15,6 +15,7 @@
  *   6. `scripts/flash-dx-evals/unified-kovo-run-prove.mts` through the real `flash-dx-eval.mts` CLI over a loopback
  *      provider: the grader passes correctly routed replies and flags each misroute class.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -323,7 +324,7 @@ describe('3. the read-only attorney kovo-run never runs a kovo.prove script', ()
         leadId: 'lead-1',
         signal: new AbortController().signal,
         passDeadlineMs: Date.now() + 5_000,
-        passSignal: new AbortController().signal,
+        passSignal: livePhase2Signal(),
       })
     }
     for (const out of [

@@ -19,13 +19,13 @@
  * Counters: `coding_prove.rbac.witness_broker.planned` (hops planned) / `.recorded` (hops recorded) /
  * `.replay.<wire_403|structured_2xx>` / `.role_order_mirror` (mirror arms planned).
  */
+import { framingHeadersOf, type FramingHeaderSet } from '../../core/http/framing-headers.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
 import {
-  framingHeadersOf,
   planRoleOrderMirrors,
   replayableReadOf,
   type AliveProbeRequest,
@@ -37,7 +37,7 @@ import type { RoundState } from './prove-round-state.ts'
 const WITNESS_BROKER = 'coding_prove.rbac.witness_broker'
 
 /** The replay's framing as a request header bag; a repeated name never collapses last-wins (the plan rejects them). */
-function framingHeaderBag(pairs: ReplayHop['framingHeaders']): Record<string, string> {
+function framingHeaderBag(pairs: FramingHeaderSet): Record<string, string> {
   const bag: Record<string, string> = {}
   const names = new Set<string>()
   for (const [name, value] of pairs) {

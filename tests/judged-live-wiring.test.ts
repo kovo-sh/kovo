@@ -7,6 +7,8 @@
  * `level: 'none'`); the CLI exit stays `0` (an incomplete run stays `1`); the Tier 1 Proven count is unchanged. The live
  * binder never binds without an LLM turn source, a sandbox backend, or a resolvable attorney profile.
  */
+import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,7 +49,7 @@ const pinnedRepoOf = async (session: JudgedPassSession) => {
   const pin = await pinRepoIntake(
     session.repoDir!,
     session.intakeSnapshotParent,
-    new AbortController().signal,
+    livePhase2Signal(),
   )
   assert.ok(pin.kind === 'pinned' && pin.repo.store === 'repo_git', JSON.stringify(pin))
   return pin.repo
@@ -127,7 +129,7 @@ async function fixture(t: TestContext) {
       runtime: liveHostRuntime,
       trace: createSeamTrace(),
       storage: recording,
-      signal: new AbortController().signal,
+      signal: brandPhase1AbortSignal(new AbortController().signal),
       backend: null,
       profiles: [],
     },
@@ -264,7 +266,10 @@ test('the pass seals a .git-less intake lazily, deletes the store when it settle
   // A run signal already aborted kills the seal: the pass is skipped fail-closed and no partial store survives.
   const aborted = new AbortController()
   aborted.abort(new Error('run stopped'))
-  const stopped = { ...session, graph: { ...session.graph, signal: aborted.signal } }
+  const stopped = {
+    ...session,
+    graph: { ...session.graph, signal: brandPhase1AbortSignal(aborted.signal) },
+  }
   await runJudgedPass(stopped, () => assert.fail('an aborted seal never binds'))
   const skipped = events.filter(e => e.kind === 'policy.tier2_judged.skipped').map(e => e.detail)
   assert.deepEqual(skipped, [{ reason: 'repo_unpinned', sealAborted: true, detail: 'run stopped' }])
@@ -582,7 +587,7 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
     session,
     repo: await pinnedRepoOf(session),
     leadCount: 1,
-    signal: new AbortController().signal,
+    signal: livePhase2Signal(),
     deadlineMs: 0,
     maxWallMs: 1,
   }
@@ -617,7 +622,7 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
       config: { kind: 'profile', profileId: 'stale-uuid' },
       repo: await pinnedRepoOf(session),
       leadCount: 1,
-      signal: new AbortController().signal,
+      signal: livePhase2Signal(),
       deadlineMs: 0,
       maxWallMs: 1,
     },

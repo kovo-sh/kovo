@@ -7,6 +7,7 @@
  *   - the agent ceiling is `MemAvailable - labStandbyReserve`;
  *   - a `lead=#N` spawn opens on the lead's verbatim source lines (edge E5), a plain spawn does not.
  */
+import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -249,7 +250,8 @@ describe('the production engine over the W2 wiring', () => {
 
 describe('leadPacketReader', () => {
   it('withholds an oversize packet whole and an unreadable anchor, and counts both', () => {
-    const packet = { path: 'dist/app.js', line: 1, startLine: 1, endLine: 1, text: 'x'.repeat(500) }
+    const at = { path: repoPath('dist/app.js'), line: 1 }
+    const packet = { ...at, startLine: 1, endLine: 1, text: 'x'.repeat(500) }
     const sources = {
       leadPacket: (seq: number): LeadPacketRead =>
         seq === 1

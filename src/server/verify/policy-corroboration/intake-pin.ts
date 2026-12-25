@@ -17,6 +17,7 @@
  * over a copy of the repository's index (unchanged files are matched by stat, not re-read) with the repository's objects
  * as alternates, and never reads the repository's config: an untrusted checkout can name no filter or monitor command.
  */
+import type { Phase2AbortSignal } from '../../core/lifecycle/phase-signals.ts'
 import { execFileSync } from 'node:child_process'
 import { addAbortListener } from 'node:events'
 import {
@@ -286,7 +287,7 @@ async function pinTree(
 export async function pinRepoIntake(
   root: string,
   snapshotParent: string,
-  signal: AbortSignal,
+  signal: Phase2AbortSignal,
 ): Promise<RepoIntakePin> {
   try {
     const repo = await pinTree(realpathSync(resolve(root)), resolve(snapshotParent), signal)

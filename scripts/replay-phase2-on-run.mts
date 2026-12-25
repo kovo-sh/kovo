@@ -16,6 +16,10 @@
  * read in place through `KOVO_CREDENTIALS_DIR` (default: the recorded store's own `credentials/`).
  */
 import {
+  brandPhase1AbortSignal,
+  brandPhase2AbortSignal,
+} from '../src/server/core/lifecycle/phase-signals.ts'
+import {
   constants,
   copyFileSync,
   cpSync,
@@ -283,7 +287,7 @@ function sessionOf(
     turnSource: 'llm',
     graph: {
       storage,
-      signal,
+      signal: brandPhase1AbortSignal(signal),
       ...reviewer,
       runtime: liveHostRuntime,
       trace: createSeamTrace(),
@@ -572,7 +576,7 @@ export async function runPhase2Replay(
   await startPostLoopReview(
     session,
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
-    signal,
+    brandPhase2AbortSignal(signal),
   )
   const wallMs = Math.round(performance.now() - startedAt)
   return scorecardOf(storage, run.id, mode.kind, cursor, wallMs)

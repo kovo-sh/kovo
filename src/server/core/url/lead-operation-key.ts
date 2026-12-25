@@ -11,15 +11,30 @@
  *                                                         operations on one transport never collide or supersede
  *                                                         each other.
  *
- * Pure leaf (core layer): depends only on the canonical route-template normalizer and the canonical operation-key primitives.
+ * The operation a prover or explorer surface names (`--op`, `kovo-board lead --route`, source routes, confirmations) is
+ * the branded {@link CanonicalOperationKey}: {@link parseCanonicalOperationKey} is its one parser. It keeps the
+ * `?dispatch` query the persisted lead key above drops.
+ *
+ * Pure (core layer): route normalizers, the dispatch-query reader and the canonical operation-key primitives only.
  */
+import { canonicalMethod } from '../http/method-semantics.ts'
+import { dispatchQueryOf } from '../http/request-dispatch-identity.ts'
 import {
   mintOperationKey,
   protocolOpIdOf,
   splitOperationSuffix,
   withOperationSuffix,
 } from '../../protocol/operation-key.ts'
+import {
+  serializeOperationKey,
+  type CanonicalOperationKey,
+} from '../../protocol/operation-key-serializer.ts'
+import { canonicalParamsOf } from './exact-operation.ts'
+import { foldHostMarkers } from './host-marker-path.ts'
+import { normalizePathTemplate } from './path-shape.ts'
 import { normalizeRouteTemplate } from './route-template.ts'
+
+export type { CanonicalOperationKey }
 
 /**
  * Canonical lead operation key from a method, a raw/template path (may carry a protocol `#<opId>` suffix), and an
@@ -71,4 +86,62 @@ export function leadOperationKeyCovers(templateOp: string | null, concreteOp: st
   const ts = tp.path.split('/'),
     cs = cp.path.split('/')
   return ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === cs[i])
+}
+
+/**
+ * `/template[?dispatch][#protocol-op]` of one path under a canonical method. A protocol op or dispatch query carrying a
+ * host marker is dropped, as the hop tap drops it.
+ */
+export function operationTemplateOf(method: string, path: string): string {
+  const { path: transport, opId } = splitOperationSuffix(path)
+  const template = normalizePathTemplate(foldHostMarkers(transport))
+  const query = transport.includes('?')
+    ? dispatchQueryOf(
+        method,
+        new URL(transport.slice(transport.indexOf('?')), `http://host${template}`),
+      )
+    : ''
+  const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
+  return withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')
+}
+
+/**
+ * THE operation identity every prover and explorer surface keys on (prove dispositions, board confirmations, lead
+ * anchors, source routes): `METHOD /template[?dispatch][#protocol-op]` of an exact `METHOD /path` text, else `null`
+ * (fail closed). Operations multiplexed on one URL stay distinct; any other query or fragment is dropped.
+ */
+export function parseCanonicalOperationKey(raw: string): CanonicalOperationKey | null {
+  const text = raw.trim()
+  const space = text.indexOf(' ')
+  if (space <= 0) return null
+  const method = canonicalMethod(text.slice(0, space))
+  const named = text.slice(space + 1).trim()
+  if (!named.startsWith('/') || named.includes(' ')) return null
+  const { path, opId } = splitOperationSuffix(operationTemplateOf(method, named))
+  return serializeOperationKey(method, path, opId, false)
+}
+
+/** {@link parseCanonicalOperationKey} of a route spelled from source: its parameters (`{id}`, `<int:id>`) read `:id`. */
+export function parseSourceOperationKey(raw: string): CanonicalOperationKey | null {
+  const key = parseCanonicalOperationKey(raw)
+  if (key === null) return null
+  const { method, path: route } = splitLeadOperationKey(key)
+  // The suffix comes off first: `{id}#next-action:x` is a parameter segment carrying an operation.
+  const { path, opId } = splitOperationSuffix(route)
+  return serializeOperationKey(method, canonicalParamsOf(path), opId, false)
+}
+
+/** The parts of one operation (`dispatch` without its `?`; `''`: no dispatch query / protocol op). */
+export interface OperationParts {
+  readonly method: string
+  readonly template: string
+  readonly dispatch: string
+  readonly opId: string
+}
+
+export function operationPartsOf(key: CanonicalOperationKey): OperationParts {
+  const { method, path: route } = splitLeadOperationKey(key)
+  const { path, opId } = splitOperationSuffix(route)
+  const [template = '', dispatch = ''] = path.split('?', 2)
+  return { method, template, dispatch, opId }
 }

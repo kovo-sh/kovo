@@ -2,6 +2,7 @@
  * KOVO-NEXT-P3: the byte-identical KV-prefix `attempt_group` fork with first-`CONFIRMED` sibling cancel and the board's
  * calibrated-severity confirmation tally.
  */
+import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
@@ -96,7 +97,7 @@ function rootHarness() {
 
 describe('byte-identical KV-prefix attempt_group fork', () => {
   const SYSTEM = 'run-constant worker system prompt'
-  const LEAD = { route: 'GET /api/items/:id', oracle: 'bola' }
+  const LEAD = { route: operationKey('GET /api/items/:id'), oracle: 'bola' }
   const settles = (workerId: string) => ({
     workerId,
     oracle: 'bola',

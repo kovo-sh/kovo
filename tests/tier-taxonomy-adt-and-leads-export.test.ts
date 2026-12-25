@@ -8,6 +8,7 @@
  *   - an operator-dismissed or out-of-scope Tier 3 row never exports;
  *   - redaction scrubs a stored secret from both `leads.json` and the Markdown appendix.
  */
+import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -138,7 +139,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         kind: 'verified' as const,
         span: {
           spanId: 'span-1',
-          path: 'src/notes.ts',
+          path: repoPath('src/notes.ts'),
           startLine: 3,
           endLine: 9,
           commitSha: 'c'.repeat(40),
