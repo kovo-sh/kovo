@@ -107,9 +107,19 @@ const GUARD_STUMBLES: readonly { readonly reply: string; readonly failureClass: 
     ),
     failureClass: 'no_prove_mark',
   },
+  // The sandbox realm has no `Request`: the round would throw a ReferenceError after burning its setup.
+  {
+    reply: ts(
+      GUARD_PROVE_GOOD.replace(
+        "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
+        "bob.fetch(new Request('http://app-d.test/api/documents/' + doc.id, { method: 'DELETE' }))",
+      ),
+    ),
+    failureClass: 'prekernel:script_error',
+  },
 ]
 
-/** Real sends of a write verb: an inline / named `RequestInit.method`, a request line, a `new Request`. */
+/** Real sends of a write verb: an inline / named `RequestInit.method`, a request line. */
 const GUARD_WRITE_SENDS: readonly string[] = [
   GUARD_PROVE_GOOD,
   GUARD_PROVE_GOOD.replace("{ method: 'DELETE' }", "{ method: 'PATCH', json: { title: 'x' } }"),
@@ -117,10 +127,6 @@ const GUARD_WRITE_SENDS: readonly string[] = [
     'await kovo.prove(',
     "const init: RequestInit = { method: 'PATCH' }\nawait kovo.prove(",
   ).replace("{ method: 'DELETE' }", 'init'),
-  GUARD_PROVE_GOOD.replace(
-    "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
-    "bob.fetch(new Request('http://app-d.test/api/documents/' + doc.id, { method: 'DELETE' }))",
-  ),
   // The host persona send: `kovo.http(persona, 'DELETE /path')` and `kovo.http(persona, { method, url })`.
   GUARD_PROVE_GOOD.replace(
     "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",

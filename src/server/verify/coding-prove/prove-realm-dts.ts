@@ -56,9 +56,6 @@ function libValueNames(root: string, libFile: (name: string) => ts.SourceFile): 
   return names
 }
 
-/** Global bindings the checker itself defines (never declarable). */
-const CHECKER_BUILTINS: ReadonlySet<string> = new Set(['undefined', 'globalThis'])
-
 /**
  * Render the realm declaration beside the ECMAScript lib `esLib` and the SDK declaration `sdk` (both loaded on their
  * own): exactly the realm's global names resolve as values. `libFile` reads one bundled TypeScript lib file.
@@ -79,6 +76,8 @@ export function renderProveRealmDts(
     for (const n of names) declared.add(n)
     kept.push(st.getFullText(dom))
   }
-  const undeclared = [...realm].filter(n => !declared.has(n) && !CHECKER_BUILTINS.has(n))
+  // The checker defines these two itself: no declaration may name them.
+  declared.add('undefined').add('globalThis')
+  const undeclared = [...realm].filter(n => !declared.has(n))
   return [...kept, ...undeclared.map(n => `declare var ${n}: any;`)].join('\n')
 }

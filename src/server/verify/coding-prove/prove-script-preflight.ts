@@ -219,9 +219,6 @@ export function preflightAdvisoriesOf(script: string, reasonCode: string): reado
     : []
 }
 
-/** Timer globals an author reaches for to wait: the realm has none, the host-run poll is `kovo.settle`. */
-const TIMER_GLOBALS: ReadonlySet<string> = new Set(['setTimeout', 'setInterval'])
-
 /** The headline, contract and repair of the first hard error. */
 function hardErrorTextOf(e: TsPreflightHardError): {
   readonly lead: string
@@ -241,10 +238,9 @@ function hardErrorTextOf(e: TsPreflightHardError): {
         expected:
           'only globals the proof-script realm defines (kovo, afterEach, console and the Web classes of ' +
           '/kovo-sdk/kovo.d.ts; no timers, no DOM window, no Node modules)',
-        repair: TIMER_GLOBALS.has(e.name)
-          ? `replace ${e.name} with \`await kovo.settle(() => kovo.http(persona, url))\`: the host re-runs the read ` +
-            'until it converges (no sleeps)'
-          : `remove the ${e.name} call (probe an optional global with \`typeof ${e.name}\`)`,
+        repair:
+          `remove the ${e.name} call (probe an optional global with \`typeof ${e.name}\`); to wait for state, ` +
+          '`await kovo.settle(() => kovo.http(persona, url))` re-runs the read on the host until it converges',
       }
     default:
       return assertNever(e)

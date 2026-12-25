@@ -398,17 +398,18 @@ describe('PULSE8 clean twins never confirm (0 FP)', () => {
 })
 
 describe("PULSE8 strictFieldAdvice('delete') never asks a bodiless DELETE for a mutationCanary", () => {
-  it('a formatted below-bar victimCanary in delete mode is directed to the canary-less claim', () => {
+  it('a formatted victimCanary that never reached the wire in delete mode is directed to the canary-less claim', () => {
     const mints: ProveCanaryMint[] = [
       {
         handle: 'h-v',
         kind: 'victimCanary',
-        plaintext: 'kovo-x',
+        plaintext: '3f9a1c7e5b2d4086a1e9c3b75d20f4e81c',
         format: 'slug',
       } as ProveCanaryMint,
     ]
     const exchanges: RecordedProveExchange[] = []
     const out = missingOwnerCanaryDiagnostic(mints, exchanges, 'delete')
+    assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted')
     assert.doesNotMatch(out.hint, /kovo\.mint\("mutationCanary"\)/)
     assert.match(out.hint, /a bodiless DELETE needs no mutationCanary/)
     assert.match(out.hint, /collection_removal/)
