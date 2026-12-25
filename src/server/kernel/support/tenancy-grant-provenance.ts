@@ -321,30 +321,35 @@ function wireLeaves(root: unknown, canaries: Set<string>): ReadonlySet<string> |
   return out
 }
 
-/** The `ID_CHAR_RE` runs and mailboxes of a text that is no JSON document. */
+/** The `ID_CHAR_RE` runs, whole dotted / colon ids and mailboxes of a text that is no JSON document. */
 const idRuns = (text: string): readonly string[] => [
   // @syntactic-regex: lexer `ID_CHAR_RE` — splits on its complement
   ...text.split(/[^A-Za-z0-9_-]+/),
+  // @syntactic-regex: lexer `BASELINE_ID_RE` — splits on its complement; a `.` / `:` joins an id only between two id characters
+  ...text.split(/[^A-Za-z0-9_.:-]+|[.:](?![A-Za-z0-9_-])|(?<![A-Za-z0-9_-])[.:]/),
   ...extractMailboxes(text),
 ]
 /**
  * P0 c0dd4fba83 (WCC-03): the leaf plane of one response, as {@link wireLeaves} walks it. A decoded body is its own plane.
  * An event stream has no decoded body, so every event is read, a push beside the reply included, and so is an event the
  * bytes end inside: an unread event would hide a minted value (fail closed). Event data is its JSON document (every copy of
- * a repeated key), else its bare id runs and mailboxes. Any other text holds no event and adds no leaf.
+ * a repeated key), else its bare id runs and mailboxes. The closing empty `data` event reads the id of a last event that
+ * carried no data. Any other text holds no event and adds no leaf.
  */
 function leafPlane(x: ProvenanceExchange): unknown {
   if (x.responseJson !== undefined || x.responseText === null) return x.responseJson
-  return new SseStreamParser().push(`${x.responseText}\n\n`).map(({ data, lastEventId }) => {
-    const doc = parseWireJsonText(data)
-    const read =
-      doc.kind === 'unique'
-        ? doc.value
-        : doc.kind === 'duplicate_key'
-          ? orderedJsonReading(doc)
-          : idRuns(data)
-    return [lastEventId, read]
-  })
+  return new SseStreamParser()
+    .push(`${x.responseText}\n\ndata\n\n`)
+    .map(({ data, lastEventId }) => {
+      const doc = parseWireJsonText(data)
+      const read =
+        doc.kind === 'unique'
+          ? doc.value
+          : doc.kind === 'duplicate_key'
+            ? orderedJsonReading(doc)
+            : idRuns(data)
+      return [lastEventId, read]
+    })
 }
 
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */

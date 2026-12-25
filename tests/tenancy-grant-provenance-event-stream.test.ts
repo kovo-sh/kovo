@@ -83,10 +83,10 @@ const probe = port('probe', 'prober', {
   requestText: DOC,
   responseText: frame({ id: DOC }),
 })
-const minting = (responseText: string) =>
+const minting = (responseText: string, token = TOKEN) =>
   veto([
     port('create', 'owner', { role: 'anchor', committedWrite: true, responseText }),
-    port('redeem', 'prober', { requestText: `access=${TOKEN}` }),
+    port('redeem', 'prober', { requestText: `access=${token}` }),
     probe,
   ])
 
@@ -107,9 +107,21 @@ describe('the response leaf plane of an event stream', () => {
       plainText: `data: ${DOC} access=${TOKEN}.\n\n`,
       cutJson: `data: ${json.slice(0, -1)}\n\n`,
       eventId: `id: ${TOKEN}\n${frame({ id: DOC })}`,
+      idOfLastEventWithoutData: `${frame({ id: DOC })}id: ${TOKEN}\n\n`,
     }
     for (const [name, text] of Object.entries(streams))
       assert.deepEqual(minting(text), redeemed, name)
+  })
+
+  it('reads a dotted or colon id whole from event data that is no single JSON document', () => {
+    for (const token of ['tok.a1b2c.d3e4f', 'acl:north-wing']) {
+      const streams = [
+        `data: {"id":"${DOC}"}\ndata: {"access":"${token}"}\n\n`,
+        `${frame({ id: DOC })}data: {"access":"${token}"`,
+        `${frame({ id: DOC })}data: access ${token}.\n\n`,
+      ]
+      for (const text of streams) assert.deepEqual(minting(text, token), redeemed, text)
+    }
   })
 
   it('stays silent when the stream never minted the value the reader sent', () => {
