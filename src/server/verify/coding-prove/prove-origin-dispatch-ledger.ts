@@ -23,13 +23,23 @@
  *
  * Keyed by the fact log object: the ledger lives and is collected exactly with the run's log (no run-id registry).
  *
+ * Every dispatch names the universe it reached (the live target or one lab fork). A window reads only the mutations of
+ * its own universes ({@link DispatchUniverses}): a write on a sibling fork never touched its state. A fact no dispatch
+ * covered attests no universe, so it counts in every window (fail closed).
+ *
  * c111 W0-A: abandoned spans are a registered physical ceiling (`ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES`). Past it the
- * oldest span is evicted into one conservative overflow span (earliest dispatch, latest settle); a window that span may
+ * oldest span is evicted into its universe's one conservative overflow span (earliest dispatch, latest settle); a window that span may
  * overlap reports `abandonedOverflowed` so its quiesce witness fails closed instead of losing an in-flight mutation.
  */
+import {
+  CANONICAL_UNIVERSE,
+  type EgressUniverse,
+  exchangeUniverseIdOf,
+} from '../../core/ids/exchange-universe.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
+import type { RoundDbUniverse } from './prove-fork-round-ledger.ts'
 
 type RecordedStamp = Pick<HostExchangeFact, 'exchangeId' | 'seq'>
 
@@ -75,8 +85,38 @@ export type DispatchStamp =
  */
 export const UNSTAMPED_DISPATCH_AFTER_SEQ = -1
 
+/** The universes one proof window's state lives in; `any`: not host-attested, so every universe's mutations count. */
+export type DispatchUniverses =
+  | { readonly kind: 'only'; readonly ids: ReadonlySet<string> }
+  | { readonly kind: 'any' }
+
+export const ANY_UNIVERSE: DispatchUniverses = Object.freeze({ kind: 'any' })
+
+const includesUniverse = (universes: DispatchUniverses, id: string): boolean =>
+  universes.kind === 'any' || universes.ids.has(id)
+
+/** Whether every universe of the window is a lab fork (no live-target or unattested state in it). */
+export const onForksOnly = (universes: DispatchUniverses): boolean =>
+  universes.kind === 'only' && !universes.ids.has(CANONICAL_UNIVERSE)
+
+/** The universe a DB bracket's rows are read in (`none`: a fork no bracket may read, never narrowed). */
+export function dbDispatchUniversesOf(db: RoundDbUniverse): DispatchUniverses {
+  switch (db.kind) {
+    case 'canonical':
+      return { kind: 'only', ids: new Set([CANONICAL_UNIVERSE]) }
+    case 'probe_fork':
+      return { kind: 'only', ids: new Set([db.forkId]) }
+    case 'none':
+      return ANY_UNIVERSE
+    default:
+      return assertNever(db, 'RoundDbUniverse')
+  }
+}
+
 /** A dispatch with no fact: `settledAfterSeq` is `null` while still in flight. */
 export interface UnrecordedDispatch {
+  /** The universe it reached (`exchangeUniverseIdOf`). */
+  readonly universe: string
   readonly origin: string
   readonly method: string
   readonly dispatchedAfterSeq: number
@@ -98,13 +138,16 @@ export interface UnrecordedWindowSpans {
   readonly abandonedOverflowed: boolean
 }
 
+type DispatchSpan = Pick<UnrecordedDispatch, 'dispatchedAfterSeq' | 'settledAfterSeq'>
+
 /** Sent before the window's readback landed and not settled before its anchor landed (in flight = still open). */
-const overlapsWindow = (d: UnrecordedDispatch, w: DispatchWindow): boolean =>
+const overlapsWindow = (d: DispatchSpan, w: DispatchWindow): boolean =>
   d.dispatchedAfterSeq < w.endSeq && (d.settledAfterSeq ?? w.endSeq) >= w.anchorSeq
 
 const UNSTAMPED_DISPATCH: DispatchStamp = Object.freeze({ kind: 'unstamped' })
 
 interface OpenEntry {
+  readonly universe: string
   readonly origin: string
   readonly method: string
   /** Fact-log high-water when the request left the egress (the fail-closed mark of an unadmitted record). */
@@ -117,12 +160,16 @@ export class OriginDispatchLedger {
   private highWater = 0
   private readonly open = new Set<OpenEntry>()
   private readonly abandoned: UnrecordedDispatch[] = []
-  /** Conservative hull of every abandoned span evicted past the ceiling (`null` = nothing evicted). */
-  private evicted: {
-    readonly dispatchedAfterSeq: number
-    readonly settledAfterSeq: number
-  } | null = null
-  private readonly dispatchedAfter = new Map<string, number>()
+  /** Per universe, the conservative hull of every abandoned span evicted past the ceiling. */
+  private readonly evicted = new Map<
+    string,
+    { readonly dispatchedAfterSeq: number; readonly settledAfterSeq: number }
+  >()
+  /** Each covered fact's send mark and the universe its dispatch reached. */
+  private readonly dispatched = new Map<
+    string,
+    { readonly afterSeq: number; readonly universe: string }
+  >()
   private observedMode: OriginDispatchMode = 'serial_retest'
 
   /** The run's observed dispatch mode ({@link OriginDispatchMode}); monotone: `concurrent_live` never reverts. */
@@ -131,8 +178,9 @@ export class OriginDispatchLedger {
   }
 
   /** A request is leaving the egress now, `queued` until its barrier admission (call immediately before the send). */
-  dispatch(origin: string, method: string): OriginDispatch {
+  dispatch(origin: string, method: string, universe: EgressUniverse): OriginDispatch {
     const entry: OpenEntry = {
+      universe: exchangeUniverseIdOf(universe),
       origin,
       method: method.toUpperCase(),
       sentAfterSeq: this.highWater,
@@ -148,7 +196,8 @@ export class OriginDispatchLedger {
       },
       recorded: fact => {
         if (!this.open.delete(entry)) return 'not_open'
-        this.dispatchedAfter.set(fact.exchangeId, entry.admittedAfterSeq ?? entry.sentAfterSeq)
+        const afterSeq = entry.admittedAfterSeq ?? entry.sentAfterSeq
+        this.dispatched.set(fact.exchangeId, { afterSeq, universe: entry.universe })
         this.observe(fact)
         return entry.admittedAfterSeq === null ? 'recorded_unadmitted' : 'recorded'
       },
@@ -157,6 +206,7 @@ export class OriginDispatchLedger {
         if (!this.open.delete(entry) || entry.admittedAfterSeq === null) return
         const { origin: o, method: m, admittedAfterSeq } = entry
         this.retainAbandoned({
+          universe: entry.universe,
           origin: o,
           method: m,
           dispatchedAfterSeq: admittedAfterSeq,
@@ -166,19 +216,20 @@ export class OriginDispatchLedger {
     }
   }
 
-  /** Retain one abandoned span; past the ceiling the oldest folds into the conservative evicted hull. */
+  /** Retain one abandoned span; past the ceiling the oldest folds into its universe's evicted hull. */
   private retainAbandoned(span: UnrecordedDispatch): void {
     this.abandoned.push(span)
     if (this.abandoned.length <= ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES) return
     const oldest = this.abandoned.shift()!
     const settled = oldest.settledAfterSeq ?? this.highWater
-    this.evicted = {
+    const hull = this.evicted.get(oldest.universe)
+    this.evicted.set(oldest.universe, {
       dispatchedAfterSeq: Math.min(
-        this.evicted?.dispatchedAfterSeq ?? Infinity,
+        hull?.dispatchedAfterSeq ?? Infinity,
         oldest.dispatchedAfterSeq,
       ),
-      settledAfterSeq: Math.max(this.evicted?.settledAfterSeq ?? -Infinity, settled),
-    }
+      settledAfterSeq: Math.max(hull?.settledAfterSeq ?? -Infinity, settled),
+    })
   }
 
   /** A fact recorded into the run log without a dispatch of its own (it still advances the seq high-water). */
@@ -188,8 +239,8 @@ export class OriginDispatchLedger {
 
   /** The fact's send mark ({@link DispatchStamp}); a fact no dispatch covered is placed only under `serial_retest`. */
   dispatchStampOf(fact: RecordedStamp): DispatchStamp {
-    const afterSeq = this.dispatchedAfter.get(fact.exchangeId)
-    if (afterSeq !== undefined) return { kind: 'dispatched', afterSeq }
+    const sent = this.dispatched.get(fact.exchangeId)
+    if (sent !== undefined) return { kind: 'dispatched', afterSeq: sent.afterSeq }
     switch (this.observedMode) {
       case 'serial_retest':
         return { kind: 'serial_completion', afterSeq: fact.seq - 1 }
@@ -206,12 +257,30 @@ export class OriginDispatchLedger {
     return stamp.kind === 'unstamped' ? UNSTAMPED_DISPATCH_AFTER_SEQ : stamp.afterSeq
   }
 
+  /** The universes `exchanges` reached; `any` when there is none, or one of them no dispatch covered. */
+  universesOf(exchanges: readonly Pick<RecordedStamp, 'exchangeId'>[]): DispatchUniverses {
+    const ids = new Set<string>()
+    for (const { exchangeId } of exchanges) {
+      const sent = this.dispatched.get(exchangeId)
+      if (sent === undefined) return ANY_UNIVERSE
+      ids.add(sent.universe)
+    }
+    return ids.size === 0 ? ANY_UNIVERSE : { kind: 'only', ids }
+  }
+
+  /** Whether the fact may have touched the state of `universes` (one no dispatch covered always may). */
+  mayReach(fact: Pick<RecordedStamp, 'exchangeId'>, universes: DispatchUniverses): boolean {
+    const sent = this.dispatched.get(fact.exchangeId)
+    return sent === undefined || includesUniverse(universes, sent.universe)
+  }
+
   /** Every admitted dispatch without a recorded fact: on the wire now, or abandoned on a transport failure. */
   unrecorded(): readonly UnrecordedDispatch[] {
     const inFlight: UnrecordedDispatch[] = []
     for (const e of this.open) {
       if (e.admittedAfterSeq === null) continue // parked before the barrier: zero bytes on the wire
       inFlight.push({
+        universe: e.universe,
         origin: e.origin,
         method: e.method,
         dispatchedAfterSeq: e.admittedAfterSeq,
@@ -222,14 +291,17 @@ export class OriginDispatchLedger {
   }
 
   /**
-   * Only the unrecorded dispatches overlapping `window` (every other span is outside it), plus whether an evicted
+   * Only the unrecorded dispatches of `universes` overlapping `window` (every other span is outside it), plus whether an evicted
    * abandoned span may overlap it (its hull is a superset of every evicted span, so a miss is exact, a hit fails closed).
    */
-  unrecordedInWindow(window: DispatchWindow): UnrecordedWindowSpans {
-    const ev = this.evicted
+  unrecordedInWindow(window: DispatchWindow, universes: DispatchUniverses): UnrecordedWindowSpans {
     return {
-      spans: this.unrecorded().filter(d => overlapsWindow(d, window)),
-      abandonedOverflowed: ev !== null && overlapsWindow({ origin: '', method: '', ...ev }, window),
+      spans: this.unrecorded().filter(
+        d => includesUniverse(universes, d.universe) && overlapsWindow(d, window),
+      ),
+      abandonedOverflowed: [...this.evicted].some(
+        ([id, hull]) => includesUniverse(universes, id) && overlapsWindow(hull, window),
+      ),
     }
   }
 }

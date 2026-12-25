@@ -248,6 +248,7 @@ test('the run fact is recorded from Plane-1 and a cut capture carries the trunca
     clean: (text: string) => text,
     credentialSecrets: [],
     onAnonCredentialBlanked: () => undefined,
+    universe: { kind: 'canonical' } as const,
     onRecordedUnadmitted: () => assert.fail('the barrier admitted the conversation'),
   }
   const secrets = [{ value: SECRET, placeholder: '[fixture]' }]

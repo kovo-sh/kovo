@@ -12,6 +12,7 @@ import type {
   BrokerHttpRequest,
   Grant,
 } from '../boundary/transport/broker.ts'
+import { egressUniverseOf } from '../core/ids/exchange-universe.ts'
 import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
 import type { NamedSecret } from '../redact.ts'
 import {
@@ -49,9 +50,13 @@ export function sendEgressDispatch(
 function surfacedDispatch(
   e: EgressDispatchScope,
   factLog: HostFactLog,
-  { origin, method }: BrokerHttpRequest,
+  { origin, method, forkDial }: BrokerHttpRequest,
 ): OriginDispatch {
-  const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, method)
+  const dispatch = originDispatchLedgerOf(factLog).dispatch(
+    origin,
+    method,
+    egressUniverseOf(forkDial),
+  )
   return {
     admitted: dispatch.admitted,
     settle: dispatch.settle,
@@ -95,6 +100,7 @@ export function wsConversationCustody(
   const pRec = actor ? e.grant.personas?.get(actor) : undefined
   return {
     factLog: e.factLog ?? null,
+    universe: egressUniverseOf(null), // `executeV9BrokerWebSocket` stamps no fork dial
     exchangeId,
     actor,
     actorTenant: pRec?.tenantRef ?? null,

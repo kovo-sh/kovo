@@ -47,7 +47,7 @@ import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { tokenLinkToRound } from './prove-prior-token-links.ts'
 import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
 import { runAxisHostOrder, type HostOrderFields } from './prove-host-order.ts'
-import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import { type DispatchUniverses, originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -452,7 +452,11 @@ export function proveOriginQuiesceWindow(
   return proveOriginQuiesceBySeqSpan(
     evidence,
     round,
-    { startSeq: anchor.seq, endSeq: end.seq, anchorOrigin: anchor.origin, opening: FACT_ANCHORED },
+    {
+      ...{ startSeq: anchor.seq, endSeq: end.seq, anchorOrigin: anchor.origin },
+      universes: originDispatchLedgerOf(evidence.factLog).universesOf([...facts, ...controls]),
+      opening: FACT_ANCHORED,
+    },
     scope,
   )
 }
@@ -488,6 +492,8 @@ export interface ProveQuiesceSeqSpan {
   readonly startSeq: number
   readonly endSeq: number
   readonly anchorOrigin: string
+  /** The universes the window's state lives in: a mutation surely on any other one (a sibling fork) is not in it. */
+  readonly universes: DispatchUniverses
   readonly opening: QuiesceSpanOpening
 }
 
@@ -532,7 +538,8 @@ export function proveOriginQuiesceBySeqSpan(
   // A dispatch / fact origin that does not parse may be any domain origin (fail closed: it is in the domain).
   const inDomain = (o: string): boolean => !URL.canParse(o) || domain.has(planeOriginKey(o))
   const dispatches = originDispatchLedgerOf(evidence.factLog)
-  const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: startSeq, endSeq })
+  const { universes } = span
+  const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: startSeq, endSeq }, universes)
   // An abandoned span evicted past the registered ceiling may sit in this window, or the round's lease retired an
   // in-flight hop: the counters may miss a mutation, so the epoch is uncertain (fail closed in the kernel).
   const uncertainEpoch = unrecorded.abandonedOverflowed || leaseEpochUncertain(lease)
@@ -542,6 +549,7 @@ export function proveOriginQuiesceBySeqSpan(
   let foreignMutationsInWindow = 0
   for (const f of evidence.factLog.orderedExchanges()) {
     if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
+    if (!own.has(f.exchangeId) && !dispatches.mayReach(f, universes)) continue
     if (f.seq < startSeq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
     else if (dispatches.dispatchedAfterSeq(f) < endSeq) foreignMutationsInWindow += 1

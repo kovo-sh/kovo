@@ -261,7 +261,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
 
   /** Record one hop through the run's dispatch ledger (as the live egress does). */
   function hop(log: HostFactLog, exchangeId: string, method: string, path: string): void {
-    const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method)
+    const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method, { kind: 'canonical' })
     dispatch.recorded(
       log.recordExchange({ exchangeId, method, origin: ORIGIN, pathAndQuery: path, status: 200 }),
     )
@@ -271,7 +271,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
   it('a foreign mutation abandoned (transport failure) inside the window counts, fail closed', () => {
     const log = new HostFactLog()
     hop(log, 'a1', 'POST', '/api/items')
-    const sibling = originDispatchLedgerOf(log).dispatch(`${ORIGIN}/`, 'DELETE')
+    const sibling = originDispatchLedgerOf(log).dispatch(`${ORIGIN}/`, 'DELETE', { kind: 'canonical' })
     sibling.admitted() // the quiesce barrier admitted the hop: bytes may have reached the target
     sibling.settle() // the broker threw: no fact, the mutation may still have committed
     hop(log, 'a2', 'GET', '/api/items/it-1')
@@ -286,11 +286,11 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
 
   it('a foreign read in flight, a foreign mutation on another origin, or one abandoned before the anchor, never count', () => {
     const log = new HostFactLog()
-    const early = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
+    const early = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST', { kind: 'canonical' })
     early.settle()
     hop(log, 'a1', 'POST', '/api/items')
-    originDispatchLedgerOf(log).dispatch(ORIGIN, 'GET')
-    originDispatchLedgerOf(log).dispatch('http://127.0.0.1:4200', 'POST')
+    originDispatchLedgerOf(log).dispatch(ORIGIN, 'GET', { kind: 'canonical' })
+    originDispatchLedgerOf(log).dispatch('http://127.0.0.1:4200', 'POST', { kind: 'canonical' })
     hop(log, 'a2', 'GET', '/api/items/it-1')
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {

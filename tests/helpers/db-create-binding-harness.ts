@@ -477,7 +477,7 @@ function chromiumPort(
       run.recordedIds.add(id)
       return id
     },
-    roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
     count: () => undefined,
   })
   const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], recorder.record)
