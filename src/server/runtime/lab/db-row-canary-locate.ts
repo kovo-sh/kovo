@@ -142,16 +142,16 @@ async function scanPlant(
   const specs = refs.map(ref => {
     const t = graph.tables.get(ref.table)!
     const markers = markerColumns(graph, ref.table)
-    const [first, ...rest] = [...new Set([...markers, ...fkColumnsOf(t)])]
+    const [first, ...rest] = [...new Set([...markers, ...fkColumnsOf(t.foreignKeys)])]
     if (first === undefined) throw new Error(`canary locate: ${ref.table} has no marker column`)
     const columns: [string, ...string[]] = [first, ...rest]
-    return { ref, t, markers, columns, keyColumn: singlePkOf(graph, ref.table)! }
+    const key = [[singlePkOf(graph, ref.table)!, ref.pk]] as const
+    return { ref, t, markers, columns, key }
   })
   const outs = await plant.selectRows(
     specs.map(s => ({
       table: s.ref.table,
-      keyColumn: s.keyColumn,
-      key: s.ref.pk,
+      key: s.key,
       columns: s.columns,
     })),
     signal,

@@ -6,8 +6,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createDbPlant } from '../src/server/runtime/lab/db-plant.ts'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const MARKER = 'kovo_tc_7c1e9a4b2d6f8e0a3c5b7d9f1e2a4c6b'
@@ -16,15 +18,16 @@ const HEX = Buffer.from(MARKER).toString('hex')
 describe('containment lookup dialects', () => {
   test('each engine renders hex-encoded positional containment, never LIKE', () => {
     const expected = {
-      postgres: `strpos(CAST(col AS text) COLLATE "C", convert_from(decode('${HEX}', 'hex'), 'UTF8')) > 0`,
-      mysql: `LOCATE(CAST(X'${HEX}' AS BINARY), CAST(CAST(col AS CHAR) AS BINARY)) > 0`,
+      postgres: `strpos(CAST("col" AS text) COLLATE "C", convert_from(decode('${HEX}', 'hex'), 'UTF8')) > 0`,
+      mysql: `LOCATE(CAST(X'${HEX}' AS BINARY), CAST(CAST(\`col\` AS CHAR) AS BINARY)) > 0`,
       sqlite:
-        "instr(CASE WHEN typeof(col) = 'blob' THEN lower(hex(col)) ELSE CAST(col AS TEXT) END, " +
+        `instr(CASE WHEN typeof("col") = 'blob' THEN lower(hex("col")) ELSE CAST("col" AS TEXT) END, ` +
         `CAST(X'${HEX}' AS TEXT)) > 0`,
     } as const
-    for (const [engine, sql] of Object.entries(expected)) {
-      const rendered = dialectOf(engine as keyof typeof expected).contains('col', MARKER)
-      assert.equal(rendered, sql, engine)
+    for (const engine of ['postgres', 'mysql', 'sqlite'] as const) {
+      const { sql } = DRIVERS[engine]
+      const rendered = sql.contains(sql.column('col', 'text'), MARKER)
+      assert.equal(rendered, expected[engine], engine)
       assert.ok(!rendered.toUpperCase().includes(' LIKE ') && !rendered.includes(MARKER), engine)
     }
   })
@@ -44,31 +47,17 @@ describe('containment lookup dialects', () => {
           assertSandboxRuleArgv(argv, 'lab')
           const sql = argv.at(-1)!
           log.push(sql)
-          if (sql.includes("contype = 'f'")) return '[]'
-          if (sql.includes('pg_index')) return '[]'
-          if (sql.includes("contype = 'p'"))
-            return JSON.stringify([{ t: 'submissions', c: 'id', seq: 1 }])
-          if (sql.includes('attisdropped'))
-            return JSON.stringify([
-              {
-                t: 'submissions',
-                c: 'id',
-                ty: 'integer',
-                len: null,
-                cls: 'other',
-                fill: 'engine_filled',
-              },
-              {
-                t: 'submissions',
-                c: 'file_path',
-                ty: 'text',
-                len: null,
-                cls: 'text',
-                fill: 'nullable',
-              },
-            ])
-          return JSON.stringify([{ q: 0, c0: '8101' }])
+          const scripted = catalogAnswer('postgres', sql.replace(/^--command=/, ''), {
+            columns: [
+              { t: 'submissions', c: 'id', ty: 'integer', cls: 'other', fill: 'engine_filled' },
+              { t: 'submissions', c: 'file_path', ty: 'text', cls: 'text', fill: 'nullable' },
+            ],
+            primaryKeys: [{ t: 'submissions', c: 'id', seq: 1 }],
+          })
+          if (scripted !== null) return scripted
+          return rowLines([{ q: 0, c0: '8101' }])
         },
+        readSession: HERMETIC_READS,
       },
     )
     const req = { table: 'submissions', columns: ['file_path'], values: [MARKER] as const }

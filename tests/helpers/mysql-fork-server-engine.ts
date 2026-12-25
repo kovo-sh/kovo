@@ -17,7 +17,7 @@
  *
  * `answer(argv)` returns stdout for those argvs and `undefined` for anything else (a test's executor throws on it).
  */
-import { mysqlRowLines } from './mysql-row-stream.ts'
+import { rowLines } from './db-row-stream.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { pgForkEngine } from './pg-fork-server-engine.ts'
 import type {
@@ -318,8 +318,8 @@ export function mysqlForkEngine(input: {
       return mysql8 ? rows(input.roleEdges ?? []) : undefined
     if (sql === 'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)')
       return rows(input.plugins ?? [])
-    if (sql.startsWith("SELECT JSON_OBJECT('n', SCHEMA_NAME)"))
-      return mysqlRowLines((input.siblings ?? ['app2']).map(n => ({ n })))
+    if (sql.startsWith('SELECT JSON_ARRAY(SCHEMA_NAME) '))
+      return rowLines((input.siblings ?? ['app2']).map(n => ({ n })))
     if (sql === 'SELECT CURRENT_USER(); SHOW GRANTS FOR CURRENT_USER()')
       return `${currentUser}\n${statementsFor('SHOW GRANTS FOR CURRENT_USER()') ?? ''}`
     return statementsFor(sql)

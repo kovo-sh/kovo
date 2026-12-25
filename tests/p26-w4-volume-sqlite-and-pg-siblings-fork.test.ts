@@ -41,6 +41,7 @@ import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const pg = (database: string, container = 'kovo-lab-db-0011aabbcc'): DbConnection => ({
@@ -208,6 +209,7 @@ test('the warm DB pool never forks a Postgres universe: its ONE S_0 is the froze
       sqls.push(argv.join(' '))
       return ''
     },
+    readSession: HERMETIC_READS,
   }
   const port = createLabUniversePort({ standby: 1 })
   assert.deepEqual(await port.start('run-multi', [APP, REPORTS], executor, signal), {
@@ -312,7 +314,10 @@ async function routerHarness(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },
+    exec: {
+      run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+      readSession: HERMETIC_READS,
+    },
     discover: async () => opts.discovery,
     supervisor,
     universe,

@@ -56,6 +56,7 @@ import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -203,7 +204,7 @@ function harness(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker: engine.docker,
-    exec: { run: (argv, signal) => engine.docker([...argv], signal) },
+    exec: { run: (argv, signal) => engine.docker([...argv], signal), readSession: HERMETIC_READS },
     discover: async () =>
       Array.isArray(live)
         ? { kind: 'discovered', conns: live }

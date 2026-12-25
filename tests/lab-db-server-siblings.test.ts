@@ -1,9 +1,9 @@
 /**
  * MySQL / MariaDB lab servers end to end through the hermetic `DbPlantExecutor` boundary (no Docker, no internal mocks):
- *   - the client binary ladder (`lab-db-mysql-client.ts`): a stock MariaDB 11.x image configured through `MYSQL_*`
+ *   - the client binary ladder (`db-engine/mysql-mariadb.ts`): a stock MariaDB 11.x image configured through `MYSQL_*`
  *     ships only `mariadb`, so one-shot SQL (`db-plant.ts`), persistent read sessions (`db-plant-read-session.ts`) and
  *     sibling listing all resolve `mariadb` by ONE cached `--version` probe, and no rung answering throws;
- *   - sibling databases (`lab-db-server-siblings.ts`): `information_schema.SCHEMATA` listed through the admin login,
+ *   - sibling databases (`lab-db-anchor.ts`): `information_schema.SCHEMATA` listed through the admin login,
  *     system schemas excluded in the catalog query, sorted host-side, each sibling keeping the app login, and a
  *     failed query or refused admin `_FILE` secret is a gap (never silently fewer candidates);
  *   - startup plant (`lab-db-plant-startup.ts`): a MySQL / MariaDB server whose `*_DATABASE` holds no table is planted
@@ -18,15 +18,16 @@ import { describe, it } from 'node:test'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import type { DbReadSessionSpawner } from '../src/server/runtime/lab/db-plant-read-session.ts'
-import { sqlRunner } from '../src/server/runtime/lab/db-plant-sql-client.ts'
+import { sqlRunner } from '../src/server/runtime/lab/db-plant-read-session.ts'
 import { type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/lab-db-mysql-client.ts'
+import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/db-engine/mysql-mariadb.ts'
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
-import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
+import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { mysqlRowLines } from './helpers/mysql-row-stream.ts'
+import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = AbortSignal.timeout(10_000)
 const CTR = 'kovo-lab-db-0011aabbcc'
@@ -69,6 +70,7 @@ function lab(c: Container): { exec: DbPlantExecutor; calls: string[][] } {
       if (rest.length === 1 && rest[0] === '--version') return `${bin} from 11.4.4-MariaDB\n`
       return c.sql(argv.at(-1)!.replace(/^--execute=/, ''), argv)
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, calls }
 }
@@ -149,7 +151,7 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
     // Listed through the admin login (root sees every schema).
     assert.ok(argv.includes('--user=root') && argv.includes(`MYSQL_PWD=${ROOT_PW}`), argv.join(' '))
     assert.ok(argv.includes('--database=appdb'))
-    return mysqlRowLines(names.map(n => ({ n })))
+    return rowLines(names.map(n => ({ n })))
   }
 
   it('lists siblings via root, sorted host-side, each keeping the app login, deduplicated', async () => {
@@ -237,16 +239,11 @@ describe('a MySQL server without MYSQL_DATABASE whose catalog cannot be listed r
 
 describe('startup plant expands a MySQL-family server to its sibling databases', () => {
   /** One-table catalog (no FKs): a reached database yields a report without any planting SQL. */
-  const oneTable = (sql: string): string => {
-    if (sql.includes("'rt'") || sql.includes('information_schema.STATISTICS'))
-      return mysqlRowLines([])
-    if (sql.includes("'cls'"))
-      return mysqlRowLines([
-        { t: 'accounts', c: 'id', ty: 'int', len: null, cls: 'other', fill: 'engine_filled' },
-      ])
-    if (sql.includes("'seq'")) return mysqlRowLines([{ t: 'accounts', c: 'id', seq: 1 }])
-    return mysqlRowLines([])
-  }
+  const oneTable = (sql: string): string =>
+    catalogAnswer('mysql', sql, {
+      columns: [{ t: 'accounts', c: 'id', ty: 'int', cls: 'other', fill: 'engine_filled' }],
+      primaryKeys: [{ t: 'accounts', c: 'id', seq: 1 }],
+    }) ?? ''
   for (const [engine, prefix, bins] of [
     ['mysql', 'MYSQL', ['mysql', 'mysqldump', 'mysqladmin']],
     ['mariadb', 'MARIADB', MARIADB_11.bins],
@@ -256,8 +253,8 @@ describe('startup plant expands a MySQL-family server to its sibling databases',
         bins,
         env: [`${prefix}_ROOT_PASSWORD=${ROOT_PW}`, `${prefix}_DATABASE=appdb`],
         sql: (sql, argv) => {
-          if (sql.includes('information_schema.SCHEMATA')) return mysqlRowLines([{ n: 'reports' }])
-          return argv.includes('--database=reports') ? oneTable(sql) : mysqlRowLines([])
+          if (sql.includes('information_schema.SCHEMATA')) return rowLines([{ n: 'reports' }])
+          return argv.includes('--database=reports') ? oneTable(sql) : ''
         },
       })
       const outcome = await runLabDbPlantStartup({
@@ -284,7 +281,7 @@ describe('startup plant expands a MySQL-family server to its sibling databases',
       sql: sql => {
         if (sql.includes('information_schema.SCHEMATA'))
           throw new Error('ERROR 1045 (28000): Access denied')
-        return mysqlRowLines([])
+        return ''
       },
     })
     const outcome = await runLabDbPlantStartup({

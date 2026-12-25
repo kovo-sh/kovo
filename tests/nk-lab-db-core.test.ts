@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import {
   createDbPlant,
   type DbConnection,
@@ -21,14 +21,13 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import { digestDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'r5-lab-db-core-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 const signal = new AbortController().signal
-
-const firstCell = (db: DatabaseSync, sql: string): string =>
-  String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
 
 function seed(name: string, ddl: string): string {
   const file = join(root, name)
@@ -55,11 +54,12 @@ function sqlitePlant(
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
         return runFakeSqlite3Cli(argv, root, (db, sql) => {
-          if (sql.startsWith('SELECT')) return intercept(sql) ?? firstCell(db, sql)
+          if (sql.startsWith('SELECT')) return intercept(sql) ?? printedRows(db, sql)
           db.exec(sql)
           return ''
         })
       },
+      readSession: HERMETIC_READS,
     },
   )
 }
@@ -76,6 +76,10 @@ const KEY_A = '0080ff11223344556677889900aabbcc'
 const KEY_B = '0080ff11223344556677889900aabbcd'
 const ORG = 'ff00000000000000000000000000fe01'
 const ORG_2 = 'ff00000000000000000000000000fe02'
+
+const pgCatalog = DRIVERS.postgres.catalog.reads
+assert.ok(pgCatalog.kind === 'any_release')
+const pgReads = pgCatalog.reads
 
 describe('R5C-01: binary primary keys', () => {
   const ddl = `
@@ -130,15 +134,17 @@ describe('R5C-01: binary primary keys', () => {
   test('server catalogs attest the binary types; only a binary column reads as hex', () => {
     const types = "('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob')"
     for (const engine of ['mysql', 'mariadb'] as const) {
-      const d = dialectOf(engine)
-      assert.ok(d.introspection.columns.includes(`'bin', CASE WHEN c.DATA_TYPE IN ${types}`))
-      assert.equal(d.operand('`id`', 'bytes_hex'), 'LOWER(HEX(`id`))')
-      assert.equal(d.operand('`id`', 'text'), '`id`')
+      const d = DRIVERS[engine].sql
+      const { reads } = DRIVERS[engine].catalog
+      assert.ok(reads.kind === 'any_release')
+      assert.ok(reads.reads.columns.sql.includes(`WHEN c.DATA_TYPE IN ${types} THEN 'bytes_hex'`))
+      assert.equal(d.column('id', 'bytes_hex').sql, 'LOWER(HEX(`id`))')
+      assert.equal(d.column('id', 'text').sql, '`id`')
     }
-    const pg = dialectOf('postgres')
-    assert.ok(pg.introspection.columns.includes("'bin', CASE WHEN ty.typname = 'bytea'"))
-    assert.equal(pg.operand('"id"', 'bytes_hex'), `encode("id", 'hex')`)
-    assert.equal(pg.operand('"id"', 'text'), '"id"')
+    const pg = DRIVERS.postgres.sql
+    assert.ok(pgReads.columns.sql.includes("CASE WHEN ty.typname = 'bytea' THEN 'bytes_hex'"))
+    assert.equal(pg.column('id', 'bytes_hex').sql, `encode("id", 'hex')`)
+    assert.equal(pg.column('id', 'text').sql, '"id"')
   })
 
   test('a mysql read of a BINARY(16) key selects and matches its hex', async () => {
@@ -149,20 +155,22 @@ describe('R5C-01: binary primary keys', () => {
       ty,
       cls,
       len: null,
-      bin: ty === 'binary' ? 1 : 0,
+      form: ty === 'binary' ? 'bytes_hex' : 'text',
       fill: 'nullable',
     })
     const plant = createDbPlant(server('mysql'), {
       async run(argv) {
         const sql = argv.at(-1)!
         if (sql === '--version') return 'mysql  Ver 8.4.2'
-        if (/STATISTICS|REFERENCED_TABLE_NAME/.test(sql)) return '[]'
-        if (sql.includes("'PRIMARY'")) return JSON.stringify([{ t: 'docs', c: 'id', seq: 1 }])
-        if (sql.includes('information_schema'))
-          return JSON.stringify([column('id', 'binary', 'other'), column('body', 'text', 'text')])
+        const scripted = catalogAnswer('mysql', sql.replace(/^--execute=/, ''), {
+          columns: [column('id', 'binary', 'other'), column('body', 'text', 'text')],
+          primaryKeys: [{ t: 'docs', c: 'id', seq: 1 }],
+        })
+        if (scripted !== null) return scripted
         log.push(sql)
-        return JSON.stringify([{ q: 0, c0: 'one' }])
+        return rowLines([{ q: 0, c0: 'one' }])
       },
+      readSession: HERMETIC_READS,
     })
     await plant.readback({ table: 'docs', pk: KEY_A, column: 'body' }, signal)
     await plant.lookupKeys([{ table: 'docs', columns: ['body'], values: ['one'] }], signal)
@@ -187,10 +195,10 @@ const server = (engine: 'postgres' | 'mysql'): DbConnection => ({
 })
 
 describe('R5C-02 / R5C-06: the Postgres catalog', () => {
-  const catalog = dialectOf('postgres').introspection
+  const { sequences: _sequences, ...catalog } = pgReads
 
   test('all four reads span every user schema and skip partitions', () => {
-    for (const [name, sql] of Object.entries(catalog)) {
+    for (const [name, { sql }] of Object.entries(catalog)) {
       assert.ok(sql.includes("cl.relkind IN ('r', 'p') AND NOT cl.relispartition"), name)
       assert.ok(
         sql.includes("ns.nspname NOT IN ('pg_catalog', 'information_schema')"),
@@ -200,8 +208,8 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
       assert.ok(!sql.includes('table_schema = current_schema()'), name)
     }
     // A view sharing a table's name in another schema: every join is by OID, never by name.
-    assert.ok(catalog.columns.includes('cl.oid = a.attrelid'))
-    assert.ok(catalog.columns.includes('ns.oid = cl.relnamespace'))
+    assert.ok(catalog.columns.sql.includes('cl.oid = a.attrelid'))
+    assert.ok(catalog.columns.sql.includes('ns.oid = cl.relnamespace'))
   })
 
   /** Two schemas as two attached files; `public."a.b"` and `a.b` are two relations. */
@@ -232,22 +240,17 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
         const sql = argv.at(-1)!.replace(/^--command=/, '')
-        if (sql.includes('pg_index')) return '[]'
-        if (sql.includes("contype = 'f'"))
-          return JSON.stringify([
+        const scripted = catalogAnswer('postgres', sql, {
+          foreignKeys: [
             { ...fk, k: 'u', c: 'user_id', rt: 'billing.users' },
             { ...fk, k: 'a', c: 'author_id', rt: 'users' },
-          ])
-        if (sql.includes("contype = 'p'"))
-          return JSON.stringify(
-            ['users', 'public."a.b"', 'billing.users', 'billing.invoices'].map(t => ({
-              t,
-              c: 'id',
-              seq: 1,
-            })),
-          )
-        if (sql.includes('attisdropped'))
-          return JSON.stringify([
+          ],
+          primaryKeys: ['users', 'public."a.b"', 'billing.users', 'billing.invoices'].map(t => ({
+            t,
+            c: 'id',
+            seq: 1,
+          })),
+          columns: [
             ...cols('users', 'public', 'users', ['id', 'name']),
             ...cols('public."a.b"', 'public', 'a.b', ['id']),
             ...cols('billing.users', 'billing', 'users', ['id', 'name']),
@@ -257,27 +260,21 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
               'author_id',
               'memo',
             ]),
-          ])
+          ],
+        })
+        if (scripted !== null) return scripted
         const db = new DatabaseSync(':memory:')
         try {
           db.exec(`ATTACH '${pub}' AS public; ATTACH '${billing}' AS billing;`)
-          const lite = sql
-            .replace(
-              /convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g,
-              "CAST(X'$1' AS TEXT)",
-            )
-            .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-            .replaceAll('json_agg(', 'json_group_array(')
-            .replaceAll('json_build_object(', 'json_object(')
-            .replaceAll("'[]'::json", "'[]'")
-            .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-          if (lite.startsWith('SELECT')) return firstCell(db, lite)
+          const lite = sqliteOfPostgres(sql)
+          if (lite.startsWith('SELECT')) return printedRows(db, lite)
           db.exec(lite)
           return ''
         } finally {
           db.close()
         }
       },
+      readSession: HERMETIC_READS,
     }
     return { plant: createDbPlant(server('postgres'), executor), billing }
   }
@@ -286,8 +283,16 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
     const { plant } = twoSchemas('read')
     const graph = await plant.introspect(signal)
     assert.deepEqual(graph.tables.get('billing.invoices')!.foreignKeys, [
-      { column: 'user_id', target: 'in_graph', refTable: 'billing.users', refColumn: 'id' },
-      { column: 'author_id', target: 'in_graph', refTable: 'users', refColumn: 'id' },
+      {
+        target: 'in_graph',
+        refTable: 'billing.users',
+        columns: [{ column: 'user_id', refColumn: 'id' }],
+      },
+      {
+        target: 'in_graph',
+        refTable: 'users',
+        columns: [{ column: 'author_id', refColumn: 'id' }],
+      },
     ])
     const rows = await plant.scanRows(
       [
@@ -370,7 +375,7 @@ describe('R5C-06: SQLite FTS tables', () => {
 
   test('an engine before 3.37 never reads pragma_table_list and still skips virtual tables', async () => {
     const plant = sqlitePlant(foreignModule('older.db'), sql => {
-      if (sql === dialectOf('sqlite').olderCatalog!.probe) return '[{"version":"3.34.1"}]'
+      if (sql === 'SELECT json_array(sqlite_version())') return rowLines([{ version: '3.34.1' }])
       assert.ok(!sql.includes('pragma_table_list'), 'no such table before 3.37')
       return null
     })

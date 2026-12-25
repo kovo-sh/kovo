@@ -1,6 +1,6 @@
 /**
  * DJ-DBDIFF S6b: the lab DB row snapshot port over PostgreSQL finds an app schema living in a sibling catalog database
- * of the server (`POSTGRES_DB=postgres`, tables in `app_default`) and reads a 65-column row, whose JSON object never
+ * of the server (`POSTGRES_DB=postgres`, tables in `app_default`) and reads a 65-column row, whose JSON array never
  * passes more than PostgreSQL's 100 (`FUNC_MAX_ARGS`) arguments to one function. A server whose databases cannot be
  * listed refuses the capture (never a single-database guess).
  * Postgres-dialect SQL runs over node:sqlite (one file per `--dbname`), the catalog JSON answered per database.
@@ -12,9 +12,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -35,10 +38,10 @@ function maxCallArgs(sql: string): number {
       i = end
       while (sql[i + 1] === ch) i = sql.indexOf(ch, i + 2)
       if (stack.length > 0) stack.at(-1)!.empty = false
-    } else if (ch === '(') {
+    } else if (ch === '(' || ch === '[') {
       if (stack.length > 0) stack.at(-1)!.empty = false
-      stack.push({ call: /[A-Za-z_]$/.test(sql.slice(0, i)), args: 1, empty: true })
-    } else if (ch === ')') {
+      stack.push({ call: ch === '(' && /[A-Za-z_]$/.test(sql.slice(0, i)), args: 1, empty: true })
+    } else if (ch === ')' || ch === ']') {
       const top = stack.pop()!
       if (top.call && !top.empty) max = Math.max(max, top.args)
     } else if (ch === ',' && stack.length > 0) stack.at(-1)!.args++
@@ -46,20 +49,6 @@ function maxCallArgs(sql: string): number {
   }
   return max
 }
-
-/** Postgres-dialect SQL over node:sqlite; a chunked jsonb merge flattens back to one `json_object` (no arg limit). */
-const sqliteOfPostgres = (sql: string): string =>
-  sql
-    .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
-    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-    .replaceAll('json_agg((json_build_object(', 'json_agg(json_build_object(')
-    .replaceAll(')::jsonb || json_build_object(', ', ')
-    .replaceAll(')::jsonb)::json)', '))')
-    .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
-    .replaceAll('json_build_object(', 'json_object(')
-    .replaceAll("'[]'::json", "'[]'")
-    .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-    .replaceAll(' COLLATE "default"', '')
 
 interface PgServer {
   readonly files: ReadonlyMap<string, string>
@@ -90,7 +79,7 @@ function server(listFails: boolean): PgServer {
   }
 }
 
-const columnsOf = (database: string): unknown[] =>
+const columnsOf = (database: string) =>
   database === 'app_default'
     ? [
         { t: 'wide', c: 'id', ty: 'bigint', len: null, cls: 'signed_int', fill: 'engine_filled' },
@@ -108,20 +97,21 @@ function pgExec(pg: PgServer): DbPlantExecutor {
       pg.seen.push(sql)
       if (sql.includes('pg_catalog.pg_database')) {
         if (pg.listFails) throw new Error('psql: permission denied for table pg_database')
-        return JSON.stringify([...pg.files.keys()].filter(n => n !== database).map(n => ({ n })))
+        return rowLines([...pg.files.keys()].filter(n => n !== database).map(n => ({ n })))
       }
-      if (sql.includes('pg_index')) return '[]'
-      if (sql.includes("contype = 'f'")) return '[]'
-      if (sql.includes("contype = 'p'"))
-        return JSON.stringify(database === 'app_default' ? [{ t: 'wide', c: 'id', seq: 1 }] : [])
-      if (sql.includes('attisdropped')) return JSON.stringify(columnsOf(database))
+      const scripted = catalogAnswer('postgres', sql, {
+        columns: columnsOf(database),
+        primaryKeys: database === 'app_default' ? [{ t: 'wide', c: 'id', seq: 1 }] : [],
+      })
+      if (scripted !== null) return scripted
       const db = new DatabaseSync(pg.files.get(database)!)
       try {
-        return String(Object.values(db.prepare(sqliteOfPostgres(sql)).get() ?? {})[0] ?? '')
+        return printedRows(db, sqliteOfPostgres(sql))
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -133,16 +123,11 @@ const CONN: DbConnection = {
   auth: { kind: 'container_local' },
 }
 
-test('a 66-pair Postgres row object never passes more than 100 arguments to one function', () => {
-  const d = dialectOf('postgres')
-  const pairs = Array.from({ length: 66 }, (_, i) => [`c${i}`, `b."c${i}"`] as const)
-  const sql = d.jsonRows(pairs, 't AS b')
+test('a 131-cell Postgres row passes no function more than 100 arguments', () => {
+  const cells = Array.from({ length: 130 }, (_, i) => `b."c${i}"`)
+  const sql = DRIVERS.postgres.sql.streamRows(['b."q"', ...cells], 't AS b')
   assert.ok(maxCallArgs(sql) <= 100, sql)
-  for (const [k] of pairs) assert.ok(sql.includes(`'${k}', b."${k}"`), k)
-  // A row object that fits one call keeps the single `json_build_object` form.
-  const narrow = d.jsonRows(pairs.slice(0, 50), 't AS b')
-  assert.equal(maxCallArgs(narrow), 100)
-  assert.ok(!narrow.includes('jsonb'), narrow)
+  for (const cell of cells) assert.ok(sql.includes(cell), cell)
 })
 
 test('the snapshot port reads a 65-column row from the sibling catalog database of POSTGRES_DB', async () => {

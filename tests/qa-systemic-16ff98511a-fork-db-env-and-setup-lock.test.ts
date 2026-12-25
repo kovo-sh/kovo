@@ -33,6 +33,7 @@ import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -205,6 +206,7 @@ async function routerHarness(
         }
         return engine.answer(argv) ?? assert.fail(argv.join(' '))
       },
+      readSession: HERMETIC_READS,
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,

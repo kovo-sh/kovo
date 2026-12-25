@@ -35,6 +35,9 @@ import {
   custodyOrigin,
   custodySeedsOf,
 } from './helpers/planted-seed-custody.ts'
+import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const CANARY_SHAPE = /^kovo_tc_[0-9a-f]{32}$/
@@ -72,15 +75,12 @@ function sqliteExecutor(argvLog: string[][]): DbPlantExecutor {
           db.exec(sql)
           return ''
         }
-        return db
-          .prepare(sql)
-          .all()
-          .map(row => String(Object.values(row)[0]))
-          .join('\n')
+        return printedRows(db, sql)
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -127,10 +127,18 @@ describe('DbPlant over real SQLite (introspection, UPDATE-only plant, PK readbac
     const notes = graph.tables.get('notes')!
     assert.deepEqual(notes.primaryKey, ['id'])
     assert.deepEqual(
-      [...notes.foreignKeys].sort((a, b) => a.column.localeCompare(b.column)),
+      [...notes.foreignKeys].sort((a, b) => a.columns[0].column.localeCompare(b.columns[0].column)),
       [
-        { column: 'project_id', target: 'in_graph', refTable: 'projects', refColumn: 'id' },
-        { column: 'reviewer_tenant', target: 'in_graph', refTable: 'tenants', refColumn: 'id' },
+        {
+          target: 'in_graph',
+          refTable: 'projects',
+          columns: [{ column: 'project_id', refColumn: 'id' }],
+        },
+        {
+          target: 'in_graph',
+          refTable: 'tenants',
+          columns: [{ column: 'reviewer_tenant', refColumn: 'id' }],
+        },
       ],
     )
     assert.equal(notes.columns.get('body')?.declaredType, 'VARCHAR(255)')
@@ -242,7 +250,6 @@ const catalogOf = (varchar: string) => ({
     { t: 'orgs', c: 'id', seq: 1 },
     { t: 'docs', c: 'id', seq: 1 },
   ],
-  // The MySQL family also renders whether the referenced table is of this database (`in`, `rns`).
   foreignKeys: [
     { t: 'docs', k: 'docs_org_fk', seq: 1, c: 'org_id', in: 1, rns: 'app', rt: 'orgs', rc: 'id' },
   ],
@@ -265,12 +272,8 @@ function scriptedServerExecutor(
       }
       argvLog.push([...argv])
       const sql = argv.at(-1)!.replace(/^--(command|execute)=/, '')
-      if (/pg_index|information_schema\.STATISTICS/.test(sql)) return '[]'
-      if (/contype = 'f'|REFERENCED_TABLE_NAME/.test(sql))
-        return JSON.stringify(CATALOG.foreignKeys)
-      if (/contype = 'p'|PRIMARY/.test(sql)) return JSON.stringify(CATALOG.primaryKeys)
-      if (/attisdropped|information_schema\.COLUMNS/.test(sql))
-        return JSON.stringify(CATALOG.columns)
+      const scripted = catalogAnswer(engine, sql, CATALOG)
+      if (scripted !== null) return scripted
       if (sql.startsWith('UPDATE ')) {
         const hexes = [...sql.matchAll(/(?:decode\('|X')([0-9a-f]+)'/g)].map(m => m[1]!)
         title = Buffer.from(hexes[0]!, 'hex').toString('utf8')
@@ -279,11 +282,12 @@ function scriptedServerExecutor(
       const keyHex = [...sql.matchAll(/(?:decode\('|X')([0-9a-f]+)'/g)].map(m => m[1]!)[0]!
       const key = Buffer.from(keyHex, 'hex').toString('utf8')
       if (/FROM ONLY "orgs"|FROM `orgs`/.test(sql))
-        return JSON.stringify(key === '1' ? [{ q: 0, c0: '1' }] : [])
-      if (key !== 'd-1') return '[]'
-      if (/CAST\(("|`)org_id\1 AS/.test(sql)) return JSON.stringify([{ q: 0, c0: '1' }])
-      return JSON.stringify([{ q: 0, c0: title }])
+        return rowLines(key === '1' ? [{ q: 0, c0: '1' }] : [])
+      if (key !== 'd-1') return ''
+      if (/CAST\(("|`)org_id\1 AS/.test(sql)) return rowLines([{ q: 0, c0: '1' }])
+      return rowLines([{ q: 0, c0: title }])
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -317,7 +321,7 @@ describe('DbPlant server-engine argv (postgres / mysql / mariadb)', () => {
       const plant = createDbPlant(conn, scriptedServerExecutor(argvLog, conn.engine))
       const graph = await plant.introspect(signal)
       assert.deepEqual(graph.tables.get('docs')?.foreignKeys, [
-        { column: 'org_id', target: 'in_graph', refTable: 'orgs', refColumn: 'id' },
+        { target: 'in_graph', refTable: 'orgs', columns: [{ column: 'org_id', refColumn: 'id' }] },
       ])
       for (const [column, reason] of [
         ['tag', 'column_too_short'],
@@ -527,7 +531,7 @@ if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(${SHIM_EXIT})
 const db = new DatabaseSync(argv.at(-2))
 const sql = argv.at(-1)
 if (sql.startsWith('SELECT'))
-  process.stdout.write(db.prepare(sql).all().map(r => String(Object.values(r)[0])).join('\\n'))
+  for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0])
 else db.exec(sql)
 db.close()
 `,

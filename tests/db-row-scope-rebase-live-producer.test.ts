@@ -35,7 +35,8 @@ import {
   type BracketScenario,
   type Raw,
 } from './helpers/dj-dbop-bracket.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -81,11 +82,9 @@ const port = bindLabDbSnapshotPort({
   exec: {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
-      return runFakeSqlite3Cli(argv, dir, (lab, sql) => {
-        const r = lab.prepare(sql).get() as Record<string, unknown> | undefined
-        return r === undefined ? '' : String(Object.values(r)[0] ?? '')
-      })
+      return runFakeSqlite3Cli(argv, dir, printedRows)
     },
+    readSession: HERMETIC_READS,
   },
 })
 

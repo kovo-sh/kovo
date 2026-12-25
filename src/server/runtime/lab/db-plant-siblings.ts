@@ -3,61 +3,57 @@
  * `db-plant-insert.ts` sibling): the existing rows of a table under an owner row (a 1:1 table's held row, the sibling a
  * fresh row copies its app-valid cells from), each in batched read rounds.
  */
-import type { DbInsertRequest } from './db-plant.ts'
+import type { DbGraphForeignKey, DbInsertRequest, DbRowKey } from './db-plant.ts'
+import { DbPlantProtocolError, mapNonEmpty } from './db-engine/stream.ts'
 import type { InsertOwnedHost } from './db-plant-insert.ts'
 import {
   cellReader,
-  companionsHeld,
-  DbPlantProtocolError,
-  type DbRowFk,
-  rowFksOf,
+  keyedSpec,
   scopeVerdict,
   type SelectSpec,
+  fksTo,
   singlePkOf,
   walkClosures,
 } from './db-plant-reads.ts'
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
+const referencedColumns = (fks: readonly DbGraphForeignKey[]): string[] => [
+  ...new Set(fks.flatMap(f => f.columns.map(c => c.refColumn))),
+]
+
 /**
  * Per want, the primary keys (sorted by text) of the existing rows of its table that reference the owner row through
- * one of `fks` (each an FK to the owner's table; a composite one with a NULL component references nothing). Two batched read rounds: the owner rows' referenced values, then the
- * referencing rows.
+ * one of `fks` (each an FK to the owner's table, matched by its whole tuple). Two batched read rounds: the owner rows'
+ * referenced values, then the referencing rows.
  */
 export async function referencingRows(
   host: InsertOwnedHost,
   wants: readonly {
     readonly req: DbInsertRequest
     readonly ownerPk: string
-    readonly fks: readonly DbRowFk[]
+    readonly fks: readonly DbGraphForeignKey[]
   }[],
   signal: AbortSignal,
 ): Promise<string[][]> {
   const { graph } = host
   const asked = wants.flatMap((w, at) => (w.fks.length > 0 ? [{ ...w, at }] : []))
   const ownerCells = await host.read(
-    asked.map(({ req, ownerPk, fks }) => ({
-      table: req.owner.table,
-      keyColumns: [ownerPk],
-      keys: [req.owner.pk],
-      columns: fks.map(f => f.refColumn),
-      match: 'exact',
-    })),
+    asked.map(({ req, ownerPk, fks }) =>
+      keyedSpec(req.owner.table, [[ownerPk, req.owner.pk]], referencedColumns(fks)),
+    ),
     signal,
   )
-  const probes: { at: number; fk: DbRowFk; spec: SelectSpec }[] = []
+  const probes: { at: number; spec: SelectSpec }[] = []
   for (const [k, { at, req, fks }] of asked.entries()) {
     const owner = ownerCells[k]!
     if (owner.length !== 1) continue
-    for (const [j, fk] of fks.entries()) {
-      const columns = [singlePkOf(graph, req.table)!, ...fk.companions.map(c => c.column)]
-      const key = owner[0]![j]
-      if (key === null || key === undefined) continue
-      probes.push({
-        at,
-        fk,
-        spec: { table: req.table, keyColumns: [fk.column], keys: [key], columns, match: 'exact' },
-      })
+    const cell = cellReader(referencedColumns(fks), owner[0]!)
+    for (const { columns } of fks) {
+      // A row holding a NULL component is referenced by nothing.
+      if (columns.some(c => cell(c.refColumn) === null)) continue
+      const key: DbRowKey = mapNonEmpty(columns, c => [c.column, cell(c.refColumn)!] as const)
+      probes.push({ at, spec: keyedSpec(req.table, key, [singlePkOf(graph, req.table)!]) })
     }
   }
   const found = await host.read(
@@ -65,14 +61,13 @@ export async function referencingRows(
     signal,
   )
   const keys = wants.map(() => new Set<string>())
-  for (const [k, { at, fk, spec }] of probes.entries())
-    for (const row of found[k]!) {
-      const [key] = row
+  for (const [k, { at, spec }] of probes.entries())
+    for (const [key] of found[k]!) {
       if (key === null || key === undefined)
         throw new DbPlantProtocolError(
           `referencing ${spec.table}: a matched row has a NULL primary key`,
         )
-      if (companionsHeld(fk, cellReader(spec.columns, row))) keys[at]!.add(key)
+      keys[at]!.add(key)
     }
   return keys.map(c => [...c].sort(byText))
 }
@@ -93,9 +88,7 @@ export async function siblingRows(
     host,
     wants.map(w => ({
       ...w,
-      fks: rowFksOf(graph, graph.tables.get(w.req.table)!).filter(
-        f => f.refTable === w.req.owner.table,
-      ),
+      fks: fksTo(graph.tables.get(w.req.table)!, w.req.owner.table),
     })),
     signal,
   )

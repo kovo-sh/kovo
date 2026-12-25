@@ -50,8 +50,9 @@ import { bindProberIdentityPort } from '../../src/server/verify/fact-log-prober-
 import type { captureTenancyCanarySnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
-import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
+import { HERMETIC_READS } from './hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -147,10 +148,10 @@ function sqliteExecutor(latencyMs: number): DbPlantExecutor {
       // An aborted engine call is killed, as a real `docker exec` client is.
       if (latencyMs > 0) await delay(latencyMs, undefined, { signal })
       return runFakeSqlite3Cli(argv, dir, (db, sql) => {
-        const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        return printedRows(db, sql)
       })
     },
+    readSession: HERMETIC_READS,
   }
 }
 

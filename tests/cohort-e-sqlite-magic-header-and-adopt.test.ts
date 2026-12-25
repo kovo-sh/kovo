@@ -21,6 +21,7 @@ import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.
 import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { runSqliteAuto } from './helpers/db-plant-adopt-sqlite-harness.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -58,6 +59,7 @@ describe('1. magic-header SQLite discovery', () => {
         assert.equal(argv[2], 'find')
         return execFileSync('find', argv.slice(3), { encoding: 'utf8' })
       },
+      readSession: HERMETIC_READS,
     }
     const found = await discoverSqliteFiles(
       { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
@@ -81,6 +83,7 @@ describe('2. zero inspected databases fail closed', () => {
         if (argv[2] === 'find') return ''
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
+      readSession: HERMETIC_READS,
     }
     const outcome = await runLabSeedAdoption({
       exec,

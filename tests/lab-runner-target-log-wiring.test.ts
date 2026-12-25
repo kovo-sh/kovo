@@ -18,6 +18,7 @@ import {
   createTargetLogReader,
   discoverTargetLogFacts,
 } from '../src/server/runtime/lab/target-log-reader.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
 after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
@@ -125,6 +126,7 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
           return 'null'
         throw new Error(`unexpected argv ${argv.join(' ')}`)
       },
+      readSession: HERMETIC_READS,
     }
     const facts = await discoverTargetLogFacts(
       exec,

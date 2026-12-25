@@ -31,6 +31,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { fromTest } from './helpers/disposable.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN = 'run-ro-clone'
 const NETWORK = 'app-a_default'
@@ -67,7 +68,11 @@ function harness(t: TestContext, mountArgs: readonly string[]) {
     stateDir: scratch(t),
     ownerPid: process.pid,
   })
-  const io = { docker, exec: { run: (argv: readonly string[]) => docker([...argv]) }, supervisor }
+  const io = {
+    docker,
+    exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
+    supervisor,
+  }
   const input = {
     ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
     primaryMounts: readableMountsOfArgs(mountArgs),

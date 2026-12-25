@@ -9,6 +9,7 @@ import { describe, it } from 'node:test'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { parseNetworkInspectContainers } from '../src/server/runtime/lab/lab-network-inspect.ts'
 import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN_ID = 'run-codec-a'
 const NETWORK = 'app-a_default'
@@ -139,7 +140,10 @@ describe('parseNetworkInspectContainers', () => {
 describe('lab sensors over both engines', () => {
   for (const engine of ['docker', 'podman'] as const) {
     it(`${engine}: fork peers bridge only the run relay and refuse the unlabelled sibling`, async () => {
-      const exec = { run: engineCli(engine, containersJson(engine, HOSTS)) }
+      const exec = {
+        run: engineCli(engine, containersJson(engine, HOSTS)),
+        readSession: HERMETIC_READS,
+      }
       for (const networkName of [NETWORK, NETWORK_ID]) {
         const attested = await attestPgForkPeers(exec, {
           runId: RUN_ID,
@@ -160,7 +164,7 @@ describe('lab sensors over both engines', () => {
     it(`${engine}: a member map without names is backfilled from each container's own inspect`, async () => {
       const nameless = JSON.stringify(Object.fromEntries(HOSTS.map(h => [h.id, {}])))
       const attested = await attestPgForkPeers(
-        { run: engineCli(engine, nameless) },
+        { run: engineCli(engine, nameless), readSession: HERMETIC_READS },
         {
           runId: RUN_ID,
           networkName: NETWORK,
@@ -200,7 +204,7 @@ describe('lab sensors over both engines', () => {
     const docker = engineCli('podman', JSON.stringify({ [RELAY.id]: { interfaces: 'eth0' } }))
     await assert.rejects(
       attestPgForkPeers(
-        { run: docker },
+        { run: docker, readSession: HERMETIC_READS },
         {
           runId: RUN_ID,
           networkName: NETWORK,

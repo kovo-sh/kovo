@@ -21,10 +21,11 @@ import type { DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.t
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -97,9 +98,9 @@ const forkDbPortOf = (files: readonly string[]) =>
     exec: {
       run: async argv =>
         runFakeSqlite3Cli(argv, dir, (db, sql) => {
-          const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-          return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+          return printedRows(db, sql)
         }),
+      readSession: HERMETIC_READS,
     },
     connections: async () => ({
       conns: files.map((file, i) => ({

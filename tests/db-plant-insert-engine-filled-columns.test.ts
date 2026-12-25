@@ -22,6 +22,9 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, sqliteOfPostgres } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -78,17 +81,6 @@ const CATALOG = {
   foreignKeys: [{ t: 'docs', k: 'user_fk', seq: 1, c: 'user_id', rt: 'users', rc: 'id' }],
 }
 
-/** Postgres-dialect SQL over node:sqlite (hex text literals, JSON aggregation, collations). */
-const sqliteOfPostgres = (sql: string): string =>
-  sql
-    .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
-    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-    .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
-    .replaceAll('json_build_object(', 'json_object(')
-    .replaceAll("'[]'::json", "'[]'")
-    .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-    .replaceAll(' COLLATE "default"', '')
-
 function pgExec(file: string, statements: string[]): DbPlantExecutor {
   return {
     async run(argv) {
@@ -98,10 +90,8 @@ function pgExec(file: string, statements: string[]): DbPlantExecutor {
         return JSON.stringify(['/lab-db-1', ['POSTGRES_USER=app', 'POSTGRES_DB=app'], '/'])
       assert.ok(argv.includes('psql'), JSON.stringify(argv))
       const sql = argv.at(-1)!.replace(/^--command=/, '')
-      if (sql.includes('pg_index')) return '[]'
-      if (sql.includes("contype = 'f'")) return JSON.stringify(CATALOG.foreignKeys)
-      if (sql.includes("contype = 'p'")) return JSON.stringify(CATALOG.primaryKeys)
-      if (sql.includes('attisdropped')) return JSON.stringify(CATALOG.columns)
+      const scripted = catalogAnswer('postgres', sql, CATALOG)
+      if (scripted !== null) return scripted
       const db = new DatabaseSync(file)
       try {
         const lite = sqliteOfPostgres(sql)
@@ -110,11 +100,12 @@ function pgExec(file: string, statements: string[]): DbPlantExecutor {
           db.exec(lite)
           return ''
         }
-        return String(Object.values(db.prepare(lite).get() ?? {})[0] ?? '')
+        return printedRows(db, lite)
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -170,11 +161,12 @@ describe('DbPlant.insertOwned engine-filled columns', () => {
         assertSandboxRuleArgv(argv, 'lab')
         const db = new DatabaseSync(argv.at(-2)!)
         try {
-          return String(Object.values(db.prepare(argv.at(-1)!).get() ?? {})[0] ?? '')
+          return printedRows(db, argv.at(-1)!)
         } finally {
           db.close()
         }
       },
+      readSession: HERMETIC_READS,
     })
     const docs = (await plant.introspect(signal)).tables.get('docs')!
     const fills = Object.fromEntries([...docs.columns].map(([name, c]) => [name, c.fill]))

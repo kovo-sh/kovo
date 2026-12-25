@@ -23,7 +23,8 @@ import {
 import { mintFormattedCanary } from '../src/server/runtime/lab/db-plant-insert.ts'
 import { formattedCanaryFormatOf } from '../src/server/kernel/support/formatted-canary-custody.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-typed-'))
@@ -37,13 +38,10 @@ const sqliteExecutor: DbPlantExecutor = {
         db.exec(sql)
         return ''
       }
-      return db
-        .prepare(sql)
-        .all()
-        .map(row => String(Object.values(row)[0]))
-        .join('\n')
+      return printedRows(db, sql)
     })
   },
+  readSession: HERMETIC_READS,
 }
 
 let seq = 0

@@ -36,6 +36,8 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -87,6 +89,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         assert.equal(argv[2], 'find')
         return realFind(argv)
       },
+      readSession: HERMETIC_READS,
     }
     const found = await discoverSqliteFiles(
       { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
@@ -125,6 +128,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         assertSandboxRuleArgv(argv, 'lab')
         return out
       },
+      readSession: HERMETIC_READS,
     }
     const found = await discoverSqliteFiles(
       { id: 'ctr-app', workdir: root, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
@@ -155,6 +159,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         assert.ok(argv.includes('od'))
         return realFind(argv)
       },
+      readSession: HERMETIC_READS,
     }
     const found = await discoverSqliteFiles(
       { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
@@ -175,6 +180,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         if (argv[2] === 'id') return '0\n'
         throw new Error("find: '/srv/app/private': Permission denied")
       },
+      readSession: HERMETIC_READS,
     }
     const found = await discoverSqliteFiles(
       { id: 'ctr-app', workdir: '/srv/app', mounts: [], ram: { tmpfs: [], shm: 'absent' } },
@@ -213,6 +219,7 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
         if (argv[2] === 'od') return SQLITE_HEX
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
+      readSession: HERMETIC_READS,
     }
     return { exec, peak: () => peak }
   }
@@ -303,12 +310,12 @@ function sqliteExecutor(): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
       try {
-        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        return printedRows(db, argv.at(-1)!)
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 

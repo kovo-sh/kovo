@@ -54,9 +54,8 @@ import {
   type DbSnapshotReadOutcome,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
-import { redactSecrets } from './lab-db-anchor.ts'
+import { expandServerSiblingDatabases, redactSecrets } from './lab-db-anchor.ts'
 import type { KovoLabDbDiscovery } from './lab-db-scope-kovo.ts'
-import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import { sharedWork } from './until-aborted.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */

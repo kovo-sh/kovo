@@ -506,7 +506,10 @@ export abstract class LabRunnerBase {
     const reaped = this.supervisor.ensureStartupRecovery(storage, options)
     await Promise.allSettled([reaped]) // its failure is the caller's, after the DB servers got their settings back
     await recoverSqlLogArms(
-      { run: (argv, signal) => this.docker([...argv], signal) },
+      {
+        run: (argv, signal) => this.docker([...argv], signal),
+        readSession: { kind: 'startup_one_shot' },
+      },
       this.stateDir,
     )
     return reaped

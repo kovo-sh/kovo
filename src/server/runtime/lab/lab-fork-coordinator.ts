@@ -462,7 +462,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   async #survey(
     runId: string,
     { live, pg, facts }: ReadyStart<Facts>,
-    exec: Pick<DbPlantExecutor, 'run'>,
+    exec: DbPlantExecutor,
     signal: AbortSignal,
   ): Promise<S0Finding> {
     const key = this.#adapter.keyOf(runId)

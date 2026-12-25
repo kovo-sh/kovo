@@ -56,6 +56,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const execFileAsync = promisify(execFile)
 const MIB = 1024 * 1024
@@ -274,7 +275,7 @@ test('an aborted network create leaves the bridge ledgered and its block claimed
     stateDir: scratchDir(t),
     ownerPid: process.pid,
   })
-  const io = { docker, exec: { run: async () => '' }, supervisor }
+  const io = { docker, exec: { run: async () => '', readSession: HERMETIC_READS }, supervisor }
   const ledger: ForkLedger = { runId: 'run-abort', created: [] }
   await assert.rejects(
     startForkIsolation(

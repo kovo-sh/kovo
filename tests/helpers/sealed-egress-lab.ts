@@ -28,6 +28,7 @@ import { hostname, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import type { TestContext } from 'node:test'
+import { HERMETIC_READS } from './hermetic-db-reads.ts'
 import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { DOCKER_SHIM, shimArgv, shimReply } from './process-container-shim.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './quirk-kit/quirks-wire.ts'
@@ -472,6 +473,7 @@ export interface DockerShim {
   readonly env: NodeJS.ProcessEnv
   /** Run `docker <argv>` as a real child: resolves its stdout, rejects with its stderr on a non-zero exit. */
   run(argv: readonly string[], signal: AbortSignal): Promise<string>
+  readonly readSession: typeof HERMETIC_READS
   /** Every argv the shim was called with, in order (a trial container spawn would show as `run` / `create`). */
   calls(): readonly (readonly string[])[]
   setFault(fault: ShimFault): void
@@ -530,6 +532,7 @@ export function dockerShim(t: Teardown, topology: ShimTopology): DockerShim {
         throw new Error(`Docker command failed (${argv[0]}): ${out.stderr.trim()}`)
       return out.stdout
     },
+    readSession: HERMETIC_READS,
     calls: () => [...calls],
     setFault: fault => void (state = { ...state, fault }),
     setTopology: next => void (state = { ...state, topology: next }),

@@ -1,5 +1,5 @@
 /**
- * The lab DB catalog names exactly what the engine's own one does (`db-plant-dialects.ts`, `db-plant-schema-graph.ts`).
+ * The lab DB catalog names exactly what the engine's own one does (`db-engine/driver.ts`, `db-plant-schema-graph.ts`).
  * Rung 1, hermetic, `$0`, < 5s. The scripted server catalog rows are the ones live engines answered to these very
  * statements (postgres 16 / 18, mysql 8.0, mariadb 11.4), cut to the tables under test.
  *
@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { type DbCatalogReads, DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import {
   insertInto,
   readFrom,
@@ -34,14 +34,13 @@ import { captureDbScopeSnapshot } from '../src/server/runtime/lab/db-row-snapsho
 import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, catalogRows, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'lab-db-catalog-truth-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 const signal = new AbortController().signal
-
-const firstCell = (db: DatabaseSync, sql: string): string =>
-  String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
 
 function edit(file: string, sql: string): void {
   const db = new DatabaseSync(file, { enableForeignKeyConstraints: false })
@@ -62,11 +61,12 @@ function sqliteLab(
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
         return runFakeSqlite3Cli(argv, root, (db, sql) => {
-          if (sql.startsWith('SELECT')) return intercept(sql) ?? firstCell(db, sql)
+          if (sql.startsWith('SELECT')) return intercept(sql) ?? printedRows(db, sql)
           db.exec(sql)
           return ''
         })
       },
+      readSession: HERMETIC_READS,
     },
   )
   return { plant, file }
@@ -77,6 +77,12 @@ const digestOf = async (plant: DbPlant): Promise<string> => {
   const out = await digestDbScope([{ plantIndex: 0, plant, graph }], signal)
   assert.ok(out.kind === 'attested', JSON.stringify(out))
   return out.digest
+}
+
+function serverReads(engine: 'postgres' | 'mysql' | 'mariadb'): DbCatalogReads {
+  const { reads } = DRIVERS[engine].catalog
+  assert.ok(reads.kind === 'any_release')
+  return reads.reads
 }
 
 const PERSONAS = [
@@ -137,13 +143,13 @@ describe('G1: a digest tells every storage class apart', () => {
     const row = { t: 't', ty: 'x', len: null, cls: 'other', fill: 'nullable' }
     for (const engine of ['postgres', 'mysql', 'mariadb'] as const) {
       const columns = [
-        { ...row, c: 'raw', bin: 1 },
-        { ...row, c: 'plain', bin: 0 },
+        { ...row, c: 'raw', form: 'bytes_hex' },
+        { ...row, c: 'plain', form: 'text' },
       ]
-      const t = buildSchemaGraph(engine, columns, [], [], []).tables.get('t')!
+      const t = buildSchemaGraph(engine, catalogRows(engine, { columns })).tables.get('t')!
       assert.equal(t.columns.get('raw')!.form, 'bytes_hex')
       assert.equal(t.columns.get('plain')!.form, 'text')
-      assert.throws(() => dialectOf(engine).operand('c', 'by_storage_class'), /no per-cell/)
+      assert.throws(() => DRIVERS[engine].sql.column('c', 'by_storage_class'), /no per-cell/)
     }
   })
 })
@@ -163,7 +169,7 @@ const pgColumn = (t: string, c: string, more: Readonly<Record<string, unknown>> 
     denied: 0,
     c,
     ...typed,
-    bin: 0,
+    form: 'text',
     len: null,
     fill: 'nullable',
     ...more,
@@ -189,13 +195,14 @@ function pgGraph(denied: 0 | 1): DbSchemaGraph {
     { ...fk, t: 'audit.seen', k: 'seen_user_id_fkey', c: 'user_id', rt: 'users' },
   ]
   const keys = ['users', 'audit.log', 'audit.seen'].map(pgKey)
-  const unique = [{ t: 'audit.log', k: 'log_body_key', seq: 1, c: 'body' }]
-  return buildSchemaGraph('postgres', columns, keys, foreignKeys, unique)
+  const uniqueKeys = [{ t: 'audit.log', k: 'log_body_key', seq: 1, c: 'body' }]
+  const catalog = { columns, primaryKeys: keys, foreignKeys, uniqueKeys }
+  return buildSchemaGraph('postgres', catalogRows('postgres', catalog))
 }
 
 describe('G2: the Postgres catalog', () => {
   test('columns come from pg_attribute, domains unwrapped, lengths of bpchar / varchar alone', () => {
-    const { columns } = dialectOf('postgres').introspection
+    const columns = serverReads('postgres').columns.sql
     assert.ok(!columns.includes('information_schema.'), 'no privilege-filtered view')
     assert.ok(columns.includes('a.attnum > 0 AND NOT a.attisdropped'))
     assert.ok(columns.includes("has_column_privilege(cl.oid, a.attnum, 'SELECT')"))
@@ -209,7 +216,11 @@ describe('G2: the Postgres catalog', () => {
     assert.deepEqual([...graph.unreadableTables].sort(), ['audit.log', 'audit.seen'])
     const users = graph.tables.get('users')!
     assert.deepEqual(users.foreignKeys, [
-      { column: 'log_id', target: 'outside_graph', refTable: 'audit.log', refColumn: 'id' },
+      {
+        target: 'outside_graph',
+        refTable: 'audit.log',
+        columns: [{ column: 'log_id', refColumn: 'id' }],
+      },
     ])
     assert.deepEqual(users.unreadableReferrers, ['audit.seen'])
     assert.deepEqual(walkableFksOf(graph, users), [])
@@ -232,15 +243,16 @@ describe('G2: the Postgres catalog', () => {
   })
 
   test('a constraint of a table with no column row never conjures a table', () => {
-    const graph = buildSchemaGraph('postgres', [pgColumn('users', 'id')], [pgKey('ghost')], [], [])
+    const catalog = { columns: [pgColumn('users', 'id')], primaryKeys: [pgKey('ghost')] }
+    const graph = buildSchemaGraph('postgres', catalogRows('postgres', catalog))
     assert.deepEqual([...graph.tables.keys()], ['users'])
     assert.deepEqual([...graph.unreadableTables], ['ghost'])
   })
 
   test('a plain table is read ONLY for its own rows; a partitioned one and an INSERT never are', () => {
     const columns = [pgColumn('billing.items', 'id'), pgColumn('events', 'id', { part: 1 })]
-    const graph = buildSchemaGraph('postgres', columns, [], [], [])
-    const d = dialectOf('postgres')
+    const graph = buildSchemaGraph('postgres', catalogRows('postgres', { columns }))
+    const d = DRIVERS.postgres.sql
     assert.equal(readFrom(d, graph, 'billing.items'), 'ONLY "billing"."items"')
     assert.equal(insertInto(d, graph, 'billing.items'), '"billing"."items"')
     assert.equal(readFrom(d, graph, 'events'), '"public"."events"')
@@ -261,15 +273,17 @@ describe('G2: the Postgres catalog', () => {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
         const sql = argv.at(-1)!.replace(/^--command=/, '')
-        if (sql.includes('attisdropped'))
-          return JSON.stringify([pgColumn('items', 'id'), pgColumn('items', 'memo')])
-        if (sql.includes("contype = 'p'")) return JSON.stringify([pgKey('items')])
-        if (sql.includes('pg_catalog')) return '[]'
+        const scripted = catalogAnswer('postgres', sql, {
+          columns: [pgColumn('items', 'id'), pgColumn('items', 'memo')],
+          primaryKeys: [pgKey('items')],
+        })
+        if (scripted !== null) return scripted
         log.push(sql)
-        if (!sql.startsWith('UPDATE')) return JSON.stringify([{ q: 0, c0: memo }])
+        if (!sql.startsWith('UPDATE')) return rowLines([{ q: 0, c0: memo }])
         memo = Buffer.from(/decode\('([0-9a-f]+)'/.exec(sql)![1]!, 'hex').toString('utf8')
         return ''
       },
+      readSession: HERMETIC_READS,
     })
     const cell = { table: 'items', pk: '1', column: 'memo' }
     const out = await plant.plant({ cell, scope: { kind: 'intra_tenant' } }, signal)
@@ -291,12 +305,14 @@ describe('G2: a claim over every row refuses while a table is unreadable', () =>
     INSERT INTO shares VALUES (31, 21);`
   /** The live catalog with every column of `shares` hidden: its constraints alone name it. */
   const hideShares = (sql: string): string | null => {
-    if (sql !== dialectOf('sqlite').introspection.columns) return null
+    const { reads } = DRIVERS.sqlite.catalog
+    assert.ok(reads.kind === 'by_release')
+    if (sql !== reads.readsOf('3.54.0').columns.sql) return null
     const db = new DatabaseSync(':memory:')
     try {
       db.exec(ddl)
-      const rows = JSON.parse(firstCell(db, sql)) as { t: string }[]
-      return JSON.stringify(rows.filter(r => r.t !== 'shares'))
+      const lines = printedRows(db, sql).split('\n')
+      return lines.filter(line => !line.startsWith('["shares"')).join('\n')
     } finally {
       db.close()
     }
@@ -334,7 +350,7 @@ describe('G2: a claim over every row refuses while a table is unreadable', () =>
 
 describe('G3: a MySQL-family foreign key into another database', () => {
   const column = (t: string, c: string) => ({
-    ...{ t, c, ty: 'int', bin: 0, len: null, cls: 'signed_int' },
+    ...{ t, c, ty: 'int', len: null, cls: 'signed_int' },
     fill: c === 'id' ? 'required' : 'nullable',
   })
   const columns = [column('orders', 'id'), column('orders', 'user_id'), column('users', 'id')]
@@ -344,7 +360,8 @@ describe('G3: a MySQL-family foreign key into another database', () => {
   ]
   const graphOf = (engine: 'mysql' | 'mariadb', inside: 0 | 1, rns: string) => {
     const fk = { t: 'orders', k: 'x', seq: 1, c: 'user_id', in: inside, rns, rt: 'users', rc: 'id' }
-    return buildSchemaGraph(engine, columns, keys, [fk], [])
+    const catalog = { columns, primaryKeys: keys, foreignKeys: [fk] }
+    return buildSchemaGraph(engine, catalogRows(engine, catalog))
   }
 
   for (const engine of ['mysql', 'mariadb'] as const) {
@@ -353,10 +370,9 @@ describe('G3: a MySQL-family foreign key into another database', () => {
       const orders = graph.tables.get('orders')!
       assert.deepEqual(orders.foreignKeys, [
         {
-          column: 'user_id',
           target: 'outside_graph',
           refTable: '`auth`.`users`',
-          refColumn: 'id',
+          columns: [{ column: 'user_id', refColumn: 'id' }],
         },
       ])
       assert.deepEqual(walkableFksOf(graph, orders), [])
@@ -372,12 +388,13 @@ describe('G3: a MySQL-family foreign key into another database', () => {
     })
 
     test(`${engine}: the server itself compares the schemas; a row without its verdict throws`, () => {
-      const { foreignKeys } = dialectOf(engine).introspection
-      assert.ok(foreignKeys.includes('CASE WHEN REFERENCED_TABLE_SCHEMA = TABLE_SCHEMA THEN 1'))
-      const bare = { t: 'orders', k: 'x', seq: 1, c: 'user_id', rt: 'users', rc: 'id' }
+      const { sql } = serverReads(engine).foreignKeys
+      assert.ok(sql.includes('CASE WHEN REFERENCED_TABLE_SCHEMA = TABLE_SCHEMA THEN 1'))
+      const fk = { t: 'orders', k: 'x', seq: 1, c: 'user_id', in: null, rt: 'users', rc: 'id' }
+      const bare = catalogRows(engine, { columns, primaryKeys: keys, foreignKeys: [fk] })
       assert.throws(
-        () => buildSchemaGraph(engine, columns, keys, [bare], []),
-        /foreignKeys\.in: expected an integer/,
+        () => buildSchemaGraph(engine, bare),
+        /foreignKeys\.in: expected text, got NULL/,
       )
     })
   }
@@ -396,10 +413,14 @@ describe('G3: a SQLite foreign key in any case', () => {
     const { plant } = sqliteLab(ddl)
     const { tables } = await plant.introspect(signal)
     assert.deepEqual(tables.get('Users')!.foreignKeys, [
-      { column: 'tenant_id', target: 'in_graph', refTable: 'Tenants', refColumn: 'Id' },
+      {
+        target: 'in_graph',
+        refTable: 'Tenants',
+        columns: [{ column: 'tenant_id', refColumn: 'Id' }],
+      },
     ])
     assert.deepEqual(tables.get('notes')!.foreignKeys, [
-      { column: 'user_id', target: 'in_graph', refTable: 'Users', refColumn: 'id' },
+      { target: 'in_graph', refTable: 'Users', columns: [{ column: 'user_id', refColumn: 'id' }] },
     ])
     assert.equal((await frontierOf(plant, 'notes', '21')).custody.kind, 'owned')
     assert.equal((await frontierOf(plant, 'notes', '22')).custody.kind, 'unowned')
@@ -413,7 +434,7 @@ describe('G3: a SQLite foreign key in any case', () => {
     assert.deepEqual(
       tables
         .get('a')!
-        .foreignKeys.map(f => [f.column, f.target, f.refTable])
+        .foreignKeys.map(f => [f.columns[0].column, f.target, f.refTable])
         .sort(),
       [
         ['x', 'outside_graph', 'é'],
@@ -427,7 +448,7 @@ describe('the SQLite release picks its catalog', () => {
   const answered = async (version: string): Promise<boolean> => {
     let listed = false
     const { plant } = sqliteLab('CREATE TABLE t (id INTEGER PRIMARY KEY);', sql => {
-      if (sql === dialectOf('sqlite').olderCatalog!.probe) return JSON.stringify([{ version }])
+      if (sql === 'SELECT json_array(sqlite_version())') return rowLines([{ version }])
       listed ||= sql.includes('pragma_table_list')
       return null
     })

@@ -10,7 +10,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
+import { decodeStreamQuery } from '../src/server/runtime/lab/db-engine/stream.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 const MARKER = 'kovo_tc_7c1e9a4b2d6f8e0a3c5b7d9f1e2a4c6b'
 const HEX = Buffer.from(MARKER).toString('hex')
@@ -24,9 +26,10 @@ describe('sqlite declared-type value class', () => {
         'seen datetime_text, born date_text, at TIME, body TEXT, title VARCHAR(80), doc JSON, ' +
         'meta json_text, flag BOOLEAN)',
     )
-    const rows = JSON.parse(
-      String(Object.values(db.prepare(dialectOf('sqlite').introspection.columns).get()!)[0]),
-    ) as { c: string; cls: string }[]
+    const { reads } = DRIVERS.sqlite.catalog
+    assert.ok(reads.kind === 'by_release')
+    const { columns } = reads.readsOf('3.54.0')
+    const rows = decodeStreamQuery(columns, printedRows(db, columns.sql), 'columns')
     db.close()
     assert.deepEqual(Object.fromEntries(rows.map(r => [r.c, r.cls])), {
       id: 'signed_int',
@@ -44,11 +47,12 @@ describe('sqlite declared-type value class', () => {
 })
 
 describe('postgres comparisons pin the column side to COLLATE "C"', () => {
-  const pg = dialectOf('postgres')
+  const pg = DRIVERS.postgres.sql
   // A `text` and a `jsonb` column render identically: the cast to text, then the explicit binary collation.
-  for (const col of ['"body"', '"data"'])
-    test(`${col}: equals and contains`, () => {
-      const binary = `CAST(${col} AS text) COLLATE "C"`
+  for (const name of ['body', 'data'])
+    test(`${name}: equals and contains`, () => {
+      const col = pg.column(name, 'text')
+      const binary = `CAST("${name}" AS text) COLLATE "C"`
       assert.equal(pg.equals(col, MARKER), `${binary} = ${PG_MARKER}`)
       assert.equal(pg.contains(col, MARKER), `strpos(${binary}, ${PG_MARKER}) > 0`)
       for (const sql of [pg.equals(col, MARKER), pg.contains(col, MARKER)])

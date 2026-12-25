@@ -13,13 +13,11 @@ import { after, describe, it } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable, type DisposableChild } from '../src/server/runtime/disposable-handles.ts'
+import { DRIVERS, type ResolvedClient } from '../src/server/runtime/lab/db-engine/driver.ts'
 import {
-  persistentReadArgv,
-  persistentReadFrame,
   type DbReadSessionSpawner,
+  sqlRunner,
 } from '../src/server/runtime/lab/db-plant-read-session.ts'
-import { sqliteSessionArgv } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
-import { sqlRunner } from '../src/server/runtime/lab/db-plant-sql-client.ts'
 import { type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
@@ -151,27 +149,28 @@ describe('G10 persistent read session', () => {
         auth: { kind: 'container_local' },
       },
     ]
-    const bin = (conn: DbConnection): string => (conn.engine === 'postgres' ? 'psql' : conn.engine)
+    const argvOf = (conn: DbConnection, client: ResolvedClient): string[] =>
+      DRIVERS[conn.engine].wire.argv(conn, client, { kind: 'session' })
+    const servers = conns.map(conn =>
+      argvOf(
+        conn,
+        conn.engine === 'postgres' ? { kind: 'psql' } : { kind: 'mysql_family', bin: conn.engine },
+      ),
+    )
     const file = { engine: 'sqlite', container: 'app-c', file: '/data/app.db' } as const
     const sqlite = (
       [{ kind: 'sqlite3_cli' }, { kind: 'python3_stdlib' }, { kind: 'node_sqlite' }] as const
-    ).map(client => sqliteSessionArgv(file, client))
-    for (const argv of [...conns.map(conn => persistentReadArgv(conn, bin(conn))), ...sqlite]) {
+    ).map(client => argvOf(file, client))
+    for (const argv of [...servers, ...sqlite]) {
       assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'exec')
       assert.deepEqual(argv.slice(0, 2), ['exec', '-i'])
     }
     assert.ok(sqlite[0]!.includes('-readonly'))
-    const helper = sqliteSessionArgv(file, { kind: 'helper_container', user: '1000:1000' })
+    const helper = argvOf(file, { kind: 'helper_container', user: '1000:1000' })
     assert.equal(assertSandboxRuleArgv(helper, 'lab'), 'run')
     assert.deepEqual(helper.slice(0, 3), ['run', '-i', '--rm'])
-    assert.ok(persistentReadArgv(conns[0]!, bin(conns[0]!)).includes('PGPASSWORD=pw'))
-    assert.ok(persistentReadArgv(conns[2]!, bin(conns[2]!)).includes('MYSQL_PWD=p'))
-    assert.equal(persistentReadFrame('postgres', 'SELECT 1;  ', 'S'), 'SELECT 1\n;\n\\echo S\n')
-    assert.equal(
-      persistentReadFrame('mysql', 'SELECT 1 -- c', 'S'),
-      "SELECT 1 -- c\n;\nSELECT 'S';\n",
-    )
-    assert.equal(persistentReadFrame('sqlite', 'SELECT 1', 'S'), 'SELECT 1\n;\n.print S\n')
+    assert.ok(servers[0]!.includes('PGPASSWORD=pw'))
+    assert.ok(servers[2]!.includes('MYSQL_PWD=p'))
   })
 
   it('queued abort keeps the session; in-flight abort and SQL errors kill and respawn', async () => {

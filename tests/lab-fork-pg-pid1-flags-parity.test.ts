@@ -29,6 +29,7 @@ import {
   PG_FORK_ENGINE_CONFIG_FILE,
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const NETWORK = 'app-a_default'
 const SERVER = { container: 'app-a-db-1', aliases: ['db'] }
@@ -94,7 +95,7 @@ async function cloneAndInit(
     if (out === undefined && args[0] === 'exec') throw new Error(`exec failed: ${args.join(' ')}`)
     return out ?? ''
   }
-  const exec = { run: (argv: readonly string[]) => docker([...argv]) }
+  const exec = { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const live = adapter.liveOf({
     ...{ engine: adapter.engine, container: SERVER.container, user: 'app', database: 'app' },

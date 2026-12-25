@@ -5,7 +5,7 @@
  */
 import type { DbCellRef, DbValueClass } from './db-plant.ts'
 import type { InsertOwnedHost } from './db-plant-insert.ts'
-import { type SelectSpec, singlePkOf } from './db-plant-reads.ts'
+import { keyedSpec, type SelectSpec, singlePkOf } from './db-plant-reads.ts'
 
 /** Integer / uuid columns: an engine default of these can silently reference an existing row. */
 export function holdsKey(c: DbValueClass): boolean {
@@ -49,7 +49,7 @@ export async function defaultAttachedKeys(
     if (columns.length > 0)
       probed.push({
         at,
-        spec: { table: cell.table, keyColumns: [pk], keys: [cell.pk], columns, match: 'exact' },
+        spec: keyedSpec(cell.table, [[pk, cell.pk]], columns),
       })
   }
   const backs = await host.read(
@@ -69,7 +69,7 @@ export async function defaultAttachedKeys(
         for (const { table, pk } of keyed)
           hits.push({
             at,
-            spec: { table, keyColumns: [pk], keys: [key], columns: [pk], match: 'exact' },
+            spec: keyedSpec(table, [[pk, key]], [pk]),
           })
   }
   const found = await host.read(

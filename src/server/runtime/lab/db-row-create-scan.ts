@@ -105,7 +105,7 @@ async function scanCreatedRowKeys(
       others.length === 0
         ? []
         : plant.selectRows(
-            others.map(t => ({ table: t.table, keyColumn: t.key, key: row.pk, columns: [t.key] })),
+            others.map(t => ({ table: t.table, key: [[t.key, row.pk]], columns: [t.key] })),
             signal,
           ),
     ])

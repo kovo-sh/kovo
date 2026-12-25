@@ -25,6 +25,7 @@ import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mount
 import { LabVolumeCloneError } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
 const VOLUME = 'app-a_secrets'
@@ -72,7 +73,7 @@ function harness(t: TestContext, opts: EngineOptions) {
   }
   const io = {
     docker,
-    exec: { run: (argv: readonly string[]) => docker([...argv]) },
+    exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
   const clones: AttachForkVolumeClone[] = []

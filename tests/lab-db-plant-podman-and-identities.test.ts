@@ -23,6 +23,8 @@ import {
 import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -71,11 +73,12 @@ function engine(
           db.exec(sql)
           return ''
         }
-        return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+        return printedRows(db, sql)
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -188,7 +191,7 @@ describe('non-login persona handles never name an identity row (no handle-text f
         database: 'app',
         auth: { kind: 'password_env', password: 'lab-only' },
       },
-      { run: async () => '' },
+      { run: async () => '', readSession: HERMETIC_READS },
     )
     assert.equal('lookupHandleFormKeys' in plant, false)
   })
@@ -258,7 +261,7 @@ if (argv[0] === 'inspect') out(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqli
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)
-if (sql.startsWith('SELECT')) process.stdout.write(String(Object.values(db.prepare(sql).get() || {})[0] ?? ''))
+if (sql.startsWith('SELECT')) for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0] ?? '')
 else db.exec(sql)
 db.close()
 `,

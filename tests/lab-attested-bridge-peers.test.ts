@@ -39,6 +39,7 @@ import {
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { idOf, pgForkEngine, type PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-abp-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -106,6 +107,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       calls.push([...argv])
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    readSession: HERMETIC_READS,
   }
   const io = {
     docker,

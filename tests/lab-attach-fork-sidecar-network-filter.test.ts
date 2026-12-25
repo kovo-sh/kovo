@@ -21,6 +21,7 @@ import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attac
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const RUN_ID = 'run-sidecar-net'
@@ -84,7 +85,7 @@ async function forkReason(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, s) => docker([...argv], s) },
+    exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [LIVE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     universe,

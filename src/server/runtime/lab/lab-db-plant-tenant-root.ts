@@ -17,7 +17,6 @@
  *   - the walk costs two batched engine reads (identity cells, hop-1 membership rows) plus one per hop depth.
  */
 import type {
-  DbForeignKey,
   DbPlant,
   DbRowRef,
   DbRowSelect,
@@ -25,6 +24,7 @@ import type {
   DbSchemaGraph,
   DbTableSchema,
 } from './db-plant.ts'
+import { type DbSingleForeignKey, singleFksOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 
 /** One persona whose identity row resolved. */
@@ -43,12 +43,12 @@ export type TenantRootOutcome =
 
 /** One declared hop from an identity table to a candidate root table. */
 type RootPath =
-  | { readonly kind: 'outbound'; readonly fk: DbForeignKey }
+  | { readonly kind: 'outbound'; readonly fk: DbSingleForeignKey }
   | {
       readonly kind: 'membership'
       readonly via: string
-      readonly from: DbForeignKey
-      readonly to: readonly DbForeignKey[]
+      readonly from: DbSingleForeignKey
+      readonly to: readonly DbSingleForeignKey[]
     }
 
 const singlePk = (t: DbTableSchema | undefined): string | null =>
@@ -59,13 +59,14 @@ function rootPaths(graph: DbSchemaGraph, identityTable: string): RootPath[] {
   const isRoot = (table: string, via: string | null): boolean =>
     table !== identityTable && table !== via && singlePk(graph.tables.get(table)) !== null
   const paths: RootPath[] = []
-  for (const fk of graph.tables.get(identityTable)?.foreignKeys ?? [])
+  for (const fk of singleFksOf(graph.tables.get(identityTable)))
     if (isRoot(fk.refTable, null)) paths.push({ kind: 'outbound', fk })
   for (const [via, t] of [...graph.tables].sort(([a], [b]) => a.localeCompare(b))) {
     if (via === identityTable) continue
-    const to = t.foreignKeys.filter(f => isRoot(f.refTable, via))
+    const fks = singleFksOf(t)
+    const to = fks.filter(f => isRoot(f.refTable, via))
     if (to.length === 0) continue
-    for (const from of t.foreignKeys.filter(f => f.refTable === identityTable))
+    for (const from of fks.filter(f => f.refTable === identityTable))
       paths.push({ kind: 'membership', via, from, to })
   }
   return paths
@@ -115,7 +116,7 @@ interface Reach {
 /** One pending parent read: persona `at` following `fk` with `value` to a row at hop `depth`. */
 interface ParentHop {
   readonly at: number
-  readonly fk: DbForeignKey
+  readonly fk: DbSingleForeignKey
   readonly value: string | null
   readonly depth: number
 }
@@ -141,8 +142,8 @@ export async function resolveTenantRoots(
     return true
   }
   /** Outbound FKs a reached row of `table` continues through: single-PK parents other than the identity table. */
-  const onward = (at: number, table: string): DbForeignKey[] =>
-    (graph.tables.get(table)?.foreignKeys ?? []).filter(
+  const onward = (at: number, table: string): DbSingleForeignKey[] =>
+    singleFksOf(graph.tables.get(table)).filter(
       f =>
         f.refTable !== resolved[at]!.row.table && singlePk(graph.tables.get(f.refTable)) !== null,
     )
@@ -158,7 +159,7 @@ export async function resolveTenantRoots(
       ...new Set(paths.map(p => (p.kind === 'outbound' ? p.fk.column : p.from.refColumn))),
     ]
     if (pk === null || first === undefined) continue
-    const req = { table: row.table, keyColumn: pk, key: row.pk, columns: [first, ...rest] } as const
+    const req = { table: row.table, key: [[pk, row.pk]], columns: [first, ...rest] } as const
     cells.add(req, rows => {
       // The identity row was resolved by primary key a moment ago: any other count fails the walk closed (no roots).
       if (rows.length !== 1) return
@@ -172,7 +173,7 @@ export async function resolveTenantRoots(
         if (value === null) continue
         const [to0, ...toRest] = path.to
         const columns = [to0!.column, ...toRest.map(f => f.column)] as const
-        hops.add({ table: path.via, keyColumn: path.from.column, key: value, columns }, found => {
+        hops.add({ table: path.via, key: [[path.from.column, value]], columns }, found => {
           for (const hop of found)
             for (const [i, fk] of path.to.entries())
               pending.push({ at, fk, value: hop[i] ?? null, depth: 1 })
@@ -191,7 +192,7 @@ export async function resolveTenantRoots(
       if (value === null || pk === null) continue
       const next = onward(at, fk.refTable)
       const columns = [pk, ...new Set(next.map(f => f.column))] as const
-      const req = { table: fk.refTable, keyColumn: fk.refColumn, key: value, columns } as const
+      const req = { table: fk.refTable, key: [[fk.refColumn, value]], columns } as const
       parents.add(req, rows => {
         for (const parent of rows) {
           const cells = new Map(columns.map((c, i) => [c, parent[i] ?? null] as const))

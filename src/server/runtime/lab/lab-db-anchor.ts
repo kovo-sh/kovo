@@ -18,12 +18,16 @@
  *   - `serverConnection`: the official-image `<KEY>` / `<KEY>_FILE` login contract, where a `_FILE` secret is read
  *     only from a normalized path whose deepest covering mount is a read-only `.Mounts` entry under `/run/`
  *     (`admitSecretFile`); anything else is the typed `secret_file_refused` gap and nothing is read;
+ *   - `expandServerSiblingDatabases` / `catalogDatabaseConnections`: the server's other databases, as its catalog lists them;
  *   - `labDbSkipReason` / `redactSecrets`: the typed skip of a lab that planted no database, and its value-free detail.
  *
  * No secret value (an env value, a `_FILE` body, a DSN) is ever rendered into a gap: details name env KEYS, container
  * short ids and network ids only, and every detail leaving the plant is scrubbed of the resolved passwords.
  */
 import { posix } from 'node:path'
+import { DRIVERS } from './db-engine/driver.ts'
+import { decodeStreamQuery, textOf } from './db-engine/stream.ts'
+import { sqlRunner } from './db-plant-read-session.ts'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   type ContainerMount,
@@ -509,7 +513,7 @@ export async function serverConnection(
 export type AdminDbLogin =
   | {
       readonly kind: 'admin'
-      readonly conn: Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>
+      readonly conn: ServerConn
     }
   | { readonly kind: 'refused'; readonly detail: string }
 
@@ -519,7 +523,7 @@ export type AdminDbLogin =
  * also via `_FILE`) and fall back to the app login (a missing global privilege then fails the arm, never guessed).
  */
 export async function resolveAdminDbConnection(
-  conn: Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>,
+  conn: ServerConn,
   exec: DbPlantExecutor,
   signal: AbortSignal,
 ): Promise<AdminDbLogin> {
@@ -537,6 +541,117 @@ export async function resolveAdminDbConnection(
     kind: 'admin',
     conn: { ...conn, user: 'root', auth: { kind: 'password_env', password: root.value } },
   }
+}
+
+// ------------------------------------------------------------------------------------------------ sibling databases
+
+type ServerConn = Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>
+
+export interface ServerSiblingExpansion {
+  /** Every input connection, then each server's sibling databases, deduplicated per `(container, database)`. */
+  readonly conns: readonly DbConnection[]
+  /** Servers whose databases could not be listed and database names that are not plain (each a detail line). */
+  readonly gaps: readonly string[]
+}
+
+/** The `(container, database)` identity of a connection. */
+export const connKey = (conn: DbConnection): string =>
+  `${conn.engine}\u0000${conn.container}\u0000${conn.engine === 'sqlite' ? conn.file : conn.database}`
+
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/**
+ * The server's other user databases (sorted), listed through the login that sees every one of them (a MySQL-family
+ * app login sees only its own; `root` sees all when `*_ROOT_PASSWORD` is attested).
+ */
+async function listOtherDatabases(
+  conn: ServerConn,
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const { databases } = DRIVERS[conn.engine].catalog
+  if (databases.kind === 'file_scoped') return []
+  let login: DbConnection = conn
+  if (databases.login === 'admin') {
+    const admin = await resolveAdminDbConnection(conn, exec, signal)
+    if (admin.kind === 'refused') throw new Error(`admin login refused: ${admin.detail}`)
+    login = admin.conn
+  }
+  const { others } = databases
+  const out = await sqlRunner(login, exec)(others.sql, 'read', signal)
+  return decodeStreamQuery(others, out, 'databases')
+    .map(r => textOf(r, 'n', 'databases'))
+    .sort(byCodePoint)
+}
+
+/** Whether `conn`'s client opens `name` as a database, never as a connection string. */
+function isPlainDatabaseName(conn: ServerConn, name: string): boolean {
+  const { databases } = DRIVERS[conn.engine].catalog
+  return databases.kind === 'server_catalog' && databases.isPlainName(name)
+}
+
+/** The databases of a server whose env names none, or why the host knows none of them (value-free). */
+export type CatalogDatabases =
+  | { readonly kind: 'listed'; readonly conns: readonly MysqlServerLogin[] }
+  | { readonly kind: 'unlisted'; readonly detail: string }
+
+/**
+ * Every non-system database of the server `login` opens at `information_schema` (`catalog_login`), one connection each
+ * and never `information_schema` itself. A failed listing, or a server holding no user database yet, is `unlisted`.
+ */
+export async function catalogDatabaseConnections(
+  login: MysqlServerLogin,
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<CatalogDatabases> {
+  let names: string[]
+  try {
+    names = await listOtherDatabases(login, exec, signal)
+  } catch (err) {
+    signal.throwIfAborted()
+    return { kind: 'unlisted', detail: redactSecrets(`databases: ${errText(err)}`, [login]) }
+  }
+  return names.length === 0
+    ? { kind: 'unlisted', detail: 'the server lists no user database' }
+    : { kind: 'listed', conns: names.map(database => ({ ...login, database })) }
+}
+
+/**
+ * `conns` plus the sibling databases of each server-engine lab DB among them. An app whose schema lives outside the
+ * image's default database keeps its tables in another database of the SAME server, so every reader of the lab's
+ * databases expands each connection through this one path: names from the engine catalog only
+ * (`DbEngineCatalog.databases`), each sibling under `conn`'s own login, deduplicated per `(container, database)`. A
+ * server whose databases cannot be listed, or a name its client would read as a connection string, is a `gaps` entry:
+ * the caller decides whether that gap refuses (it never silently shrinks the candidates).
+ */
+export async function expandServerSiblingDatabases(
+  conns: readonly DbConnection[],
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<ServerSiblingExpansion> {
+  const byKey = new Map<string, DbConnection>()
+  const gaps: string[] = []
+  for (const conn of conns) if (!byKey.has(connKey(conn))) byKey.set(connKey(conn), conn)
+  for (const conn of conns) {
+    if (conn.engine === 'sqlite') continue
+    let others: string[]
+    try {
+      others = await listOtherDatabases(conn, exec, signal)
+    } catch (err) {
+      signal.throwIfAborted()
+      gaps.push(`${conn.engine}@${conn.container} databases: ${errText(err)}`)
+      continue
+    }
+    for (const database of others) {
+      if (!isPlainDatabaseName(conn, database)) {
+        gaps.push(`${conn.engine}@${conn.container}: database name ${database} is not plain`)
+        continue
+      }
+      const sibling: DbConnection = { ...conn, database }
+      if (!byKey.has(connKey(sibling))) byKey.set(connKey(sibling), sibling)
+    }
+  }
+  return { conns: [...byKey.values()], gaps }
 }
 
 // ------------------------------------------------------------------------------------------------ skip + detail

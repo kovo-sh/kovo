@@ -8,22 +8,29 @@
  *     setting the files assign and this view does not carry is named in a warning.
  */
 import { posix } from 'node:path'
+import { POSTGRES_DRIVER } from './db-engine/postgres.ts'
+import {
+  decodeStreamQuery,
+  type StreamQuery,
+  streamQuery,
+  type StreamRecord,
+  textOf,
+} from './db-engine/stream.ts'
 import type { SqlRun } from './db-plant-read-session.ts'
-import { nullableStr, rowsOf, str } from './db-plant-reads.ts'
-import type { JsonRow } from './db-plant-reads.ts'
 
 /**
  * Every setting the config files assign (in file order), then every one the server still runs from a line since removed:
  * `f` the file's value, `v` / `s` the value `pg_settings` runs and its source (all `null` where a view has no row).
  * `pg_file_settings` reads the files now, so its `applied` line may still wait for a reload.
  */
-const FILE_SETTINGS_SQL =
-  "SELECT COALESCE(json_agg(json_build_object('n', COALESCE(s.name, f.name), 'f', f.setting, 'v', s.setting, " +
-  "'s', s.source) ORDER BY f.seqno NULLS LAST, s.name), '[]'::json) " +
-  'FROM (SELECT DISTINCT ON (lower(name)) * FROM pg_catalog.pg_file_settings ' +
-  'WHERE name IS NOT NULL AND setting IS NOT NULL ORDER BY lower(name), seqno DESC) f ' +
-  'FULL JOIN pg_catalog.pg_settings s ON lower(s.name) = lower(f.name) ' +
-  "WHERE f.name IS NOT NULL OR s.source = 'configuration file'"
+const FILE_SETTINGS = streamQuery(
+  POSTGRES_DRIVER.sql.streamRows,
+  { n: 'COALESCE(s.name, f.name)', f: 'f.setting', v: 's.setting', s: 's.source' },
+  '(SELECT DISTINCT ON (lower(name)) * FROM pg_catalog.pg_file_settings ' +
+    'WHERE name IS NOT NULL AND setting IS NOT NULL ORDER BY lower(name), seqno DESC) f ' +
+    'FULL JOIN pg_catalog.pg_settings s ON lower(s.name) = lower(f.name) ' +
+    "WHERE f.name IS NOT NULL OR s.source = 'configuration file' ORDER BY f.seqno NULLS LAST, s.name",
+)
 
 /** `pg_settings` sources of a value the whole server runs; any other is this login's or session's own. */
 // @syntactic-regex: wire-grammar PostgreSQL `GucSource` names
@@ -36,10 +43,14 @@ const SERVER_SOURCES: ReadonlySet<string> = new Set([
 ])
 
 /** Every setting the server runs from a config file (`f`: which one), and those that beat the files at its start. */
-const RUNNING_SETTINGS_SQL =
-  "SELECT COALESCE(json_agg(json_build_object('n', name, 'v', setting, 's', source, 'f', sourcefile) " +
-  "ORDER BY name), '[]'::json) FROM pg_catalog.pg_settings " +
-  "WHERE source IN ('configuration file', 'command line', 'environment variable', 'override')"
+const RUNNING_SETTINGS = streamQuery(
+  POSTGRES_DRIVER.sql.streamRows,
+  { n: 'name', v: 'setting', s: 'source', f: 'sourcefile' },
+  'pg_catalog.pg_settings ' +
+    "WHERE source IN ('configuration file', 'command line', 'environment variable', 'override') ORDER BY name",
+)
+
+type SettingRow = StreamRecord<'n' | 'f' | 'v' | 's'>
 
 /** The include directive (whole) or the setting name a config file line starts with. */
 const CONFIG_LINE =
@@ -56,27 +67,27 @@ const assignedIn = (text: string): string[] =>
     ]
   })
 
-const settingArgs = (row: Record<string, unknown>, view: string): string[] => [
+const settingArgs = (row: SettingRow, view: string): string[] => [
   '-c',
-  `${str(row, 'n', view)}=${str(row, 'v', view)}`,
+  `${textOf(row, 'n', view)}=${textOf(row, 'v', view)}`,
 ]
 
 /**
- * `FILE_SETTINGS_SQL`'s rows as the running server holds them, never as a pending line spells them. The file's value
+ * `FILE_SETTINGS`' rows as the running server holds them, never as a pending line spells them. The file's value
  * stands only for a setting `pg_settings` does not carry (a custom `app.x` placeholder). A setting this login overrides
  * for itself hides the server's own value, so it is named in a warning.
  */
 function liveFileSettingArgs(
-  rows: readonly JsonRow[],
+  rows: readonly SettingRow[],
   { container, user }: { readonly container: string; readonly user: string },
 ): string[] {
   const view = 'pg_file_settings'
   const hidden: string[] = []
   const args = rows.flatMap(row => {
-    const source = nullableStr(row, 's', view)
-    if (source === null) return ['-c', `${str(row, 'n', view)}=${str(row, 'f', view)}`]
+    const source = row.s
+    if (source === null) return ['-c', `${textOf(row, 'n', view)}=${textOf(row, 'f', view)}`]
     if (SERVER_SOURCES.has(source)) return settingArgs(row, view)
-    hidden.push(str(row, 'n', view))
+    hidden.push(textOf(row, 'n', view))
     return []
   })
   if (hidden.length > 0)
@@ -96,26 +107,25 @@ export async function pgConfigArgs(input: {
   readonly signal: AbortSignal
 }): Promise<string[]> {
   const { container, user, sql, signal } = input
+  const rowsOfView = async <K extends string>(query: StreamQuery<K>, view: string) =>
+    decodeStreamQuery(query, await sql(query.sql, 'read', signal), view)
   const readable = "SELECT has_table_privilege('pg_catalog.pg_file_settings', 'SELECT')"
   const privilege = (await sql(readable, 'read', signal)).trim()
   if (privilege === 't')
-    return liveFileSettingArgs(
-      rowsOf(await sql(FILE_SETTINGS_SQL, 'read', signal), 'pg_file_settings'),
-      input,
-    )
+    return liveFileSettingArgs(await rowsOfView(FILE_SETTINGS, 'pg_file_settings'), input)
   if (privilege !== 'f')
     throw new Error(`lab fork pg: pg_file_settings privilege answered ${JSON.stringify(privilege)}`)
 
-  const rows = rowsOf(await sql(RUNNING_SETTINGS_SQL, 'read', signal), 'pg_settings')
-  const fromFiles = rows.filter(row => str(row, 's', 'pg_settings') === 'configuration file')
+  const rows = await rowsOfView(RUNNING_SETTINGS, 'pg_settings')
+  const fromFiles = rows.filter(row => textOf(row, 's', 'pg_settings') === 'configuration file')
   const show = async (setting: string): Promise<string> =>
     (await sql(`SHOW ${setting}`, 'read', signal)).trim()
   const files = new Set([
     await show('config_file'),
     posix.join(await show('data_directory'), 'postgresql.auto.conf'),
-    ...fromFiles.map(row => str(row, 'f', 'pg_settings')),
+    ...fromFiles.map(row => textOf(row, 'f', 'pg_settings')),
   ])
-  const answered = new Set(rows.map(row => str(row, 'n', 'pg_settings').toLowerCase()))
+  const answered = new Set(rows.map(row => textOf(row, 'n', 'pg_settings').toLowerCase()))
   const lost = new Set<string>()
   for (const file of files) {
     if (!posix.isAbsolute(file))

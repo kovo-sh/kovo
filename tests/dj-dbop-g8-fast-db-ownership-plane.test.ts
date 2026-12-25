@@ -37,7 +37,7 @@ import {
   type DbPlant,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { type DbEngineSql, DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import type { CanaryLocation } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
@@ -48,6 +48,8 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -66,12 +68,12 @@ function sqliteExecutor(log: string[] = []): DbPlantExecutor {
       log.push(argv.at(-1)!)
       const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
       try {
-        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        return printedRows(db, argv.at(-1)!)
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -190,19 +192,20 @@ describe('G8: resolveExact reads one key lookup per table over every value', () 
     assert.ok(requests < 12 * 2 * 15, `${requests} lookup requests`)
   })
 
-  it('inValues is one binary-exact IN (...) on every engine, matching equals', () => {
-    const vs = ['a@x.test', "o'b"] as const
-    const pg = dialectOf('postgres').inValues('"email"', vs)
+  it('a one-column inTuples is one binary-exact IN (...) on every engine, matching equals', () => {
+    const inEmails = (d: DbEngineSql): string =>
+      d.inTuples([d.column('email', 'text')], [['a@x.test'], ["o'b"]])
+    const pg = inEmails(DRIVERS.postgres.sql)
     assert.match(
       pg,
       /^CAST\("email" AS text\) COLLATE "C" IN \(convert_from\(decode\('[0-9a-f]+', 'hex'\), 'UTF8'\), /,
     )
-    const my = dialectOf('mysql').inValues('`email`', vs)
+    const my = inEmails(DRIVERS.mysql.sql)
     assert.match(
       my,
       /^CAST\(CAST\(`email` AS CHAR\) AS BINARY\) IN \(CAST\(X'[0-9a-f]+' AS BINARY\), /,
     )
-    const lite = dialectOf('sqlite').inValues('"email"', vs)
+    const lite = inEmails(DRIVERS.sqlite.sql)
     assert.match(
       lite,
       /^\(CASE .* ELSE CAST\("email" AS TEXT\) END\) COLLATE BINARY IN \(CAST\(X'[0-9a-f]+' AS TEXT\), /,
@@ -319,11 +322,10 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     })
     const first = await port.locate(bobCanaries(canaries.slice(0, 1)), OWNERSHIP, signal())
     assert.deepEqual(first, [{ kind: 'row', table: 'notes', pk: '1' }])
-    const catalog = dialectOf('sqlite').introspection.columns
     log.length = 0
     const locs = await port.locate(bobCanaries(canaries), OWNERSHIP, signal())
     assert.equal(locs.filter(l => l.kind === 'row').length, 6)
-    assert.ok(!log.includes(catalog), 'no re-introspection')
+    assert.ok(!log.some(sql => sql.includes('pragma_table_info')), 'no re-introspection')
     // One containment read + one batched row read: no identity lookups at all.
     assert.equal(log.length, 2, JSON.stringify(log.map(q => q.slice(0, 60))))
   })

@@ -60,6 +60,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -807,12 +809,12 @@ const sqliteExecutor = (): DbPlantExecutor => ({
     assertSandboxRuleArgv(argv, 'lab')
     const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
     try {
-      const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
-      return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+      return printedRows(db, argv.at(-1)!)
     } finally {
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 })
 
 /**

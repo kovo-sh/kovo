@@ -318,6 +318,7 @@ export async function adoptInDatabase(
     hits.flatMap(h => (h.kind === 'keyed' ? [{ ref: h.ref, keyCol: h.keyCol }] : []))
   const byPk = (refs: readonly DbRowRef[]) =>
     refs.map(ref => ({ ref, keyCol: singlePkOf(graph, ref.table)! }))
+  // `keyCol`, the custody key: the single-column primary key, or a multi-column-key row's single-column UNIQUE key.
   const targets = requests.flatMap((_, i) => {
     const at = unheld.indexOf(i)
     const located = at === -1 ? [...byPk(exact[i]!), ...keyedRows(keyed[i]!)] : byPk(contained[at]!)
@@ -325,17 +326,16 @@ export async function adoptInDatabase(
   })
   const selects = targets.map(({ ref: r, keyCol }) => {
     const t = graph.tables.get(r.table)!
-    const columns = [...new Set([...markerColumns(graph, r.table), ...fkColumnsOf(t)])] as [
-      string,
-      ...string[],
-    ]
-    return { table: r.table, keyColumn: keyCol, key: r.pk, columns }
+    const columns = [
+      ...new Set([...markerColumns(graph, r.table), ...fkColumnsOf(t.foreignKeys)]),
+    ] as [string, ...string[]]
+    return { table: r.table, key: [[keyCol, r.pk]], columns } as const
   })
   const rows = selects.length === 0 ? [] : await plant.selectRows(selects, signal)
   const resolved =
     targets.length === 0 ? [] : await resolveIdentities(plant, graph, personas, signal)
   const identities = new Map(personas.map((p, i) => [p, resolved[i]!] as const))
-  const staged = targets.map(({ i, ref }, at): Hit<DbAdoption | PendingWalk> => {
+  const staged = targets.map(({ i, ref, keyCol: pkCol }, at): Hit<DbAdoption | PendingWalk> => {
     const req = requests[i]!
     const hit = (verdict: DbAdoption | PendingWalk, edges: readonly PlantedFkEdge[] = []) => ({
       ref,
@@ -357,8 +357,6 @@ export async function adoptInDatabase(
     if (markerCol === undefined) return hit(ABSENT)
     const edges = fkEdgesOf(graph, t, cells)
     const owned = ownership(ref, edges, ownerAnchorsOf(req.owner, identities))
-    // The custody key: the single-column primary key, or a multi-column-key row's single-column UNIQUE key.
-    const pkCol = sel.keyColumn
     // Sealed only after the host proved ownership (hop-1 owner FK edges, or every owner-FK walk `owned`).
     const custody = (fkParents: readonly PlantedFkEdge[]): AdoptedRow => {
       const base = { table: ref.table, pkCol, markerCol, pk: ref.pk, fkParents: [...fkParents] }

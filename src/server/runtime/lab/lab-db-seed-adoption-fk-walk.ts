@@ -40,12 +40,12 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlant, DbRowRef, DbRowSelect, DbSchemaGraph, DbTableSchema } from './db-plant.ts'
 import {
   cellReader,
-  companionsHeld,
-  type DbRowFk,
-  fkValueOf,
-  holdsUnprojectable,
-  readColumnsOf,
+  type DbKeyedForeignKey,
+  fkColumnsOf,
+  fkHeld,
+  fkParentPk,
   singlePkOf,
+  unwalkableFksOf,
   walkableFksOf as outbound,
 } from './db-plant-reads.ts'
 
@@ -125,18 +125,21 @@ type Rows = readonly (readonly (string | null)[])[]
  */
 function isPureLink(graph: DbSchemaGraph, t: DbTableSchema): boolean {
   const fks = outbound(graph, t)
-  const held = new Set(readColumnsOf(fks))
+  const held = new Set(fkColumnsOf(fks))
   return (
-    !holdsUnprojectable(graph, t) &&
-    new Set(fks.map(f => f.column)).size >= 2 &&
+    unwalkableFksOf(graph, t).every(f => f.columns.length === 1) &&
+    new Set(fks.map(f => f.key.column)).size >= 2 &&
     [...t.columns.keys()].every(c => held.has(c))
   )
 }
 
 /** Parent rows named by `fks` in one row's cells (an FK with a NULL component names nothing). */
-const parentsOf = (fks: readonly DbRowFk[], cell: (column: string) => string | null): DbRowRef[] =>
+const parentsOf = (
+  fks: readonly DbKeyedForeignKey[],
+  cell: (column: string) => string | null,
+): DbRowRef[] =>
   fks.flatMap(fk => {
-    const pk = fkValueOf(fk, cell)
+    const pk = fkParentPk(fk, cell)
     return pk === null ? [] : [{ table: fk.refTable, pk }]
   })
 
@@ -222,29 +225,29 @@ function inbound(
     const fks = outbound(graph, j)
     const jPk = singlePkOf(graph, name)
     for (const from of fks.filter(f => f.refTable === ref.table)) {
-      const companions = from.companions.map(c => c.column)
+      const held = fkColumnsOf([from])
       if (jPk !== null) {
         // The referencing row itself is walked: an anchor (a foreign persona's row) ends the branch, else its parents.
-        const columns = [jPk, ...companions] as const
+        const columns = [jPk, ...held] as const
         out.push({
-          req: { table: name, keyColumn: from.column, key: ref.pk, columns },
+          req: { table: name, key: [[from.key.column, ref.pk]], columns },
           sink: rows => {
             for (const r of rows)
-              if (r[0] != null && companionsHeld(from, cellReader(columns, r)))
+              if (r[0] != null && fkHeld(from, cellReader(columns, r)))
                 enter({ table: name, pk: r[0] })
           },
         })
         continue
       }
       const to = fks.filter(f => f !== from)
-      const [first, ...rest] = readColumnsOf(to)
+      const [first, ...rest] = fkColumnsOf(to)
       if (first === undefined) continue
-      const columns = [first, ...rest, ...companions] as const
+      const columns = [first, ...rest, ...held] as const
       out.push({
-        req: { table: name, keyColumn: from.column, key: ref.pk, columns },
+        req: { table: name, key: [[from.key.column, ref.pk]], columns },
         sink: rows => {
           for (const cell of rows.map(r => cellReader(columns, r)))
-            if (companionsHeld(from, cell)) for (const next of parentsOf(to, cell)) enter(next)
+            if (fkHeld(from, cell)) for (const next of parentsOf(to, cell)) enter(next)
         },
       })
     }
@@ -270,11 +273,11 @@ function continuations(
   const key = rowKey(ref)
   const out: Select[] = []
   const up = outbound(graph, t)
-  const [first, ...rest] = readColumnsOf(up)
+  const [first, ...rest] = fkColumnsOf(up)
   if (first !== undefined) {
     const columns = [first, ...rest] as const
     out.push({
-      req: { table: ref.table, keyColumn: singlePkOf(graph, ref.table)!, key: ref.pk, columns },
+      req: { table: ref.table, key: [[singlePkOf(graph, ref.table)!, ref.pk]], columns },
       // Keyed by its primary key: no row (a dangling FK) names no parent.
       sink: rows => {
         for (const r of rows.length === 1 ? rows : [])
@@ -287,20 +290,20 @@ function continuations(
     const fks = outbound(graph, l)
     for (const from of fks.filter(f => f.refTable === ref.table)) {
       const to = fks.filter(f => f !== from)
-      const [head, ...tail] = readColumnsOf(to)
+      const [head, ...tail] = fkColumnsOf(to)
       if (head === undefined) continue
-      const columns = [head, ...tail, ...from.companions.map(c => c.column)] as const
+      const columns = [head, ...tail, ...fkColumnsOf([from])] as const
       out.push({
-        req: { table: via, keyColumn: from.column, key: ref.pk, columns },
+        req: { table: via, key: [[from.key.column, ref.pk]], columns },
         sink: rows => {
-          // A link row with a NULL companion never proves ownership, yet its far rows still refuse a shared one.
+          // A link row with a NULL component never proves ownership, yet its far rows still refuse a shared one.
           const cells = rows.map(r => cellReader(columns, r))
           const owned = linkFar(
             s,
             anchors,
             cells.flatMap(cell => parentsOf(to, cell)),
           )
-          proved ||= owned && cells.every(cell => companionsHeld(from, cell))
+          proved ||= owned && cells.every(cell => fkHeld(from, cell))
         },
       })
     }

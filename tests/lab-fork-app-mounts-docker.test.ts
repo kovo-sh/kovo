@@ -40,6 +40,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -172,7 +173,10 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const stateDir = scratchDir(t, 'kfmm-state-')
   const io = {
     docker,
-    exec: { run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s) },
+    exec: {
+      run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s),
+      readSession: HERMETIC_READS,
+    },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
   const clones: AttachForkVolumeClone[] = []

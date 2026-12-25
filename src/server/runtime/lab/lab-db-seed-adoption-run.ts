@@ -17,7 +17,7 @@ import {
   type DbSchemaGraph,
 } from './db-plant.ts'
 import { labDbConnections } from './lab-db-plant-startup.ts'
-import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
+import { expandServerSiblingDatabases } from './lab-db-anchor.ts'
 import {
   adoptInDatabase,
   partitionReachableDatabases,

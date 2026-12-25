@@ -19,6 +19,7 @@ import type { ClonedServerS0 } from '../src/server/runtime/lab/lab-fork-cloned-s
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const idOf = (name: string): string =>
   name
@@ -64,6 +65,7 @@ function engine(
       if (missing !== undefined) throw new Error(fail(missing))
       return JSON.stringify(ids.map(id => docs.get(id)))
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, calls }
 }
@@ -130,6 +132,7 @@ test('a failing fallback ps is unattested; an unattested sibling mount in the fa
       }
       throw new Error(`Error: No such container: ${VANISHED}`)
     },
+    readSession: HERMETIC_READS,
   }
   assert.equal((await run(psFails)).kind, 'unattested')
   const npipe = { ...siblingDoc, Mounts: [{ Type: 'npipe', Destination: '/x' }] }
@@ -153,6 +156,7 @@ test('an aborted caller still rejects from the fallback', async () => {
       ac.abort()
       throw new Error('aborted')
     },
+    readSession: HERMETIC_READS,
   }
   await assert.rejects(
     otherContainerMounts(exec, {
@@ -326,7 +330,7 @@ async function admit(input: {
     ownerPid: process.pid,
   })
   const admission = await admitIsolatedFork(
-    { docker: answer, exec: { run: answer }, supervisor },
+    { docker: answer, exec: { run: answer, readSession: HERMETIC_READS }, supervisor },
     {
       runId: 'run-a',
       networkName: 'app-a_default',
