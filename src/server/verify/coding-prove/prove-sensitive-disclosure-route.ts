@@ -28,8 +28,8 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
-import { contractRoleSlotGap } from './prove-role-arity.ts'
+import { type RoundRejectFacts, withRejectFacts } from './prove-reject-facts-types.ts'
+import { arityRoleSlotGap, roleSlotGapReject, type RoleArity } from './prove-role-arity.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import {
   SENSITIVE_DISCLOSURE_ORACLE,
@@ -47,13 +47,21 @@ type DisclosureClaim =
       readonly spec: SensitiveDisclosureCausalSpec
       readonly exposures: readonly RecordedProveExchange[]
     }
-  | { readonly kind: 'gap'; readonly reasonCode: string; readonly hint: string }
+  | {
+      readonly kind: 'gap'
+      readonly reasonCode: string
+      readonly hint: string
+      /** The witness of a role-slot gap (`null`: the gap is a claimed path, not an arm). */
+      readonly facts: RoundRejectFacts | null
+    }
 
 class ClaimGap extends Error {
   readonly reasonCode: string
-  constructor(reasonCode: string, hint: string) {
+  readonly facts: RoundRejectFacts | null
+  constructor(reasonCode: string, hint: string, facts: RoundRejectFacts | null = null) {
     super(hint)
     this.reasonCode = reasonCode
+    this.facts = facts
   }
 }
 
@@ -72,11 +80,27 @@ function pathParam(args: Readonly<Record<string, unknown>>, key: string): Disclo
   }
 }
 
-/** A projection differential's per-role arity: one privileged / lowBefore / exposure arm per entity, >= 2 entities. */
-const PROJECTION_MIN_ARMS: Readonly<Record<string, number>> = {
-  privileged: 2,
-  lowBefore: 2,
-  exposure: 2,
+const PROJECTION_ROLES = ['privileged', 'lowBefore', 'exposure'] as const
+/** A projection differential names at least two entities (one arm of each role per entity). */
+const MIN_ENTITIES = 2
+const SOME: RoleArity = { min: 1, max: Infinity }
+
+/**
+ * The mode's per-role arity over the arms the round tagged. `secret_mint` reads the first arm of each role, and its
+ * `served` / `withheld` pair together or not at all. A projection needs one arm of every role per entity: once each role
+ * has its minimum, a role with more arms than the least-tagged one is ambiguous.
+ */
+function arityOf(mode: string, count: (role: string) => number): Record<string, RoleArity> {
+  if (mode === SECRET_MINT) {
+    const paired = count('served') + count('withheld') > 0
+    return {
+      ...{ plant: SOME, lowBefore: SOME, exposure: SOME },
+      ...(paired ? { served: SOME, withheld: SOME } : {}),
+    }
+  }
+  const fewest = Math.min(...PROJECTION_ROLES.map(count))
+  const each = { min: MIN_ENTITIES, max: fewest < MIN_ENTITIES ? Infinity : fewest }
+  return Object.fromEntries(PROJECTION_ROLES.map(role => [role, each]))
 }
 
 function claimOf(core: ProveHostCore, state: RoundState, mode: string): DisclosureClaim {
@@ -85,32 +109,29 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
     const tags = new Set([role, ...modes.flatMap(m => m.roleAliases[role] ?? [])])
     return state.exchanges.filter(e => e.roleTag !== undefined && tags.has(e.roleTag))
   }
-  const arms = (role: string): [RecordedProveExchange, ...RecordedProveExchange[]] => {
-    const [first, ...rest] = armsOf(role)
-    if (first === undefined)
-      throw new ClaimGap(
-        'missing_witness_role',
-        `Bind the ${role} arm: kovo.bind({ ${role}: res }).`,
-      )
-    return [first, ...rest]
-  }
   const args = effectiveProveArgs(state.bindings)
   try {
+    const slotGap = arityRoleSlotGap(
+      core.personaMap.keys(),
+      state.exchanges,
+      modes,
+      arityOf(mode, role => armsOf(role).length),
+    )
+    if (slotGap !== null) {
+      const { code, hint } = roleSlotGapReject(slotGap)
+      const arity = `A projection differential takes one arm of each role per entity, >= ${MIN_ENTITIES} entities.`
+      throw new ClaimGap(code, mode === PROJECTION ? `${hint} ${arity}` : hint, slotGap)
+    }
     if (mode === SECRET_MINT) {
-      const exposure = arms('exposure')[0]
+      const exposure = armsOf('exposure')[0]!
       const [served, withheld] = [armsOf('served')[0], armsOf('withheld')[0]]
-      if ((served === undefined) !== (withheld === undefined))
-        throw new ClaimGap(
-          'missing_witness_role',
-          'Bind both arms: kovo.bind({ served: a, withheld: b }).',
-        )
       return {
         kind: 'claim',
         exposures: [exposure],
         spec: {
           mode: SECRET_MINT,
-          plant: arms('plant')[0].exchangeId,
-          lowBefore: arms('lowBefore')[0].exchangeId,
+          plant: armsOf('plant')[0]!.exchangeId,
+          lowBefore: armsOf('lowBefore')[0]!.exchangeId,
           exposure: exposure.exchangeId,
           fieldPath: pathParam(args, 'fieldPath'),
           withheldPair:
@@ -120,25 +141,16 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
         },
       }
     }
-    const privileged = arms('privileged')
-    const lowBefore = arms('lowBefore')
-    const exposures = arms('exposure')
-    if (privileged.length !== lowBefore.length || privileged.length !== exposures.length)
-      throw new ClaimGap(
-        'ambiguous_witness_role',
-        `Tag one privileged, lowBefore and exposure arm per entity (got ${privileged.length} / ` +
-          `${lowBefore.length} / ${exposures.length}).`,
-      )
+    const [privileged, lowBefore, exposures] = [
+      armsOf('privileged'),
+      armsOf('lowBefore'),
+      armsOf('exposure'),
+    ]
     const target = (i: number): DisclosureTargetIds => ({
       privileged: privileged[i]!.exchangeId,
       lowBefore: lowBefore[i]!.exchangeId,
       exposure: exposures[i]!.exchangeId,
     })
-    if (privileged.length < 2)
-      throw new ClaimGap(
-        'missing_witness_role',
-        `A projection differential needs >= ${PROJECTION_MIN_ARMS['privileged']} entities.`,
-      )
     const [, , ...rest] = privileged
     return {
       kind: 'claim',
@@ -159,7 +171,7 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
   } catch (err) {
     if (!(err instanceof ClaimGap)) throw err
     core.onCounter?.(`coding_prove.sensitive_disclosure.claim_gap.${err.reasonCode}`)
-    return { kind: 'gap', reasonCode: err.reasonCode, hint: err.message }
+    return { kind: 'gap', reasonCode: err.reasonCode, hint: err.message, facts: err.facts }
   }
 }
 
@@ -189,17 +201,7 @@ export async function prepareSensitiveDisclosure({
   const claim = claimOf(core, state, mode)
   if (claim.kind === 'gap')
     return settled(
-      withRejectFacts(
-        rejectedSettlement(pathTemplate, claim.reasonCode, claim.hint),
-        claim.reasonCode === 'missing_witness_role'
-          ? contractRoleSlotGap(
-              core.personaMap.keys(),
-              state.exchanges,
-              oracleModeContractsOf(ORACLE, mode),
-              mode === PROJECTION ? PROJECTION_MIN_ARMS : {},
-            )
-          : null,
-      ),
+      withRejectFacts(rejectedSettlement(pathTemplate, claim.reasonCode, claim.hint), claim.facts),
     )
   // The producer cites each exposure's latest anonymous replay after the owner arm (the host records it here).
   for (const exposure of claim.exposures) await armPlannedAnonReplay(core, state, input, exposure)

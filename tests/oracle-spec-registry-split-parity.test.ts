@@ -67,6 +67,8 @@
  * The FN-R3-14 per-route `effectPlane` declaration (whether the claimed effect shows in the probe's own answer or in
  * target state) re-pinned every route, the rest of each spec byte-identical.
  * Dropping the PRG owner two-read recipe from the tenancy notes re-pinned cross_tenant_read and cross_tenant_write.
+ * The field_scope_rls `control` synonym of `baseline`, its objectId / fieldPath params and the one-call `kovo.prove`
+ * examples re-pinned field_scope_rls and compute_expr.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -87,10 +89,10 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_write', '4b9ab10adfef6a2e'],
   ['route:tenancy_handle_squat', '41e84dbba68522c0'],
   ['route:intra_tenant_rbac', '572818f7cf134618'],
-  ['route:field_scope_rls', '34f10e1c12a6f026'],
+  ['route:field_scope_rls', 'aed5a97b323cb366'],
   ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
   ['route:query_differential', '44742f0154a01fa6'],
-  ['route:compute_expr', 'a478ffc64fb743b7'],
+  ['route:compute_expr', '36bc2aee02a99757'],
   ['route:oob_custody', 'fab6ef5b44339efc'],
   ['route:file_boundary', 'e49ef76485ce0ffa'],
   ['route:auth_state_machine', '9bc690cdfe11970d'],
@@ -120,7 +122,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '9dcaa8472161e414a0997e3c119492da55acaaa1ca096f62774833b6d532afca'
+const PRE_SPLIT_REGISTRY_SHA256 = 'd27c541d7556c2da70e29dbdfcba0595b9ecd9ab5504c3ad9d7f9c9e2ac99564'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

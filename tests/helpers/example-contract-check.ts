@@ -43,6 +43,15 @@ const kovoMemberCalled = (call: ts.CallExpression): string | null => {
 const propNameOf = (name: ts.PropertyName): string | null =>
   ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null
 
+/** `kovo.prove` arm key -> the settlement slots its exchange binds. */
+const PROVE_ARM_SLOTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['probe', ['probe']],
+  ['control', ['control']],
+  ['before', ['beforeRead']],
+  ['after', ['afterRead']],
+  ['observe', ['beforeRead', 'afterRead']],
+])
+
 function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFacts): void {
   const [first, second, third] = call.arguments.map(skipParens)
   if (member === 'mint') {
@@ -61,10 +70,14 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
       }
     return
   }
-  // `kovo.prove({ twins })`: the host stamps every twin's settlement roles at run time (none is script-visible).
+  // `kovo.prove` binds each marked arm to its slot; under `twins` the host stamps every twin's settlement roles at run
+  // time (none is script-visible).
   if (member === 'prove' && first !== undefined && ts.isObjectLiteralExpression(first)) {
-    if (first.properties.some(p => !ts.isSpreadAssignment(p) && propNameOf(p.name!) === 'twins'))
-      facts.rolesDynamic = true
+    for (const prop of first.properties) {
+      const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name!)
+      if (key === null || key === 'twins' || key === 'roles') facts.rolesDynamic = true
+      else for (const slot of PROVE_ARM_SLOTS.get(key) ?? []) facts.roleTags.add(slot)
+    }
     return
   }
   if (member === 'bind') {
