@@ -184,7 +184,7 @@ export function gqlPartialSurvivingData(
     const errored = new Set<string>()
     for (const e of errs) {
       const p = isObj(e) && Array.isArray(e.path) ? (e.path as unknown[]) : []
-      if (p.length === 0 && polarity === 'probe') return null // control: unlocated, voids no root
+      if (typeof p[0] !== 'string' && polarity === 'probe') return null // control: unlocated, voids no root
       if (p.length === 1 && typeof p[0] === 'string') errored.add(p[0])
     }
     // Entries + `Object.fromEntries` (CreateDataProperty): a root field named `__proto__` stays an own key.
@@ -639,14 +639,14 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   return { fact, vetoSub, servedReading, oversizedJson, repeatedHeaders, vetoLinks }
 }
 /**
- * c60-0a80a4e2f2 (VETO polarity only): a 2xx tRPC / JSON-RPC batch (codecs reading `hasSubstantiveData` as "any member
- * served data" beside a worst-outcome envelope) whose decode reads a non-refusal failure (`invalid` /
+ * c60-0a80a4e2f2 / WCC-06 (VETO polarity only): a 2xx tRPC / JSON-RPC / GraphQL reply (codecs reading `hasSubstantiveData`
+ * as "any member served data" beside a worst-outcome envelope) whose decode reads a non-refusal failure (`invalid` /
  * `error`: a `BAD_REQUEST` or `INTERNAL_SERVER_ERROR` sibling) while a member served data. {@link servedBesideRefusal}
  * reads refusals only, and `vetoSubstantive` needs `ok`, so the served member minted no public veto. Never credits.
  */
 const servedBesideBatchFailure = (f: FactExchange, anyMemberServed: boolean): boolean =>
   anyMemberServed &&
-  (f.transport === 'trpc' || f.transport === 'jsonrpc') &&
+  (f.transport === 'trpc' || f.transport === 'jsonrpc' || f.transport === 'graphql') &&
   f.status !== null &&
   isHttp2xx(f.status) &&
   f.semanticOutcome !== 'ok'

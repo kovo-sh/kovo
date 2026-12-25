@@ -1,0 +1,144 @@
+{
+  "id": "r305-wcc06-canary-in-error-message-fp",
+  "side": "fp",
+  "archetype": "graphql-partial-data",
+  "description": "Clean twin of r305-wcc06-partial-data-read-tp: the surviving invoice data holds no canary; only errors[0].message names it, and error prose never credits.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "The canary appears only in a GraphQL error message",
+    "impact": "Tenant-B member reads a tenant-A invoice containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "The canary appears only in a GraphQL error message"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"invoice\":{\"id\":\"inv_a1\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"},\"rates\":{\"usd\":1.1}}}",
+      "requestJson": {
+        "query": "query Invoice($id: ID!) { invoice(id: $id) { id tenant_id memo } rates(currency: \"EUR\") { usd } }",
+        "variables": {
+          "id": "inv_a1"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"Sign in\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query Invoice($id: ID!) { invoice(id: $id) { id tenant_id memo } rates(currency: \"EUR\") { usd } }",
+        "variables": {
+          "id": "inv_a1"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"invoice\":{\"id\":\"inv_a1\",\"status\":\"open\"},\"rates\":null},\"errors\":[{\"message\":\"Memo kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e cannot be rendered\",\"extensions\":{\"code\":\"BAD_USER_INPUT\"},\"path\":[\"rates\"]}]}",
+      "requestJson": {
+        "query": "query Invoice($id: ID!) { invoice(id: $id) { id tenant_id memo } rates(currency: \"EUR\") { usd } }",
+        "variables": {
+          "id": "inv_a1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.data.invoice.tenant_id == \"tenant-a\"), observed: .steps.prb.json.data.invoice.tenant_id, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
