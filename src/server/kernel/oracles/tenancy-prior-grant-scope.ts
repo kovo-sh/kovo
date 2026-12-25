@@ -95,7 +95,12 @@ import {
   objectHasPublicAudience,
   sameConcreteTarget,
 } from '../support/tenancy-visibility-helpers.ts'
-import { isAnonExchange, isNamedTenant, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
+import {
+  isAnonExchange,
+  isNamedTenant,
+  normStr,
+  PUBLIC_TENANTS,
+} from '../support/tenant-identity.ts'
 const factOf = (x: OracleExchangeLike): FactExchange =>
   TV.buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
 function sealScope(exs: readonly OracleExchangeLike[]): ScopeCustody {

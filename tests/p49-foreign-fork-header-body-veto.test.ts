@@ -90,10 +90,17 @@ const verdict = (
     }),
     probeExchange: hop(30, 'member_a', 'fork-b', DOC, doc),
     anonExchanges: [
-      hop(31, null, 'fork-b', DOC, { error: 'authentication_required' }, {
-        status: 401,
-        responseHeaders: anonHeaders,
-      }),
+      hop(
+        31,
+        null,
+        'fork-b',
+        DOC,
+        { error: 'authentication_required' },
+        {
+          status: 401,
+          responseHeaders: anonHeaders,
+        },
+      ),
     ],
     transcript: [],
     priorRunGrants: prior,
@@ -145,9 +152,16 @@ describe('a foreign-fork read principal_a did not send', () => {
     vetoes(verdict([catalog({ members: [USER] })], { assignee: USER }))
   })
   it('FP: an id principal_a holds elsewhere vetoes, though only the create names it', () => {
-    const me = hop(4, 'member_a', 'fork-a', '/api/me', { ok: true }, {
-      responseHeaders: { ...POLICY, 'x-user': USER },
-    })
+    const me = hop(
+      4,
+      'member_a',
+      'fork-a',
+      '/api/me',
+      { ok: true },
+      {
+        responseHeaders: { ...POLICY, 'x-user': USER },
+      },
+    )
     const shown = { ...POLICY, 'x-assignee': USER }
     vetoes(verdict([me, catalog({ members: [USER] })], {}, shown))
     confirms(verdict([catalog({ members: [USER] })], {}, shown))
@@ -166,15 +180,15 @@ describe('a principal_a upload whose value an owner response names', () => {
   })
   it('the pin rejects with its signed signature, unstamped and across forks', () => {
     const id = 'r305-p49ffv-assignee-in-same-response-header-fp'
-    assert.equal(`tenancy_canary/${pinnedVerdict(pinnedCase(id)).rejectedBy}`, pinSignature(id).signature)
+    assert.equal(
+      `tenancy_canary/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
+      pinSignature(id).signature,
+    )
     const v = evaluateTenancyCanary(
-      mapTenancyExchanges(
-        corpusTenancyInput(pinnedCase(id)),
-        (x): Hop => ({
-          ...x,
-          stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
-        }),
-      ),
+      mapTenancyExchanges(corpusTenancyInput(pinnedCase(id)), (x): Hop => ({
+        ...x,
+        stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
+      })),
     )
     assert.equal(v.confirmed, false)
     assert.match(v.reason, /run-wide grant upload/)

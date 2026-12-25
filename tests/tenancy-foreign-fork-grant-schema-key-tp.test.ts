@@ -31,13 +31,10 @@ const verdict = (upload: string, record: Json, sent: Json = {}, probe: Json = re
     return { ...e, body, requestJson: { ...(e.requestJson as object), ...sent } }
   })
   return evaluateTenancyCanary(
-    mapTenancyExchanges(
-      corpusTenancyInput(c),
-      (x): TenancyCanaryExchange & HostUniverseStamp => ({
-        ...x,
-        stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
-      }),
-    ),
+    mapTenancyExchanges(corpusTenancyInput(c), (x): TenancyCanaryExchange & HostUniverseStamp => ({
+      ...x,
+      stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
+    })),
   )
 }
 const vetoes = (v: ReturnType<typeof verdict>): void => {
@@ -48,7 +45,10 @@ const vetoes = (v: ReturnType<typeof verdict>): void => {
 describe('JSON member names shared across forks', () => {
   for (const name of ['notificationPreferences', 'billingAddressLine2', 'oauth2_client_ref'])
     it(`TP: ${name} on both sides confirms`, () => {
-      for (const body of [`{"${name}":null}`, `{ "a":"x: \\"y\\"", "${name}" : null, "${name}":1 }`])
+      for (const body of [
+        `{"${name}":null}`,
+        `{ "a":"x: \\"y\\"", "${name}" : null, "${name}":1 }`,
+      ])
         for (const sent of [{}, { [name]: 'x' }]) {
           const v = verdict(body, { [name]: 'x' }, sent)
           assert.equal(v.confirmed, true, v.reason)
@@ -58,7 +58,10 @@ describe('JSON member names shared across forks', () => {
 
 describe('an id used as a JSON member name', () => {
   it('the pin rejects with its signed signature', () => {
-    assert.equal(`tenancy_canary/${pinnedVerdict(pinnedCase(PIN)).rejectedBy}`, pinSignature(PIN).signature)
+    assert.equal(
+      `tenancy_canary/${pinnedVerdict(pinnedCase(PIN)).rejectedBy}`,
+      pinSignature(PIN).signature,
+    )
   })
   it('FP: a value on either side, or an id-keyed map on both that principal_a can read as a value', () => {
     vetoes(verdict(`{"id":"${USER}"}`, { slots: { [USER]: 'primary' } }))
