@@ -8,7 +8,7 @@
  *   never evicts the header token, and one persona's jar never yields another persona's token.
  */
 import assert from 'node:assert/strict'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -39,14 +39,11 @@ after(() => env?.[Symbol.dispose]())
 
 type Handler = (req: IncomingMessage, url: URL, body: string, res: ServerResponse) => void
 const listen = (t: TestContext, handler: Handler) =>
-  listenDisposable(
-    t,
-    createServer((req, res) => {
-      let body = ''
-      req.on('data', (c: Buffer) => (body += c.toString('utf8')))
-      req.on('end', () => handler(req, new URL(req.url ?? '/', 'http://app.test'), body, res))
-    }),
-  )
+  listenDisposable(t, (req, res) => {
+    let body = ''
+    req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+    req.on('end', () => handler(req, new URL(req.url ?? '/', 'http://app.test'), body, res))
+  })
 
 /** The production local-lab judge: whether a state-changing hop under `custody` may reach the wire. */
 function judgeOf(origin: string) {
