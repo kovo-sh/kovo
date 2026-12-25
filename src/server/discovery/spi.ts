@@ -22,7 +22,7 @@ export interface EndpointObservation {
   readonly origin: string
   /** Upper-case HTTP method. */
   readonly method: string
-  /** `normalizeRouteTemplate(path)` (`/api/orders/:id`). */
+  /** The declared path with its parameters as `:id` and its literals kept (`/api/orders/:id`). */
   readonly routeTemplate: string
   /** Declaring `file:line` in the program graph. */
   readonly code: CodeLocation

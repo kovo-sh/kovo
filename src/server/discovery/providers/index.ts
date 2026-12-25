@@ -9,6 +9,7 @@ import { operationLedgerForRun } from '../../boundary/ledger/operation-ledger.ts
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-types.ts'
 import { bodyParamLocationOfMediaType } from '../../core/http/body-media-location.ts'
+import type { PathReading } from '../../core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { MULTIPLEXED_OP_ID_PROTOCOLS, splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import type { Store } from '../../store.ts'
@@ -66,10 +67,13 @@ type SurfacePersistInput = Pick<Phase0SurfaceFinalizeInput, 'runId' | 'grant' | 
  */
 type SurfaceDeltaProvenance = 'repo_declared_spec' | 'runtime_declared_spec'
 
-/** Surface path template: the normalized route path plus any protocol `#<opId>` suffix it carries (never stripped). */
-function surfaceRouteTemplate(rawTemplate: string): string {
+/**
+ * Surface path template: the normalized route path plus any protocol `#<opId>` suffix it carries (never stripped). A
+ * `concrete` (observed) path folds its id-shaped segments; a declared `template` keeps its literals.
+ */
+function surfaceRouteTemplate(rawTemplate: string, reading: PathReading): string {
   const split = splitOperationSuffix(rawTemplate)
-  return withOperationSuffix(normalizeRouteTemplate(split.path), split.opId)
+  return withOperationSuffix(normalizeRouteTemplate(split.path, { collapseConcreteIds: reading === 'concrete' }), split.opId)
 }
 
 /**
@@ -85,10 +89,9 @@ function ledgerOperationTemplate(row: OperationLedgerRow, transportTemplate: str
 }
 
 function upsertSurfaceEndpoint(
-  input: SurfacePersistInput, origin: string, method: string, rawTemplate: string, source: EndpointSource,
+  input: SurfacePersistInput, origin: string, method: string, pathTemplate: string, source: EndpointSource,
   code?: { readonly file: string; readonly line: number },
 ): string | null {
-  const pathTemplate = surfaceRouteTemplate(rawTemplate)
   if (!input.grant.canRead(origin) || !pathTemplate.startsWith('/')) return null
   const codeLocation = code ? { ...repoRelativeCodeLocation(code.file, input.mountedRepos ?? []), startLine: Math.max(1, code.line), endLine: Math.max(1, code.line) + 3 } : null
   const upper = method.toUpperCase()
@@ -119,7 +122,7 @@ export function foldOperationLedgerIntoSurface(input: Phase0SurfaceFinalizeInput
   }
   for (const row of snapshot.rows) {
     if (!LEDGER_FOLD_DISPOSITIONS[row.disposition]) continue
-    const transportTemplate = surfaceRouteTemplate(row.routeTemplate)
+    const transportTemplate = surfaceRouteTemplate(row.routeTemplate, 'concrete')
     const endpointId = foldEndpoint(row, transportTemplate)
     const operationTemplate = ledgerOperationTemplate(row, transportTemplate)
     if (operationTemplate) foldEndpoint(row, operationTemplate)
@@ -140,17 +143,18 @@ function persistSurfaceDelta(
   const endpointIds = new Map<string, string>()
   const endpointsByOrigin: Record<string, number> = {}
   for (const ep of delta.endpoints) {
+    const template = surfaceRouteTemplate(ep.routeTemplate, 'template')
     const id = provenance === 'repo_declared_spec'
-      ? upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, 'repo_ast', ep.code)
-      : upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, 'openapi')
-    const key = `${ep.origin} ${ep.method.toUpperCase()} ${surfaceRouteTemplate(ep.routeTemplate)}`
+      ? upsertSurfaceEndpoint(input, ep.origin, ep.method, template, 'repo_ast', ep.code)
+      : upsertSurfaceEndpoint(input, ep.origin, ep.method, template, 'openapi')
+    const key = `${ep.origin} ${ep.method.toUpperCase()} ${template}`
     if (!id || endpointIds.has(key)) continue
     endpointIds.set(key, id)
     endpointsByOrigin[ep.origin] = (endpointsByOrigin[ep.origin] ?? 0) + 1
   }
   let params = 0
   for (const p of delta.params) {
-    const endpointId = endpointIds.get(`${p.origin} ${p.method.toUpperCase()} ${surfaceRouteTemplate(p.routeTemplate)}`)
+    const endpointId = endpointIds.get(`${p.origin} ${p.method.toUpperCase()} ${surfaceRouteTemplate(p.routeTemplate, 'template')}`)
     const param = endpointId ? { runId: input.runId, endpointId, name: p.name, location: p.location, source: p.source } : null
     if (param && upsertSurfaceParam(input.storage, param)) params += 1
   }

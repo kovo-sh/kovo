@@ -8,7 +8,7 @@
  */
 import { z } from 'zod'
 import {
-  operationIdentityOf,
+  templateIdentityOf,
   type OperationIdentity,
 } from '../../core/coverage/operation-identity.ts'
 import type {
@@ -103,7 +103,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV2 {
 /** The identity `origin` + `op` name; `null` unless they are already in canonical form. */
 function identityOf(origin: string, op: string): OperationIdentity | null {
   const at = op.indexOf(' ')
-  const out = operationIdentityOf({ origin, method: op.slice(0, at), path: op.slice(at + 1) })
+  const out = templateIdentityOf({ origin, method: op.slice(0, at), path: op.slice(at + 1) })
   if (out.kind === 'rejected') return null
   const { identity } = out
   return identity.origin === origin && identity.operation.key === op ? identity : null

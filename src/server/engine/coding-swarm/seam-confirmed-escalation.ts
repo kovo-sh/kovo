@@ -25,6 +25,7 @@ import type {
   ProofConfirmRunway,
 } from '../../core/ports/prove-confirm-escalation.ts'
 import { posix } from 'node:path'
+import { OperationTemplateIndex } from '../../core/coverage/operation-identity.ts'
 import { surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { bindingLeafPointersOf } from '../../verify/coding-prove/binding-leaf-pointers.ts'
 import { WORKER_SCRATCH_MOUNT_TARGET } from '../../runtime/sandbox/worker-backend-mounts.ts'
@@ -61,9 +62,20 @@ const INVALID_PARENT_RECEIPT = 'invalid_parent_receipt'
 const SHARED_RECEIPTS_DIR = posix.join(KOVO_SHARED_DIR, RECEIPT_CAPSULES_SUBDIR)
 
 /** `METHOD /template` of one denied request, as the surface ledger spells its operations (`null`: it names none). */
-function routeKey(method: string, path: string): string | null {
-  const operation = surfaceOperationOf(method, path)
-  return operation === null ? null : `${operation.method} ${operation.template}`
+function routeKeyReader(
+  operations: readonly SurfaceOperationRecord[],
+): (method: string, path: string) => string | null {
+  const templates = new OperationTemplateIndex()
+  for (const { identity } of operations) {
+    // A denial carries no dispatch query or protocol op, so it is read against the bare templates.
+    const { method, template } = identity.operation
+    const bare = surfaceOperationOf(method, template, 'template')
+    if (bare !== null) templates.add(bare)
+  }
+  return (method, path) => {
+    const operation = templates.resolve(method, path)
+    return operation === null ? null : `${operation.method} ${operation.template}`
+  }
 }
 
 /** Host exchange ids both confirming rounds cited (`receipt.round1` / `round2`), first-seen order. */
@@ -106,6 +118,7 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
         .map(({ identity: { operation } }) => `${operation.method} ${operation.template}`),
     )
     const unsent = operations.filter(o => o.answers.length === 0 && o.proofs.length === 0)
+    const routeKey = routeKeyReader(operations)
     const denials = deps.roleDenials().filter(d => {
       const route = routeKey(d.method, d.path)
       return route === null || !covered.has(route)

@@ -3,19 +3,24 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import {
-  operationIdentityOf,
+  concreteIdentityOf,
+  templateIdentityOf,
   type ScopedOperationKey,
 } from '../src/server/core/coverage/operation-identity.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { surfaceAnomaliesOf } from '../src/server/core/coverage/surface-anomaly.ts'
 import type { SurfaceDiscoverySource } from '../src/server/core/coverage/surface-ledger-types.ts'
+import {
+  parseSurfaceCheckpoint,
+  surfaceCheckpointOf,
+} from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { CanonicalOperationKey } from '../src/server/protocol/operation-key-serializer.ts'
 import type { CanonicalRouteTemplate } from '../src/server/core/url/route-template.ts'
 
 const ORIGIN = 'http://app-a.test'
 
 const keyOf = (method: string, path: string, origin = ORIGIN): string => {
-  const result = operationIdentityOf({ origin, method, path })
+  const result = concreteIdentityOf({ origin, method, path }, new Map())
   return result.kind === 'identified' ? result.identity.key : result.reason
 }
 
@@ -79,8 +84,84 @@ test('distinct operations never share a key', () => {
   assert.equal(new Set(keys).size, keys.length)
 })
 
+const discover = (
+  ledger: RunSurfaceLedger,
+  method: string,
+  path: string,
+  source: SurfaceDiscoverySource = 'served_spec',
+) => ledger.recordDiscovery({ source, origin: ORIGIN, method, path })
+
+const opsOf = (ledger: RunSurfaceLedger) =>
+  ledger.snapshot().operations.map(o => [o.identity.operation.key, o.answers.length])
+
+test('declared id-shaped literal routes stay distinct and their requests join them', () => {
+  for (const source of ['declared_spec', 'served_spec', 'source_attested'] as const) {
+    const ledger = new RunSurfaceLedger()
+    for (const path of [
+      '/auth/enable-2fa',
+      '/auth/disable-2fa',
+      '/rpc/getUserByIdV2',
+      '/rpc/deleteUserByIdV2',
+      '/orgs/{orgId}/getUserByIdV2',
+    ])
+      discover(ledger, 'GET', path, source)
+    ledger.recordExchange(get('/auth/disable-2fa', 'ex-1'))
+    ledger.recordExchange(get('/rpc/getUserByIdV2?x=1', 'ex-2'))
+    ledger.recordExchange(get('/orgs/42/getUserByIdV2', 'ex-3'))
+    ledger.recordProve({ ...prove('open', null), path: '/rpc/deleteUserByIdV2' })
+    assert.deepEqual(opsOf(ledger), [
+      ['GET /auth/enable-2fa', 0],
+      ['GET /auth/disable-2fa', 1],
+      ['GET /rpc/getUserByIdV2', 1],
+      ['GET /rpc/deleteUserByIdV2', 0],
+      ['GET /orgs/:id/getUserByIdV2', 1],
+    ])
+    const proved = ledger.snapshot().operations.filter(o => o.proofs.length > 0)
+    assert.deepEqual(
+      proved.map(o => o.identity.operation.key),
+      ['GET /rpc/deleteUserByIdV2'],
+    )
+  }
+})
+
+test('live concrete ids still fold onto :id, beside a declared literal too', () => {
+  const ledger = new RunSurfaceLedger()
+  discover(ledger, 'GET', '/files/{fileId}')
+  discover(ledger, 'GET', '/files/getUserByIdV2')
+  const ids = ['Ab3dE5fG7hJ9kL2m', '7Xk29QpLm4TzR8vW', '550e8400-e29b-41d4-a716-446655440000']
+  ids.forEach((id, i) => {
+    ledger.recordExchange(get(`/files/${id}`, `ex-${i}`, 200 + i))
+    ledger.recordExchange(get(`/undeclared/${id}`, `ex-u${i}`, 200 + i))
+    discover(ledger, 'GET', `/frames/${id}`, 'wire_index')
+  })
+  // Another origin's or method's template never lends its literal.
+  ledger.recordExchange({ ...get('/files/getUserByIdV2', 'ex-m'), method: 'DELETE' })
+  ledger.recordExchange({ ...get('/files/getUserByIdV2', 'ex-o'), origin: 'http://app-b.test' })
+  assert.deepEqual(opsOf(ledger), [
+    ['GET /files/:id', 3],
+    ['GET /files/getUserByIdV2', 0],
+    ['GET /undeclared/:id', 3],
+    ['GET /frames/:id', 0],
+    ['DELETE /files/:id', 1],
+    ['GET /files/:id', 1],
+  ])
+})
+
+test('a restored literal template still names its requests', () => {
+  const prior = new RunSurfaceLedger()
+  discover(prior, 'GET', '/rpc/getUserByIdV2')
+  const read = parseSurfaceCheckpoint(
+    JSON.parse(JSON.stringify(surfaceCheckpointOf(prior.snapshot()))),
+  )
+  assert.ok(read.kind === 'loaded')
+  const ledger = new RunSurfaceLedger()
+  ledger.restore(read.surface)
+  ledger.recordExchange(get('/rpc/getUserByIdV2', 'ex-1'))
+  assert.deepEqual(opsOf(ledger), [['GET /rpc/getUserByIdV2', 1]])
+})
+
 test('the identity carries the shared operation parts', () => {
-  const result = operationIdentityOf({
+  const result = templateIdentityOf({
     origin: ORIGIN,
     method: 'post',
     path: '/index.php?action=approve',

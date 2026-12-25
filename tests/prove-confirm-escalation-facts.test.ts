@@ -44,6 +44,14 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
     outcome: 'enforced_control',
     receiptId: null,
   })
+  // Two declared id-shaped literals: confirming one covers its own denial and never its sibling's.
+  for (const path of ['/rpc/getUserByIdV2', '/rpc/deleteUserByIdV2'])
+    ledger.recordDiscovery({ ...at('GET', path), source: 'declared_spec' })
+  for (const [path, outcome, receiptId] of [
+    ['/rpc/getUserByIdV2', 'confirmed', 'rc-2'],
+    ['/rpc/deleteUserByIdV2', 'open', null],
+  ] as const)
+    ledger.recordProve({ ...at('GET', path), ...verdictFacts, outcome, receiptId })
   for (const path of ['/v1/orders', '/v1/roles/{id}'])
     ledger.recordDiscovery({ ...at('POST', path), source: 'declared_spec' })
   const port = createConfirmedEscalation({
@@ -52,6 +60,8 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
       { method: 'get', path: '/v1/items/77' }, // covered by the confirmed proof above
       { method: 'DELETE', path: '/v1/projects/12' },
       { method: 'PATCH', path: '/v1/users/9' },
+      { method: 'GET', path: '/rpc/getUserByIdV2' }, // covered
+      { method: 'GET', path: '/rpc/deleteUserByIdV2' },
     ],
     operations: () => ledger.snapshot().operations,
     runway: () => ({ spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 }),
@@ -82,7 +92,7 @@ test('a Medium confirm renders the escalation block: calibration, counts, runway
   assert.equal(out.confirmed, true)
   assert.deepEqual(out.escalation, {
     calibration: { severity: 'medium', cvssScore: 5.3, primitive: 'bola' },
-    unconfirmedRoleDenials: 2,
+    unconfirmedRoleDenials: 3,
     unsentOperations: 2,
     siblingReceipts: 1,
     runway: { spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 },

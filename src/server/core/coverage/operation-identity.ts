@@ -3,11 +3,17 @@
  * shared `CanonicalOperationKey` brand; only their join, {@link ScopedOperationKey}, is minted here.
  */
 import { toCanonicalOrigin, type CanonicalOrigin } from '../ports/floor-and-load.ts'
-import { surfaceOperationOf, type SurfaceOperation } from '../url/lead-operation-key.ts'
+import {
+  splitLeadOperationKey,
+  surfaceOperationOf,
+  type CanonicalOperationKey,
+  type SurfaceOperation,
+} from '../url/lead-operation-key.ts'
+import { resolveUniqueRouteTemplate } from '../url/route-shape.ts'
 
 declare const scopedOperationKeyBrand: unique symbol
 
-/** `<origin> METHOD /template[?dispatch][#protocol-op]`; minted only by {@link operationIdentityOf}. */
+/** `<origin> METHOD /template[?dispatch][#protocol-op]`; minted only by the two identity functions below. */
 export type ScopedOperationKey = string & { readonly [scopedOperationKeyBrand]: true }
 
 export interface OperationIdentity {
@@ -27,11 +33,60 @@ export type OperationIdentityResult =
   | { readonly kind: 'identified'; readonly identity: OperationIdentity }
   | { readonly kind: 'rejected'; readonly reason: 'invalid_origin' | 'invalid_operation' }
 
-export function operationIdentityOf(spelling: OperationSpelling): OperationIdentityResult {
-  const origin = toCanonicalOrigin(spelling.origin)
+/**
+ * The named templates holding a literal segment that reads as an id on the wire (`/rpc/getUserByIdV2`), by the key such a
+ * request folds to. A request spelling one of them out names that template; any other keeps its folded `:id` key.
+ */
+export class OperationTemplateIndex {
+  private readonly byFold = new Map<CanonicalOperationKey, Map<string, SurfaceOperation>>()
+
+  add(operation: SurfaceOperation): void {
+    const { method, path } = splitLeadOperationKey(operation.key)
+    const folded = surfaceOperationOf(method, path, 'concrete')
+    if (folded === null || folded.key === operation.key) return
+    const named = this.byFold.get(folded.key) ?? new Map<string, SurfaceOperation>()
+    this.byFold.set(folded.key, named.set(operation.template, operation))
+  }
+
+  /** The operation of one concrete request; two equally literal templates name neither, so it stays folded. */
+  resolve(method: string, path: string): SurfaceOperation | null {
+    const folded = surfaceOperationOf(method, path, 'concrete')
+    const named = folded === null ? undefined : this.byFold.get(folded.key)
+    const spelled = named === undefined ? null : surfaceOperationOf(method, path, 'template')
+    if (named === undefined || spelled === null) return folded
+    const hit = resolveUniqueRouteTemplate(named.keys(), spelled.template)
+    return hit.kind === 'unique' ? (named.get(hit.template) ?? folded) : folded
+  }
+}
+
+function identify(
+  rawOrigin: string,
+  operationOn: (origin: CanonicalOrigin) => SurfaceOperation | null,
+): OperationIdentityResult {
+  const origin = toCanonicalOrigin(rawOrigin)
   if (origin === null) return { kind: 'rejected', reason: 'invalid_origin' }
-  const operation = surfaceOperationOf(spelling.method, spelling.path)
+  const operation = operationOn(origin)
   if (operation === null) return { kind: 'rejected', reason: 'invalid_operation' }
   const key = `${origin} ${operation.key}` as ScopedOperationKey
   return { kind: 'identified', identity: { key, origin, operation } }
 }
+
+/** The operation a spec, a source reading or a stored key names: its literal segments are never folded. */
+export const templateIdentityOf = ({
+  origin,
+  method,
+  path,
+}: OperationSpelling): OperationIdentityResult =>
+  identify(origin, () => surfaceOperationOf(method, path, 'template'))
+
+/** The operation a request reached: the template of `templates` it spells out, else its path with ids folded. */
+export const concreteIdentityOf = (
+  { origin, method, path }: OperationSpelling,
+  templates: ReadonlyMap<CanonicalOrigin, OperationTemplateIndex>,
+): OperationIdentityResult =>
+  identify(origin, at => {
+    const index = templates.get(at)
+    return index === undefined
+      ? surfaceOperationOf(method, path, 'concrete')
+      : index.resolve(method, path)
+  })

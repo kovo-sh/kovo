@@ -1,14 +1,20 @@
 /**
  * One run's surface as raw facts: which operations something named, which the wire answered, how the kernel settled the
- * proves on them, and where mounts were seen. Every spelling of an operation joins on its `ScopedOperationKey`.
+ * proves on them, and where mounts were seen. Every spelling of an operation joins on its `ScopedOperationKey`; an answer
+ * recorded before a spec names its id-shaped literal route keeps the folded key it was recorded under.
  * Re-observing a fact changes nothing (a repeated prove verdict only counts its round), and a malformed observation is
  * refused and counted, never guessed. A resumed run reads its prior run's facts back (`restore`), none of them `live`.
  */
 import { posix } from 'node:path'
-import { toCanonicalOrigin } from '../ports/floor-and-load.ts'
+import { assertNever } from '../../run-status.ts'
+import { toCanonicalOrigin, type CanonicalOrigin } from '../ports/floor-and-load.ts'
 import {
-  operationIdentityOf,
+  concreteIdentityOf,
+  OperationTemplateIndex,
+  templateIdentityOf,
   type OperationIdentity,
+  type OperationIdentityResult,
+  type OperationSpelling,
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import type {
@@ -63,6 +69,8 @@ const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
 
 export class RunSurfaceLedger {
   private readonly operations = new Map<ScopedOperationKey, OperationEntry>()
+  /** Id-shaped literal templates per origin, which a concrete request is read against (`identityOf`). */
+  private readonly templates = new Map<CanonicalOrigin, OperationTemplateIndex>()
   private readonly mounts = new Map<string, ObservedMountFact>()
   /** Repo-relative files holding at least one registered route. */
   private readonly routeFiles = new Set<string>()
@@ -77,8 +85,13 @@ export class RunSurfaceLedger {
     unbound_exchange: 0,
   }
 
+  /** The operation a concrete request names, given every template recorded so far. */
+  identityOf(request: OperationSpelling): OperationIdentityResult {
+    return concreteIdentityOf(request, this.templates)
+  }
+
   recordDiscovery(discovery: SurfaceDiscovery): SurfaceRecordResult {
-    const result = operationIdentityOf(discovery)
+    const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
     this.entryOf(result.identity).sources.add(discovery.source)
     return { kind: 'recorded', key: result.identity.key }
@@ -87,7 +100,7 @@ export class RunSurfaceLedger {
   recordExchange(exchange: SurfaceExchange): SurfaceExchangeResult {
     const { origin: _o, method: _m, path: _p, liveExemplar, ...sighting } = exchange
     if (sighting.exchangeId.trim() === '') return this.reject('unbound_exchange')
-    const result = operationIdentityOf(exchange)
+    const result = this.identityOf(exchange)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
@@ -103,7 +116,7 @@ export class RunSurfaceLedger {
     const { origin: _o, method: _m, path: _p, ...verdict } = prove
     if ((verdict.outcome === 'confirmed') !== (verdict.receiptId !== null))
       throw new Error('surface ledger: confirmed proves, and only those, carry a host receipt id')
-    const result = operationIdentityOf(prove)
+    const result = this.identityOf(prove)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const { proofs } = this.entryOf(result.identity)
     const row: SurfaceProof = { phase: 'live', ...verdict, attempts: 1 }
@@ -186,10 +199,25 @@ export class RunSurfaceLedger {
   /** Drop every recorded fact (the run is over). */
   dispose(): void {
     this.operations.clear()
+    this.templates.clear()
     this.mounts.clear()
     this.routeFiles.clear()
     this.leadFiles.clear()
     this.routeDirs.clear()
+  }
+
+  /** Specs and sources write templates; a browser frame is one concrete request. */
+  private discoveredIdentityOf(discovery: SurfaceDiscovery): OperationIdentityResult {
+    switch (discovery.source) {
+      case 'declared_spec':
+      case 'served_spec':
+      case 'source_attested':
+        return templateIdentityOf(discovery)
+      case 'wire_index':
+        return this.identityOf(discovery)
+      default:
+        return assertNever(discovery.source)
+    }
   }
 
   private entryOf(identity: OperationIdentity): OperationEntry {
@@ -203,6 +231,9 @@ export class RunSurfaceLedger {
       liveExemplar: null,
     }
     this.operations.set(identity.key, entry)
+    const templates = this.templates.get(identity.origin) ?? new OperationTemplateIndex()
+    templates.add(identity.operation)
+    this.templates.set(identity.origin, templates)
     return entry
   }
 
