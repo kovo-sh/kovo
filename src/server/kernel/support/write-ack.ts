@@ -19,6 +19,7 @@ import {
   type ResponseFrame,
 } from '../evidence-view/wire-completeness.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { isWholeOkStatus } from './typed-outcome.ts'
 
 /** The final-hop request line and header planes a response's RFC 9110 framing depends on. */
 export type AckFrame = Pick<
@@ -52,6 +53,29 @@ export function framesNoContent(x: AckFrame): boolean {
   return (
     frameResponseWireBody('', undefined, frameOf(x, x.status), false).kind === 'framed_no_content'
   )
+}
+
+/** A write exchange's settlement planes (status, decoded outcome, typed denial, mask, job stub) beside its frame. */
+export type AckedWrite = AckFrame &
+  Pick<FactExchange, 'semanticOutcome' | 'hasTypedDenialError' | 'isMasked' | 'isJobStub'>
+/** `202 Accepted` (async / pending) never acknowledges a committed write (named like `fact-graph/builder.ts`). */
+const HTTP_ACCEPTED = 202
+
+/**
+ * THE write acknowledgment every write-crediting oracle reads (4D-04: `resource_scoped_rbac`'s write probe,
+ * `self_role_grant`'s committed `M`): a settled whole-request 2xx (never `202` / a job stub / a per-item `207` / `208`,
+ * c60-5f5dd12640) with semantic `ok`, no typed denial and no mask, framed by {@link writeAck}; anything else is
+ * `unobserved`. Never body substance (a bare `{"success":true}` acks): each caller proves the effect elsewhere.
+ */
+export function writeAcknowledgement(x: AckedWrite, text: string | null): WriteAck {
+  const clean =
+    isWholeOkStatus(x.status) &&
+    x.status !== HTTP_ACCEPTED &&
+    !x.isJobStub &&
+    x.semanticOutcome === 'ok' &&
+    !x.hasTypedDenialError &&
+    !x.isMasked
+  return clean ? writeAck(x, text) : UNOBSERVED_ACK
 }
 
 /** The canonical acknowledgment of `x`'s response, over the sealed response `text` (see the module doc). */
