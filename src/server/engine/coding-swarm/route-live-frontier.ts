@@ -9,7 +9,7 @@
  *
  * `liveRoutesOf` lists the live routes themselves, so the deployment's real base path is read off concrete paths.
  */
-import { browserFetchKeyOf, type HtmlAffordance } from './html-affordance-indexer.ts'
+import type { BrowserFetch, HtmlAffordance } from './html-affordance-indexer.ts'
 import type { LiveRoute } from './root-route-probe-coverage.ts'
 import { operationShapeKeyOf, transportOf } from './route-ledger-operation.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
@@ -89,19 +89,24 @@ function unprobedLivePrefixOpsOf(
   })
 }
 
+/** One `GET` as a browser fetches it: two script-entry actions of one operation are two fetches. */
+const fetchKeyOf = (f: BrowserFetch): string =>
+  JSON.stringify([operationShapeKeyOf(`${f.method} ${f.pathTemplate}`), ...f.dispatchPairs])
+
 function unsentHtmlAffordancesOf(
   affordances: Iterable<HtmlAffordance>,
   sentOps: Iterable<string>,
-  browserFetched: ReadonlySet<string>,
+  browserFetched: Iterable<BrowserFetch>,
 ): UnsentHtmlAffordanceGap[] {
   // An answered operation covers itself and its bare transport, as in `unprobedRoutes`.
   const sent = new Set([...sentOps].flatMap(op => [operationShapeKeyOf(op), routeShapeKeyOf(op)]))
+  const fetched = new Set([...browserFetched].map(fetchKeyOf))
   const rows = new Map<string, UnsentHtmlAffordanceGap>()
   for (const a of affordances) {
     const op = `${a.method} ${a.pathTemplate}`
     const key = operationShapeKeyOf(op)
     if (sent.has(key)) continue
-    if (a.method === 'GET' && browserFetched.has(browserFetchKeyOf(op, a.dispatchPairs))) continue
+    if (fetched.has(fetchKeyOf(a))) continue // only a `GET` is ever fetched
     const row = rows.get(key)
     const upgraded = row?.via === 'link' && a.kind === 'form'
     rows.set(key, {
@@ -123,7 +128,7 @@ export const liveFrontierGapsOf = (
   routes: ReadonlyMap<string, { readonly liveExemplar: string | null }>,
   html: {
     shown(): Iterable<HtmlAffordance>
-    browserFetched(): ReadonlySet<string>
+    browserFetched(): Iterable<BrowserFetch>
   },
 ): (UnprobedLivePrefixOpGap | UnsentHtmlAffordanceGap)[] => [
   ...unprobedLivePrefixOpsOf(unprobedRoutes, routes),

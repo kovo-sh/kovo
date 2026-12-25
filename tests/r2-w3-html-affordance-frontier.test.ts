@@ -187,7 +187,10 @@ describe('(a) F-06: a form is never shadowed by a link, and nothing is folded aw
     const lines = read(HTML_AFFORDANCES_FILE).trim().split('\n')
     const shown = new Set(lines.map(l => (JSON.parse(l) as HtmlAffordance).pathTemplate))
     const ops = routeStrataGaps.map(g => g.op)
-    assert.deepEqual(ops, [...shown].map(p => `GET ${p}`))
+    assert.deepEqual(
+      ops,
+      [...shown].map(p => `GET ${p}`),
+    )
     assert.equal(ops.length, facts().routeStrataGaps.length)
     assert.equal(ops.length, slugs.length)
   })
@@ -254,7 +257,9 @@ const specOf = (title: string, paths: Record<string, unknown>): string =>
 const writeOp = (field: string) => ({
   requestBody: {
     content: {
-      'application/json': { schema: { type: 'object', properties: { [field]: { type: 'string' } } } },
+      'application/json': {
+        schema: { type: 'object', properties: { [field]: { type: 'string' } } },
+      },
     },
   },
 })
@@ -362,7 +367,11 @@ describe('(d) F-10: every root spec is read, the Phase-0 one once', () => {
     )
     assert.deepEqual(primaryDigests, [createHash('sha256').update(FIRST).digest('hex')])
     const elsewhere = phase0ServedSpecsOf(storage, runId, ['http://127.0.0.1:9', origin])
-    assert.deepEqual(elsewhere.primaryDigests, [], 'a sibling origin document is not the target one')
+    assert.deepEqual(
+      elsewhere.primaryDigests,
+      [],
+      'a sibling origin document is not the target one',
+    )
 
     const { ledger, counters, shared } = harness(t, origin)
     const send = async (_persona: string, req: { url: string }) => {
@@ -416,6 +425,9 @@ describe('(d) F-10: every root spec is read, the Phase-0 one once', () => {
     const engineRt: SeamCodingSwarmRuntime = { ...rt, llm, phase0SpecDigests }
     await codingSwarmEngine.run(engineRt, { target: `${target}/`, budgetUsd: 50 })
     assert.ok(plane.includes('"opKey":"http:DELETE /audit"'), plane.slice(-2_000))
-    assert.ok(!plane.includes('"opKey":"http:GET /items"'), 'the Phase-0 document is not re-emitted')
+    assert.ok(
+      !plane.includes('"opKey":"http:GET /items"'),
+      'the Phase-0 document is not re-emitted',
+    )
   })
 })

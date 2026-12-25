@@ -38,7 +38,6 @@ import {
   exploreExchangesHostDir,
   type ProveExploreExchange,
 } from '../../verify/coding-prove/prove-explore.ts'
-import { operationShapeKeyOf } from './route-ledger-operation.ts'
 import { isMissingFile } from './wire-index-tail.ts'
 
 /** `/kovo-shared/<file>`: one JSONL line per distinct form submission or link of the whole run. */
@@ -76,9 +75,8 @@ type RouteKeyOf = (
   url: string,
 ) => { readonly method: string; readonly pathTemplate: string } | null
 
-/** One `GET` as a browser fetches it: its operation and the script-entry action its query names. */
-export const browserFetchKeyOf = (op: string, dispatchPairs: readonly string[]): string =>
-  JSON.stringify([operationShapeKeyOf(op), ...dispatchPairs])
+/** One `GET` a browser visit fetched: its operation and the script-entry action its query names. */
+export type BrowserFetch = Pick<AffordanceTarget, 'method' | 'pathTemplate' | 'dispatchPairs'>
 
 /** One explore round's received HTML: its archived exchanges plus every closed browser visit of its scratch. */
 export interface HtmlAffordanceFold {
@@ -217,8 +215,8 @@ export class HtmlAffordanceIndex {
   private readonly written = new Map<string, HtmlAffordance>()
   /** Closed browser visits (host sidecar paths) already read. */
   private readonly visits = new Set<string>()
-  /** Every `GET` a closed visit answered `2xx` / `3xx` (`browserFetchKeyOf`). */
-  private readonly fetched = new Set<string>()
+  /** Every `GET` a closed visit answered `2xx` / `3xx`, one per distinct operation and action. */
+  private readonly fetched = new Map<string, BrowserFetch>()
   private readonly target: string
   private readonly counter: (name: string, delta?: number) => void
   private readonly routeKeyOf: RouteKeyOf
@@ -238,9 +236,9 @@ export class HtmlAffordanceIndex {
     return this.written.values()
   }
 
-  /** The `GET`s the run's browser already fetched (`browserFetchKeyOf`), whoever visited them. */
-  browserFetched(): ReadonlySet<string> {
-    return this.fetched
+  /** The `GET`s the run's browser already fetched, whoever visited them. */
+  browserFetched(): Iterable<BrowserFetch> {
+    return this.fetched.values()
   }
 
   /** Index one round's pages: the state-changing form operations they show, and the round's counts (`null`: no HTML fact). */
@@ -319,8 +317,8 @@ export class HtmlAffordanceIndex {
     if (r.status < 200 || r.status >= 400) return
     const key = this.routeKeyOf(r.method, r.url)
     if (key === null) return
-    const pairs = dispatchPairsOf(new URL(r.url, this.target))
-    this.fetched.add(browserFetchKeyOf(`${key.method} ${key.pathTemplate}`, pairs))
+    const fetch = { ...key, dispatchPairs: dispatchPairsOf(new URL(r.url, this.target)) }
+    this.fetched.set(JSON.stringify([fetch.pathTemplate, fetch.dispatchPairs]), fetch)
   }
 
   /** Every HTML frame (`HarScratchRecord`) of one closed visit's JSONL; each frame's `GET` is noted as fetched. */

@@ -104,7 +104,12 @@ describe('(a) unsent HTML affordances', () => {
           ...{ fields: ['to'], dispatchPairs: [] },
         },
         {
-          ...{ op: 'GET /items', via: 'link', url: `${TARGET}/items`, queryNames: ['page', 'sort'] },
+          ...{
+            op: 'GET /items',
+            via: 'link',
+            url: `${TARGET}/items`,
+            queryNames: ['page', 'sort'],
+          },
           ...{ fields: [], dispatchPairs: [] },
         },
         {
