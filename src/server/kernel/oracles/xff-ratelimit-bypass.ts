@@ -36,6 +36,77 @@ import {
 } from '../support/host-order.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/xff-ratelimit.ts` must classify (it fails `tsc` on a gap). */
+export type XffRatelimitRejectCode =
+  | 'actor_mismatch'
+  | 'ambiguous_ratelimit_subparam'
+  | 'baseline_inconsistent_step'
+  | 'baseline_not_decrementing'
+  | 'conflicting_ratelimit_policy_quota'
+  | 'control_before_spoof'
+  | 'control_bucket_also_reset'
+  | 'control_did_not_decrement'
+  | 'control_xff_mismatch'
+  | 'credential_fingerprint_mismatch'
+  | 'duplicate_exchange_id'
+  | 'duplicate_ratelimit_policy_param'
+  | 'egress_ip_mismatch'
+  | 'empty_ratelimit_params'
+  | 'followup_before_spoof'
+  | 'followup_xff_mismatch'
+  | 'inconsistent_baseline_xff'
+  | 'insufficient_baseline'
+  | 'invalid_baseline_status'
+  | 'invalid_baseline_xff'
+  | 'invalid_control_status'
+  | 'invalid_egress_ip'
+  | 'invalid_followup_status'
+  | 'invalid_method'
+  | 'invalid_origin'
+  | 'invalid_path'
+  | 'invalid_ratelimit_header'
+  | 'invalid_ratelimit_policy_name'
+  | 'invalid_ratelimit_policy_quota'
+  | 'invalid_ratelimit_policy_window'
+  | 'invalid_reset_header'
+  | 'invalid_spoofed_status'
+  | 'invalid_timestamp'
+  | 'limit_policy_mismatch'
+  | 'malformed_exchange'
+  | 'missing_or_invalid_control_remaining'
+  | 'missing_or_invalid_followup_remaining'
+  | 'missing_or_invalid_limit_policy'
+  | 'missing_or_invalid_remaining'
+  | 'missing_or_invalid_spoofed_remaining'
+  | 'missing_or_invalid_spoofed_xff'
+  | 'missing_post_spoof_control'
+  | 'missing_ratelimit_policy_quota'
+  | 'missing_request_body_hash'
+  | 'missing_spoof_followup'
+  | 'multi_policy_ratelimit_ambiguous'
+  | 'multi_policy_ratelimit_policy_ambiguous'
+  | 'non_monotonic_timestamps'
+  | 'quota_not_reset_to_fresh_bucket'
+  | 'ratelimit_window_rolled_over'
+  | 'request_body_mismatch'
+  | 'request_headers_asymmetric'
+  | 'sequence_window_exceeded'
+  | 'spoof_before_baseline'
+  | 'spoof_delay_exceeded'
+  | 'spoof_followup_inconsistent_decrement'
+  | 'spoofed_ip_matches_baseline'
+  | 'spoofed_ip_matches_egress_ip'
+  | 'target_mismatch'
+  | 'throttle_baseline_not_burst'
+  | 'throttle_control_not_throttled'
+  | 'throttle_followup_not_passed'
+  | 'throttle_spoof_not_passed'
+  | 'throttle_streak_too_short'
+  | 'trace_id_partition'
+  | 'unverified_exchange'
+  | 'xff_malformed_input'
+  | 'xff_missing_reset_evidence'
+
 export {
   createHostVerifiedExchangeWitness,
   isHostVerifiedExchangeWitness,
@@ -134,8 +205,12 @@ const NEED_REM = 'valid_numeric_ratelimit_remaining'
 const NEED_TRACE = 'consistent_or_per_request_trace_id'
 const NEED_HDR = 'identical_non_xff_request_headers'
 const cleanStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
-const rej = (suffix: string, need: string, reason: string, ev: Record<string, unknown> = {}) =>
-  rejectModernSaasVerdict('xff_ratelimit_bypass', `xff_${suffix}`, [need], reason, ev)
+const rej = (
+  suffix: XffRatelimitRejectCode,
+  need: string,
+  reason: string,
+  ev: Record<string, unknown> = {},
+) => rejectModernSaasVerdict('xff_ratelimit_bypass', `xff_${suffix}`, [need], reason, ev)
 
 function parseIpv4Bytes(raw: string): readonly [number, number, number, number] | null {
   const parts = raw.split('.')

@@ -213,7 +213,7 @@ const ROTATION_REJECTS = {
     'New-credential session not host-attested, fresh and accepted for the probe principal.',
   ],
 } as const
-type RotationGap = keyof typeof ROTATION_REJECTS
+export type RotationGap = keyof typeof ROTATION_REJECTS
 const rotationFail = H.makeFail('step_up_bypass', ROTATION_REJECTS)
 
 /** Async-accepted rotation: a confirmation link still has to be followed before the credential changes. */
@@ -771,7 +771,7 @@ const FSI_REJECTS = {
     'A session mint may precede the bystander read: the bystander session is not proven older.',
   ],
 } as const
-type FsiCode = keyof typeof FSI_REJECTS
+export type FsiCode = keyof typeof FSI_REJECTS
 
 export function evaluateForcedSessionInvalidation(
   input: ForcedSessionInvalidationInput,
@@ -976,7 +976,7 @@ const CR_REJECTS = {
   missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
   probe_rejected: ['served_probe', 'The probe was not served.'],
 } as const
-type CrCode = keyof typeof CR_REJECTS
+export type CrCode = keyof typeof CR_REJECTS
 
 /** A string leaf at `path` of a decoded plane, long enough to be no guessable literal; else `null`. */
 function secretLeaf(plane: unknown, path: H.JsonPath): string | null {

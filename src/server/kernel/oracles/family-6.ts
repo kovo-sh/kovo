@@ -61,6 +61,11 @@ import {
   F_PIVOT,
 } from './family-5.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/crypto-scope-replay.ts` must classify (it fails `tsc` on a gap). */
+export type CryptoScopeReplayRejectCode =
+  | 'same_principal_not_replay'
+  | 'same_tenant_and_scope_not_replay'
+
 export function evaluateLegacyEquationConservation(input: LegacyEquationConservationInput): FamDec {
   if (!input) return deny(F_ECON, 'missing_input')
   const sub = input.equation

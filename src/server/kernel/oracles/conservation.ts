@@ -67,6 +67,33 @@ import {
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/conservation.ts` must classify (it fails `tsc` on a gap). */
+export type ConservationRejectCode =
+  | 'after_read_unsettled'
+  | 'async_mutation_unsettled'
+  | 'burst_conserved'
+  | 'burst_delta_not_unit_multiple'
+  | 'burst_delta_outside_admitted_range'
+  | 'burst_insufficient_successes'
+  | 'burst_not_concurrent'
+  | 'burst_not_overlapping'
+  | 'conservation_leaf_missing_or_non_numeric'
+  | 'intervening_mutations_not_excluded'
+  | 'invalid_leaf_path'
+  | 'missing_concurrent_burst'
+  | 'missing_serial_twin'
+  | 'mutation_is_read_surface'
+  | 'read_binding_mismatch'
+  | 'read_surface_mismatch'
+  | 'serial_twin_no_success'
+  | 'serial_twin_no_unit_effect'
+  | 'serial_twin_unreconciled'
+  | 'twin_size_out_of_bounds'
+  | 'twin_windows_interleave'
+  | 'twin_workload_mismatch'
+  | 'twins_start_state_mismatch'
+  | 'unattributed_heterogeneous_commits'
+
 export interface ConservationTwin {
   readonly before: WitnessedWireExchange
   readonly mutations: readonly WitnessedWireExchange[]

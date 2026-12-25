@@ -230,7 +230,7 @@ const MIXED_REJECTS = {
     'Second op took effect serially: not exclusive.',
   ],
 } as const
-type MixedCode = keyof typeof MIXED_REJECTS
+export type MixedCode = keyof typeof MIXED_REJECTS
 
 /**
  * Non-2xx forged-redemption refusal: deterministic denial / refusal / unknown-artifact, never throttle / 5xx / redirect

@@ -61,6 +61,23 @@ import {
 } from '../support/typed-outcome.ts'
 import { writeAcknowledgement } from '../support/write-ack.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/self-role-grant.ts` must classify (it fails `tsc` on a gap). */
+export type SelfRoleGrantRejectCode =
+  | 'alive_after_unbound'
+  | 'alive_before_unbound'
+  | 'anon_gate_unbound'
+  | 'granted_object_not_superior'
+  | 'missing_exchange'
+  | 'origin_quiesce_unproven'
+  | 'principal_unbound'
+  | 'prior_run_grant_veto'
+  | 'public_access_veto'
+  | 'readback_not_self_record'
+  | 'readback_unbound'
+  | 'self_identity_unanchored'
+  | 'superior_control_unbound'
+  | 'transcript_integrity'
+
 // kovo-cap: physical:REFRESH_CHAIN_HOPS — C59 §7 spec bound on session-refresh hops between `M` and `grantedAfterG`;
 // mirrors the registered `MAX_REFRESH_CHAIN_HOPS` in `core/budgets/run-safety-budgets-authz.ts` (pure kernel, no import).
 export const KERNEL_MAX_REFRESH_CHAIN_HOPS = 3

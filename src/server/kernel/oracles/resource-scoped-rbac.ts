@@ -42,6 +42,16 @@ import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { writeAcknowledgement } from '../support/write-ack.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/rbac.ts` must classify (it fails `tsc` on a gap). */
+export type ResourceScopedRbacRejectCode =
+  | 'anon_denial_unbound'
+  | 'member_alive_unbound'
+  | 'priv_control_unbound'
+  | 'probe_names_entitlement'
+  | 'probe_names_self'
+  | 'probe_not_granted'
+  | 'probe_resource_unbound'
+
 /** `202 Accepted` / job stubs never prove a committed write (named like `fact-graph/builder.ts`). */
 const HTTP_ACCEPTED = 202
 /** `302 Found` / `303 See Other`: the method-rewriting statuses a login / SSO bounce may carry (see `denied`). */

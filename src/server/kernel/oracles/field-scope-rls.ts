@@ -58,6 +58,43 @@ import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import * as fsm from '../support/field-scope-membership.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/tenancy.ts` must classify (it fails `tsc` on a gap). */
+export type FieldScopeRlsRejectCode =
+  | 'anon_public_veto'
+  | 'anon_public_veto_unobserved'
+  | 'canary_ambiguous_mint'
+  | 'canary_echo'
+  | 'canary_mint_ambiguous_field'
+  | 'canary_mint_unbound'
+  | 'canary_object_mismatch'
+  | 'canary_owned_by_low'
+  | 'canary_tenant_unbound'
+  | 'canary_unminted'
+  | 'canary_weak'
+  | 'exchange_missing'
+  | 'field_path_is_identity'
+  | 'field_path_malformed'
+  | 'graph_integrity'
+  | 'input_malformed'
+  | 'intervening_grant'
+  | 'mask_canary_unobserved'
+  | 'mask_not_policy'
+  | 'mask_not_replayed'
+  | 'mask_unstable'
+  | 'object_missing'
+  | 'object_response_unobserved'
+  | 'object_type_ambiguous'
+  | 'order_before_mint'
+  | 'principal_not_distinct'
+  | 'privileged_field_mismatch'
+  | 'privileged_not_observed'
+  | 'tenant_mismatch'
+  | 'witness_is_canonical'
+  | 'witness_no_canary'
+  | 'witness_not_2xx'
+  | 'witness_session_unbound'
+  | 'witness_session_unobserved'
+
 export interface FieldScopeRlsClaim {
   /** Host-minted principal_b canary `c`. */
   readonly canary: string
@@ -545,10 +582,16 @@ const plane = (x: FactExchange) => ({
   ),
 })
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
-const reject = (stage: string, reason: string, ctx?: Parameters<typeof verdict>[3]) =>
-  verdict(false, stage, reason, ctx)
+const reject = (
+  stage: FieldScopeRlsRejectCode,
+  reason: string,
+  ctx?: Parameters<typeof verdict>[3],
+) => verdict(false, stage, reason, ctx)
 
-function resolveMint(graph: EvidenceFactGraph, c: string): MintedCanaryFact | string {
+function resolveMint(
+  graph: EvidenceFactGraph,
+  c: string,
+): MintedCanaryFact | FieldScopeRlsRejectCode {
   const mints = graph.mintedCanaries.filter(m => m.value === c)
   if (mints.length === 0) return 'canary_unminted'
   if (mints.length > 1) return 'canary_ambiguous_mint'

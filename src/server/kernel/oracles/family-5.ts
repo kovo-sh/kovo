@@ -80,6 +80,11 @@ import {
   type DualTenantAbacInput,
 } from './family-4.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/temporal-revocation.ts` must classify (it fails `tsc` on a gap). */
+export type TemporalRevocationRejectCode =
+  | 'revocation_event_not_confirmed'
+  | 'revocation_event_not_mutating'
+
 export function evaluateAccessDifferential(input: AccessDifferentialInput): PrimDec {
   if (!input) return pDeny(P_ACCESS, 'missing_input')
   const lc = input.labels?.control ?? 'control',

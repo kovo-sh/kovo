@@ -1,36 +1,60 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { TemporalRevocationRejectCode } from '../../../kernel/oracles/family-5.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+
+const REFUTED = {
+  baseline_auth_read_not_2xx: true,
+  baseline_not_bound_to_revoked_credential: true,
+  replay_denied_revocation_enforced: true,
+  replay_lacks_baseline_private_leaf: true,
+  // Access predates the grant / the surviving data is not the revoked target's / a disable that is a membership change.
+  pre_grant_control_not_refused: true,
+  retained_leaf_not_from_revoked_grant: true,
+  revocation_effect_not_account_scoped: true,
+  revocation_deleted_revoked_target: true,
+  revocation_event_is_read_surface: true,
+  revocation_event_not_bound_to_credential: true,
+  revocation_event_not_confirmed: true,
+  revocation_event_not_mutating: true,
+  revocation_event_unrelated_origin: true,
+} as const satisfies Record<string, RefutedReading>
+
+const KERNEL = {
+  anon_control_invalid: 'flash_suppliable',
+  // BH6-C23: a caller-labelled logout / token revocation without a host revocation witness or witnessed effect is suppliable.
+  revocation_effect_unwitnessed: 'flash_suppliable',
+  // The replay arm is not the baseline's exact request + credential (a mislabelled / swapped baseline-vs-effect arm
+  // layout): a script-shape miss the next round re-arms, never a target refutation that poisons the lead.
+  replay_credential_binding_mismatch: 'flash_suppliable',
+  unknown_temporal_revocation_mode: 'integrity',
+  unknown_revocation_kind: 'integrity',
+  non_monotonic_revocation_sequence: 'integrity',
+  revocation_event_not_bound_to_principal: 'integrity',
+  // JUDGE-TEMPORAL-REVOCATION-KINDS: revoker-issued account / grant / share revocations.
+  revocation_event_not_issued_by_revoker: 'integrity',
+  grant_witness_missing: 'flash_suppliable',
+  pre_grant_control_not_bound: 'integrity',
+  grant_event_not_bound: 'integrity',
+  grant_resource_unbound: 'integrity',
+  grant_witness_leaves_truncated: 'integrity',
+  // GEN10-W2 `fresh_login_denied` (`freshLoginRejection`): the identical login granted before the
+  // revocation and refused 401 / 403 after it; a missing / mislabelled control is a script-shape miss.
+  fresh_login_denied_missing: 'flash_suppliable',
+  fresh_login_control_not_applicable: 'flash_suppliable',
+  fresh_login_control_not_bound: 'flash_suppliable',
+  fresh_login_granted_not_minting: 'flash_suppliable',
+  fresh_login_denial_inconclusive: 'flash_suppliable',
+  // The identical login still succeeds: this revocation never took effect (an unapplied reset is retried, never refuted).
+  fresh_login_still_granted: 'flash_suppliable',
+} as const satisfies Record<
+  Exclude<TemporalRevocationRejectCode, keyof typeof REFUTED>,
+  NonRefutedRejectClass
+> &
+  Record<string, NonRefutedRejectClass>
 
 /** `temporal_revocation` reject codes (causal `adaptTemporalRevocation` misses and the prove-host settlement). */
 export const TEMPORAL_REVOCATION_REJECT_CODES: OracleRejectCodes = {
   registry: 'temporal-revocation',
-  kernel: {
-    anon_control_invalid: 'flash_suppliable',
-    // BH6-C23: a caller-labelled logout / token revocation without a host revocation witness or witnessed effect is suppliable.
-    revocation_effect_unwitnessed: 'flash_suppliable',
-    // The replay arm is not the baseline's exact request + credential (a mislabelled / swapped baseline-vs-effect arm
-    // layout): a script-shape miss the next round re-arms, never a target refutation that poisons the lead.
-    replay_credential_binding_mismatch: 'flash_suppliable',
-    unknown_temporal_revocation_mode: 'integrity',
-    unknown_revocation_kind: 'integrity',
-    non_monotonic_revocation_sequence: 'integrity',
-    revocation_event_not_bound_to_principal: 'integrity',
-    // JUDGE-TEMPORAL-REVOCATION-KINDS: revoker-issued account / grant / share revocations.
-    revocation_event_not_issued_by_revoker: 'integrity',
-    grant_witness_missing: 'flash_suppliable',
-    pre_grant_control_not_bound: 'integrity',
-    grant_event_not_bound: 'integrity',
-    grant_resource_unbound: 'integrity',
-    grant_witness_leaves_truncated: 'integrity',
-    // GEN10-W2 `fresh_login_denied` (`freshLoginRejection`): the identical login granted before the
-    // revocation and refused 401 / 403 after it; a missing / mislabelled control is a script-shape miss.
-    fresh_login_denied_missing: 'flash_suppliable',
-    fresh_login_control_not_applicable: 'flash_suppliable',
-    fresh_login_control_not_bound: 'flash_suppliable',
-    fresh_login_granted_not_minting: 'flash_suppliable',
-    fresh_login_denial_inconclusive: 'flash_suppliable',
-    // The identical login still succeeds: this revocation never took effect (an unapplied reset is retried, never refuted).
-    fresh_login_still_granted: 'flash_suppliable',
-  },
+  kernel: KERNEL,
   host: {
     // temporal_revocation settlement (`prove-temporal-revocation-settlement.ts`): missing revocation kind / arms, a
     // scrubbed or unrecorded wire credential, or a kernel relay without a machine code; never judged (never a refutation).
@@ -45,20 +69,5 @@ export const TEMPORAL_REVOCATION_REJECT_CODES: OracleRejectCodes = {
     // round revokes a principal provisioned for it (never a refutation).
     temporal_subject_is_shared_persona: 'flash_suppliable',
   },
-  refuted: {
-    baseline_auth_read_not_2xx: true,
-    baseline_not_bound_to_revoked_credential: true,
-    replay_denied_revocation_enforced: true,
-    replay_lacks_baseline_private_leaf: true,
-    // Access predates the grant / the surviving data is not the revoked target's / a disable that is a membership change.
-    pre_grant_control_not_refused: true,
-    retained_leaf_not_from_revoked_grant: true,
-    revocation_effect_not_account_scoped: true,
-    revocation_deleted_revoked_target: true,
-    revocation_event_is_read_surface: true,
-    revocation_event_not_bound_to_credential: true,
-    revocation_event_not_confirmed: true,
-    revocation_event_not_mutating: true,
-    revocation_event_unrelated_origin: true,
-  },
+  refuted: REFUTED,
 }

@@ -61,6 +61,41 @@ import {
   normalizeHttpOrigin,
   type HostVerifiedExchangeWitness,
 } from './sca-corroborated-cve.ts'
+
+/** Type-only: the reject codes `leads/reject-codes/anti-abuse.ts` must classify (it fails `tsc` on a gap). */
+export type AntiAbuseRejectCode =
+  | 'anti_abuse_ambient_carrier_on_burst'
+  | 'anti_abuse_carrier_not_session'
+  | 'anti_abuse_control_twin_mismatch'
+  | 'anti_abuse_custody_tenant_unbound'
+  | 'anti_abuse_custody_unbound'
+  | 'anti_abuse_interval_not_exclusive'
+  | 'anti_abuse_operation_unbound'
+  | 'anti_abuse_operation_unobserved'
+  | 'anti_abuse_preauth_stage_unproven'
+  | 'anti_abuse_set_cookie_truncated'
+  | 'anti_abuse_wire_parity_unbound'
+  | 'control_cadence_mismatch'
+  | 'control_fixed_field_mismatch'
+  | 'control_matches_invalid_guess'
+  | 'control_not_after_burst'
+  | 'control_shape_mismatch'
+  | 'custody_unbound'
+  | 'duplicate_guess_payload'
+  | 'guess_not_varied'
+  | 'inconsistent_burst_error_code'
+  | 'inconsistent_burst_status'
+  | 'insufficient_invalid_burst'
+  | 'invalid_sequence'
+  | 'invalid_target'
+  | 'lockout_detected'
+  | 'missing_valid_control'
+  | 'non_auth_failure_in_burst'
+  | 'principal_not_fixed'
+  | 'ratelimit_remaining_decay'
+  | 'retry_after_present'
+  | 'server_error_in_burst'
+  | 'tarpit_backoff_detected'
 export type RateLimitHeadersLike = Readonly<Record<string, string>> | null | undefined
 export interface AntiAbuseExchange {
   readonly exchangeId: string

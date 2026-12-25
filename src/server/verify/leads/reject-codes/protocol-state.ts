@@ -1,133 +1,231 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { ProtocolStateRejectCode } from '../../../kernel/oracles/protocol-state.ts'
+import type { SharedRejectCode } from './shared.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+
+const REFUTED = {
+  arm_reuse: true,
+  // R3-05 prerequisite_omission: the terminal acts without the prerequisite (an optional step), the terminal actor
+  // may perform the prerequisite itself (quick-publish), the prerequisite costs nothing, or the sibling run paid too.
+  refusal_effective: true,
+  prereq_actor_not_denied: true,
+  cost_not_charged: true,
+  omission_paid: true,
+  // C104a credential_redemption: the actor's own session already reaches the operation, it is open anonymously, the
+  // token endpoint accepts a wrong secret, or the actor's own redeemed credential reaches it too (no escalation).
+  baseline_not_denied: true,
+  anon_control_not_denied: true,
+  wrong_secret_accepted: true,
+  own_credential_reaches_probe: true,
+  // C56 M8: an echoed (not minted) artifact, an open redeemer, parallel 200s without distinct witnessed effects
+  // (last-writer-wins / volatile request id), or a second op that also acted serially.
+  artifact_echoed: true,
+  baseline_anonymous: true,
+  baseline_not_substantive: true,
+  batch_too_small: true,
+  before_not_active: true,
+  benign_carries_restricted: true,
+  benign_control_failed: true,
+  benign_missing_field: true,
+  benign_not_persisted: true,
+  canary_preexisting: true,
+  control_carries_canary: true,
+  control_not_same_origin: true,
+  control_registered_principal: true,
+  control_token_not_valid: true,
+  credential_custody: true,
+  credential_not_ambient: true,
+  // EXP-UNIVERSAL-S8 csrf_bypass: the session cookie is SameSite Strict / Lax / default Lax: no cross-site page rides it.
+  csrf_cookie_samesite_blocks_cross_site: true,
+  // C56 M10a: the probe presented the current credential (re-auth was supplied).
+  current_credential_presented: true,
+  // BH76: a role-dependent mass-assign premise written by an elevated writer (like actor_role_not_below_required).
+  elevated_writer_role_dependent_premise: true,
+  factor_tags: true,
+  forged_redemption_accepted: true,
+  invalid_control_not_auth_denied: true,
+  // C56 M10a: the new credential never authenticates (rotation not in effect).
+  new_credential_inactive: true,
+  invalid_limit: true,
+  // C56 M10a: the original credential still authenticates after the rotation.
+  old_credential_still_active: true,
+  open_endpoint: true,
+  parallel_delta_not_exceeding: true,
+  parallel_effect_unattested: true,
+  parallel_within_limit: true,
+  probe_canary_not_isolated: true,
+  probe_missing_canary: true,
+  probe_missing_restricted_field: true,
+  probe_not_cross_origin: true,
+  probe_not_mutating: true,
+  probe_registered_principal: true,
+  probe_rejected: true,
+  probe_token_not_bypassed: true,
+  readback_mismatch: true,
+  readback_session_custody: true,
+  restricted_not_persisted: true,
+  // BH76 step-up rotation: the rotated value was already known before the probe (not a fresh server mint).
+  rotation_not_fresh: true,
+  // C56 M10a: `202` rotation awaiting out-of-band confirmation (no settled credential change).
+  rotation_pending_confirmation: true,
+  serial_also_exceeds_limit: true,
+  serial_loser_effective: true,
+  serial_never_succeeded: true,
+  serial_not_fresh_state: true,
+  serial_refusal_not_semantic: true,
+  serial_state_unchanged: true,
+  server_defaulted: true,
+  session_custody: true,
+  state_not_persisted: true,
+  tampered_not_substantive: true,
+  tampered_rejected: true,
+  tampered_shape_mismatch: true,
+  twin_baseline_mismatch: true,
+  twin_size_mismatch: true,
+  unauth_control_has_session: true,
+  unauth_control_not_denied: true,
+  unauth_route: true,
+  unknown_effect: true,
+  value_preexisting: true,
+  weak_canary: true,
+  write_session_custody: true,
+  wrong_factor_accepted: true,
+  wrong_factor_not_denied: true,
+} as const satisfies Record<string, RefutedReading>
+
+const KERNEL = {
+  unknown_tamper_kind: 'taxonomy_unclassified',
+  // Mass-assign benign readback path the caller never named (request body shape != readback shape): suppliable.
+  benign_read_path_unresolved: 'flash_suppliable',
+  missing_transcript: 'integrity',
+  // BH76 protocol-state reject tables: unattested writer / restricted-field premise gaps mirror the RBAC premise codes;
+  // race scheduling artifacts, a reflecting after-readback request, and premise self-proofs that fire on absent OR
+  // contradicting arms (never a clean refutation) are host-resuppliable; malformed declarations are integrity.
+  writer_authority_missing: 'flash_suppliable',
+  after_readback_echo: 'flash_suppliable',
+  cross_tenant_unproven: 'flash_suppliable',
+  restricted_premise_missing: 'premise_gap',
+  restricted_premise_unbound: 'premise_gap',
+  twin_operation_mismatch: 'flash_suppliable',
+  // Distilled v4 Gate-2: the script's own twin requests differ (fields / wrapped mints) - a deterministic script-shape
+  // defect (an unchanged re-run is refused identically), never a verdict on the target: coach the repair, never pivot.
+  twin_request_mismatch: 'integrity',
+  missing_batch: 'flash_suppliable',
+  missing_timing: 'flash_suppliable',
+  parallel_not_overlapping: 'flash_suppliable',
+  serial_overlapping: 'flash_suppliable',
+  twins_interleaved: 'flash_suppliable',
+  unknown_oracle: 'integrity',
+  unknown_class: 'integrity',
+  benign_not_distinct: 'integrity',
+  class_path_mismatch: 'integrity',
+  control_inside_window: 'flash_suppliable',
+  ordering: 'flash_suppliable',
+  missing_arm: 'flash_suppliable',
+  readback_failed: 'flash_suppliable',
+  malformed_paths: 'integrity',
+  // C56 M8 mixed_op_race: malformed declarations / a forged artifact the target actually issued are integrity; a
+  // missing forged redemption twin, a late or unwitnessed serial effect, an unswapped serial order, or an uncited
+  // witness-carrying write are host-resuppliable custody gaps (never a clean refutation).
+  unknown_invariant: 'integrity',
+  unknown_witness_kind: 'integrity',
+  witness_shape: 'integrity',
+  not_two_ops: 'integrity',
+  ops_not_distinct: 'integrity',
+  forged_artifact_issued: 'integrity',
+  uncited_witness_writer: 'flash_suppliable',
+  witness_not_after_arms: 'flash_suppliable',
+  redemption_unbound: 'flash_suppliable',
+  ordering_not_swapped: 'flash_suppliable',
+  serial_effect_unattested: 'flash_suppliable',
+  // RACE-FRESH-STATE-FP: a run whose fresh-state token its own prior setup never attested is a resuppliable custody
+  // gap; a run carrying another run's token (a control replaying the probe's spent state) is a script-shape defect.
+  fresh_state_unattested: 'flash_suppliable',
+  fresh_state_reused: 'integrity',
+  // C56 M10a credential_rotation (`protocol-state-reauth.ts`): login twins not one route modulo the single credential
+  // leaf, a login arm presenting a credential, an unattested positive-control / new-credential session, a probe riding
+  // the control-minted session, or a non-denial (throttle / 5xx) old-credential login are host-resuppliable custody gaps.
+  login_twin_mismatch: 'flash_suppliable',
+  login_not_anonymous: 'flash_suppliable',
+  original_login_unattested: 'flash_suppliable',
+  probe_rides_control_session: 'flash_suppliable',
+  old_login_not_denied: 'flash_suppliable',
+  new_session_unattested: 'flash_suppliable',
+  // QA-365D135ED: an UNOBSERVED (lossy / repeated-key / cut) benign or probe request body is missing evidence, never
+  // an observed benign absence: it never refutes (the observed-absence twins stay `refuted` below).
+  benign_field_unobserved: 'inconclusive',
+  probe_restricted_field_unobserved: 'inconclusive',
+  probe_canary_unobserved: 'inconclusive',
+  // EXP-UNIVERSAL-S8 csrf_bypass: a non-simple probe (PUT/PATCH/DELETE, JSON, custom header) without a recorded
+  // credentialed CORS preflight is resendable as a CORS simple POST or with that preflight (never a refutation).
+  csrf_probe_requires_cors_preflight: 'flash_suppliable',
+  // C104a forced_session_invalidation (`protocol-state-reauth.ts`): an actor not attested non-elevated is a
+  // premise gap; missing / shared sessions and foreign window traffic are resuppliable; replay / baseline shape is
+  // integrity; an owner replay that is not a wire 401/403 (a redirect) or a bystander that also ended never refutes.
+  actor_tier_unattested: 'premise_gap',
+  victim_unattested: 'flash_suppliable',
+  victim_credential_changed: 'flash_suppliable',
+  victim_replay_mismatch: 'integrity',
+  victim_read_mutating: 'integrity',
+  control_unattested: 'flash_suppliable',
+  control_replay_mismatch: 'integrity',
+  principals_not_distinct: 'flash_suppliable',
+  probe_presents_victim_credential: 'integrity',
+  baseline_other_actor: 'integrity',
+  victim_not_alive_before: 'flash_suppliable',
+  control_not_alive_before: 'flash_suppliable',
+  victim_session_not_ended: 'inconclusive',
+  control_session_ended: 'inconclusive',
+  foreign_window_exchange: 'flash_suppliable',
+  // W2A P0-6: an unattributed / bystander re-mint before the bystander read leaves its session age unproven.
+  bystander_not_older: 'inconclusive',
+  // W2A P0-2 step_up_bypass: an earlier step-up or accepted own-session write may hold a grace window open.
+  grace_window_open: 'inconclusive',
+  // C104a credential_redemption: custody / twin-shape gaps are resuppliable or integrity (never a refutation).
+  actor_unattested: 'flash_suppliable',
+  anon_control_has_session: 'integrity',
+  redemption_not_anonymous: 'integrity',
+  redemption_twin_mismatch: 'integrity',
+  leak_write_failed: 'flash_suppliable',
+  secret_unobserved: 'flash_suppliable',
+  secret_not_leaked: 'flash_suppliable',
+  secret_not_server_generated: 'flash_suppliable',
+  redeemed_own_value: 'flash_suppliable',
+  own_redemption_unbound: 'flash_suppliable',
+  wrong_secret_twin_mismatch: 'integrity',
+  redemption_refused: 'flash_suppliable',
+  credential_unobserved: 'flash_suppliable',
+  probe_lacks_credential: 'integrity',
+  // R3-05 prerequisite_omission (`kernel/support/protocol-state-prerequisite.ts`): malformed declarations and script
+  // twin-shape defects (a non-twin refusal, an omission repeating the refused request or replaying the prerequisite,
+  // a denied arm that is not the prerequisite) are integrity; custody gaps are resuppliable; a non-semantic refusal
+  // (401 / 404 / 429 / 5xx) never refutes.
+  unknown_boundary_kind: 'integrity',
+  cross_origin_arm: 'integrity',
+  prereq_not_distinct: 'integrity',
+  refusal_twin_mismatch: 'integrity',
+  omission_twin_identical: 'integrity',
+  prerequisite_in_window: 'integrity',
+  denied_prereq_mismatch: 'integrity',
+  readback_not_twin: 'flash_suppliable',
+  control_flow_rejected: 'flash_suppliable',
+  effect_path_mismatch: 'flash_suppliable',
+  leaf_baseline_mismatch: 'flash_suppliable',
+  cost_leaf_unreadable: 'flash_suppliable',
+  effect_request_echo: 'flash_suppliable',
+  // R3-05 P0: a cross-actor gate / cost boundary never ties the reproduced leaf to the gated step (a write-side flag
+  // every write sets reproduces it): only the host-verified restricted-field premise may admit, never a refutation.
+  effect_unattributed: 'premise_gap',
+  refusal_not_semantic: 'inconclusive',
+} as const satisfies Record<
+  Exclude<ProtocolStateRejectCode, SharedRejectCode | keyof typeof REFUTED>,
+  NonRefutedRejectClass
+> &
+  Record<string, NonRefutedRejectClass>
 
 /** Protocol-state oracle reject codes (`kernel/oracles/protocol-state*.ts`) plus the settlement host codes. */
 export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
   registry: 'protocol-state',
-  kernel: {
-    unknown_tamper_kind: 'taxonomy_unclassified',
-    // Mass-assign benign readback path the caller never named (request body shape != readback shape): suppliable.
-    benign_read_path_unresolved: 'flash_suppliable',
-    missing_transcript: 'integrity',
-    // BH76 protocol-state reject tables: unattested writer / restricted-field premise gaps mirror the RBAC premise codes;
-    // race scheduling artifacts, a reflecting after-readback request, and premise self-proofs that fire on absent OR
-    // contradicting arms (never a clean refutation) are host-resuppliable; malformed declarations are integrity.
-    writer_authority_missing: 'flash_suppliable',
-    after_readback_echo: 'flash_suppliable',
-    cross_tenant_unproven: 'flash_suppliable',
-    restricted_premise_missing: 'premise_gap',
-    restricted_premise_unbound: 'premise_gap',
-    twin_operation_mismatch: 'flash_suppliable',
-    // Distilled v4 Gate-2: the script's own twin requests differ (fields / wrapped mints) - a deterministic script-shape
-    // defect (an unchanged re-run is refused identically), never a verdict on the target: coach the repair, never pivot.
-    twin_request_mismatch: 'integrity',
-    missing_batch: 'flash_suppliable',
-    missing_timing: 'flash_suppliable',
-    parallel_not_overlapping: 'flash_suppliable',
-    serial_overlapping: 'flash_suppliable',
-    twins_interleaved: 'flash_suppliable',
-    unknown_oracle: 'integrity',
-    unknown_class: 'integrity',
-    benign_not_distinct: 'integrity',
-    class_path_mismatch: 'integrity',
-    control_inside_window: 'flash_suppliable',
-    ordering: 'flash_suppliable',
-    missing_arm: 'flash_suppliable',
-    readback_failed: 'flash_suppliable',
-    malformed_paths: 'integrity',
-    // C56 M8 mixed_op_race: malformed declarations / a forged artifact the target actually issued are integrity; a
-    // missing forged redemption twin, a late or unwitnessed serial effect, an unswapped serial order, or an uncited
-    // witness-carrying write are host-resuppliable custody gaps (never a clean refutation).
-    unknown_invariant: 'integrity',
-    unknown_witness_kind: 'integrity',
-    witness_shape: 'integrity',
-    not_two_ops: 'integrity',
-    ops_not_distinct: 'integrity',
-    forged_artifact_issued: 'integrity',
-    uncited_witness_writer: 'flash_suppliable',
-    witness_not_after_arms: 'flash_suppliable',
-    redemption_unbound: 'flash_suppliable',
-    ordering_not_swapped: 'flash_suppliable',
-    serial_effect_unattested: 'flash_suppliable',
-    // RACE-FRESH-STATE-FP: a run whose fresh-state token its own prior setup never attested is a resuppliable custody
-    // gap; a run carrying another run's token (a control replaying the probe's spent state) is a script-shape defect.
-    fresh_state_unattested: 'flash_suppliable',
-    fresh_state_reused: 'integrity',
-    // C56 M10a credential_rotation (`protocol-state-reauth.ts`): login twins not one route modulo the single credential
-    // leaf, a login arm presenting a credential, an unattested positive-control / new-credential session, a probe riding
-    // the control-minted session, or a non-denial (throttle / 5xx) old-credential login are host-resuppliable custody gaps.
-    login_twin_mismatch: 'flash_suppliable',
-    login_not_anonymous: 'flash_suppliable',
-    original_login_unattested: 'flash_suppliable',
-    probe_rides_control_session: 'flash_suppliable',
-    old_login_not_denied: 'flash_suppliable',
-    new_session_unattested: 'flash_suppliable',
-    // QA-365D135ED: an UNOBSERVED (lossy / repeated-key / cut) benign or probe request body is missing evidence, never
-    // an observed benign absence: it never refutes (the observed-absence twins stay `refuted` below).
-    benign_field_unobserved: 'inconclusive',
-    probe_restricted_field_unobserved: 'inconclusive',
-    probe_canary_unobserved: 'inconclusive',
-    // EXP-UNIVERSAL-S8 csrf_bypass: a non-simple probe (PUT/PATCH/DELETE, JSON, custom header) without a recorded
-    // credentialed CORS preflight is resendable as a CORS simple POST or with that preflight (never a refutation).
-    csrf_probe_requires_cors_preflight: 'flash_suppliable',
-    // C104a forced_session_invalidation (`protocol-state-reauth.ts`): an actor not attested non-elevated is a
-    // premise gap; missing / shared sessions and foreign window traffic are resuppliable; replay / baseline shape is
-    // integrity; an owner replay that is not a wire 401/403 (a redirect) or a bystander that also ended never refutes.
-    actor_tier_unattested: 'premise_gap',
-    victim_unattested: 'flash_suppliable',
-    victim_credential_changed: 'flash_suppliable',
-    victim_replay_mismatch: 'integrity',
-    victim_read_mutating: 'integrity',
-    control_unattested: 'flash_suppliable',
-    control_replay_mismatch: 'integrity',
-    principals_not_distinct: 'flash_suppliable',
-    probe_presents_victim_credential: 'integrity',
-    baseline_other_actor: 'integrity',
-    victim_not_alive_before: 'flash_suppliable',
-    control_not_alive_before: 'flash_suppliable',
-    victim_session_not_ended: 'inconclusive',
-    control_session_ended: 'inconclusive',
-    foreign_window_exchange: 'flash_suppliable',
-    // W2A P0-6: an unattributed / bystander re-mint before the bystander read leaves its session age unproven.
-    bystander_not_older: 'inconclusive',
-    // W2A P0-2 step_up_bypass: an earlier step-up or accepted own-session write may hold a grace window open.
-    grace_window_open: 'inconclusive',
-    // C104a credential_redemption: custody / twin-shape gaps are resuppliable or integrity (never a refutation).
-    actor_unattested: 'flash_suppliable',
-    anon_control_has_session: 'integrity',
-    redemption_not_anonymous: 'integrity',
-    redemption_twin_mismatch: 'integrity',
-    leak_write_failed: 'flash_suppliable',
-    secret_unobserved: 'flash_suppliable',
-    secret_not_leaked: 'flash_suppliable',
-    secret_not_server_generated: 'flash_suppliable',
-    redeemed_own_value: 'flash_suppliable',
-    own_redemption_unbound: 'flash_suppliable',
-    wrong_secret_twin_mismatch: 'integrity',
-    redemption_refused: 'flash_suppliable',
-    credential_unobserved: 'flash_suppliable',
-    probe_lacks_credential: 'integrity',
-    // R3-05 prerequisite_omission (`kernel/support/protocol-state-prerequisite.ts`): malformed declarations and script
-    // twin-shape defects (a non-twin refusal, an omission repeating the refused request or replaying the prerequisite,
-    // a denied arm that is not the prerequisite) are integrity; custody gaps are resuppliable; a non-semantic refusal
-    // (401 / 404 / 429 / 5xx) never refutes.
-    unknown_boundary_kind: 'integrity',
-    cross_origin_arm: 'integrity',
-    prereq_not_distinct: 'integrity',
-    refusal_twin_mismatch: 'integrity',
-    omission_twin_identical: 'integrity',
-    prerequisite_in_window: 'integrity',
-    denied_prereq_mismatch: 'integrity',
-    readback_not_twin: 'flash_suppliable',
-    control_flow_rejected: 'flash_suppliable',
-    effect_path_mismatch: 'flash_suppliable',
-    leaf_baseline_mismatch: 'flash_suppliable',
-    cost_leaf_unreadable: 'flash_suppliable',
-    effect_request_echo: 'flash_suppliable',
-    // R3-05 P0: a cross-actor gate / cost boundary never ties the reproduced leaf to the gated step (a write-side flag
-    // every write sets reproduces it): only the host-verified restricted-field premise may admit, never a refutation.
-    effect_unattributed: 'premise_gap',
-    refusal_not_semantic: 'inconclusive',
-  },
+  kernel: KERNEL,
   host: {
     // `protocol_state` settlement custody gaps (unnamed sub-oracle, malformed / omitted contract param, an untagged race
     // burst, an unbound fresh-state twin, an unresolved mass-assign benign READ path): the caller resupplies, never a
@@ -140,93 +238,5 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     race_burst_missing: 'flash_suppliable',
     race_fresh_state_unbound: 'flash_suppliable',
   },
-  refuted: {
-    arm_reuse: true,
-    // R3-05 prerequisite_omission: the terminal acts without the prerequisite (an optional step), the terminal actor
-    // may perform the prerequisite itself (quick-publish), the prerequisite costs nothing, or the sibling run paid too.
-    refusal_effective: true,
-    prereq_actor_not_denied: true,
-    cost_not_charged: true,
-    omission_paid: true,
-    // C104a credential_redemption: the actor's own session already reaches the operation, it is open anonymously, the
-    // token endpoint accepts a wrong secret, or the actor's own redeemed credential reaches it too (no escalation).
-    baseline_not_denied: true,
-    anon_control_not_denied: true,
-    wrong_secret_accepted: true,
-    own_credential_reaches_probe: true,
-    // C56 M8: an echoed (not minted) artifact, an open redeemer, parallel 200s without distinct witnessed effects
-    // (last-writer-wins / volatile request id), or a second op that also acted serially.
-    artifact_echoed: true,
-    baseline_anonymous: true,
-    baseline_not_substantive: true,
-    batch_too_small: true,
-    before_not_active: true,
-    benign_carries_restricted: true,
-    benign_control_failed: true,
-    benign_missing_field: true,
-    benign_not_persisted: true,
-    canary_preexisting: true,
-    control_carries_canary: true,
-    control_not_same_origin: true,
-    control_registered_principal: true,
-    control_token_not_valid: true,
-    credential_custody: true,
-    credential_not_ambient: true,
-    // EXP-UNIVERSAL-S8 csrf_bypass: the session cookie is SameSite Strict / Lax / default Lax: no cross-site page rides it.
-    csrf_cookie_samesite_blocks_cross_site: true,
-    // C56 M10a: the probe presented the current credential (re-auth was supplied).
-    current_credential_presented: true,
-    // BH76: a role-dependent mass-assign premise written by an elevated writer (like actor_role_not_below_required).
-    elevated_writer_role_dependent_premise: true,
-    factor_tags: true,
-    forged_redemption_accepted: true,
-    invalid_control_not_auth_denied: true,
-    // C56 M10a: the new credential never authenticates (rotation not in effect).
-    new_credential_inactive: true,
-    invalid_limit: true,
-    // C56 M10a: the original credential still authenticates after the rotation.
-    old_credential_still_active: true,
-    open_endpoint: true,
-    parallel_delta_not_exceeding: true,
-    parallel_effect_unattested: true,
-    parallel_within_limit: true,
-    probe_canary_not_isolated: true,
-    probe_missing_canary: true,
-    probe_missing_restricted_field: true,
-    probe_not_cross_origin: true,
-    probe_not_mutating: true,
-    probe_registered_principal: true,
-    probe_rejected: true,
-    probe_token_not_bypassed: true,
-    readback_mismatch: true,
-    readback_session_custody: true,
-    restricted_not_persisted: true,
-    // BH76 step-up rotation: the rotated value was already known before the probe (not a fresh server mint).
-    rotation_not_fresh: true,
-    // C56 M10a: `202` rotation awaiting out-of-band confirmation (no settled credential change).
-    rotation_pending_confirmation: true,
-    serial_also_exceeds_limit: true,
-    serial_loser_effective: true,
-    serial_never_succeeded: true,
-    serial_not_fresh_state: true,
-    serial_refusal_not_semantic: true,
-    serial_state_unchanged: true,
-    server_defaulted: true,
-    session_custody: true,
-    state_not_persisted: true,
-    tampered_not_substantive: true,
-    tampered_rejected: true,
-    tampered_shape_mismatch: true,
-    twin_baseline_mismatch: true,
-    twin_size_mismatch: true,
-    unauth_control_has_session: true,
-    unauth_control_not_denied: true,
-    unauth_route: true,
-    unknown_effect: true,
-    value_preexisting: true,
-    weak_canary: true,
-    write_session_custody: true,
-    wrong_factor_accepted: true,
-    wrong_factor_not_denied: true,
-  },
+  refuted: REFUTED,
 }

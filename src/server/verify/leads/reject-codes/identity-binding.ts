@@ -1,38 +1,80 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { IdentityBindingRejectCode } from '../../../kernel/oracles/identity-binding.ts'
+import type { SharedRejectCode } from './shared.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+
+const REFUTED = {
+  // BH94 identity_binding: a caller write besides F lands between the control and R (non-binding visibility cause).
+  attacker_write_in_control_window: true,
+  binding_credential_mismatch: true,
+  binding_missing: true,
+  binding_not_before_self_read: true,
+  binding_not_identity_flow: true,
+  binding_not_successful: true,
+  canary_minted_after_read: true,
+  canary_shared_visibility: true,
+  canary_visible_before_binding: true,
+  credential_not_attacker_owned: true,
+  credential_victim_derived: true,
+  foreign_activity_after_control: true,
+  // OPUS56 E1b: the IdP verified the email claim it issued, so linking it is the target's legitimate auto-link.
+  idp_claim_verified: true,
+  self_read_missing: true,
+  self_read_not_ok: true,
+  self_read_not_read: true,
+} as const satisfies Record<string, RefutedReading>
+
+const KERNEL = {
+  canary_not_victim_attributed: 'unseedable_custody',
+  // pmr-0824aeea0bf1: an owner body or request JSON exceeded the kernel walk budget (identity_binding / auth_state_machine).
+  json_walk_budget_exhausted: 'inconclusive',
+  pre_binding_control_missing: 'flash_suppliable',
+  credential_provenance_missing: 'integrity',
+  // OPUS56 E1b (`support/identity-binding-idp-issuance.ts`): the host-signed IdP issuance ledger is unreadable or
+  // incomplete (bad seal, schema, seq gap, eviction), so an attacker-sent IdP artifact is unattested: a host gap.
+  idp_issuance_malformed: 'integrity',
+  idp_ledger_rejected: 'integrity',
+  idp_ledger_seq_gap: 'integrity',
+  idp_ledger_truncated: 'inconclusive',
+  // The artifact rides another consent than the attacker's own ticket, several subjects / clients, a client the IdP
+  // never redirected to this origin, the victim's own subject, or an email claim matching no attested victim
+  // identity: no unverified-claim binding is witnessed, but the flow is not refuted either.
+  idp_consent_not_attacker: 'inconclusive',
+  idp_artifact_ambiguous: 'inconclusive',
+  idp_audience_unbound: 'inconclusive',
+  idp_subject_victim: 'inconclusive',
+  idp_claim_not_victim: 'inconclusive',
+  // COUNCIL-ARM-IDENTITY (`core/ports/arm-identity-port.ts`): relating two arms' host identities. A host that
+  // projected no identity, or atoms minted under two HMAC domains, is a host gap; differing atoms / principals or an
+  // unattested tenant leave scope unproven; a caller-supplied credential reader is fixable by using a host persona.
+  arm_identity_unattested: 'integrity',
+  arm_identity_domain_differs: 'integrity',
+  arm_identity_atoms_differ: 'inconclusive',
+  arm_identity_principal_differs: 'inconclusive',
+  arm_identity_tenant_unattested: 'inconclusive',
+  arm_identity_caller_principal_reader: 'flash_suppliable',
+  // Emitted but unregistered until the kernel emitter was typed: pinned at the runtime default (unknown -> inconclusive).
+  credential_not_attacker_provenanced: 'inconclusive',
+  credential_victim_owned: 'inconclusive',
+  selector_args: 'inconclusive',
+  selector_header: 'inconclusive',
+  selector_path_param: 'inconclusive',
+  selector_query: 'inconclusive',
+  selector_victim_identifier: 'inconclusive',
+  third_party_consent_present: 'inconclusive',
+  selector_body: 'inconclusive',
+} as const satisfies Record<
+  Exclude<
+    IdentityBindingRejectCode,
+    SharedRejectCode | 'selector_undecodable' | keyof typeof REFUTED
+  >,
+  NonRefutedRejectClass
+> &
+  Record<string, NonRefutedRejectClass>
 
 /** `identity_binding` oracle reject codes (`kernel/oracles/identity-binding.ts`). */
 export const IDENTITY_BINDING_REJECT_CODES: OracleRejectCodes = {
   registry: 'identity-binding',
-  kernel: {
-    canary_not_victim_attributed: 'unseedable_custody',
-    // pmr-0824aeea0bf1: an owner body or request JSON exceeded the kernel walk budget (identity_binding / auth_state_machine).
-    json_walk_budget_exhausted: 'inconclusive',
-    pre_binding_control_missing: 'flash_suppliable',
-    credential_provenance_missing: 'integrity',
-    // OPUS56 E1b (`support/identity-binding-idp-issuance.ts`): the host-signed IdP issuance ledger is unreadable or
-    // incomplete (bad seal, schema, seq gap, eviction), so an attacker-sent IdP artifact is unattested: a host gap.
-    idp_issuance_malformed: 'integrity',
-    idp_ledger_rejected: 'integrity',
-    idp_ledger_seq_gap: 'integrity',
-    idp_ledger_truncated: 'inconclusive',
-    // The artifact rides another consent than the attacker's own ticket, several subjects / clients, a client the IdP
-    // never redirected to this origin, the victim's own subject, or an email claim matching no attested victim
-    // identity: no unverified-claim binding is witnessed, but the flow is not refuted either.
-    idp_consent_not_attacker: 'inconclusive',
-    idp_artifact_ambiguous: 'inconclusive',
-    idp_audience_unbound: 'inconclusive',
-    idp_subject_victim: 'inconclusive',
-    idp_claim_not_victim: 'inconclusive',
-    // COUNCIL-ARM-IDENTITY (`core/ports/arm-identity-port.ts`): relating two arms' host identities. A host that
-    // projected no identity, or atoms minted under two HMAC domains, is a host gap; differing atoms / principals or an
-    // unattested tenant leave scope unproven; a caller-supplied credential reader is fixable by using a host persona.
-    arm_identity_unattested: 'integrity',
-    arm_identity_domain_differs: 'integrity',
-    arm_identity_atoms_differ: 'inconclusive',
-    arm_identity_principal_differs: 'inconclusive',
-    arm_identity_tenant_unattested: 'inconclusive',
-    arm_identity_caller_principal_reader: 'flash_suppliable',
-  },
+  kernel: KERNEL,
   // C55-K2 settlement gaps (`prove-identity-binding-settlement.ts`): the round lacked the F / R arms, or the kernel's
   // reject token was not machine-shaped, so no refutation was judged. `inconclusive`, never `refuted`.
   host: {
@@ -41,24 +83,5 @@ export const IDENTITY_BINDING_REJECT_CODES: OracleRejectCodes = {
     // pmr-30c6ef062d23: no host-attested principal custody (unobserved / digest-free); a host gap, never a refutation.
     principal_custody_unattested: 'inconclusive',
   },
-  refuted: {
-    // BH94 identity_binding: a caller write besides F lands between the control and R (non-binding visibility cause).
-    attacker_write_in_control_window: true,
-    binding_credential_mismatch: true,
-    binding_missing: true,
-    binding_not_before_self_read: true,
-    binding_not_identity_flow: true,
-    binding_not_successful: true,
-    canary_minted_after_read: true,
-    canary_shared_visibility: true,
-    canary_visible_before_binding: true,
-    credential_not_attacker_owned: true,
-    credential_victim_derived: true,
-    foreign_activity_after_control: true,
-    // OPUS56 E1b: the IdP verified the email claim it issued, so linking it is the target's legitimate auto-link.
-    idp_claim_verified: true,
-    self_read_missing: true,
-    self_read_not_ok: true,
-    self_read_not_read: true,
-  },
+  refuted: REFUTED,
 }

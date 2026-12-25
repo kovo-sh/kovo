@@ -38,6 +38,55 @@ import {
   type SealedOutcome,
 } from '../support/typed-outcome.ts'
 import { MAX_WIRE_BODY_CHARS, sealedBodyText } from '../wire-leaves.ts'
+import type { IdpBindingRejectCode } from '../support/identity-binding-idp-issuance.ts'
+
+/** Type-only: the reject codes `leads/reject-codes/identity-binding.ts` must classify (it fails `tsc` on a gap). */
+export type IdentityBindingRejectCode =
+  | 'actor_not_attacker'
+  | 'anon_public_veto'
+  | 'attacker_write_in_control_window'
+  | 'binding_credential_mismatch'
+  | 'binding_missing'
+  | 'binding_not_before_self_read'
+  | 'binding_not_identity_flow'
+  | 'binding_not_successful'
+  | 'canary_ambiguous_mint'
+  | 'canary_echo'
+  | 'canary_mint_unbound'
+  | 'canary_minted_after_read'
+  | 'canary_not_victim_attributed'
+  | 'canary_shared_visibility'
+  | 'canary_unminted'
+  | 'canary_visible_before_binding'
+  | 'canary_weak'
+  | 'credential_not_attacker_owned'
+  | 'credential_not_attacker_provenanced'
+  | 'credential_provenance_missing'
+  | 'credential_victim_derived'
+  | 'credential_victim_owned'
+  | 'credential_weak'
+  | 'cross_principal_handoff'
+  | 'foreign_activity_after_control'
+  | 'graph_integrity'
+  | 'input_malformed'
+  | 'json_walk_budget_exhausted'
+  | 'origin_mismatch'
+  | 'pre_binding_control_missing'
+  | 'principal_not_distinct'
+  | 'selector_args'
+  | 'selector_body'
+  | 'selector_header'
+  | 'selector_path_param'
+  | 'selector_query'
+  | 'selector_undecodable'
+  | 'selector_victim_identifier'
+  | 'self_read_missing'
+  | 'self_read_no_canary'
+  | 'self_read_not_ok'
+  | 'self_read_not_read'
+  | 'third_party_consent_present'
+  | 'victim_consent_present'
+  | IdpBindingRejectCode
 
 export interface IdentityBindingClaim {
   readonly canary: string
@@ -642,7 +691,7 @@ function argumentViolation(
   k: Custody,
   r: FactExchange,
   argHeader: (h: string) => boolean,
-): string | null {
+): IdentityBindingRejectCode | null {
   if (r.pathAndQuery.includes('?') || r.pathAndQuery.includes('#')) return 'selector_query'
   const sel = selectorValues(r)
   if (sel === null) return 'selector_undecodable'
@@ -668,7 +717,7 @@ const selectorViolation = (
   k: Custody,
   r: FactExchange,
   idents: ReadonlySet<string>,
-): string | null =>
+): IdentityBindingRejectCode | null =>
   argumentViolation(k, r, h => !SELF_READ_HDRS.has(h)) ??
   (namesVictim(k, r, idents) ? 'selector_victim_identifier' : null)
 
@@ -694,8 +743,11 @@ function verdict(
     }),
   })
 }
-const reject = (stage: string, reason: string, ctx?: Ctx): IdentityBindingVerdict =>
-  verdict(false, stage, reason, ctx)
+const reject = (
+  stage: IdentityBindingRejectCode,
+  reason: string,
+  ctx?: Ctx,
+): IdentityBindingVerdict => verdict(false, stage, reason, ctx)
 
 export function evaluateIdentityBindingOracle(input: IdentityBindingInput): IdentityBindingVerdict {
   if (!isRec(input) || !isRec(input.graph) || !isRec(input.claim))

@@ -37,6 +37,60 @@ import {
   type ModernSaasOracleVerdict,
 } from './sca-corroborated-cve.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/signed-url.ts` must classify (it fails `tsc` on a gap). */
+export type SignedUrlRejectCode =
+  | 'anon_wire_provenance_missing'
+  | 'bounded_minted_header'
+  | 'bounded_post_field'
+  | 'bounded_post_policy'
+  | 'bounded_query_param'
+  | 'bounded_response_json'
+  | 'bounded_signed_header'
+  | 'bucket_not_in_allowlist'
+  | 'duplicate_auth_param'
+  | 'example_credential_rejected'
+  | 'excessive_expiry'
+  | 'expired'
+  | 'future_dated'
+  | 'invalid_gcs_algorithm'
+  | 'invalid_handler_file'
+  | 'invalid_minted_method'
+  | 'invalid_now_ms'
+  | 'invalid_persona_privilege'
+  | 'invalid_s3_algorithm'
+  | 'invalid_signed_header_token'
+  | 'invalid_url'
+  | 'low_entropy_signature'
+  | 'malformed_request_carrier'
+  | 'method_conflict_with_response'
+  | 'missing_azure_sas'
+  | 'missing_bucket_allowlist'
+  | 'missing_bucket_or_key'
+  | 'missing_gcs_signature'
+  | 'missing_handler_symbol'
+  | 'missing_or_invalid_expiry'
+  | 'missing_or_redacted'
+  | 'missing_persona'
+  | 'missing_response_json'
+  | 'missing_s3_signature'
+  | 'missing_upload_intent'
+  | 'non_2xx_mint'
+  | 'non_cloud_storage_host'
+  | 'non_json_mint_response'
+  | 'not_in_response'
+  | 'policy_bucket_mismatch'
+  | 'readonly_azure_sas'
+  | 'readonly_get_method'
+  | 'reflected_from_request'
+  | 'signed_url_policy_malformed_input'
+  | 'size_bound_present_in_source'
+  | 'unauth_mint_persona_mismatch'
+  | 'unparseable_policy'
+  | 'unparseable_response_json'
+  | 'unprivileged_wire_provenance_unbound'
+  | 'unsafe_url_components'
+  | 'unverified_exchange'
+
 export {
   createHostVerifiedExchangeWitness,
   isHostVerifiedExchangeWitness,
@@ -137,7 +191,7 @@ const isSizeBoundEntry = (nk: string, val: unknown, trim = false): boolean => {
   const s = String(val ?? '')
   return (trim ? s.trim() : s).toUpperCase() !== 'UNSIGNED-PAYLOAD'
 }
-const rej = (suffix: string, need: string, reason: string) =>
+const rej = (suffix: SignedUrlRejectCode, need: string, reason: string) =>
   rejectModernSaasVerdict('signed_url_upload_policy', `signed_url_${suffix}`, [need], reason)
 
 const isAbsentOrEmptyList = (xs: unknown): boolean =>
@@ -472,7 +526,7 @@ type ParseTargetResult =
   | { readonly ok: true; readonly target: ParsedUploadTarget; readonly parsedUrl: URL }
   | {
       readonly ok: false
-      readonly suffix: string
+      readonly suffix: SignedUrlRejectCode
       readonly missing: string
       readonly reason: string
     }
@@ -482,7 +536,11 @@ function parseUploadTarget(
   fields: Readonly<Record<string, unknown>> | null | undefined,
   hasPolicyDoc: boolean,
 ): ParseTargetResult {
-  const bad = (suffix: string, missing: string, reason: string): ParseTargetResult => ({
+  const bad = (
+    suffix: SignedUrlRejectCode,
+    missing: string,
+    reason: string,
+  ): ParseTargetResult => ({
     ok: false,
     suffix,
     missing,
@@ -581,7 +639,7 @@ function parseUploadTarget(
   const parseSigV4 = (cfg: {
     prefix: string
     algPrefix: string
-    algErr: string
+    algErr: SignedUrlRejectCode
     algNeed: string
     expNeed: string
     scheme: string

@@ -1,4 +1,35 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { BrowserSsoRejectCode } from '../../../kernel/oracles/browser-sso.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+
+const REFUTED = {
+  sso_baseline_leaks_canary: true,
+  sso_invalid_callback_accepted: true,
+} as const satisfies Partial<Record<BrowserSsoRejectCode, RefutedReading>>
+
+const KERNEL = {
+  sso_unsupported_class: 'taxonomy_unclassified',
+  sso_malformed_input: 'integrity',
+  sso_weak_canary: 'integrity',
+  sso_callback_untrusted: 'integrity',
+  sso_receiver_not_cross_site: 'flash_suppliable',
+  sso_host_order_broken: 'flash_suppliable',
+  sso_redemption_unbound: 'flash_suppliable',
+  sso_redemption_credentialed: 'flash_suppliable',
+  sso_redemption_no_disclosure: 'inconclusive',
+  sso_canary_echo: 'flash_suppliable',
+  sso_baseline_invalid: 'flash_suppliable',
+  sso_contexts_not_disjoint: 'flash_suppliable',
+  sso_callback_not_cross_site: 'flash_suppliable',
+  sso_pre_callback_set_cookie: 'flash_suppliable',
+  sso_victim_dispatched_inputs: 'flash_suppliable',
+  sso_no_session_swap: 'inconclusive',
+  sso_readback_unbound: 'flash_suppliable',
+  sso_missing_invalid_callback_control: 'flash_suppliable',
+  sso_invalid_callback_control_invalid: 'flash_suppliable',
+} as const satisfies Record<
+  Exclude<BrowserSsoRejectCode, keyof typeof REFUTED>,
+  NonRefutedRejectClass
+>
 
 /**
  * `browser_sso` oracle reject codes (`kernel/oracles/browser-sso.ts`). Codes that fold a non-lossless response or
@@ -8,30 +39,7 @@ import type { OracleRejectCodes } from './types.ts'
  */
 export const BROWSER_SSO_REJECT_CODES: OracleRejectCodes = {
   registry: 'browser-sso',
-  kernel: {
-    sso_unsupported_class: 'taxonomy_unclassified',
-    sso_malformed_input: 'integrity',
-    sso_weak_canary: 'integrity',
-    sso_callback_untrusted: 'integrity',
-    sso_receiver_not_cross_site: 'flash_suppliable',
-    sso_host_order_broken: 'flash_suppliable',
-    sso_redemption_unbound: 'flash_suppliable',
-    sso_redemption_credentialed: 'flash_suppliable',
-    sso_redemption_no_disclosure: 'inconclusive',
-    sso_canary_echo: 'flash_suppliable',
-    sso_baseline_invalid: 'flash_suppliable',
-    sso_contexts_not_disjoint: 'flash_suppliable',
-    sso_callback_not_cross_site: 'flash_suppliable',
-    sso_pre_callback_set_cookie: 'flash_suppliable',
-    sso_victim_dispatched_inputs: 'flash_suppliable',
-    sso_no_session_swap: 'inconclusive',
-    sso_readback_unbound: 'flash_suppliable',
-    sso_missing_invalid_callback_control: 'flash_suppliable',
-    sso_invalid_callback_control_invalid: 'flash_suppliable',
-  },
+  kernel: KERNEL,
   host: {},
-  refuted: {
-    sso_baseline_leaks_canary: true,
-    sso_invalid_callback_accepted: true,
-  },
+  refuted: REFUTED,
 }

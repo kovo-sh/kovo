@@ -46,6 +46,9 @@ export type TimingDoseReasonCode =
   | 'timing_dose_censored_trial'
   | 'timing_dose_status_plateau'
 
+/** Type-only: the reject codes `leads/reject-codes/timing-dose.ts` must classify (it fails `tsc` on a gap). */
+export type TimingDoseRejectCode = Exclude<TimingDoseReasonCode, 'timing_dose_confirmed'>
+
 /** One host-timed trial: `seq` is the host send order, `doseSeconds` the requested delay. */
 export interface TimingDoseTrial {
   readonly seq: number
