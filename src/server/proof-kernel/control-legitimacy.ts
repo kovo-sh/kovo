@@ -16,6 +16,7 @@ import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-ou
 import { sealLiveEvidenceView } from '../kernel/evidence-view/seal.ts'
 import type { TimelineEpoch } from '../kernel/evidence-view/types.ts'
 import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
+import { collectJsonLeavesBounded, type BoundedJsonResult } from '../kernel/support/bounded-json-walk.ts'
 import {
   custodyAuthHeaderPredicate,
   livenessAblated,
@@ -222,32 +223,26 @@ type Entries = readonly ControlLegitimacyExchange[]
 const formEntries = (text: string): Entry[] =>
   [...new URLSearchParams(text)].map(([k, v]) => [k.trim().toLowerCase(), v] as const)
 
-/** JSON leaves as ordered `(lower-cased path, value)` pairs (case-variant keys both kept). */
-function collectBodyEntries(value: unknown, prefix = '', depth = 0, out: Entry[] = []): Entry[] {
-  if (depth > 4 || value === null || value === undefined) return out
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    if (prefix) out.push([prefix.toLowerCase(), String(value)])
-    return out
-  }
-  if (Array.isArray(value)) {
-    for (let i = 0; i < Math.min(value.length, 16); i += 1)
-      collectBodyEntries(value[i], `${prefix}[${i}]`, depth + 1, out)
-  } else if (typeof value === 'object') {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      collectBodyEntries(v, prefix ? `${prefix}.${k}` : k, depth + 1, out)
-    }
-  }
-  return out
+/**
+ * S7-N19: JSON leaves as ordered `(lower-cased path, value)` pairs (case-variant keys both kept) over the registered
+ * kernel walk budget, or `exhausted`: an unseen remainder is never read as "no such leaf" (no per-array prefix).
+ */
+function collectBodyEntries(value: unknown): BoundedJsonResult<Entry[]> {
+  const leaves = collectJsonLeavesBounded(value)
+  if (leaves.kind === 'exhausted') return leaves
+  const out = leaves.value.filter(l => l.path !== '')
+  return { kind: 'ok', value: out.map(l => [l.path.toLowerCase(), String(l.value)] as const) }
 }
 
 /**
  * C60: the request body as the sealed `EvidenceView` reads it (raw wire text first, a pre-parsed-only record re-encoded).
- * `read`: the JSON value, or raw non-JSON text. `ambiguous`: a repeated JSON key (last-wins fold hides first-wins).
+ * `read`: the JSON value (its leaves `entries`), or raw non-JSON text. `ambiguous`: a repeated JSON key (last-wins fold
+ * hides first-wins) or a JSON value past the registered walk budget (S7-N19: its unseen leaves may carry any value).
  * `unobserved`: unsealable exchange (no response status) or no wire text.
  */
 type SealedBody =
   | { readonly kind: 'none' }
-  | { readonly kind: 'read'; readonly text: string; readonly value: unknown }
+  | { readonly kind: 'read'; readonly text: string; readonly value: unknown; readonly entries: readonly Entry[] }
   | { readonly kind: 'ambiguous'; readonly text: string }
   | { readonly kind: 'unobserved' }
 interface SealedRequest {
@@ -262,12 +257,16 @@ const UNOBSERVED_BODY: SealedBody = Object.freeze({ kind: 'unobserved' })
 function bodyOf(text: string): SealedBody {
   if (text.trim() === '') return NO_BODY
   if (repeatsJsonKey(text)) return { kind: 'ambiguous', text }
+  let value: unknown
   try {
-    return { kind: 'read', text, value: JSON.parse(text) as unknown }
+    value = JSON.parse(text) as unknown
   } catch (err) {
-    if (err instanceof SyntaxError) return { kind: 'read', text, value: text }
+    if (err instanceof SyntaxError) return { kind: 'read', text, value: text, entries: formEntries(text) }
     throw err
   }
+  if (typeof value === 'string') return { kind: 'read', text, value, entries: formEntries(value) }
+  const entries = collectBodyEntries(value)
+  return entries.kind === 'ok' ? { kind: 'read', text, value, entries: entries.value } : { kind: 'ambiguous', text }
 }
 
 /**
@@ -317,10 +316,9 @@ const sealedBodyText = (e: ControlLegitimacyExchange): string | undefined => {
   return b.kind === 'read' || b.kind === 'ambiguous' ? b.text : undefined
 }
 /** Request body leaves: JSON leaf paths, or form pairs of a non-JSON body (empty when unread). */
-function bodyEntries(e: ControlLegitimacyExchange): Entry[] {
+function bodyEntries(e: ControlLegitimacyExchange): readonly Entry[] {
   const b = sealedRequest(e).body
-  if (b.kind !== 'read') return []
-  return typeof b.value === 'string' ? formEntries(b.value) : collectBodyEntries(b.value)
+  return b.kind === 'read' ? b.entries : []
 }
 /** Query pairs as a `;`-splitting server reads them: each value's head and its `;`-joined sub-pairs. */
 const semicolonQuery = (e: ControlLegitimacyExchange): Entry[] =>
@@ -1449,12 +1447,12 @@ function probeOperationShapingAddition(
 
 const leafKeyOf = (path: string): string =>
   (path.split('.').pop() ?? '').replace(/\[\d+\]$/, '').toLowerCase()
-const probeResponseLeaves = (probe: ControlLegitimacyExchange): Entry[] => {
+const probeResponseLeaves = (probe: ControlLegitimacyExchange): BoundedJsonResult<Entry[]> => {
   if (probe.json !== undefined) return collectBodyEntries(probe.json)
   try {
     return collectBodyEntries(JSON.parse((probe.body ?? '').trim()))
   } catch {
-    return []
+    return { kind: 'ok', value: [] }
   }
 }
 
@@ -1469,9 +1467,11 @@ function probeResourceSelectorAddition(
   addedQuery: readonly Entry[],
   addedBody: readonly Entry[],
 ): string | null {
-  const leaves = probeResponseLeaves(probe).map(
-    ([p, v]) => [leafKeyOf(p), v.trim().toLowerCase()] as const,
-  )
+  const walked = probeResponseLeaves(probe)
+  // S7-N19: a response past the registered walk budget may answer any added selector in its unseen leaves (fail closed).
+  if (walked.kind === 'exhausted')
+    return addedQuery.length + addedBody.length > 0 ? 'resource-selector (unwalked response)' : null
+  const leaves = walked.value.map(([p, v]) => [leafKeyOf(p), v.trim().toLowerCase()] as const)
   if (leaves.length === 0) return null
   const answered = (key: string, raw: string): boolean => {
     const v = raw.trim().toLowerCase(),
@@ -1720,7 +1720,7 @@ export function assertLegitimateControl(input: ControlLegitimacyInput): ControlL
       'unreadable_request_body',
       r317(
         `${unread === input.control ? 'control' : 'probe'} "${unread.id}" request body has no single lossless ` +
-          'sealed reading (repeated JSON key, lossy record, or unsealable exchange).',
+          'sealed reading (repeated JSON key, JSON past the walk budget, lossy record, or unsealable exchange).',
       ),
     )
   }

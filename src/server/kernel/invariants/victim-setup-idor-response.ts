@@ -126,29 +126,35 @@ function isErrorOrDenialJsonObject(
   })
 }
 
+/**
+ * A substantive scalar outside error / denial envelopes and non-substantive / echo keys, over the registered kernel walk
+ * budget (S7-028: no private depth / item cage). Positive witness: a seen substantive leaf is conclusive; a walk that
+ * stopped at a ceiling before one proves nothing (`budget_exhausted` reads as absent, never as served data). `rootDepth`
+ * is the walk's root position: always `0` (the registered walk owns every depth below it).
+ */
 export function hasSubstantiveJsonValue(
   node: unknown,
-  depth: number,
+  rootDepth: 0,
   vocab: ResponseVocabulary,
 ): boolean {
-  if (depth > 5 || node === null || node === undefined || node === '') return false
-  if (typeof node === 'string') return node.trim().length > 0 && !vocab.denialValue(node.trim())
-  if (typeof node === 'number' || typeof node === 'boolean') return true
-  if (Array.isArray(node))
-    return node.slice(0, 32).some(x => hasSubstantiveJsonValue(x, depth + 1, vocab))
-  if (typeof node === 'object') {
-    const obj = node as Record<string, unknown>
-    return (
-      !isErrorOrDenialJsonObject(obj, vocab) &&
-      Object.entries(obj).some(
-        ([k, v]) =>
-          !vocab.nonSubstantiveKey(k) &&
-          !ECHO_RESPONSE_KEY_RE.test(k) &&
-          hasSubstantiveJsonValue(v, depth + 1, vocab),
-      )
-    )
-  }
-  return false
+  let found = false
+  walkJsonBounded(
+    node,
+    leafVisitor(
+      v => {
+        if (typeof v !== 'string' || (v.trim().length > 0 && !vocab.denialValue(v.trim())))
+          found = true
+      },
+      {
+        skipObject: obj => isErrorOrDenialJsonObject(obj, vocab),
+        onEntry: k => {
+          if (found) return 'halt'
+          return vocab.nonSubstantiveKey(k) || ECHO_RESPONSE_KEY_RE.test(k) ? 'skip' : 'descend'
+        },
+      },
+    ),
+  )
+  return found
 }
 
 /**

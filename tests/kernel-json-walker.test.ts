@@ -24,6 +24,10 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { flattenJson, flattenJsonPathExact } from '../src/server/proof-kernel/reflection.ts'
+import { hasSubstantiveJsonValue } from '../src/server/kernel/invariants/victim-setup-idor-response.ts'
+import { findNumericField } from '../src/server/kernel/support/hydrate-2.ts'
+import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
@@ -468,4 +472,63 @@ test('@kernel DA2-K3 victim-setup IDOR: victim value at index 40 of the terminal
   )
   const res = verifyIdor([setup, ctrl, probe({ rows })])
   assert.equal(res.confirmed, true, `victim content at element 40 must confirm: ${res.reason}`)
+})
+
+// HEURISTIC-PURGE-WAVE-4 (S7-N19 / S7-028): the retired private walk cages (depth 4..8, 16..64 items, 256 leaves) now
+// ride the registered budget: a leaf at depth 5+ or array item 17+ is seen, and a walk past a ceiling fails closed.
+const nestIn = (levels: number, leaf: unknown): unknown => (levels === 0 ? leaf : { n: nestIn(levels - 1, leaf) })
+const pastCeiling = (leaf: unknown): unknown => nestIn(KERNEL_JSON_WALK_MAX_DEPTH + 2, leaf)
+
+test('@kernel W4 flattenJson sees depth 7 / item 17; path-exact reads exhausted past a ceiling or on a path collision', () => {
+  const items = Array.from({ length: 20 }, (_, i) => ({ id: `row_${i}` }))
+  const flat = flattenJson({ items, deep: nestIn(7, 'leaf-at-depth-8') })
+  assert.equal(flat.get('items[16].id'), 'row_16')
+  assert.equal(flat.get(`deep${'.n'.repeat(7)}`), 'leaf-at-depth-8')
+  assert.equal(flattenJsonPathExact({ items }).kind, 'path_exact')
+  assert.equal(flattenJsonPathExact(pastCeiling('x')).kind, 'exhausted')
+  assert.equal(flattenJsonPathExact({ 'a.b': 1, a: { b: 2 } }).kind, 'exhausted')
+})
+
+test('@kernel W4 hasSubstantiveJsonValue: deep / item-33 data is substantive; denial-only or past-ceiling data is not', () => {
+  const vocab = {
+    credentialKey: () => false,
+    scopeKey: () => false,
+    nonSubstantiveKey: (k: string) => k === 'meta',
+    denialValue: (v: string) => v === 'forbidden',
+  }
+  const rows = Array.from({ length: 40 }, (_, i) => (i === 32 ? { body: 'private note' } : { meta: 'x' }))
+  assert.equal(hasSubstantiveJsonValue({ rows }, 0, vocab), true)
+  assert.equal(hasSubstantiveJsonValue(nestIn(7, { body: 'private note' }), 0, vocab), true)
+  assert.equal(hasSubstantiveJsonValue(nestIn(7, { ok: false, body: 'private note' }), 0, vocab), false)
+  assert.equal(hasSubstantiveJsonValue({ rows: [{ meta: 'x' }, 'forbidden'] }, 0, vocab), false)
+  assert.equal(hasSubstantiveJsonValue(pastCeiling({ body: 'private note' }), 0, vocab), false)
+})
+
+test('@kernel W4 findNumericField: breadth-first past depth 4 / item 32; a value past the walk budget yields nothing', () => {
+  assert.equal(findNumericField(nestIn(6, { total: 42 }), ['total']), 42)
+  assert.equal(findNumericField({ rows: [...Array(40).fill({}), { total: 7 }] }, ['total']), 7)
+  assert.equal(findNumericField({ a: { b: { total: 9 } }, total: 3 }, ['total']), 3, 'shallowest field wins')
+  assert.equal(findNumericField({ total: 3, deep: pastCeiling(1) }, ['total']), undefined)
+})
+
+test('@kernel W4 webhookReadbackBound: a delivery past the walk budget never binds; within it, depth 6 still binds', () => {
+  const at = (o: Partial<ImpactStep>): ImpactStep => ({
+    id: 's',
+    arm: 'control',
+    method: 'GET',
+    pathAndQuery: '/api/deliveries',
+    status: 200,
+    actor: { handle: 'member_a', role: 'member', tenant: 'org_a', auth: 'bearer', sameSite: null },
+    origin: 'https://hooks.acme.test',
+    ...o,
+  })
+  const evt = 'evt_7Qm2xK9p'
+  const steps = [
+    at({ id: 'base', startedAt: 50, endedAt: 60, json: { data: [] } }),
+    at({ id: 'prb', arm: 'probe', method: 'POST', pathAndQuery: '/webhooks/settlement', startedAt: 100, endedAt: 110 }),
+    at({ id: 'rb', startedAt: 200, endedAt: 210, json: { data: [{ id: evt, reference: 'invoice-77-settled' }] } }),
+  ]
+  const delivery = { event_id: evt, reference: 'invoice-77-settled' }
+  assert.equal(webhookReadbackBound(steps, 1, nestIn(6, delivery)), true)
+  assert.equal(webhookReadbackBound(steps, 1, { ...delivery, pad: pastCeiling('x') }), false)
 })
