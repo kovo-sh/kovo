@@ -42,6 +42,7 @@ import {
   renderProveTimelineLines,
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
@@ -541,7 +542,9 @@ function caseDocOf(
     status: f.status,
     body: previewOf(f, secrets, canaries),
   }))
-  const opId = reviewed.opId === null ? '' : `#${reviewed.opId}`
+  // A multiplexed lead's route already ends in its `#<opId>`.
+  const named = splitOperationSuffix(lead.pathTemplate).opId === reviewed.opId
+  const opId = reviewed.opId === null || named ? '' : `#${reviewed.opId}`
   return {
     contract: contractOf(reviewed),
     operation: `${lead.method.toUpperCase()} ${lead.pathTemplate}${opId}`,

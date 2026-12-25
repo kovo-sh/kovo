@@ -13,12 +13,17 @@
  */
 import type { VerificationLead } from '../../lead.ts'
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
+import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
+import {
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../protocol/wire-outcome.ts'
 import type { Run } from '../store.ts'
 import type { VerificationLeadInput } from '../storage/repos/verification-leads.ts'
 import {
-  is2xx,
-  isDenied,
   selectUnprovedExploreLeads,
   type ExploreExchangeRow,
   type UnprovedExploreSelection,
@@ -48,26 +53,21 @@ function writeLeadEvent(
   }
 }
 
-function splitOperationKey(operationKey: string): { method: string; pathTemplate: string } {
-  const space = operationKey.indexOf(' ')
-  return space > 0
-    ? { method: operationKey.slice(0, space), pathTemplate: operationKey.slice(space + 1) }
-    : { method: '*', pathTemplate: operationKey }
-}
-
 const leadExchangeIds = (lead: VerificationLead): string[] => [
   ...new Set([lead.probeExchangeId, ...lead.witnesses.flatMap(w => w.exchangeIds)]),
 ]
 
 /** The ONE lead -> `verification_leads` row mapping. */
 function leadRowInput(runId: string, lead: VerificationLead): VerificationLeadInput {
+  const { method, path } = splitLeadOperationKey(lead.operationKey)
   return {
     runId,
     origin: lead.origin,
     operationKey: lead.operationKey,
     vulnClass: lead.family,
     oracle: lead.oracle,
-    ...splitOperationKey(lead.operationKey),
+    method: method || '*',
+    pathTemplate: path,
     rejectCode: lead.reasonCode,
     admitClass: lead.admitClass,
     witnessKind: lead.witnesses.map(w => w.kind).join(','),
@@ -145,7 +145,8 @@ export const sealedWireVetoesOf = (
   accumulateSealedRows(storage, runId).accumulator.select(confirmed.operations()).wireVetoes
 
 /**
- * The run's served / refused broker rows with their recorded wire planes, hydrated one at a time. A response body that
+ * The run's served, refused or redirected broker rows with their recorded wire planes, hydrated one at a time: a bare
+ * redirect status cannot tell a login bounce from any other, so the intake classifies it with its headers. A response body that
  * fails its hash check rides under the broker cut mark (served, content unknown). An unreadable request body is counted
  * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve.
  */
@@ -154,7 +155,8 @@ function* exploreRowsOf(
   runId: string,
 ): Generator<ExploreExchangeRow> {
   for (const r of storage.findingsRepo.listRunBrokerOriginRows(runId)) {
-    if (r.status === null || !(is2xx(r.status) || isDenied(r.status))) continue
+    const o = foldStatus(r.status)
+    if (!outcomeIsOk(o) && !outcomeIsAuthDenial(o) && !outcomeIsRedirect(o)) continue
     const x = storage.getExchange(runId, r.id)
     let requestBody: string | undefined
     if (x.reqBodyArtifactId !== null) {

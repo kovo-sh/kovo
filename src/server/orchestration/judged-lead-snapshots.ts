@@ -4,7 +4,7 @@
  * - A kernel-reject lead names its persisted sealed capsule (`kisSnapshotId`, plus alternate witness ids): it is
  *   hydrated lazily over one pass-scoped `kis_exchanges` reader.
  * - An `explore_unproved` lead seals no capsule: its in-memory snapshot is built strictly from the raw host-recorded
- *   broker rows it cites (`lead.exchangeIds`: the served probe first, then the recorded 401/403 witnesses of the
+ *   broker rows it cites (`lead.exchangeIds`: the served probe first, then the recorded refusals of the
  *   probe's own operation; a cited exchange of any other operation is left out, since a sibling refusal reaches the
  *   case file only through the run's denial index, with its object relation), with each body resolved through the one
  *   hash-verified sealed-body resolver. A body that cannot be verified rides as its clipped preview under the broker cut mark (the thin wire then shows no disclosure). No model claim, label or prior
@@ -20,6 +20,7 @@
  */
 import { assertNever } from '../../shared/run-status.ts'
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
+import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
 import { tryParseJson } from '../verify/coding-prove/support/json-leaves.ts'
@@ -103,8 +104,9 @@ function factOfExchange(x: StoredExchange): KisFact | null {
 }
 
 /**
- * The in-memory capsule of an `explore_unproved` lead: the served probe (`exchangeIds[0]`) plus every cited 401/403
- * witness of the probe's own operation as a `controls` fact. `null` when any cited exchange is missing or unparsable (fail closed).
+ * The in-memory capsule of an `explore_unproved` lead: the served probe (`exchangeIds[0]`) plus every cited refusal
+ * of the probe's own operation as a `controls` fact. Its `opId` is the protocol operation the intake keyed the lead by (a
+ * label only: no retained request body is read as evidence). `null` when any cited exchange is missing or unparsable (fail closed).
  */
 function exploreUnprovedSnapshotOf(
   lead: StoredVerificationLead,
@@ -114,12 +116,13 @@ function exploreUnprovedSnapshotOf(
 ): KernelInputSnapshotV1 | null {
   const [probeId, ...witnessIds] = lead.exchangeIds
   if (probeId === undefined) return null
+  const opId = splitOperationSuffix(lead.operationKey).opId || null
   const facts: KisFact[] = []
   for (const id of [probeId, ...witnessIds]) {
     const row = readExchange(id)
     const fact = row === null ? null : factOfExchange(row)
     if (fact === null) return null
-    if (facts.length === 0 || isSameOperation(fact, facts[0]!, null)) facts.push(fact)
+    if (facts.length === 0 || isSameOperation(fact, facts[0]!, opId)) facts.push(fact)
   }
   const handles = [
     ...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona]))),
@@ -127,7 +130,7 @@ function exploreUnprovedSnapshotOf(
   return underRunPollution({
     schemaVersion: 1,
     oracle: EXPLORE_UNPROVED,
-    opId: null,
+    opId,
     outcome: 'rejected',
     reasonCode: null,
     failedStage: null,

@@ -21,6 +21,7 @@
 import type { PublicPersona } from '../../domain/persona.ts'
 import type { BrokerExchangeOriginLike } from '../core/dedup/origin-policy.ts'
 import { erasedRoute, resolveUniqueRouteTemplate } from '../core/url/route-shape.ts'
+import { foldStatus, outcomeIsOk } from '../protocol/wire-outcome.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type {
@@ -46,8 +47,6 @@ interface ObservedDenialIndexInput {
 }
 
 type ObservedDenialLead = Pick<StoredVerificationLead, 'origin' | 'method' | 'pathTemplate'>
-
-const isServed = (status: number): boolean => status >= 200 && status < 300
 
 const originOf = (raw: string | null | undefined): string | null =>
   typeof raw === 'string' && URL.canParse(raw) ? new URL(raw).origin : null
@@ -91,7 +90,7 @@ export function observedDenialIndexOf(
     const status = row.status
     if (handle === null || status === null) continue
     const refused = denialOutcomeOf(status) !== null
-    if (!refused && !isServed(status)) continue
+    if (!refused && !outcomeIsOk(foldStatus(status))) continue
     const origin = originOf(row.origin)
     if (origin === null) continue
     if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue

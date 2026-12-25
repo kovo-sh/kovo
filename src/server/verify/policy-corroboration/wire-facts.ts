@@ -113,7 +113,7 @@ export const sameOperationFactsOf = (snapshot: KernelInputSnapshotV1, probe: Kis
   snapshot.facts.filter(f => isSameOperation(f, probe, snapshot.opId))
 
 /** The request target with its recorded query: the plane a redirect `Location` is compared on. */
-function pathAndQueryOf({ path, query }: KisFact): string {
+export function pathAndQueryOf({ path, query }: KisFact): string {
   const search = new URLSearchParams(query).toString()
   return search === '' || path.includes('?') ? path : `${path}?${search}`
 }
@@ -195,7 +195,7 @@ function isDataFreeRefusal(f: KisFact): boolean {
  * kernel's own reading). A `207` / `208`, a broker-cut body, or one kept only pre-parsed (a repeated key is lost there)
  * refuses nothing.
  */
-const isTypedForbiddenFact = (f: KisFact): boolean =>
+export const isTypedForbiddenFact = (f: KisFact): boolean =>
   !carriesBrokerCutMark(f.responseHeaders) &&
   statusAdmitsOk(f.status, 'credit') &&
   typeof f.responseBody === 'string' &&
