@@ -187,6 +187,7 @@ describe('WebSocket handshake wire observer: server answer', () => {
 })
 
 describe('recorder join (fail closed)', () => {
+  const mainDocument = { origin: 'https://kovo-xs-1.invalid' }
   /** A recorder that saw Chromium create one socket and send its handshake (`lookup`: the proxy's wire record). */
   const sentHandshake = (lookup: () => ObservedWsHandshake | null) => {
     const recorder = createCrossSiteWsRecorder({
@@ -194,15 +195,14 @@ describe('recorder join (fail closed)', () => {
       hmac,
       headerLines: () => [],
       hostNow: () => 1,
-      initiatorOrigin: () => 'https://kovo-xs-1.invalid',
       lookupWsHandshake: lookup,
     })
     const headers = { 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' }
-    recorder.ingest('Network.webSocketCreated', { requestId: 'w', url: 'ws://127.0.0.1:4000/live' })
+    recorder.ingest('Network.webSocketCreated', { requestId: 'w', url: 'ws://127.0.0.1:4000/live' }, mainDocument)
     recorder.ingest('Network.webSocketWillSendHandshakeRequest', {
       requestId: 'w',
       request: { headers },
-    })
+    }, mainDocument)
     return recorder
   }
   /** The cookies sealed for one `101` whose `Sec-WebSocket-Accept` does or does not match its key. */
@@ -211,7 +211,7 @@ describe('recorder join (fail closed)', () => {
     recorder.ingest('Network.webSocketHandshakeResponseReceived', {
       requestId: 'w',
       response: { status: 101, headers: { 'Sec-WebSocket-Accept': accept } },
-    })
+    }, mainDocument)
     const [only] = recorder.webSockets()
     assert.equal(only?.kind, 'settled')
     return only?.kind === 'settled' ? only.capture.attachedCookies : null
@@ -263,7 +263,7 @@ describe('recorder join (fail closed)', () => {
     recorder.ingest('Network.webSocketHandshakeResponseReceived', {
       requestId: 'w',
       response: { status: 101, headers: { 'Sec-WebSocket-Accept': RFC_ACCEPT } },
-    })
+    }, mainDocument)
     assert.equal(recorder.pendingCount(), 0)
     const [only] = recorder.webSockets()
     assert.deepEqual(only?.kind === 'settled' && only.capture.handshake, {
