@@ -362,14 +362,17 @@ jobs:
         env:
           KOVO_REQUIRE_DOCKER_TESTS: '1'
         run: node --test tests/docker-boundary-fidelity.test.ts
-      - name: Container + PostgreSQL engine contracts (pg_dump/psql ownership, 55006 fallback, zero-grace teardown, shared mounts)
-        # Fail-closed like the step above: the suite never pulls, so the image is pulled here; a missing daemon or image
-        # fails every case instead of skipping. Excluded from the fast suite (scripts/run-fast-tests.sh EXCLUDE_SPECS).
+      - name: Container + database engine contracts (pg_dump/psql ownership, 55006 fallback, zero-grace teardown, shared mounts, mid-stream kills)
+        # Fail-closed like the step above: the suites never pull, so the images are pulled here; a missing daemon or image
+        # fails every case instead of skipping. The merge gate runs neither (EXCLUDE_SPECS / the suite's own opt-in).
         env:
           KOVO_REQUIRE_DOCKER_TESTS: '1'
         run: |
           docker pull postgres:16-alpine
+          docker pull mysql:8.0
+          docker pull mariadb:11.4
           node --test tests/container-db-contracts-docker.test.ts
+          node --test tests/lab-db-stream-kill-docker.test.ts
       - name: Build production kovo image (Dockerfile with Buildx GHA cache)
         uses: docker/build-push-action@v6
         with:
