@@ -27,11 +27,24 @@ const { buildHealPrompt } = await import('../scripts/lib/ci-heal-prompt.mts')
 const { briefLintSkip } = await import('../scripts/lib/coord-backlog-drainer-brief.mts')
 const { buildFlakyBrief } = await import('../scripts/lib/flaky-test-dispatch.mts')
 const { retryLeaseWiden } = await import('../scripts/lib/kovo-dispatch-lease-widen.mts')
-const { buildGreeningDag } = await import('../scripts/lib/kovo-dispatch-greening.mjs')
+const { buildGreeningDag } = (await import(
+  '../scripts/lib/kovo-dispatch-greening.mjs' as string
+)) as {
+  buildGreeningDag: (o: { failures: object[]; prefix: string }) => { prompts: { text: string }[] }
+}
 const { renderBoundedRepairBrief } = await import('../scripts/lib/kovo-dispatch-gate-repair.mts')
 const { renderFixBrief } = await import('../scripts/lib/c103-recall-fuzzer-triage.mts')
 const { buildWidenedP0Brief } = await import('../scripts/lib/post-merge-p0-brief.mts')
-const { buildFixBrief } = await import('../scripts/run-babysitter.mjs')
+const { buildFixBrief } = (await import('../scripts/run-babysitter.mjs' as string)) as {
+  buildFixBrief: (o: {
+    tag: string
+    command: string[]
+    verdict: Record<'verdict' | 'rootCause' | 'fileLine' | 'fixSummary', string> & {
+      recommendedFixLease: string[]
+    }
+    logPath: string
+  }) => string
+}
 
 const REPO = resolve(import.meta.dirname, '..')
 const CODE = 'RAW_FACTS_JUSTIFICATION_MISSING'
@@ -203,21 +216,31 @@ describe('justification line and generated briefs', () => {
 async function leaseWidenBrief(path: string): Promise<string> {
   const produced = noCommitsResult({ kind: 'blocked_lease', requestedPaths: [path] })
   const job = { stream: 'x', promptFile: file('first.md', leased(['scripts/widget.mts'])) }
-  const row = { stream: 'x', mode: 'implement', exit: produced.exit, detail: produced.detail, log: '/l' }
+  const row = {
+    stream: 'x',
+    mode: 'implement',
+    exit: produced.exit,
+    detail: produced.detail,
+    log: '/l',
+  }
   const written: string[] = []
-  await retryLeaseWiden([row], { jobs: [job], dag: [{ job, lease: ['scripts/widget.mts'] }] }, {
-    repo: REPO,
-    briefDir: dir,
-    readResult: () => ({ kind: 'result', text: `LEASE_WIDEN: ${path}\n` }),
-    inLease: (f: string, lease: readonly string[]) => lease.includes(f),
-    readPrompt: (f: string) => readFileSync(f, 'utf8'),
-    lintBrief: () => true,
-    say: () => {},
-    rerun: async o => {
-      written.push(...o.jobs.map(j => readFileSync(j.promptFile, 'utf8')))
-      return { kind: 'row', row: { ...row, exit: 0, detail: null } }
+  await retryLeaseWiden(
+    [row],
+    { jobs: [job], dag: [{ job, lease: ['scripts/widget.mts'] }] },
+    {
+      repo: REPO,
+      briefDir: dir,
+      readResult: () => ({ kind: 'result', text: `LEASE_WIDEN: ${path}\n` }),
+      inLease: (f: string, lease: readonly string[]) => lease.includes(f),
+      readPrompt: (f: string) => readFileSync(f, 'utf8'),
+      lintBrief: () => true,
+      say: () => {},
+      rerun: async o => {
+        written.push(...o.jobs.map(j => readFileSync(j.promptFile, 'utf8')))
+        return { kind: 'row', row }
+      },
     },
-  })
+  )
   assert.equal(written.length, 1)
   return written[0]!
 }
