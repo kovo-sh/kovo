@@ -43,8 +43,9 @@
  * built from (merge-train-orphan-ticket.mts: a malformed or train-regenerated-only lease, an undispatchable stream, an
  * illegal lane) fails the same every sweep: it spends the round and is surfaced ORPHAN_REPAIR_EXHAUSTED once. A pending marker
  * left by a sweeper that died mid-attempt goes stale after one sweep interval and is retried too. A refunded dispatch
- * rejection is a `setup` head fault (the repair dispatch never ran) settled through the fault-kind table
- * (merge-infra-verdict settleRow, counted in `orphanRepairInfraFaults`): after RETRY_BUDGET rejections the branch's
+ * rejection, or a dispatch that died before it wrote a byte while the head never moved (`dispatch_died_before_output`),
+ * is a `setup` head fault (the repair dispatch never ran) settled through the fault-kind table
+ * (merge-infra-verdict settleRow, counted in `orphanRepairInfraFaults`): after RETRY_BUDGET of them the branch's
  * budget stays spent and it is surfaced ORPHAN_REPAIR_EXHAUSTED instead of being re-dispatched every sweep.
  *
  * Repair hand-off: once a launched dispatch has exited (no pre-run rejection), a ticket still `failed` at its sha
@@ -94,11 +95,7 @@ import {
   handOffMovedHead,
   requeueMovedHeads,
 } from './merge-train-requeue-moved-head.mts'
-import {
-  type DispatchRejection,
-  dispatchRejection,
-  rejectionFailure,
-} from './merge-train-orphan-dispatch-log.mts'
+import { dispatchEnd, dispatchFault } from './merge-train-orphan-dispatch-log.mts'
 import { acquireBrokerClaim, type BrokerClaim } from './kovo-dispatch-repair-claim.mts'
 import { kernelRepairBlock } from './kovo-dispatch-repair-brief.mts'
 import {
@@ -122,16 +119,18 @@ import {
   recordOrphanRepairFailure,
 } from './merge-train-orphan-lock.mts'
 import {
+  chargeRejection,
   type ConflictAttempt,
   conflictAttempt,
   exhaustedSurfaced,
+  REPAIR_MARKERS,
   rearmConflictRepairs,
   surfaceExhausted,
 } from './merge-train-orphan-budget.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import { fileRepeatFailureClasses } from './merge-train-failure-classes.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { assertNever, RETRY_BUDGET, settleRow } from './merge-infra-verdict.mts'
+import { RETRY_BUDGET } from './merge-infra-verdict.mts'
 import { applySupersede, landedFamilySiblings, sameFileSet } from './merge-train-operator.mts'
 import { repairBindingEnv } from './merge-train-repair-binding.mts'
 
@@ -317,19 +316,6 @@ function settleOrphanRepair(file: string, entry: QueueEntry, outcome: RepairSett
 
 /** The branch's one unattended repair was dispatched (at any sha) and the ticket has not landed since. */
 const repairBudgetSpent = (e: QueueEntry) => e.orphanRepairSha !== undefined
-const REPAIR_MARKERS = [
-  'orphanRepairAt',
-  'orphanRepairSha',
-  'orphanRepairPendingAt',
-  'orphanRepairPendingSha',
-  'orphanRepairExhaustedSha',
-  'orphanRepairExhaustedFiles',
-  'orphanRepairConflict',
-  'orphanRepairDispatch',
-  'orphanRepairInfraFaults',
-  'orphanRepairRounds',
-  'orphanRepairEscalation',
-] as const
 const hasRepairMarker = (e: OrphanQueueEntry) => REPAIR_MARKERS.some(k => e[k] !== undefined)
 /** A failed orphan in a repairable status (age and budget are checked by the callers). */
 const repairableFailure = (e: QueueEntry) =>
@@ -417,7 +403,7 @@ export interface OrphanSweepDeps {
   readonly processTable?: () => readonly ProcessRow[]
   readonly acquireClaim?: (stream: string) => Pick<BrokerClaim, 'release' | 'handOff'> | null
   readonly kernelDiff?: (branch: string) => string[] | null
-  readonly spawnDispatch?: (launch: DispatchLaunch) => number | undefined
+  readonly spawnDispatch?: (launch: DispatchLaunch) => number | DispatchObservation | undefined
 }
 export interface OrphanRepairJob {
   readonly stream: string
@@ -556,13 +542,10 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
       // An exited repair is settled only against a terminal ticket: a queued / in-flight one is revisited later.
       if (!settledTicket(entry)) continue
       const stream = streamKeyOf(entry.branch)
-      let rejection: DispatchRejection | undefined
-      let logError: string | undefined
-      try {
-        rejection = dispatchRejection(join(dir, `${stream}.log`), observation.logOffset)
-      } catch (err) {
-        logError = `dispatch_log_unreadable: ${errText(err)}`
-      }
+      const logFile = join(dir, `${stream}.log`)
+      const unmoved = () => branchHead(repo, entry.branch) === entry.sha
+      const end = dispatchEnd(logFile, observation.logOffset, unmoved)
+      const fault = dispatchFault(end)
       const settled = withQueue(file, q => {
         const current = q.entries.find(e => e.branch === entry.branch)
         const launch = current?.orphanRepairDispatch
@@ -576,45 +559,23 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
         )
           return false
         delete current.orphanRepairDispatch
-        return rejection ? chargeRejection(current) : 'settled'
+        return fault ? chargeRejection(current) : 'settled'
       })
       if (!settled) continue
-      if (logError) reportFailure({ ...entry, stream }, logError, JSON.stringify(logError))
-      if (!rejection) {
+      if (end.kind === 'log_unreadable')
+        reportFailure({ ...entry, stream }, end.detail, JSON.stringify(end.detail))
+      if (!fault) {
         delete entry.orphanRepairDispatch
         enqueueRepairHead(entry, stream)
         continue
       }
       // Keep the current sweep's snapshot marked so any retry starts on the following sweep.
-      const { reason, printed } = rejectionFailure(rejection)
+      const { reason, printed } = fault
       const sha = entry.orphanRepairSha ?? entry.sha
       reportFailure({ ...entry, stream, sha }, reason, printed)
-      const message = `orphan repair dispatch rejected ${RETRY_BUDGET} times (last ${reason}) — needs an owner`
+      const message = `orphan repair dispatch failed to run ${RETRY_BUDGET} times (last ${reason}) — needs an owner`
       if (settled === 'exhausted')
         surfaceExhausted(env, { ...entry, sha }, { line: `reason=${printed}`, message, nowMs, say })
-    }
-  }
-
-  /**
-   * A refunded dispatch rejection (under the queue lock): a `setup` head fault through the fault-kind table. Within
-   * RETRY_BUDGET the repair budget is refunded (markers cleared, the charge kept); the budget-ending rejection leaves
-   * the budget spent and the sha surfaced, so the branch is never re-dispatched unattended again.
-   */
-  function chargeRejection(e: OrphanQueueEntry): 'refunded' | 'exhausted' {
-    const row = { outcome: 'infra_fault', fault: 'setup', sha: e.orphanRepairSha ?? e.sha }
-    const infra = settleRow(row, e.orphanRepairInfraFaults ?? 0)
-    switch (infra.kind) {
-      case 'infra_retry':
-        for (const k of REPAIR_MARKERS) delete e[k]
-        e.orphanRepairInfraFaults = infra.infraFaults
-        return 'refunded'
-      case 'verdict': // a content fault is never refunded (unreachable for `setup`, a head fault)
-      case 'infra_exhausted':
-        e.orphanRepairExhaustedSha = e.sha
-        if (infra.kind === 'infra_exhausted') e.orphanRepairInfraFaults = infra.infraFaults
-        return 'exhausted'
-      default:
-        return assertNever(infra)
     }
   }
 
@@ -686,6 +647,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     const dispatchedAt = new Date(nowMs).toISOString() // = the ticket's orphanRepairAt (settleOrphanRepair)
     const conflict = conflictAttempt(repo, entry) // the main this repair merges (the CONFLICT_DEFERRED re-arm record)
     const launch = {
+      stream: job.stream,
       repo,
       args: job.args,
       env: repairBindingEnv(env, { branch: entry.branch, dispatchedAt }),

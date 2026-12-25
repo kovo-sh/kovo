@@ -47,6 +47,11 @@ import {
 } from './merge-infra-verdict.mts'
 import type { FastForwardResult, LandingStage } from './merge-batch-landing.mts'
 import {
+  defaultScopeProbe,
+  type ScopedSpawnSeams,
+  spawnScopedChild,
+} from './post-merge-review-spawn.mts'
+import {
   type IncidentReason,
   type LandingPushIncident,
   type PushBlockReason,
@@ -144,19 +149,30 @@ export function formatLandingPushedLine(s: { group: number; sha: string; msSince
   return `LANDING_PUSHED group=${s.group} sha=${s.sha} ms_since_pass=${s.msSincePass}`
 }
 
-/** Detached `sync-remote-main.mjs --async` (pool nodes pick up <base>); a spawn failure only warns. */
-export function spawnRemoteSync(repo: string, warn: (m: string) => void) {
+/**
+ * Detached `sync-remote-main.mjs --async` (pool nodes pick up <base>) in its own `kovo-remote-sync-` scope, which the
+ * sync it re-spawns inherits (post-merge-review-spawn.mts); a spawn failure only warns.
+ */
+export function spawnRemoteSync(
+  repo: string,
+  warn: (m: string) => void,
+  { spawnChild = spawn, scopeProbe = defaultScopeProbe(process.env) }: ScopedSpawnSeams = {},
+) {
   const sync = join(repo, 'scripts', 'sync-remote-main.mjs')
   if (!existsSync(sync)) return
-  try {
-    spawn(process.execPath, [sync, '--async'], {
-      cwd: repo,
-      detached: true,
-      stdio: 'ignore',
-    }).unref()
-  } catch (err) {
-    warn(`sync-remote-main not started: ${err instanceof Error ? err.message : String(err)}`)
-  }
+  const failed = (reason: string) => warn(`sync-remote-main not started: ${reason}`)
+  const name = { unitPrefix: 'kovo-remote-sync', id: 'main', unscopedTag: 'REMOTE_SYNC_UNSCOPED' }
+  const r = spawnScopedChild(name, [sync, '--async'], {
+    cwd: repo,
+    env: process.env,
+    output: { kind: 'discard' }, // the async sync keeps its own sync-remote.log
+    detached: true,
+    spawnChild,
+    scopeProbe,
+    say: warn,
+    onSpawnError: f => failed(f.reason),
+  })
+  if (r.kind === 'spawn_failed') failed(r.reason)
 }
 
 export interface HookOpts {

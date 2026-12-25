@@ -17,6 +17,7 @@ import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { git, recordOrphanRepairFailure } from './merge-train-orphan-lock.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import { MERGE_STATUS } from './merge-status.mts'
+import { assertNever, settleRow } from './merge-infra-verdict.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
 
 /** main's sha when a conflict repair was spawned + the sorted paths the head conflicted on against it. */
@@ -31,6 +32,20 @@ type Entry = QueueEntry & { orphanRepairDispatch?: unknown }
 type WithQueue = <T>(file: string, mutate: (q: { entries: Entry[] }) => T) => T
 
 const MAIN = 'refs/heads/main'
+/** Every repair marker of a ticket: cleared when it lands or its repair budget is refunded. */
+export const REPAIR_MARKERS = [
+  'orphanRepairAt',
+  'orphanRepairSha',
+  'orphanRepairPendingAt',
+  'orphanRepairPendingSha',
+  'orphanRepairExhaustedSha',
+  'orphanRepairExhaustedFiles',
+  'orphanRepairConflict',
+  'orphanRepairDispatch',
+  'orphanRepairInfraFaults',
+  'orphanRepairRounds',
+  'orphanRepairEscalation',
+] as const
 /** The spent-budget markers a re-arm clears (round and infra-fault counts are kept). */
 const REARM_CLEARS = [
   'orphanRepairAt',
@@ -142,6 +157,29 @@ function mainTouched(o: { repo: string; say: Say }, e: Entry, now: readonly stri
     .split('\0')
     .filter(f => conflicting.has(f))
     .sort()
+}
+
+/**
+ * A repair dispatch that never ran, rejected or dead before output (under the queue lock): a `setup` head fault through
+ * the fault-kind table. Within RETRY_BUDGET the repair budget is refunded (markers cleared, the charge kept); the
+ * budget-ending fault leaves the budget spent and the sha surfaced, so the branch is never re-dispatched unattended again.
+ */
+export function chargeRejection(e: Entry): 'refunded' | 'exhausted' {
+  const row = { outcome: 'infra_fault', fault: 'setup', sha: e.orphanRepairSha ?? e.sha }
+  const infra = settleRow(row, e.orphanRepairInfraFaults ?? 0)
+  switch (infra.kind) {
+    case 'infra_retry':
+      for (const k of REPAIR_MARKERS) delete e[k]
+      e.orphanRepairInfraFaults = infra.infraFaults
+      return 'refunded'
+    case 'verdict': // a content fault is never refunded (unreachable for `setup`, a head fault)
+    case 'infra_exhausted':
+      e.orphanRepairExhaustedSha = e.sha
+      if (infra.kind === 'infra_exhausted') e.orphanRepairInfraFaults = infra.infraFaults
+      return 'exhausted'
+    default:
+      return assertNever(infra)
+  }
 }
 
 /** One ORPHAN_REPAIR_EXHAUSTED surfacing (print + --status ledger record) for a branch never re-dispatched again. */

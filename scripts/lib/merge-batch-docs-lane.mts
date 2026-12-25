@@ -15,13 +15,18 @@
  * line, so a queued critical ticket is never held behind its code gate.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertNever, type ChildExit, childVerdict, closeExit } from './merge-infra-verdict.mts'
 import { type GateLaneHint, gateLaneHintOfPlan } from './merge-train-lane-hint.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps, WORKTREE_DEP_LINKS } from './link-worktree-deps.mts'
+import {
+  defaultScopeProbe,
+  type ScopedSpawnSeams,
+  spawnScopedChild,
+} from './post-merge-review-spawn.mts'
 import { gateLane, isDocsPlan } from './pre-enqueue-tree-check.mts'
 
 type Env = NodeJS.ProcessEnv
@@ -121,36 +126,46 @@ export async function classifyDocsLane(input: {
   return { kind: 'code', gateLane: gateLaneHintOfPlan(r.plan) }
 }
 
-/** Start `merge-queue-daemon.mjs --fast-lane <branch>` detached (its output appended to `<logDir>/docs-lane-*.log`). */
-export function launchDocsLane(input: {
-  readonly repo: string
-  readonly branch: string
-  /** The rolling train's push decision (merge-train-queue.mjs `trainPush`): the fast lane pushes iff the train does. */
-  readonly push: boolean
-  readonly logDir: string
-  readonly env: Env
-}): DocsFastLane | null {
-  mkdirSync(input.logDir, { recursive: true })
+/**
+ * Start `merge-queue-daemon.mjs --fast-lane <branch>` detached in its own `kovo-docs-lane-` scope
+ * (post-merge-review-spawn.mts; its output appended to `<logDir>/docs-lane-*.log`). A failed start is printed and
+ * leaves the ticket to the plain train.
+ */
+export function launchDocsLane(
+  input: {
+    readonly repo: string
+    readonly branch: string
+    /** The rolling train's push decision (merge-train-queue.mjs `trainPush`): the fast lane pushes iff the train does. */
+    readonly push: boolean
+    readonly logDir: string
+    readonly env: Env
+  },
+  { spawnChild = spawn, scopeProbe = defaultScopeProbe(input.env) }: ScopedSpawnSeams = {},
+): DocsFastLane | null {
   const log = join(input.logDir, `docs-lane-${input.branch.replace(/[^\w.-]+/g, '_')}.log`)
-  const fd = openSync(log, 'a')
-  try {
-    const args = [DAEMON, '--fast-lane', input.branch, '--repo', input.repo]
-    const child = spawn(process.execPath, input.push ? [...args, '--push'] : args, {
-      cwd: input.repo,
-      env: input.env,
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-    child.on('error', err =>
-      process.stderr.write(
-        `merge-train-queue: DOCS_LANE_SPAWN_FAILED branch=${input.branch} ${err.message}\n`,
-      ),
-    )
-    child.unref()
-    return child.pid === undefined ? null : { pid: child.pid, log }
-  } finally {
-    closeSync(fd)
+  const say = (line: string) => void process.stderr.write(`merge-train-queue: ${line}\n`)
+  const failed = (reason: string) => say(`DOCS_LANE_SPAWN_FAILED branch=${input.branch} ${reason}`)
+  const args = [DAEMON, '--fast-lane', input.branch, '--repo', input.repo]
+  const name = {
+    unitPrefix: 'kovo-docs-lane',
+    id: input.branch,
+    unscopedTag: 'DOCS_LANE_UNSCOPED',
   }
+  const r = spawnScopedChild(name, input.push ? [...args, '--push'] : args, {
+    cwd: input.repo,
+    env: input.env,
+    output: { kind: 'append', logPath: log },
+    detached: true,
+    spawnChild,
+    scopeProbe,
+    say,
+    onSpawnError: f => failed(f.reason),
+  })
+  if (r.kind === 'spawn_failed') {
+    failed(r.reason)
+    return null
+  }
+  return r.child.pid === undefined ? null : { pid: r.child.pid, log }
 }
 
 /**
