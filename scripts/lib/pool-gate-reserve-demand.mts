@@ -92,7 +92,8 @@ function trainView(entries: readonly QueueEntry[]): TrainQueueView {
     if (e?.state === 'queued') claimable.push(e)
     if (e?.state !== 'in_flight') continue
     if (!claimAlive(e)) claimable.push(e)
-    else if (typeof e.claimedAt === 'string' && e.claimedAt) groups.add(`${e.claimedBy}@${e.claimedAt}`)
+    else if (typeof e.claimedAt === 'string' && e.claimedAt)
+      groups.add(`${e.claimedBy}@${e.claimedAt}`)
     else ungrouped ??= String(e.branch)
   }
   return {

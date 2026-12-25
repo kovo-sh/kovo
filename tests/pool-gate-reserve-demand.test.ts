@@ -81,7 +81,9 @@ const queue = (states: readonly string[], extra: readonly object[] = []) =>
         branch: `agents/s${i}`,
         sha: 'a'.repeat(40),
         state,
-        ...(state === 'in_flight' ? liveClaim(`2026-12-25T05:27:${String(i).padStart(2, '0')}Z`) : {}),
+        ...(state === 'in_flight'
+          ? liveClaim(`2026-12-25T05:27:${String(i).padStart(2, '0')}Z`)
+          : {}),
       })),
       ...extra,
     ],
@@ -89,7 +91,10 @@ const queue = (states: readonly string[], extra: readonly object[] = []) =>
 
 const IDLE_LINE = /POOL_GATE_CORE_RESERVE_IDLE job=pre-enqueue-check gate_cores_leased=\d/
 const keepLine = (why: string) =>
-  new RegExp(`^\\[pool-scheduler\\] POOL_GATE_CORE_RESERVE_KEEP job=pre-enqueue-check gate_cores_leased=\\d+(\\.\\d+)? why=${why}$`, 'm')
+  new RegExp(
+    `^\\[pool-scheduler\\] POOL_GATE_CORE_RESERVE_KEEP job=pre-enqueue-check gate_cores_leased=\\d+(\\.\\d+)? why=${why}$`,
+    'm',
+  )
 
 test("real process: a pre-enqueue check borrows a live gate lease's cores while no gate is queued", t => {
   const { pick, writeQueue } = fixture(t)
@@ -129,8 +134,13 @@ test('real process: a queued ticket, a missing queue or a corrupt queue keeps th
   assert.match(held('a queued ticket claims the free speculative slot'), keepLine('train_queued'))
   writeQueue(queue(['queued']))
   assert.match(held('a queued ticket heads the next cycle'), keepLine('train_queued'))
-  writeQueue(queue([], [{ branch: 'agents/dead', sha: 'b'.repeat(40), state: 'in_flight', claimedBy: 0 }]))
-  assert.match(held("a dead claimant's ticket is reclaimed by the next claim"), keepLine('train_queued'))
+  writeQueue(
+    queue([], [{ branch: 'agents/dead', sha: 'b'.repeat(40), state: 'in_flight', claimedBy: 0 }]),
+  )
+  assert.match(
+    held("a dead claimant's ticket is reclaimed by the next claim"),
+    keepLine('train_queued'),
+  )
   writeQueue('{ torn')
   assert.match(held('an unparsable queue fails closed'), keepLine('queue_unreadable'))
   writeQueue(JSON.stringify({ schema: QUEUE_SCHEMA }))
@@ -157,7 +167,10 @@ test('real process: queued tickets behind a full train pipeline wait for a train
   writeQueue(
     queue(
       ['in_flight', 'queued'],
-      [{ branch: 'agents/h1', sha: 'c'.repeat(40), state: 'in_flight', ...head }, { branch: 'agents/h2', sha: 'd'.repeat(40), state: 'in_flight', ...head }],
+      [
+        { branch: 'agents/h1', sha: 'c'.repeat(40), state: 'in_flight', ...head },
+        { branch: 'agents/h2', sha: 'd'.repeat(40), state: 'in_flight', ...head },
+      ],
     ),
   )
   borrow('a two-ticket head and one candidate')
@@ -168,7 +181,11 @@ test('real process: an emergency ticket or an uncountable claim group keeps the 
   assert.equal(pick('merge-gate', '--lease-pid', String(process.pid)).decision.action, 'place')
   const held = (why: string) => {
     const check = pick('pre-enqueue-check', '--dry-run')
-    assert.deepEqual([check.decision.action, check.decision.reason], ['wait', 'gate_cores_reserved'], why)
+    assert.deepEqual(
+      [check.decision.action, check.decision.reason],
+      ['wait', 'gate_cores_reserved'],
+      why,
+    )
     return check.stderr
   }
   const emergency = {
@@ -179,12 +196,21 @@ test('real process: an emergency ticket or an uncountable claim group keeps the 
     laneAdmission: { kind: 'critical', via: { kind: 'main_red' } },
   }
   writeQueue(queue(['in_flight', 'in_flight'], [emergency]))
-  assert.match(held('the critical lane claims an emergency ticket beside a busy pipeline'), keepLine('train_queued'))
+  assert.match(
+    held('the critical lane claims an emergency ticket beside a busy pipeline'),
+    keepLine('train_queued'),
+  )
   const { claimedAt: _drop, ...noClaimedAt } = liveClaim('-')
   writeQueue(
-    queue(['in_flight', 'in_flight', 'queued'], [{ branch: 'agents/legacy', sha: 'f'.repeat(40), state: 'in_flight', ...noClaimedAt }]),
+    queue(
+      ['in_flight', 'in_flight', 'queued'],
+      [{ branch: 'agents/legacy', sha: 'f'.repeat(40), state: 'in_flight', ...noClaimedAt }],
+    ),
   )
-  assert.match(held('a live claim without claimedAt is never read as a busy slot'), keepLine('slots_unknown'))
+  assert.match(
+    held('a live claim without claimedAt is never read as a busy slot'),
+    keepLine('slots_unknown'),
+  )
 })
 
 test('real process: the merge_checks_first kovo-worker-3 refuses a pre-enqueue check whatever the train holds', t => {
