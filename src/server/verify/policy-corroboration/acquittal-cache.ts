@@ -1,0 +1,116 @@
+/**
+ * Draw-independent acquittal cache: a case a blind reviewer answered `label_intentionally_open` is not argued again on
+ * unchanged evidence when the run is resumed (each further draw could only fish for a conviction).
+ *
+ * The key is a pure function of the pinned intake commit, the operation, the reviewed question and the case's own
+ * evidence: the ids of its sealed witnesses, or the claim texts of its board posts. It never covers the packet hash,
+ * whose label order and neutral tokens are fresh host draws. A new commit, witness or claim, or a live effect sealed for
+ * a case that had none, is a new key and earns its own review. No other abstain (insufficient evidence, an unverified
+ * span, a failed conversation) carries a key, and a lead the operator asked to re-verify is always argued again.
+ */
+import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import {
+  coversOperation,
+  type ReviewedOperationRef,
+  type ReviewIntake,
+  type SourceOnlyCase,
+} from './unified-intake.ts'
+import {
+  answersQuestion,
+  reviewedQuestionOf,
+  type ReviewedQuestion,
+} from './verdict-facts-shared.ts'
+
+/** What an acquittal was decided over besides the case itself. */
+export interface AcquittalScope {
+  readonly intakeHeadSha: string
+  /** Every recorded witness a lead is argued from, in any order. */
+  readonly witnessIdsOf: (lead: StoredVerificationLead) => readonly string[]
+}
+
+const keyOf = (
+  { intakeHeadSha }: AcquittalScope,
+  { origin, operationKey }: ReviewedOperationRef,
+  { contract, actor }: ReviewedQuestion,
+  kind: 'sealed_effect' | SourceOnlyCase['origin']['kind'],
+  evidence: readonly string[],
+): string =>
+  createHash('sha256')
+    .update(
+      JSON.stringify([
+        intakeHeadSha,
+        normalizeOrigin(origin),
+        operationKey,
+        contract,
+        actor,
+        kind,
+        evidence.toSorted(),
+      ]),
+    )
+    .digest('hex')
+
+/** The key of a sealed live effect argued for `question`. */
+export const sealedAcquittalKeyOf = (
+  scope: AcquittalScope,
+  lead: StoredVerificationLead,
+  question: ReviewedQuestion,
+): string => keyOf(scope, lead, question, 'sealed_effect', scope.witnessIdsOf(lead))
+
+/** The key of a source-only case. */
+export function sourceAcquittalKeyOf(
+  scope: AcquittalScope,
+  { subject, vulnClass, origin }: SourceOnlyCase,
+): string {
+  const question = reviewedQuestionOf(vulnClass)
+  switch (origin.kind) {
+    case 'board_lead':
+      return keyOf(scope, subject, question, origin.kind, origin.claims)
+    case 'kernel_reject':
+      return keyOf(scope, subject, question, origin.kind, scope.witnessIdsOf(origin.lead))
+    default:
+      return assertNever(origin, 'SourceOnlyOrigin')
+  }
+}
+
+const reverifyRequested = (lead: StoredVerificationLead): boolean =>
+  lead.operatorDisposition === 'reverify_requested'
+
+/**
+ * The intake with every case an earlier close acquitted excluded. A cached sealed acquittal answers the source-only cases
+ * on its operation and question too, exactly as it did in the pass that reached it.
+ */
+export function withoutAcquitted(
+  intake: readonly ReviewIntake[],
+  scope: AcquittalScope,
+  acquitted: ReadonlySet<string>,
+): readonly ReviewIntake[] {
+  const answered: { readonly lead: StoredVerificationLead; readonly question: ReviewedQuestion }[] =
+    []
+  const remaining = intake.map((entry): ReviewIntake => {
+    if (
+      entry.kind !== 'review' ||
+      reverifyRequested(entry.lead) ||
+      !acquitted.has(sealedAcquittalKeyOf(scope, entry.lead, entry.question))
+    )
+      return entry
+    answered.push(entry)
+    return { kind: 'excluded', sourceLeadRef: entry.lead.id, reason: 'already_acquitted' }
+  })
+  return remaining.map((entry): ReviewIntake => {
+    if (entry.kind !== 'source_review') return entry
+    const { subject, vulnClass, origin } = entry.case
+    if (origin.kind === 'kernel_reject' && reverifyRequested(origin.lead)) return entry
+    const { sourceLeadRef } = subject
+    if (acquitted.has(sourceAcquittalKeyOf(scope, entry.case)))
+      return { kind: 'excluded', sourceLeadRef, reason: 'already_acquitted' }
+    const question = reviewedQuestionOf(vulnClass)
+    return answered.some(
+      a => answersQuestion(a.question, question) && coversOperation(a.lead, subject),
+    )
+      ? { kind: 'excluded', sourceLeadRef, reason: 'covered_by_live_effect' }
+      : entry
+  })
+}

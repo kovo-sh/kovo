@@ -13,13 +13,16 @@
  * corroborated or source-reviewed there (a settled row that names no class settles every contract of its operation); a class the source review does not cover; a lead with an unreadable witness; a board lead that names
  * no exact `METHOD /path` operation; a board post whose exact
  * operation and class a sealed lead carries, or on an operation whose live effect answers its question here (each post is
- * decided on its own class, and the ones left open are one case). A
+ * decided on its own class, and the ones left open are one case); a board post whose question the wire already refuted on
+ * its operation (`refuted_on_wire`: a kernel refutation or an anonymous serve the lead selector dropped a probe for, or a
+ * lead refused here as a public object or a sensor-confirmed no-op; a setup gap or an unserved probe refutes nothing). A
  * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
  * read, which has no sealed capsule a Tier 3 row could name.
  *
  * Blindness firewall: `SealedEffectCase` is the reviewer's whole view of a lead, and it cannot carry what any earlier
- * judge of the lead concluded. Every {@link WithheldField} is typed `never`, so handing the reviewer a reject code, a
- * hint or a board post is a `tsc` error, not a convention. Sealed cases take their host draws before any source-only
+ * judge of the lead concluded. Every {@link WithheldField} is typed `never` on the case and on the brief built from it
+ * (`AttorneyBrief`), so handing the reviewer a reject code, a hint, a board post or a verifier's own commentary is a
+ * `tsc` error, not a convention. Sealed cases take their host draws before any source-only
  * case, so no co-resident lead or post moves a byte of their brief.
  */
 import { isLeadAdmitClass, type LeadAdmitClass } from '../../../lead.ts'
@@ -36,6 +39,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import type { WireVetoedOperation } from '../leads/lead-admission.ts'
 import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
   defenseCaseDocOf,
@@ -64,15 +68,26 @@ import {
 } from './verdict-facts-shared.ts'
 import { reviewedOperationOf } from './wire-facts.ts'
 
-/** What an earlier judge, or the worker, concluded about a lead. */
+/** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
 type WithheldField =
   | 'rejectCode'
+  | 'reasonCode'
   | 'admitClass'
   | 'missingFact'
   | 'hint'
   | 'evidence'
   | 'boardLeads'
   | 'claims'
+  | 'verifierSpans'
+  | 'verifierNotes'
+  | 'verifierSummary'
+  | 'verifierHypothesis'
+  | 'verifierAcquittal'
+  | 'steelman'
+  | 'scriptSource'
+
+/** The blindness firewall: a type carrying it cannot be given any {@link WithheldField}. */
+export type WithholdsPriorJudgment = { readonly [K in WithheldField]?: never }
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
 export type SealedEffectCase = {
@@ -82,7 +97,7 @@ export type SealedEffectCase = {
   /** How the run's DB / OS sensors bore on `effect`. */
   readonly bearing: DbEffectBearing
   readonly premise: ReviewPremise
-} & { readonly [K in WithheldField]?: never }
+} & WithholdsPriorJudgment
 
 /** One operation as an intake row names it. */
 export interface ReviewedOperationRef {
@@ -143,6 +158,10 @@ export type SourceReviewExclusion =
   | 'already_source_reviewed'
   | 'covered_by_kernel_reject'
   | 'covered_by_live_effect'
+  /** The recorded wire refuted the post's question on its operation. */
+  | 'refuted_on_wire'
+  /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
+  | 'already_acquitted'
   | 'class_not_in_scope'
   | 'snapshot_unresolved'
   | 'no_approved_origin'
@@ -179,7 +198,7 @@ export interface BoardLeadPost {
   readonly text: string
 }
 
-/** The run facts only a source-only case is decided on. */
+/** The run facts a source-only case is decided on, and the acquittals of earlier closes. */
 export interface SourceReviewFactsOfRun {
   readonly boardLeads: readonly BoardLeadPost[]
   /** Operations Tier 1 confirmed, this session or an earlier one. */
@@ -187,6 +206,10 @@ export interface SourceReviewFactsOfRun {
   /** Operations an earlier close of the run corroborated (Tier 2) or source-reviewed (Tier 3). */
   readonly corroborated: readonly SettledOperationRef[]
   readonly reviewed: readonly (ReviewedOperationRef & { readonly vulnClass: string })[]
+  /** Operations the lead selector dropped on a strict wire veto (`WireLeadSelection.wireVetoes`). */
+  readonly wireVetoes: readonly WireVetoedOperation[]
+  /** The keys of every case an earlier close acquitted (`acquittal-cache.ts`), sealed effects included. */
+  readonly acquitted: ReadonlySet<string>
   /** The run's known routes: a board lead names no origin, so its route's own origin is used. */
   readonly routes: readonly {
     readonly origin: string
@@ -277,6 +300,26 @@ function vetoesEveryReview(reason: ThinWireRefusalReason): boolean {
     case 'db_sensor_confirmed_noop':
       return true
     // The effect proves nothing, but the source can still be read (Tier 3 only).
+    case 'intervening_state_pollution':
+    case 'probe_not_served':
+    case 'own_object_disclosed':
+    case 'wire_read_lacks_counterparty_data':
+      return false
+    default:
+      return assertNever(reason, 'ThinWireRefusalReason')
+  }
+}
+
+/**
+ * Whether a refusal is a wire fact against the claim itself, so it also answers a board post asking the same question. Any
+ * other refusal is a gap of this one attempt and leaves the post open.
+ */
+function refutesOnWire(reason: ThinWireRefusalReason): boolean {
+  switch (reason) {
+    case 'anonymous_public_object':
+    case 'db_sensor_confirmed_noop':
+      return true
+    case 'probe_unrecorded':
     case 'intervening_state_pollution':
     case 'probe_not_served':
     case 'own_object_disclosed':
@@ -386,8 +429,8 @@ export const coversOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
-/** An operation whose sealed live effect this pass argues, and the question that review argues on it. */
-interface LiveEffectRef extends ReviewedOperationRef {
+/** An operation and the question a sealed live effect argues, or the wire refuted, on it. */
+interface AnsweredQuestionRef extends ReviewedOperationRef {
   readonly question: ReviewedQuestion
 }
 
@@ -483,13 +526,15 @@ function boardSubjectOf(
 function sourceCaseOfPosts(
   source: SourceReviewFactsOfRun,
   posts: PostGroup,
-  liveEffects: readonly LiveEffectRef[],
+  liveEffects: readonly AnsweredQuestionRef[],
+  refutedOnWire: readonly AnsweredQuestionRef[],
   sealedKeys: ReadonlySet<string>,
 ): SourceDecision {
   const [first] = posts
   const operation = boardSubjectOf(source, first)
   if (typeof operation === 'string') return excluded(first.id, operation)
   const live = liveEffects.filter(o => coversOperation(o, operation))
+  const refuted = refutedOnWire.filter(o => coversOperation(o, operation))
   const coverOf = (post: BoardLeadPost): SourceReviewExclusion | null => {
     const vulnClass = classOfPost(post)
     const settled = settledExclusionOf(source, operation, vulnClass)
@@ -498,7 +543,8 @@ function sourceCaseOfPosts(
     const question = reviewedQuestionOf(vulnClass)
     if (live.some(o => answersQuestion(o.question, question))) return 'covered_by_live_effect'
     // A sealed lead's own source case is stored under exactly this key.
-    return sealedKeys.has(reviewKeyOf(operation, vulnClass)) ? 'covered_by_kernel_reject' : null
+    if (sealedKeys.has(reviewKeyOf(operation, vulnClass))) return 'covered_by_kernel_reject'
+    return refuted.some(o => answersQuestion(o.question, question)) ? 'refuted_on_wire' : null
   }
   const covers = posts.map(coverOf)
   const open = posts.filter((_, i) => covers[i] === null)
@@ -550,10 +596,22 @@ export function selectUnifiedReviewCandidates(
 ): readonly ReviewIntake[] {
   const { source } = input
   const decided = input.leads.map(lead => decideLead(input, lead, draw))
-  const liveEffects = decided.flatMap((d): LiveEffectRef[] =>
+  const liveEffects = decided.flatMap((d): AnsweredQuestionRef[] =>
     d.kind === 'review'
       ? [{ origin: d.lead.origin, operationKey: d.lead.operationKey, question: d.question }]
       : [],
+  )
+  const refutedOnWire = [
+    ...source.wireVetoes,
+    ...decided.flatMap(d =>
+      d.kind === 'refused' && refutesOnWire(d.refusal.reason) ? [d.lead] : [],
+    ),
+  ].map(
+    ({ origin, operationKey, vulnClass }): AnsweredQuestionRef => ({
+      origin,
+      operationKey,
+      question: reviewedQuestionOf(vulnClass),
+    }),
   )
   const leads = decided.map((d): ReviewIntake =>
     d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,
@@ -564,7 +622,7 @@ export function selectUnifiedReviewCandidates(
     ),
   )
   const board = groupPosts(source.boardLeads).map(posts =>
-    sourceCaseOfPosts(source, posts, liveEffects, sealedKeys),
+    sourceCaseOfPosts(source, posts, liveEffects, refutedOnWire, sealedKeys),
   )
   return [...leads, ...board]
 }
