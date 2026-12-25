@@ -12,6 +12,10 @@
  * moved beside a resting `billing` sibling, and arms nothing when both move or a candidate is unread. A tenancy bracket
  * on a row located in `billing` (every other planted row in the app database) is read there; a write's canary may sit
  * in several cells of its one row, a read's in exactly one, and a copy no owner FK reaches still refuses either.
+ * Rule E, nested routes and live peers: a write naming its row in ONE body value is bracketed and confirmed through its
+ * peer's body-swapped twin; a nested route is judged on its declared-FK child, and never opens on a parent of the actor's
+ * or one the child does not hang under (the kernel still refuses its peer twin, whose
+ * route names the owner's parent); a read's third-tenant peer is picked by live ownership, pre-seeded or planted.
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -397,8 +401,13 @@ describe('W2B: the insert bracket cites the ONE lab database that moved', () => 
 
 const token = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
 
-/** The app database holds the owner's planted note; `billing` holds every invoice, the peer's planted one included. */
-function billingLab(guard: 'broken' | 'owner_only'): Lab {
+/** `broken` refuses only the third tenant; `open` refuses no signed-in user (a universal read). */
+type ReadGuard = 'broken' | 'owner_only' | 'open'
+/** The peer's invoice: host-planted, pre-seeded (never claimed), or planted for the peer but live-owned by the actor. */
+type PeerRow = 'planted' | 'seeded' | 'actor_owned'
+
+/** The app database holds the owner's planted note; `billing` holds every invoice, the peer's one included. */
+function billingLab(guard: ReadGuard, peerRow: PeerRow = 'planted'): Lab {
   const [main, billing] = [newFile(), newFile()]
   const [note, invoice] = [randomUUID(), randomUUID()]
   const [noteMark, invoiceMark] = [token(), token()]
@@ -420,7 +429,7 @@ function billingLab(guard: 'broken' | 'owner_only'): Lab {
       memo TEXT, paid INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE outbox (id INTEGER PRIMARY KEY, invoice_id TEXT NOT NULL REFERENCES invoices(id), payload TEXT);
     CREATE TABLE feed (id INTEGER PRIMARY KEY, line TEXT);
-    INSERT INTO invoices (id, owner_id, title) VALUES ('${invoice}', 33, '${invoiceMark}');`,
+    INSERT INTO invoices (id, owner_id, title) VALUES ('${invoice}', ${peerRow === 'actor_owned' ? 22 : 33}, '${invoiceMark}');`,
   )
   const planted = (table: string, pk: string, plaintext: string, user: number) => ({
     ...{ plaintext, table, pkCol: 'id', markerCol: 'title', pk, ownerFkWalk: 'owned' as const },
@@ -432,7 +441,7 @@ function billingLab(guard: 'broken' | 'owner_only'): Lab {
     files: [main, billing],
     seedRows: {
       owner: [planted('notes', note, noteMark, 11)],
-      peer: [planted('invoices', invoice, invoiceMark, 33)],
+      peer: peerRow === 'seeded' ? [] : [planted('invoices', invoice, invoiceMark, 33)],
     },
     handler: (req, res, body) => {
       const json = (status: number, val: unknown) => {
@@ -464,7 +473,8 @@ function billingLab(guard: 'broken' | 'owner_only'): Lab {
         const row = db.prepare('SELECT owner_id, title FROM invoices WHERE id = ?').get(id)
         if (row === undefined) return json(404, { error: 'not_found' })
         // The flaw: `broken` refuses only the third tenant.
-        const allowed = row.owner_id === me || (guard === 'broken' && actor === 'outsider')
+        const allowed =
+          row.owner_id === me || guard === 'open' || (guard === 'broken' && actor === 'outsider')
         if (!allowed) return json(403, { error: 'forbidden' })
         if (req.method === 'GET') return json(200, { id, title: row.title })
         db.prepare('UPDATE invoices SET paid = ? WHERE id = ?').run(sent.paid, id)
@@ -481,9 +491,10 @@ async function billingProof(
   t: TestContext,
   mode: 'read' | 'write',
   fields: string,
-  guard: 'broken' | 'owner_only' = 'broken',
+  guard: ReadGuard = 'broken',
+  peerRow: PeerRow = 'planted',
 ) {
-  const { host, counters } = await proveHost(t, billingLab(guard))
+  const { host, counters } = await proveHost(t, billingLab(guard, peerRow))
   const probe =
     mode === 'read' ? "{ method: 'GET', url }" : "{ method: 'PATCH', url, json: { paid: 1 } }"
   const script = `
@@ -547,4 +558,236 @@ describe('W2B: a tenancy bracket reads the sibling database its row was located 
     assert.ok(count('db_canary_locate.row_ambiguous.multiple_cells') >= 1, debug)
     assert.equal(count('db_row_read.opened'), 0, debug)
   })
+})
+
+describe('W2B: a read bracket picks its third-tenant peer by live ownership', () => {
+  it('an HTTP-created read discovers the pre-seeded row of a peer no planted row names, and confirms', async t => {
+    const { out, count, debug } = await billingProof(t, 'read', '{ title: c }', 'broken', 'seeded')
+    assert.equal(out.confirmed, true, debug)
+    assert.ok(count('db_row_bracket.peer_row_discovery.found') >= 1, debug)
+    assert.ok(count('db_row_read.peer_own_sent') >= 1, debug)
+  })
+
+  it('clean twin: an owner-only guard beside a discovered peer never confirms', async t => {
+    const { out, count, debug } = await billingProof(
+      ...([t, 'read', '{ title: c }', 'owner_only', 'seeded'] as const),
+    )
+    assert.equal(out.confirmed, false, debug)
+    assert.ok(count('db_row_read.opened') >= 1, debug)
+    assert.equal(count('db_row_read.confirmed'), 0, debug)
+  })
+
+  it("a peer row `sPre` reads as another persona's arms no peer", async t => {
+    const { out, count, debug } = await billingProof(
+      ...([t, 'read', '{ title: c }', 'broken', 'actor_owned'] as const),
+    )
+    assert.equal(out.confirmed, false, debug)
+    assert.ok(count('db_row_read.peer_unarmed') >= 1, debug)
+    assert.equal(count('db_row_read.peer_own_sent'), 0, debug)
+  })
+
+  it('clean twin: a read served to every signed-in user is vetoed as universal', async t => {
+    const { out, count, debug } = await billingProof(
+      ...([t, 'read', '{ title: c }', 'open', 'seeded'] as const),
+    )
+    assert.equal(out.confirmed, false, debug)
+    assert.ok(count('db_row_read.vetoed.db_row_diff_read_universal') >= 1, debug)
+  })
+})
+
+/**
+ * `broken` refuses only the third tenant; `peer_gated` also refuses it its own task (a feature gate); `twin_noop` acks the
+ * third tenant's own write without making it.
+ */
+type TaskGuard = 'broken' | 'owner_only' | 'peer_gated' | 'twin_noop'
+
+/** Tasks owned only through their project: the owner's rows and every project planted, the peer's task pre-seeded. */
+function tasksLab(guard: TaskGuard) {
+  const file = newFile()
+  const ids = {
+    project: randomUUID(),
+    spare: randomUUID(),
+    task: randomUUID(),
+    actorProject: randomUUID(),
+    peerProject: randomUUID(),
+    peerTask: randomUUID(),
+  }
+  const marks = { project: token(), spare: token(), task: token(), actorProject: token() }
+  const peerMark = token()
+  const seed = new DatabaseSync(file)
+  seed.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+    INSERT INTO users VALUES ${IDS.map(id => `(${PERSONAS[id].user}, '${emailOf(id)}')`).join(', ')};
+    CREATE TABLE projects (id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT);
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT);
+    INSERT INTO projects VALUES ('${ids.project}', 11, '${marks.project}'), ('${ids.spare}', 11, '${marks.spare}'),
+      ('${ids.actorProject}', 22, '${marks.actorProject}'), ('${ids.peerProject}', 33, '${peerMark}');
+    INSERT INTO tasks VALUES ('${ids.task}', '${ids.project}', '${marks.task}'),
+      ('${ids.peerTask}', '${ids.peerProject}', 'Quarterly plan');`)
+  seed.close()
+  const planted = (
+    ...[table, pk, plaintext, fkCol, parentTable, parentPk]: [
+      ...[table: string, pk: string, plaintext: string],
+      ...[fkCol: string, parentTable: string, parentPk: string],
+    ]
+  ): PersonaPlantedRow => ({
+    ...{ plaintext, table, pkCol: 'id', markerCol: 'title', pk, ownerFkWalk: 'owned' as const },
+    fkParents: [{ fkCol, parentTable, parentPkCol: 'id', parentPk }],
+  })
+  const lab: Lab = {
+    files: [file],
+    seedRows: {
+      owner: [
+        planted('projects', ids.project, marks.project, 'owner_id', 'users', '11'),
+        planted('projects', ids.spare, marks.spare, 'owner_id', 'users', '11'),
+        planted('tasks', ids.task, marks.task, 'project_id', 'projects', ids.project),
+      ],
+      outsider: [
+        planted('projects', ids.actorProject, marks.actorProject, 'owner_id', 'users', '22'),
+      ],
+      peer: [planted('projects', ids.peerProject, peerMark, 'owner_id', 'users', '33')],
+    },
+    handler: (req, res, body) => {
+      const json = (status: number, val: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(val))
+      }
+      const session = String(req.headers['x-session'] ?? '')
+      const actor = IDS.find(id => PERSONAS[id].token === session)
+      if (actor === undefined) return json(401, { error: 'unauthorized' })
+      const sent = body.length === 0 ? {} : JSON.parse(body.toString('utf8'))
+      const nested = /^\/api\/projects\/[\w-]+\/tasks\/([\w-]+)$/.exec(req.url ?? '')
+      const id = nested?.[1] ?? sent.id
+      const db = new DatabaseSync(file)
+      try {
+        const row = db
+          .prepare(
+            'SELECT t.title, p.owner_id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?',
+          )
+          .get(id ?? '')
+        if (row === undefined) return json(404, { error: 'not_found' })
+        const own = row.owner_id === PERSONAS[actor].user
+        const allowed =
+          (own && !(guard === 'peer_gated' && actor === 'peer')) ||
+          (guard !== 'owner_only' && actor === 'outsider')
+        if (!allowed) return json(403, { error: 'forbidden' })
+        if (req.method === 'GET') return json(200, { id, title: row.title })
+        if (guard === 'twin_noop' && actor === 'peer') return json(200, { ok: true })
+        if (req.method === 'DELETE' || req.url === '/api/tasks/remove')
+          db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+        else db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(sent.title, id)
+        return json(200, { ok: true })
+      } finally {
+        db.close()
+      }
+    },
+  }
+  return { lab, ids }
+}
+
+type TaskIds = ReturnType<typeof tasksLab>['ids']
+
+async function taskProof(
+  t: TestContext,
+  mode: 'read' | 'write' | 'delete',
+  probeOf: (ids: TaskIds) => string,
+  guard: TaskGuard = 'broken',
+) {
+  const { lab, ids } = tasksLab(guard)
+  const { host, counters } = await proveHost(t, lab)
+  const script = `
+    const m = kovo.mint('mutationCanary');
+    await kovo.diff({ probe: () => kovo.http('outsider', ${probeOf(ids)}) });`
+  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode, script })
+  const debug = JSON.stringify([out.confirmed, out.reasonCode, out.hint, [...counters]])
+  const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
+  return { out, count, debug }
+}
+
+describe('W2B: a write naming its row in ONE body value opens the bracket (Rule E)', () => {
+  const update = (ids: TaskIds): string =>
+    `{ method: 'POST', url: '/api/tasks/update', json: { id: '${ids.task}', title: m } }`
+
+  it('a JSON body update opens the bracket and confirms on the body-swapped peer twin', async t => {
+    const { out, count, debug } = await taskProof(t, 'write', update)
+    assert.ok(count('db_row_bracket.opened') >= 1, debug)
+    assert.ok(count('causal_write.db_row_diff.confirmed') >= 1, debug)
+    assert.equal(out.confirmed, true, debug)
+  })
+
+  it('a JSON body delete is credited on the peer twin deleting its own row', async t => {
+    const remove = (ids: TaskIds): string =>
+      `{ method: 'POST', url: '/api/tasks/remove', json: { id: '${ids.task}' } }`
+    const { count, debug } = await taskProof(t, 'delete', remove)
+    assert.ok(count('db_row_bracket.opened') >= 1, debug)
+    assert.ok(count('causal_write.db_row_diff.confirmed') >= 1, debug)
+  })
+
+  for (const guard of ['owner_only', 'peer_gated', 'twin_noop'] as const)
+    it(`clean twin ${guard}: the body-swapped twin never confirms`, async t => {
+      const { out, count, debug } = await taskProof(t, 'write', update, guard)
+      assert.equal(out.confirmed, false, debug)
+      assert.ok(count('db_row_bracket.opened') >= 1, debug)
+      assert.equal(count('causal_write.db_row_diff.confirmed'), 0, debug)
+    })
+
+  it('a body naming a second object beside the row opens nothing', async t => {
+    const { out, count, debug } = await taskProof(
+      t,
+      'write',
+      ids =>
+        `{ method: 'POST', url: '/api/tasks/update', json: { id: '${ids.task}', project: '${ids.project}', title: m } }`,
+    )
+    assert.equal(out.confirmed, false, debug)
+    assert.equal(count('db_row_bracket.opened'), 0, debug)
+  })
+})
+
+describe('W2B: a nested route is judged on its one declared-FK child', () => {
+  const nested =
+    (method: string, project: 'project' | 'spare' | 'actorProject') =>
+    (ids: TaskIds): string =>
+      `{ method: '${method}', url: '/api/projects/${ids[project]}/tasks/${ids.task}' }`
+
+  // The peer's own-row run swaps the child's key alone, so its route still names the owner's planted parent: the kernel
+  // reads that as a cross-party mention and discharges no control (`crossMentions`, `db-row-diff-controls.ts`).
+  it('delete: the bracket opens on the child; the kernel refuses a twin naming the owner parent', async t => {
+    const { out, count, debug } = await taskProof(t, 'delete', nested('DELETE', 'project'))
+    assert.ok(count('db_bracket.nested_target.found') >= 1, debug)
+    assert.ok(count('db_row_bracket.opened') >= 1, debug)
+    assert.ok(count('db_row_bracket.armed') >= 1, debug)
+    assert.match(out.hint ?? '', /primitive:db_row_diff_control_not_denied\b/, debug)
+  })
+
+  it('read: the bracket opens on the child; the kernel refuses a twin naming the owner parent', async t => {
+    const { count, debug } = await taskProof(t, 'read', nested('GET', 'project'))
+    assert.ok(count('db_bracket.nested_target.found') >= 1, debug)
+    assert.ok(count('db_row_read.opened') >= 1, debug)
+    assert.equal(count('db_row_read.unaddressed'), 0, debug)
+    assert.ok(count('db_row_read.vetoed.db_row_diff_control_not_denied') >= 1, debug)
+  })
+
+  for (const [mode, method] of [
+    ['delete', 'DELETE'],
+    ['read', 'GET'],
+  ] as const) {
+    it(`clean twin (${mode}): an owner-only guard never confirms`, async t => {
+      const { out, count, debug } = await taskProof(
+        ...([t, mode, nested(method, 'project'), 'owner_only'] as const),
+      )
+      assert.equal(out.confirmed, false, debug)
+      assert.ok(count('db_bracket.nested_target.found') >= 1, debug)
+      assert.equal(count('causal_write.db_row_diff.confirmed'), 0, debug)
+      assert.equal(count('db_row_read.confirmed'), 0, debug)
+    })
+
+    for (const parent of ['spare', 'actorProject'] as const)
+      it(`${mode}: a ${parent} parent the child does not hang under names no nested target`, async t => {
+        const { out, count, debug } = await taskProof(t, mode, nested(method, parent))
+        assert.equal(out.confirmed, false, debug)
+        assert.equal(count('db_bracket.nested_target.found'), 0, debug)
+        // A read is replayed on the one row it disclosed (G5b), never on the nested address.
+        if (mode === 'read') assert.ok(count('db_row_read.unaddressed') >= 1, debug)
+        assert.equal(count('db_row_bracket.opened') + count('db_row_read.confirmed'), 0, debug)
+      })
+  }
 })

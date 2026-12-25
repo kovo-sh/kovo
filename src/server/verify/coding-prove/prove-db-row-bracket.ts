@@ -40,7 +40,6 @@ import type {
 } from '../../kernel/causal/db-row-diff-types.ts'
 import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import type { DbRowGrantPremise } from '../../kernel/support/tenancy-grant-provenance.ts'
-import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
@@ -71,6 +70,7 @@ import {
   signRoundDbRead,
   sealedRoundLedgerOf,
   swapTargetSlot,
+  type LocatedTarget,
 } from './prove-db-bracket-scope.ts'
 import {
   boundSnapshotPort,
@@ -83,6 +83,7 @@ import {
   discoverPeerRow,
   liveOwnedRowsOf,
   peerRowOf,
+  writeSlotOf,
   type BracketAddress,
 } from './prove-db-bracket-peer.ts'
 import {
@@ -91,6 +92,7 @@ import {
   type AddressingHop,
 } from './prove-db-preseeded-target.ts'
 import { bracketPlantOf } from './prove-db-bracket-plant.ts'
+import { foreignTargetOf } from './prove-db-bracket-target.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -158,29 +160,30 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
 /**
  * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
  * through the kernel's own row-address judges: a high-entropy key on the request target or as the body's one map key
- * (`probeAddressSlot`, never a value leaf), or (G2) a small integer key on exactly ONE decoded terminal request-target
+ * (`probeAddressSlot`), or (Rule E, `bodyValueAddressSlot`) as its ONE whole value leaf beside no other object, or (G2) a small integer key on exactly ONE decoded terminal request-target
  * slot (`smallIntAddressSlot`): the kernel credits a small-int write only on the probe's own mutation canary's changed
  * cell or (KU-1) on the peer command-transition window every write bracket reads (`sendPeerTransitionWindow`). G4: the address is disambiguated against EVERY planted row before the actor's own
  * rows are set aside, so a key the actor's row of another table shares (principal_a's `tasks/<k>` beside principal_b's
  * `projects/<k>`), or an address that also names an actor-owned or co-owned row, fails closed instead of cross-binding
- * to principal_b's row.
+ * to principal_b's row. A nested route naming several rows of one owner addresses their one declared-FK child
+ * (`foreignTargetOf`, `prove-db-bracket-target.ts`).
  */
-function bracketTargetOf(
+async function bracketTargetOf(
+  core: ProveHostCore,
+  state: RoundState,
   targets: readonly DbRowTarget[],
+  located: readonly LocatedTarget[],
   hop: AddressingHop,
-): BracketAddress | null {
+  signal: AbortSignal,
+): Promise<BracketAddress | null> {
   const values = hopRequestValues(hop)
   if (values === null) return null
-  const actor = norm(hop.persona)
   const addressed = hopAddressesOf(hop, values)
   const hits = targets.filter(t => addressed(t.pk))
-  const foreign = hits.filter(t => t.owner !== null && t.owner.principal !== actor)
-  const target = foreign.length === 1 ? foreign[0]! : null
+  const target = await foreignTargetOf(core, state, { hits, targets, located }, hop, signal)
   if (target === null) return null
-  if (targets.some(t => t !== target && t.pk === target.pk)) return null
-  if (hits.length !== 1) return null
   // A small integer key is only ever addressed on the request target (`smallIntAddressSlot`).
-  return { target, slot: probeAddressSlot(values, target.pk)?.kind ?? 'target' }
+  return { target, slot: writeSlotOf(values, target.pk)?.kind ?? 'target' }
 }
 
 /**
@@ -404,7 +407,8 @@ export async function bracketDbRowPreWindow(
       ? (claimed?.targets ?? [])
       : [...claimed.targets, preSeeded.target]
   // The address is judged against every claimed row, whichever database holds it; only then is one database read.
-  const address = claimed === null ? null : bracketTargetOf(rows, hop)
+  const address =
+    claimed === null ? null : await bracketTargetOf(core, state, rows, located, hop, signal)
   const placed =
     address === null
       ? null
@@ -423,7 +427,7 @@ export async function bracketDbRowPreWindow(
     planted === null || address === null || createdInRound
       ? null
       : await discoverPeerRow(core, state, address, planted, hop.persona, signal)
-  // Re-read after the awaits (locate, pre-seeded target and peer row discovery): a concurrent hop may have opened or replaced the bracket.
+  // Re-read after the awaits (locate, target and peer row discovery): a concurrent hop may have opened or replaced the bracket.
   const now = opener === null || address === null ? 'blocked' : supersededScopeOf(state, opener)
   const targets =
     planted === null ? [] : peerRow === null ? planted.targets : [...planted.targets, peerRow]
@@ -635,7 +639,11 @@ export async function armDbRowDiffRequest(
     core.onCounter?.(name, delta),
   )
   // A deleted target never earns a state transition, and a window read with every bracketed row gone walks no frontier.
-  if (own !== null && bracketTargetRowOf(state, 's3Persist', scope.target) !== null)
+  // Rule E: a body-value write, a delete too, credits only on its peer twin's own move, read by the window's first read.
+  const windowed =
+    scope.slot === 'body_value' ||
+    bracketTargetRowOf(state, 's3Persist', scope.target) !== null
+  if (own !== null && windowed)
     await sendPeerTransitionWindow(core, state, own, signal)
   const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
   const anon = controls.find(e => e.roleTag === 'anon')
