@@ -213,7 +213,9 @@ describe('browser_csrf on a CHIPS Partitioned session (real Chromium)', () => {
     if (chromiumGap) return t.skip(chromiumGap)
     const app = await startApp('none')
     apps.push(app)
-    const browser = await chromium.launch(buildPlaywrightChromiumLaunchOptions({ env: process.env }))
+    const browser = await chromium.launch(
+      buildPlaywrightChromiumLaunchOptions({ env: process.env }),
+    )
     try {
       const native = await browser.newContext()
       await (await native.newPage()).goto(`${app.origin}/login`)
