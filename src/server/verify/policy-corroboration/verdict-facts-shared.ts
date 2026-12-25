@@ -337,9 +337,15 @@ export const answersQuestion = (settled: ReviewedQuestion, claimed: ReviewedQues
   settled.contract === claimed.contract &&
   (settled.actor === claimed.actor || settled.actor === 'unscoped' || claimed.actor === 'unscoped')
 
-/** {@link answersQuestion} over two class names, e.g. a stored Tier 3 row's and a new verdict's. */
-export const asksSameQuestion = (settled: string, claimed: string): boolean =>
-  answersQuestion(reviewedQuestionOf(settled), reviewedQuestionOf(claimed))
+/**
+ * Whether two classes ask one identical question, e.g. a stored Tier 3 row's and a new verdict's: the exact contract and
+ * actors a source-only case is grouped by. Never {@link answersQuestion}, which is not transitive: an `unscoped` row
+ * would meet both a cross-tenant and a same-tenant verdict, so completion order would decide which convictions are kept.
+ */
+export const asksSameQuestion = (a: string, b: string): boolean => {
+  const [left, right] = [reviewedQuestionOf(a), reviewedQuestionOf(b)]
+  return left.contract === right.contract && left.actor === right.actor
+}
 
 /** The class as named, and the kernel class its oracle route reports a confirm under. */
 const classNamesOf = (vulnClass: string): readonly string[] => {
