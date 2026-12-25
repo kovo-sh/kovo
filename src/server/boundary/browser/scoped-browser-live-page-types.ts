@@ -9,6 +9,7 @@ import type { LiveExecWitness } from './scoped-browser-live-attest.ts'
 import type { PlaywrightLivePage as Page, PlaywrightLocator as Locator } from './launch.ts'
 import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
+import type { ExactWireView } from '../transport/broker-exact-wire-view.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
 import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -247,6 +248,11 @@ export interface LiveRoundHop {
   /** The request the WireTap forwarded (unredacted host custody: method, headers, exact body). */
   readonly request: Omit<WireTapHopFacts, 'admission'>
   readonly exchange: BrokerExchangeResult
+  /**
+   * The response's own wire bytes, only Kovo's persona secrets scrubbed (`pageHopWireView`), so the body still matches
+   * its `Content-Length`; `null`: no raw capture, so only `exchange`'s redacted projection exists.
+   */
+  readonly wireView: ExactWireView | null
   /** The run recorder's id of the exchange (`onExchange`), `null` when the run has no recorder. */
   readonly exchangeRef: string | null
   /** Round host tick taken when the hop was handed to the broker (its admission resolved). */
