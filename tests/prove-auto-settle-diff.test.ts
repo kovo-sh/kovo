@@ -40,6 +40,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const persona = (id: string, tenant: string): CodingProvePersonaInfo => ({
   id,
@@ -385,12 +386,12 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
       area: 'repo:svc',
       target: 'http://app.test',
       sessionId: 's-w1',
-      scratchDir,
+      ...hostOnlySession(scratchDir),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      budgetUsd: 50,
+      runway: { kind: 'bounded', budgetUsd: 50, deadlineMs: () => null },
     })
     return { proofs, seen }
   }

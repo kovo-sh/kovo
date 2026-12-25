@@ -89,7 +89,9 @@ export type ProveHeader =
 
 const routeOf = (h: ProveHeader): string => (h.mode === null ? h.oracle : `${h.oracle}/${h.mode}`)
 
-const isToken = (s: string): boolean => s !== '' && [...s].every(c => c.trim() !== '')
+/** One header token (non-empty, no whitespace): the rule the header grammar and the argv route share. */
+export const isProveHeaderToken = (s: string): boolean =>
+  s !== '' && [...s].every(c => c.trim() !== '')
 
 /** The header line, a pure function of the header grammar (total: callers validate with the round trip). */
 function headerLineOf(h: ProveHeader): string {
@@ -104,7 +106,7 @@ export function parseProveHeader(line: string): ProveHeader | null {
   const roundToken = parts.at(-1)
   const round = roundToken === 'r1' ? 1 : roundToken === 'r2' ? 2 : null
   const route = parts.at(-2)
-  if (round === null || route === undefined || !isToken(route)) return null
+  if (round === null || route === undefined || !isProveHeaderToken(route)) return null
   const slash = route.indexOf('/')
   const oracle = slash < 0 ? route : route.slice(0, slash)
   const mode = slash < 0 ? null : route.slice(slash + 1)
@@ -114,7 +116,7 @@ export function parseProveHeader(line: string): ProveHeader | null {
   const [verdict, bracket, reason] = parts
   if (parts.length !== 5 || bracket === undefined || reason === undefined) return null
   const kind = bracket.startsWith('[') && bracket.endsWith(']') ? bracket.slice(1, -1) : ''
-  if (!isToken(reason)) return null
+  if (!isProveHeaderToken(reason)) return null
   const reasonCode = reason === NO_REASON ? null : reason
   if (verdict !== 'REJECTED' || !isDispositionKind(kind) || kind === 'confirmed') return null
   return { kind, reasonCode, oracle, mode, round }

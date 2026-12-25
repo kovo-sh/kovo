@@ -19,7 +19,6 @@ import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
-import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import { extractBaselineObjectIds } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import {
@@ -28,10 +27,10 @@ import {
 } from './tactics/third-tenant-control.tactic.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
-import type { WitnessReplay } from './support/anon-control-custody.ts'
+import type { WitnessReplay, WitnessReplayOutcome } from './support/anon-control-custody.ts'
+import { isServedOk, isServedOrPrg, isWireOk, wireAuthDenialOf } from './support/wire-reading.ts'
 
 /** The host seams a witness broker sends through. */
 export interface MissingAuthWitnessPorts {
@@ -39,10 +38,8 @@ export interface MissingAuthWitnessPorts {
   readonly replayAs: (persona: string, source: WitnessReplay) => Promise<WitnessReplayOutcome>
   readonly peerReplay: ForeignPeerReplayPort
   readonly roleWitnesses: ProveRoleWitnessPort
+  readonly onCounter: (name: string) => void
 }
-export type WitnessReplayOutcome =
-  | { readonly kind: 'sent'; readonly status: number }
-  | { readonly kind: 'refused'; readonly reason: 'anti_forgery_unarmed' }
 
 /** Why the host sent no complete guard witness (closed). */
 export type GuardWitnessRefusal =
@@ -62,11 +59,6 @@ export type GuardWitnessRefusal =
 /** The witnesses were sent (`null`), or why the host sent no complete witness. */
 type WitnessMiss = GuardWitnessRefusal | null
 
-const isAuthRefusal = (status: number): boolean => status === 401 || status === 403
-/** A refusal, or a bounce the kernel may read as one (it alone tells a login sink from a success redirect). */
-const mayBeGuard = (status: number): boolean =>
-  isAuthRefusal(status) || (status >= 300 && status < 400)
-
 /** The foreign-tenant denial and the credential-free setup denial of an anonymous private read (module doc). */
 export async function brokerUnauthPrivateWitness(
   ports: MissingAuthWitnessPorts,
@@ -75,14 +67,13 @@ export async function brokerUnauthPrivateWitness(
 ): Promise<WitnessMiss> {
   const { personaMap } = ports.peerReplay
   if (probe.actorPersona !== ANONYMOUS_PERSONA) return 'probe_not_anonymous'
-  if (!isReplaySafeReadMethod(probe.method) || !isHttp2xx(probe.status))
-    return 'probe_not_served_read'
+  if (!isReplaySafeReadMethod(probe.method) || !isWireOk(probe)) return 'probe_not_served_read'
   const setups = round.filter(
     e =>
       e.roleTag === 'victimSetup' &&
       e.seq < probe.seq &&
       !isReplaySafeReadMethod(e.method) &&
-      isHttp2xx(e.status),
+      isWireOk(e),
   )
   const [setup] = setups
   if (setup === undefined || setups.length > 1)
@@ -96,7 +87,7 @@ export async function brokerUnauthPrivateWitness(
   if (!isPeerDenialStatus(denied.status)) return 'foreign_tenant_not_denied'
   const anon = await ports.replayAs(ANONYMOUS_PERSONA, setup)
   if (anon.kind === 'refused') return anon.reason
-  return isAuthRefusal(anon.status) ? null : 'owner_setup_not_guarded'
+  return wireAuthDenialOf(anon.exchange).kind === 'denied' ? null : 'owner_setup_not_guarded'
 }
 
 /** The latest served create per same-verb direct sibling route of `probe`, by a live tenant persona. */
@@ -113,7 +104,7 @@ function observedSiblingCreates(
       persona === undefined ||
       liveTenantOf(ports.peerReplay.personaMap, persona) === null ||
       canonicalMethod(e.method) !== canonicalMethod(probe.method) ||
-      !isHttp2xx(e.status) ||
+      !isServedOk(e) ||
       !isDirectSiblingRoute(route, pathOf(e.pathAndQuery)) ||
       extractBaselineObjectIds(e.responseJson ?? tryParseJson(e.responseBody)).length === 0
     )
@@ -137,7 +128,7 @@ export async function brokerSiblingGuard(
   probe: RecordedProveExchange,
 ): Promise<WitnessMiss> {
   if (probe.actorPersona !== ANONYMOUS_PERSONA) return 'probe_not_anonymous'
-  const served = isHttp2xx(probe.status) || exchangeIsPostRedirectGet(probe)
+  const served = isServedOrPrg(probe)
   if (isReplaySafeReadMethod(probe.method) || !served) return 'probe_not_served_write'
   const { roleWitnesses } = ports
   if (roleWitnesses.kind !== 'bound') return 'run_transcript_unbound'
@@ -145,9 +136,14 @@ export async function brokerSiblingGuard(
   if (transcript.kind === 'truncated') return 'run_transcript_truncated'
   for (const { persona, source } of observedSiblingCreates(ports, probe, transcript.exchanges)) {
     const anon = await ports.replayAs(ANONYMOUS_PERSONA, source)
-    if (anon.kind === 'refused' || !mayBeGuard(anon.status)) continue
+    if (anon.kind === 'refused') continue
+    const denial = wireAuthDenialOf(anon.exchange)
+    if (denial.kind === 'not_denied') continue
     const authed = await ports.replayAs(persona, source)
-    if (authed.kind === 'sent' && isHttp2xx(authed.status)) return null
+    if (authed.kind === 'sent' && isServedOk(authed.exchange)) {
+      ports.onCounter(`coding_prove.missing_auth.guard.${denial.basis}`)
+      return null
+    }
   }
   return 'no_guarded_sibling_observed'
 }

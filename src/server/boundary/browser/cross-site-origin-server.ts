@@ -642,6 +642,7 @@ export async function openCrossSiteOriginPage(deps: {
           if (!isPlaywrightTargetClosed(err))
             process.emitWarning(`cross-site context close warning: ${String(err)}`)
         })
+        for (const r of recorders) r.teardown()
       })())
 
     const observers = new WeakMap<Page, PassiveDialogObserver>()

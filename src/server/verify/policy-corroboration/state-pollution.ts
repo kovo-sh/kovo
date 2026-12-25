@@ -26,9 +26,15 @@ import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
 import { mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
 import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
+import { foldStatus, outcomeIsOk, type TypedOutcome } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { claimReferencedIds, probeReachOf, responseLeavesOf } from './wire-facts.ts'
+import {
+  claimReferencedIds,
+  probeReachOf,
+  responseLeavesOf,
+  statusMayHaveLanded,
+} from './wire-facts.ts'
 
 /**
  * `principal_authority`: a grant, share, membership or role changed what a principal may do (it outlives the round, so
@@ -215,16 +221,30 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
   return [...timelines.values()].flatMap(t => t.flips)
 }
 
+/** What a bare recorded status says about a persona's authority over the target (the `authorityFlipsOf` rules). */
+type AuthorityAnswer = 'served' | 'refused' | 'missing'
+function authorityAnswerOf(outcome: TypedOutcome): AuthorityAnswer | null {
+  if (outcomeIsOk(outcome)) return 'served'
+  if (outcome.kind === 'forbidden') return 'refused'
+  return outcome.kind === 'not_found' && !outcome.gone ? 'missing' : null
+}
+
+interface PriorAnswer {
+  readonly answer: AuthorityAnswer
+  readonly status: number
+  readonly writes: number
+}
+
 /** One universe's answers so far: each persona's last answer per request, and the served writes before it. */
 class AuthorityTimeline {
   readonly flips: AuthorityFlip[]
   private readonly forkId: string
-  private readonly last: Map<string, { readonly status: number; readonly writes: number }>
+  private readonly last: Map<string, PriorAnswer>
   private writes: number
 
   constructor(
     forkId: string,
-    last: ReadonlyMap<string, { readonly status: number; readonly writes: number }>,
+    last: ReadonlyMap<string, PriorAnswer>,
     writes: number,
     flips: readonly AuthorityFlip[],
   ) {
@@ -240,14 +260,15 @@ class AuthorityTimeline {
 
   observe({ origin, method, pathAndQuery, personaHandle, status }: AuthorityRow): void {
     if (status === null) return
-    const served = status >= 200 && status <= 299
-    if (personaHandle && (served || status === 403 || status === 404)) {
+    const answer = authorityAnswerOf(foldStatus(status))
+    if (personaHandle && answer !== null) {
       const key = JSON.stringify([personaHandle, origin, method.toUpperCase(), pathAndQuery])
       const prior = this.last.get(key)
       if (prior !== undefined && this.writes > prior.writes) {
-        const wasServed = prior.status !== 403 && prior.status !== 404
-        const lineMoved = (prior.status === 403 && served) || (wasServed && status === 403)
-        if (lineMoved || (!wasServed && served)) {
+        const lineMoved =
+          (prior.answer === 'refused' && answer === 'served') ||
+          (prior.answer === 'served' && answer === 'refused')
+        if (lineMoved || (prior.answer === 'missing' && answer === 'served')) {
           const path = pathAndQuery.split('?', 1)[0] ?? ''
           const event =
             `${method.toUpperCase()} ${path} answered one persona ${prior.status}, then ${status}, ` +
@@ -257,10 +278,10 @@ class AuthorityTimeline {
           this.flips.push({ persona: personaHandle, origin, forkId, path, reach, event })
         }
       }
-      const ownWrite = served && !isSafeMethod(method) ? 1 : 0
-      this.last.set(key, { status, writes: this.writes + ownWrite })
+      const ownWrite = answer === 'served' && !isSafeMethod(method) ? 1 : 0
+      this.last.set(key, { answer, status, writes: this.writes + ownWrite })
     }
-    if ((served || (status >= 300 && status <= 399)) && !isSafeMethod(method)) this.writes += 1
+    if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes += 1
   }
 }
 

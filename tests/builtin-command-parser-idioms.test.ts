@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
@@ -205,7 +205,7 @@ describe('kovo-run --prove argv (shared builtin table, no --compact dual path)',
     ])
     // The one grammar refuses the retired `--compact` flag fail-closed (a prove usage error, exit 2 at the worker).
     assert.match(
-      String(parseKovoRunArgv(['--prove', 'a', '--compact'])),
+      String(parseKovoRunCommand(['--prove', 'a', '--compact'])),
       /unknown flag '--compact'/,
     )
   })

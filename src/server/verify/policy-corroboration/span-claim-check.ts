@@ -18,12 +18,12 @@
  * deterministic function of the recorded reply).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { CaseSlot } from './blindness.ts'
 import {
   UNTRUSTED_DATA_RULE,
   type CaseBodyPreview,
   type CaseObservedDenial,
   type CaseParty,
-  type CaseSlot,
   type DefenseCaseDoc,
 } from './case-file.ts'
 import { ATTRIBUTE_OR_COMMENT_MARK, MASKED_SOURCE_MARK } from './span-attestor.ts'

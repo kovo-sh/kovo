@@ -11,13 +11,13 @@ import { describe, it } from 'node:test'
 import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-store.ts'
 import {
   isZeroEgressKovoRun,
-  type KovoRunArgs,
-  parseKovoRunArgv,
+  parseKovoRunCommand,
   proveScriptSourceOf,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 function countingHost() {
   const sent: string[] = []
@@ -55,23 +55,23 @@ describe('kovo-run --dry-run without a script and the --oracle alias', () => {
       ['--prove', '--oracle', 'bola', '--dry-run'],
       ['--prove', 'bola', '--dry-run'],
     ]) {
-      const parsed = parseKovoRunArgv(argv) as KovoRunArgs
-      assert.equal(parsed.prove, 'bola', argv.join(' '))
+      const parsed = kovoRunCommandOf('prove', argv)
+      assert.equal(parsed.oracle, 'bola', argv.join(' '))
       assert.equal(parsed.dryRun, true)
       assert.equal(isZeroEgressKovoRun(argv), true, argv.join(' '))
     }
     assert.equal(isZeroEgressKovoRun(['--oracle', 'bola']), false, 'a real proof needs egress')
-    const twice = JSON.parse(parseKovoRunArgv(['--prove', 'a', '--oracle', 'b']) as string)
-    assert.match(twice.usageError, /--prove given twice/)
+    const twice = parseKovoRunCommand(['--prove', 'a', '--oracle', 'b'])
+    assert.match(String(twice), /--prove given twice/)
   })
 
   it('a script-less --dry-run resolves to an empty script; a real proof keeps empty_proof_script', () => {
-    const dry = parseKovoRunArgv(['--prove', 'bola', '--dry-run']) as KovoRunArgs
+    const dry = kovoRunCommandOf('prove', ['--prove', 'bola', '--dry-run'])
     assert.deepEqual(proveScriptSourceOf(dry, undefined, new RunReplayStore().viewOf('w1')), {
       script: '',
       state: { kind: 'live' },
     })
-    const real = parseKovoRunArgv(['--prove', 'bola']) as KovoRunArgs
+    const real = kovoRunCommandOf('prove', ['--prove', 'bola', '--json'])
     const refused = proveScriptSourceOf(real, undefined, new RunReplayStore().viewOf('w1'))
     assert.ok('usage' in refused)
     assert.equal(JSON.parse(refused.usage).error, 'empty_proof_script')

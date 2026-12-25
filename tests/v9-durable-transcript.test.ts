@@ -400,6 +400,18 @@ test('6: historical kovo-prove / kovo-http rows still parse read-only next to ko
           { callId: 'h3', tool: 'bash', arguments: { command: 'kovo-prove tenancy_canary --ref ex_2' }, result: refused },
           { callId: 'r1', tool: 'bash', arguments: { command: 'kovo-run --prove tenancy_canary', stdin: PROVE_SCRIPT }, result: confirmed },
           { callId: 'r2', tool: 'bash', arguments: { command: 'kovo-run', stdin: PROVE_SCRIPT }, result: confirmed },
+          {
+            callId: 'r3', tool: 'bash', arguments: { command: 'kovo-run --prove tenancy_canary', stdin: PROVE_SCRIPT },
+            result: 'exit=0\nCONFIRMED tenancy_canary/read r2\nreceipt: rcpt_2',
+          },
+          {
+            callId: 'r4', tool: 'bash', arguments: { command: 'kovo-run --prove tenancy_canary --json', stdin: PROVE_SCRIPT },
+            result: `exit=0\n${JSON.stringify({ version: 2, header: 'CONFIRMED tenancy_canary r2' }, null, 2)}`,
+          },
+          {
+            callId: 'r5', tool: 'bash', arguments: { command: 'kovo-run --prove tenancy_canary --dry-run' },
+            result: `exit=0\n${JSON.stringify({ dryRun: true, ready: true }, null, 2)}`,
+          },
         ],
       })
       await writer.close()
@@ -412,6 +424,9 @@ test('6: historical kovo-prove / kovo-http rows still parse read-only next to ko
       assert.equal(by('h3').status, 'error', 'a historical refused kovo-prove row never badges as a finding')
       assert.equal(by('r1').argsPreview, '$ kovo-run --prove tenancy_canary (2-line script) → exit 0')
       assert.equal(by('r1').status, 'finding', 'kovo-run --prove + exit 0 + confirmed verdict is a finding')
+      assert.equal(by('r3').status, 'finding', 'a plain-text CONFIRMED verdict is a finding')
+      assert.equal(by('r4').status, 'finding', 'a --json v2 CONFIRMED verdict is a finding')
+      assert.equal(by('r5').status, 'ok', 'a ready dry run settles nothing')
       assert.equal(by('r2').status, 'ok', 'an explore kovo-run never badges as a finding, whatever its body says')
     } finally {
       try { storage.close() } catch { /* ignore */ }

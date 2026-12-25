@@ -28,8 +28,9 @@
  *
  * A container that dies under a command is evicted (disposed, never pooled again) and the command runs once more in a
  * fresh one before the fault reaches the worker (`workspace.shell_replaced`); a pooled fault moves the workspace into its
- * own container for that run. Never replayed: a fault of the run's own stop, a sandbox that cannot start at all, and a
- * command whose relayed host builtin already ran (`workspace.shell_replay_refused`: a prove round is not repeatable).
+ * own container for that run. Never replayed: a fault of the run's own stop, a sandbox that cannot start at all, a
+ * command whose session RPC timed out (`SessionExecFault`: it may have run), and a command whose relayed host builtin
+ * already ran (`workspace.shell_replay_refused`: a prove round is not repeatable).
  *
  * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent); the shared
  * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
@@ -53,6 +54,7 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import { sessionExecFaultOf } from '../../runtime/sandbox/worker-backend-exec.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
 import {
   type BuiltinSandboxRelay,
@@ -173,9 +175,12 @@ async function execOnLease(
   return { kind: 'exec', res }
 }
 
-/** Whether a fresh container can serve what `err` interrupted: not after a stop, nor when no sandbox can start at all. */
+/**
+ * Whether a fresh container can serve what `err` interrupted: not after a stop, when no sandbox can start at all, or
+ * when the session timed out on a command that may already have run (`SessionExecFault`).
+ */
 const replaceable = (err: unknown, signal: AbortSignal): boolean =>
-  !signal.aborted && workerSandboxStartupFailureOf(err) === null
+  !signal.aborted && workerSandboxStartupFailureOf(err) === null && sessionExecFaultOf(err) === null
 
 /**
  * UID-safe scratch permission flush, run inside the worker container (GNU find): only entries the container's own UID

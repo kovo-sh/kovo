@@ -24,7 +24,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
@@ -51,6 +51,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -513,13 +514,11 @@ const SIGNED_REASON = {
 
 describe('F4: tampered / public decoys settle through the untouched kernel (real loopback rounds)', () => {
   it('a bare `kovo-run --prove` parses to the universal proof; `--mode` needs a named oracle', () => {
-    const bare = parseKovoRunArgv(['--prove'])
-    assert.equal(typeof bare === 'string' ? bare : bare.prove, UNIVERSAL_PROVE_ORACLE)
-    const json = parseKovoRunArgv(['--prove', '--json'])
-    assert.equal(typeof json === 'string' ? json : json.prove, UNIVERSAL_PROVE_ORACLE)
-    assert.equal(typeof parseKovoRunArgv(['--prove', '--mode', 'read']), 'string')
-    const named = parseKovoRunArgv(['--prove', 'cross_tenant_read'])
-    assert.equal(typeof named === 'string' ? named : named.prove, 'cross_tenant_read')
+    assert.equal(kovoRunCommandOf('prove', ['--prove']).oracle, UNIVERSAL_PROVE_ORACLE)
+    assert.equal(kovoRunCommandOf('prove', ['--prove', '--json']).oracle, UNIVERSAL_PROVE_ORACLE)
+    assert.equal(typeof parseKovoRunCommand(['--prove', '--mode', 'read']), 'string')
+    const named = kovoRunCommandOf('prove', ['--prove', 'cross_tenant_read'])
+    assert.equal(named.oracle, 'cross_tenant_read')
   })
 
   it('public-read decoy (anonymous control answers 200): rejects with its pinned reason, zero FP', async t => {

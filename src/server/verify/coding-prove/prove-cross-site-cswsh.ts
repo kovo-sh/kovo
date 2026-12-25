@@ -36,6 +36,7 @@ import {
   sealCrossSiteWsSession,
   type CrossSiteWsCapture,
 } from '../../boundary/browser/cross-site-ws-recorder.ts'
+import { isWsSettled } from '../../boundary/browser/browser-ws-witness.ts'
 import type { CrossSiteDiffInput } from './prove-diff.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import type {
@@ -138,7 +139,7 @@ type Socket =
   | { readonly kind: 'one'; readonly capture: CrossSiteWsCapture }
   | { readonly kind: 'gap'; readonly reasonCode: string; readonly reason: string }
 
-/** The page's ONE settled target-origin socket, or the gap (overflow, zero, several or unsettled). */
+/** The page's ONE settled target-origin socket, or the gap (overflow, zero, several, unsettled or still live). */
 function targetSocketOf(page: CrossSitePageRecord, arm: string): Socket {
   const records = page.session.webSockets()
   if (records.some(r => r.kind === 'overflow'))
@@ -164,6 +165,13 @@ function targetSocketOf(page: CrossSitePageRecord, arm: string): Socket {
       kind: 'gap',
       reasonCode: 'cswsh_handshake_unsettled',
       reason: `${arm} socket handshake never settled before the page closed`,
+    }
+  // A live socket's frame log can still grow, so "no canary in it" would not be a fact yet.
+  if (!isWsSettled(only.capture.end))
+    return {
+      kind: 'gap',
+      reasonCode: 'cswsh_socket_unsettled',
+      reason: `${arm} socket was still ${only.capture.end.kind} when it was judged`,
     }
   return { kind: 'one', capture: only.capture }
 }

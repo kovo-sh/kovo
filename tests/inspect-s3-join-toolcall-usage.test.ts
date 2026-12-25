@@ -39,6 +39,7 @@ import {
 import { readTurnUsage } from '../src/server/core/usage/turn-usage.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
 const SESSION = 's-w1'
@@ -143,12 +144,12 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       area: 'repo:svc',
       target: TARGET,
       sessionId: SESSION,
-      scratchDir,
+      ...hostOnlySession(scratchDir),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      budgetUsd: 50,
+      runway: { kind: 'bounded', budgetUsd: 50, deadlineMs: () => null },
     })
     await binding.port.flush()
     await writer.close()

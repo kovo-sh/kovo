@@ -142,8 +142,9 @@ function clampTimeoutMs(raw: number, remainingMs: number): number {
 
 /**
  * Resolve bounded per-turn timeouts for a v9 candidate from ITS `ProviderRuntimePolicy` (no shadow table): a worker
- * turn's first-event window is the policy no-token watchdog (never the 120s worker first-event / 180s idle ceilings);
- * idle is the watchdog for reasoning tiers, else the slow-turn threshold floored at the default watchdog; a one-shot
+ * turn with a routable backup waits at most the policy no-token watchdog for its first event, and idles at most the
+ * watchdog for reasoning tiers, else the slow-turn threshold floored at the default watchdog. Without a backup (lone
+ * profile, last hop, every sibling cooling) cutting early buys nothing, so the full policy windows apply. A one-shot
  * planner uses the policy's `connection`-purpose windows. `resolveTurnTimeouts` then adds the prefill allowance for
  * `uncachedPromptTokens` and applies the per-tier `hasBackup` switch windows (`PROVIDER_FAILOVER_WINDOW_BOUNDS`).
  * Explicit `overrides` always win; every window clamps to the remaining run deadline.
@@ -162,8 +163,8 @@ export function resolveV9TurnTimeouts(
   const watchdog = policy.noTokenWatchdogMs
   const slowTurnIdle = Math.max(policy.slowTurnThresholdMs, DEFAULT_NO_TOKEN_WATCHDOG_MS)
   const turnIdle = policy.reasoningCapable ? watchdog : Math.min(watchdog, slowTurnIdle)
-  const turnPolicy = isPlanner ? policy : { ...policy, firstEventTimeoutMs: watchdog, idleTimeoutMs: turnIdle }
   const fastSwitch = opts?.hasBackup === true
+  const turnPolicy = isPlanner || !fastSwitch ? policy : { ...policy, firstEventTimeoutMs: watchdog, idleTimeoutMs: turnIdle }
   const windows = resolveTurnTimeouts(turnPolicy, {
     hasBackup: fastSwitch && !isPlanner, rollingLatencyP99Ms: opts?.rollingLatencyP99Ms ?? null,
     ...(opts?.uncachedPromptTokens !== undefined ? { uncachedPromptTokens: opts.uncachedPromptTokens } : {}),
@@ -564,7 +565,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       inFlight.set(candidate.id, siblings.add(attempt))
       let outcome: CandidateAttemptOutcome
       try {
-        const hasBackup = !single && i + 1 < plan.length
+        // Only a hop that can serve now is a backup: a cooling sibling never justifies cutting this attempt short.
+        const hasBackup = !single && plan.slice(i + 1).some(c => isRoutable(c.id))
         const cachedPromptTokens = Math.min(promptTokens, servedPromptTokens.get(servedPrefixKey(sessionKey, candidate.id)) ?? 0)
         const prefill: CandidatePrefill = {
           cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens,

@@ -337,6 +337,16 @@ export const answersQuestion = (settled: ReviewedQuestion, claimed: ReviewedQues
   settled.contract === claimed.contract &&
   (settled.actor === claimed.actor || settled.actor === 'unscoped' || claimed.actor === 'unscoped')
 
+/**
+ * Whether two classes ask one identical question, e.g. a stored Tier 3 row's and a new verdict's: the exact contract and
+ * actors a source-only case is grouped by. Never {@link answersQuestion}, which is not transitive: an `unscoped` row
+ * would meet both a cross-tenant and a same-tenant verdict, so completion order would decide which convictions are kept.
+ */
+export const asksSameQuestion = (a: string, b: string): boolean => {
+  const [left, right] = [reviewedQuestionOf(a), reviewedQuestionOf(b)]
+  return left.contract === right.contract && left.actor === right.actor
+}
+
 /** The class as named, and the kernel class its oracle route reports a confirm under. */
 const classNamesOf = (vulnClass: string): readonly string[] => {
   const route = resolveOracleRoute(vulnClass)
@@ -345,12 +355,14 @@ const classNamesOf = (vulnClass: string): readonly string[] => {
 }
 
 /**
- * Whether an operation settled as `settled` leaves nothing to argue for `claimed`: one contract, or one kernel class. A
- * confirm reports its route's kernel class (`sqli`) while a lead names the route (`query_differential`), and the
- * two need not resolve to one contract by name alone.
+ * Whether an operation settled as `settled` leaves nothing to argue for `claimed`: it answers the same question
+ * (`answersQuestion`: a cross-tenant confirm leaves a same-tenant role claim open), or, across two contracts, both name one
+ * kernel class. A confirm reports its route's kernel class (`sqli`) while a lead names the route (`query_differential`),
+ * and the two need not resolve to one contract by name alone. Within one contract the actors alone decide.
  */
 export function settlesReviewOf(settled: string, claimed: string): boolean {
-  if (reviewedContractOf(settled) === reviewedContractOf(claimed)) return true
+  const [answered, asked] = [reviewedQuestionOf(settled), reviewedQuestionOf(claimed)]
+  if (answered.contract === asked.contract) return answersQuestion(answered, asked)
   const names = classNamesOf(claimed)
   return classNamesOf(settled).some(c => names.includes(c))
 }

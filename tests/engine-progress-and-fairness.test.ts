@@ -37,6 +37,7 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { WorkerSandboxStartupError } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -231,13 +232,12 @@ describe('minimal worker progress + sandbox resilience', () => {
       area: 'repo:svc',
       target: TARGET,
       sessionId: 's-w1',
-      scratchDir: join(fresh('progress-fairness-'), 'w1'),
+      ...hostOnlySession(join(fresh('progress-fairness-'), 'w1')),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
-      budgetUsd: 5,
-      deadlineMs: () => 1_000_000,
+      runway: { kind: 'bounded', budgetUsd: 5, deadlineMs: () => 1_000_000 },
     })
     assert.equal(r.stopReason, 'finished')
     // Turn 4: the child's prose reply is warned once; turn 5's ends its session.
@@ -292,13 +292,12 @@ describe('worker sandbox that never starts', () => {
         area: 'repo:svc',
         target: TARGET,
         sessionId: 's-w1',
-        scratchDir: join(fresh('sandbox-startup-'), 'w1'),
+        ...hostOnlySession(join(fresh('sandbox-startup-'), 'w1')),
         signal: new AbortController().signal,
         admitTurn: () => true,
         contextWindow: 64_000,
         toolOutputMaxBytes: 16_384,
-        budgetUsd: 5,
-        deadlineMs: () => 1_000_000,
+        runway: { kind: 'bounded', budgetUsd: 5, deadlineMs: () => 1_000_000 },
       }),
       refusal,
     )

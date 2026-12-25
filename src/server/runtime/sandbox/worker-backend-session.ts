@@ -16,7 +16,7 @@ import {
   disposePtcHostDir,
   formatWorkerFailure,
 } from './worker-backend-docker.ts'
-import { WorkerBackendCore } from './worker-backend-exec.ts'
+import { SessionExecFaultError, WorkerBackendCore } from './worker-backend-exec.ts'
 import {
   classifyWorkerCreateFailure,
   WORKER_CREATE_PROBE_TIMEOUT_MS,
@@ -35,6 +35,8 @@ import {
 
 /** Interactive session layer over the container core; `LinuxWorkerBackend` adds the host reaping policy. */
 export abstract class WorkerSessionBackend extends WorkerBackendCore {
+  private firstOpenSweep: Promise<void> | undefined
+
   async openSession(
     assignmentId: string,
     signal: AbortSignal,
@@ -42,8 +44,11 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
   ): Promise<WorkerSession> {
     signal.throwIfAborted()
     await this.host.ensureWorkerImageAvailable(this.image, this.docker, signal)
-    await this.reclaimInactive()
     signal.throwIfAborted()
+    // One background sweep per backend covers standalone CLI runs (no 30s scheduler) without delaying the open.
+    this.firstOpenSweep ??= this.reclaimInactive().catch((error: unknown) => {
+      console.warn('[worker-docker] first-open sweep failed:', error)
+    })
     const name = 'kovo-' + randomUUID()
     this.sessionCreates += 1
     this.activeContainers.add(name)
@@ -308,7 +313,7 @@ class WorkerSessionChannel {
           this.pending.delete(id)
           opSignal.removeEventListener('abort', abortHandler)
           void this.close()
-          reject(new Error('Worker session operation timed out.'))
+          reject(new SessionExecFaultError({ kind: 'rpc_timeout', timeoutMs }))
         }, timeoutMs)
         const abortHandler = () => {
           clearTimeout(timer)

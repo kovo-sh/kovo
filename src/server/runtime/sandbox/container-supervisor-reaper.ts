@@ -27,7 +27,15 @@ import {
 } from './container-supervisor-proxy-denial.ts'
 import { removeLabRunRecord } from './container-supervisor-records.ts'
 import { ContainerSupervisorRegistry, errorText } from './container-supervisor-registry.ts'
-import { ACTIVE_SUPERVISORS, installSupervisorSignalHooks } from './container-supervisor-signals.ts'
+import {
+  dockerArgvBatches,
+  exitReapDeadline,
+  labContainerRmArgs,
+  registerExitReaper,
+  removeContainersSync,
+} from './sandbox-exit-hooks.ts'
+
+export { labContainerRmArgs } from './sandbox-exit-hooks.ts'
 
 /**
  * Docker refused a `container rm` only because the container is momentarily busy: another removal of it is already in
@@ -41,14 +49,6 @@ function isTransientRemovalBusy(failure: string): boolean {
 export function isMissingContainerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
   return /no such container|no such object|not found/i.test(msg)
-}
-
-/**
- * The single `container rm` argv for every lab removal site: `--volumes` also drops the container's
- * anonymous volumes (a `VOLUME`-declaring DB image otherwise leaks one per run).
- */
-export function labContainerRmArgs(...targets: string[]): string[] {
-  return ['container', 'rm', '--force', '--volumes', ...targets]
 }
 
 /** Image references a run may own: tags (`name:tag`, registry paths), digests, or image ids. */
@@ -89,15 +89,6 @@ async function listRunLabel(
     console.warn(`[container-supervisor] ${kind} ls for lab run ${runId} failed: ${errorText(err)}`)
     return { ids: [], failure: 'error' }
   }
-}
-
-/** Split a full listing into argv-bounded batches; callers process EVERY batch (no truncation). */
-export function dockerArgvBatches<T>(items: readonly T[]): T[][] {
-  const batches: T[][] = []
-  for (let i = 0; i < items.length; i += LAB_DOCKER_ARGV_BATCH_SIZE) {
-    batches.push(items.slice(i, i + LAB_DOCKER_ARGV_BATCH_SIZE))
-  }
-  return batches
 }
 
 /**
@@ -175,8 +166,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   ): Promise<LabRecoveryResult[]>
 
   registerActiveRun(runId: string, state: SupervisedTargetState): void {
-    installSupervisorSignalHooks()
-    ACTIVE_SUPERVISORS.add(this)
+    registerExitReaper(this)
     trackForwarderSockets(state.forwarder)
     this.inFlightBootIds.delete(runId)
     this.absorbBootRecord(runId, state)
@@ -402,33 +392,32 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   }
 
   /**
-   * Synchronous best-effort reaping used from SIGINT/SIGTERM/exit handlers where async cleanup
-   * cannot run. `spawnDockerSync` yields `''` on any failure, so a network/volume counts as removed
-   * only when Docker echoes its name back; otherwise the crash record is kept so the next
-   * `recoverAll` reaps it (and its `/28` subnet) instead of the resource leaking unrecorded.
+   * Synchronous best-effort reaping used from SIGINT/SIGTERM/SIGHUP/exit handlers where async cleanup
+   * cannot run: the containers of every active run go first in shared batches, then each run's artifacts.
+   * No engine command starts past `deadlineAtMs`. `spawnDockerSync` yields `''` on any failure, so a
+   * network/volume counts as removed only when Docker echoes its name back; otherwise the crash record is
+   * kept so the next `recoverAll` reaps it (and its `/28` subnet) instead of leaking it unrecorded.
    */
-  reapSyncAll(): void {
+  reapSyncAll(deadlineAtMs: number = exitReapDeadline()): void {
+    const engine = (args: string[], timeoutMs = 5_000): string => {
+      const remainingMs = deadlineAtMs - Date.now()
+      return remainingMs > 0 ? spawnDockerSync(args, Math.min(timeoutMs, remainingMs)) : ''
+    }
     const removedSync = (args: string[], name: string): boolean =>
-      name !== '' && spawnDockerSync(args).trim().split(/\s+/).includes(name)
-    for (const [runId, state] of this.active.entries()) {
-      for (const name of [state.proxyContainerName, ...state.containerNames]) {
-        if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name))
-          spawnDockerSync(labContainerRmArgs(name))
-      }
-      for (const id of state.containerIds) {
-        if (/^[a-f0-9]{12,64}$/.test(id)) spawnDockerSync(labContainerRmArgs(id))
-      }
-      for (const listed of spawnDockerSync([
-        'ps',
-        '-aq',
-        '--filter',
-        `label=${LAB_LABELS.run}=${runId}`,
-      ])
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)) {
-        spawnDockerSync(labContainerRmArgs(listed))
-      }
+      name !== '' && engine(args).trim().split(/\s+/).includes(name)
+    const containers: string[] = []
+    for (const [runId, state] of this.active) {
+      const listed = engine(['ps', '-aq', '--filter', `label=${LAB_LABELS.run}=${runId}`])
+      containers.push(
+        ...[state.proxyContainerName, ...state.containerNames].filter(name =>
+          /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name),
+        ),
+        ...state.containerIds.filter(id => /^[a-f0-9]{12,64}$/.test(id)),
+        ...listed.trim().split(/\s+/).filter(Boolean),
+      )
+    }
+    removeContainersSync(containers, engine)
+    for (const [runId, state] of this.active) {
       const { networkName } = state.handle
       const networkGone = removedSync(['network', 'rm', networkName], networkName)
       if (networkGone) releaseLabNetworkSubnet(networkName)

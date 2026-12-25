@@ -163,7 +163,8 @@ export type SwarmBoardEvent =
       readonly workerId: string
       readonly oracle: string
       readonly receiptId: string
-      readonly operationKey?: string
+      /** The confirmed operation; `null` when the proof names none that is method-exact. */
+      readonly operationKey: CanonicalOperationKey | null
       /** The row's scrubbed receipt capsule (`withheld` names why none was written). */
       readonly capsule: ConfirmedCapsule
     }
@@ -303,7 +304,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
         ? `#${e.seq} ${e.workerId} spawned on ${e.area}`
         : `#${e.seq} ${e.workerId} stopped: ${e.reason}`
     case 'confirmed': {
-      const op = e.operationKey === undefined ? '' : ` on ${e.operationKey}`
+      const op = e.operationKey === null ? '' : ` on ${e.operationKey}`
       const capsule = e.capsule.kind === 'written' ? ` ${e.capsule.label} -> ${e.capsule.path}` : ''
       return `#${e.seq} confirmed ${e.oracle}${op} by ${e.workerId} (receipt ${e.receiptId})${capsule}`
     }
@@ -622,7 +623,8 @@ export class SwarmBoard {
     this.assertLive()
     if (c.receiptId.length === 0)
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
-    const op = c.operationKey === null ? null : `${c.oracle}\u0000${c.operationKey}`
+    const operationKey = c.operationKey === null ? null : parseCanonicalOperationKey(c.operationKey)
+    const op = operationKey === null ? null : `${c.oracle}\u0000${operationKey}`
     if (this.receipts.has(c.receiptId) || (op !== null && this.operations.has(op))) return null
     const capsule: ConfirmedCapsule =
       this.receiptPlane.kind === 'bound'
@@ -632,8 +634,14 @@ export class SwarmBoard {
     if (op !== null) this.operations.add(op)
     this.bySeverity[confirmationSeverityOf(c) ?? 'uncalibrated'] += 1
     const { workerId, oracle, receiptId } = c
-    const opKey = c.operationKey === null ? {} : { operationKey: c.operationKey }
-    const event = this.append({ kind: 'confirmed', workerId, oracle, receiptId, ...opKey, capsule })
+    const event = this.append({
+      kind: 'confirmed',
+      workerId,
+      oracle,
+      receiptId,
+      operationKey,
+      capsule,
+    })
     this.postAttemptGroupConfirmed(event)
     return event
   }
@@ -650,7 +658,7 @@ export class SwarmBoard {
     const toWorkerIds = [...this.attempts.values()]
       .filter(l => l.owner !== e.workerId && l.group === group)
       .map(l => l.owner)
-    const op = e.operationKey === undefined ? '' : ` on ${e.operationKey}`
+    const op = e.operationKey === null ? '' : ` on ${e.operationKey}`
     this.count('board.attempt_group_confirmed')
     this.append({
       kind: 'note',

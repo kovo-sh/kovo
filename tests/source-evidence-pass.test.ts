@@ -382,12 +382,11 @@ async function closeScan(
           void storage.event(runId, kind, message, { ...detail }),
       },
     } as unknown as MinimalSwarmRuntime,
-    hostPlane,
+    plane: hostPlane,
     board,
     workerId: 'w1',
     area: 'src',
     role: { kind: 'child', brief: 'read handlers' },
-    scratchDir: tmpdir(),
     ledger: { sourceRoutes },
   })
   input.leads({
@@ -949,7 +948,7 @@ describe('intake exclusions and limits', () => {
     ])
   })
 
-  test("a board lead on a reviewed sealed lead's exact operation and class yields to the sealed lead", () => {
+  test("a board lead asking a reviewed sealed lead's question on its exact operation yields to the sealed lead", () => {
     const kindsOf = (admitClass: string, ...oracles: string[]) =>
       intakeOf([leadOf(admitClass)], [snapshot], {
         boardLeads: oracles.map((oracle, i) => ({
@@ -964,20 +963,24 @@ describe('intake exclusions and limits', () => {
       'kernel_reject',
       'covered_by_kernel_reject',
     ])
-    // Another class is another review, and an excluded sealed lead never hides the board lead.
-    assert.deepEqual(kindsOf('safety_blocked_destructive', 'tenancy'), [
-      'kernel_reject',
-      'board_lead',
-    ])
-    assert.deepEqual(kindsOf('nonsense', 'intra_tenant_rbac'), ['class_not_in_scope', 'board_lead'])
-    // Posts of one contract are one review of the posts the sealed lead leaves open.
-    for (const oracles of [
-      ['intra_tenant_rbac', 'tenancy'],
-      ['tenancy', 'intra_tenant_rbac'],
-    ])
-      assert.deepEqual(kindsOf('safety_blocked_destructive', ...oracles), [
+    // Another name for the question, or a class naming no actors, is no second review of it.
+    for (const oracle of ['bfla', 'tenancy'])
+      assert.deepEqual(kindsOf('safety_blocked_destructive', oracle), [
         'kernel_reject',
+        'covered_by_kernel_reject',
+      ])
+    // A claim about other actors is another review, and an excluded sealed lead never hides the board lead.
+    assert.deepEqual(kindsOf('safety_blocked_destructive', 'bola'), ['kernel_reject', 'board_lead'])
+    assert.deepEqual(kindsOf('nonsense', 'intra_tenant_rbac'), ['class_not_in_scope', 'board_lead'])
+    // Whichever post comes first, only the one the sealed lead leaves open is reviewed.
+    for (const oracles of [
+      ['intra_tenant_rbac', 'bola'],
+      ['bola', 'intra_tenant_rbac'],
+    ])
+      assert.deepEqual(kindsOf('safety_blocked_destructive', ...oracles).toSorted(), [
         'board_lead',
+        'covered_by_kernel_reject',
+        'kernel_reject',
       ])
   })
 
@@ -1010,15 +1013,24 @@ describe('intake exclusions and limits', () => {
       ['intra_tenant_rbac', 'bola'],
       ['bola', 'intra_tenant_rbac'],
     ]) {
-      // The sealed source case is stored under `intra_tenant_rbac`: a second case of that class would be dropped.
-      assert.deepEqual(boardOf(snapshot, oracles), ['source_review', openCase('bola')])
-      // The sealed same-tenant live effect answers the role claim, never the cross-tenant one.
-      assert.deepEqual(boardOf(live, oracles), ['review', openCase('bola')])
+      // The sealed same-tenant review, over the source or a live effect, answers the role claim, never the
+      // cross-tenant one.
+      const rowsOf = (covered: string) =>
+        oracles.map(oracle => (oracle === 'bola' ? openCase('bola') : covered))
+      assert.deepEqual(boardOf(snapshot, oracles), [
+        'source_review',
+        ...rowsOf('covered_by_kernel_reject'),
+      ])
+      assert.deepEqual(boardOf(live, oracles), ['review', ...rowsOf('covered_by_live_effect')])
     }
     // Clean twin: posts that are all covered open no review.
     const covered = ['intra_tenant_rbac', 'intra_tenant_rbac']
     assert.deepEqual(boardOf(snapshot, covered), ['source_review', 'covered_by_kernel_reject'])
-    assert.deepEqual(boardOf(live, ['bfla', null]), ['review', 'covered_by_live_effect'])
+    assert.deepEqual(boardOf(live, ['bfla', null]), [
+      'review',
+      'covered_by_live_effect',
+      'covered_by_live_effect',
+    ])
   })
 
   test('a served-only witness is reviewed under its own snapshot id, whatever a refused one precedes it', () => {

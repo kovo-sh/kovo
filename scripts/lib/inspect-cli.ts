@@ -17,7 +17,7 @@ import {
   type ScratchScope,
   type SessionQuery,
 } from '../../src/server/session-query/index.ts'
-import { dataDirectory } from '../../src/server/store.ts'
+import { dataDirectory } from '../../src/server/storage/store-session-rows.ts'
 import { AGENT_EXIT_CODES, type AgentExitCode } from '../../src/shared/agent-contract/index.ts'
 import { InspectUsageError, loadInspectOverlay, type InspectOverlay } from './inspect-overlay.ts'
 import {

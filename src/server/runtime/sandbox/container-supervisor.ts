@@ -10,13 +10,12 @@
  *   - Synchronous signal/exit best-effort reaping (`reapSyncAll`)
  *
  * Facade over cohesive `container-supervisor-*.ts` sub-modules: `-contract` (owner labels + types),
- * `-records` (crash-recovery record files), `-signals` (signal/exit reaping hooks), `-proxy-denial`
- * (socket-proxy 403 classification), and the class
+ * `-records` (crash-recovery record files), `-proxy-denial` (socket-proxy 403
+ * classification), `sandbox-exit-hooks.ts` (signal/exit reaping), and the class
  * chain `-registry` -> `-reaper` -> `ContainerSupervisor` (option resolution, label scans, recovery).
  */
 import { existsSync } from 'node:fs'
 import { resolveKovoPaths } from '../../core/config/kovo-paths.ts'
-import { assertNever } from '../../run-status.ts'
 import {
   LAB_LABELS,
   LAB_PATHS,
@@ -37,16 +36,13 @@ import type {
   LabRunRecord,
   PersistedLabContainerRef,
 } from './container-supervisor-contract.ts'
-import {
-  ContainerSupervisorReaper,
-  dockerArgvBatches,
-  labContainerRmArgs,
-} from './container-supervisor-reaper.ts'
+import { ContainerSupervisorReaper } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
 import { errorText, readLabRunRecord } from './container-supervisor-registry.ts'
 import { detachRunNetworkEndpoints, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { classifyOwnerLiveness, currentPidNamespace, readProcStartTicks } from './worker-backend-owner.ts'
+import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
+import { currentPidNamespace, isOwnerPidAlive, isOwnerReapable, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   labRunRecordPath,
   readTrustedLabRunRecordText,
@@ -72,8 +68,8 @@ export type {
 } from './container-supervisor-contract.ts'
 export { labRunRecordPath, removeLabRunRecord, writeLabRunRecord } from './container-supervisor-records.ts'
 export { readLabRunRecord } from './container-supervisor-registry.ts'
-export { bindLabSignalHooks } from './container-supervisor-signals.ts'
-export type { LabSignalHookOptions, LabSignalHookTarget } from './container-supervisor-signals.ts'
+export { bindLabSignalHooks } from './sandbox-exit-hooks.ts'
+export type { LabSignalHookOptions, LabSignalHookTarget } from './sandbox-exit-hooks.ts'
 
 export const DEFAULT_LAB_FOREIGN_OWNER_TTL_MS = 30 * 60_000
 
@@ -129,17 +125,6 @@ async function agedLabArtifactRunIds(docker: DockerRunner, kind: 'network' | 'vo
   return [...runIds]
 }
 
-function defaultIsPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code
-    return code === 'EPERM'
-  }
-}
-
 // ===========================================================================
 // ContainerSupervisor
 // ===========================================================================
@@ -159,7 +144,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       ownerPidNs: options.ownerPidNs !== undefined ? options.ownerPidNs : currentPidNamespace(),
       ownerStartTime: options.ownerStartTime !== undefined ? options.ownerStartTime : readProcStartTicks('self'),
     })
-    this.isPidAliveFn = options.isPidAlive ?? defaultIsPidAlive
+    this.isPidAliveFn = options.isPidAlive ?? isOwnerPidAlive
     this.readPidStartTimeFn = options.readPidStartTime ?? readProcStartTicks
     this.foreignOwnerTtlMs = Math.max(0, options.foreignOwnerTtlMs ?? DEFAULT_LAB_FOREIGN_OWNER_TTL_MS)
   }
@@ -320,9 +305,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   }
 
   /**
-   * Owner-protection predicate over the shared H-31 `classifyOwnerLiveness` verdict: `foreign_ns` (foreign or
-   * unlabelled PID namespace) is spared until `foreignOwnerTtlMs` has elapsed (unknown age: spared), our own PID
-   * is never protected (active runs are guarded separately), and `pid <= 0` means no owner.
+   * Owner-protection predicate over the shared `isOwnerReapable` verdict: our own PID is never protected
+   * (active runs are guarded separately), and `pid <= 0` means no owner.
    */
   private isOwnerLiveOrProtected(input: {
     pid: number
@@ -331,22 +315,13 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     createdAtMs: number | null
   }): boolean {
     if (input.pid <= 0) return false
-    const liveness = classifyOwnerLiveness(input, {
+    const ageMs = input.createdAtMs === null ? null : Date.now() - input.createdAtMs
+    return !isOwnerReapable({ ...input, ageMs }, {
       currentPidNs: this.ownerPidNs,
       isPidAlive: pid => pid !== this.ownerPid && this.isPidAliveFn(pid),
       readPidStartTime: this.readPidStartTimeFn,
+      foreignOwnerTtlMs: this.foreignOwnerTtlMs,
     })
-    switch (liveness) {
-      case 'dead':
-        return false
-      case 'alive':
-        return true
-      case 'foreign_ns':
-        return input.createdAtMs === null || !Number.isFinite(input.createdAtMs)
-          || Date.now() - input.createdAtMs < this.foreignOwnerTtlMs
-      default:
-        return assertNever(liveness, 'Unexpected OwnerLiveness')
-    }
   }
 
   /**

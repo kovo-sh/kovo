@@ -27,6 +27,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
+import { renderForeignCanaryHit } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
@@ -37,7 +38,6 @@ import type {
   ExploreAutoSettle,
 } from '../../core/ports/explore-auto-settle.ts'
 import { cleanupWarningsKey, renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
-import { renderExploreRun } from './kovo-run-render.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
 
@@ -190,6 +190,77 @@ function renderArtifactFooter(a: ExploreArtifacts): string {
     `plane ${a.readme}`,
   ]
   return `artifacts: ${parts.filter(Boolean).join(' · ')}`
+}
+
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+/** Every line break a target- or script-authored string can carry (CR / LF, VT / FF, NEL, Unicode LS / PS). */
+// @syntactic-regex: lexer ECMA-262 §12.3 LineTerminator + VT / FF / NEL — never a semantic match.
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
+
+/**
+ * One untrusted multiline text under a host label: its first line follows `head` and EVERY continuation line carries
+ * `indent`, so response or script text can never forge a column-0 host line (`[r<N>] ...`, `error:`, `ids:`).
+ */
+function indentedLines(head: string, text: string, indent: string): string[] {
+  const [first = '', ...rest] = text.split(LINE_BREAK)
+  return [`${head}${first}`, ...rest.map(line => `${indent}${line}`)]
+}
+
+/** `body: <container path> <content type> <N> B [truncated]` for an archived exchange (or its write failure). */
+function archiveLineOf(ex: ProveExploreExchange): string | undefined {
+  const a = ex.archive
+  if (a) {
+    const parts = [a.artifact, a.contentType || 'unknown-type', `${a.bodyBytes} B`]
+    return `body: ${[...parts, a.bodyTruncated ? 'bodyTruncated' : ''].filter(Boolean).join(' ')}`
+  }
+  return ex.archiveError ? `body: archive failed (${ex.archiveError})` : undefined
+}
+
+/** One `[foreign-canary-hit: ...]` line per full-body hit of another persona's owned canary (past the preview clip). */
+function foreignCanaryLinesOf(ex: ProveExploreExchange): string[] {
+  return (ex.foreignCanaryHits ?? []).map(hit => `   ${renderForeignCanaryHit(hit)}`)
+}
+
+/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, console, return value. */
+export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
+  const n = out.exchanges.length
+  const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
+  // Host notes lead the evidence: a spilled result's inline head still shows them.
+  if (out.notes.length > 0) {
+    const noteText = (x: (typeof out.notes)[number]) =>
+      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
+    lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
+  }
+  out.exchanges.forEach((ex, i) => {
+    const snippet = oneLine(ex.preview)
+    const to = ex.redirectLocationTemplate
+    const location = to === undefined ? '' : ` Location: ${oneLine(to)}`
+    const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)${location}`
+    lines.push(...indentedLines(`#${i + 1} `, `${row}${snippet ? ` ${snippet}` : ''}`, '   '))
+    const canary = ex.redirectCanaryOrigin
+    if (canary)
+      lines.push(`   [redirect_canary_origin_matched] Location -> ${canary} (host-minted)`)
+    lines.push(...foreignCanaryLinesOf(ex))
+    const archived = archiveLineOf(ex)
+    if (archived) lines.push(...indentedLines('   ', archived, '     '))
+  })
+  // Host exchange ids keyed by row number (`ids: #1=<exchangeId> ...`), so a later step can cite an exact exchange.
+  const ids = out.exchanges.flatMap((ex, i) =>
+    ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],
+  )
+  if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
+  if (out.consoleLines.length > 0) {
+    lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
+  }
+  if (out.returnValue !== undefined) lines.push(`return: ${JSON.stringify(out.returnValue)}`)
+  const e = out.error
+  if (e) {
+    const where = e.line !== undefined ? ` (line ${e.line})` : ''
+    const codes = [e.errorClass, e.reasonCode].filter(Boolean).join('/')
+    lines.push(...indentedLines('error: ', `${e.name}: ${e.message}${where} [${codes}]`, '  '))
+  }
+  return lines.join('\n')
 }
 
 /** The explore round as the model sees it: the `[r<N>]` table + footers, or (`json`) one JSON document. */

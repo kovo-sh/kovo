@@ -31,6 +31,11 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import {
+  type StoredRenderGapFacts,
+  type StoredRenderMissingArm,
+  withRejectFacts,
+} from '../../prove-reject-facts-types.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
 import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
@@ -140,39 +145,74 @@ function storedRoundOf(
   pathTemplate: string | undefined,
   vulnClass: ComputeExprVulnClass,
 ): ComputeExprRound {
-  const gap = (reasonCode: string, path: string | undefined): ComputeExprRound => ({
-    kind: 'gap',
-    result: rejectedSettlement(path, reasonCode, ''),
-  })
+  const { exchanges } = state
+  const isRead = renderReadOf(exchanges)
   const storeOf = (handle: string): RecordedRoundExchange | undefined =>
-    state.exchanges.find(e => !isBoundReadback(e) && e.usedHandles.includes(handle))
-  const isRead = renderReadOf(state.exchanges)
+    exchanges.find(e => !isBoundReadback(e) && e.usedHandles.includes(handle))
   const [first, second] = state.mathChallenges
     .map(mc => ({ mc, store: storeOf(mc.exprHandle) }))
     .filter((row): row is { mc: MathMintRecord; store: RecordedRoundExchange } => !!row.store)
-  if (first === undefined) return gap('missing_host_math_challenge', pathTemplate)
+  const gapAt = (
+    reasonCode: string,
+    path: string | undefined,
+    missing: readonly StoredRenderMissingArm[],
+    benignStore: RecordedRoundExchange | undefined,
+  ): ComputeExprRound => {
+    const facts = storedRenderGapOf(exchanges, missing, benignStore, first?.store)
+    const result = rejectedSettlement(path, reasonCode, storedRenderGapHint(facts))
+    return { kind: 'gap', result: withRejectFacts(result, facts) }
+  }
+  if (first === undefined) {
+    const sent = exchanges.find(e =>
+      state.mathChallenges.some(mc => e.usedHandles.includes(mc.benignHandle)),
+    )
+    return gapAt('missing_host_math_challenge', pathTemplate, ['challenge_store'], sent)
+  }
   const path = normalizePathTemplate(first.store.path)
   const benignStore = storeOf(first.mc.benignHandle)
-  if (!benignStore) return gap('missing_benign_control', path)
-  // `kovo.prove({ control, observe, probe })` runs control < beforeRead < probe: that bound owner read ahead of the
-  // challenge is the round's baseline (and the control's render), so it need not precede the control.
-  const isBaseline = (e: RecordedRoundExchange): boolean =>
-    (isRead(e) && e.seq < benignStore.seq) ||
-    (e.roleTag === 'beforeRead' && e.seq < first.store.seq)
-  if (!state.exchanges.some(isBaseline)) return gap('missing_stored_baseline', path)
+  if (!benignStore) return gapAt('missing_benign_control', path, ['benign_store'], undefined)
   const renderOf = (
     store: RecordedRoundExchange,
     wanted: (settled: RecordedRoundExchange) => boolean,
   ) => {
-    const series = renderSeriesAfter(state.exchanges, store, isRead)
+    const series = renderSeriesAfter(exchanges, store, isRead)
     return series.find(s => wanted(s.settled)) ?? series[0]
   }
   const firstRender = renderOf(first.store, r => servesAnswer(r, first.mc))
   const secondRender = second && renderOf(second.store, r => servesAnswer(r, second.mc))
+  // The challenge's render names the render route: a read of it the script left unbound (it bound only the
+  // challenge's own readback) is still the round's baseline before the benign store and its control after it.
+  const rendersRoute = (e: RecordedRoundExchange): boolean =>
+    firstRender !== undefined && sameRenderRoute(e, firstRender.settled)
+  const isRouteRead = (e: RecordedRoundExchange): boolean =>
+    isRead(e) || (e.usedHandles.length === 0 && rendersRoute(e))
+  // `kovo.prove({ control, observe, probe })` runs control < beforeRead < probe: that bound owner read ahead of the
+  // challenge is the round's baseline (and the control's render), so it need not precede the control.
+  const isBaseline = (e: RecordedRoundExchange): boolean =>
+    (isRouteRead(e) && e.seq < benignStore.seq) ||
+    (e.roleTag === 'beforeRead' && e.seq < first.store.seq)
+  const noBaseline = !exchanges.some(isBaseline)
+  // A bound control render wins; an unbound one counts only between the benign store and the challenge store.
+  const controlBefore = (reads: (e: RecordedRoundExchange) => boolean): RenderSeries | undefined =>
+    renderSeriesAfter(exchanges, benignStore, reads).find(
+      s => rendersRoute(s.settled) && s.settled.seq < first.store.seq,
+    )
   const controlRender =
-    firstRender && renderOf(benignStore, r => sameRenderRoute(r, firstRender.settled))
-  if (!controlRender || !firstRender || (second && !secondRender))
-    return gap('missing_stored_readback', path)
+    controlBefore(isRead) ??
+    controlBefore(e => isRouteRead(e) && e.seq < first.store.seq) ??
+    renderOf(benignStore, rendersRoute)
+  const missing: StoredRenderMissingArm[] = [
+    ...(noBaseline ? (['baseline_read'] as const) : []),
+    ...(controlRender ? [] : (['control_render'] as const)),
+    ...(firstRender && (!second || secondRender) ? [] : (['challenge_render'] as const)),
+  ]
+  if (!controlRender || !firstRender || missing.length > 0)
+    return gapAt(
+      noBaseline ? 'missing_stored_baseline' : 'missing_stored_readback',
+      path,
+      missing,
+      benignStore,
+    )
   return {
     kind: 'stored',
     path,
@@ -181,6 +221,38 @@ function storedRoundOf(
     first: { ...first, series: firstRender },
     second: second && secondRender ? { ...second, series: secondRender } : undefined,
   }
+}
+
+/** The witness of a stored round's open arms: 1-based steps of its recorded stores and candidate reads. */
+function storedRenderGapOf(
+  exchanges: readonly RecordedRoundExchange[],
+  missing: readonly StoredRenderMissingArm[],
+  benignStore: RecordedRoundExchange | undefined,
+  challengeStore: RecordedRoundExchange | undefined,
+): StoredRenderGapFacts {
+  const stepOf = (e: RecordedRoundExchange | undefined): number | null =>
+    e === undefined ? null : exchanges.indexOf(e) + 1
+  const stepsOf = (wanted: (e: RecordedRoundExchange) => boolean): number[] =>
+    exchanges.flatMap((e, i) => (wanted(e) ? [i + 1] : []))
+  return {
+    kind: 'stored_render_gap',
+    missing,
+    benignStoreStep: stepOf(benignStore),
+    challengeStoreStep: stepOf(challengeStore),
+    boundReadSteps: stepsOf(isBoundReadback),
+    unboundReadSteps: stepsOf(e => !isBoundReadback(e) && e.usedHandles.length === 0),
+  }
+}
+
+/** The gap's observed steps beside the stored order (the script reads which arm to add). */
+function storedRenderGapHint(f: StoredRenderGapFacts): string {
+  const steps = (s: readonly number[]): string => (s.length === 0 ? 'none' : s.join(', '))
+  return (
+    `Missing ${f.missing.join(', ')}. Stored order (m = kovo.mint('mathChallenge')): read the render route, ` +
+    `store m.benign, read it, store m.expr, read it. Recorded steps: benign store ${f.benignStoreStep ?? 'none'}, challenge store ` +
+    `${f.challengeStoreStep ?? 'none'}, bound reads ${steps(f.boundReadSteps)}, unbound reads ` +
+    `${steps(f.unboundReadSteps)}.`
+  )
 }
 
 type ComputeExprCustody = LiveCustody<AlgebraicEvalRound, AlgebraicEvalRelay>
@@ -193,7 +265,10 @@ function custodyOf(ctx: PreparedSettlementContext): ComputeExprCustody {
   const { prepared } = ctx
   if (prepared.kind !== 'compute_expr') {
     const round = computeExprRoundOf(ctx)
-    if (round.kind === 'gap') return settled(round.result)
+    if (round.kind === 'gap') {
+      ctx.core.onCounter?.('coding_prove.compute_expr.gap_facts')
+      return settled(round.result)
+    }
     throw new Error(`compute_expr settled without its host-replayed twins (${prepared.kind})`)
   }
   const { replay } = prepared
@@ -273,7 +348,8 @@ const isBoundReadback = (e: RecordedRoundExchange): boolean =>
 
 /**
  * Which exchanges are a round's stored readbacks: the bound `beforeRead` / `afterRead` ones once an `afterRead` is
- * bound, else every handle-free one.
+ * bound, else every handle-free one. `storedRoundOf` also reads the unbound handle-free reads of the challenge's own
+ * render route as the baseline and the control render.
  */
 function renderReadOf(
   exchanges: readonly RecordedRoundExchange[],

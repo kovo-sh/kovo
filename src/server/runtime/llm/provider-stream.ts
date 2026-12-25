@@ -11,13 +11,14 @@ import {
   isContentBlockType,
   isStructuredItemType,
   isData,
+  decodeSseFrame,
   prepareDeltas,
-  readFrame,
   replacement,
   sanitizeInboundDelta,
   sanitizeInboundErrorObject,
   sanitizeInboundResponseObject,
-  type Frame,
+  StreamFault,
+  type DecodedSseFrame,
 } from './provider-stream-inbound.ts'
 import {
   PROTECTED_INBOUND_PROTOCOL_FIELDS,
@@ -42,7 +43,6 @@ export { verifyOutboundProviderRequestIntegrity } from './provider-stream-integr
 export { redactExactSecrets, redactProviderText, resolveSecretSource } from './provider-stream-scrub.ts'
 export type { SecretSource } from './provider-stream-scrub.ts'
 export { SseUsageAccumulator, extractChatCompletionsToolCallDeltas } from './provider-stream-usage.ts'
-export { applySessionAffinityHeaders } from './provider-stream-session.ts'
 
 export const defaultStreamResponseLimit = 16 * 1024 * 1024
 const maxStreamResponseLimit = 32 * 1024 * 1024
@@ -81,17 +81,18 @@ export interface StreamSanitizeOptions {
   onFrame?: (data: Record<string, unknown> | '[DONE]') => void
 }
 
-/** Responses / Messages events after which the stream carries no further output. */
-function isTerminalEventType(type: unknown): boolean {
-  switch (type) {
-    case 'response.completed':
-    case 'response.incomplete':
-    case 'response.failed':
-    case 'message_stop':
-    case 'error':
-      return true
-    default:
-      return false
+/**
+ * Sets `x-session-id` for prompt-cache routing when a session id exists, plus any transport-hook
+ * headers (`runProviderBeforeRequestHooks` already drops credential headers). Never overwrites.
+ */
+export function applySessionAffinityHeaders(
+  headers: Headers,
+  affinity: { readonly sessionId?: string; readonly headers?: Readonly<Record<string, string>> },
+): void {
+  const effective = affinity.sessionId?.trim() ?? ''
+  if (effective && !headers.has('x-session-id')) headers.set('x-session-id', effective)
+  for (const [name, value] of Object.entries(affinity.headers ?? {})) {
+    if (!headers.has(name)) headers.set(name, value)
   }
 }
 
@@ -378,6 +379,11 @@ function isSecretSource(value: SecretSource | StreamSanitizeOptions): value is S
   return Array.isArray(value) || typeof value === 'function'
 }
 
+/**
+ * Buffers one turn, redacts it as a whole (so secrets split across frames and JSON-scoped cookies are caught), and
+ * releases it at the terminal frame. The terminal frame also closes the stream: anything the upstream sends or does
+ * afterwards (extra frames, a socket reset) cannot discard a finished turn. Local refusals throw `StreamFault`.
+ */
 export function sanitizeProviderStream(
   body: ReadableStream<Uint8Array>,
   key: string,
@@ -401,7 +407,7 @@ export function sanitizeProviderStream(
   let finished = false
   let trailingCr = false
   let sawFirstChunk = false
-  const frames: Frame[] = []
+  const frames: DecodedSseFrame[] = []
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   type Output = TransformStreamDefaultController<Uint8Array>
@@ -418,19 +424,21 @@ export function sanitizeProviderStream(
   function emit(controller: Output) {
     const secrets = resolveSecretSource(secretSource)
     const prepared = prepareDeltas(frames, key, secrets)
+    let turn = ''
     for (const frame of frames.splice(0)) {
       const first = frame.lines.findIndex(isData)
       let safe: string
-      if (frame.data === '[DONE]') {
+      if (frame.kind === 'done') {
         safe = '[DONE]'
-      } else if (frame.data) {
+      } else if (frame.kind === 'event') {
         const sanitized = sanitizeProviderValue(frame.data, key, prepared, secrets)
         const sanitizedRecord = fields(sanitized)
         const violation = sanitizedRecord
           ? verifyInboundProviderFrameIntegrity(frame.data, sanitizedRecord)
           : 'frame'
         if (violation) {
-          throw new Error(
+          throw new StreamFault(
+            'integrity_violation',
             `Inbound provider stream integrity violation at ${violation}: local sanitizer mutated protocol structure.`,
           )
         }
@@ -442,26 +450,39 @@ export function sanitizeProviderStream(
         if (!isData(line)) return [sanitizeNonDataSseLine(line, secrets)]
         return index === first ? ['data: ' + safe] : []
       })
-      controller.enqueue(encoder.encode(lines.join('\n') + '\n\n'))
+      turn += lines.join('\n') + '\n\n'
     }
+    // One chunk per release: Node's TransformStream rejects a consumer `cancel()` while a terminated queue still holds data.
+    if (turn) controller.enqueue(encoder.encode(turn))
   }
 
-  function push(text: string, controller: Output) {
-    const frame = readFrame(text, protocol)
-    if (finished && frame.data && frame.data !== '[DONE]') {
-      throw new Error('The model returned data after the turn ended.')
-    }
+  function push(frame: DecodedSseFrame, controller: Output) {
     frames.push(frame)
-    if (frame.data !== undefined) {
+    if (frame.kind !== 'control') {
       if (onFrame) {
-        try { onFrame(frame.data) } catch { /* frame observer must never break the stream */ }
+        try { onFrame(frame.kind === 'done' ? '[DONE]' : frame.data) } catch { /* frame observer must never break the stream */ }
       }
       if (onActivity) {
         try { onActivity() } catch { /* activity signal must never break the stream */ }
       }
     }
-    if (frame.data === '[DONE]' || isTerminalEventType(frame.data?.type)) finished = true
-    if (finished) emit(controller)
+    if (frame.kind === 'done' || (frame.kind === 'event' && frame.terminal)) {
+      finished = true
+      emit(controller)
+      controller.terminate()
+    }
+  }
+
+  /** The unterminated last frame of a body that ended: a cut-off payload is a dropped connection, not a bad frame. */
+  function decodeTail(text: string): DecodedSseFrame {
+    try {
+      return decodeSseFrame(text, protocol)
+    } catch (error) {
+      if (error instanceof StreamFault && error.code === 'invalid_frame') {
+        throw new Error('The model stream ended in the middle of a frame.', { cause: error })
+      }
+      throw error
+    }
   }
 
   function append(decoded: string, controller: Output, eof = false) {
@@ -469,10 +490,10 @@ export function sanitizeProviderStream(
     trailingCr = !eof && text.endsWith('\r')
     pending += (trailingCr ? text.slice(0, -1) : text).replace(/\r\n?/g, '\n')
     let boundary: number
-    while ((boundary = pending.indexOf('\n\n')) !== -1) {
+    while (!finished && (boundary = pending.indexOf('\n\n')) !== -1) {
       const frame = pending.slice(0, boundary)
       pending = pending.slice(boundary + 2)
-      push(frame, controller)
+      push(decodeSseFrame(frame, protocol), controller)
     }
   }
 
@@ -485,13 +506,13 @@ export function sanitizeProviderStream(
         }
       }
       size += chunk.byteLength
-      if (size > responseLimit) throw new Error('The model response exceeded Kovo’s size limit.')
+      if (size > responseLimit) throw new StreamFault('response_limit', 'The model response exceeded Kovo’s size limit.')
       append(decoder.decode(chunk, { stream: true }), controller)
     },
     flush(controller) {
       append(decoder.decode(), controller, true)
-      if (pending.trim()) push(pending, controller)
-      emit(controller)
+      if (!finished && pending.trim()) push(decodeTail(pending), controller)
+      if (!finished) emit(controller)
     },
   }))
 }

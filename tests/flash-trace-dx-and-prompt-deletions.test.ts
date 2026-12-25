@@ -22,7 +22,6 @@ import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-p
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
 import {
   kovoRunRouteUsageError,
-  parseKovoRunArgv,
   renderProveRun,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
@@ -45,6 +44,7 @@ import {
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -229,15 +229,14 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
 
 describe('flagless kovo.prove: proof flags and coverage', () => {
   it('accepts --op / --parent-receipt for a kovo.prove script; an explore script refuses them', () => {
-    const args = parseKovoRunArgv(['--op', 'GET /api/orders/1', '--parent-receipt', 'r-1'])
-    assert.equal(typeof args, 'object', String(args))
-    const parsed = args as Exclude<typeof args, string>
+    const argv = ['--op', 'GET /api/orders/1', '--parent-receipt', 'r-1']
+    const parsed = kovoRunCommandOf('script', argv)
     assert.equal(kovoRunRouteUsageError(parsed, 'prove_inline'), null)
     assert.match(
       String(kovoRunRouteUsageError(parsed, 'explore')),
       /--op is only valid in proof mode/,
     )
-    const mode = parseKovoRunArgv(['--mode', 'read']) as Exclude<typeof args, string>
+    const mode = kovoRunCommandOf('script', ['--mode', 'read'])
     assert.match(
       String(kovoRunRouteUsageError(mode, 'prove_inline')),
       /--mode names one oracle's contract/,

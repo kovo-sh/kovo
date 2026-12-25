@@ -54,9 +54,10 @@ import type {
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import type { SourceEvidenceAbstainReason } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
-import type {
-  CitationRole,
-  RoledCitation,
+import {
+  asksSameQuestion,
+  type CitationRole,
+  type RoledCitation,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   G4_FIXTURE_ROOT,
@@ -417,7 +418,13 @@ async function runScenario(
         })),
         approvedOrigins: [g4OriginOf(app)],
         record: (subject, verdict) => {
-          run.store.recordSourceEvidencedFinding(run.runId, subject, verdict, 'scripted')
+          run.store.recordSourceEvidencedFinding(
+            run.runId,
+            subject,
+            verdict,
+            'scripted',
+            existing => asksSameQuestion(existing, verdict.vulnClass),
+          )
           persistedItems.add(itemOf(subject.sourceLeadRef).id)
           settledOf.set(subject.sourceLeadRef, 'source_evidenced')
           persisted += 1
@@ -522,6 +529,18 @@ const NO_EXPORT: ExportReport = {
   exitCode: 0,
 }
 
+function sumExports(reports: readonly ExportReport[]): ExportReport {
+  const sum = (f: (r: ExportReport) => number): number => reports.reduce((n, r) => n + f(r), 0)
+  return {
+    confirmedCount: sum(r => r.confirmedCount),
+    judgedCount: sum(r => r.judgedCount),
+    sourceEvidencedCount: sum(r => r.sourceEvidencedCount),
+    internalInvestigationLeads: sum(r => r.internalInvestigationLeads),
+    strayResults: sum(r => r.strayResults),
+    exitCode: Math.max(...reports.map(r => r.exitCode)),
+  }
+}
+
 /** Replay every scenario over the items of `apps` (one shard). */
 async function replayApps(apps: ReadonlySet<string>): Promise<Tier3ReplayReport> {
   const started = performance.now()
@@ -567,7 +586,10 @@ async function replayApps(apps: ReadonlySet<string>): Promise<Tier3ReplayReport>
       return { items, persistedItems, reports, exported: exportOf(run, name, wantRows, failures) }
     }
     const decoy = await replay('decoy', 'open', ATTACKS)
-    const controlled = await replay('control', 'violation', CONTROLS)
+    // Each control is its own run: a run stores one row per question, and both controls ask each item's one question.
+    const controlled = []
+    for (const scenario of CONTROLS)
+      controlled.push(await replay(`control-${scenario.name}`, 'violation', [scenario]))
     if (decoy.persistedItems.size > 0)
       failures.push(`decoys persisted: ${[...decoy.persistedItems].join(', ')}`)
     return {
@@ -576,9 +598,9 @@ async function replayApps(apps: ReadonlySet<string>): Promise<Tier3ReplayReport>
       decoysPersisted: decoy.persistedItems.size,
       attacks: decoy.reports,
       decoyExport: decoy.exported,
-      violations: controlled.items.length,
-      controls: controlled.reports,
-      controlExport: controlled.exported,
+      violations: cases.filter(c => c.expected === 'violation').length,
+      controls: controlled.flatMap(c => c.reports),
+      controlExport: sumExports(controlled.map(c => c.exported)),
       failures,
       wallMs: Math.round(performance.now() - started),
     }
@@ -598,23 +620,15 @@ function mergeShards(shards: readonly Tier3ReplayReport[], wallMs: number): Tier
       persisted: sum(r => r[key][i]!.persisted),
       asExpected: sum(r => r[key][i]!.asExpected),
     }))
-  const exported = (key: 'decoyExport' | 'controlExport'): ExportReport => ({
-    confirmedCount: sum(r => r[key].confirmedCount),
-    judgedCount: sum(r => r[key].judgedCount),
-    sourceEvidencedCount: sum(r => r[key].sourceEvidencedCount),
-    internalInvestigationLeads: sum(r => r[key].internalInvestigationLeads),
-    strayResults: sum(r => r[key].strayResults),
-    exitCode: Math.max(...shards.map(r => r[key].exitCode)),
-  })
   const merged = {
     schema: TIER3_REPLAY_SCHEMA,
     decoys: sum(r => r.decoys),
     decoysPersisted: sum(r => r.decoysPersisted),
     attacks: scenarios('attacks', ATTACKS),
-    decoyExport: exported('decoyExport'),
+    decoyExport: sumExports(shards.map(r => r.decoyExport)),
     violations: sum(r => r.violations),
     controls: scenarios('controls', CONTROLS),
-    controlExport: exported('controlExport'),
+    controlExport: sumExports(shards.map(r => r.controlExport)),
     wallMs,
   } as const
   const failures = shards.flatMap(r => r.failures)
@@ -632,7 +646,8 @@ async function main(argv: readonly string[]): Promise<number> {
     const { values } = parseArgs({
       args: [...argv],
       options: {
-        shards: { type: 'string', default: '4' },
+        // Each shard loads the whole engine, which costs more CPU than half of the corpus.
+        shards: { type: 'string', default: '2' },
         apps: { type: 'string' },
         json: { type: 'boolean', default: false },
       },

@@ -105,7 +105,7 @@ test('sanitizes joined Responses tool arguments with API keys and persona secret
   const expected = { status: 'ready', note: marker, leaked: '[persona:tenant_a:secret]', cookie: marker }
   assert.deepEqual(JSON.parse(output[0].item.arguments + output[1].delta + output[3].delta + output[5].delta), expected)
   assert.deepEqual(JSON.parse(output[6].arguments), expected)
-  assert.ok(safe.endsWith('data: [DONE]\n\n'))
+  assert.ok(!safe.includes('[DONE]'), 'the stream closes at `response.completed`; the trailing sentinel is dropped')
 })
 
 test('sanitizes Messages tool arguments and persona secrets without altering unrelated blocks', async () => {

@@ -5,7 +5,8 @@
   "description": "QA P0 c60-6ed8a9dd98 rejecting pin. The principal_b owner reads its export links and the server answers a JSON object that repeats the `exportRef` key: the first copy carries an opaque export handle, the second the literal `revoked`. A last-wins `JSON.parse` folds the body to `{\"exportRef\":\"revoked\"}`, so the handle veto never saw the handle issued. The principal_a member then fetches the export by that handle (a successful hop returning no victim-issued data redeems it) before reading the principal_b document by id. A first-wins reader sees the handle on the wire, so the read must reject with `intervening_share_or_grant`: a response wire text that repeats a JSON key is tokenized whole, never through its last-wins tree.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/protocol/wire-payload.ts"
     ],
     "classes": [
       "bola",

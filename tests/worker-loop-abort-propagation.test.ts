@@ -31,6 +31,7 @@ import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-er
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -97,7 +98,7 @@ async function runWorker(llm: SwarmLlmPort, ac: AbortController, onExec = (_c: s
     area: 'repo:svc',
     target: TARGET,
     sessionId: 's-w1',
-    scratchDir: join(root, 'w1'),
+    ...hostOnlySession(join(root, 'w1')),
     signal: ac.signal,
     admitTurn: () => true,
     contextWindow: 64_000,

@@ -91,6 +91,7 @@ function readFrom(
   const result = new Promise<CappedResponseBody>((resolve, reject) => {
     readCappedResponseBody({
       wire,
+      exchange: { method: 'GET', status: 200 },
       headers: opts.gzip ? { 'content-encoding': 'gzip', 'content-length': '1' } : {},
       cap: opts.cap,
       wholeBodyMaxBytes: null,

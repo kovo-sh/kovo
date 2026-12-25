@@ -39,6 +39,7 @@ import {
   setCookiePairs,
   type HtmlToken,
 } from '../../core/http/html-wire-codec.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
@@ -50,6 +51,7 @@ import {
   jsonNodeOf,
   losslessJsonOf,
   multipartPairsOf,
+  wireJsonNodeOf,
   type JsonNode,
 } from './prove-lossless-wire-body.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -104,8 +106,12 @@ export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
   if (sent.multipartParts !== undefined || sent.bodyBase64 !== undefined)
     return wireBodyViewOf(sent)
   const wire = ex.requestBody
-  const node = typeof wire === 'string' ? losslessJsonOf(wire) : undefined
-  if (node !== undefined) return { kind: 'json', node, folded: JSON.parse(wire!) as unknown }
+  const payload = requestPayloadOf(wire ?? '')
+  if (payload.kind !== 'not_json') {
+    const node = wireJsonNodeOf(payload.wire)
+    const folded = payload.kind === 'json_unique' ? payload.wire.value : payload.wire.lastWins
+    if (node !== undefined) return { kind: 'json', node, folded }
+  }
   const host = ex.requestJson
   if (host !== undefined) return { kind: 'json', node: jsonNodeOf(host), folded: host }
   if (typeof wire !== 'string' || wire.length === 0) return { kind: 'absent' }
@@ -145,18 +151,29 @@ function stringLeaves(v: unknown, out: string[]): string[] {
   return out
 }
 
-/** Every non-empty string leaf of a lossless node, in document order (every repeated key's value kept). */
-function nodeLeaves(v: JsonNode, out: string[]): string[] {
-  if (typeof v === 'string') {
-    if (v.length > 0) out.push(v)
-  } else if (Array.isArray(v)) for (const x of v) nodeLeaves(x, out)
-  else if (isObjectNode(v)) for (const [, x] of v.members) nodeLeaves(x, out)
+/**
+ * Every non-empty string leaf of a lossless node with its key path (array indices elided), in document order (every
+ * repeated key's value kept). Explicit stack: the target chooses how deep the document nests.
+ */
+function nodeLeaves(root: JsonNode, rootPath: string): (readonly [string, string])[] {
+  const out: (readonly [string, string])[] = []
+  const stack: (readonly [JsonNode, string])[] = [[root, rootPath]]
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const [v, path] = top
+    if (typeof v === 'string') {
+      if (v.length > 0) out.push([v, path])
+    } else if (Array.isArray(v)) {
+      for (const x of v.toReversed()) stack.push([x, `${path}[]`])
+    } else if (isObjectNode(v)) {
+      for (const [k, x] of v.members.toReversed()) stack.push([x, `${path}.${JSON.stringify(k)}`])
+    }
+  }
   return out
 }
 
 /** Every non-empty string leaf a request body presents (none for an opaque or absent body). */
 function bodyLeaves(view: RequestBodyView): string[] {
-  if (view.kind === 'json') return nodeLeaves(view.node, [])
+  if (view.kind === 'json') return nodeLeaves(view.node, '$').map(([v]) => v)
   if (view.kind === 'form') return view.pairs.map(([, v]) => v).filter(v => v.length > 0)
   return []
 }
@@ -195,10 +212,7 @@ const issue = (out: Issued, value: string, slot: string): void => {
 
 /** Every non-empty JSON string leaf with its key path (array indices elided). */
 function jsonIssued(v: JsonNode, path: string, out: Issued): void {
-  if (typeof v === 'string') issue(out, v, `j:${path}`)
-  else if (Array.isArray(v)) for (const x of v) jsonIssued(x, `${path}[]`, out)
-  else if (isObjectNode(v))
-    for (const [k, x] of v.members) jsonIssued(x, `${path}.${JSON.stringify(k)}`, out)
+  for (const [value, at] of nodeLeaves(v, path)) issue(out, value, `j:${at}`)
 }
 
 /**

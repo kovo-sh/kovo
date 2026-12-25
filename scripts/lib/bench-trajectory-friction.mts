@@ -27,6 +27,7 @@ import {
 } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import { ProveSandboxApiMisuseError } from '../../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
+  KOVO_RUN_USAGE_RE,
   type KovoRunCallClass,
   type KovoRunResult,
   stripPipefailNote,
@@ -271,7 +272,6 @@ function refusalReason(command: string, message: string, code: Code): string {
 const EXPLORE_ERROR_RE = /^error: (.+?) \[([\w-]*)(?:\/([\w-]*))?\]$/m
 /** A rendered exchange row: explore table `#1 <persona> <METHOD> <path> -> 422 (12 B)`, prove trace `-> 422 json`. */
 const EXCHANGE_STATUS_RE = /^\s*"?#\d+ [^\n]*? -> (\d{3})\b/gm
-const KOVO_RUN_USAGE_RE = /^kovo-run: [\s\S]*Run: kovo-run --help\s*$/
 const BASH_INVALID_ARGS = 'bash: invalid_args:'
 const PROVE_RESULT_UNPARSED = 'prove_result_unparsed'
 const UNREAD_PROVE_CODES: ReadonlySet<unknown> = new Set([
@@ -366,7 +366,10 @@ export function createSdkFrictionCollector(code: Code): {
         bump(b.sandboxApiMisuse, `${sdkApiOf(hint, code)} @ ${shape()}`, c.turnId)
       else if (json.reasonCode === 'invalid_args') bump(b.invalidArgs, shape(), c.turnId)
       else if (json.errorClass === 'script_error') scriptError(hint, shape, c.turnId)
-    } else if (c.kovoRun?.kind === 'explore' && KOVO_RUN_USAGE_RE.test(body)) {
+    } else if (
+      (c.kovoRun?.kind === 'explore' || c.kovoRun?.kind === 'prove') &&
+      KOVO_RUN_USAGE_RE.test(body)
+    ) {
       bump(b.invalidArgs, shape(), c.turnId)
     } else {
       const e = EXPLORE_ERROR_RE.exec(body)

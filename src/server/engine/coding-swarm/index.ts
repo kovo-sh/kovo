@@ -91,7 +91,9 @@ async function runEngineBody(
       seam.storage.event(run.id, 'v9.option7.llm_unbound', msg, detail)
     }
     const { llm } = bridge.runtime
-    const runtime = llm ? { ...bridge.runtime, llm: roleMeter.wrap(llm) } : bridge.runtime
+    const runtime = llm
+      ? { ...bridge.runtime, llm: roleMeter.wrap(llm), roleMeter }
+      : bridge.runtime
     const result = await engine.run(runtime, bridge.config)
     const snapshot = await bridge.close()
     return { result, snapshot, roleCost: roleMeter.snapshot() }

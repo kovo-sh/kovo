@@ -9,10 +9,10 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { RecordedRequest } from '../ir/transcript-entry.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { sealLiveEvidenceView } from './seal.ts'
 import type { EvidenceView } from './types.ts'
-import { readRequestWireBody, requestWireJson } from './wire-completeness.ts'
 
 /**
  * A request body as the sealed view shows it: raw wire text (`json` = its JSON decode, `undefined` when not JSON), no
@@ -74,10 +74,35 @@ const UNOBSERVED_BODY = Object.freeze({ kind: 'unobserved' } as const)
  * repeating a JSON key has two readings (first-wins / last-wins): it is unobserved, never the last-wins fold.
  */
 const wirePayload = (text: string): SealedRequestBody => {
-  const wire = readRequestWireBody(text, undefined)
-  if (wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key')
-    return UNOBSERVED_BODY
-  return { kind: 'wire', text, json: requestWireJson(wire, MAX_WIRE_BODY_CHARS) }
+  const payload = requestPayloadOf(text)
+  switch (payload.kind) {
+    case 'json_duplicate_key':
+      return UNOBSERVED_BODY
+    case 'json_unique':
+      return {
+        kind: 'wire',
+        text,
+        json: text.length <= MAX_WIRE_BODY_CHARS ? payload.wire.value : undefined,
+      }
+    case 'not_json':
+      return { kind: 'wire', text, json: undefined }
+    default:
+      return assertNeverPayload(payload)
+  }
+}
+
+function assertNeverPayload(payload: never): never {
+  throw new Error(`custody-view: unhandled request payload ${JSON.stringify(payload)}`)
+}
+
+/** `f`'s request body through `view`: the one sealed-body read every kernel custody reader shares. */
+export function sealedRequestPayload(view: EvidenceView, f: FactExchange): SealedRequestBody {
+  const r = view.ref(f.exchangeId)
+  if ('kind' in r) return UNOBSERVED_BODY
+  const text = view.rawBodyText(r, 'request')
+  if (!('kind' in text)) return wirePayload(view.read(text))
+  if (text.suffix === 'envelope_absent') return NO_BODY
+  return text.suffix === 'pre_parsed_lossy' ? LOSSY_BODY : UNOBSERVED_BODY
 }
 
 /** Seals `exchanges` (`null` when an empty, duplicate or unsequenced exchange id makes the seal refuse: fail closed). */
@@ -112,16 +137,7 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
     if (x.hostOrder === null || arms.some(c => c.hostOrder === null)) return true
     return !arms.every(c => before(x, c)) && !arms.every(c => before(c, x))
   }
-  const requestPayload = (f: FactExchange): SealedRequestBody => {
-    const r = refOf(f)
-    const text = r === null ? null : view.rawBodyText(r, 'request')
-    if (text === null) return UNOBSERVED_BODY
-    if ('kind' in text) {
-      if (text.suffix === 'envelope_absent') return NO_BODY
-      return text.suffix === 'pre_parsed_lossy' ? LOSSY_BODY : UNOBSERVED_BODY
-    }
-    return wirePayload(view.read(text))
-  }
+  const requestPayload = (f: FactExchange): SealedRequestBody => sealedRequestPayload(view, f)
   const responsePayload = (f: FactExchange): SealedResponseBody => {
     const r = refOf(f)
     const text = r === null ? null : view.rawBodyText(r, 'response')

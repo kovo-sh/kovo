@@ -7,12 +7,17 @@
  *     Tier 3 mint (`tier3-verdict-mint.ts`). It is a sealed lead that was only `served`, a sealed lead of a class the
  *     wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), a sealed lead whose run changed a
  *     grant, role or the state under test (its effect proves nothing, so the raw event is disclosed instead), or a board
- *     lead. Posts naming the same operation and contract (`reviewedContractOf`) are one case carrying every claim text.
+ *     lead. Posts naming the same operation, contract and actors (`reviewedQuestionOf`) are one case carrying every
+ *     claim text, so a same-tenant role claim and a cross-tenant one on one operation are two cases.
  *
- * Never source-reviewed (counted): a contract Tier 1 proved on the operation, or one an earlier close already
- * corroborated or source-reviewed there (a settled row that names no class settles every contract of its operation); a class the source review does not cover; a lead with an unreadable witness; a board lead that names
- * no exact `METHOD /path` operation; a board post whose exact
- * operation and class a sealed lead carries, or on an operation whose live effect answers its question here (each post is
+ * Whether a sealed review or a proof settles a claim is one relation, `answersQuestion`: the same contract about the same
+ * actors, an unscoped class meeting either. A source review argued only its own claims, so its stored row settles the
+ * identical question alone (`asksSameQuestion`). Never source-reviewed (counted): a question Tier 1 proved on the
+ * operation, or one an earlier close already corroborated or source-reviewed there (a settled row that names no class
+ * settles every question of its operation); a class the source review does not cover; a lead with an
+ * unreadable witness; a board lead that names no exact
+ * `METHOD /path` operation; a board post whose question a sealed lead's own source review argues on its exact operation,
+ * or on an operation whose live effect answers its question here (each post is
  * decided on its own class, and the ones left open are one case); a board post whose question the wire already refuted on
  * its operation (`refuted_on_wire`: a kernel refutation or an anonymous serve the lead selector dropped a probe for, or a
  * lead refused here as a public object or a sensor-confirmed no-op; a setup gap or an unserved probe refutes nothing). A
@@ -20,7 +25,7 @@
  * read, which has no sealed capsule a Tier 3 row could name.
  *
  * Blindness firewall: `SealedEffectCase` is the reviewer's whole view of a lead, and it cannot carry what any earlier
- * judge of the lead concluded. Every {@link WithheldField} is typed `never` on the case and on the brief built from it
+ * judge of the lead concluded. Every withheld field (`blindness.ts`) is typed `never` on the case and on the brief built from it
  * (`AttorneyBrief`), so handing the reviewer a reject code, a hint, a board post or a verifier's own commentary is a
  * `tsc` error, not a convention. Sealed cases take their host draws before any source-only
  * case, so no co-resident lead or post moves a byte of their brief.
@@ -41,6 +46,7 @@ import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { WireVetoedOperation } from '../leads/lead-admission.ts'
 import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import type { WithholdsPriorJudgment } from './blindness.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
@@ -60,34 +66,13 @@ import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
 import {
   factScopeOf,
   answersQuestion,
-  reviewedContractOf,
+  asksSameQuestion,
   reviewedQuestionOf,
   type ReviewedQuestion,
   settlesReviewOf,
   type ReviewPremise,
 } from './verdict-facts-shared.ts'
 import { reviewedOperationOf } from './wire-facts.ts'
-
-/** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
-type WithheldField =
-  | 'rejectCode'
-  | 'reasonCode'
-  | 'admitClass'
-  | 'missingFact'
-  | 'hint'
-  | 'evidence'
-  | 'boardLeads'
-  | 'claims'
-  | 'verifierSpans'
-  | 'verifierNotes'
-  | 'verifierSummary'
-  | 'verifierHypothesis'
-  | 'verifierAcquittal'
-  | 'steelman'
-  | 'scriptSource'
-
-/** The blindness firewall: a type carrying it cannot be given any {@link WithheldField}. */
-export type WithholdsPriorJudgment = { readonly [K in WithheldField]?: never }
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
 export type SealedEffectCase = {
@@ -442,7 +427,11 @@ const excluded = (sourceLeadRef: string, reason: SourceReviewExclusion): SourceD
   reason,
 })
 
-/** The exclusion a contract settled on the operation outside this pass earns, or `null`. */
+/** `a` names exactly the operation `b` does (a source-only review settles no operation its key merely covers). */
+const isExactlyOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef): boolean =>
+  normalizeOrigin(a.origin) === normalizeOrigin(b.origin) && a.operationKey === b.operationKey
+
+/** The exclusion a question settled on the operation outside this pass earns, or `null`. */
 function settledExclusionOf(
   { proved, corroborated, reviewed }: SourceReviewFactsOfRun,
   subject: SourceReviewSubject,
@@ -453,10 +442,7 @@ function settledExclusionOf(
   if (proved.some(settles)) return 'already_proved'
   if (corroborated.some(settles)) return 'already_corroborated'
   return reviewed.some(
-    r =>
-      normalizeOrigin(r.origin) === normalizeOrigin(subject.origin) &&
-      r.operationKey === subject.operationKey &&
-      reviewedContractOf(r.vulnClass) === reviewedContractOf(vulnClass),
+    r => isExactlyOperation(r, subject) && asksSameQuestion(r.vulnClass, vulnClass),
   )
     ? 'already_source_reviewed'
     : null
@@ -528,13 +514,14 @@ function sourceCaseOfPosts(
   posts: PostGroup,
   liveEffects: readonly AnsweredQuestionRef[],
   refutedOnWire: readonly AnsweredQuestionRef[],
-  sealedKeys: ReadonlySet<string>,
+  sealedSources: readonly AnsweredQuestionRef[],
 ): SourceDecision {
   const [first] = posts
   const operation = boardSubjectOf(source, first)
   if (typeof operation === 'string') return excluded(first.id, operation)
   const live = liveEffects.filter(o => coversOperation(o, operation))
   const refuted = refutedOnWire.filter(o => coversOperation(o, operation))
+  const sealed = sealedSources.filter(o => isExactlyOperation(o, operation))
   const coverOf = (post: BoardLeadPost): SourceReviewExclusion | null => {
     const vulnClass = classOfPost(post)
     const settled = settledExclusionOf(source, operation, vulnClass)
@@ -542,8 +529,7 @@ function sourceCaseOfPosts(
     // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
     const question = reviewedQuestionOf(vulnClass)
     if (live.some(o => answersQuestion(o.question, question))) return 'covered_by_live_effect'
-    // A sealed lead's own source case is stored under exactly this key.
-    if (sealedKeys.has(reviewKeyOf(operation, vulnClass))) return 'covered_by_kernel_reject'
+    if (sealed.some(o => answersQuestion(o.question, question))) return 'covered_by_kernel_reject'
     return refuted.some(o => answersQuestion(o.question, question)) ? 'refuted_on_wire' : null
   }
   const covers = posts.map(coverOf)
@@ -552,7 +538,7 @@ function sourceCaseOfPosts(
   // No post is open, so every cover, the first one included, is a reason.
   if (lead === undefined) return excluded(first.id, covers[0]!)
   const subject = { ...operation, sourceLeadRef: lead.id }
-  // The posts share one contract: the first class any of them names labels the case.
+  // The posts share one question: the first class any of them names labels the case.
   const vulnClass = classOfPost(open.find(p => p.oracle !== null) ?? lead)
   return {
     kind: 'source_review',
@@ -571,23 +557,24 @@ function sourceCaseOfPosts(
   }
 }
 
-/** Posts grouped by `(operation, contract)` in board order; an unrouted post is its own group. */
+/**
+ * Posts grouped by exact `(operation, contract, actor)` in board order; an unrouted post is its own group. An exact key,
+ * never `answersQuestion`: that relation is not transitive (an unscoped claim meets both a cross-tenant and a same-tenant
+ * one), so grouping by it would let the post order decide which claims share a case.
+ */
 function groupPosts(posts: readonly BoardLeadPost[]): PostGroup[] {
   const groups = new Map<string, [BoardLeadPost, ...BoardLeadPost[]]>()
   for (const post of posts) {
     const { method, path } = splitLeadOperationKey(post.route ?? '')
     const operation = method === '' ? post.id : canonicalLeadOperationKey(method, path)
-    const key = JSON.stringify([operation, reviewedContractOf(classOfPost(post))])
+    const { contract, actor } = reviewedQuestionOf(classOfPost(post))
+    const key = JSON.stringify([operation, contract, actor])
     const group = groups.get(key)
     if (group === undefined) groups.set(key, [post])
     else group.push(post)
   }
   return [...groups.values()]
 }
-
-/** The identity of one claimed review: exact origin, operation and class. */
-const reviewKeyOf = (subject: SourceReviewSubject, vulnClass: string): string =>
-  JSON.stringify([normalizeOrigin(subject.origin), subject.operationKey, vulnClass])
 
 /** Decide every stored lead in order, then every board lead (one host draw sequence: a seeded replay is exact). */
 export function selectUnifiedReviewCandidates(
@@ -614,13 +601,20 @@ export function selectUnifiedReviewCandidates(
   const leads = decided.map((d): ReviewIntake =>
     d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,
   )
-  const sealedKeys = new Set(
-    leads.flatMap(d =>
-      d.kind === 'source_review' ? [reviewKeyOf(d.case.subject, d.case.vulnClass)] : [],
-    ),
-  )
+  // A sealed lead's own source case answers for a post only when it is argued itself: one a live effect may settle first
+  // (`runTier2JudgedPass`) would take an unscoped lead's other-actor posts down with it.
+  const sealedSources = leads.flatMap((d): AnsweredQuestionRef[] => {
+    if (d.kind !== 'source_review') return []
+    const { origin, operationKey } = d.case.subject
+    const ref = { origin, operationKey, question: reviewedQuestionOf(d.case.vulnClass) }
+    return liveEffects.some(
+      o => answersQuestion(o.question, ref.question) && coversOperation(o, ref),
+    )
+      ? []
+      : [ref]
+  })
   const board = groupPosts(source.boardLeads).map(posts =>
-    sourceCaseOfPosts(source, posts, liveEffects, refutedOnWire, sealedKeys),
+    sourceCaseOfPosts(source, posts, liveEffects, refutedOnWire, sealedSources),
   )
   return [...leads, ...board]
 }

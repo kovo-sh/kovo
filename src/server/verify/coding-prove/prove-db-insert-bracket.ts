@@ -31,7 +31,6 @@ import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlemen
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
 import type { evaluateDbRowInsertStage } from '../../kernel/causal/db-row-insert-stage.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
-import { foldOutcome, outcomeIsAuthDenial } from '../../kernel/support/typed-outcome.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
@@ -52,6 +51,7 @@ import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { isServedOk, mayHaveLandedWrite, wireAuthDenialOf } from './support/wire-reading.ts'
 
 /** The KU-3 stage's closed reject codes (the facade's `unsat.reason` of a vetoed insert bracket). */
 export type DbRowInsertRejectReason = Extract<
@@ -81,13 +81,6 @@ const SLOTS = [
 type Slot = (typeof SLOTS)[number]
 
 const isAnon = (e: RecordedProveExchange): boolean => e.actorPersona === ANONYMOUS_PERSONA
-const ok = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 300
-const accepted = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 400
-/** The kernel's wire-credited auth denial. Envelope denials stay out: the insert stage never credits one as a guard. */
-const authDenied = (e: RecordedProveExchange): boolean => {
-  const o = foldOutcome(e, { envelope: false })
-  return outcomeIsAuthDenial(o) || (o.kind === 'redirect' && o.redirect === 'auth_sink')
-}
 const verb = (e: RecordedProveExchange): string => e.method.toUpperCase()
 
 /** The round's recorded roles the bracket replays (module doc), or why the round names none. */
@@ -109,19 +102,19 @@ function roundRolesOf(state: RoundState, probe: RecordedProveExchange): RoundRol
       !isAnon(e) &&
       same(e) &&
       e.path === probe.path &&
-      accepted(e) &&
+      mayHaveLandedWrite(e) &&
       e.exchangeId !== probe.exchangeId,
   )
   if (control === undefined) return { kind: 'none', reason: 'db_insert_auth_create_missing' }
   const readback = round.findLast(
-    e => !isAnon(e) && e.origin === probe.origin && verb(e) === 'GET' && ok(e),
+    e => !isAnon(e) && e.origin === probe.origin && verb(e) === 'GET' && isServedOk(e),
   )
   if (readback === undefined) return { kind: 'none', reason: 'db_insert_owner_readback_missing' }
   const guard = round.findLast(
     e =>
       isAnon(e) &&
       same(e) &&
-      authDenied(e) &&
+      wireAuthDenialOf(e).kind === 'denied' &&
       isDirectSiblingRoute(pathOf(probe.pathAndQuery), pathOf(e.pathAndQuery)),
   )
   if (guard === undefined) return { kind: 'none', reason: 'db_insert_sibling_guard_missing' }
@@ -148,7 +141,7 @@ export async function armDbInsertBracket(
   state: RoundState,
   probe: RecordedProveExchange,
 ): Promise<DbInsertBracketArming> {
-  if (!isAnon(probe) || verb(probe) === 'GET' || !accepted(probe))
+  if (!isAnon(probe) || verb(probe) === 'GET' || !mayHaveLandedWrite(probe))
     return { kind: 'not_applicable', reason: 'db_insert_probe_not_anonymous_write' }
   const port = snapshotPortOfRound(core, state)
   if (port === null) return { kind: 'not_applicable', reason: 'db_snapshot_port_unbound' }

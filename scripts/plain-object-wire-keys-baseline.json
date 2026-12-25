@@ -213,22 +213,6 @@
         ]
       }
     ],
-    "src/server/boundary/egress/gateway.ts": [
-      {
-        "symbol": "egressFetch",
-        "binding": "stripped",
-        "uses": [
-          "stripped[k] ="
-        ]
-      },
-      {
-        "symbol": "egressFetch",
-        "binding": "nextHeaders",
-        "uses": [
-          "nextHeaders[k] ="
-        ]
-      }
-    ],
     "src/server/boundary/egress/sanitizer.ts": [
       {
         "symbol": "EgressSanitizer.sanitizeHttpHeadersWithMatcher",
@@ -545,27 +529,6 @@
         ]
       }
     ],
-    "src/server/engine/coding-swarm/kovo-run-render.ts": [
-      {
-        "symbol": "parseKovoRunArgvOrWhy",
-        "binding": "out",
-        "uses": [
-          "out[f]",
-          "out[f]",
-          "out[name]",
-          "out[name] =",
-          "out[name] =",
-          "out[name] ="
-        ]
-      },
-      {
-        "symbol": "parseKovoRunArgvOrWhy",
-        "binding": "args",
-        "uses": [
-          "args[ARG_KEY[f]] ="
-        ]
-      }
-    ],
     "src/server/engine/live-role-denial-classify.ts": [
       {
         "symbol": "toWitnessSnapshot",
@@ -581,15 +544,6 @@
         "binding": "out",
         "uses": [
           "out[k] ="
-        ]
-      }
-    ],
-    "src/server/engine/provider-circuit-breaker.ts": [
-      {
-        "symbol": "ProviderCircuitBreakerRouter.getSnapshot",
-        "binding": "providers",
-        "uses": [
-          "providers[id] ="
         ]
       }
     ],
@@ -689,6 +643,15 @@
         "binding": "clean",
         "uses": [
           "clean[id] ="
+        ]
+      }
+    ],
+    "src/server/runtime/llm/provider-circuit.ts": [
+      {
+        "symbol": "ProviderCircuitBreakerRouter.getSnapshot",
+        "binding": "providers",
+        "uses": [
+          "providers[id] ="
         ]
       }
     ],

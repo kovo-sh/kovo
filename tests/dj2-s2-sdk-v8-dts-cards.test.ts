@@ -14,7 +14,7 @@ import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
 
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
-import { kovoRunHelpOf } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderKovoRunHelp } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
   type CodingProveHostOptions,
   createCodingProveHost,
@@ -29,8 +29,8 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 
 describe('1. v8 oracle families in the --help catalog, oracle docs and rejection cards', () => {
   it('kovo-run --help lists each v8 family; the prompt names the families kovo.prove never infers', () => {
-    const v8 = kovoRunHelpOf(['--help'])!
-      .text.split('\n')
+    const v8 = renderKovoRunHelp()
+      .split('\n')
       .find(l => l.startsWith('kernel v8 families: '))
     assert.ok(v8?.includes('cryptographic_scope_replay'), String(v8))
     assert.ok(v8?.includes('cross_surface_pivot'), String(v8))

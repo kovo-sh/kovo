@@ -197,6 +197,7 @@ async function sandwich(app: RequestListener, steps: readonly Step[]) {
       },
       kernel: createKernel(),
       runId: 'run-asl',
+      personaMap: new Map(),
       onCounter: () => {},
     } as unknown as ProveHostCore
     const state = { exchanges, canaries } as unknown as RoundState
