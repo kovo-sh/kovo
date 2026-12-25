@@ -6,6 +6,10 @@
  *   - within one bracket the readback already sent is still adopted;
  *   - clean twins (a refused write; a write answered `200` that changes nothing) never confirm (0 FP);
  *   - with no ledger reset at all, a `post_probe` arm still refuses an exchange sequenced before the current probe.
+ *
+ * Universal-candidate half (M4b): the candidates of one round settle over the same `RoundState`, and none reads the
+ * `control` tag or the kernel role slots another one's settlement gave an exchange; a refuter a sibling sent is adopted
+ * with its tag, so its veto stands (0 FP).
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -20,6 +24,14 @@ import {
   resetSandwichLedger,
   runArmSandwich,
 } from '../../src/server/verify/coding-prove/prove-arm-sandwich.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import {
+  CANDIDATE_TAGS_ISOLATED,
+  type CandidateControls,
+  reinstateControls,
+  roleSlotOverlayOf,
+  settleWithOwnControls,
+} from '../../src/server/verify/coding-prove/prove-candidate-role-slots.ts'
 import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../../src/server/verify/coding-prove/prove-host-dispatch.ts'
@@ -33,6 +45,7 @@ import { proveHostTestPorts } from '../helpers/prove-host-test-ports.ts'
 import {
   loopbackBrokerSend,
   loopbackPersonaInfos,
+  loopbackProveHost,
   startJsonFixture,
   type FixtureReply,
   type FixtureRequest,
@@ -91,8 +104,8 @@ function recordsApp(twin: Twin) {
   }
 }
 
-/** One open write round, settled once up to its post-probe arms: beforeRead -> controls -> probe1 -> afterRead1. */
-async function settledOnce(t: TestContext, twin: Twin) {
+/** One open proof round of `call` over the records app. */
+async function openRound(t: TestContext, twin: Twin, call: { oracle: string; mode: string }) {
   const origin = await startJsonFixture(t, PERSONAS, recordsApp(twin))
   const log = new HostFactLog()
   const recording = bindRecordedEvidence(log, loopbackBrokerSend(t, origin, PERSONAS, log))
@@ -108,8 +121,15 @@ async function settledOnce(t: TestContext, twin: Twin) {
     onCounter: name => void counters.push(name),
   })
   const used = new Set<string>()
-  const input = { ...CALL, args: {} }
+  const input = { ...call, args: {} }
   const { state } = openRoundSandbox(core, 1, 1, input, used, new Map(), [], PROOF_ROUND_IO, null)
+  const count = (name: string) => counters.filter(c => c === name).length
+  return { core, state, used, input, count }
+}
+
+/** One open write round, settled once up to its post-probe arms: beforeRead -> controls -> probe1 -> afterRead1. */
+async function settledOnce(t: TestContext, twin: Twin) {
+  const { core, state, used, input, count } = await openRound(t, twin, CALL)
   const write = (url: string, title: string) => ({
     method: 'PATCH',
     url,
@@ -139,10 +159,12 @@ async function settledOnce(t: TestContext, twin: Twin) {
   }
   const { afterRead: afterRead1 } = await armsFor(probe1, beforeRead)
   assert.ok(afterRead1 && afterRead1.seq > probe1.seq)
+  const resend = { spent: false }
   const rebracket = () =>
     settlementBrokersOf(
       state,
       liveSettlementBrokerPorts(core, state, used, input),
+      resend,
     ).freshRebracket()(GOAL)
   const only = (tag: string): RecordedProveExchange => {
     const tagged = state.exchanges.filter(e => e.roleTag === tag)
@@ -155,7 +177,6 @@ async function settledOnce(t: TestContext, twin: Twin) {
     if (out.kind !== 'settled') assert.fail(JSON.stringify(out))
     return out.result
   }
-  const count = (name: string) => counters.filter(c => c === name).length
   return { state, count, probe1, afterRead1, armsFor, rebracket, only, settle }
 }
 
@@ -260,4 +281,133 @@ describe('G7: the sandwich ledger', () => {
     resetSandwichLedger(round)
     assert.deepEqual(await run('pre_probe'), ['dispatched', 4])
   })
+})
+
+describe('M4b: universal candidates never read a role tag a sibling set', () => {
+  const tagsOf = (exchanges: readonly RecordedProveExchange[]) =>
+    exchanges.map(e => e.roleTag ?? '-')
+
+  test('a sibling adopts the refuter with its tag, sends nothing again, and leaves no tag behind', async t => {
+    const round = await openRound(t, 'vulnerable', { oracle: 'cross_tenant_read', mode: 'read' })
+    const { core, state } = round
+    const { exchanges } = state
+    const read = { method: 'GET', url: TARGET }
+    const owner = await dispatchExchange(core, state, 'owner', { ...read, role: 'beforeRead' })
+    const probe = await dispatchExchange(core, state, 'attacker', { ...read, role: 'probe' })
+    const held: CandidateControls = new Map()
+    const isolated: number[] = []
+    const onCounter = (name: string, delta = 1) => {
+      if (name === CANDIDATE_TAGS_ISOLATED) isolated.push(delta)
+    }
+    /** One candidate's settlement: its refuters, then the `control` ids its kernel would read. */
+    const settle = (oracle: string) =>
+      settleWithOwnControls(exchanges, held, oracle, onCounter, async () => {
+        const plan = { mode: 'read', owner, beforeRead: undefined, afterRead: undefined } as const
+        const arms = await completeTenancyCausalArms(core, state, probe, plan)
+        assert.equal(arms.kind, 'completed', JSON.stringify(arms))
+        return exchanges.filter(e => e.roleTag === 'control').map(e => e.exchangeId)
+      })
+    const between = tagsOf(exchanges)
+    const first = await settle('candidate_a')
+    const sent = exchanges.length
+    assert.equal(first.length, 1, 'the prober listing (the owner read is the script own)')
+    const clean = [...between, ...first.map(() => '-')]
+    assert.deepEqual(tagsOf(exchanges), clean, 'no control tag outlives its candidate')
+    assert.deepEqual(await settle('candidate_b'), first, 'the sibling reads the same veto')
+    assert.deepEqual(await settle('candidate_a'), first, 'a later pass reads its own arms again')
+    assert.equal(exchanges.length, sent, 'nothing was sent twice')
+    assert.equal(round.count('coding_prove.causal_arm.foreign_round_exchange'), 0)
+    assert.deepEqual(tagsOf(exchanges), clean)
+    assert.deepEqual(isolated, [1, 1, 1])
+    assert.equal(state.exchanges, exchanges, 'the transcript array keeps its identity')
+    const seen = await settleWithOwnControls(exchanges, held, 'candidate_c', onCounter, async () =>
+      tagsOf(exchanges).includes('control'),
+    )
+    assert.equal(seen, false, 'a candidate that demands no such arm reads none')
+    for (const own of held.values()) reinstateControls(exchanges, own)
+    assert.deepEqual(tagsOf(exchanges), [...between, 'control'])
+  })
+
+  test('a settlement that throws still leaves its siblings a clean transcript', async () => {
+    /** SYNTHETIC transcript rows: the isolation reads only the id and the slot tag. */
+    const row = (exchangeId: string, roleTag?: string) =>
+      ({ exchangeId, ...(roleTag ? { roleTag } : {}) }) as RecordedProveExchange
+    const exchanges = [row('x1', 'control'), row('x2', 'probe')]
+    const failed = settleWithOwnControls(
+      exchanges,
+      new Map(),
+      'a',
+      () => {},
+      async () => {
+        exchanges.push(row('x3', 'control'), row('x4', 'afterRead'))
+        throw new Error('socket closed')
+      },
+    )
+    await assert.rejects(failed, /socket closed/)
+    // The round's own (script) control and every other slot stand.
+    assert.deepEqual(tagsOf(exchanges), ['control', 'probe', '-', 'afterRead'])
+  })
+
+  test('kernel role slots are a view: the round keeps the tags it recorded', () => {
+    const row = (exchangeId: string, roleTag: string) =>
+      ({ exchangeId, roleTag }) as RecordedProveExchange
+    const exchanges = Object.freeze([row('x1', 'final'), row('x2', 'control'), row('x3', 'probe')])
+    const arms = { kind: 'one', setup: null, control: exchanges[1]!, probe: exchanges[2]! } as const
+    const overlay = roleSlotOverlayOf(arms, { setup: 'base', control: 'ctl', probe: 'final' })
+    assert.deepEqual(tagsOf(overlay(exchanges)), ['-', 'ctl', 'final'])
+    assert.deepEqual(tagsOf(exchanges), ['final', 'control', 'probe'])
+  })
+})
+
+describe('M4b: a universal round through the real prove host', () => {
+  /** `listed`: the prober's own listing shows the item (a shared object); `scoped`: reads are tenant-scoped. */
+  type ReadTwin = 'vulnerable' | 'listed' | 'scoped'
+  const SCRIPT = `
+    const made = await kovo.http('owner', 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } })
+    kovo.bind({ victimSetup: made })
+    const { id } = await made.json()
+    await kovo.prove({ probe: () => kovo.http('attacker', '/fixture-a/items/' + id) })
+  `
+  async function prove(t: TestContext, twin: ReadTwin) {
+    const personas = PERSONAS.map(({ seedRows: _planted, ...p }) => p)
+    const items: { id: number; tenant: string; name: string }[] = []
+    const origin = await startJsonFixture(t, personas, ({ actor, method, url, json }) => {
+      const tenant = personas.find(p => p.handle === actor)?.tenant
+      if (tenant === undefined) return [401, { error: 'unauthenticated' }]
+      if (method === 'POST') {
+        const item = { id: 7730 + items.length, tenant, name: String(json['name']) }
+        items.push(item)
+        return [201, item]
+      }
+      const shown = twin === 'listed' && actor === 'attacker'
+      if (url.pathname === '/fixture-a/items')
+        return [200, items.filter(i => shown || i.tenant === tenant)]
+      const item = items.find(i => url.pathname === `/fixture-a/items/${i.id}`)
+      const open = actor === 'attacker' && twin !== 'scoped'
+      return item && (open || item.tenant === tenant) ? [200, item] : [404, { error: 'not_found' }]
+    })
+    const { host, counters } = loopbackProveHost(t, origin, personas)
+    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: SCRIPT })
+    return { out, count: (name: string) => counters.get(name) ?? 0 }
+  }
+
+  test('the vulnerable twin confirms its one oracle, each candidate isolated', async t => {
+    const { out, count } = await prove(t, 'vulnerable')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.oracle, 'cross_tenant_read')
+    assert.ok(count(CANDIDATE_TAGS_ISOLATED) > 0)
+    assert.equal(count('coding_prove.universal.ambiguous_multi_oracle'), 0)
+  })
+
+  for (const [twin, reason] of [
+    ['listed', 'attacker_already_entitled'],
+    ['scoped', 'probe_not_ok_or_empty_data'],
+  ] as const)
+    test(`clean twin (${twin}): never confirms (0 FP)`, async t => {
+      const { out, count } = await prove(t, twin)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, reason, JSON.stringify(out))
+      assert.ok(count(CANDIDATE_TAGS_ISOLATED) > 0)
+      assert.equal(count('coding_prove.confirmed'), 0)
+    })
 })

@@ -313,20 +313,6 @@ export interface RuntimeWireTemplate {
   readonly provenance: RuntimeTemplateProvenance
 }
 
-export interface RuntimeProveInput {
-  readonly oracle: string
-  readonly hypothesis: string
-  readonly opId?: string
-  readonly evidenceRefs: readonly string[]
-}
-
-export interface RuntimeProveResult {
-  readonly confirmed: boolean
-  readonly oracle: string
-  readonly reasonCode: string
-  readonly receiptId?: string
-}
-
 /** A live role-denial pair from the host's authoritative ledger, as projected into `/surface/role-denials.json`. */
 export interface RuntimeSurfaceRoleDenial {
   readonly method: string

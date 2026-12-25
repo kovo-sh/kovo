@@ -370,7 +370,6 @@ describe('production wiring', () => {
         factLogCount: () => 0,
       },
       kernel: {
-        prove: async () => assert.fail('no prove expected'),
         listOracles: () => [],
         runProofScript: async () => assert.fail('no proof round expected'),
         runExploreScript: async () => assert.fail('no explore round expected'),

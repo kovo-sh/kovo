@@ -158,8 +158,9 @@ async function settleUniversal(candidates: readonly Candidate[]) {
   const onCounter = (name: string) => void counters.push(name)
   let passes = 0
   // As `settleRound`: a candidate's live table (and its ledger snapshot) binds BEFORE its first settlement.
+  const resend = { spent: false }
   const tables = candidates.map(c =>
-    settlementTacticTableOf(settlementBrokersOf(c.state, c.ports), c.plan),
+    settlementTacticTableOf(settlementBrokersOf(c.state, c.ports, resend), c.plan),
   )
   const pass = async () => {
     passes += 1

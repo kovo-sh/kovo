@@ -44,7 +44,6 @@ function runtime(confirmed: boolean): { rt: KovoScanRuntime; calls: string[] } {
   const calls: string[] = []
   const rt = {
     kernel: testKernelPort({
-      prove: async () => (calls.push('prove'), { confirmed } as never),
       runProofScript: async () => (calls.push('script'), { confirmed } as never),
     }),
     telemetry: telemetry().port,
@@ -165,8 +164,8 @@ describe('PassiveRunFactsLedger', () => {
     facts.observeBoard(board)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'a' })
     board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'b' })
-    await observed.kernel.prove({} as never)
-    await observed.kernel.runProofScript!({} as never)
+    await observed.kernel.runProofScript({} as never)
+    await observed.kernel.runProofScript({} as never)
     board.markConfirmed({
       kind: 'floor',
       workerId: 'w1',
@@ -175,7 +174,7 @@ describe('PassiveRunFactsLedger', () => {
       operationKey: null,
     })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
-    assert.deepEqual(calls, ['prove', 'script'])
+    assert.deepEqual(calls, ['script', 'script'])
     const tel = telemetry(0.5, 3.25)
     const summary = facts.emitHostSummary(tel.port, {
       distinct2xxOps: 7,
@@ -254,7 +253,6 @@ describe('production coding swarm emits the passive host summary', () => {
       personas: [],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: testKernelPort({
-        prove: async () => ({ confirmed: false, oracle: 'bola' }) as never,
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

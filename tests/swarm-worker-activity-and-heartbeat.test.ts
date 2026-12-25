@@ -60,7 +60,6 @@ function parkedPool(deadline: number | null) {
     kernel: {
       postSourceLead: () => {},
       listOracles: () => [],
-      prove: async () => ({ confirmed: false, oracle: 'none', reasonCode: 'none' }),
       runProofScript: async () => ({ confirmed: false }),
     },
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },

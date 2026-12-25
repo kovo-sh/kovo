@@ -224,7 +224,6 @@ describe('2-round reflected browser_exec receipt persistence', () => {
     }
     const nonBrowser = { oracle: 'file_boundary', vulnClass: 'path_traversal' }
     assert.equal(h.persist(receipt(nonBrowser)), null)
-    assert.equal(h.persist(receipt({ ...nonBrowser, settlement: 'single_hop' })), null)
     assert.equal(h.persist(receipt({ exchangeIds: ['r2-forged'] })), null)
     assert.equal(h.confirms.length, 1)
   })

@@ -298,7 +298,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
     v9ProveRoundBroker: { workerId: 'w-redeem', broker },
   } as unknown as V9Option7ExecutionSeam
   const rounds = createSeamRoundCustody(
-    { runId: 'run-a', seam, bump: () => undefined },
+    { runId: 'run-a', seam, counters: new Map(), bump: () => undefined },
     async () => {
       throw new Error('no prove send in this test')
     },

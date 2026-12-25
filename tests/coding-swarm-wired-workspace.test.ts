@@ -125,6 +125,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
   const nowMs = Date.now()
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: (_runId: string | null, kind: string) => void events.push(kind),
       listEndpoints: () => [],

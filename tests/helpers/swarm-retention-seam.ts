@@ -46,8 +46,10 @@ export async function loopbackKernel(o: { readonly store: 'ok' | 'dead' }) {
           event: o.store === 'dead' ? deadStore : () => {},
           run: (id: string) => ({ id, approvedPersonaIds: [] }),
         },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         ...(o.store === 'dead' ? { swarmRuntime: { persistSwarmLead: deadStore } } : {}),
       },
+      counters: new Map(),
       bump: (name: string) => void bumps.push(name),
     } as unknown as Parameters<typeof createSeamKernelPort>[0],
     async (_persona, req, signal) => {
@@ -100,6 +102,7 @@ export function whiteBoxBridge(o: {
   }
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: (_runId: string, kind: string) => o.onEvent(kind),
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),

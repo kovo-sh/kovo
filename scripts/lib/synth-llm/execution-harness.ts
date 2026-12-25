@@ -183,8 +183,8 @@ export interface SynthExecutionResult {
   /** Secret-free `failedStage|errorCode` tuples of rejected verdicts (structured failure evidence). */
   readonly topRejected: Readonly<Record<string, number>>
   /**
-   * Verdicts per settlement `source` (`floor` single-hop differential vs `agent_prove` proof script); `untagged` = a
-   * verdict event without the tag, so floor rejections never inflate the agent's rejection denominator.
+   * Verdicts per settlement `source` (`agent_prove` proof script); `untagged` = a
+   * verdict event without the tag, so retired-source rows never inflate the agent's rejection denominator.
    */
   readonly verifyBySource: Readonly<Record<VerifySettlementSource | 'untagged', VerifyTally>>
   /** Persisted `verification_leads` rows for the run (`0` while the table does not exist yet). */

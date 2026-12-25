@@ -210,6 +210,7 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
           reason: 'run_no_lab_runner',
           forkability: noLabForkPort().forkability,
         },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {
           persistSwarmLead: () => {},
@@ -218,6 +219,7 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
           persistHostConfirmedReceipt: persist,
         },
       },
+      counters: new Map(),
       bump: name => counters.push(name),
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),

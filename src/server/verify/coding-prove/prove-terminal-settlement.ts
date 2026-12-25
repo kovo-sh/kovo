@@ -13,11 +13,8 @@ import { OOB_MINT_USAGE, type ProveOobRoundAttestation } from './prove-oob-custo
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
-import {
-  inferPathTemplate,
-  type RoundExecutionResult,
-  type RoundState,
-} from './prove-round-state.ts'
+import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
+import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
 import { machineCode, rejectedSettlement, settleTerminalOracle } from './prove-terminal-evidence.ts'
 
 /**
@@ -38,15 +35,15 @@ export function oobCustodyRejection(
     : rejection
 }
 
-/** Settle a terminal round over its prepared OOB attestation; `evaluate` is the `terminal` projector's kernel call. */
+/** Settle a sealed terminal round over its prepared OOB attestation; `evaluate` is the `terminal` projector's kernel call. */
 export function settleTerminalFallback(
   core: ProveHostCore,
-  state: RoundState,
+  round: Pick<ProofRoundEnvelope, 'exchanges' | 'probeAdjudication'>,
   input: ProofScriptInput,
   oob: ProveOobRoundAttestation,
   evaluate: BoundKernel['evaluateTerminalOracle'],
 ): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state)
+  const pathTemplate = inferPathTemplate(input, round)
   if (oob.kind === 'drain_rejected') {
     const [code, hint] = oobRoundDrainReject(oob.witness)
     const reasonCode = machineCode('oob_custody_rejected', code)
@@ -60,10 +57,10 @@ export function settleTerminalFallback(
     kernelVulnClassOf: (oracle: string) => kernelVulnClassOf(core, oracle),
   }
   const cited = oob.kind === 'attested' ? oob : null
-  const settled = settleTerminalOracle(deps, input, state.exchanges, pathTemplate, cited)
+  const settled = settleTerminalOracle(deps, input, round.exchanges, pathTemplate, cited)
   const modes = oracleModeContractsOf(input.oracle, input.mode)
   return withRejectFacts(
     settled,
-    baselineReadbackRejectFactsOf(settled.reasonCode, state.exchanges, modes),
+    baselineReadbackRejectFactsOf(settled.reasonCode, round.exchanges, modes),
   )
 }

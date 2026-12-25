@@ -21,16 +21,16 @@ import {
 import { settleTerminalFallback } from '../../prove-terminal-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
-export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
+export const settle: ProjectorSettle = ({ core, state, input, prepared, envelope }) => {
   if (settlesTemporalSameSurface(input)) return settleTemporalSameSurface(core, state, input)
   if (settlesCrossSite(input)) return settleCrossSiteRound(core, state, input)
   if (settlesLiveConservation(input, state)) return settleEconomicConservation(core, state, input)
   if (prepared.kind !== 'oob_attestation')
     throw new Error(`terminal settled without its OOB attestation (${prepared.kind})`)
-  const probe = roundProbeOf(state)
+  const probe = roundProbeOf(envelope)
   return settleTerminalFallback(
     core,
-    state,
+    envelope,
     input,
     prepared.attestation,
     (factLog, pointerRef, policyContext = {}) =>

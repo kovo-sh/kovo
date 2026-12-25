@@ -422,7 +422,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
   const liveCounters = (): Record<string, number> => {
     const live = readLive?.()
     if (!live) return {}
-    return { ...live.host, ...(live.engine.kind === 'live' ? live.engine.counters : {}) }
+    return { ...live.host, ...live.engine }
   }
   let stopTick: () => void = () => {}
   let cellHorizonSec: number | null = null

@@ -301,10 +301,10 @@ export interface SeamVerdictSink {
 
 /**
  * One final seam verdict -> the run's structured verdict event (`v9.option7.verify_result`, the same secret-free
- * stream), so run forensics / recall / coverage readers see every prove-host and single-hop settlement, followed by
+ * stream), so run forensics / recall / coverage readers see every prove-host settlement, followed by
  * its `v9.option7.verify_result_linkage` record (the verdict + its `VerifyResultLinkage`, the offline replay's join).
  * Codes and ids only (never request / response material); neither event alters the verdict. `source` tags the caller
- * (`floor` single-hop differential vs. `agent_prove` proof script) so readers never conflate them; `target` stamps the
+ * (`agent_prove`: an agent proof script); `target` stamps the
  * fact-log-sealed route (`targetMethod` + query-stripped `targetPath`, else the named gap) on both events.
  */
 export function reportSeamVerdict(
@@ -317,7 +317,7 @@ export function reportSeamVerdict(
     readonly reasonCode: string | null
     readonly failedStage: string
     readonly findingId: string | null
-    /** A rejected two-round proof's `rejectionFacts.witness.kind`; `null`: confirmed, single-hop or no witness. */
+    /** A rejected two-round proof's `rejectionFacts.witness.kind`; `null`: confirmed or no witness. */
     readonly witnessKind: string | null
   },
   path: SeamVerdictPath,

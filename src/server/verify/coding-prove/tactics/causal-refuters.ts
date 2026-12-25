@@ -20,6 +20,7 @@ import type {
 import {
   type ArmDispatch,
   type ArmRoundTranscript,
+  roundHoldsArm,
   runArmSandwich,
   type SandwichArmOutcome,
 } from '../prove-arm-sandwich.ts'
@@ -132,6 +133,19 @@ export function postProbeArm<C extends ArmDemandCode>(
   return { kind: 'arm', arm: { code, placement: 'post_probe', persona, role, request, demandKey } }
 }
 
+/**
+ * A refuter whose read the round already recorded: `present` when the script sent it, else the arm itself, so the ledger
+ * adopts the host's own dispatch under its `control` tag (the kernel's control pool reads a prober's own read by that tag
+ * alone, and a universal round hides it from the candidates that did not send it).
+ */
+const presentOrHeld = <A extends CausalArm>(
+  state: RoundState,
+  decision: ArmDecision<A>,
+): ArmDecision<A> =>
+  decision.kind === 'arm' && roundHoldsArm(state.exchanges, decision.arm)
+    ? decision
+    : { kind: 'present' }
+
 export const isOwnerPersonaExchange = (
   e: RecordedRoundExchange,
   owner: RecordedRoundExchange,
@@ -175,15 +189,12 @@ function ownerProbeReadbackOf(
       isOwnerPersonaExchange(e, owner) &&
       sameProbeRequest(e, probe),
   )
-  if (existing) return { kind: 'present' }
   // The owner persona's own credentials are injected by the broker, never the caller's.
   const url = `${probe.origin}${probe.pathAndQuery}`
   const headers = credentialFreeHeaders(core, probe)
-  return postProbeArm('owner_probe_readback', owner.actorPersona, 'control', {
-    method,
-    url,
-    headers,
-  })
+  const request = { method, url, headers }
+  const arm = postProbeArm('owner_probe_readback', owner.actorPersona, 'control', request)
+  return existing ? presentOrHeld(state, arm) : arm
 }
 
 /**
@@ -262,8 +273,7 @@ function proberListingOf(
       e.origin === probe.origin &&
       e.pathAndQuery === parent,
   )
-  if (existing) return { kind: 'present' }
-  if (isVictimScopedCollection(parent, state.exchanges, probe))
+  if (!existing && isVictimScopedCollection(parent, state.exchanges, probe))
     return { kind: 'skipped.victim_scope' }
   // The prober's own credentials are injected by the broker for the prober persona.
   const request = {
@@ -271,7 +281,8 @@ function proberListingOf(
     url: `${probe.origin}${parent}`,
     headers: credentialFreeHeaders(core, probe),
   }
-  return postProbeArm('prober_listing', probe.actorPersona, 'control', request)
+  const arm = postProbeArm('prober_listing', probe.actorPersona, 'control', request)
+  return existing ? presentOrHeld(state, arm) : arm
 }
 
 /** A path segment the host may append verbatim (no separator, query, fragment or dot-segment). */
@@ -343,14 +354,14 @@ function proberSourceReadOf(
       e.origin === owner.origin &&
       e.pathAndQuery === path,
   )
-  if (existing) return { kind: 'present' }
   // The prober's own credentials are injected by the broker for the prober persona.
   const request = {
     method: 'GET',
     url: `${owner.origin}${path}`,
     headers: credentialFreeHeaders(core, probe),
   }
-  return postProbeArm('prober_source_read', probe.actorPersona, 'control', request)
+  const arm = postProbeArm('prober_source_read', probe.actorPersona, 'control', request)
+  return existing ? presentOrHeld(state, arm) : arm
 }
 
 /**

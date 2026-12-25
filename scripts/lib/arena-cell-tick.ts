@@ -18,7 +18,7 @@
  *   [LIVE_PROGRESS] target=<t> engine=<e> confirmed=<n> proves=<m> elapsed=<s>s spend=$<usd>
  *
  * `[LIVE_CONFIRMED]` is written the instant the host `kernel.confirmed` counter rises: it is re-read after every
- * settled `kernel.prove` / `kernel.runProofScript` / `sandbox.execBash` call of the cell runtime, on each heartbeat,
+ * settled `kernel.runProofScript` / `sandbox.execBash` call of the cell runtime, on each heartbeat,
  * and once at stop. `[LIVE_PROGRESS]` is written every `LIVE_PROGRESS_SEC`. Scorecard counts only: never a finding
  * title, route, or body.
  */
@@ -209,7 +209,6 @@ export function createArenaCellTick(
         ...rt,
         kernel: {
           ...kernel,
-          prove: input => settled(() => kernel.prove(input)),
           ...(kernel?.runProofScript
             ? { runProofScript: input => settled(() => kernel.runProofScript!(input)) }
             : {}),

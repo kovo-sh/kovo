@@ -148,7 +148,6 @@ describe('one ok2xxOps writer', () => {
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
-        prove: async () => assert.fail('no prove'),
         listOracles: () => ['bola'],
         runProofScript: async () => assert.fail('no proof round'),
         runExploreScript: async () => ({

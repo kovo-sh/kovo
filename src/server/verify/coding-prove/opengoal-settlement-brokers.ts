@@ -125,8 +125,10 @@ export function liveSettlementBrokerPorts(
   }
 }
 
-/** Rounds whose probe a broker already re-sent (round-scoped: dies with its `RoundState`). */
-const RESENT = new WeakSet<RoundState>()
+/** The round's ONE probe re-send, shared by every candidate's brokers (`SettlingRound.probeResend`). */
+export interface ProbeResend {
+  spent: boolean
+}
 
 const COUNTER = 'coding_prove.opengoal.broker'
 const unavailable = (reason: TacticRefusalCode): TacticDischarge => ({
@@ -204,9 +206,12 @@ async function hostSends(
  * {@link hostSends} of a broker that re-sends the round's probe: spends the round's one probe re-send and drops the
  * first bracket's arm demands, so the fresh bracket sends its own controls before probe2 and its own readbacks after it.
  */
-function rebracket(...args: Parameters<typeof hostSends>): Promise<TacticDischarge> {
+function rebracket(
+  resend: ProbeResend,
+  ...args: Parameters<typeof hostSends>
+): Promise<TacticDischarge> {
   const [state] = args
-  RESENT.add(state)
+  resend.spent = true
   resetSandwichLedger(state.exchanges)
   return hostSends(...args)
 }
@@ -284,9 +289,9 @@ function withFreshWireMint(
 }
 
 /** The fresh-bracket broker (module doc). */
-function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
+function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts, resend: ProbeResend) {
   return async (_goal: HostGoal): Promise<TacticDischarge> => {
-    if (RESENT.has(state)) return unavailable('probe_already_resent')
+    if (resend.spent) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
     const { settlementIntent: intent } = state
@@ -308,7 +313,7 @@ function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
     const priorReads = state.exchanges.filter(
       e => e.roleTag === 'beforeRead' && e.actorPersona === anchor.owner,
     )
-    return rebracket(state, ports, 'NeedFreshRebracket', async (send, untagged) => {
+    return rebracket(resend, state, ports, 'NeedFreshRebracket', async (send, untagged) => {
       priorReads.forEach(untagged)
       const anchor2 = await send(anchor.owner, {
         ...rawRequestOf(anchor.baseline),
@@ -326,17 +331,18 @@ function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
 function roleDominanceWitnessOf(
   state: RoundState,
   ports: SettlementBrokerPorts,
+  resend: ProbeResend,
   before: ReadonlySet<string> | null,
 ) {
   return async (_goal: HostGoal): Promise<TacticDischarge> => {
-    if (RESENT.has(state)) return unavailable('probe_already_resent')
+    if (resend.spent) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
     if (!isReplaySafeReadMethod(probe.method)) return unavailable('write_probe_never_resent')
     const now = memberWitnessKeys(ports.roleWitnesses, probe)
     if (now === null || before === null) return unavailable('role_witness_ledger_unbound')
     if (![...now].some(k => !before.has(k))) return unavailable('no_new_role_witness')
-    return rebracket(state, ports, 'NeedRoleDominanceWitness', async (send, untagged) => {
+    return rebracket(resend, state, ports, 'NeedRoleDominanceWitness', async (send, untagged) => {
       untagged(probe)
       await send(probe.actorPersona, { ...rawRequestOf(probe), role: 'probe' })
       return null
@@ -383,9 +389,13 @@ function anonControlOf(state: RoundState, ports: SettlementBrokerPorts) {
 }
 
 /** The second metamorphic pair broker (module doc). */
-function secondMetamorphicPairOf(state: RoundState, ports: SettlementBrokerPorts) {
+function secondMetamorphicPairOf(
+  state: RoundState,
+  ports: SettlementBrokerPorts,
+  resend: ProbeResend,
+) {
   return async (_goal: HostGoal): Promise<TacticDischarge> => {
-    if (RESENT.has(state)) return unavailable('probe_already_resent')
+    if (resend.spent) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
     const controls = state.exchanges.filter(e => e.roleTag === 'control')
@@ -394,7 +404,7 @@ function secondMetamorphicPairOf(state: RoundState, ports: SettlementBrokerPorts
       return unavailable(control === undefined ? 'control_unbound' : 'control_ambiguous')
     if (![control, probe].every(isReplayableReadProbe))
       return unavailable('write_pair_never_resent')
-    return rebracket(state, ports, 'NeedSecondMetamorphicPair', async (send, untagged) => {
+    return rebracket(resend, state, ports, 'NeedSecondMetamorphicPair', async (send, untagged) => {
       for (const [first, role] of [
         [control, 'control'],
         [probe, 'probe'],
@@ -450,17 +460,18 @@ function missingAuthWitnessOf(
 export function settlementBrokersOf(
   state: RoundState,
   ports: SettlementBrokerPorts,
+  resend: ProbeResend,
 ): SettlementBrokers {
   return {
     anonControl: () => anonControlOf(state, ports),
-    freshRebracket: () => freshRebracketOf(state, ports),
+    freshRebracket: () => freshRebracketOf(state, ports, resend),
     roleDominanceWitness: () => {
       const probe = taggedProbeOf(state)
       const before = probe === null ? null : memberWitnessKeys(ports.roleWitnesses, probe)
-      return roleDominanceWitnessOf(state, ports, before)
+      return roleDominanceWitnessOf(state, ports, resend, before)
     },
     thirdTenantControl: () => thirdTenantControlOf(state, ports),
-    secondMetamorphicPair: () => secondMetamorphicPairOf(state, ports),
+    secondMetamorphicPair: () => secondMetamorphicPairOf(state, ports, resend),
     freshPersistenceRead: () => freshPersistenceReadOf(state, ports),
     unauthPrivateWitness: () =>
       missingAuthWitnessOf(state, ports, 'NeedUnauthPrivateWitness', probe =>

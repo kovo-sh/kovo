@@ -494,7 +494,6 @@ async function microRun(
     // Spread the whole kernel port (`listOracles`, `runProofScript`, ...): only the proving calls are observed.
     kernel: {
       ...rt.kernel,
-      prove: input => attemptProve(() => rt.kernel.prove(input)),
       runProofScript: input => attemptProve(() => rt.kernel.runProofScript(input)),
     },
   })
