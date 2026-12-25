@@ -180,9 +180,7 @@ async function execOnLease(
  * when the session timed out on a command that may already have run (`SessionExecFault`).
  */
 const replaceable = (err: unknown, signal: AbortSignal): boolean =>
-  !signal.aborted &&
-  workerSandboxStartupFailureOf(err) === null &&
-  sessionExecFaultOf(err) === null
+  !signal.aborted && workerSandboxStartupFailureOf(err) === null && sessionExecFaultOf(err) === null
 
 /**
  * UID-safe scratch permission flush, run inside the worker container (GNU find): only entries the container's own UID
