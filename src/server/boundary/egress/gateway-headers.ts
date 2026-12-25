@@ -236,6 +236,20 @@ class ContentCodingDecoder extends Duplex {
   }
 }
 
+/**
+ * Some apps put their charset in `Content-Encoding` (`utf-8`). A WHATWG character-encoding label names no transform of the
+ * body, so it is no coding layer; the platform's label registry decides, and every other unknown token stays unsupported.
+ */
+function isCharsetLabel(token: string): boolean {
+  try {
+    new TextDecoder(token)
+    return true
+  } catch (err) {
+    if (err instanceof RangeError) return false
+    throw err
+  }
+}
+
 /** How a response body leaves its `Content-Encoding`; an `unsupported` body is unreadable, never raw bytes to pass on. */
 export type ResponseBodyDecoding =
   | { readonly kind: 'identity' }
@@ -258,7 +272,10 @@ export function responseBodyDecoding(
     const coding = token.trim().toLowerCase()
     if (coding === '' || coding === 'identity') continue
     const open = contentCodingOpener(coding)
-    if (open === null) return { kind: 'unsupported', contentEncoding }
+    if (open === null) {
+      if (isCharsetLabel(coding)) continue
+      return { kind: 'unsupported', contentEncoding }
+    }
     layers.push(new ContentCodingDecoder(open))
   }
   const decoder = layers.at(-1)

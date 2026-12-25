@@ -158,7 +158,13 @@ test('shared capped reader undoes every supported content coding, right to left,
 
 test('an unsupported content coding settles an empty cut capture, never raw bytes stamped complete', async () => {
   for (const type of ['application/json', 'text/event-stream', 'application/x-ndjson']) {
-    for (const coding of ['x-unknown', 'gzip, x-unknown', 'x-unknown, gzip']) {
+    for (const coding of [
+      'x-unknown',
+      'compress',
+      'gzip, x-unknown',
+      'x-unknown, gzip',
+      'utf-8, x-unknown',
+    ]) {
       const headers = { 'content-type': type, 'content-encoding': coding }
       const read = await readCapped(headers, [gzipSync('{"a":1}')])
       assert.equal(read.bodyTruncated, true, `${type} ${coding}`)
@@ -168,6 +174,25 @@ test('an unsupported content coding settles an empty cut capture, never raw byte
       assert.equal(read.headers['content-encoding'], coding)
     }
   }
+})
+
+test('a charset mislabeled as a content coding is no layer: the body reads as sent, real codings are undone', async () => {
+  const text = '{"note":"caf\u00e9"}'
+  for (const coding of ['utf-8', 'UTF8', 'iso-8859-1', 'identity, utf-8']) {
+    const read = await readCapped({ 'content-encoding': coding }, [Buffer.from(text)])
+    assert.deepEqual([read.body, read.bodyTruncated], [text, false], coding)
+    assert.equal(read.headers['content-encoding'], coding)
+  }
+  for (const coding of ['gzip, utf-8', 'utf-8, gzip']) {
+    const read = await readCapped({ 'content-encoding': coding }, [gzipSync(text)])
+    assert.deepEqual([read.body, read.bodyTruncated], [text, false], coding)
+  }
+  const sse = { 'content-type': 'text/event-stream', 'content-encoding': 'utf-8' }
+  const stream = await readCapped(sse, [Buffer.from('data: one\n\n')])
+  assert.deepEqual(
+    stream.sseCapture?.events.map(e => e.data),
+    ['one'],
+  )
 })
 
 test('a coded response with no body bytes is a whole empty body', async () => {
