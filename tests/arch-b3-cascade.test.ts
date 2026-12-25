@@ -929,20 +929,24 @@ test('Store.deleteRun and Store.deleteProject work cleanly on fresh cascaded DBs
   )
 }))
 
+/** Bootstrap a genuine pre-cascade SQLite DB from the legacy v2 Drizzle migration SQL (0 ON DELETE CASCADE!). */
+function bootstrapLegacyDb(dir: string): void {
+  const legacySql = readFileSync(
+    join(REPO_ROOT, 'drizzle', '20261120220711_guardian_v2_initial', 'migration.sql'),
+    'utf8',
+  )
+  const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  for (const stmt of legacySql.split('--> statement-breakpoint')) {
+    const trimmed = stmt.trim()
+    if (trimmed) raw.exec(trimmed)
+  }
+  raw.close()
+}
+
 test('Store.deleteRun and Store.deleteProject stay 100% backward-compatible on legacy pre-cascade SQLite DBs', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-arch-b3-legacy-'))
   try {
-    // Bootstrap a genuine pre-cascade SQLite DB from the legacy v2 Drizzle migration SQL (0 ON DELETE CASCADE!)
-    const legacySql = readFileSync(
-      join(REPO_ROOT, 'drizzle', '20261120220711_guardian_v2_initial', 'migration.sql'),
-      'utf8',
-    )
-    const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
-    for (const stmt of legacySql.split('--> statement-breakpoint')) {
-      const trimmed = stmt.trim()
-      if (trimmed) raw.exec(trimmed)
-    }
-    raw.close()
+    bootstrapLegacyDb(dir)
 
     // Open with Store — must upgrade additively without rebuilding legacy tables, and keep PRAGMA foreign_keys = ON
     const store = new Store(dir, { ftsMode: 'preview' })
@@ -1047,6 +1051,56 @@ test('Store.deleteRun and Store.deleteProject stay 100% backward-compatible on l
         assert.equal(auditCount, 1, `tenant_audit_log entry for ${runId} MUST survive legacy deletion`)
       }
       assert.equal(store.verifyTenantAuditLogChain('default').valid, true)
+    } finally {
+      store.close()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy Store.deleteRun and Store.deleteProject tolerate absent child tables and keep run_persona_keyring custody', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-arch-b3-partial-'))
+  try {
+    bootstrapLegacyDb(dir)
+    const store = new Store(dir, { ftsMode: 'preview' })
+    try {
+      const project = store.createProject({
+        requestId: randomUUID(),
+        name: 'Partial Schema',
+        seeds: ['https://partial.example.com'],
+        environment: 'public',
+        includeSubdomains: true,
+      })
+      const runA = seedFullRunGraph(store, dir, project.id, 'https://partial.example.com')
+      const runB = seedFullRunGraph(store, dir, project.id, 'https://partial.example.com')
+      const approve = store.client.prepare('UPDATE runs SET approved_persona_ids = ? WHERE id = ?')
+      for (const { runId } of [runA, runB]) approve.run('["persona-a"]', runId)
+      const count = (table: string, runId: string) =>
+        Number(
+          (store.client.prepare(`SELECT count(*) AS c FROM ${table} WHERE run_id = ?`).get(runId) as { c: number }).c,
+        )
+
+      // Absent leaf tables: plain children, a session source (board_members) and an artifact citation source (evidence).
+      const absent = new Set(['retest_runs', 'lab_containers', 'second_order_canaries', 'board_members', 'evidence'])
+      for (const table of [...absent, 'project_specs']) store.client.exec(`DROP TABLE ${table}`)
+
+      assert.throws(
+        () => store.client.prepare('DELETE FROM run_persona_keyring WHERE run_id = ?').run(runA.runId),
+        /RUN_PERSONA_KEYRING_APPEND_ONLY/,
+      )
+      assert.deepEqual(store.deleteRun(runA.runId), { deleted: true, projectId: project.id, runId: runA.runId })
+      for (const table of RUN_SCOPED_TABLES) {
+        if (table === 'runs' || absent.has(table)) continue
+        assert.equal(count(table, runA.runId), 0, `Partial-schema deleteRun must clear ${table}`)
+      }
+      assert.equal(count('run_persona_keyring', runA.runId), 0, 'the runs delete trigger clears the keyring')
+      assert.equal(count('run_persona_keyring', runB.runId), 1, 'a sibling run keeps its keyring')
+      assert.ok(count('broker_exchanges', runB.runId) > 0, 'a sibling run keeps its rows')
+
+      assert.deepEqual(store.deleteProject(project.id), { deleted: true, projectId: project.id, deletedRuns: 1 })
+      assert.equal(count('run_persona_keyring', runB.runId), 0)
+      assert.equal(count('broker_exchanges', runB.runId), 0)
     } finally {
       store.close()
     }
