@@ -47,6 +47,7 @@ import {
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
+import { isCreditedAnonDenial } from './cross-tenant-control.ts'
 import {
   byteReplay,
   crossMentions,
@@ -485,6 +486,10 @@ function ownerCreates(
   return { exempt: new Set([c0, ...prior].map(x => x.fact.exchangeId)), create: c0, prior }
 }
 
+/** A refusal that mutated nothing: a clean client rejection, or (4D-03) a credited anonymous denial (`302 /login`). */
+export const cleanlyRefused = (p: FactEvidenceProjection, x: CustodyArm): boolean =>
+  isCleanClientRejection(p, x) || isCreditedAnonDenial(p, x)
+
 /**
  * The run is quiet around discharge `d` (module doc): `null`, or the first vetoing exchange's reject. `ids` indexes the
  * owner's, the actor's and `d`'s peer's identities (`partyIdentitiesOf`), `parties` the same three; `exemption` names
@@ -508,7 +513,7 @@ export function runQuietVeto(
     creates.exempt.size === 0 ? [] : priorCreateKeys(frame, creates.create, creates.prior)
   const cited = new Set(
     frame.controls
-      .filter(c => sameOperation(c, probe) && isCleanClientRejection(p, c))
+      .filter(c => sameOperation(c, probe) && cleanlyRefused(p, c))
       .map(c => c.fact.exchangeId),
   )
   const { s0, s1, s2, s3 } = frame.places
@@ -521,7 +526,7 @@ export function runQuietVeto(
     const round = roundIds.has(id)
     if (round && before(atProbe, at) && before(atPeerOwn, at)) continue
     const s = senderOf(x, parties)
-    const [refused, writes] = [isCleanClientRejection(p, x), poisons(p, x)]
+    const [refused, writes] = [cleanlyRefused(p, x), poisons(p, x)]
     if (round && !before(at, s0)) {
       if (!before(at, s1) && !before(s2, at)) return 'db_row_diff_window_intruded'
       if (writes && !cited.has(id) && !before(s3, at)) return 'db_row_diff_window_intruded'

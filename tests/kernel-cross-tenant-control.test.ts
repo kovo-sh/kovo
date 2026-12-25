@@ -9,12 +9,16 @@
  * deleted the producer-less 2-tenant `scope_partition` (it could never discharge), so a 2-tenant world's only control
  * is the owner's denial of ANOTHER request as a `peer_denied`, which never discharges; a decoded `scope_partition`
  * cast past the type fails closed (`TypeError`) at every entry point.
+ * R4K1 (`4D-NA-01`, `4D-03`): a `canonical_op_denied` peer twin is served on the ONE write acceptance (`204` / same-origin
+ * PRG, never `202`, an auth sink, `307` or a cross-origin hop), and `isCreditedAnonDenial` credits only a clean anonymous
+ * `401` / `403` or `302 /login`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   classifyCrossTenantControl,
   crossTenantControlArms,
+  isCreditedAnonDenial,
   type CrossTenantControl,
 } from '../src/server/kernel/causal/cross-tenant-control.ts'
 import {
@@ -277,5 +281,98 @@ describe('2 tenants (S6-001): no 2-tenant control is representable, so a 2-tenan
     const asRole = cast as NegControl<BoundaryDimension> as NegControl<'intra_tenant_role'>
     const claim = { dimension: 'intra_tenant_role', probe: s.arms[2]! } as const
     assert.throws(() => dischargeNegControl(s.p, claim, asRole), TypeError)
+  })
+})
+
+describe('R4K1 4D-NA-01: a canonical_op_denied write twin is served on the ONE write acceptance', () => {
+  const DOC = '/api/docs/41'
+  const PEER_DOC = '/api/docs/97'
+  const BODY = { requestBody: '{"archived":true}' }
+  const bare = (status: number, headers: Record<string, string> = {}): Partial<Raw> => ({
+    ...BODY,
+    responseHeaders: headers,
+    responseBody: '',
+    status,
+  })
+  /** The peer's own-object `PATCH` answered `own`, its denial of the probe's, then the actor's served probe. */
+  const judge = (own: Partial<Raw>) => {
+    const s = seal([
+      ex('c', 'PATCH', PEER_DOC, 200, { ...BODY, ...own }),
+      ex('c', 'PATCH', DOC, 403, BODY),
+      ex('b', 'PATCH', DOC, 200, BODY),
+    ])
+    const control = {
+      kind: 'canonical_op_denied',
+      ctrl: s.arms[1]!,
+      peerOwn: s.arms[0]!,
+      tenancy: 'cross_tenant',
+    } as const
+    return classifyCrossTenantControl(s.p, control, s.arms[2]!, SERVED_2XX_ONLY)
+  }
+
+  test('TP: a conforming bodyless 204 or a same-origin 303 PRG own-object write discharges', () => {
+    const want = { kind: 'discharged', control: 'canonical_op_denied' }
+    assert.deepEqual(judge(bare(204)), want)
+    assert.deepEqual(judge(bare(303, { location: '/docs' })), want)
+  })
+
+  test('FP: a 202, auth-sink, 307, cross-origin, empty 200 or byte-carrying 204 twin never discharges', () => {
+    const twins: readonly Partial<Raw>[] = [
+      { ...BODY, status: 202 },
+      bare(202),
+      bare(302, { location: '/login' }),
+      bare(307, { location: '/docs' }),
+      bare(302, { location: 'https://other.example.test/docs' }),
+      bare(200, JSON_HDR),
+      { ...bare(204), responseBody: 'x' },
+    ]
+    for (const twin of twins) {
+      const v = judge(twin)
+      assert.equal(v.kind, 'rejected', JSON.stringify(twin))
+      // The peer's unsafe denial has no forgery-plane custody without a served own-object twin.
+      assert.deepEqual(v.kind === 'rejected' ? v.reject : null, {
+        reason: 'control_forgery_plane_unproven',
+      })
+    }
+  })
+})
+
+describe('R4K1 4D-03: isCreditedAnonDenial credits only a clean anonymous denial', () => {
+  const DOC = '/api/docs/41'
+  const anon = (status: number, over: Partial<Raw> = {}): Raw => ({
+    ...ex('a', 'GET', DOC, status),
+    requestHeaders: { accept: 'application/json', origin: ORIGIN },
+    ...over,
+  })
+  const bounce = (headers: Record<string, string>): Partial<Raw> => ({
+    responseHeaders: headers,
+    responseBody: '',
+  })
+  const credited = (raw: Raw): boolean => {
+    const s = seal([raw])
+    return isCreditedAnonDenial(s.p, s.arms[0]!)
+  }
+
+  test('TP: a clean anonymous 401 / 403, or a clean 302 /login auth-sink bounce', () => {
+    assert.equal(credited(anon(401)), true)
+    assert.equal(credited(anon(403)), true)
+    assert.equal(credited(anon(302, bounce({ location: '/login' }))), true)
+  })
+
+  test('FP: a tainted, non-sink, served, overridden or credentialed bounce never credits', () => {
+    const login = { location: '/login' }
+    const twins: readonly Raw[] = [
+      anon(302, bounce({ ...login, 'set-cookie': 'sid=anon-1' })),
+      anon(302, bounce({ ...login, refresh: '0' })),
+      anon(302, bounce({ ...login, authorization: 'Bearer minted' })),
+      anon(302, bounce({ location: '/home' })),
+      anon(200),
+      anon(302, {
+        ...bounce(login),
+        requestHeaders: { origin: ORIGIN, 'x-http-method-override': 'DELETE' },
+      }),
+      ex('c', 'GET', DOC, 302, bounce(login)),
+    ]
+    for (const twin of twins) assert.equal(credited(twin), false, JSON.stringify(twin))
   })
 })

@@ -14,7 +14,8 @@
  *    the control presents the rendered token (consumed) or serves the peer another placeholder of its carrier
  *    (rotated, in its body or anywhere in a header value): a stale token's refusal is the anti-forgery check's, never
  *    the tenant's.
- *  - `session_capability`: the probe presents no placeholder, and the ledger holds the peer's own served `2xx` of the
+ *  - `session_capability`: the probe presents no placeholder, and the ledger holds the peer's own served write
+ *    (`writeAccepted` `capability_witness`: a substantive `2xx`, a conforming `204` or a same-origin PRG, never a `202`) of the
  *    probe's method on the probe's route with exactly one path segment substituted (its own object; static segments and
  *    query identical, no framework route table), sent on the control's exact non-credential header plane: the plane
  *    the control rides is one the peer is served on.
@@ -50,6 +51,7 @@ import { bindEvidence, operationRequirement } from '../support/evidence-binding.
 import type { EvidenceBindingDimension } from '../support/evidence-binding-types.ts'
 import { exchangeAuthHeaderPredicate, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
+  exchangeIsPostRedirectGet,
   foldSealedOutcome,
   outcomeAdmits,
   rebasedSpelling,
@@ -59,6 +61,8 @@ import {
   type RebasedCarrier,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { writeAck } from '../support/write-ack.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 import { sameLeaf } from './delta-witness.ts'
 import { readCodecPath, type CodecPath } from './entity-binding.ts'
 import { codecDocumentOf } from './sealed-owner-read.ts'
@@ -176,6 +180,41 @@ function presented(p: FactEvidenceProjection, arm: CustodyArm) {
 
 const served = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
+
+/** `202 Accepted` queues a write without committing it (named like `fact-graph/builder.ts`). */
+const HTTP_ACCEPTED = 202
+/**
+ * Whose evidence a write acceptance stands on: `capability_witness`, the wire alone (a peer's own-object twin, a
+ * session-capability self success); `db_witnessed`, a host DB bracket that proves the effect itself (the row-diff
+ * probe and its peer repeat), so any sealed whole `2xx` acknowledgment also counts, an empty or partial one included.
+ */
+export type WriteAcceptance = 'capability_witness' | 'db_witnessed'
+
+/**
+ * 4D-NA-01: THE sealed write acceptance of an exchange. Never a `202 Accepted` (queued, no synchronous commit), a denial
+ * or an unsealed fold. Under either grade: a substantive `2xx`; or, on a decoded write only, a conforming no-content
+ * `204` (sealed empty `ok`, `writeAck` `no_content`: zero bytes, no broker cut) or a sealed same-origin `302` / `303`
+ * PRG bounce (`exchangeIsPostRedirectGet`: never an auth sink, `301` / `307` / `308`, a cross-origin or canonical move).
+ */
+export function writeAccepted(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  grade: WriteAcceptance,
+): boolean {
+  if (!p.owns(arm)) return false
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (o.kind === 'unsealed' || o.kind === 'denied' || o.outcome.status === HTTP_ACCEPTED)
+    return false
+  if (o.kind === 'ok' && (o.payload === 'substantive' || grade === 'db_witnessed')) return true
+  const op = p.view.decodedOperation(arm.ref)
+  if (!op.ok || op.value.isReadOperation) return false
+  if (o.kind !== 'ok') return exchangeIsPostRedirectGet(arm.fact)
+  if (o.payload !== 'empty' || o.outcome.status !== arm.fact.status) return false
+  return writeAck(arm.fact, sealedBodyText(p.view, arm.ref, 'response')).kind === 'no_content'
+}
+/** A peer's own-object twin was served (`writeAccepted` on the wire alone; a read twin: a substantive `2xx`). */
+const twinServed = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  writeAccepted(p, arm, 'capability_witness')
 const bound = (
   p: FactEvidenceProjection,
   a: CustodyArm,
@@ -269,7 +308,7 @@ export function bodySwapCapability(
     tokens.headers.length === 0 &&
     tokens.body.length === 0 &&
     bound(p, self, ctrl, ['origin', 'principal']) &&
-    served(p, self)
+    twinServed(p, self)
   )
 }
 
@@ -302,7 +341,7 @@ export function scopeRebaseCapability(
     tokens.headers.length === 0 &&
     tokens.body.length === 0 &&
     bound(p, self, ctrl, ['origin', 'principal']) &&
-    served(p, self)
+    twinServed(p, self)
   )
 }
 
@@ -343,7 +382,7 @@ function sessionCapability(
       s =>
         canonicalMethod(s.fact.method) === method &&
         bound(p, s, ctrl, ['origin', 'principal']) &&
-        served(p, s),
+        twinServed(p, s),
     )
   if (own.length === 0) return unproven('control_forgery_plane_unproven')
   const self = own.find(s => nonCredHeadersMatch(s.fact, ctrl.fact))
