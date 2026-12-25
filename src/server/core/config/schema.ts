@@ -128,6 +128,11 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
     summary:
       'Operator opt-in for http / loopback / private local-lab targets (exactly "1"; fail-closed).',
   },
+  runTimeline: {
+    env: 'KOVO_DEV_RUN_TIMELINE',
+    kind: 'safety',
+    summary: 'Team-only run timeline API (exactly "1"; fail-closed). Steps are recorded either way.',
+  },
   allowedPorts: {
     env: 'KOVO_ALLOWED_PORTS',
     kind: 'safety',
@@ -302,7 +307,7 @@ export interface ModelEnvBootstrapConfig {
 // ---------------------------------------------------------------------------
 
 /** Canonical safety opt-in: exactly `'1'`. Fail-closed — `'true'`, `'yes'`, `' 1'` stay OFF. */
-function parseSafetyFlag(raw: string | undefined): boolean {
+export function parseSafetyFlag(raw: string | undefined): boolean {
   return raw === '1'
 }
 

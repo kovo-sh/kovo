@@ -514,6 +514,7 @@ export class Store {
   listBoardMessages(...args: Parameters<RunsRepository['listBoardMessages']>) { return this.runsRepo.listBoardMessages(...args) }
   taintBoardMessagesForRevokedOrigins(...args: Parameters<RunsRepository['taintBoardMessagesForRevokedOrigins']>) { return this.runsRepo.taintBoardMessagesForRevokedOrigins(...args) }
   eventsAfter(...args: Parameters<RunsRepository['eventsAfter']>) { return this.runsRepo.eventsAfter(...args) }
+  eventsOfKinds(...args: Parameters<RunsRepository['eventsOfKinds']>) { return this.runsRepo.eventsOfKinds(...args) }
   runShellSummary(...args: Parameters<RunsRepository['runShellSummary']>) { return this.runsRepo.runShellSummary(...args) }
   runActivity(...args: Parameters<RunsRepository['runActivity']>) { return this.runsRepo.runActivity(...args) }
   isRunActive(...args: Parameters<RunsRepository['isRunActive']>) { return this.runsRepo.isRunActive(...args) }
