@@ -398,7 +398,7 @@ export type UniversalSettlement =
       readonly kind: 'settled'
       readonly oracle: string
       readonly candidates: readonly string[]
-      /** The candidates a brokered-send failure left unjudged, in menu order (their claims stay open). */
+      /** The candidates a brokered-send failure or the settlement deadline left unjudged, in menu order (their claims stay open). */
       readonly unsettled: readonly UniversalCandidateReject[]
     }
   | {

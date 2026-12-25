@@ -322,7 +322,17 @@ export interface RoundState {
   readonly fork: RoundForkLedger
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
   preProbeObserve: PreProbeObserve
+  /** What the running universal settlement pass falls back to at the phase deadline (`null`: no pass is running). */
+  standingSettlement: StandingSettlement | null
 }
+
+/**
+ * The round's settlement over the candidates the kernel already judged, every other one rejected as `ended` (the
+ * deadline's own rejection); `null` when none of them confirmed (`ended` is then the round's result).
+ */
+export type StandingSettlement = (
+  ended: RoundExecutionResult,
+) => Promise<RoundExecutionResult | null>
 
 /**
  * DJ-DBDIFF: the four DB row-diff bracket reads of a write probe, in host order (`prove-db-row-bracket.ts`), then KU-1's
@@ -407,6 +417,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'dbRowSnapshots'
   | 'fork'
   | 'preProbeObserve'
+  | 'standingSettlement'
 > => ({
   hostClock: newRoundOrderClock(),
   probeAdjudication: null,
@@ -432,6 +443,7 @@ export const newRoundExecLedgers = (): Pick<
   },
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
+  standingSettlement: null,
 })
 
 /** The ledgers a sub-round never shares silently: each caller names its own copy (or its parent's). */
