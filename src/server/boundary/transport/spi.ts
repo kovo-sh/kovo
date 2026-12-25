@@ -380,7 +380,7 @@ export const HOP_PIPELINE: readonly HopInterceptor[] = Object.freeze([
     name: 'credential-injection',
     appliesTo: PROTOCOL_TUPLES_ALL,
     summary: 'Build outbound headers: vault/persona credentials, jar+vault cookie merge with session-sharing denial ' +
-      '(H1), WS persona headers on the upgrade request.',
+      '(H1), the same login and jar+vault cookie merge on the WS upgrade.',
     run: bound('credential-injection'),
   }),
   Object.freeze<HopInterceptor>({

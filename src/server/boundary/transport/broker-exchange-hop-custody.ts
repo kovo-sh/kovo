@@ -3,12 +3,8 @@
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
 import type { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
-import {
-  mergeJarAndVaultCookieMaps,
-  moreSpecificCookiePath,
-  selectEligibleJarCookies,
-  selectVaultHopCookies,
-} from './broker-hop-cookies.ts'
+import { selectEligibleJarCookies } from './broker-hop-cookies.ts'
+import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merge.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
@@ -20,8 +16,6 @@ import { observed } from './broker-helpers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
-  jarCookieSupersedesVault,
-  personaVaultUpdatedAtMs,
   resolveJarKey,
   type SessionJar,
   type StoredCsrfToken,
@@ -130,12 +124,7 @@ export interface ExchangeHopState {
   readonly defaultRps: number
 }
 
-/** Jar + vault cookie merge result for one hop (`Cookie` header already written). */
-export interface HopCookieBinding {
-  mergedCookies: Map<string, string>
-  jarCookieNames: string[]
-  vaultCookieNames: string[]
-}
+export type { HopCookieBinding }
 
 export type VaultHeaderNames = ReturnType<
   typeof injectPersonaHeadersOntoOutbound
@@ -328,19 +317,13 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       return hop.deny(`Pinned jar snapshot refused: ${pin.why}; no request was sent.`)
     if (pin.kind === 'pinned') s.extraSecrets.push(...pinnedJarSecrets(pin.entries))
     const jarCookies = pin.kind === 'pinned' ? pin.entries : [...(jar?.cookies.values() ?? [])]
-    const jarCookieByName = selectEligibleJarCookies({
-      cookies: jarCookies,
-      url,
-      isCrossOriginHop: hop.isCrossOriginHop,
-      activeMethod: hop.activeMethod,
-    })
     const persona = personaHandle ? grant.personas?.get(personaHandle) : undefined
-    const vaultScopes =
-      s.effectivePersona.isolatedKey === null
-        ? (persona?.session?.bundle?.cookies ?? [])
-        : s.effectivePersona.isolatedCookieScopes
-    const vault = selectVaultHopCookies(hop.personaCookieRaw, vaultScopes, url)
-    s.vaultCookies = vault.cookies
+    const { binding, vaultCookies, personaUpdatedAtMs } = mergeHopCookies({
+      ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
+      ...{ personaCookieRaw: hop.personaCookieRaw, persona, login: s.effectivePersona },
+      ...{ url, isCrossOriginHop: hop.isCrossOriginHop, activeMethod: hop.activeMethod },
+    })
+    s.vaultCookies = vaultCookies
     // A session cookie is the server's handle on one identity. Two different personas presenting
     // the *same* login-minted session cookie are the same server session, so at most one of them
     // can be served its declared scope. Record it, withhold nothing (the credential is the
@@ -364,22 +347,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         `Persona scope mismatch: the credential for "${personaHandle}" is the session of another persona; no request was sent. Re-mint this persona's login before scanning.`,
       )
     }
-    const personaUpdatedAtMs = Math.max(
-      personaVaultUpdatedAtMs(persona),
-      s.effectivePersona.isolatedMintedAt,
-    )
     // DJ-RCP S2 (CE-6): a refreshed persona credential moves the jar incarnation before this hop's `atSend` read.
     if (jar) bumpJarOnPersonaDrift(this.lineageRegistry, jar, personaUpdatedAtMs)
-    const jarVaultRefreshedAtMs = jar?.vaultRefreshedAt ?? 0
-    const binding = mergeJarAndVaultCookieMaps({
-      jarCookieByName,
-      vaultCookies: s.vaultCookies,
-      supersedes: (entry, vaultVal) =>
-        !moreSpecificCookiePath(
-          vault.pathByName.get(entry.cookie.name) ?? '/',
-          entry.cookie.path,
-        ) && jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
-    })
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jarCookies) {
       const one = {

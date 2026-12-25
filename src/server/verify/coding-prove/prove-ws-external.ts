@@ -24,6 +24,7 @@ import {
   type GraphqlWsSubscriptionPlan,
 } from '../../boundary/transport/ws-broker.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { isStrictBase64 } from './prove-http-body.ts'
 import type { ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -38,6 +39,8 @@ export type CodingProveWsSend = (
   exchangeId: string,
   /** The round's session key (`RoundState.session`): its messages share the round's one egress judge. */
   round: string,
+  /** Who runs the round: the conversation rides the session jar of that worker's assignment, like its HTTP hops. */
+  caller: RuntimeRoundCaller,
 ) => Promise<BrokerWebsocketResult>
 
 /** Script / RPC facing WebSocket request (`kovo.ws(...)`, RPC `ws`). */

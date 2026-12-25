@@ -184,8 +184,8 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     switch (ws.kind) {
       case 'bound': {
         const inner = ws.send
-        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId, round) => {
-          const res = await inner(persona, req, quiesce, eventId, round)
+        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId, round, caller) => {
+          const res = await inner(persona, req, quiesce, eventId, round, caller)
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
           answered(persona, res.upgradeStatus, res.connected)
@@ -296,12 +296,14 @@ export const brokerRetestSessionEnd =
  */
 export function brokerRetestWebsocketPort(input: {
   readonly runId: string
+  /** The assignment the retest's HTTP hops present (`null`: none). */
+  readonly assignmentId: string | null
   readonly broker: Pick<RequestBroker, 'probeWebsocket'>
   readonly grant: Grant
   readonly factLog: HostFactLog
   readonly tenantOf: (persona: string) => string | null
 }): ProveWebsocketPort {
-  const { runId, broker, grant, factLog, tenantOf } = input
+  const { runId, assignmentId, broker, grant, factLog, tenantOf } = input
   const secrets = grant.secrets ?? []
   const clean = (text: string): string => {
     let out = text
@@ -337,7 +339,7 @@ export function brokerRetestWebsocketPort(input: {
           ...sent,
           custody: {
             kind: 'run',
-            ...{ runId, roundId: roundSessionBrokerHandle(round), lane: null },
+            ...{ runId, assignmentId, roundId: roundSessionBrokerHandle(round), lane: null },
             ...{ allowSessionDestructive: false, forkDial: null },
           },
           ...(actor ? { persona: actor } : {}),

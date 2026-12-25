@@ -15,6 +15,7 @@ import {
   stripSyntheticOperationFragment,
   SyntheticWireTargetError,
 } from '../protocol/wire-target.ts'
+import type { RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime-http.ts'
 import type { NamedSecret } from '../redact.ts'
 import { wsHostHooksOf, type WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
 import { isPersonaOwnedHeader, personaVaultHeaderNames } from './exchange-custody-helpers.ts'
@@ -27,6 +28,8 @@ export interface V9QuiesceHold {
 }
 export interface V9WebSocketRequest extends WsHostHooks {
   readonly runId: string
+  /** The assignment the round's HTTP hops present: it keys the session jar the conversation shares with them. */
+  readonly assignmentId: string
   /** The proof round's session key: the conversation is judged, and latched, with every other hop of that round. */
   readonly round: string
   readonly origin: string
@@ -60,6 +63,8 @@ export type V9WebSocketTransport = (
   exchangeId: string,
   /** The round's session key (`RoundState.session`): its messages share the round's one egress judge. */
   round: string,
+  /** Who runs the round: the conversation rides the session jar of that worker's assignment, like its HTTP hops. */
+  caller: RuntimeRoundCaller,
 ) => Promise<BrokerWebsocketResult>
 /** The broker's one WebSocket exchange entry (`RequestBroker.probeWebsocket`, over the live `BrokerWsSession`). */
 export interface V9WebSocketCapableBroker {
@@ -120,7 +125,8 @@ export async function executeV9BrokerWebSocket(
       ...wsHostHooksOf(req),
       custody: {
         kind: 'run',
-        ...{ runId: req.runId, roundId: roundSessionBrokerHandle(req.round), lane: null },
+        ...{ runId: req.runId, assignmentId: req.assignmentId },
+        ...{ roundId: roundSessionBrokerHandle(req.round), lane: null },
         ...{ allowSessionDestructive: false, forkDial: null },
       },
       secrets,

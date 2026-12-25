@@ -125,6 +125,7 @@ const grantOf = (origins: readonly string[]): Grant => ({
 const wsCustodyOf = (runId: string): BrokerWsCustody => ({
   kind: 'run',
   runId,
+  assignmentId: null,
   roundId: 'r1',
   lane: null,
   allowSessionDestructive: false,
@@ -168,7 +169,7 @@ async function openRun(t: TestContext, forkability: ForkabilityResolver) {
         ...{ origin: live.origin, pathAndQuery, timeoutMs: 1_500, maxFrames: 1 },
         custody: {
           ...{ kind: 'run', runId: RUN, roundId, lane: null },
-          ...{ allowSessionDestructive: false, forkDial },
+          ...{ assignmentId: null, allowSessionDestructive: false, forkDial },
         },
         ...over,
       },

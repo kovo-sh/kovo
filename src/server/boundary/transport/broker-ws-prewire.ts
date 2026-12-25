@@ -33,6 +33,8 @@ export type BrokerWsCustody =
   | {
       readonly kind: 'run'
       readonly runId: string
+      /** The assignment the round's HTTP hops present, which keys the session jar they share (`null`: none). */
+      readonly assignmentId: string | null
       /** The proof round the conversation belongs to (`null`: none). */
       readonly roundId: string | null
       readonly lane: PersonaLane | null
@@ -42,7 +44,10 @@ export type BrokerWsCustody =
     }
   | { readonly kind: 'grant' }
 
-type RunWsCustody = Omit<Extract<BrokerWsCustody, { readonly kind: 'run' }>, 'kind' | 'runId'>
+type RunWsCustody = Omit<
+  Extract<BrokerWsCustody, { readonly kind: 'run' }>,
+  'kind' | 'runId' | 'assignmentId'
+>
 
 const GRANT_CUSTODY: RunWsCustody = Object.freeze({
   roundId: null,
@@ -58,6 +63,8 @@ export const wsRoundCustodyOf = (custody: BrokerWsCustody): RunWsCustody =>
 interface BrokerWsHop {
   readonly runKey: string
   readonly personaHandle: string | null
+  /** The upgrade rides a login of its own round, never the shared persona session. */
+  readonly isolated: boolean
   readonly custody: RunWsCustody
   readonly url: URL
   readonly dial: EgressDialTarget
@@ -102,7 +109,7 @@ export async function admitBrokerWsHop(
       runKey: hop.runKey,
       handle: hop.personaHandle,
       lane: hop.custody.lane,
-      isolated: false,
+      isolated: hop.isolated,
       method,
       origin: url.origin,
       template: routeCircuitKey(url.origin, routeScopeForHop(method, url.pathname, {})),

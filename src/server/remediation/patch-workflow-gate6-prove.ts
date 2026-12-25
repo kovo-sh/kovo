@@ -141,7 +141,7 @@ export function gate6ProveRetestDeps(input: {
     sendWebsocket: recording.websocket(
       brokerRetestWebsocketPort({
         ...{ runId: input.runId, broker: input.broker, grant: input.grant },
-        ...{ factLog, tenantOf },
+        ...{ factLog, tenantOf, assignmentId: scope.assignmentId ?? null },
       }),
     ),
     // The unpatched control round itself; the patched round binds its reproduction (`runProveScriptGate6Trial`).
