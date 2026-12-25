@@ -24,6 +24,7 @@ import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../src/server/engine/coding-
 import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveRealmDts } from '../../src/server/verify/coding-prove/prove-realm-dts.ts'
 import type { GraderFailure, GraderFailures, GraderInput } from '../lib/flash-dx-eval-spec.mts'
+import { isTransparentExpressionWrapper } from '../lib/ts-unwrap-expression.mts'
 import { legacyDialectsIn } from '../static-invariants/no-legacy-sdk-dialect-in-docs.mts'
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -159,6 +160,7 @@ const SLOTS: ReadonlySet<string> = new Set(['owner', 'outsider', 'peer', 'admin'
 /** One request in host order: the resolved source text of its arguments (helper parameters and constants folded in). */
 interface SentRequest {
   readonly text: string
+  /** By the method the request states, never by a verb elsewhere in `text`. */
   readonly write: boolean
 }
 
@@ -249,9 +251,10 @@ const MATRIX: readonly ErgoScenario[] = [
       if (!opensJar) return 'no kovo.jar() is opened'
       if (!requests.some(r => r.write && r.text.includes('/guest/start')))
         return 'the guest session is never started'
-      return requests.some(r => !r.write && r.text.includes('/guest/cart'))
-        ? null
-        : 'the cart is never read'
+      // The 303's own `Location` is the cart, so a script may read it there without naming the path.
+      const readsCart = (text: string): boolean =>
+        text.includes('/guest/cart') || HAND_WALKED.test(text)
+      return requests.some(r => !r.write && readsCart(r.text)) ? null : 'the cart is never read'
     },
   },
   {
@@ -414,8 +417,14 @@ function sdkRefusals(arm: SdkArm, code: string): string[] {
 // Grader: the script's requests in host order
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Parameter name -> argument text of the helper calls being walked. */
-type Env = ReadonlyMap<string, string>
+/** A helper call's argument: its resolved text, and the expression itself in its caller's scope. */
+interface Bound {
+  readonly text: string
+  readonly node: ts.Expression
+  readonly env: Env
+}
+/** Parameter name -> argument of the helper calls being walked. */
+type Env = ReadonlyMap<string, Bound>
 type LocalFunction =
   | ts.ArrowFunction
   | ts.FunctionExpression
@@ -423,6 +432,8 @@ type LocalFunction =
   | ts.MethodDeclaration
 
 const WRITE = /\b(?:POST|PUT|PATCH|DELETE)\b/
+/** The `'METHOD /path'` url form (or a bare verb argument): the verb opens the literal. */
+const WRITE_URL = /^['"`](?:POST|PUT|PATCH|DELETE)\b/
 /** `kovo.prove` slots in the order the host runs them (`observe` runs on both sides of the probe). */
 const HOST_ORDER = ['setup', 'control', 'before', 'observe', 'probe', 'after', 'observe'] as const
 
@@ -465,7 +476,7 @@ export function scriptFactsOf(code: string): ScriptFacts {
       if (ts.isIdentifier(n) && !isName && !open.has(n.text)) {
         const bound = env.get(n.text)
         const inner = new Set([...open, n.text])
-        if (bound !== undefined) parts.push(bound)
+        if (bound !== undefined) parts.push(bound.text)
         else
           for (const value of constants.get(n.text) ?? []) parts.push(resolved(value, env, inner))
       }
@@ -474,6 +485,45 @@ export function scriptFactsOf(code: string): ScriptFacts {
     visit(node)
     return parts.join(' ')
   }
+
+  /** The expressions `node` may stand for: names, wrappers and conditionals followed, each in its own scope. */
+  const valuesOf = (
+    node: ts.Expression,
+    env: Env,
+    seen: ReadonlySet<ts.Node> = new Set(),
+  ): (readonly [ts.Expression, Env])[] => {
+    if (seen.has(node)) return []
+    const from = new Set([...seen, node])
+    if (isTransparentExpressionWrapper(node)) return valuesOf(node.expression, env, from)
+    if (ts.isConditionalExpression(node))
+      return [node.whenTrue, node.whenFalse].flatMap(n => valuesOf(n, env, from))
+    if (!ts.isIdentifier(node)) return [[node, env]]
+    const bound = env.get(node.text)
+    if (bound !== undefined) return valuesOf(bound.node, bound.env, from)
+    const given = constants.get(node.text)
+    return given === undefined ? [[node, env]] : given.flatMap(n => valuesOf(n, env, from))
+  }
+  /** An init states a write in its `method` (its own or a spread one); one built by a call, in that call's text. */
+  const initWrites = (init: ts.Expression, scope: Env): boolean =>
+    valuesOf(init, scope).some(([value, env]) => {
+      if (!ts.isObjectLiteralExpression(value)) return WRITE.test(resolved(value, env))
+      return value.properties.some(p => {
+        if (ts.isSpreadAssignment(p)) return initWrites(p.expression, env)
+        if (p.name === undefined || !/^['"]?method['"]?$/.test(p.name.getText(sf))) return false
+        if (ts.isShorthandPropertyAssignment(p)) return WRITE.test(resolved(p.name, env))
+        return ts.isPropertyAssignment(p) && WRITE.test(resolved(p.initializer, env))
+      })
+    })
+  /** Whether a sender call states a write; the arguments up to `urlAt` are the user and the url (or a request object). */
+  const statesWrite = (args: readonly ts.Expression[], urlAt: number, env: Env): boolean =>
+    args.some((arg, i) => {
+      if (i > urlAt) return initWrites(arg, env)
+      return valuesOf(arg, env).some(([value, scope]) =>
+        ts.isObjectLiteralExpression(value)
+          ? initWrites(value, scope)
+          : WRITE_URL.test(value.getText(sf)),
+      )
+    })
 
   const requests: SentRequest[] = []
   const texts = { prove: '', bind: '', mint: '' }
@@ -488,7 +538,8 @@ export function scriptFactsOf(code: string): ScriptFacts {
     const inner = new Map(env)
     fn.parameters.forEach((p, i) => {
       const arg = args[i]
-      if (ts.isIdentifier(p.name) && arg !== undefined) inner.set(p.name.text, resolved(arg, env))
+      if (ts.isIdentifier(p.name) && arg !== undefined)
+        inner.set(p.name.text, { text: resolved(arg, env), node: arg, env })
     })
     active.add(fn)
     walk(fn.body, inner)
@@ -539,7 +590,10 @@ export function scriptFactsOf(code: string): ScriptFacts {
     )
       personaRefs.push(first.text)
     if (callee.endsWith('.fetch') || callee === 'kovo.http')
-      requests.push({ text: argText, write: WRITE.test(argText) })
+      requests.push({
+        text: argText,
+        write: statesWrite(n.arguments, callee === 'kovo.http' ? 1 : 0, env),
+      })
   }
   walk(sf, new Map())
   // Mints are read wherever they are written: a mint inside a constant or a request body counts once either way.
