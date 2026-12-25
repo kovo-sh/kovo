@@ -302,8 +302,12 @@ export async function openCrossSiteBrowserSession(
     const browserContextId = randomUUID()
     // No persona custody compares this read's cookie values: the witness hashes them under a key nobody keeps.
     const valueKey = randomBytes(32)
-    const bus = await attachCdpWitnessBus(context, page, browserContextId, v =>
-      crossSiteCookieHmac(valueKey, v),
+    const bus = await attachCdpWitnessBus(
+      context,
+      page,
+      browserContextId,
+      v => crossSiteCookieHmac(valueKey, v),
+      [],
     )
     const witness = await attachCrossSiteCdpWitness(bus, { kind: 'unarmed' })
     req.signal.throwIfAborted()

@@ -3,48 +3,20 @@
  *
  * Completed `CaptureSnapshot` secrets stay in a process-local, TTL-bounded, single-use escrow so raw
  * cookies, localStorage values, and Authorization headers never leave the server during interactive login
- * capture. The facade keeps the exported TTL/size tunables, the constant-time token comparison, and the
- * guarded `startInteractiveLoginCapture` entry point, and binds them here once at load through
- * {@link bindCaptureEscrowHost}.
+ * capture. TTLs and sizes are `INTERACTIVE_CAPTURE_BUDGET`.
  */
 import { randomBytes } from 'node:crypto'
+import { INTERACTIVE_CAPTURE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import type { CaptureSnapshot } from '../custody/vault.ts'
 import type { StartInteractiveCaptureOptions } from './browser-session-auth.ts'
+import { startInteractiveLoginCapture } from './browser-session-auth-capture.ts'
 import { summarizeCapture } from './browser-session-auth-interactive.ts'
 import type {
   EscrowedCapture,
   InteractiveCaptureMetadata,
   InteractiveLoginCaptureSession,
 } from './browser-session-auth-types.ts'
-
-/** Facade-owned tunables and guards the escrow and capture registry read at call time. */
-export interface CaptureEscrowHost {
-  readonly DEFAULT_CAPTURE_ESCROW_TTL_MS: number
-  readonly MAX_CAPTURE_ESCROW_TTL_MS: number
-  readonly MAX_CAPTURE_ESCROW_ENTRIES: number
-  readonly CAPTURE_TOKEN_PREFIX: string
-  readonly MAX_CONCURRENT_CAPTURES: number
-  readonly constantTimeStringEqual: (a: string, b: string) => boolean
-  readonly startInteractiveLoginCapture: (
-    options: StartInteractiveCaptureOptions,
-  ) => Promise<InteractiveLoginCaptureSession>
-}
-
-let boundCaptureEscrowHost: CaptureEscrowHost | undefined
-
-/** Bound exactly once by the `browser-session-auth.ts` facade at module load. */
-export function bindCaptureEscrowHost(host: CaptureEscrowHost): void {
-  boundCaptureEscrowHost = host
-}
-
-function captureEscrowHost(): CaptureEscrowHost {
-  if (!boundCaptureEscrowHost) {
-    throw new Error(
-      'Capture escrow host is not bound; import it through boundary/auth/browser-session-auth.ts.',
-    )
-  }
-  return boundCaptureEscrowHost
-}
 
 interface CaptureEscrowRecord {
   readonly projectId: string
@@ -67,16 +39,12 @@ export class CaptureEscrowStore {
   private readonly now: () => number
 
   constructor(options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {}) {
-    const { MAX_CAPTURE_ESCROW_TTL_MS, DEFAULT_CAPTURE_ESCROW_TTL_MS, MAX_CAPTURE_ESCROW_ENTRIES } =
-      captureEscrowHost()
+    const { escrowTtlMs, maxEscrowEntries } = INTERACTIVE_CAPTURE_BUDGET
     this.defaultTtlMs = Math.max(
       1_000,
-      Math.min(
-        MAX_CAPTURE_ESCROW_TTL_MS,
-        Math.floor(options.ttlMs ?? DEFAULT_CAPTURE_ESCROW_TTL_MS),
-      ),
+      Math.min(escrowTtlMs, Math.floor(options.ttlMs ?? escrowTtlMs)),
     )
-    this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? MAX_CAPTURE_ESCROW_ENTRIES))
+    this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? maxEscrowEntries))
     this.now = options.now ?? Date.now
   }
 
@@ -116,7 +84,6 @@ export class CaptureEscrowStore {
     metadata?: Partial<InteractiveCaptureMetadata>
     ttlMs?: number
   }): EscrowedCapture {
-    const { MAX_CAPTURE_ESCROW_TTL_MS, CAPTURE_TOKEN_PREFIX } = captureEscrowHost()
     const projectId = params.projectId.trim()
     if (!projectId) {
       throw new Error('projectId is required to escrow a captured browser session.')
@@ -130,11 +97,14 @@ export class CaptureEscrowStore {
 
     const ttlMs = Math.max(
       1_000,
-      Math.min(MAX_CAPTURE_ESCROW_TTL_MS, Math.floor(params.ttlMs ?? this.defaultTtlMs)),
+      Math.min(
+        INTERACTIVE_CAPTURE_BUDGET.escrowTtlMs,
+        Math.floor(params.ttlMs ?? this.defaultTtlMs),
+      ),
     )
     const createdAt = this.now()
     const expiresAt = createdAt + ttlMs
-    const captureToken = `${CAPTURE_TOKEN_PREFIX}${randomBytes(32).toString('hex')}`
+    const captureToken = `cap_tok_${randomBytes(32).toString('hex')}`
     const timer = setTimeout(() => {
       this.deleteKey(captureToken)
     }, ttlMs)
@@ -169,7 +139,6 @@ export class CaptureEscrowStore {
     captureToken: string,
     projectId: string,
   ): { bundle: CaptureSnapshot; metadata: InteractiveCaptureMetadata } {
-    const { constantTimeStringEqual } = captureEscrowHost()
     this.pruneExpired()
     const token = captureToken.trim()
     const requestedProjectId = projectId.trim()
@@ -229,8 +198,10 @@ export class BrowserCaptureManager {
   readonly escrow: CaptureEscrowStore
 
   constructor(options: { maxConcurrent?: number; escrow?: CaptureEscrowStore } = {}) {
-    const { MAX_CONCURRENT_CAPTURES } = captureEscrowHost()
-    this.maxConcurrent = Math.max(1, options.maxConcurrent ?? MAX_CONCURRENT_CAPTURES)
+    this.maxConcurrent = Math.max(
+      1,
+      options.maxConcurrent ?? INTERACTIVE_CAPTURE_BUDGET.maxConcurrentCaptures,
+    )
     this.escrow = options.escrow ?? getCaptureEscrowStore()
   }
 
@@ -248,7 +219,6 @@ export class BrowserCaptureManager {
   async startCapture(
     options: Omit<StartInteractiveCaptureOptions, 'onClosed'>,
   ): Promise<InteractiveLoginCaptureSession> {
-    const { startInteractiveLoginCapture } = captureEscrowHost()
     this.pruneInactive()
     if (this.sessions.size + this.pendingStarts >= this.maxConcurrent) {
       throw new Error(

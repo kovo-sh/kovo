@@ -429,14 +429,15 @@ export interface ProveFetchWebRealm {
   ) => { Headers: unknown }
 }
 
-/** Compile the realm fetch pieces once per realm (before any script runs). */
+/** Compiled once per process: a `Script` holds no realm state, each round realm evaluates it afresh. */
+const REALM_FETCH_WEB = new Script(REALM_FETCH_WEB_SOURCE, {
+  filename: 'kovo-sandbox-fetch-web.js',
+})
+
+/** Evaluate the realm fetch pieces once per realm (before any script runs). */
 export function installProveFetchWebRealm(sandbox: Context): ProveFetchWebRealm {
   const bridge: Record<string, unknown> = {}
-  const web = (
-    new Script(REALM_FETCH_WEB_SOURCE, { filename: 'kovo-sandbox-fetch-web.js' }).runInContext(
-      sandbox,
-    ) as (b: object) => RealmFetchWeb
-  )(bridge)
+  const web = (REALM_FETCH_WEB.runInContext(sandbox) as (b: object) => RealmFetchWeb)(bridge)
   return {
     markerToRealm: (v, toRealm, wrapFn) => {
       if (v instanceof ProveResponseBody) {

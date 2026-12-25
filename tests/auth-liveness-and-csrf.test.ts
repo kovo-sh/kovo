@@ -8,6 +8,8 @@
  *   credential observed on one origin never binds to a sibling origin.
  * - `revokePersona` fails closed synchronously.
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { test } from 'node:test'
@@ -27,7 +29,10 @@ import {
   type LivenessProbeResult,
 } from '../src/server/boundary/auth/session-liveness.ts'
 import { isPersonaRevoked, personaRevocationEpoch, revokePersona } from '../src/server/boundary/custody/vault.ts'
-import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike, PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
+import type {
+  BrowserSessionChromiumLaunchOptions,
+  PlaywrightStorageState,
+} from '../src/server/boundary/auth/browser-session-auth.ts'
 import { startInteractiveLoginCapture } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { calibrationForRequest, detectSessionExpiry } from '../src/server/boundary/auth/session-liveness.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
@@ -126,7 +131,7 @@ function mockBrowser(nav: {
   html: string
   onSettle?: (navigate: (url: string) => void) => void
 }, onGoto?: (fire: (url: string, headers: Record<string, string>) => void) => void, returnedState?: PlaywrightStorageState) {
-  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => ({
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<AuthBrowserDriver> => asAuthBrowserDriver({
     async newContext(ctxOpts) {
       let listener: ((req: unknown) => void) | undefined
       let frameListener: ((frame: unknown) => void) | undefined
@@ -145,14 +150,13 @@ function mockBrowser(nav: {
           void url
           const response = responseFor(currentUrl)
           responseListener?.(response)
-          return response
-        },
-        async waitForLoadState() {
-          nav.onSettle?.(url => {
+          // While the refresh waits for the page to fall silent.
+          setTimeout(() => nav.onSettle?.(url => {
             currentUrl = url
             responseListener?.(responseFor(url))
             frameListener?.(frame)
-          })
+          }), 20)
+          return response
         },
         async waitForTimeout() {},
         url: () => currentUrl,
@@ -273,7 +277,7 @@ test('interactive capture produces an exact-route calibration used by scoped ref
     projectId: 'calibration-capture',
     targetOrigin: APP,
     resolveHost: async () => ['93.184.216.34'],
-    launchBrowser: async () => ({
+    launchBrowser: async () => asAuthBrowserDriver({
       async newContext() {
         let current = ''
         let onResponse: ((value: unknown) => void) | undefined
@@ -298,7 +302,6 @@ test('interactive capture produces an exact-route calibration used by scoped ref
               on(event, callback) {
                 if (event === 'response') onResponse = callback
               },
-              async content() { return '<html><body>Hydrated document</body></html>' },
               async waitForTimeout() {},
               async close() {},
             }

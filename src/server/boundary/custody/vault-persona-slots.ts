@@ -8,6 +8,7 @@
  * A slot the record does not hold is `null` (the caller fails closed); the value never leaves host custody except as a
  * wire substitution on the persona's own origins (`personaVaultOrigins`).
  */
+import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isBrowserSessionConfig } from './vault-types.ts'
 import type { ResolvedPersona } from './vault-types.ts'
@@ -67,4 +68,28 @@ export function personaVaultOrigins(
     .filter((o): o is string => o !== null)
   const approved = new Set(runOrigins.map(originOf).filter((o): o is string => o !== null))
   return new Set(declared.filter(o => approved.has(o)))
+}
+
+/** Where a persona can sign in: in whatever universe its round runs in, or on the live target alone. */
+export type PersonaLoginUniverse = 'round_universe' | 'canonical_only'
+
+/**
+ * Whether a lab fork can serve `persona`'s login (`ForkPersonaAuthManager`). A fork serves the target's one origin and
+ * none of the lab's outside parties, so a login by mailed link or code, through a sign-in provider, by refreshing a
+ * captured browser session, or with any step or liveness read on another origin is `canonical_only`.
+ */
+export function personaLoginUniverseOf(
+  { authKind, loginConfig: config, originAllowlist, livenessCalibration }: ResolvedPersona,
+  targetOrigin: string,
+): PersonaLoginUniverse {
+  if (authKind !== 'login' || !config) return 'round_universe'
+  const livenessUrl = config.verifyPath ? config.verifyOrigin : livenessCalibration?.url
+  const target = originOf(targetOrigin)
+  const offTarget = [originAllowlist[0], config.loginUrl, config.csrfPrefetchUrl, livenessUrl].some(
+    url => url !== undefined && originOf(url) !== target,
+  )
+  if (offTarget) return 'canonical_only'
+  if (canonicalPersonaLoginAdapter(config.adapter) !== 'browser_session') return 'round_universe'
+  const outsideParty = config.signInVia !== undefined || (config.idpOrigins ?? []).length > 0
+  return outsideParty || isBrowserSessionConfig(config) ? 'canonical_only' : 'round_universe'
 }

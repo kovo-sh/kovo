@@ -41,6 +41,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { decodeJwtClaims } from '../../boundary/auth/auth-credential-codec.ts'
+import type { PersonaLoginUniverse } from '../../boundary/custody/vault-persona-slots.ts'
 import type { JarCookieEntry } from '../../boundary/transport/broker-jar.ts'
 import { parseSetCookieHeaderEntries } from '../../boundary/transport/broker-jar-cookies.ts'
 import {
@@ -173,6 +174,8 @@ export type ProveCredentialVaultPort =
         /** The lab fork the login signs in to (`null`: the live target): the universe its generation's hops dial. */
         forkDial: RuntimeForkDial | null,
       ) => Promise<PersonaLoginOutcome>
+      /** `canonical_only`: no lab fork can serve this persona's login, so its round must run on the live target. */
+      readonly personaLoginUniverse: (persona: string) => PersonaLoginUniverse
       readonly personaLoginOrigins: AuthHandshakePort['personaLoginOrigins']
       readonly vaultSecret: AuthHandshakePort['vaultSecret']
       readonly stepUpFactorCode: AuthHandshakePort['stepUpFactorCode']

@@ -10,6 +10,9 @@
  *   so it never stands in for raw lines.
  * - ExtraInfo announcements: only responses announce theirs (`redirectHasExtraInfo` / `hasExtraInfo`). Chromium reports
  *   `false` for some fetches that did reach the network, so a hop whose request ExtraInfo arrived expects one too.
+ * - Failed loads: `Network.loadingFailed` says what the page got, not what the target did (a fetch CORS keeps the page
+ *   from reading was still sent and answered). A hop with both raw header records seals, marked `loadFailed`, with its
+ *   body unread; one blocked before dispatch, or never answered, lacks a record and stays unsealed.
  *
  * Custody: cookie values are HMAC'd at receipt (`Cookie` / `Set-Cookie` lines keep names and attributes). The proxy
  * hop's own `Proxy-*` lines never reach the target and are not recorded.
@@ -488,10 +491,8 @@ export class CdpWireLedger {
       response?.kind === 'raw' ? response.info : null,
     ]
     const doneAt = hop?.done ?? hop?.answeredAt ?? null
-    const failed = chain.end === 'failed' && hop === chain.hops.at(-1)
     const complete =
       this.overflowedAt === null &&
-      !failed &&
       hop !== null &&
       hop.url !== null &&
       hop.method !== null &&
@@ -507,6 +508,7 @@ export class CdpWireLedger {
       blockedCookies: sentInfo?.blocked ?? [],
       exchange: {
         sealed: complete,
+        loadFailed: chain.end === 'failed' && hop !== null && hop === chain.hops.at(-1),
         browserContextId: this.browserContextId,
         frameId: hop?.frameId ?? null,
         initiatorOrigin: hop?.initiatorOrigin ?? '',

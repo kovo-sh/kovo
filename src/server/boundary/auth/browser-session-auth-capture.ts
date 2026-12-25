@@ -1,25 +1,27 @@
 /**
  * Interactive login capture runner (embedded CDP screencast): owns the per-session Chromium lifecycle,
  * live frame/URL stream, operator input forwarding, and storage snapshot. Every proxy, context route,
- * and operator navigation is admitted through the facade-owned {@link InteractiveCaptureHost}
- * guards (split from `browser-session-auth.ts`).
+ * and operator navigation is admitted by the capture's live policy cell (`auth-browser-session.ts`).
  */
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from './auth-browser-driver.ts'
 import { randomBytes } from 'node:crypto'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
-import {
-  buildPlaywrightChromiumLaunchOptions,
-  newHardenedBrowserContext,
-} from '../browser/launch.ts'
 import { decodeCapture, normalizePlaywrightStorageState } from '../custody/vault.ts'
 import { readContextStorageState } from './context-storage-state.ts'
 import type { CaptureSnapshot, PlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
-import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway.ts'
-import type {
-  InteractiveCaptureHost,
-  StartInteractiveCaptureOptions,
-} from './browser-session-auth.ts'
+import {
+  INTERACTIVE_CAPTURE_BUDGET,
+  SESSION_LIVENESS_BUDGET,
+} from '../../core/budgets/run-safety-budgets-auth.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { browserSessionPorts, openAuthBrowserSession } from './auth-browser-session.ts'
+import type { AuthBrowserSession } from './auth-browser-session.ts'
+import type { StartInteractiveCaptureOptions } from './browser-session-auth.ts'
 import {
   dispatchCaptureKeyInput,
   dispatchCaptureMouseInput,
@@ -27,26 +29,25 @@ import {
 import type {
   CaptureKeyInput,
   CaptureMouseInput,
-  PlaywrightCdpSessionLike,
+  CaptureCdpSession,
 } from './browser-session-auth-capture-input.ts'
 import {
   assertNoSessionLostToSecureCookie,
+  classifyInteractiveCapturedOrigins,
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
+  keepVerifyOriginStorage,
 } from './browser-session-auth-interactive.ts'
-import { resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import { admitBrowserHttpUrl, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthPolicyCell } from './auth-loopback-proxy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { buildObservedHeaderMaps, createAuthWireObserver } from './auth-wire-observer.ts'
-import type { AuthWireObservation, AuthWireObserver } from './auth-wire-observer.ts'
+import type { AuthWireObservation } from './auth-wire-observer.ts'
 import type {
   CaptureSessionState,
   CaptureStreamEvent,
   InteractiveCaptureMetadata,
   InteractiveLoginCaptureSession,
-  PlaywrightBrowserLike,
-  PlaywrightContextLike,
-  PlaywrightPageLike,
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
 import { fingerprintLoginShell } from './session-liveness.ts'
@@ -56,19 +57,12 @@ import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
 
 /** Normalized capture geometry/TTL resolved by `startInteractiveLoginCapture` from its options + defaults. */
-export interface InteractiveCaptureGeometry {
+interface InteractiveCaptureGeometry {
   readonly allowLocalLab: boolean
   readonly targetUrl: URL
   readonly viewport: { width: number; height: number }
   readonly jpegQuality: number
   readonly ttlMs: number
-}
-
-interface InteractiveCaptureResources {
-  readonly proxy: EgressLoopbackProxy
-  readonly browser: PlaywrightBrowserLike
-  readonly context: PlaywrightContextLike
-  readonly page: PlaywrightPageLike
 }
 
 function createVisitedUrlRecorder(
@@ -88,50 +82,9 @@ function createVisitedUrlRecorder(
   }
 }
 
-async function openInteractiveCaptureResources(
-  host: InteractiveCaptureHost,
-  options: StartInteractiveCaptureOptions,
-  geometry: InteractiveCaptureGeometry,
-  cell: AuthPolicyCell,
-  observer: AuthWireObserver,
-): Promise<InteractiveCaptureResources> {
-  const { viewport } = geometry
-  let proxy: EgressLoopbackProxy | undefined
-  let browser: PlaywrightBrowserLike | undefined
-  let context: PlaywrightContextLike | undefined
-  let page: PlaywrightPageLike | undefined
-
-  const launch = options.launchBrowser ?? host.launchDefaultBrowserSessionChromium
-  try {
-    proxy = await host.createAuthBrowserProxy(cell, {
-      resolveHost: options.resolveHost,
-      timeoutMs: undefined,
-    })
-    browser = await launch(buildPlaywrightChromiumLaunchOptions())
-    context = await newHardenedBrowserContext(browser, {
-      viewport,
-      ignoreHTTPSErrors: false,
-      javaScriptEnabled: true,
-      bypassCSP: false,
-      serviceWorkers: 'block',
-      proxy: proxy.proxyConfig,
-    })
-    await host.installAuthContextGuards(context, cell)
-    page = await context.newPage()
-    observer.attach(page)
-    return { proxy, browser, context, page }
-  } catch (err) {
-    await page?.close().catch(() => undefined)
-    await context?.close().catch(() => undefined)
-    await browser?.close().catch(() => undefined)
-    await proxy?.close().catch(() => undefined)
-    throw err
-  }
-}
-
 async function closeInteractiveCaptureResources(
-  cdp: PlaywrightCdpSessionLike | undefined,
-  { proxy, browser, context, page }: InteractiveCaptureResources,
+  cdp: CaptureCdpSession | undefined,
+  session: AuthBrowserSession,
 ): Promise<void> {
   try {
     await cdp?.send('Page.stopScreencast').catch(() => undefined)
@@ -143,10 +96,7 @@ async function closeInteractiveCaptureResources(
   } catch {
     /* ignore */
   }
-  await page.close().catch(() => undefined)
-  await context.close().catch(() => undefined)
-  await browser.close().catch(() => undefined)
-  await proxy.close().catch(() => undefined)
+  await session.close()
 }
 
 function buildScreencastFrame(
@@ -228,7 +178,7 @@ function buildCapturedBrowserBundle(
 const CAPTURE_NAVIGATION_OPTIONS = { waitUntil: 'domcontentloaded', timeout: 15_000 } as const
 
 async function pairedCaptureCalibration(
-  page: PlaywrightPageLike,
+  page: AuthBrowserPage,
   verifyUrl: string,
   anonymous: { status: number; fingerprint: string | null } | undefined,
   latestDocument: BrowserDocumentResponse | undefined,
@@ -285,14 +235,14 @@ function createCaptureEmitter() {
 
 /** Opens the CDP screencast; `bindSession` receives the CDP session as soon as it exists. */
 async function openInteractiveScreencast(
-  context: PlaywrightContextLike,
-  page: PlaywrightPageLike,
+  context: AuthBrowserContext,
+  page: AuthBrowserPage,
   geometry: InteractiveCaptureGeometry,
-  bindSession: (cdp: PlaywrightCdpSessionLike) => void,
+  bindSession: (cdp: CaptureCdpSession) => void,
   onFrameData: (payload: Record<string, unknown>, data: string) => void,
 ): Promise<void> {
   if (typeof context.newCDPSession !== 'function') return
-  let cdp: PlaywrightCdpSessionLike | undefined
+  let cdp: CaptureCdpSession | undefined
   try {
     cdp = await context.newCDPSession(page)
     bindSession(cdp)
@@ -324,9 +274,33 @@ function interactiveNavigationFailureMessage(err: unknown, url: string): string 
     : formatInteractiveNavigationError(err, url)
 }
 
-/** Runs one interactive capture session (see `startInteractiveLoginCapture` for the security contract). */
-export async function runInteractiveLoginCapture(
-  host: InteractiveCaptureHost,
+/**
+ * Start a single-use, TTL-bounded interactive Chromium login capture session.
+ * Human-driven interactive sign-in allows public HTTPS navigation & subresources (SSO providers,
+ * Clerk JS, Turnstile, CDNs, `www.` redirects) while STILL routing 100% through
+ * `EgressGateway.createLoopbackProxy` to enforce SSRF/private-IP/metadata/loopback protection
+ * (`allowLocalLab` required for loopback) and keeping `chromiumSandbox: true` + `serviceWorkers: 'block'`.
+ */
+export async function startInteractiveLoginCapture(
+  options: StartInteractiveCaptureOptions,
+): Promise<InteractiveLoginCaptureSession> {
+  const clamp = (value: number, min: number, max: number): number =>
+    Math.max(min, Math.min(max, Math.floor(value)))
+  const { viewport, captureTtlMs, screencastJpegQuality } = INTERACTIVE_CAPTURE_BUDGET
+  const allowLocalLab = Boolean(options.allowLocalLab)
+  return await runInteractiveLoginCapture(options, {
+    allowLocalLab,
+    targetUrl: admitBrowserHttpUrl(options.targetOrigin, allowLocalLab, 'targetOrigin'),
+    viewport: {
+      width: clamp(options.viewport?.width ?? viewport.width, 320, 1920),
+      height: clamp(options.viewport?.height ?? viewport.height, 240, 1200),
+    },
+    jpegQuality: clamp(options.jpegQuality ?? screencastJpegQuality, 25, 95),
+    ttlMs: clamp(options.ttlMs ?? captureTtlMs, 1_000, captureTtlMs),
+  })
+}
+
+async function runInteractiveLoginCapture(
   options: StartInteractiveCaptureOptions,
   geometry: InteractiveCaptureGeometry,
 ): Promise<InteractiveLoginCaptureSession> {
@@ -361,9 +335,19 @@ export async function runInteractiveLoginCapture(
     publicHeaders: [],
   })
 
-  const resources = await openInteractiveCaptureResources(host, options, geometry, cell, observer)
-  const { context, page } = resources
-  let cdp: PlaywrightCdpSessionLike | undefined
+  const browserSession = await openAuthBrowserSession({
+    ...browserSessionPorts({
+      cell,
+      launchBrowser: options.launchBrowser,
+      resolveHost: options.resolveHost,
+      timeoutMs: undefined,
+    }),
+    ...{ policy: cell.current, extraHosts: [], contextOptions: { viewport }, observer },
+    // The operator ends a capture (`dispose`), and a person needs no quiet window.
+    ...{ timers: liveHostRuntime, signal: undefined },
+  })
+  const { context, page } = browserSession
+  let cdp: CaptureCdpSession | undefined
 
   let state: CaptureSessionState = 'active'
   let latestFrame: ScreencastFrame | null = null
@@ -383,7 +367,7 @@ export async function runInteractiveLoginCapture(
     listeners.clear()
     options.onClosed?.(id, state)
 
-    disposing = closeInteractiveCaptureResources(cdp, resources)
+    disposing = closeInteractiveCaptureResources(cdp, browserSession)
     await disposing
   }
 
@@ -417,7 +401,7 @@ export async function runInteractiveLoginCapture(
     }
   })
 
-  const bindCdpSession = (session: PlaywrightCdpSessionLike) => {
+  const bindCdpSession = (session: CaptureCdpSession) => {
     cdp = session
   }
   await openInteractiveScreencast(context, page, geometry, bindCdpSession, (payload, data) => {
@@ -477,7 +461,7 @@ export async function runInteractiveLoginCapture(
   ): InteractiveCaptureMetadata => {
     const current = state === 'active' && page ? page.url() || lastKnownUrl : lastKnownUrl
     recordVisitedUrl(current)
-    return host.classifyInteractiveCapturedOrigins({
+    return classifyInteractiveCapturedOrigins({
       targetOrigin: targetUrl.origin,
       initialAllowedOrigins,
       finalUrl: current,
@@ -603,7 +587,7 @@ export async function runInteractiveLoginCapture(
             ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, capturedDocument)
             : undefined
         const bundle = buildCapturedBrowserBundle(
-          storageState,
+          keepVerifyOriginStorage(storageState, meta.verifyOrigin),
           meta,
           observer.snapshot().headersByOrigin,
           custodyManifest,

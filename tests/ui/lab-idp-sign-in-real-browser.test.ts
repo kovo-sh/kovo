@@ -4,6 +4,7 @@
  * Kovo's fake provider, the browser proves the persona there without sending its password, and the app's own server
  * exchanges the code through the same gate and links the account by email.
  */
+import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -20,7 +21,6 @@ import {
   launchDefaultChromium,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
-import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
@@ -31,7 +31,7 @@ import { withEnv } from '../helpers/with-env.ts'
 const ADA = { email: 'ada@app-a.test', password: 'real-idp-pass-ada-7c1' }
 const MALLORY = { email: 'mallory@app-b.test', password: 'real-idp-pass-mal-9d2' }
 const chromiumGap = await launchDefaultChromium(undefined, {
-  launch: async options => (await chromium.launch(options)) as unknown as PlaywrightFormBrowserLike,
+  launch: async options => (await chromium.launch(options)) as unknown as AuthBrowserDriver,
 }).then(
   async browser => {
     await browser.close()

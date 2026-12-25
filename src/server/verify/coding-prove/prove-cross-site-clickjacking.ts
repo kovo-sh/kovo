@@ -93,7 +93,8 @@ const hitFrameOf = (click: CrossSiteDispatchedClick | undefined): string | null 
 
 /**
  * The ONE target-origin document load into `frameId` that completed before `click` was sent (redirect hops excluded).
- * Zero or several such loads return `null` (fail closed: the displayed document is never guessed).
+ * Zero or several such loads return `null` (fail closed: the displayed document is never guessed). A load Chromium
+ * failed (framing or embedder policy refusal, cut body) was answered but never displayed whole: it is unsealed here.
  */
 function framedDocumentBefore(
   session: CrossSiteOriginPageSession,
@@ -111,7 +112,7 @@ function framedDocumentBefore(
   if (loads.length !== 1) return null
   const ex = loads[0]!.exchange
   return {
-    sealed: ex.sealed,
+    sealed: ex.sealed && !ex.loadFailed,
     frameId,
     url: ex.url,
     status: ex.status,

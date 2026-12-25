@@ -1,17 +1,10 @@
 /**
- * The process behind the lab's `docker` CLI shim (`sealed-egress-lab.ts:dockerShim` puts a `docker` on `PATH` that execs
- * this file): answers the read-only engine commands from a topology state file, in the engine's own output shapes, after
- * logging the argv and applying the armed fault. Any command, flag, filter or template it does not model exits non-zero
- * with a message, so a test can never read an invented answer (a trial `run` / `create` is refused and stays in the log).
- *
- *   node sealed-egress-docker-shim.ts <state dir> <docker argv...>
+ * The engine behind the lab's `docker` CLI shim (`sealed-egress-lab.ts:dockerShim` puts a real `docker` executable on
+ * `PATH` that asks it over a unix socket): answers the read-only engine commands from a topology, in the engine's own
+ * output shapes, after applying the armed fault. Any command, flag, filter or template it does not model exits non-zero
+ * with a message, so a test can never read an invented answer (a trial `run` / `create` is refused).
  */
-import { appendFileSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-
-export const SHIM_STATE_FILE = 'state.json'
-export const SHIM_CALLS_FILE = 'calls.jsonl'
 
 export type ShimMount =
   | { readonly kind: 'volume'; readonly name: string; readonly target: string }
@@ -263,16 +256,17 @@ function inspect(
   format: string | undefined,
   find: (name: string) => Doc | undefined,
   missing: (name: string) => string,
+  print: (line: string) => void,
 ): void {
   if (names.length === 0) unsupported('inspect without an object')
   const found = names.map(find).filter(doc => doc !== undefined)
-  if (format === undefined) console.log(JSON.stringify(found, null, 4))
-  else for (const doc of found) console.log(render(format, doc))
+  if (format === undefined) print(JSON.stringify(found, null, 4))
+  else for (const doc of found) print(render(format, doc))
   const absent = names.filter(name => find(name) === undefined)
   if (absent.length > 0) throw new ShimExit(1, absent.map(missing).join('\n'))
 }
 
-function answer(argv: readonly string[], state: ShimState): void {
+function answer(argv: readonly string[], state: ShimState, print: (line: string) => void): void {
   const { engine, topology } = state
   const [verb = '', ...rest] = argv[0] === 'container' ? argv.slice(1) : argv
   const { containers } = topology
@@ -294,7 +288,7 @@ function answer(argv: readonly string[], state: ShimState): void {
               Client: { Version: '29.0.0' },
               Server: { Version: '29.0.0', Platform: { Name: 'Docker Engine - Community' } },
             }
-      console.log(render(parsed(rest).values.format ?? '{{json .}}', doc))
+      print(render(parsed(rest).values.format ?? '{{json .}}', doc))
       return
     }
     case 'ps':
@@ -306,7 +300,7 @@ function answer(argv: readonly string[], state: ShimState): void {
           (values.all || c.state === 'running' || c.state === 'restarting') &&
           values.filter.every(filter => matchesFilter(c, filter, topology))
         )
-          console.log(values['no-trunc'] ? c.id : c.id.slice(0, 12))
+          print(values['no-trunc'] ? c.id : c.id.slice(0, 12))
       return
     }
     case 'inspect': {
@@ -321,7 +315,7 @@ function answer(argv: readonly string[], state: ShimState): void {
         return c === undefined ? undefined : containerDoc(c, at, topology)
       }
       const missing = (ref: string) => `Error response from daemon: No such container: ${ref}`
-      inspect(positionals, values.format, find, missing)
+      inspect(positionals, values.format, find, missing, print)
       return
     }
     case 'network':
@@ -342,7 +336,7 @@ function answer(argv: readonly string[], state: ShimState): void {
         verb === 'network'
           ? `Error response from daemon: network ${name} not found`
           : `Error response from daemon: get ${name}: no such volume`
-      inspect(positionals, values.format, find, missing)
+      inspect(positionals, values.format, find, missing, print)
       return
     }
     default:
@@ -350,21 +344,22 @@ function answer(argv: readonly string[], state: ShimState): void {
   }
 }
 
-function main([dir = '', ...argv]: readonly string[]): void {
-  appendFileSync(join(dir, SHIM_CALLS_FILE), `${JSON.stringify(argv)}\n`)
-  const state = JSON.parse(readFileSync(join(dir, SHIM_STATE_FILE), 'utf8')) as ShimState
+/** What one `docker <argv>` call prints and exits with (`null`: the armed fault never answers it). */
+export function shimAnswer(
+  argv: readonly string[],
+  state: ShimState,
+): { readonly code: number; readonly stdout: string; readonly stderr: string } | null {
   const { fault } = state
+  let stdout = ''
   try {
     if (fault.kind !== 'none' && fault.argvHas.every(word => argv.includes(word))) {
-      if (fault.kind === 'exit') throw new ShimExit(fault.code, fault.stderr)
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0) // blocks until the caller kills the process
+      if (fault.kind === 'hang') return null
+      throw new ShimExit(fault.code, fault.stderr)
     }
-    answer(argv, state)
+    answer(argv, state, line => void (stdout += `${line}\n`))
+    return { code: 0, stdout, stderr: '' }
   } catch (err) {
     if (!(err instanceof ShimExit)) throw err
-    console.error(err.message)
-    process.exitCode = err.code
+    return { code: err.code, stdout, stderr: `${err.message}\n` }
   }
 }
-
-if (import.meta.main) main(process.argv.slice(2))

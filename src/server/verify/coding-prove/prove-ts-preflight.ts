@@ -16,9 +16,9 @@
  * checking callees already refuse those at run time with their own structured `sandbox_api_misuse` usage line.
  * Every other strict diagnostic (strictNullChecks, implicit any, a lib-typed mismatch) is a non-blocking advisory
  * warning: incidental TS strictness never kills a runnable script.
- * Only the script file's own diagnostics are read; the immutable lib files and the SDK declaration are parsed once per
- * process (`libSourceCache`, bounded by the fixed lib set; the SDK by its rendered text) and the previous program is
- * handed to `ts.createProgram`, so each call re-checks one small file.
+ * Only the script file's own diagnostics are read; the lib files, the SDK and the realm declaration are fixed for the
+ * process and parsed once (`openPreflightHost`), and the previous program is handed to `ts.createProgram`, so each call
+ * re-checks one small file.
  */
 import { dirname, join } from 'node:path'
 import ts from 'typescript-v6'
@@ -78,25 +78,16 @@ const ARITY_CODES: ReadonlySet<number> = new Set([2554, 2555, 2575])
 /** `Cannot find name 'x'. Did you mean 'y'?` */
 const SPELLING_SUGGESTION_CODE = 2552
 
-/** Immutable TypeScript lib files, parsed once per process (bounded by the fixed lib set of `OPTIONS`). */
-const libSourceCache = new Map<string, ts.SourceFile | undefined>()
-let sdk: { readonly text: string; readonly file: ts.SourceFile } | null = null
-/** The realm declaration, rendered once per SDK text (the realm's own globals are fixed for the process). */
-let realm: { readonly sdk: ts.SourceFile; readonly file: ts.SourceFile } | null = null
+/** The files every program shares and the compiler host serving them; only the script file changes between programs. */
+interface PreflightHost {
+  readonly host: ts.CompilerHost
+  /** Serve `script` as the script file of the next program. */
+  readonly load: (script: string) => void
+}
+let shared: PreflightHost | null = null
 let previous: ts.Program | undefined
 /** The last verdict (one entry): a `--dry-run` then the real call, or a retried proof, re-checks nothing. */
-let last: {
-  readonly sdk: ts.SourceFile
-  readonly source: string
-  readonly result: TsPreflightResult
-} | null = null
-
-function sdkSourceFile(): ts.SourceFile {
-  const text = renderKovoSdkDts()
-  if (sdk === null || sdk.text !== text)
-    sdk = { text, file: ts.createSourceFile(SDK_FILE, text, ts.ScriptTarget.ES2022) }
-  return sdk.file
-}
+let last: { readonly source: string; readonly result: TsPreflightResult } | null = null
 
 /** One bundled TypeScript lib file, parsed for its declarations only (never bound into a program). */
 function bundledLib(name: string): ts.SourceFile {
@@ -106,35 +97,36 @@ function bundledLib(name: string): ts.SourceFile {
   return ts.createSourceFile(name, text, ts.ScriptTarget.ES2022)
 }
 
-function realmSourceFile(sdkFile: ts.SourceFile): ts.SourceFile {
-  if (realm === null || realm.sdk !== sdkFile) {
-    const text = renderProveRealmDts(ES_LIB, sdkFile, bundledLib)
-    realm = {
-      sdk: sdkFile,
-      file: ts.createSourceFile(REALM_FILE, text, ts.ScriptTarget.ES2022),
-    }
-  }
-  return realm.file
-}
-
-function programOf(sdkFile: ts.SourceFile, script: string): ts.Program {
-  const files: Record<string, ts.SourceFile> = {
-    [SDK_FILE]: sdkFile,
-    [REALM_FILE]: realmSourceFile(sdkFile),
-    [SCRIPT_FILE]: ts.createSourceFile(SCRIPT_FILE, asRound(script), ts.ScriptTarget.ES2022),
-  }
+/** The SDK and realm declarations (both fixed for the process) and the lib files, each parsed once. */
+function openPreflightHost(): PreflightHost {
+  const sdk = ts.createSourceFile(SDK_FILE, renderKovoSdkDts(), ts.ScriptTarget.ES2022)
+  const realmText = renderProveRealmDts(ES_LIB, sdk, bundledLib)
+  const files = new Map<string, ts.SourceFile | undefined>([
+    [SDK_FILE, sdk],
+    [REALM_FILE, ts.createSourceFile(REALM_FILE, realmText, ts.ScriptTarget.ES2022)],
+  ])
   const host = ts.createCompilerHost(OPTIONS)
   const baseGet = host.getSourceFile.bind(host)
   const baseExists = host.fileExists.bind(host)
   host.getSourceFile = (name, lang, ...rest) => {
-    if (Object.hasOwn(files, name)) return files[name]
-    if (!libSourceCache.has(name)) libSourceCache.set(name, baseGet(name, lang, ...rest))
-    return libSourceCache.get(name)
+    if (!files.has(name)) files.set(name, baseGet(name, lang, ...rest))
+    return files.get(name)
   }
-  host.fileExists = name => Object.hasOwn(files, name) || baseExists(name)
-  const program = ts.createProgram([REALM_FILE, SDK_FILE, SCRIPT_FILE], OPTIONS, host, previous)
-  previous = program
-  return program
+  host.fileExists = name => files.get(name) !== undefined || baseExists(name)
+  const load = (script: string): void => {
+    files.set(
+      SCRIPT_FILE,
+      ts.createSourceFile(SCRIPT_FILE, asRound(script), ts.ScriptTarget.ES2022),
+    )
+  }
+  return { host, load }
+}
+
+function programOf(script: string): ts.Program {
+  const { host, load } = (shared ??= openPreflightHost())
+  load(script)
+  previous = ts.createProgram([REALM_FILE, SDK_FILE, SCRIPT_FILE], OPTIONS, host, previous)
+  return previous
 }
 
 /** The nodes of `sf` spanning `pos`, outermost first (`getStart` excludes leading trivia). */
@@ -450,9 +442,8 @@ export const tsPreflightLineOf = (f: TsPreflightFinding): string =>
  * other diagnostic is an advisory warning. Deterministic in its input (process-level parse caches and a one-entry memo).
  */
 export function preflightProofTypeScript(source: string): TsPreflightResult {
-  const sdkFile = sdkSourceFile()
-  if (last !== null && last.sdk === sdkFile && last.source === source) return last.result
-  const program = programOf(sdkFile, source)
+  if (last !== null && last.source === source) return last.result
+  const program = programOf(source)
   const sf = program.getSourceFile(SCRIPT_FILE)!
   const checker = program.getTypeChecker()
   const hard: TsPreflightHardError[] = []
@@ -467,6 +458,6 @@ export function preflightProofTypeScript(source: string): TsPreflightResult {
     first === undefined
       ? { ok: true, hardErrors: [], warnings }
       : { ok: false, hardErrors: [first, ...rest], warnings }
-  last = { sdk: sdkFile, source, result }
+  last = { source, result }
   return result
 }

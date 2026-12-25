@@ -4,6 +4,7 @@ import { drainOobRound } from '../oob-round-drain.ts'
 import {
   egressRoundOf,
   type EgressDrain,
+  type EgressEvidence,
   type EgressRound,
 } from '../projector/builders/egress-exfil.ts'
 import { openOobDrainWindow } from '../prove-oob-custody.ts'
@@ -27,10 +28,14 @@ function drainEgressArms(
   })
 }
 
-/** A round whose arms never bound has nothing to drain: its builder names the gap. */
-export const prepare: ArmPrepare = async ctx => {
+/** A round whose arms never bound has nothing to drain; a bound one is read again once its callbacks drained. */
+export const prepare: ArmPrepare<EgressEvidence> = async ctx => {
+  const bound = egressRoundOf(ctx)
+  if (bound.kind === 'gap') return { kind: 'ready', evidence: bound }
+  const drain = await drainEgressArms(ctx.state, bound)
   const round = egressRoundOf(ctx)
-  return round.kind === 'gap'
-    ? { kind: 'transcript' }
-    : { kind: 'oob_drain', drain: await drainEgressArms(ctx.state, round) }
+  return {
+    kind: 'ready',
+    evidence: round.kind === 'gap' ? round : { kind: 'drained', round, drain },
+  }
 }

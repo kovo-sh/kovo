@@ -6,15 +6,9 @@
  * `PersonaAuthManager` through `PersonaAuthStrategyDeps`.
  */
 
+import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
-import type {
-  AuthenticateResult,
-  PersonaAuthStrategyDeps,
-  PlaywrightFormBrowserLike,
-  PlaywrightFormContext,
-  PlaywrightFormLocator,
-  PlaywrightFormPage,
-} from './persona-auth-types.ts'
+import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -25,7 +19,7 @@ import {
   type SecondSignInNeeded,
   type SignedIn,
 } from './browser-login-session.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import { openAuthBrowserSession, type AuthBrowserSession } from './auth-browser-session.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
 import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
@@ -45,11 +39,7 @@ import { harvestStorageTokenCandidates, selectLoginWireTruthBearers } from './se
 import {
   installFormContextEgressGuards,
   installFormLoginRouteGuard,
-  resolveValidatedFormHosts,
-  type InstalledFormLoginGuard,
 } from './persona-auth-browser.ts'
-import { normalizeHostname } from '../../public-suffix.ts'
-import { newHardenedBrowserContext } from '../browser/launch.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
 import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
@@ -80,7 +70,6 @@ import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
 import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { describeSignInFailure } from './sign-in-failure.ts'
-import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, type SignInStep } from './sign-in-observation.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
@@ -173,29 +162,9 @@ export async function browserLoginStrategy(
   }
   const validatedLoginUrl = loginTarget.url.toString()
 
-  const pinnedHosts = await resolveValidatedFormHosts(
-    deps,
-    [
-      normalizeHostname(loginTarget.url.hostname),
-      normalizeHostname(new URL(targetOrigin).hostname),
-      ...allowedHostnames(persona.originAllowlist),
-      ...[...policy.personaOrigins, ...policy.idpOrigins, ...labSignIn.assetOrigins].map(origin => {
-        try {
-          return normalizeHostname(new URL(origin).hostname)
-        } catch {
-          return ''
-        }
-      }),
-    ],
-    policy,
-  )
-
-  let browser: PlaywrightFormBrowserLike | undefined
-  let context: PlaywrightFormContext | undefined
-  let page: PlaywrightFormPage | undefined
-  let loopbackProxy: EgressLoopbackProxy | undefined
+  let browserSession: AuthBrowserSession | undefined
+  let page: AuthBrowserPage | undefined
   let vendorRelay: LabVendorRelay | undefined
-  let guard: InstalledFormLoginGuard | undefined
   const observer = createAuthWireObserver({
     policy,
     exactOriginHeadersOnly: false,
@@ -204,9 +173,8 @@ export async function browserLoginStrategy(
     publicHeaders: labSignIn.publicHeaders,
   })
   const blocks = createSignInBlockRecorder()
-  const activity = new SignInPageActivity(deps.signInTimers)
 
-  const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
+  const otpVisible = async (p: AuthBrowserPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
   // A sign-in that kept no session because the browser dropped a plain-HTTP `Secure` cookie fails with that reason.
   const assertNoDroppedSecureCookie = async (): Promise<void> => {
@@ -222,14 +190,14 @@ export async function browserLoginStrategy(
   const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
   // A signed-in page may keep a hidden password input (a change-password dialog); a sign-in form that hid its password
   // input again still renders its identifier.
-  const signInFormRendered = async (p: PlaywrightFormPage): Promise<boolean> => {
+  const signInFormRendered = async (p: AuthBrowserPage): Promise<boolean> => {
     const passwords = p.locator(passwordField.selector)
     if ((await passwords.count()) === 0) return false
     if ((await passwords.filter({ visible: true }).count()) > 0) return true
     return (await p.locator(emailField.selector).filter({ visible: true }).count()) > 0
   }
   // A page without passwords is its sign-in page again when it is the same address and still asks for the email.
-  const asksToSignInAgain = async (p: PlaywrightFormPage): Promise<boolean> => {
+  const asksToSignInAgain = async (p: AuthBrowserPage): Promise<boolean> => {
     const at = new URL(p.url())
     const { origin, pathname } = loginTarget.url
     if (at.origin !== origin || at.pathname !== pathname) return false
@@ -240,13 +208,13 @@ export async function browserLoginStrategy(
   let navStatus: number | null = null
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
-  const fill = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
+  const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
     writes.beforeTyping()
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
   // The one actionable submit control to click; with none (or several) Enter in the field just filled.
-  const submitOf = async (p: PlaywrightFormPage, filled: PlaywrightFormLocator) => {
+  const submitOf = async (p: AuthBrowserPage, filled: AuthBrowserLocator) => {
     const choice = await chooseSubmitControl(p, LOGIN_AFFORDANCES.submitControls)
     return async (submitting: SignInStepHandle): Promise<void> => {
       console.info(
@@ -272,7 +240,7 @@ export async function browserLoginStrategy(
   // Either way it then waits for the answers still due (`withSubmit`): none may reach the page of the next step. An empty
   // `next`: the page need not show anything in particular.
   const submitStep = async (
-    p: PlaywrightFormPage,
+    { page: p, activity }: AuthBrowserSession,
     intent: SignInStepIntent,
     act: (submitting: SignInStepHandle) => Promise<void>,
     next: readonly StepWait[],
@@ -332,42 +300,42 @@ export async function browserLoginStrategy(
       // The sign-in page itself shows a refused hop (`x-kovo-egress-denied`); nothing reaches a vendor host.
       onRefused: () => undefined,
     })
-    loopbackProxy = await deps.createFormLoopbackProxy({
-      policy,
-      pinnedHosts,
-      labVendorUpstreams: vendorRelay.upstreams,
-      onDenied: blocks.onDenied,
-    })
-    browser = await deps.launchBrowser(pinnedHosts)
-    context = await newHardenedBrowserContext(browser, {
-      ignoreHTTPSErrors: false,
-      javaScriptEnabled: true,
-      bypassCSP: false,
-      serviceWorkers: 'block',
-      proxy: loopbackProxy.proxyConfig,
-    })
-    activity.attach(context)
-    await installFormContextEgressGuards(deps, context, policy)
-    guard = await installFormLoginRouteGuard(deps, context, {
-      policy,
-      pinnedHosts,
-      observer,
-      vendor: {
-        routes: labSignIn.vendorRoutes,
-        session: vendorCustody.session,
-        secrets: vendorSecrets,
+    const labVendorUpstreams = vendorRelay.upstreams
+    const signInSession = await openAuthBrowserSession({
+      ...{ policy, observer, resolveHost: deps.resolveHost, timers: deps.signInTimers },
+      extraHosts: [
+        loginTarget.url.hostname,
+        new URL(targetOrigin).hostname,
+        ...allowedHostnames([...persona.originAllowlist, ...labSignIn.assetOrigins]),
+      ],
+      contextOptions: {},
+      // `signal` ends the sign-in at its next check (`assertLive`, `settleSessionHeaders`).
+      signal: undefined,
+      openProxy: pinnedHosts =>
+        deps.createFormLoopbackProxy({
+          ...{ policy, pinnedHosts, labVendorUpstreams, onDenied: blocks.onDenied },
+        }),
+      launch: deps.launchBrowser,
+      guard: async (context, pinnedHosts) => {
+        await installFormContextEgressGuards(deps, context, policy)
+        return await installFormLoginRouteGuard(deps, context, {
+          ...{ policy, pinnedHosts, observer },
+          vendor: {
+            routes: labSignIn.vendorRoutes,
+            session: vendorCustody.session,
+            secrets: vendorSecrets,
+          },
+          declaredHeaders: {
+            operator: asRawCallerHeaders(ext.headers ?? {}),
+            lab: labSignIn.publicHeaders,
+          },
+          ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
+        })
       },
-      declaredHeaders: {
-        operator: asRawCallerHeaders(ext.headers ?? {}),
-        lab: labSignIn.publicHeaders,
-      },
-      ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
     })
-
-    page = await context.newPage()
-    await guard.attachPage(page)
-    activity.attachPage(page)
-    observer.attach(page)
+    browserSession = signInSession
+    const { context, activity } = signInSession
+    page = signInSession.page
     blocks.attach(page)
     const navRes = await page.goto(validatedLoginUrl, {
       waitUntil: 'domcontentloaded',
@@ -436,7 +404,7 @@ export async function browserLoginStrategy(
             press()
             await handOff.click({ timeout: 5_000 })
           }
-          await submitStep(page, { kind: 'handoff' }, go, signInInputs)
+          await submitStep(signInSession, { kind: 'handoff' }, go, signInInputs)
         }
       }
     }
@@ -447,7 +415,7 @@ export async function browserLoginStrategy(
       const idpPage = page
       const answer = () => answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs)
       const gone = { selector: LAB_IDP_FORM, state: 'hidden' } as const
-      await submitStep(idpPage, { kind: 'handoff' }, answer, [gone])
+      await submitStep(signInSession, { kind: 'handoff' }, answer, [gone])
     } else if (mail !== null) {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       const emailInput = page.locator(emailSelector).first()
@@ -462,7 +430,7 @@ export async function browserLoginStrategy(
       // Only a message that comes after the press is this sign-in's own.
       const sinceId = await mail.mailbox.newestId()
       const next = mail.secret === 'code' ? [renders(OTP_INPUT)] : []
-      await submitStep(page, { kind: 'identifier', typed: email }, submit, next)
+      await submitStep(signInSession, { kind: 'identifier', typed: email }, submit, next)
       step = 'mail'
       mailed = await awaitMailedSecret({
         ...{ mail, email, sinceId, timeoutMs: deps.timeoutMs, timers: deps.signInTimers },
@@ -478,7 +446,7 @@ export async function browserLoginStrategy(
             await mailPage.goto(url, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs }),
           )
         }
-        await submitStep(page, { kind: 'mailed_link', url }, open, [])
+        await submitStep(signInSession, { kind: 'mailed_link', url }, open, [])
       } else if (!(await otpVisible(page)))
         throw new PersonaAuthError(
           'AUTH_FAILED',
@@ -512,7 +480,7 @@ export async function browserLoginStrategy(
           // The next step is the password page, or an email-code page for a passwordless identifier.
           const next = [renders(passwordSelector), renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
-          await submitStep(page, intent, await submitOf(page, emailInput), next)
+          await submitStep(signInSession, intent, await submitOf(page, emailInput), next)
         }
       }
 
@@ -523,7 +491,7 @@ export async function browserLoginStrategy(
         await fill(passwordInput, password)
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.
         const intent = { kind: 'secret', typed: password, account: email } as const
-        await submitStep(page, intent, await submitOf(page, passwordInput), [
+        await submitStep(signInSession, intent, await submitOf(page, passwordInput), [
           renders(OTP_INPUT),
           { selector: passwordSelector, state: 'hidden' },
         ])
@@ -569,9 +537,9 @@ export async function browserLoginStrategy(
         if (!activity.submitted()) await submit(submitting)
       }
       const intent = { kind: 'mfa', typed: code } as const
-      await submitStep(codePage, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
-      await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
-      await page.waitForTimeout(500)
+      await submitStep(signInSession, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
+      // A refused code may show its field again only once the page has settled.
+      await activity.quiet(signal ?? new AbortController().signal, 5_000)
       if (await otpVisible(page)) {
         if (mailed?.kind === 'code')
           throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
@@ -716,11 +684,7 @@ export async function browserLoginStrategy(
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {
-    await page?.close().catch(() => undefined)
-    await context?.close().catch(() => undefined)
-    await guard?.dispose()
-    await browser?.close().catch(() => undefined)
-    await loopbackProxy?.close().catch(() => undefined)
+    await browserSession?.close()
     await vendorRelay?.close()
   }
 }

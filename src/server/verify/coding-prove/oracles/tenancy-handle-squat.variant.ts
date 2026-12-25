@@ -5,16 +5,16 @@
  */
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import { HANDLE_SQUAT_ORACLE } from '../prove-handle-squat-settlement.ts'
-import type { SettlementPlan } from '../projector/sealed-settlement.ts'
+import type { JudgeBuffer } from '../projector/judge-buffer.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { settleHandleSquatRound } from '../prove-tenancy-settlement.ts'
 
 /** The handle-squat settlement of a `tenancy` arm routed from its canonical name; `null` for every other route. */
 export async function settleHandleSquatVariant(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult | null> {
   if (ctx.plan.route.canonical !== HANDLE_SQUAT_ORACLE) return null
   const { core, state, input } = ctx
-  return settleHandleSquatRound(plan, core, state, input)
+  return settleHandleSquatRound(buffer, core, state, input)
 }

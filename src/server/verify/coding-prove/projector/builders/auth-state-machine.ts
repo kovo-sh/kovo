@@ -13,6 +13,7 @@ import { evaluateAuthStateMachineOracle } from '../../../../kernel/index.ts'
 import type { AuthStateMachineInput } from '../../../../kernel/oracles/auth-state-machine.ts'
 import type {
   PreparedSettlementContext,
+  TranscriptRound,
   ProjectorSettlementContext,
 } from '../../oracle-module-contract.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
@@ -33,7 +34,7 @@ import {
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** The finished round and its sealed envelope (this arm has no preparation of its own to read). */
-type AuthRoundContext = Omit<PreparedSettlementContext, 'prepared'>
+type AuthRoundContext = Omit<PreparedSettlementContext<TranscriptRound>, 'prepared'>
 
 export const settle = (ctx: AuthRoundContext): RoundExecutionResult =>
   isIdentityBindingCall(ctx.input)

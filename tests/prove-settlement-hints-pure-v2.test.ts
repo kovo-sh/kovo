@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleResourceScopedRound } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts'
-import { newSettlementPlan } from '../src/server/verify/coding-prove/projector/sealed-settlement.ts'
+import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -87,7 +87,7 @@ describe('S3 settlement hints teach pure SDK v2', () => {
   it('resource_scoped_rbac: an untagged probe hints the kovo.diff probe arm', async () => {
     const round = roundOf([ex(1, 'tenant_a_viewer')])
     const input = { oracle: 'intra_tenant_rbac', mode: 'resource_scoped_rbac', script: '' }
-    const out = await settleResourceScopedRound(newSettlementPlan(core), core, round, input)
+    const out = await settleResourceScopedRound(openJudgeBuffer(core), core, round, input)
     assert.ok(out)
     assert.equal(out.confirmed, false)
     assert.match(

@@ -3,6 +3,10 @@
  * page's own background writes, and a write to a target origin the run's seal did not name. What reached a target is
  * read off the target. The same sign-in in real Chromium: `tests/ui/sealed-egress-w1bc-r4-p1.test.ts`.
  */
+import type {
+  AuthBrowserContext,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
@@ -10,10 +14,6 @@ import type { LabVendorRoutes } from '../src/domain.ts'
 import { resolveAuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
-import type {
-  PlaywrightFormContext,
-  PlaywrightFormPage,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   blockedSignInReason,
   createSignInBlockRecorder,
@@ -105,13 +105,13 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     }
   }
   const [browser, own] = [session(), session()]
-  let onRoute: Parameters<PlaywrightFormContext['route']>[1] | undefined
+  let onRoute: Parameters<AuthBrowserContext['route']>[1] | undefined
   const context = {
     route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
     browser: () => ({ newBrowserCDPSession: async () => browser.api }),
     newCDPSession: async () => own.api,
     cookies: async () => [{ name: 'sid', value: 'held-1' }],
-  } as unknown as PlaywrightFormContext
+  } as unknown as AuthBrowserContext
   const guard = await installFormLoginRouteGuard(
     { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
     context,
@@ -122,7 +122,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
       vendor: { routes, session: new LabVendorSession(), secrets: [] },
     },
   )
-  await guard.attachPage({} as PlaywrightFormPage)
+  await guard.attachPage({} as AuthBrowserPage)
   let hops = 0
   const paused = (id: string, hop: Hop, more: Record<string, unknown>) => {
     const { promise, resolve } = Promise.withResolvers<string>()
@@ -328,13 +328,13 @@ describe('a form login in a page that writes in the background', () => {
   test('without CDP nobody judges a write, so none leaves, and that is said', async t => {
     const app = 'http://127.0.0.1:9'
     const policy = formPolicy({ origin: app, allowLocalLab: true })
-    let onRoute: Parameters<PlaywrightFormContext['route']>[1] | undefined
+    let onRoute: Parameters<AuthBrowserContext['route']>[1] | undefined
     const denied: string[] = []
     await installFormLoginRouteGuard(
       { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
       {
         route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
-      } as unknown as PlaywrightFormContext,
+      } as unknown as AuthBrowserContext,
       {
         ...{ policy, pinnedHosts: new Map() },
         declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },

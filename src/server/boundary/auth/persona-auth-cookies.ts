@@ -4,6 +4,7 @@
  * browser storage snapshots.
  */
 
+import type { AuthBrowserCookie, AuthBrowserPage } from './auth-browser-driver.ts'
 import { bundleSecrets, normalizePersonaBundle } from '../custody/vault.ts'
 import type {
   MintedPersonaSession,
@@ -12,7 +13,6 @@ import type {
   PersonaStorageSnapshot,
 } from '../custody/vault.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { PlaywrightFormCookie, PlaywrightFormPage } from './persona-auth-types.ts'
 import { normalizeHostname, registrableDomain } from '../../public-suffix.ts'
 import { bearerOf, cookieCodec } from './auth-credential-codec.ts'
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
@@ -221,7 +221,7 @@ export function buildImportedBundle(params: {
 
 /** Capture localStorage/sessionStorage for the final (allowlisted) page origin. */
 export async function captureStorageSnapshot(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   allowlist: readonly string[],
 ): Promise<Map<string, PersonaStorageSnapshot>> {
   const out = new Map<string, PersonaStorageSnapshot>()
@@ -280,9 +280,7 @@ export async function captureStorageSnapshot(
 }
 
 /** Browser-context cookies (named, valued, domain-bound only) as persisted `PersonaCookieRecord`s. */
-export function personaCookieRecords(
-  cookies: readonly PlaywrightFormCookie[],
-): PersonaCookieRecord[] {
+export function personaCookieRecords(cookies: readonly AuthBrowserCookie[]): PersonaCookieRecord[] {
   const records: PersonaCookieRecord[] = []
   for (const c of cookies) {
     if (!c.name || !c.value || !c.domain) continue

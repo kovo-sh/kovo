@@ -1,7 +1,7 @@
 /**
  * How a browser sign-in finds its inputs and waits for its next step: structural selectors only, never visible text.
  */
-import type { PlaywrightFormLocator, PlaywrightFormPage } from './persona-auth-types.ts'
+import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 
 /**
  * Visible one-time-code input by its HTML autofill token, or by `otp` / `totp` as a word of its field name (at either
@@ -18,7 +18,7 @@ export const OTP_INPUT = `input:is(${[
 export const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
 
 /** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
-export async function isRenderedInput(locator: PlaywrightFormLocator): Promise<boolean> {
+export async function isRenderedInput(locator: AuthBrowserLocator): Promise<boolean> {
   if ((await locator.count()) === 0) return false
   return locator.isVisible ? await locator.isVisible() : true
 }
@@ -34,7 +34,7 @@ export interface StepWait {
  * Not reaching any of them is no error here: the step's own structural check right after names the failure.
  */
 export async function firstReached(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   waits: readonly StepWait[],
   timeoutMs: number,
 ): Promise<StepWait | null> {

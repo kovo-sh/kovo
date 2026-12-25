@@ -10,6 +10,11 @@
  * - a cookie test account whose protected page redirects to the project's recorded sign-in page reports `expired`
  *   (a real `RequestBroker` against a `127.0.0.1` loopback app).
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -24,10 +29,6 @@ import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/aut
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import { keepLabSecureCookies } from '../src/server/boundary/auth/lab-secure-cookie.ts'
 import { LOGIN_AFFORDANCES } from '../src/server/boundary/auth/login-affordances.ts'
-import type {
-  PlaywrightFormBrowserLike,
-  PlaywrightFormPage,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
@@ -120,7 +121,7 @@ test('lab project + lab origin over http: the sign-in proxy keeps the Secure ses
     canaryMarkers: [],
   })
   let lines: string[] = []
-  const browser: PlaywrightFormBrowserLike = {
+  const browser = asAuthBrowserDriver({
     async newContext(options) {
       const proxy = (options as { proxy: { server: string; username: string; password: string } })
         .proxy
@@ -128,7 +129,7 @@ test('lab project + lab origin over http: the sign-in proxy keeps the Secure ses
       throw new PersonaAuthError('AUTH_FAILED', 'probe-complete')
     },
     async close() {},
-  }
+  })
   const manager = new PersonaAuthManager({
     launchBrowser: async () => browser,
     resolveHost: async host => (host === 'app' ? ['127.0.0.1'] : []),
@@ -240,8 +241,8 @@ async function signInDroppingCookie(
     frames: () => [],
     evaluate: async <T>() => [] as T,
     async close() {},
-  } as unknown as PlaywrightFormPage
-  const browser: PlaywrightFormBrowserLike = {
+  } as unknown as AuthBrowserPage
+  const browser = asAuthBrowserDriver({
     async newContext() {
       return {
         async route() {},
@@ -253,7 +254,7 @@ async function signInDroppingCookie(
       }
     },
     async close() {},
-  }
+  })
   const manager = new PersonaAuthManager({
     timeoutMs: 2_000,
     launchBrowser: async () => {

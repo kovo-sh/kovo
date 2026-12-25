@@ -60,8 +60,22 @@ const WITNESSED_EVENTS = [
 export interface CdpWitnessConsumer {
   /** Runs on the page at join, and on every OOPIF before that frame's first script. */
   instrument(session: CdpWitnessSession): Promise<void>
-  onEvent(session: CdpWitnessSession, method: string, params: CdpJson): void
+  /** `mainDocument`: the page's main document when the event arrived. */
+  onEvent(
+    session: CdpWitnessSession,
+    method: string,
+    params: CdpJson,
+    mainDocument: CdpMainDocument,
+  ): void
   onDetached(session: CdpWitnessSession): void
+}
+
+/**
+ * One document committed in the page's main frame. `origin` is `''` until the attach's frame tree names it, and stays so
+ * when the document was replaced first (unknown, never guessed): read it late, not when an event arrives.
+ */
+export interface CdpMainDocument {
+  readonly origin: string
 }
 
 export interface CdpWitnessBus {
@@ -70,8 +84,6 @@ export interface CdpWitnessBus {
   children(): readonly CdpWitnessSession[]
   /** Instrument the page and every attached OOPIF for `consumer`, then feed it every later event. */
   join(consumer: CdpWitnessConsumer): Promise<void>
-  /** Origin of the document committed in the page's main frame (`''`: unknown). */
-  mainFrameOrigin(): string
   /** Every witnessed hop in issue order, sealed iff complete and lossless. */
   hops(): readonly CdpWitnessedHop[]
   wireLog(): CrossSiteWireLog
@@ -132,15 +144,22 @@ interface ChildSession {
 
 const errorOf = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)))
 
-/** Open the page's witness bus (call before the page navigates; a popup's is opened as soon as it is reported). */
+/**
+ * Open the page's witness bus (call before the page navigates; a popup's is opened as soon as it is reported). A popup may
+ * already be running, so a reader that must miss none of its events is one of `first`: it hears every event from
+ * `Network.enable` on, where a later {@link CdpWitnessBus.join} hears only what follows the whole attach.
+ */
 export async function attachCdpWitnessBus(
   context: PlaywrightBrowserContext,
   page: PlaywrightLivePage,
   browserContextId: string,
   hmac: (value: string) => string,
+  first: readonly CdpWitnessConsumer[],
 ): Promise<CdpWitnessBus> {
   const children = new Map<string, ChildSession>()
-  const consumers: CdpWitnessConsumer[] = []
+  const seeded = { origin: '' }
+  let mainDocument: CdpMainDocument = seeded
+  const consumers: CdpWitnessConsumer[] = [...first]
   const attaches = new Set<Promise<void>>()
   const waiters = new Set<() => void>()
   const gaps: BrowserWitnessGap[] = []
@@ -167,13 +186,18 @@ export async function attachCdpWitnessBus(
   }
   const dispatch = (session: CdpWitnessSession, method: string, params: CdpJson): void => {
     ledger.onEvent(session, method, params)
-    for (const consumer of consumers) consumer.onEvent(session, method, params)
+    if (session === root && method === 'Page.frameNavigated') {
+      const frame = cdpObj(params.frame)
+      if (cdpStr(frame.parentId) === null)
+        mainDocument = { origin: ledger.originOf(cdpStr(frame.id)) }
+    }
+    for (const consumer of consumers) consumer.onEvent(session, method, params, mainDocument)
     wake()
   }
   /** Network + Page events on, and the target's own frame tree read; resolves to its document's URL. */
   const enable = async (session: MutableSession): Promise<string> => {
-    await session.send('Network.enable')
-    await session.send('Page.enable')
+    // Page events first, in one flight: no navigation may go unseen between a witnessed request or socket and the tree.
+    await Promise.all([session.send('Page.enable'), session.send('Network.enable')])
     const tree = cdpObj((await session.send('Page.getFrameTree')).frameTree)
     session.frameId = ledger.seed(tree)
     return cdpStr(cdpObj(tree.frame).url) ?? ''
@@ -295,6 +319,8 @@ export async function attachCdpWitnessBus(
     attaches.add(task)
   })
   await enable(root)
+  // The tree names the document committed now: one replaced before the answer stays unknown.
+  if (mainDocument === seeded) seeded.origin = ledger.originOf(root.frameId)
   await send('Target.setAutoAttach', {
     autoAttach: true,
     waitForDebuggerOnStart: true,
@@ -302,6 +328,7 @@ export async function attachCdpWitnessBus(
     filter: [{ type: 'iframe', exclude: false }],
   })
   preexisting = false
+  for (const consumer of consumers) await consumer.instrument(root)
 
   const waitUntil = (signal: AbortSignal, settled: () => boolean): Promise<void> =>
     new Promise<void>(resolve => {
@@ -323,7 +350,6 @@ export async function attachCdpWitnessBus(
       await consumer.instrument(root)
       await Promise.all([...children.values()].map(c => instrumentOnce(c, consumer)))
     },
-    mainFrameOrigin: () => ledger.originOf(root.frameId),
     hops: () => ledger.hops(),
     wireLog: () => {
       const exchanges = ledger.hops().map(({ exchange, redirectFollowUp }) => ({

@@ -61,8 +61,8 @@ export interface PersonaSessionSentinel {
   readonly callerSignal: AbortSignal | undefined
   /** The origin this exchange's persona headers were built for (a joiner of another origin's flight rebuilds its own). */
   readonly initialOrigin: string
-  /** A joiner's jar was not cleared by the shared refresh: drop its stale refreshed cookies too. */
-  readonly clearJoinedJar: (rebuilt: Record<string, string> | null) => void
+  /** Drop this exchange's jar copies of `rebuilt`'s cookies: a joiner's stale ones, or a dead rotation of the vault's. */
+  readonly clearJar: (rebuilt: Record<string, string> | null) => void
 }
 
 /**
@@ -144,7 +144,10 @@ export async function runPersonaSessionSentinel(
   if (isolated) return null
   const refreshFailed = !runReauth && x.refresh !== null
   const recovery = await sharedRecoveryFlight(x, () =>
-    custody.recover(exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed, host),
+    custody.recover(
+      ...([exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed] as const),
+      ...([x.clearJar, host] as const),
+    ),
   )
   return recovery.kind === 'settled' && recovery.result.kind === 'recovered'
     ? recovery.result
@@ -181,7 +184,7 @@ async function sharedRecoveryFlight(
   const { joined, result: shared } = flight
   const settled = shared.settled
   if (!joined || settled.kind !== 'recovered') return { kind: 'settled', result: settled, joined }
-  x.clearJoinedJar(settled.rebuilt)
+  x.clearJar(settled.rebuilt)
   // The leader's headers were built for ITS origin: a shared joiner of another origin rebuilds for its own.
   const own = x.lease === null && shared.origin !== x.initialOrigin
   return { kind: 'settled', result: own ? recoveredWith(null) : settled, joined }

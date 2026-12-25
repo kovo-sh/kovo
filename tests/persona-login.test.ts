@@ -1,3 +1,5 @@
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -7,7 +9,6 @@ import { test } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import type { PlaywrightFormBrowserLike } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   buildPersonaHeader,
   createProjectPersona,
@@ -446,7 +447,7 @@ test('browser_session login succeeds on clean login forms', async t => {
   // Clean single-page login form (identifier + password rendered together) succeeds & captures allowlisted cookies
   const filledValues: string[] = []
   let submitted = false
-  const cleanBrowser: PlaywrightFormBrowserLike = {
+  const cleanBrowser = asAuthBrowserDriver({
     newContext: async () => ({
       route: async () => undefined,
       newPage: async () => ({
@@ -477,7 +478,7 @@ test('browser_session login succeeds on clean login forms', async t => {
       close: async () => undefined,
     }),
     close: async () => undefined,
-  }
+  })
 
   const cleanManager = new PersonaAuthManager({ launchBrowser: async () => cleanBrowser, resolveHost })
   const res = await cleanManager.authenticatePersona(storage, projectId, pForm.id)
@@ -519,7 +520,7 @@ test('browser_session login fails closed when the login page renders no credenti
 
   const visited: string[] = []
   const clicked: string[] = []
-  const emptyBrowser: PlaywrightFormBrowserLike = {
+  const emptyBrowser = asAuthBrowserDriver({
     newContext: async () => ({
       route: async () => undefined,
       newPage: async () => ({
@@ -546,7 +547,7 @@ test('browser_session login fails closed when the login page renders no credenti
       close: async () => undefined,
     }),
     close: async () => undefined,
-  }
+  })
 
   const manager = new PersonaAuthManager({ launchBrowser: async () => emptyBrowser, resolveHost: async () => [publicAddr.address] })
   await assert.rejects(
@@ -568,7 +569,7 @@ test('browser_session login fails closed when the login page renders no credenti
 function declaredFieldBrowser(rendered: ReadonlySet<string>) {
   const filled: string[] = []
   let submitted = false
-  const browser: PlaywrightFormBrowserLike = {
+  const browser = asAuthBrowserDriver({
     newContext: async () => ({
       route: async () => undefined,
       newPage: async () => ({
@@ -598,7 +599,7 @@ function declaredFieldBrowser(rendered: ReadonlySet<string>) {
       close: async () => undefined,
     }),
     close: async () => undefined,
-  }
+  })
   return { browser, filled, isSubmitted: () => submitted }
 }
 

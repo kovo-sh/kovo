@@ -232,6 +232,7 @@ async function proveBridge(
   }
   const credentialVault: ProveCredentialVaultPort = {
     kind: 'bound',
+    personaLoginUniverse: () => 'round_universe',
     loginPersona: async (persona, sessionKey, _caller, liveness) => {
       const own = `tok-${persona}~${++mints}`
       // `foreign`: a second persona's login is handed alice's live credential (a cross-persona vault mix-up).

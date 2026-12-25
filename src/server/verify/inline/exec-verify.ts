@@ -3,7 +3,6 @@ import {
   maxInlineVerifyRetries,
   responseCheckIds,
   type AssessmentCheckId,
-  type Candidate,
   type CheckCoverage,
   type CodeLocation,
   type Finding,
@@ -14,13 +13,7 @@ import {
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { accessPolicyReviews } from '../../access-policy-checks.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
-import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
-import {
-  checkCoverage,
-  readComparisons,
-  verificationCommand,
-  type EvidenceReview,
-} from '../../evidence-checks.ts'
+import { checkCoverage, readComparisons, verificationCommand } from '../../evidence-checks.ts'
 import type { InlineVerificationVerdictPost } from '../../core/ports/remediation-and-verify.ts'
 import {
   createExchangeRecorder,
@@ -34,41 +27,28 @@ import {
 import { proofReceiptMode } from '../../proof-receipt.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { buildInlineVerifyFeedback } from '../../replay-feedback.ts'
-import { verifyReplaySpec } from '../replay/replay-verifier.ts'
+import { verifyReplaySpec, type ReplayVerificationResult } from '../replay/replay-verifier.ts'
 import { responseReview } from '../../response-checks.ts'
-import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'
-import { findings } from '../../storage/schema.ts'
-
-export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
 import {
   assessmentAssignments,
   type Assignment,
   type BoardMessageRow,
   type Run,
 } from '../../store.ts'
-// C15: cohesive sub-modules; this file stays the backward-compatible public surface.
 import {
   bindConfirmedFindingIdentity,
   buildTier3VerifyGateReq,
   deriveReplayOutcomeStatus,
   isLiveRuntimeVerificationRun,
   replayUnclassifiedConfirmationNote,
-  serializeProofReceiptRow,
-  type ReplayVerificationResult,
 } from './exec-verify-finding-identity.ts'
 import {
   addReplayReceiptArtifact,
+  demoteFindingAndRestoreDependents,
+  restoreSupersededFindings,
   selectBaselineFindingRow,
   upsertBaselineFinding,
-  type BaselineFindingStatus,
 } from './exec-verify-finding-store.ts'
-export {
-  agentProofAttribution,
-  bindConfirmedFindingIdentity,
-  cweFamilyForReceiptClass,
-  isLiveRuntimeVerificationRun,
-  replayUnclassifiedConfirmationNote,
-} from './exec-verify-finding-identity.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
 
 type Active = ExecActiveJob
@@ -87,25 +67,12 @@ export interface ExecVerifyHost extends ExecCoreServices {
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
   isCanaryDnsConfigured: () => boolean
   isCanaryListenerConfigured: () => boolean
-  markEndpointCoverage: (
-    run: Run,
-    origin: string,
-    method: string,
-    pathAndQuery: string,
-    probeClass: string,
-    status: number,
-  ) => void
   waitForTier3Approval: (
     job: Active,
     input: ExecTier3ApprovalInput,
     signal: AbortSignal,
   ) => Promise<{ approved: boolean; deniedReason?: string }>
   postVerificationVerdict: (run: Run, opts: InlineVerificationVerdictPost) => BoardMessageRow | null
-  cancelSiblingTrialsOnConfirmation: (
-    run: Run,
-    winningStepId: string | null,
-    findingId?: string,
-  ) => void
   completeWorker: (
     worker: Assignment,
     run: Run,
@@ -120,12 +87,6 @@ export interface ExecVerifyHost extends ExecCoreServices {
     feedback: InlineVerifyFeedback,
     summary: string,
   ) => void
-  resolveInlineVerdictRow: (
-    runId: string,
-    findingRow: typeof findings.$inferSelect | undefined,
-  ) => typeof findings.$inferSelect | undefined
-  /** Shared run-scoped Layer-1 DerivedCapabilityVault across all VerifyRpcServer worker sessions. */
-  capabilityVaultFor: (runId: string) => DerivedCapabilityVault
 }
 
 /**
@@ -142,16 +103,15 @@ export function effectiveProofReceiptMode(
   }
 }
 
-export const STATIC_AST_LIVE_TARGET_REJECT_MESSAGE =
+const STATIC_AST_LIVE_TARGET_REJECT_MESSAGE =
   "Live target is reachable — static_ast_proof cannot be submitted as a finding because static pattern matches cannot prove runtime exploitability or rule out runtime guards. Record static code observations with record_fact(kind='code_audit_suspect') and prove runtime exploitability with kovo_verify instead."
 
-export function buildReplayFindingPatch(
+function buildReplayFindingPatch(
   spec: DeclarativeReplaySpec,
   replay: ReplayVerificationResult,
   existingFinding: Finding,
   finalStatus: Finding['status'],
   verificationTier: VerificationTier | undefined,
-  verificationVerb: string,
   secretsList: readonly NamedSecret[],
 ): { patch: Partial<Finding>; cleanObserved: string } {
   const staticSpec = spec.kind === 'static_ast_proof' ? spec : null
@@ -192,7 +152,7 @@ export function buildReplayFindingPatch(
     ...(verificationTier !== undefined ? { verificationTier } : {}),
     reason: cleanReason,
     confidence: isConfirming ? 'high' : finalStatus === 'dismissed' ? 'medium' : 'low',
-    verification: `${staticSpec ? 'Deterministic offline static_ast_proof' : `Zero-LLM ${spec.kind} ${verificationVerb}`} verdict: ${finalStatus} (controlPassed=${replay.outcome.controlPassed}, observed: ${verificationDetail}).`,
+    verification: `${staticSpec ? 'Deterministic offline static_ast_proof' : `Zero-LLM ${spec.kind} replay`} verdict: ${finalStatus} (controlPassed=${replay.outcome.controlPassed}, observed: ${verificationDetail}).`,
     ...(bound
       ? {
           origin: bound.origin,
@@ -218,11 +178,6 @@ export function buildReplayFindingPatch(
 }
 
 export class ExecVerifier extends ExecVerifierReplay {
-  /** Return the shared run-scoped Layer-1 DerivedCapabilityVault across worker sessions. */
-  capabilityVaultFor(runId: string): DerivedCapabilityVault {
-    return this.host.capabilityVaultFor(runId)
-  }
-
   // --- Phase 3: Zero-LLM Verification (Replay Specs + Baseline Checks) ---
 
   async verifyReplaySpecJob(job: Active, replaySpecId: string) {
@@ -252,7 +207,7 @@ export class ExecVerifier extends ExecVerifierReplay {
         verification:
           'Dismissed: static_ast_proof is disallowed as a standalone finding on live-target runtime verification runs.',
       }
-      this.demoteFindingToNonConfirmed(current, findingRow.id, {
+      demoteFindingAndRestoreDependents(this.storage, current, findingRow.id, {
         verificationTier: null,
         finding: updatedFinding,
       })
@@ -297,7 +252,7 @@ export class ExecVerifier extends ExecVerifierReplay {
           specRow.id,
           specRow.sourceOrigins,
         )
-        this.restoreSupersededDependents(current, findingRow.id)
+        restoreSupersededFindings(this.storage, current, findingRow.id)
         this.host.completeWorker(
           job.assignment,
           current,
@@ -318,37 +273,12 @@ export class ExecVerifier extends ExecVerifierReplay {
         grant,
         job.controller.signal,
         reposDir,
-        createExchangeRecorder(this.storage, () => run, job.assignment.id, currentSecrets, {
-          markCoverage: (r, o, m, p, status) =>
-            this.host.markEndpointCoverage(r, o, m, p, `replay:${specRow.spec.kind}`, status),
-        }),
+        createExchangeRecorder(this.storage, () => run, job.assignment.id, currentSecrets),
       ),
       envelopeTrust:
         findingRow.provenance === 'floor' ? ('host_persisted' as const) : ('untrusted' as const),
     }
     const result = await verifyReplaySpec(verifyParams)
-    if (result.receipt && !result.receipt.verification.confirmed) {
-      // Receipt rejection telemetry (strict mode vetoes confirmation; shadow mode is advisory).
-      try {
-        this.storage.event(
-          run.id,
-          'proof_receipt.shadow_reject',
-          `ProofReceipt did not substantiate spec ${specRow.id}: ${result.receipt.verification.reason}`.slice(
-            0,
-            400,
-          ),
-          {
-            replaySpecId: specRow.id,
-            vulnClass: result.receipt.receipt.vulnClass,
-            rule: result.receipt.verification.rule,
-            mode: result.receipt.mode,
-          },
-        )
-      } catch {
-        /* store closed */
-      }
-    }
-
     const current = this.host.check(job)
     let phaseFeedback: InlineVerifyFeedback | undefined
     this.storage.transaction(
@@ -370,7 +300,6 @@ export class ExecVerifier extends ExecVerifierReplay {
           verificationTier,
           result,
           secretsList,
-          { tag: 'replay:' + specRow.id, sourceOrigins: specRow.sourceOrigins },
         )
         const { patch, cleanObserved } = buildReplayFindingPatch(
           specRow.spec,
@@ -378,7 +307,6 @@ export class ExecVerifier extends ExecVerifierReplay {
           findingRow.finding,
           finalStatus,
           verificationTier,
-          'replay',
           secretsList,
         )
         // The patch re-binds the replay's tier (absent when the verdict carries none); a prior tier never carries over.
@@ -420,11 +348,10 @@ export class ExecVerifier extends ExecVerifierReplay {
             specRow.id,
             specRow.sourceOrigins,
             updatedFinding,
-            result,
             finalStatus,
           )
         } else {
-          this.demoteFindingToNonConfirmed(current, findingRow.id, {
+          demoteFindingAndRestoreDependents(this.storage, current, findingRow.id, {
             verificationTier: null,
             finding: updatedFinding,
           })
@@ -591,9 +518,10 @@ export class ExecVerifier extends ExecVerifierReplay {
         )
         for (const { artifactId, review, coverage } of verified) {
           const links = artifactId ? [artifactId, ev.id] : [ev.id]
-          const earlier = this.baselineFinding(current, asset, review)
+          const earlier = selectBaselineFindingRow(this.storage, current, asset, review)
           if (coverage.status === 'gap')
-            this.saveBaselineFinding(
+            upsertBaselineFinding(
+              this.storage,
               current,
               asset,
               review,
@@ -603,7 +531,8 @@ export class ExecVerifier extends ExecVerifierReplay {
               earlier?.id,
             )
           else if (coverage.status === 'inconclusive' && (earlier || review.rule.id === 'hsts')) {
-            this.saveBaselineFinding(
+            upsertBaselineFinding(
+              this.storage,
               current,
               asset,
               review,
@@ -613,7 +542,8 @@ export class ExecVerifier extends ExecVerifierReplay {
               earlier?.id,
             )
           } else if (earlier)
-            this.saveBaselineFinding(
+            upsertBaselineFinding(
+              this.storage,
               current,
               asset,
               review,
@@ -626,33 +556,6 @@ export class ExecVerifier extends ExecVerifierReplay {
         this.host.completeWorker(job.assignment, current, outcome, [ev.id], checks)
       },
       { behavior: 'immediate' },
-    )
-  }
-
-  // --- Shared Helpers ---
-
-  baselineFinding(run: Run, asset: Candidate, review: EvidenceReview) {
-    return selectBaselineFindingRow(this.storage, run, asset, review)
-  }
-
-  saveBaselineFinding(
-    run: Run,
-    asset: Candidate,
-    review: EvidenceReview,
-    status: BaselineFindingStatus,
-    reason: string,
-    evidenceIds: string[],
-    existingId?: string,
-  ) {
-    return upsertBaselineFinding(
-      this.storage,
-      run,
-      asset,
-      review,
-      status,
-      reason,
-      evidenceIds,
-      existingId,
     )
   }
 }

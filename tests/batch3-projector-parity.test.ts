@@ -450,27 +450,16 @@ describe('projector settlement structure', () => {
     }
     for (const arm of ['blind_exec_sentinel', 'egress_exfil'] as const) {
       const input = { oracle: arm, script: '' }
-      const prepared = { kind: 'transcript' } as const
       const out = GENERATED_PROJECTOR_SETTLEMENTS[arm]({
         envelope: sealRoundEnvelope(core, state),
         core,
         state,
         input,
-        prepared,
+        prepared: { kind: 'gap', code: 'custody_oracle_rejected', path: undefined, why: 'empty' },
       })
       assert.equal(out instanceof Promise, false)
       assert.equal(out.confirmed, false, 'an empty round proves nothing')
     }
-    // A browser round the host never sealed fails loudly, never as a verdict.
-    assert.throws(
-      () =>
-        GENERATED_PROJECTOR_SETTLEMENTS.browser_exec({
-          envelope: sealRoundEnvelope(core, state),
-          ...{ core, state, input: { oracle: 'xss_stored', script: '' } },
-          prepared: { kind: 'transcript' },
-        }),
-      /without its sealed round/,
-    )
   })
 
   it('builders and projectors hold no async construct and import no sending host module', () => {

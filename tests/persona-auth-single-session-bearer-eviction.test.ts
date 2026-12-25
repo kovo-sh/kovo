@@ -24,6 +24,9 @@ import { siblingMintedCredential } from '../src/server/boundary/transport/person
 import { listenDisposable } from './helpers/disposable.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
 
+/** A bearer persona has no vault cookie a session jar could supersede. */
+const noJarClear = (): void => assert.fail('no jar rotation to drop')
+
 const RUN = 'run-iso-evict'
 const SHARED = `${RUN}\0m\0shared`
 const NO_RESPONSE = { headers: {}, body: '', mediaType: 'application/json' }
@@ -192,7 +195,9 @@ test('isolated bearer mint 6s after the last shared 2xx: single_session, header 
   }
   w.set(16_200)
   const raced = exchange(p, app.origin, { template: '/api/feed', status: 401, startedAt: 15_900 })
-  const recovered = await custody.recover(raced, 'http_401', sharedBefore, reauth, false, w.host)
+  const recovered = await custody.recover(
+    ...([raced, 'http_401', sharedBefore, reauth, false, noJarClear, w.host] as const),
+  )
   assert.deepEqual(recovered, {
     ...{ kind: 'recovered', rebuilt: { Authorization: `Bearer ${minted}` }, credential: 'current' },
   })
@@ -257,6 +262,7 @@ test('no sibling escrow (isolated re-login path): the eviction is classified and
     currentHeaders(p),
     reauth,
     false,
+    noJarClear,
     w.host,
   )
   assert.equal(recovered.kind === 'recovered', true)

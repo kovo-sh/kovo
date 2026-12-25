@@ -31,9 +31,17 @@ export type CrossSiteAttachedCookies =
     }
   | { readonly kind: 'truncated' }
 
-/** One sealed CDP exchange (`sealed: false` = some fact is missing; it never proves anything). */
+/**
+ * One sealed CDP exchange (`sealed: false` = some fact is missing; it never proves anything). Sealed means the request
+ * and the response head crossed the wire, never that the page could read or display the answer (`loadFailed`).
+ */
 export interface CrossSiteWireExchange {
   readonly sealed: boolean
+  /**
+   * Chromium ended the load with `Network.loadingFailed` (CORS or framing refusal, 204 navigation, cut body, ...): the
+   * answer was never delivered whole. A reader that needs a displayed document must refuse it.
+   */
+  readonly loadFailed: boolean
   readonly browserContextId: string
   /** CDP frame the request was issued for (`Network.requestWillBeSent.frameId`; an iframe navigation: the iframe). */
   readonly frameId: string | null

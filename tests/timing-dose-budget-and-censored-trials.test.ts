@@ -232,7 +232,7 @@ async function settle(budgetMs: number, replayFor: (seconds: number) => Promise<
       core,
       state,
       input,
-      prepared: { kind: 'timing_dose', collection },
+      prepared: collection,
     })
     return { out, sent, carrier: state.exchanges[1]!.exchangeId }
   } finally {

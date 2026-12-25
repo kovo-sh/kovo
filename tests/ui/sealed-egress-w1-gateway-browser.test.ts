@@ -3,6 +3,7 @@
  * a page, an iframe, a Dedicated Worker or another site's page sends on a WebSocket is judged before the target sees it.
  * "0 live bytes" is always read off the target server, never off the judge.
  */
+import type { AuthBrowserContext } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { RUN_SESSION_CALLER } from '../../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
@@ -35,10 +36,7 @@ import { defaultEgressBoundary } from '../../src/server/boundary/egress/spi.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway-types.ts'
 import type { BrowserContext } from 'playwright-core'
 import { installFormContextEgressGuards } from '../../src/server/boundary/auth/persona-auth-browser.ts'
-import type {
-  PersonaAuthStrategyDeps,
-  PlaywrightFormContext,
-} from '../../src/server/boundary/auth/persona-auth-types.ts'
+import type { PersonaAuthStrategyDeps } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import {
   BrokerDenied,
@@ -879,7 +877,7 @@ describe('scoped browser on a real Chromium', () => {
       const safe = { browserHostSafety: async () => ({ safe: true, addresses: ['127.0.0.1'] }) }
       await installFormContextEgressGuards(
         safe as unknown as PersonaAuthStrategyDeps,
-        context as unknown as PlaywrightFormContext,
+        context as unknown as AuthBrowserContext,
         policy,
       )
       const page = await context.newPage()

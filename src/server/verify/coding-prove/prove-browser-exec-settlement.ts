@@ -77,6 +77,7 @@ import {
   type RenderSweepCandidate,
   type RenderSweepHost,
 } from './prove-browser-render-sweep.ts'
+import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { liveWitnessNavigationsOf } from './prove-browser-exec-live-witness.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
@@ -84,10 +85,12 @@ import {
   CLEAN_TWIN_TAG,
   executingPageOf,
   inertControlReject,
+  manualOrPrewriteTwin,
   pageOf,
   prewriteTwinForProbe,
   reflectedInertControlOf,
   samePage,
+  sameWireDocument,
   silentUnsettled,
   storedTwinParityDrift,
   storedTwinParityHint,
@@ -400,7 +403,9 @@ function sealBrowserExecNavigations(
   // B3: a stored clean twin issues the probe's request fingerprint (persona, origin, route template, query keys).
   const drift = twin === null ? null : storedTwinParityDrift(probe, twin, mint.nonce)
   if (vulnClass === XSS_STORED && drift !== null) {
-    return reject('browser_exec_twin_parity_drift', fallbackPath, storedTwinParityHint(drift))
+    const hint = storedTwinParityHint(drift)
+    const result = rejectedSettlement(fallbackPath, 'browser_exec_twin_parity_drift', hint)
+    return { kind: 'settled', result: withRejectFacts(result, drift) }
   }
   const settled = browserExecVulnClassOf(vulnClass)
   if (settled === null) return reject('browser_exec_unsupported_class')
@@ -583,6 +588,10 @@ export async function sweptNavigationsOf(
     sweep.emitCounter(`coding_prove.browser_render_sweep.${result.kind}`)
     return null
   }
+  for (const c of result.candidates) {
+    if (c.kind !== 'inconclusive' || c.reason !== 'final_url_mismatch' || c.drift === null) continue
+    sweep.emitCounter(`coding_prove.browser_render_sweep.twin_parity_drift.${c.drift.dimension}`)
+  }
   const chosen = sweptProbeCandidate(result.candidates)
   if (chosen === null) return null
   sweep.emitCounter('coding_prove.browser_render_sweep.probe_supplied')
@@ -595,7 +604,8 @@ export async function sweptNavigationsOf(
 /**
  * `browser_exec` sealing with the cross-principal render sweep: a recorded manual `probe` navigation (and any
  * manual slot ambiguity) stays authoritative and seals as {@link sealBrowserExecRound}, paired with the host's
- * pre-write twin when the script recorded no `control` visit (`prewriteTwinForProbe`). With no manual probe, an
+ * pre-write twin when the script recorded no `control` visit, or only a silent one at parity drift
+ * (`manualOrPrewriteTwin`). With no manual probe, an
  * executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`); else the host sweeps the
  * round's read templates as `principal_b` after the planting write and supplies the swept render as the judged probe
  * (with its pre-write twin, else the `control` visit); nothing swept settles as the missing-probe reject.
@@ -620,8 +630,8 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const gated = await reflectedInertGate(state, input, probe, sweep)
     if (gated !== null) return gated
     const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
-    // The script's own `control` visit always wins the twin slot.
-    return seal({ probe, twin: twinSlot ?? prewriteTwinForProbe(state, probe, mint, prewrite) })
+    const prewriteTwin = prewriteTwinForProbe(state, probe, mint, prewrite)
+    return seal({ probe, twin: manualOrPrewriteTwin(probe, twinSlot, prewriteTwin) })
   }
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   const live = await liveWitnessNavigationsOf(state, {
@@ -634,8 +644,11 @@ export async function sealBrowserExecRoundWithRenderSweep(
     return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)
   }
   if (live.kind === 'witnessed') {
-    // No host pre-write twin: the script's recorded `control` visit stands in, held to every clean-twin gate.
-    return seal({ probe: live.probe, twin: live.twin ?? twinSlot })
+    // The host twin of the probe's own document holds the slot; a same-template stand-in yields to the script's
+    // recorded `control` visit (never discarding a fired one), held to every clean-twin gate.
+    const ownDocument = live.twin !== null && sameWireDocument(live.probe, live.twin)
+    const twin = ownDocument ? live.twin : manualOrPrewriteTwin(live.probe, twinSlot, live.twin)
+    return seal({ probe: live.probe, twin })
   }
   if (sweep.kind === 'unavailable') return manual()
   const swept = await sweptNavigationsOf(state, sweep)

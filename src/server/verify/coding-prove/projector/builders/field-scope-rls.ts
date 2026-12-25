@@ -26,8 +26,9 @@ import type {
 } from '../../../../kernel/support/field-scope-membership.ts'
 import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import type {
-  PreparedSettlementContext,
+  ProjectorSettle,
   ProjectorSettlementContext,
+  TranscriptRound,
 } from '../../oracle-module-contract.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { personaInfoOf } from '../../prove-persona-info.ts'
@@ -54,7 +55,7 @@ import { type FieldScopeClaimGapFacts, withRejectFacts } from '../../prove-rejec
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { roundMembershipDecoys } from '../../prove-membership-decoy-mint.ts'
 import type { OracleModeSpec } from '../../oracle-spec-registry.ts'
-import { settlePreparedDisclosure } from '../disclosure-settlement.ts'
+import { settlePreparedDisclosure, type PreparedDisclosure } from '../disclosure-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 type FieldScopeInput = Parameters<BoundKernel['evaluateFieldScopeRls']>[0]
@@ -71,7 +72,12 @@ type FieldScopeRound =
       readonly judge: () => RoundExecutionResult
     }
 
-export const settle = (ctx: PreparedSettlementContext): RoundExecutionResult =>
+/** The causal disclosure route's prepared round, or a field-scope round settled on its transcript. */
+export type FieldScopeEvidence =
+  | TranscriptRound
+  | { readonly kind: 'disclosure'; readonly disclosure: PreparedDisclosure }
+
+export const settle: ProjectorSettle<FieldScopeEvidence> = ctx =>
   ctx.prepared.kind === 'disclosure'
     ? settlePreparedDisclosure(ctx, ctx.prepared.disclosure)
     : settleFieldScope(ctx)
