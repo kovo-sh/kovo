@@ -23,8 +23,17 @@ import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-ro
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { differentialSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import { ensureParentCollectionWitness } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
-import { type AutoArmerPlan, runOpenGoalTactics, settlementTacticTableOf, type SettledCandidate, universalPassOf } from '../src/server/verify/coding-prove/choreography/spine.ts'
-import { settlementBrokersOf, type SettlementBrokerPorts } from '../src/server/verify/coding-prove/choreography/dischargers.ts'
+import {
+  type AutoArmerPlan,
+  runOpenGoalTactics,
+  settlementTacticTableOf,
+  type SettledCandidate,
+  universalPassOf,
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  settlementBrokersOf,
+  type SettlementBrokerPorts,
+} from '../src/server/verify/coding-prove/choreography/dischargers.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import {
   probeMemberAlive,

@@ -20,9 +20,28 @@
  * bypasses `ambiguous_multi_oracle`). A rejected round carries why the loop stopped (`withTacticLoopEnd`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { dispatchArmedSettlement, resolveAutoArmerPlan, type DischargerTable, runOpenGoalTactics, type SettledCandidate, settlementTacticTableOf, universalPassOf, armRouteSettlements } from './choreography/spine.ts'
-import { liveSettlementBrokerPorts, type ProbeResend, settlementBrokersOf } from './choreography/dischargers.ts'
-import { RECORDED_ROLES, type RoleOverlay, roleSlotOverlayOf, settleUniversalSet, universalRoundTwo } from './choreography/universal-set.ts'
+import {
+  dispatchArmedSettlement,
+  resolveAutoArmerPlan,
+  type DischargerTable,
+  runOpenGoalTactics,
+  type SettledCandidate,
+  settlementTacticTableOf,
+  universalPassOf,
+  armRouteSettlements,
+} from './choreography/spine.ts'
+import {
+  liveSettlementBrokerPorts,
+  type ProbeResend,
+  settlementBrokersOf,
+} from './choreography/dischargers.ts'
+import {
+  RECORDED_ROLES,
+  type RoleOverlay,
+  roleSlotOverlayOf,
+  settleUniversalSet,
+  universalRoundTwo,
+} from './choreography/universal-set.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'

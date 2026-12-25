@@ -5,7 +5,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { hostAnonControlGateOf, type AnonControlCall, type AnonControlGate } from '../../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  hostAnonControlGateOf,
+  type AnonControlCall,
+  type AnonControlGate,
+} from '../../src/server/verify/coding-prove/choreography/spine.ts'
 import {
   compileRoutePolicy,
   compileRouteRow,

@@ -48,12 +48,25 @@ import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { isHttp2xx, isReadOperationRequest } from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
-import { brokerSiblingGuard, brokerUnauthPrivateWitness, type MissingAuthWitnessPorts } from '../prove-missing-auth-witness.ts'
+import {
+  brokerSiblingGuard,
+  brokerUnauthPrivateWitness,
+  type MissingAuthWitnessPorts,
+} from '../prove-missing-auth-witness.ts'
 import { recordedProbeModeOf } from '../prove-universal-intent.ts'
 import { ProveHttpBodyError } from '../prove-http-body.ts'
 import { replayProveWireBody, retagRecordedExchange } from '../prove-recorded-wire-body.ts'
-import { type AnonControlOutcome, sendCustodiedAnonControl, sendWitnessReplay } from '../support/anon-control-custody.ts'
-import { foreignPeerReplayPort, isReplayableReadProbe, liveTenantOf, ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
+import {
+  type AnonControlOutcome,
+  sendCustodiedAnonControl,
+  sendWitnessReplay,
+} from '../support/anon-control-custody.ts'
+import {
+  foreignPeerReplayPort,
+  isReplayableReadProbe,
+  liveTenantOf,
+  ownerReadAnchorOf,
+} from '../support/prove-armer-helpers.ts'
 import { armForeignTenantPeerControl, type ForeignPeerReplayPort } from './neg-controls.ts'
 
 /** The host seams the brokers send through (production: {@link liveSettlementBrokerPorts}). */

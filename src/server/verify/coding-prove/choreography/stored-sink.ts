@@ -22,11 +22,24 @@
  */
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import { assertNever } from '../../../run-status.ts'
-import { browserPrincipalOf, distinctPrincipals, type BrowserCredentialOf } from '../prove-browser-principal.ts'
-import { declaredPersonaPrivilege, declaredPersonaRank, type DeclaredPersonaPrivilege, type PrivilegePersona } from '../prove-persona-privilege.ts'
+import {
+  browserPrincipalOf,
+  distinctPrincipals,
+  type BrowserCredentialOf,
+} from '../prove-browser-principal.ts'
+import {
+  declaredPersonaPrivilege,
+  declaredPersonaRank,
+  type DeclaredPersonaPrivilege,
+  type PrivilegePersona,
+} from '../prove-persona-privilege.ts'
 import type { SealedBrowserExecRound } from '../prove-causal-browser-exec-producer.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import type { BrowserAttestationRecord, BrowserExecNonceMintRecord, RoundState } from '../prove-round-state.ts'
+import type {
+  BrowserAttestationRecord,
+  BrowserExecNonceMintRecord,
+  RoundState,
+} from '../prove-round-state.ts'
 import { recordProveNote, type ProveHttpRequest } from '../prove-sandbox-api.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import { withHostSendScope } from './host-send-scope.ts'

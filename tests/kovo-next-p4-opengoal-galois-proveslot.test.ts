@@ -9,7 +9,13 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { type AutoArmerPlan, goalStateOf, settlementTacticTableOf, type DischargerTactic, type DischargerTable } from '../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  type AutoArmerPlan,
+  goalStateOf,
+  settlementTacticTableOf,
+  type DischargerTactic,
+  type DischargerTable,
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
 import {
   calibrateRoleDominance,
   type CalibrationRead,

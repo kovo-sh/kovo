@@ -30,7 +30,11 @@ import {
 import { receiptRuleFor } from '../../../proof-receipt.ts'
 import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../../run-safety-budgets.ts'
 import { assertNever } from '../../../run-status.ts'
-import { hasCallerAuthHeaders, planStoredSinkArm, type StoredSinkPersona } from '../choreography/stored-sink.ts'
+import {
+  hasCallerAuthHeaders,
+  planStoredSinkArm,
+  type StoredSinkPersona,
+} from '../choreography/stored-sink.ts'
 import { STORED_SINK_COUNTER } from '../auto-armer/families/stored-sink.ts'
 import { type CausalKisCore, nextMoveClause } from '../causal/producer-kit.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'

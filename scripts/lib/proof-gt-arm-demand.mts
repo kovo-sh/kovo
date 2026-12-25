@@ -7,7 +7,10 @@
  * that kernel consumes a host anonymous control. Telemetry only: it never gates (the hard gate stays
  * `fpP0 === 0 && explicitlyRejectedTwins === decoysChecked`) and never reads raw capsule bodies.
  */
-import { resolveAutoArmerPlan, type ArmerDispatchKey } from '../../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  resolveAutoArmerPlan,
+  type ArmerDispatchKey,
+} from '../../src/server/verify/coding-prove/choreography/spine.ts'
 
 /** The replay row fields the audit reads. */
 export interface ArmDemandCase {

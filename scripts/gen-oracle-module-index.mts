@@ -587,7 +587,11 @@ export function renderChoreographiesIndex({ choreographies }: DiscoveredOracleIn
     ...doc,
     importLine('ChoreographyIndex', CONTRACT_IMPORT, true),
     ...choreographies.map(c =>
-      importLine(`choreography as ${c.key}_choreography`, `../choreography/${FAMILIES_DIR}/${c.file}`, false),
+      importLine(
+        `choreography as ${c.key}_choreography`,
+        `../choreography/${FAMILIES_DIR}/${c.file}`,
+        false,
+      ),
     ),
     '',
     ...satisfiesLiteral(

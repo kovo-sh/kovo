@@ -15,7 +15,11 @@ import {
   ANY_ANON_CONTROL as ANY,
   type AnonControlPlan,
 } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
-import { armNegControls, planNegControls, type NegControlPorts } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
+import {
+  armNegControls,
+  planNegControls,
+  type NegControlPorts,
+} from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { planRedirectBenignTwin } from '../src/server/verify/coding-prove/prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -477,8 +481,6 @@ describe('one anonymous-control path', () => {
         )
       })
       .map(path => relative('.', path).split(sep).join('/'))
-    assert.deepEqual(importers, [
-      'src/server/verify/coding-prove/choreography/neg-controls.ts',
-    ])
+    assert.deepEqual(importers, ['src/server/verify/coding-prove/choreography/neg-controls.ts'])
   })
 })

@@ -7,9 +7,18 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
 import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
-import { decodeProtocolRequest, decodeRequestArgsMeta, extractSelectorValues, type ProtocolRequestInput } from '../../protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  decodeRequestArgsMeta,
+  extractSelectorValues,
+  type ProtocolRequestInput,
+} from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
-import { baselineIdKeyKind, isNamedTenant, walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
+import {
+  baselineIdKeyKind,
+  isNamedTenant,
+  walkJsonBfs,
+} from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { requestJsonOf } from './prove-csrf-token-carrier.ts'
 import { queryPairsOfPathAndQuery, wireRequestBodyOf } from './prove-exchange-views.ts'

@@ -2,8 +2,8 @@
  * The unified host negative-control planner (`layer: verify`, NEG-CONTROLS Track A2). Every settlement that brokers a
  * pre-kernel host control asks this ONE planner, never a hand-rolled `ensureAnonControl` / int-control call:
  *  - `planNegControls` (pure, deterministic): a settlement path's typed request -> its ordered control arms, through the
- *    family planners (`choreography/neg-controls.ts` for tenancy canary / handle squat / secondary FK,
- *    `choreography/neg-controls.ts` for the shared anonymous replay arm, `prove-redirect-benign-twin.ts`
+ *    family planners below (`planTenancyNegControls` for tenancy canary / handle squat / secondary FK, `anonReplayArm`
+ *    for the shared anonymous replay arm) and `prove-redirect-benign-twin.ts`
  *    for an HTTP open-redirect variant's benign `'/'` twin). A settlement's own same-operation anonymous replay
  *    (`anon_replay`) is planned only off its declared call's armed gate (`hostAnonControlGateOf`, the gate the
  *    resolved auto-armer plan and the dry run advertise): a declined call plans no arm, so nothing is ever sent that
@@ -24,20 +24,40 @@ import type { OracleModeSpec } from '../oracle-spec-registry.ts'
 import { alignProbeNegotiation } from '../prove-anon-replay-headers.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan } from './control-arm-builders.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { dispatchPreparedExchange, prepareExchange, sendRoleAnonControl, ensureAnonControl } from '../prove-host-dispatch.ts'
+import {
+  dispatchPreparedExchange,
+  prepareExchange,
+  sendRoleAnonControl,
+  ensureAnonControl,
+} from '../prove-host-dispatch.ts'
 import { armRedirectBenignTwin } from '../prove-redirect-benign-twin.ts'
-import type { RecordedProveExchange,  } from '../prove-rejection-diagnostics.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
-import { armSmallIntFkControl, type SmallIntFkControlPremise } from '../prove-secondary-fk-int-control.ts'
+import {
+  armSmallIntFkControl,
+  type SmallIntFkControlPremise,
+} from '../prove-secondary-fk-int-control.ts'
 import { armOwnFkControl, type OwnFkControlPremise } from '../prove-secondary-fk-own-control.ts'
-import { armSmallIntPathControl, type SmallIntPathControlPremise } from '../prove-tenancy-path-int-control.ts'
-import { type ArmerCounterSink, foreignPeerReplayPort, liveTenantOf, thirdTenantPeerOf } from '../support/prove-armer-helpers.ts'
+import {
+  armSmallIntPathControl,
+  type SmallIntPathControlPremise,
+} from '../prove-tenancy-path-int-control.ts'
+import {
+  type ArmerCounterSink,
+  foreignPeerReplayPort,
+  liveTenantOf,
+  thirdTenantPeerOf,
+} from '../support/prove-armer-helpers.ts'
 import type { TenancyCanaryInput } from '../../../kernel/index.ts'
 import { isAnonExchange } from '../../../kernel/support/tenant-identity.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import type { PersonaTenancy } from '../../../kernel/causal/neg-control.ts'
-import { derivePersonaTenancy, type PersonaCustodyMap, tenantCustodyOf } from '../support/prove-exchange-custody-leaves.ts'
+import {
+  derivePersonaTenancy,
+  type PersonaCustodyMap,
+  tenantCustodyOf,
+} from '../support/prove-exchange-custody-leaves.ts'
 import { peerHopPlaceholderMiss } from '../support/prove-forgery-plane-custody.ts'
 
 /** How a `kovo.diff` host role leg is sent (closed). */
@@ -296,7 +316,7 @@ export function armPlannedAnonReplay(
 
 /*
  * Tenancy negative-control obligation (`layer: verify`, pure): the tenancy family of the unified negative-control
- * planner (`choreography/neg-controls.ts`): the pre-kernel host controls each tenancy settlement path brokers, in the
+ * planner: the pre-kernel host controls each tenancy settlement path brokers, in the
  * order the host sends them.
  */
 
@@ -380,8 +400,8 @@ export function planTenancyNegControls(req: TenancyNegControlRequest): readonly 
  * custody) on the probe's exact request, reused when recorded after `anchorSeq` (a recorded served one voids it) or
  * replayed once through the shared `foreignPeerReplayPort`. The kernel still judges every control it is handed.
  *
- * `armAnonReplayControl` is the anonymous same-operation control arm of the unified negative-control planner
- * (`choreography/neg-controls.ts`): the host's protocol-faithful anonymous replay of the probe (`ensureAnonControl`),
+ * `armAnonReplayControl` is the anonymous same-operation control arm of the unified negative-control planner:
+ * the host's protocol-faithful anonymous replay of the probe (`ensureAnonControl`),
  * placed on the plan's side of the probe and keeping only the plan's host-minted secrets verbatim.
  */
 

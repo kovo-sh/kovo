@@ -10,8 +10,16 @@ import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.
 import type { TenancyCanaryInput } from '../../../../kernel/index.ts'
 import { isValidBaselineObjectId } from '../../../../kernel/oracles/tenancy-secondary-fk.ts'
 import { adoptedBaselineIneligibleHint } from '../../../inline/live-tenancy-baseline-helpers.ts'
-import { settleHandleSquat, type HandleSquatSettlementDeps } from '../../prove-handle-squat-settlement.ts'
-import { runWideGrantPrincipalOf, seedCustodyFactsOf, tenancyRejectFactsOf, tenancySettledResult } from '../../prove-tenancy-reject-facts.ts'
+import {
+  settleHandleSquat,
+  type HandleSquatSettlementDeps,
+} from '../../prove-handle-squat-settlement.ts'
+import {
+  runWideGrantPrincipalOf,
+  seedCustodyFactsOf,
+  tenancyRejectFactsOf,
+  tenancySettledResult,
+} from '../../prove-tenancy-reject-facts.ts'
 import { tenancySetupGapOf } from '../../../leads/reject-codes/tenancy.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from '../../prove-custody-gap-facts.ts'
@@ -19,13 +27,44 @@ import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.ts'
 import { secondaryFkBindingsOf } from '../../prove-explicit-bindings.ts'
 import { planDerivedCopySettlement, roundKernelView } from '../../prove-derived-copy-plan.ts'
-import { adoptedOwnerBinding, adoptGetFallbackBinding, bindMutationCanary, bindOwnerCanary, formattedOwnerBinding, readSeedOf } from '../../support/owner-canary-binding.ts'
-import { missingProbeTagHint, RECORDED_AFTER_READ, selectOwnerReadbacks, selectSettlementProbe, type SettledAfterRead, type SettlementProbeSelection } from '../../support/settlement-probe.ts'
-import { replayProbeOnBaselineJar, type JarReplayOutcome, replayAfterReadOnBeforeJar } from '../../prove-jar-snapshot-replay.ts'
+import {
+  adoptedOwnerBinding,
+  adoptGetFallbackBinding,
+  bindMutationCanary,
+  bindOwnerCanary,
+  formattedOwnerBinding,
+  readSeedOf,
+} from '../../support/owner-canary-binding.ts'
+import {
+  missingProbeTagHint,
+  RECORDED_AFTER_READ,
+  selectOwnerReadbacks,
+  selectSettlementProbe,
+  type SettledAfterRead,
+  type SettlementProbeSelection,
+} from '../../support/settlement-probe.ts'
+import {
+  replayProbeOnBaselineJar,
+  type JarReplayOutcome,
+  replayAfterReadOnBeforeJar,
+} from '../../prove-jar-snapshot-replay.ts'
 import { missingOwnerCanaryDiagnostic } from '../../prove-missing-owner-diagnostic.ts'
 import type { ProveCanaryMint } from '../../support/prove-exchange-custody-leaves.ts'
-import { judgeTenancyCanary, sealTenancyCanary, tenancyBindingLedgerOf, tenancyKernelInputOf } from '../../prove-tenancy-kernel-input.ts'
-import { countGrantSeedOrigin, GRANT_SEED_BOUND_COUNTER, GRANT_SEED_TIER_REFUSED_COUNTER, grantSeedTierRefusalHint, grantSeedOwnerMint, unattestedReadSeedYields, type GrantSeedBinding } from '../../prove-grant-seed-binding.ts'
+import {
+  judgeTenancyCanary,
+  sealTenancyCanary,
+  tenancyBindingLedgerOf,
+  tenancyKernelInputOf,
+} from '../../prove-tenancy-kernel-input.ts'
+import {
+  countGrantSeedOrigin,
+  GRANT_SEED_BOUND_COUNTER,
+  GRANT_SEED_TIER_REFUSED_COUNTER,
+  grantSeedTierRefusalHint,
+  grantSeedOwnerMint,
+  unattestedReadSeedYields,
+  type GrantSeedBinding,
+} from '../../prove-grant-seed-binding.ts'
 import { armPlannedNegControls, armThirdTenantDenialControl } from '../neg-controls.ts'
 import { smallIntPathControlPremiseOf } from '../../prove-tenancy-path-int-control.ts'
 import { isSeedVictimMint } from '../../prove-mint-formats.ts'
@@ -35,13 +74,28 @@ import { rejectedSettlement, withObligationUnsat } from '../../prove-terminal-ev
 import { isProtocolReadOverWriteMethod } from '../../prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from '../../prove-host-core.ts'
 import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
-import { inferPathTemplate, type RoundExecutionResult, type RoundState, type TenancyRearmKind } from '../../prove-round-state.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+  type TenancyRearmKind,
+} from '../../prove-round-state.ts'
 import { sealRoundEnvelope } from '../../prove-round-envelope.ts'
 import { completeTenancyCausalArms } from '../refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from '../../prove-db-read-bracket.ts'
-import { dispatchCanarylessRound, isCommandEnvelopeWriteMiss, settleBracketedDbRowDiff } from '../../prove-canaryless-write-settlement.ts'
+import {
+  dispatchCanarylessRound,
+  isCommandEnvelopeWriteMiss,
+  settleBracketedDbRowDiff,
+} from '../../prove-canaryless-write-settlement.ts'
 import { vetoConfirmedTenancy } from '../../support/cross-tenant-controls.ts'
-import { type RejectionArmPolicy, armerCounterSinkOf, isReplayableReadProbe, RESETTLED_POLICY, type ArmerCounterSink } from '../../support/prove-armer-helpers.ts'
+import {
+  type RejectionArmPolicy,
+  armerCounterSinkOf,
+  isReplayableReadProbe,
+  RESETTLED_POLICY,
+  type ArmerCounterSink,
+} from '../../support/prove-armer-helpers.ts'
 import { drainPrgFlash } from '../../prove-prg-flash-drain.ts'
 import { roundHopCredentialCustody } from '../../prove-prior-run-grants.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'

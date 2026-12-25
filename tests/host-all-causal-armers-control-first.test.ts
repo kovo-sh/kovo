@@ -14,7 +14,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
-import { armForeignTenantPeerControl, type ForeignPeerReplayPort } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
+import {
+  armForeignTenantPeerControl,
+  type ForeignPeerReplayPort,
+} from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { postControlReReadMiss } from '../src/server/verify/coding-prove/prove-causal-small-domain-producer.ts'

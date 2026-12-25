@@ -12,7 +12,13 @@
  */
 import type { ProveSettlementKind } from '../oracle-spec-registry.ts'
 import { assertNever } from '../../../run-status.ts'
-import { describeOracles, oracleModeContractsOf, resolveOracleRoute, settlementOracleName, type ProveOracleDescriptor } from '../prove-oracle-routing.ts'
+import {
+  describeOracles,
+  oracleModeContractsOf,
+  resolveOracleRoute,
+  settlementOracleName,
+  type ProveOracleDescriptor,
+} from '../prove-oracle-routing.ts'
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../../../core/budgets/run-safety-budgets-workload.ts'
 import { type RoundState, subRoundOf, type RoundExecutionResult } from '../prove-round-state.ts'
 import type { ArmSettlementTable } from '../oracle-module-contract.ts'

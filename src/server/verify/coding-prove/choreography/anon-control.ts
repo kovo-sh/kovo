@@ -13,22 +13,39 @@
  *   - leaf swap: exactly one occurrence of `M` across target, headers and body becomes `V`; zero or several send no
  *     control. A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim.
  */
-import { attestedCsrfDigestOf, csrfTokenDigest } from '../../../boundary/transport/broker-csrf-attestation.ts'
+import {
+  attestedCsrfDigestOf,
+  csrfTokenDigest,
+} from '../../../boundary/transport/broker-csrf-attestation.ts'
 import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../../core/http/csrf-extract.ts'
-import { allDecodedValues, parseDecodedFormUrlEncodedPlane } from '../../../core/http/decoded-param-plane.ts'
+import {
+  allDecodedValues,
+  parseDecodedFormUrlEncodedPlane,
+} from '../../../core/http/decoded-param-plane.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { hasMediaType, headerCI } from '../../../core/http/header-read.ts'
 import { hasDuplicateJsonKey } from '../../../core/ports/recorded-exchange.ts'
 import { safeJsonParse } from '../../../core/ports/store-primitives.ts'
-import { csrfSurfaceOutcomeOf, acquireSurfaceCsrfForControl, type CsrfSurfaceHop } from './csrf-surface-custody.ts'
-import { anonControlPlacedFor, anonReplayBodyOf, type AnonControlPlan } from './control-arm-builders.ts'
+import {
+  csrfSurfaceOutcomeOf,
+  acquireSurfaceCsrfForControl,
+  type CsrfSurfaceHop,
+} from './csrf-surface-custody.ts'
+import {
+  anonControlPlacedFor,
+  anonReplayBodyOf,
+  type AnonControlPlan,
+} from './control-arm-builders.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
 import type { HopDial } from '../prove-fork-universe.ts'
 import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { type RoundState, blankSecretsExcept } from '../prove-round-state.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
-import { csrfSurfaceStatus, type RoundEphemeralJarClass } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
+import {
+  csrfSurfaceStatus,
+  type RoundEphemeralJarClass,
+} from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
 import { negotiationPlanesBind } from '../../../kernel/support/negotiation-binding.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'

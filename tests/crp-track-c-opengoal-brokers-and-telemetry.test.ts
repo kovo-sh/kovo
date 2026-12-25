@@ -27,8 +27,17 @@ import {
 } from '../src/server/kernel/primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../src/server/kernel/primitives/obligation-types.ts'
 import { sealFactTranscript } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
-import { type AutoArmerPlan, runOpenGoalTactics, settlementTacticTableOf, type SettledCandidate, universalPassOf } from '../src/server/verify/coding-prove/choreography/spine.ts'
-import { liveSettlementBrokerPorts, settlementBrokersOf } from '../src/server/verify/coding-prove/choreography/dischargers.ts'
+import {
+  type AutoArmerPlan,
+  runOpenGoalTactics,
+  settlementTacticTableOf,
+  type SettledCandidate,
+  universalPassOf,
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  liveSettlementBrokerPorts,
+  settlementBrokersOf,
+} from '../src/server/verify/coding-prove/choreography/dischargers.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'

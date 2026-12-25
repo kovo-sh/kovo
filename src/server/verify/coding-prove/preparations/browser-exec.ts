@@ -6,7 +6,11 @@
  * which the builder adopts only on a kernel confirmation.
  */
 import type { ArmPrepare } from '../oracle-module-contract.ts'
-import { armStoredSink, planStoredSinkArm, storedSinkPersonasOf } from '../choreography/stored-sink.ts'
+import {
+  armStoredSink,
+  planStoredSinkArm,
+  storedSinkPersonasOf,
+} from '../choreography/stored-sink.ts'
 import { judgeBrowserExec, type BrowserExecEvidence } from '../projector/builders/browser-exec.ts'
 import { openJudgeBuffer } from '../projector/judge-buffer.ts'
 import {

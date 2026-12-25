@@ -12,7 +12,17 @@
  * a failed refuter is a veto the kernel cannot miss, so it ends the settlement unjudged (`refuter_unsent`). A gateway
  * flap or a throttle answer is a failed refuter too ({@link refuterGapOf}): it says nothing about who may read the object.
  */
-import { roundHoldsArm, runArmSandwich, type ArmDemandCode, type ArmDispatch, type ArmRound, type CausalArm, type CounterSink, type RoundSettlementIntent, type SandwichArmOutcome } from './control-arm-builders.ts'
+import {
+  roundHoldsArm,
+  runArmSandwich,
+  type ArmDemandCode,
+  type ArmDispatch,
+  type ArmRound,
+  type CausalArm,
+  type CounterSink,
+  type RoundSettlementIntent,
+  type SandwichArmOutcome,
+} from './control-arm-builders.ts'
 import { type DischargerTactic, sendWithOriginDownResend } from './spine.ts'
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
@@ -24,9 +34,19 @@ import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
-import { isHttp2xx, pathSegmentsOf, requestStringLeaves, requestTargetsOf, decodedRequestOf } from '../prove-request-targets.ts'
+import {
+  isHttp2xx,
+  pathSegmentsOf,
+  requestStringLeaves,
+  requestTargetsOf,
+  decodedRequestOf,
+} from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { NonAuthzLeafDepthExceededError, scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+  tryParseJson,
+} from '../support/json-leaves.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import { isReplayableRead } from '../support/settlement-probe.ts'
 import { assertNever } from '../../../run-status.ts'

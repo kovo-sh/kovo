@@ -18,7 +18,10 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { liveSettlementBrokerPorts, settlementBrokersOf } from '../../src/server/verify/coding-prove/choreography/dischargers.ts'
+import {
+  liveSettlementBrokerPorts,
+  settlementBrokersOf,
+} from '../../src/server/verify/coding-prove/choreography/dischargers.ts'
 import { roleSlotOverlayOf } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { completeTenancyCausalArms } from '../../src/server/verify/coding-prove/choreography/refuters.ts'
 import {

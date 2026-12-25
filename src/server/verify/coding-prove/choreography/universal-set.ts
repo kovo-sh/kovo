@@ -9,7 +9,13 @@ import { isVerdictBearingReject } from '../../../core/coverage/prove-outcome-cla
 import type { UniversalRoleSlots } from '../oracle-module-contract.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
-import { hasExclusiveNonAuthzMint, type OracleCitation, type SealedRoundFacts, type UniversalCandidateReject, type SealedProveArms } from '../prove-sealed-round-facts.ts'
+import {
+  hasExclusiveNonAuthzMint,
+  type OracleCitation,
+  type SealedRoundFacts,
+  type UniversalCandidateReject,
+  type SealedProveArms,
+} from '../prove-sealed-round-facts.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { retagRecordedExchange } from '../prove-recorded-wire-body.ts'

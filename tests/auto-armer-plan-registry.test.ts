@@ -8,7 +8,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
-import { dispatchArmedSettlement, postVerdictSubRound, sendWithOriginDownResend, type ArmedSettlementTable, hostAnonControlGateOf, resolveAutoArmerPlan, type SettlementArm } from '../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  dispatchArmedSettlement,
+  postVerdictSubRound,
+  sendWithOriginDownResend,
+  type ArmedSettlementTable,
+  hostAnonControlGateOf,
+  resolveAutoArmerPlan,
+  type SettlementArm,
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
 import { planNegControls } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import {

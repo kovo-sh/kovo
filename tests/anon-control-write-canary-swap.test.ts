@@ -13,7 +13,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
-import { runIsolatedAnonControl, type AnonControlSend } from '../src/server/verify/coding-prove/choreography/anon-control.ts'
+import {
+  runIsolatedAnonControl,
+  type AnonControlSend,
+} from '../src/server/verify/coding-prove/choreography/anon-control.ts'
 import type { AnonControlPlan } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

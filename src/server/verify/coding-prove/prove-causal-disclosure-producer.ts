@@ -36,7 +36,10 @@ import {
   otherLedgerWrites,
   type ProducerMiss,
 } from './causal/producer-kit.ts'
-import { armThirdTenantDenialControl, type ForeignPeerControlOutcome } from './choreography/neg-controls.ts'
+import {
+  armThirdTenantDenialControl,
+  type ForeignPeerControlOutcome,
+} from './choreography/neg-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { thirdTenantControlOf } from './support/cross-tenant-controls.ts'

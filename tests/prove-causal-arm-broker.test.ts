@@ -8,7 +8,10 @@ import { dischargeNegControl } from '../src/server/kernel/causal/neg-control.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
-import { armForeignTenantPeerControl, type ForeignPeerReplayPort } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
+import {
+  armForeignTenantPeerControl,
+  type ForeignPeerReplayPort,
+} from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { derivePersonaTenancy } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

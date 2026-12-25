@@ -13,7 +13,11 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { liveSettlementBrokerPorts, type SettlementBrokerPorts, settlementBrokersOf } from '../src/server/verify/coding-prove/choreography/dischargers.ts'
+import {
+  liveSettlementBrokerPorts,
+  type SettlementBrokerPorts,
+  settlementBrokersOf,
+} from '../src/server/verify/coding-prove/choreography/dischargers.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
