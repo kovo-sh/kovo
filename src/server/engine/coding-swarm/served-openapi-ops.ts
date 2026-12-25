@@ -33,6 +33,8 @@ export interface ServedSpecRoutes {
   readonly unresolvedPathRefs: number
   /** The default server's origin was out of scope and rebound to the live target (`served_spec_server_origin_rebound`). */
   readonly rebound: boolean
+  /** Path the document's operations are mounted under on the target (`''`: its root; `null`: no routes, or another origin). */
+  readonly mount: string | null
 }
 
 /**
@@ -52,11 +54,12 @@ export function servedSpecRoutesOf(
     signal: null,
   })
   const { truncated, diagnostics } = ir
-  if (ir.records.length === 0) return { rows: [], truncated, ...diagnostics, rebound: false }
+  if (ir.records.length === 0) return { rows: [], truncated, ...diagnostics, rebound: false, mount: null }
   // The codec admitted a structural spec document: read its default server's origin (the shared mount resolver). The
   // codec already mounted the server pathname on every record, so a rebind only drops the origin.
   const doc = parseJsonOrYaml(body)
-  const origin = isOpenApiDocument(doc) ? resolveOpenApiServerMount(doc).origin : null
+  const server = isOpenApiDocument(doc) ? resolveOpenApiServerMount(doc) : null
+  const origin = server?.origin ?? null
   const crossOrigin = origin !== null && origin !== new URL(target).origin
   const rebound = crossOrigin && allowedOrigins !== undefined && !allowedOrigins.has(origin)
   const where = crossOrigin && !rebound ? origin : ''
@@ -73,7 +76,8 @@ export function servedSpecRoutesOf(
       },
     }
   })
-  return { rows, truncated, ...diagnostics, rebound }
+  const mount = where === '' && server !== null ? server.basePrefix : null
+  return { rows, truncated, ...diagnostics, rebound, mount }
 }
 
 /** One explore round's archived exchanges to scan for served OpenAPI / Swagger documents (`foldServedSpecs`). */
@@ -92,6 +96,8 @@ export interface ServedSpecScan {
   readonly wireOrigins: Set<string>
   /** Body digests of the served documents already folded (one read per distinct document). */
   readonly digests: Set<string>
+  /** Every distinct mount the target's served documents declare (`ServedSpecRoutes.mount`). */
+  readonly mounts: Set<string>
   readonly counter: (name: string, delta?: number) => void
 }
 
@@ -145,6 +151,7 @@ function admitServedSpec(
     s.counter('route_ledger.served_spec_unresolved_path_refs', spec.unresolvedPathRefs)
   if (spec.rows.length === 0) return []
   s.digests.add(digest)
+  if (spec.mount !== null) s.mounts.add(spec.mount)
   s.counter('route_ledger.served_spec_documents')
   if (spec.rebound) s.counter('route_ledger.served_spec_server_origin_rebound')
   return [...spec.rows]
