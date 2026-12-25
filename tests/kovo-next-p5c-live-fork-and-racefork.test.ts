@@ -131,7 +131,11 @@ describe('P5C canonical-origin fork dial on the broker', () => {
         /Fork dial refused/,
         over.loopbackOrigin,
       )
-    for (const canonicalOrigin of ['http://localhost:4100', 'https://127.0.0.1:4100', 'http://127.0.0.1'])
+    for (const canonicalOrigin of [
+      'http://localhost:4100',
+      'https://127.0.0.1:4100',
+      'http://127.0.0.1',
+    ])
       assert.throws(
         () => brokerForkDialOf({ origin: canonicalOrigin, forkDial: { ...dial, canonicalOrigin } }),
         /literal loopback/,

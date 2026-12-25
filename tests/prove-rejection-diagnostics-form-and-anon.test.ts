@@ -6,16 +6,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import {
-  type ProveWireBody,
-} from '../src/server/verify/coding-prove/prove-http-body.ts'
+import { type ProveWireBody } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import {
   type RecordedProveExchange,
   traceOf,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  proveWireBodyRequestText,
-} from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
+import { proveWireBodyRequestText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
 
 const TOKEN_VALUE = 'kovo_tc_formfieldvalue_7f3a'

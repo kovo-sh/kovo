@@ -14,14 +14,10 @@ import { binaryCarrierBodyOf } from '../src/server/verify/coding-prove/prove-htt
 
 test('binary projection union: text / wire kinds encode; an unprojected binary carrier throws', () => {
   const textHeaders: Record<string, string> = {}
-  const text = encodeRequestBody(
-    { body: new Uint8Array() },
-    textHeaders,
-    {
-      binary: binaryCarrierBodyOf,
-      serializeJson: true,
-    },
-  )
+  const text = encodeRequestBody({ body: new Uint8Array() }, textHeaders, {
+    binary: binaryCarrierBodyOf,
+    serializeJson: true,
+  })
   assert.deepEqual(text, { body: '' })
   assert.equal(textHeaders['content-type'], 'application/octet-stream')
 

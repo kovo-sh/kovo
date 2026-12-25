@@ -52,7 +52,12 @@ interface Sent {
 async function run(script: string) {
   const sent: Sent[] = []
   const send = (async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
-    sent.push({ url: req.url, headers: { ...req.headers }, body: req.body, multipartParts: req.multipartParts })
+    sent.push({
+      url: req.url,
+      headers: { ...req.headers },
+      body: req.body,
+      multipartParts: req.multipartParts,
+    })
     return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
   }) as CodingProveHostOptions['send']
   const host = createCodingProveHost({

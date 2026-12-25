@@ -51,7 +51,12 @@ function hostWith(sent: Sent[]) {
     targetOrigin: 'http://127.0.0.1:9',
     personas: attestedPersonas([...PERSONAS]),
     send: async (_persona, req) => {
-      sent.push({ url: req.url, headers: { ...req.headers }, body: req.body, bodyBase64: req.bodyBase64 })
+      sent.push({
+        url: req.url,
+        headers: { ...req.headers },
+        body: req.body,
+        bodyBase64: req.bodyBase64,
+      })
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
     },
   })

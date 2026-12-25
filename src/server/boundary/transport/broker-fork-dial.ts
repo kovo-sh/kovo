@@ -22,9 +22,6 @@ import {
 import { wsRoundCustodyOf } from './broker-ws-prewire.ts'
 import type { ExchangeCtx, ExchangeHooks, ExchangeRequest, WireRequest } from './spi.ts'
 
-/** The URL hosts of a literal loopback address (no DNS names: `localhost` resolution is not attested). */
-const LITERAL_LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '[::1]'])
-
 /** Schemes a fork-dialed hop may carry: the HTTP origin itself and its WebSocket upgrade on the same authority. */
 // @syntactic-regex: wire-grammar WHATWG URL schemes (http: | ws:) — closed fork-dialed hop set
 const FORK_HOP_SCHEMES: ReadonlySet<string> = new Set(['http:', 'ws:'])
@@ -38,9 +35,13 @@ export interface BrokerForkDial {
   readonly address: PublicAddress
 }
 
+/** A literal loopback address only, never a DNS name: `localhost` resolution is not attested. */
+const isLiteralLoopback = (hostname: string): boolean =>
+  hostname === '127.0.0.1' || hostname === '[::1]'
+
 function assertLiteralLoopbackCanonical({ canonical }: ForkDialContext): void {
   const { protocol, hostname, port } = new URL(canonical.origin)
-  if (protocol !== 'http:' || !LITERAL_LOOPBACK_HOSTS.has(hostname) || port === '')
+  if (protocol !== 'http:' || !isLiteralLoopback(hostname) || port === '')
     throw new BrokerDenied(
       'Fork dial refused: the canonical origin must be a literal loopback http: origin with an explicit port.',
     )

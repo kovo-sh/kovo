@@ -48,11 +48,7 @@ test('rawWirePath admission fails closed on request-target bytes outside \\u0021
 
 test('originFormOf enforces Node request-target bounds before socket write', () => {
   for (const bad of ['/a b', '/a\tb', '/Ā', '/a\u{1f600}', '/a\r\nb', '/a\0b'])
-    assert.throws(
-      () => originFormOf(new URL(ORIGIN), bad),
-      /\\u0021-\\u00ff/,
-      JSON.stringify(bad),
-    )
+    assert.throws(() => originFormOf(new URL(ORIGIN), bad), /\\u0021-\\u00ff/, JSON.stringify(bad))
   for (const ok of [RAW_PATH, '/a%20b', '/café'])
     assert.equal(originFormOf(new URL(ORIGIN), ok), ok)
 })

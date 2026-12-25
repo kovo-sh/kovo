@@ -47,7 +47,10 @@ function realm() {
 }
 
 function hostWith(sent: Sent[]) {
-  const send: CodingProveHostOptions['send'] = async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
+  const send: CodingProveHostOptions['send'] = async (
+    _persona: string,
+    req: Parameters<CodingProveHostOptions['send']>[1],
+  ) => {
     sent.push({
       headers: { ...req.headers },
       body: req.body,

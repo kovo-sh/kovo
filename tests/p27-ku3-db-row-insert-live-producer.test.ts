@@ -294,7 +294,10 @@ await kovo.diff({ probe: () => upload('anonymous') })
 
 async function run(t: TestContext, variant: Variant, part = TEXT_PART) {
   const { host, counters } = await proveHost(t, variant)
-  const out = await host.runProofScript({ oracle: 'missing_authentication', script: scriptOf(part) })
+  const out = await host.runProofScript({
+    oracle: 'missing_authentication',
+    script: scriptOf(part),
+  })
   const debug = JSON.stringify([
     out.confirmed,
     out.reasonCode,
@@ -315,7 +318,11 @@ describe('P27-KU3: live db_row_insert producer over a real SQLite multipart uplo
   it('a digest-only binary part fails closed: every arm is accepted, but its carried bytes are unreadable', async t => {
     const { out, counters, debug } = await run(t, 'vulnerable', BINARY_PART)
     assert.equal(out.confirmed, false, debug)
-    assert.equal(counters.get('coding_prove.db_row_insert.vetoed.db_row_insert_arm_unfit'), 1, debug)
+    assert.equal(
+      counters.get('coding_prove.db_row_insert.vetoed.db_row_insert_arm_unfit'),
+      1,
+      debug,
+    )
   })
 
   for (const [variant, code] of [

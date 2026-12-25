@@ -386,12 +386,12 @@ export function createSeamSend(
   return {
     send: (persona, req) => dispatch(persona, req, false, 'shared_explore'),
     proveSend: (
-        persona: string,
-        req: ProveHopRequest,
-        signal: AbortSignal,
-        custody?: ProveExchangeStamper,
-        hold?: V9QuiesceHold,
-      ) => dispatch(persona, req, true, req.hopCustody, signal, custody, hold),
+      persona: string,
+      req: ProveHopRequest,
+      signal: AbortSignal,
+      custody?: ProveExchangeStamper,
+      hold?: V9QuiesceHold,
+    ) => dispatch(persona, req, true, req.hopCustody, signal, custody, hold),
   }
 }
 

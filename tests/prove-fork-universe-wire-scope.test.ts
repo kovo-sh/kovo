@@ -180,9 +180,6 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       canonicalOrigin: ORIGIN,
     }
     assert.ok(brokerForkDialOf({ origin: ORIGIN, forkDial }))
-    assert.throws(
-      () => brokerForkDialOf({ origin: SECOND, forkDial }),
-      /canonical target origin/,
-    )
+    assert.throws(() => brokerForkDialOf({ origin: SECOND, forkDial }), /canonical target origin/)
   })
 })
