@@ -319,6 +319,7 @@ function inProcessExchange(
         }
         readCappedResponseBody({
           wire: res,
+          exchange: { method, status },
           headers,
           cap,
           wholeBodyMaxBytes: options?.wholeBodyMaxBytes ?? null,

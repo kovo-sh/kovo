@@ -13,6 +13,8 @@ import {
   createZstdDecompress,
 } from 'node:zlib'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { BodilessReason } from '../../core/http/wire-contracts.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -150,78 +152,120 @@ export function bindEgressKillSwitchSignal(
   return ks.bindSignal(signal ?? new AbortController().signal, tenantId)
 }
 
+/** Which bodiless rule a response falls under, or `null` when it may carry a body. */
+export function bodilessReasonOf(method: string, status: number): BodilessReason | null {
+  if (method.toUpperCase() === 'HEAD') return 'head'
+  if (status >= 100 && status < 200) return '1xx'
+  if (status === 204) return '204'
+  if (status === 205) return '205'
+  if (status === 304) return '304'
+  return null
+}
+
 /**
  * The one bodiless-response rule for every WHATWG `Response` this gateway builds: `HEAD`, any 1xx, 204, 205 and 304
  * (RFC 9110 §9.3.2, §15.2, §15.3.5-6, §15.4.5). `new Response(body)` throws on these statuses unless `body` is null.
  */
 export function isBodilessResponse(method: string, status: number): boolean {
-  return (
-    method.toUpperCase() === 'HEAD' ||
-    (status >= 100 && status < 200) ||
-    status === 204 ||
-    status === 205 ||
-    status === 304
-  )
+  return bodilessReasonOf(method, status) !== null
 }
 
-/** Opens the decoder of one content coding, given the first encoded bytes. */
-type ContentCodingOpener = (first: Buffer) => Duplex
+/** How to open one content coding's decoder: it is built from the first `headBytes` encoded bytes (fewer only at EOF). */
+interface ContentCodingOpener {
+  readonly headBytes: number
+  readonly open: (head: Buffer) => Duplex
+}
 
 /**
- * RFC 9110 §8.4.1.2 `deflate` is a zlib stream, but some servers send bare RFC 1951 blocks. A zlib header's low nibble
- * is always 8 (CM); in a raw stream that nibble would be a stored block with non-zero padding, which encoders never emit.
+ * RFC 9110 §8.4.1.2 `deflate` is a zlib stream, but some servers send bare RFC 1951 blocks. A zlib stream opens with the
+ * two-byte RFC 1950 §2.2 header: CM 8, window size (CINFO) at most 7, and CMF·256 + FLG a multiple of 31. No raw stream
+ * is shorter than two bytes, so a one-byte body is a cut stream and fails as one.
+ *
+ * Residual Heuristic (Debt): a raw stream can satisfy the header check by chance and then fails to decode. Delete the raw
+ * fallback once no supported target sends non-conformant raw deflate.
  */
-const openDeflate: ContentCodingOpener = first =>
-  (first[0]! & 0x0f) === 0x08 ? createInflate() : createInflateRaw()
+function openDeflate(head: Buffer): Duplex {
+  if (head.length < 2) return createInflate()
+  const cmf = head[0]!
+  const isZlib = (cmf & 0x0f) === 8 && cmf >> 4 <= 7 && ((cmf << 8) | head[1]!) % 31 === 0
+  return isZlib ? createInflate() : createInflateRaw()
+}
 
 function contentCodingOpener(coding: string): ContentCodingOpener | null {
   switch (coding) {
     case 'gzip':
     case 'x-gzip':
-      return () => createGunzip()
+      return { headBytes: 1, open: () => createGunzip() }
     case 'deflate':
-      return openDeflate
+      return { headBytes: 2, open: openDeflate }
     case 'br':
-      return () => createBrotliDecompress()
+      return { headBytes: 1, open: () => createBrotliDecompress() }
     case 'zstd':
-      return () => createZstdDecompress()
+      return { headBytes: 1, open: () => createZstdDecompress() }
     default:
       return null
   }
 }
 
+/** Bytes a declared content coding rejects: a fact about the body, unlike a wire failure. */
+export class ContentDecodeError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'ContentDecodeError')
+  }
+  readonly code: string
+  constructor(coding: string, cause: Error) {
+    super(`Response body is not valid ${coding}: ${cause.message}`, { cause })
+    this.name = 'ContentDecodeError'
+    this.code = (cause as NodeJS.ErrnoException).code ?? 'ERR_CONTENT_DECODE'
+  }
+}
+
 /**
- * One content-coding layer, opened on its first encoded byte: `deflate` can sniff its framing, and a coded response with
- * no body at all (a 204 or an empty 200) decodes to empty instead of an unexpected-end error. Backpressure passes through.
+ * One content-coding layer, opened once its head bytes arrived: `deflate` can read its two-byte framing however the wire
+ * is chunked, and a coded response with no body at all (a 204 or an empty 200) decodes to empty instead of an
+ * unexpected-end error. Backpressure passes through.
  */
 class ContentCodingDecoder extends Duplex {
-  readonly #open: ContentCodingOpener
+  readonly #coding: string
+  readonly #opener: ContentCodingOpener
+  #head: Buffer = Buffer.alloc(0)
   #inner: Duplex | null = null
 
-  constructor(open: ContentCodingOpener) {
+  constructor(coding: string, opener: ContentCodingOpener) {
     super()
-    this.#open = open
+    this.#coding = coding
+    this.#opener = opener
   }
 
-  #start(first: Buffer): Duplex {
-    const inner = this.#open(first)
+  #start(head: Buffer): Duplex {
+    const inner = this.#opener.open(head)
     inner.on('data', (chunk: Buffer) => {
       if (!this.push(chunk)) inner.pause()
     })
     inner.once('end', () => this.push(null))
     // A cut stream errors after `finish`, so completion is only ever taken from `end`.
-    inner.on('error', err => this.destroy(err))
+    inner.on('error', err => this.destroy(new ContentDecodeError(this.#coding, err)))
+    this.#inner = inner
     return inner
   }
 
   override _write(chunk: Buffer, _encoding: BufferEncoding, done: (err?: Error | null) => void) {
     if (chunk.length === 0) return done()
-    this.#inner ??= this.#start(chunk)
-    this.#inner.write(chunk, done)
+    if (this.#inner) {
+      this.#inner.write(chunk, done)
+      return
+    }
+    const head = this.#head.length === 0 ? chunk : Buffer.concat([this.#head, chunk])
+    if (head.length < this.#opener.headBytes) {
+      this.#head = head
+      return done()
+    }
+    this.#start(head).write(head, done)
   }
 
   override _final(done: (err?: Error | null) => void) {
     if (this.#inner) this.#inner.end()
+    else if (this.#head.length > 0) this.#start(this.#head).end(this.#head)
     else this.push(null)
     done()
   }
@@ -271,12 +315,12 @@ export function responseBodyDecoding(
   for (const token of contentEncoding.split(',').reverse()) {
     const coding = token.trim().toLowerCase()
     if (coding === '' || coding === 'identity') continue
-    const open = contentCodingOpener(coding)
-    if (open === null) {
+    const opener = contentCodingOpener(coding)
+    if (opener === null) {
       if (isCharsetLabel(coding)) continue
       return { kind: 'unsupported', contentEncoding }
     }
-    layers.push(new ContentCodingDecoder(open))
+    layers.push(new ContentCodingDecoder(coding, opener))
   }
   const decoder = layers.at(-1)
   if (decoder === undefined) return { kind: 'identity' }
@@ -289,6 +333,19 @@ export function responseBodyDecoding(
       })
     },
   }
+}
+
+/** The response headers beside a settled body: a decoded body no longer has the wire's coding or length. */
+export function settledBodyHeaders(
+  headers: IncomingHttpHeaders,
+  decoding: ResponseBodyDecoding,
+): IncomingHttpHeaders {
+  const out = cloneNullProtoHeaders(headers)
+  if (decoding.kind === 'decoded') {
+    delete out['content-encoding']
+    delete out['content-length']
+  }
+  return out
 }
 
 /** Failure of a `fetch`-shaped read whose body bytes carry a coding this gateway cannot undo. */

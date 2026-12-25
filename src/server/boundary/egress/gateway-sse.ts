@@ -14,7 +14,7 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import { assertNever } from '../../../shared/run-status.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
-import { type SseEvent, SseStreamParser } from '../../core/http/sse-parser.ts'
+import { SseStreamParser } from '../../core/http/sse-parser.ts'
 import {
   type HostTick,
   type StreamCaptureStop,
@@ -23,9 +23,12 @@ import {
   streamHorizonAttestsAbsence,
   streamHorizonOf,
 } from '../../core/http/stream-horizon.ts'
-import { cloneNullProtoHeaders } from './gateway-headers.ts'
+import type { HostTickedSseEvent, SseCaptureSummary } from '../../core/http/wire-contracts.ts'
+import { cloneNullProtoHeaders, settledBodyHeaders } from './gateway-headers.ts'
 import type { ResponseBodyDecoding } from './gateway-headers.ts'
-import type { CappedBodyRead } from './gateway-http1.ts'
+import type { WireBodyRead } from './wire-body-reader.ts'
+
+export type { SseCaptureSummary } from '../../core/http/wire-contracts.ts'
 
 const SSE_BUDGETS = STREAM_CAPTURE_BUDGETS.sse
 
@@ -33,20 +36,6 @@ let lastHostTick = 0
 function mintHostTick(): HostTick {
   lastHostTick += 1
   return lastHostTick as HostTick
-}
-
-/** One blank-line-dispatched event (a complete unit) stamped with the host tick of its dispatch. */
-export interface HostTickedSseEvent extends SseEvent {
-  readonly tick: HostTick
-}
-
-/** Honest outcome of one bounded SSE capture (carried on the settled body as `sseCapture`). */
-export interface SseCaptureSummary {
-  readonly horizon: StreamHorizon
-  /** Dispatched events in stream order (ticks strictly increasing); a trailing fragment is never among them. */
-  readonly events: readonly HostTickedSseEvent[]
-  /** Captured decoded bytes. */
-  readonly bytes: number
 }
 
 /** An unbounded streaming body codec: WHATWG `text/event-stream`, or newline-delimited JSON records. */
@@ -77,13 +66,13 @@ class NdjsonRecordCounter {
 }
 
 /**
- * {@link CappedBodyRead} contract for a streaming body: decodes content-encoding, reads units as bytes arrive (SSE
- * events, NDJSON records), keeps at most `min(read.cap, maxBytes)` bytes, and settles exactly once. An SSE capture
- * carries its {@link SseCaptureSummary}; every codec carries the horizon cut as `bodyTruncated`. Abort and premature
+ * {@link WireBodyRead} contract for a streaming body: decodes content-encoding, reads units as bytes arrive (SSE
+ * events, NDJSON records), keeps at most `min(read.cap, maxBytes)` bytes, and settles one `stream_horizon` capture. An
+ * SSE capture carries its {@link SseCaptureSummary}; every codec carries its horizon. Abort and premature
  * close before any budget cut still fail closed, exactly like the plain capped reader.
  */
 export function readBoundedStreamBody(
-  read: CappedBodyRead,
+  read: WireBodyRead,
   codec: StreamBodyCodec,
   decoding: Exclude<ResponseBodyDecoding, { kind: 'unsupported' }>,
 ): void {
@@ -128,24 +117,20 @@ export function readBoundedStreamBody(
     if (isDone() || stopped !== null) return
     stopped = stop
     try {
-      const outHeaders = cloneNullProtoHeaders(headers)
-      if (bodyDecoder) {
-        delete outHeaders['content-encoding']
-        delete outHeaders['content-length']
-      }
       const rawBytes = Buffer.concat(chunks)
       const horizon = streamHorizonOf(stop, trailingFragment(), mintHostTick())
-      read.settle({
-        body: rawBytes.toString('utf8'),
+      const capture = {
+        kind: 'stream_horizon',
         rawBytes,
-        bodyBytes: total,
-        bodyTruncated: horizon.linksTruncated,
-        headers: outHeaders,
+        utf8Text: rawBytes.toString('utf8'),
+        horizon,
         trailers: stop === 'eof' ? cloneNullProtoHeaders(read.trailers()) : {},
-        ...(codec === 'sse'
-          ? { sseCapture: { horizon, events: Object.freeze([...events]), bytes: total } }
-          : {}),
-      })
+      } as const
+      const outHeaders = settledBodyHeaders(headers, decoding)
+      if (codec === 'sse') {
+        const sseCapture = { horizon, events: Object.freeze([...events]), bytes: total }
+        read.settle({ ...capture, codec, sseCapture }, outHeaders)
+      } else read.settle({ ...capture, codec }, outHeaders)
     } catch (err) {
       fail(err)
       return

@@ -290,6 +290,8 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
   })
 })
 
+const GET_200 = { method: 'GET', status: 200 }
+
 describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)', () => {
   test('the shared capped reader settles HTTP/1.1 chunked trailers from a real 127.0.0.1 server', async t => {
     const { port } = await listenDisposable(t, (_req, res) => {
@@ -303,6 +305,7 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
       request({ host: '127.0.0.1', port, path: '/', agent: false }, res => {
         readCappedResponseBody({
           wire: res,
+          exchange: GET_200,
           headers: res.headers,
           cap: 1024,
           wholeBodyMaxBytes: null,
@@ -327,14 +330,14 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
 
   test('collectH2Body settles the trailing HEADERS frame; a cut body never claims trailers', async () => {
     const stream = Object.assign(new PassThrough(), { close: () => {} })
-    const pending = collectH2Body(stream as unknown as ClientHttp2Stream, {}, 1024, null)
+    const pending = collectH2Body(stream as unknown as ClientHttp2Stream, GET_200, {}, 1024, null)
     stream.emit('trailers', { 'grpc-status': '0' })
     stream.end('payload')
     const read = await pending
     assert.equal(read.body, 'payload')
     assert.deepEqual({ ...read.trailers }, { 'grpc-status': '0' })
     const cut = Object.assign(new PassThrough(), { close: () => {} })
-    const cutRead = collectH2Body(cut as unknown as ClientHttp2Stream, {}, 4, null)
+    const cutRead = collectH2Body(cut as unknown as ClientHttp2Stream, GET_200, {}, 4, null)
     cut.emit('trailers', { 'grpc-status': '0' })
     cut.write('payload')
     const truncated = await cutRead
