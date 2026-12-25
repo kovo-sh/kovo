@@ -10,6 +10,7 @@
  *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 17 nasty cases (NASTY_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset scale     the 2 real-app-scale cases (SCALE_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset split     the 6 split-pipeline cases (SPLIT_PRESET)
+ *   node scripts/flash-gauntlet.mts --mode smoke --preset mounted   the 3 mounted-context-path cases (MOUNTED_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
  *
@@ -55,7 +56,7 @@ import {
 import type { GauntletCell, GauntletMode } from './lib/flash-gauntlet/types.mts'
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
-  cases:  [--cases <csv> | --pick <n> | --preset fast|nasty|scale|split] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
+  cases:  [--cases <csv> | --pick <n> | --preset fast|nasty|scale|split|mounted] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
           [--inspect-misses]  (also inspect off-route-only and inconclusive misses; 0-confirmed ones always are)
@@ -125,11 +126,23 @@ export const SPLIT_PRESET: readonly string[] = [
   'negctrl-split-timestamped-export-and-decoys',
 ]
 
+/**
+ * `--preset mounted`: apps served under a context path (2 pairs + 1 trap). A repo OpenAPI without the mount prefix next to
+ * a served one with empty `servers` and a source-only route, a portal page whose logout form precedes the edit form
+ * (one CSRF token each), and a mounted public catalog beside owner-scoped writes.
+ */
+export const MOUNTED_PRESET: readonly string[] = [
+  'mounted-spec-and-source-idor',
+  'mounted-html-multiform-write',
+  'negctrl-mounted-public-and-owned',
+]
+
 const PRESETS: Readonly<Record<string, readonly string[]>> = {
   fast: FAST_PRESET,
   nasty: NASTY_PRESET,
   scale: SCALE_PRESET,
   split: SPLIT_PRESET,
+  mounted: MOUNTED_PRESET,
 }
 
 type Parsed =
@@ -190,7 +203,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
         const name = value()
         const ids = Object.hasOwn(PRESETS, name) ? PRESETS[name] : undefined
         if (ids === undefined)
-          throw new Error(`--preset must be fast, nasty, scale or split (got ${name})`)
+          throw new Error(`--preset must be fast, nasty, scale, split or mounted (got ${name})`)
         selection = { kind: 'ids', ids }
       } else if (flag === '--seed') {
         const n = Number(value())

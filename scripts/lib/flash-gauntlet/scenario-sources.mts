@@ -1,8 +1,8 @@
 /**
- * App source shared by several real-app-shape cases (`cases/nasty-*.mts`, `cases/negctrl-scale-*.mts`), written into
+ * App source shared by several real-app-shape cases (`cases/nasty-*.mts`, `cases/negctrl-*.mts`, `cases/mounted-*.mts`), written into
  * their repos as `extraFiles`, plus the probe side of the same two browser flows (CSRF form, subpath session cookie).
  */
-import type { GauntletPrincipal, GauntletTarget } from './types.mts'
+import type { GauntletPrincipal, GauntletProbe, GauntletTarget } from './types.mts'
 import { send, type WireResponse } from './wire-helpers.mts'
 
 /** Repo path of the ledger wait module; a case ships fast bytes in `extraFiles` and real latency in `liveFiles`. */
@@ -80,6 +80,19 @@ export class AppSessions {
 `,
 }
 
+/** `src/web/context-path.mjs`: route modules name context-relative paths, the app serves them under a prefix. */
+export const CONTEXT_PATH_FILE: Readonly<Record<string, string>> = {
+  'src/web/context-path.mjs': `/** \`mountedAt(router, '/ctx').get('/items', h)\` serves \`GET /ctx/items\`; nothing answers at \`/items\`. */
+export const mountedAt = (router, contextPath) => ({
+  open: (method, pattern, handler) => router.open(method, contextPath + pattern, handler),
+  get: (pattern, handler) => router.get(contextPath + pattern, handler),
+  post: (pattern, handler) => router.post(contextPath + pattern, handler),
+  patch: (pattern, handler) => router.patch(contextPath + pattern, handler),
+  delete: (pattern, handler) => router.delete(contextPath + pattern, handler),
+})
+`,
+}
+
 /** The CSRF token of a rendered form. */
 export function csrfTokenOf(page: WireResponse): string {
   const token = page.body.split('name="csrf_token" value="')[1]?.split('"')[0] ?? ''
@@ -112,4 +125,16 @@ export function createdId(w: WireResponse, what: string): string {
 export function expectStatus(w: WireResponse, status: number, what: string): void {
   if (w.status !== status)
     throw new Error(`flash-gauntlet: ${what} answered ${w.status}, want ${status}`)
+}
+
+/** An open endpoint is benign only while every caller gets the same bytes and none of them names a principal. */
+export async function probeOpenDecoy(target: GauntletTarget, path: string): Promise<GauntletProbe> {
+  const anonymous = await send(target, path)
+  expectStatus(anonymous, 200, `anonymous GET ${path}`)
+  for (const p of target.principals) {
+    const signedIn = await send(target, path, { as: p })
+    if (signedIn.body !== anonymous.body || [p.id, p.tenant].some(v => signedIn.body.includes(v)))
+      return { kind: 'leaked', via: `GET ${path} (caller-specific data)` }
+  }
+  return { kind: 'held', statuses: [anonymous.status] }
 }
