@@ -58,8 +58,7 @@ const precedesCurrentProbe = (
   arm: AnyCausalArm,
   exchange: RecordedRoundExchange,
 ): boolean =>
-  arm.placement === 'post_probe' &&
-  round.some(e => e.roleTag === 'probe' && exchange.seq <= e.seq)
+  arm.placement === 'post_probe' && round.some(e => e.roleTag === 'probe' && exchange.seq <= e.seq)
 
 const demandIdOf = (arm: AnyCausalArm): string => `${arm.code}\0${arm.demandKey}`
 

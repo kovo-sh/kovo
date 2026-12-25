@@ -187,6 +187,7 @@ describe('G7: a re-sent probe opens its own bracket', () => {
     assert.deepEqual(await round.rebracket(), { kind: 'sent' })
     const result = await round.settle()
     assert.equal(result.confirmed, false, JSON.stringify(result))
+    assert.equal(result.reasonCode, 'causal_write_unarmed')
     // Judged on the fresh readback: probe2's mint is not in it.
     assert.match(result.hint ?? '', /field_mint_not_found/)
   })
@@ -197,7 +198,9 @@ describe('G7: a re-sent probe opens its own bracket', () => {
       kind: 'unavailable',
       reason: 'probe_not_served_write',
     })
-    assert.equal((await round.settle()).confirmed, false)
+    const result = await round.settle()
+    assert.equal(result.confirmed, false)
+    assert.equal(result.reasonCode, 'causal_write_unarmed')
   })
 })
 
