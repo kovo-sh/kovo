@@ -208,7 +208,8 @@ export function pgForkEngine(input: {
       if (input.primary?.id === target) return JSON.stringify(primaryDoc(input.primary))
       const host = hosts.find(h => h.container === target || idOf(h.container) === target)
       if (host === undefined) return undefined
-      inspected.add(host.container)
+      // A batch inspect of every running container is a listing, not the fork's discovery of this server.
+      if (argv.length === 6) inspected.add(host.container)
       return JSON.stringify(docOf(host))
     }
     if (verb === 'info')
