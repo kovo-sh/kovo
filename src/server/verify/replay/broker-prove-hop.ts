@@ -46,7 +46,10 @@ import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.
 import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
-import { dispatchPlaneOf, originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
+import {
+  dispatchPlaneOf,
+  originDispatchLedgerOf,
+} from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import { attestBinaryUpload } from '../coding-prove/support/binary-upload-attestation.ts'
 import {

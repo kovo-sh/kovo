@@ -444,7 +444,11 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     const { forkDial } = req
     const lane = forkDial?.canonicalOrigin === origin ? forkDial.loopbackOrigin : origin
     return this.originQuiesce.enterHop({
-      ...{ runKey: this.resolveScopeRunKey(req, grant), origin: lane, workerId: quiesceWorkerId(req) },
+      ...{
+        runKey: this.resolveScopeRunKey(req, grant),
+        origin: lane,
+        workerId: quiesceWorkerId(req),
+      },
       leaseToken:
         req.leaseToken !== undefined && origin === hop.initialOrigin ? req.leaseToken : null,
       mutating: this.isMutatingMethod(method, req.body),

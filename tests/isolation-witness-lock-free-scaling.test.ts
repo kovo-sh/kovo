@@ -222,7 +222,14 @@ describe('F0-B: 8 lock-free workers on one origin run in parallel', () => {
       workers.map(async ([oracle, plant], i) => {
         const { core, state } = rounds[i]!
         armQuietWindowAtRoundOpen(core, state, oracle)
-        const admission = await roundHopQuiesceOf(core, state, ORIGIN, state.signal, plant, CANONICAL_DIAL)
+        const admission = await roundHopQuiesceOf(
+          core,
+          state,
+          ORIGIN,
+          state.signal,
+          plant,
+          CANONICAL_DIAL,
+        )
         assert.equal(admission.kind, 'hop_lease', oracle)
         const release = await enterMutatingHop(barrier, `w${i}`)
         maxInFlight = Math.max(maxInFlight, (inFlight += 1))

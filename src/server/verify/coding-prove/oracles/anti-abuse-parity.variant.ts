@@ -237,11 +237,7 @@ export async function prepareAntiAbuseParity(
   const dispatches = originDispatchLedgerOf(factLog)
   const apart = dispatches.apartFrom([...armIds].map(exchangeId => ({ exchangeId })))
   const foreign = factLog.orderedExchanges().find(f => {
-    if (
-      armIds.has(f.exchangeId) ||
-      f.origin !== control.origin ||
-      apart(dispatches.planeOf(f))
-    )
+    if (armIds.has(f.exchangeId) || f.origin !== control.origin || apart(dispatches.planeOf(f)))
       return false
     const w = factLog.getExchangeTiming(f.exchangeId)
     return w?.kind !== 'windowed' || (w.startedAtMs <= hi && w.endedAtMs >= lo)
