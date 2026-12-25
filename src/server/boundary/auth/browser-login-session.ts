@@ -1,13 +1,17 @@
 /**
  * The session a completed browser sign-in leaves: its cookies, settled token headers, bearers and storage in one bundle,
- * or a plain bearer when that is all there is, and when to sign in again.
+ * or a plain bearer when that is all there is (no storage either), and when to sign in again.
  */
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
 import { decodeJwtPayload } from './auth-credential-codec.ts'
 import type { SignInGeneration } from './issued-session-header-proof.ts'
-import { buildImportedBundle, isOriginInScope } from './persona-auth-cookies.ts'
+import {
+  buildImportedBundle,
+  isExactAllowlistedOrigin,
+  isOriginInScope,
+} from './persona-auth-cookies.ts'
 import type { AuthenticateResult } from './persona-auth-types.ts'
 import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
 import type { SettledSessionHeaders } from './session-header-settlement.ts'
@@ -51,17 +55,21 @@ export function browserLoginSession(input: {
     custodyManifest: input.custodyManifest,
     ...(settled.custody ? { headerCustody: settled.custody } : {}),
   }
-  if (cookies.length === 0 && primary && settled.provenOrigins.size === 0) {
-    const claims = decodeJwtPayload(primary)
-    return {
-      headerType: 'bearer',
-      value: primary,
-      adapterUsed: 'browser_session',
-      ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
-      scrubTokens: secrets,
-      ...custody,
-    }
-  }
+  const expiresAt = primary ? decodeJwtPayload(primary)?.exp : undefined
+  const bearerOnly =
+    cookies.length === 0 && primary !== null && settled.provenOrigins.size === 0
+      ? {
+          headerType: 'bearer' as const,
+          value: primary,
+          ...(expiresAt ? { expiresAt: expiresAt * 1000 } : {}),
+        }
+      : null
+  // Only an allowlisted origin is ever served its storage: with none to keep, a lone bearer needs no bundle.
+  const servesStorage = [...storageByOrigin.keys()].some(
+    whenCanonicalOrigin(origin => isExactAllowlistedOrigin(origin, allowlist)),
+  )
+  if (bearerOnly && !servesStorage)
+    return { ...bearerOnly, adapterUsed: 'browser_session', scrubTokens: secrets, ...custody }
   const headersByOrigin = bindWireTruthBearers(
     settled.headersByOrigin,
     bearers.byOrigin,
@@ -73,6 +81,7 @@ export function browserLoginSession(input: {
   const scrubTokens = new Set([...(session.scrubTokens ?? []), ...secrets])
   return {
     ...session,
+    ...bearerOnly,
     adapterUsed: 'browser_session',
     scrubTokens: [...scrubTokens],
     ...custody,

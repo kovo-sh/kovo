@@ -15,6 +15,7 @@ import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { indexedDbEntries } from '../custody/indexeddb-records.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
 import { bindBearerToOrigin, decodeJwtClaims, isJwtShaped } from './auth-credential-codec.ts'
 
@@ -87,7 +88,7 @@ interface StorageNode {
  */
 export function collectStorageTokenCandidates(
   storageUrl: string,
-  entries: Iterable<readonly [string, string]>,
+  entries: Iterable<readonly [string, unknown]>,
 ): StorageTokenCandidate[] {
   const origin = toCanonicalOrigin(storageUrl)
   if (origin === null) return []
@@ -151,18 +152,23 @@ export function collectStorageTokenCandidates(
   return [...out.values()].sort(byKindRank)
 }
 
-/** Storage token candidates of `storageState`, restricted to the given origins. */
+/**
+ * Storage token candidates of the `storageState` origins `inScope` admits, read from `localStorage`, `sessionStorage`
+ * and IndexedDB. Each candidate stays labeled with the origin that stored it.
+ */
 export function storageStateTokenCandidates(
   storageState: PlaywrightStorageState,
-  origins: ReadonlySet<string>,
+  inScope: (origin: string) => boolean,
 ): StorageTokenCandidate[] {
   return storageState.origins
-    .filter(entry => origins.has(entry.origin))
-    .flatMap(entry =>
-      collectStorageTokenCandidates(
-        entry.origin,
-        entry.localStorage.map(item => [item.name, item.value] as const),
-      ),
+    .filter(entry => inScope(entry.origin))
+    .flatMap(({ origin, localStorage, sessionStorage, indexedDB }) =>
+      collectStorageTokenCandidates(origin, [
+        ...[...localStorage, ...(sessionStorage ?? [])].map(
+          ({ name, value }) => [name, value] as const,
+        ),
+        ...indexedDbEntries(indexedDB ?? []),
+      ]),
     )
 }
 
@@ -209,7 +215,9 @@ export function wireTruthStorageBearer(params: {
   origins: ReadonlySet<string>
 }): string | null {
   const priorStorageTokens = new Set(
-    storageStateTokenCandidates(params.priorStorage, params.origins).map(c => c.value),
+    storageStateTokenCandidates(params.priorStorage, origin => params.origins.has(origin)).map(
+      c => c.value,
+    ),
   )
   const priorBearer = headerCI(params.priorHeaders, 'authorization')
   const priorFromStorage = Boolean(
@@ -220,7 +228,10 @@ export function wireTruthStorageBearer(params: {
         Object.entries(params.freshHeaders ?? {}).filter(([name]) => isWireBearerHeader(name)),
       )
     : { ...params.priorHeaders, ...params.freshHeaders }
-  const storage = storageStateTokenCandidates(params.freshStorage, new Set([params.targetOrigin]))
+  const storage = storageStateTokenCandidates(
+    params.freshStorage,
+    origin => origin === params.targetOrigin,
+  )
   const pick = selectWireTruthCredential({ [params.targetOrigin]: wire }, storage).get(
     params.targetOrigin,
   )
@@ -243,35 +254,6 @@ export function observeWireBearer(
   if (origin && inScope(origin))
     sink.set(origin, { ...sink.get(origin), Authorization: `Bearer ${token}` })
   return token
-}
-
-/** Dump `localStorage` + `sessionStorage` of the current page as storage token candidates. */
-export async function harvestStorageTokenCandidates(page: {
-  url(): string
-  evaluate<T>(fn: () => T | Promise<T>): Promise<T>
-}): Promise<StorageTokenCandidate[]> {
-  const pageUrl = page.url()
-  if (!URL.canParse(pageUrl)) return [] // no page origin: storage tokens cannot be bound to any origin
-  const entries = await page
-    .evaluate(() => {
-      const dump: Array<[string, string]> = []
-      for (const read of [() => window.localStorage, () => window.sessionStorage]) {
-        let store: Storage
-        try {
-          store = read()
-        } catch {
-          continue
-        }
-        for (let i = 0; i < store.length; i += 1) {
-          const key = store.key(i)
-          const value = key ? store.getItem(key) : null
-          if (key && value) dump.push([key, value])
-        }
-      }
-      return dump
-    })
-    .catch(() => [] as Array<[string, string]>) // storage blocked on opaque origins: cookie-only login stays valid
-  return Array.isArray(entries) ? collectStorageTokenCandidates(pageUrl, entries) : []
 }
 
 /**

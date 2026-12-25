@@ -94,6 +94,7 @@ test('a 403 x-kovo-egress-denied login navigation surfaces the denial code, not 
           getByRole: fakeRoleButtons,
           close: async () => undefined,
         }),
+        storageState: async () => ({ cookies: [], origins: [] }),
         cookies: async () => [],
         async close() {},
       }

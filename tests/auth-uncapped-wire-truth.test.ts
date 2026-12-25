@@ -23,8 +23,8 @@ import {
 import type { TokenReplayProbe } from '../src/server/boundary/auth/persona-token-discovery.ts'
 import {
   collectStorageTokenCandidates,
-  harvestStorageTokenCandidates,
   selectLoginWireTruthBearers,
+  storageStateTokenCandidates,
 } from '../src/server/boundary/auth/session-wire-truth.ts'
 import { personaSecrets } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -165,23 +165,27 @@ test('a 10 KB token nested deep in web storage is read; prose under an access-to
   for (const prose of ['short', 'please sign in again to continue'])
     assert.deepEqual(collectStorageTokenCandidates(APP_A, [['access_token', prose]]), [])
 
-  // The in-page dump hands over large entries too.
-  const globals = globalThis as { window?: unknown }
-  const store = (rows: readonly [string, string][]) => ({
-    length: rows.length,
-    key: (i: number) => rows[i]?.[0] ?? null,
-    getItem: (key: string) => rows.find(([name]) => name === key)?.[1] ?? null,
-  })
-  globals.window = { localStorage: store([['oidc.user', padded]]), sessionStorage: store([]) }
-  t.after(() => delete globals.window)
-  const harvested = await harvestStorageTokenCandidates({
-    url: () => `${APP_A}/home`,
-    evaluate: async fn => await fn(),
-  })
-  assert.deepEqual(
-    harvested.map(c => c.value),
-    [jwt],
-  )
+  // Every plane of a snapshot hands large entries over whole, and only for an origin in scope.
+  const planes = {
+    localStorage: { localStorage: [{ name: 'oidc.user', value: padded }] },
+    sessionStorage: { localStorage: [], sessionStorage: [{ name: 'oidc.user', value: padded }] },
+    indexedDB: {
+      localStorage: [],
+      indexedDB: [
+        { name: 'auth', stores: [{ name: 'users', records: [{ value: JSON.parse(padded) }] }] },
+      ],
+    },
+  }
+  for (const [plane, held] of Object.entries(planes)) {
+    const state = { cookies: [], origins: [{ origin: APP_A, ...held }] }
+    const read = (scope: string) => storageStateTokenCandidates(state, origin => origin === scope)
+    assert.deepEqual(
+      read(APP_A).map(c => [c.origin, c.value]),
+      [[APP_A, jwt]],
+      plane,
+    )
+    assert.deepEqual(read(APP_B), [], plane)
+  }
 })
 
 test('a clipped storage walk is reported, and never hides a shallow token or another entry', t => {

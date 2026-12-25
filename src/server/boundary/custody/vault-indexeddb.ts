@@ -1,8 +1,6 @@
 import { classifyDerivedNeedleValue } from './derived-needle-gate.ts'
+import { indexedDbRecords } from './indexeddb-records.ts'
 import type { PlaywrightIndexedDb } from './vault-types.ts'
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /**
  * Values of an IndexedDB snapshot to consider for redaction. A record that is itself a string is judged like a
@@ -12,15 +10,9 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 export function indexedDbSecretCandidates(databases: readonly PlaywrightIndexedDb[]): string[] {
   const out = new Set<string>()
   const pending: unknown[] = []
-  for (const database of databases) {
-    for (const store of Array.isArray(database.stores) ? database.stores : []) {
-      if (!isRecord(store) || !Array.isArray(store.records)) continue
-      for (const record of store.records) {
-        if (!isRecord(record)) continue
-        if (typeof record.value === 'string') out.add(record.value)
-        pending.push(record)
-      }
-    }
+  for (const { record } of indexedDbRecords(databases)) {
+    if (typeof record.value === 'string') out.add(record.value)
+    pending.push(record)
   }
   while (pending.length) {
     const value = pending.pop()

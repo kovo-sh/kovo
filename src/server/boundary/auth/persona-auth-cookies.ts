@@ -4,18 +4,15 @@
  * browser storage snapshots.
  */
 
-import {
-  type CanonicalOrigin,
-  whenCanonicalOrigin,
-  toCanonicalOrigin,
-} from '../../core/ports/floor-and-load.ts'
-import type { AuthBrowserCookie, AuthBrowserPage } from './auth-browser-driver.ts'
+import { type CanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { AuthBrowserCookie } from './auth-browser-driver.ts'
 import { bundleSecrets, normalizePersonaBundle } from '../custody/vault.ts'
 import type {
   MintedPersonaSession,
   PersonaCookieRecord,
   PersonaCredentialBundle,
   PersonaStorageSnapshot,
+  PlaywrightStorageState,
 } from '../custody/vault.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { normalizeHostname, registrableDomain } from '../../public-suffix.ts'
@@ -227,57 +224,23 @@ export function buildImportedBundle(params: {
   return { session, origins: orderedOrigins }
 }
 
-/** Capture localStorage/sessionStorage for the final (allowlisted) page origin. */
-export async function captureStorageSnapshot(
-  page: AuthBrowserPage,
+/** The web storage and IndexedDB `state` holds for each origin in the allowlist's scope. */
+export function storageByOriginInScope(
+  state: PlaywrightStorageState,
   allowlist: readonly string[],
-): Promise<Map<string, PersonaStorageSnapshot>> {
+): Map<string, PersonaStorageSnapshot> {
+  const inScope = whenCanonicalOrigin(origin => isOriginInScope(origin, allowlist))
+  const mapOf = (pairs: readonly { name: string; value: string }[]) =>
+    Object.fromEntries(pairs.map(({ name, value }) => [name, value]))
   const out = new Map<string, PersonaStorageSnapshot>()
-  const origin = toCanonicalOrigin(page.url())
-  if (!origin || !isOriginInScope(origin, allowlist)) return out
-  try {
-    const captured = (await page.evaluate(() => {
-      const read = (store: Storage) => {
-        const values: Record<string, string> = {}
-        for (let i = 0; i < store.length; i += 1) {
-          const key = store.key(i)
-          if (key) values[key] = store.getItem(key) ?? ''
-        }
-        return values
-      }
-      const local = (() => {
-        try {
-          return read(window.localStorage)
-        } catch {
-          return {}
-        }
-      })()
-      const session = (() => {
-        try {
-          return read(window.sessionStorage)
-        } catch {
-          return {}
-        }
-      })()
-      return { localStorage: local, sessionStorage: session }
-    })) as { localStorage?: unknown; sessionStorage?: unknown } | null
-    if (!captured || typeof captured !== 'object') return out
-    const local =
-      captured.localStorage && typeof captured.localStorage === 'object'
-        ? (captured.localStorage as Record<string, string>)
-        : {}
-    const session =
-      captured.sessionStorage && typeof captured.sessionStorage === 'object'
-        ? (captured.sessionStorage as Record<string, string>)
-        : {}
-    if (Object.keys(local).length || Object.keys(session).length) {
-      out.set(origin, {
-        ...(Object.keys(local).length ? { localStorage: local } : {}),
-        ...(Object.keys(session).length ? { sessionStorage: session } : {}),
-      })
+  for (const { origin, localStorage, sessionStorage = [], indexedDB = [] } of state.origins) {
+    if (!inScope(origin)) continue
+    const snapshot: PersonaStorageSnapshot = {
+      ...(localStorage.length ? { localStorage: mapOf(localStorage) } : {}),
+      ...(sessionStorage.length ? { sessionStorage: mapOf(sessionStorage) } : {}),
+      ...(indexedDB.length ? { indexedDB } : {}),
     }
-  } catch {
-    // Storage access can fail on opaque origins; a cookie-only bundle remains valid.
+    if (Object.keys(snapshot).length > 0) out.set(origin, snapshot)
   }
   return out
 }

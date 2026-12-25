@@ -854,6 +854,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
         async newPage() {
           return page
         },
+        storageState: async () => ({ cookies: [], origins: [] }),
         async cookies() {
           return sessionCookie
             ? [{ name: 'sid', value: sessionCookie, domain: '127.0.0.1', path: '/' }]

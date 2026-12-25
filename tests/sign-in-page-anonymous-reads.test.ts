@@ -158,6 +158,7 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
       newBrowserCDPSession: async () => ({ send, on: cdp.on, detach: async () => {} }),
     }),
     newCDPSession: async () => ({ send, on: own.on }),
+    storageState: async () => ({ cookies: [], origins: [] }),
     cookies: async () =>
       [...jar].map(([name, value]) => ({
         ...{ name, value, domain: new URL(origin).hostname, path: '/', expires: -1 },

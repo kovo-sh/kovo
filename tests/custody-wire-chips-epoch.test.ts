@@ -5,7 +5,6 @@
  * and long tokens / large web storage without a silent cut.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { cookieCodec, isJwtShaped } from '../src/server/boundary/auth/auth-credential-codec.ts'
@@ -15,8 +14,8 @@ import {
 } from '../src/server/boundary/auth/lab-secure-cookie.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import {
-  captureStorageSnapshot,
   personaCookieRecords,
+  storageByOriginInScope,
 } from '../src/server/boundary/auth/persona-auth-cookies.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
@@ -276,28 +275,18 @@ describe('no silent size cut', () => {
     assert.equal(isJwtShaped(`eyJ${'a'.repeat(12_000)}`), false)
   })
 
-  test('web storage with more than 128 entries is captured whole', async () => {
-    const entries = Array.from({ length: 160 }, (_, i) => [`key_${i}`, `value_${i}`] as const)
-    const localStorage = {
-      length: entries.length,
-      key: (i: number) => entries[i]?.[0] ?? null,
-      getItem: (key: string) => entries.find(([name]) => name === key)?.[1] ?? null,
-    }
-    const sessionStorage = { length: 0, key: () => null, getItem: () => null }
-    const globals = globalThis as { window?: unknown }
-    const page = {
-      url: () => `${ORIGIN}/home`,
-      evaluate: async <T>(fn: () => T | Promise<T>): Promise<T> => {
-        const previous = globals.window
-        globals.window = { localStorage, sessionStorage }
-        try {
-          return await fn()
-        } finally {
-          globals.window = previous
-        }
-      },
-    } as unknown as AuthBrowserPage
-    const captured = await captureStorageSnapshot(page, [ORIGIN])
-    assert.deepEqual(captured.get(ORIGIN)?.localStorage, Object.fromEntries(entries))
+  test('web storage with more than 128 entries is captured whole', () => {
+    const localStorage = Array.from({ length: 160 }, (_, i) => ({
+      name: `key_${i}`,
+      value: `value_${i}`,
+    }))
+    const captured = storageByOriginInScope(
+      { cookies: [], origins: [{ origin: ORIGIN, localStorage }] },
+      [ORIGIN],
+    )
+    assert.deepEqual(
+      captured.get(ORIGIN)?.localStorage,
+      Object.fromEntries(localStorage.map(({ name, value }) => [name, value])),
+    )
   })
 })
