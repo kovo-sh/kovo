@@ -12,6 +12,7 @@
  * 4. ONE CSRF carrier binder (`bindCsrfCarrier`) serves H1 and H2 alike (real 127.0.0.1 HTTP/1.1 and h2c servers).
  */
 import assert from 'node:assert/strict'
+import type { CustodyCookie } from '../src/server/boundary/custody/persona-session-snapshot.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -25,7 +26,7 @@ import { normalizePersonaBundle } from '../src/server/boundary/custody/vault-bun
 import {
   createProjectPersona,
   resolveRunPersonas,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -105,6 +106,7 @@ describe('persona custody attests the issued SameSite', () => {
 })
 
 describe('broker binds the attestation to the transmitted vault value', () => {
+  const issued = (value: 'Strict' | 'omitted') => ({ kind: 'wire_attested', issued: value }) as const
   const records = [
     {
       name: 'sid',
@@ -117,7 +119,7 @@ describe('broker binds the attestation to the transmitted vault value', () => {
   ]
   const attest = (
     vaultCookies: Record<string, string>,
-    jarCookies: { name: string; sameSite: string | null }[] = [],
+    jarCookies: Pick<CustodyCookie, 'name' | 'sameSite'>[] = [],
     reissued: ReadonlySet<string> = new Set(),
   ) =>
     attestVaultCookieSameSite({
@@ -135,8 +137,8 @@ describe('broker binds the attestation to the transmitted vault value', () => {
   })
 
   it('a session-jar re-issue with a different attribute drops it; an agreeing one keeps it', () => {
-    assert.equal(attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: 'Strict' }]), null)
-    assert.deepEqual(attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: null }]), {
+    assert.equal(attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: issued('Strict') }]), null)
+    assert.deepEqual(attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: issued('omitted') }]), {
       sid: 'omitted',
     })
   })
@@ -148,13 +150,13 @@ describe('broker binds the attestation to the transmitted vault value', () => {
   it('the run ledger marks only diverging re-issues of attested names and disposes per run', () => {
     const ledger = new VaultCookieReissueLedger()
     ledger.note('run-a', 'member', records, [
-      { name: 'sid', value: 'login-value', sameSite: null },
-      { name: 'pref', value: 'other', sameSite: 'Strict' },
-      { name: 'unrelated', value: 'x', sameSite: 'Strict' },
+      { name: 'sid', value: 'login-value', sameSite: issued('omitted') },
+      { name: 'pref', value: 'other', sameSite: issued('Strict') },
+      { name: 'unrelated', value: 'x', sameSite: issued('Strict') },
     ])
     assert.deepEqual([...ledger.reissued('run-a', 'member')], [])
-    ledger.note('run-a', 'member', records, [{ name: 'SID', value: 'login-value', sameSite: null }])
-    ledger.note('run-a', 'member', records, [{ name: 'sid', value: '', sameSite: null }])
+    ledger.note('run-a', 'member', records, [{ name: 'SID', value: 'login-value', sameSite: issued('omitted') }])
+    ledger.note('run-a', 'member', records, [{ name: 'sid', value: '', sameSite: issued('omitted') }])
     assert.deepEqual([...ledger.reissued('run-a', 'member')], ['sid'])
     assert.deepEqual([...ledger.reissued('run-a', 'other')], [])
     assert.deepEqual([...ledger.reissued('run-b', 'member')], [])
@@ -170,7 +172,7 @@ describe('broker binds the attestation to the transmitted vault value', () => {
         ...records,
         { ...records[0]!, domain: 'b3a.example', issuedSameSite: 'Strict' as const },
       ],
-      jarCookies: undefined,
+      jarCookies: [],
       reissued: new Set(),
     })
     assert.equal(conflicting, null)
@@ -225,15 +227,15 @@ function loginPersonas(t: TestContext, loginSetCookie: string): Grant['personas'
     LOGIN_URL,
   )
   const sessionPath = resolveRunPersonas(storage, projectId, [id]).get('member')!.sessionPath!
-  writePersonaSessionFile(sessionPath, {
+  commitPersonaSessionSnapshot(sessionPath, {
     headerType: 'cookie',
     value: 'sid=login-session-value-0001',
     adapterUsed: 'json',
     bundle: { v: 2, cookies },
   })
   assert.equal(
-    JSON.parse(readFileSync(sessionPath, 'utf8')).bundle.cookies[0].issuedSameSite !== undefined,
-    true,
+    JSON.parse(readFileSync(sessionPath, 'utf8')).session.cookies[0].sameSite.kind,
+    'wire_attested',
   )
   return resolveRunPersonas(storage, projectId, [id])
 }

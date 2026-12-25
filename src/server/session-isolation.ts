@@ -244,7 +244,7 @@ export function cloneWorkerPersona(
       }
 
       // No direct pool getter supplied: reconstruct live bundle metadata dynamically from `clone`.
-      const storageByOrigin: Record<string, PersonaStorageSnapshot> = {}
+      const storages: Array<readonly [origin: string, storage: PersonaStorageSnapshot]> = []
       const attachments: PersonaOriginAttachment[] = []
       let hasNonCookieHeaders = false
 
@@ -261,7 +261,7 @@ export function cloneWorkerPersona(
             hasNonCookieHeaders = true
           }
         }
-        if (storage) storageByOrigin[origin] = storage
+        if (storage) storages.push([origin, storage])
         const cookieNames = [...new Set(originCookies.map(c => c.name))]
         attachments.push({
           origin,
@@ -273,7 +273,7 @@ export function cloneWorkerPersona(
 
       // Flat bearer / custom-header session (no bundle, no cookies, no storage): return empty
       // bundle so `frameForSessionOrigin` falls through to live `headerType` + `value`.
-      const hasStorage = Object.keys(storageByOrigin).length > 0
+      const hasStorage = storages.length > 0
       if (!base.bundle && !cookies.length && !hasStorage) {
         return { v: 2 }
       }
@@ -286,7 +286,7 @@ export function cloneWorkerPersona(
         v: 2,
         ...(cookies.length ? { cookies } : {}),
         ...(attachments.length ? { attachments } : {}),
-        ...(hasStorage ? { storageByOrigin } : {}),
+        ...(hasStorage ? { storageByOrigin: Object.fromEntries(storages) } : {}),
       }
     },
   }

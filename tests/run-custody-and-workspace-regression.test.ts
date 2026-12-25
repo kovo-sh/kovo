@@ -37,7 +37,7 @@ import { resyncProjectRepoInStore, unlinkProjectRepoInStore } from '../src/serve
 import {
   createProjectPersona,
   resolveRunPersonas,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { collectExchangeSecretMatches } from '../src/server/boundary/transport/broker.ts'
@@ -291,9 +291,9 @@ describe('run-id vault threading and batched flush', () => {
     const sessionBInitial: MintedPersonaSession = { headerType: 'bearer', value: TOKEN_B_INITIAL, adapterUsed: 'json_login' }
     const sessionBFresh: MintedPersonaSession = { headerType: 'bearer', value: TOKEN_B_FRESH, adapterUsed: 'json_login' }
 
-    writePersonaSessionFile(resolvedA.sessionPath!, sessionAExpired)
-    writePersonaSessionFile(resolvedB.sessionPath!, sessionBInitial)
-    writePersonaSessionFile(resolvedC.sessionPath!, { headerType: 'bearer', value: 'tok_runC_file_only_5555555555', adapterUsed: 'json_login' })
+    commitPersonaSessionSnapshot(resolvedA.sessionPath!, sessionAExpired)
+    commitPersonaSessionSnapshot(resolvedB.sessionPath!, sessionBInitial)
+    commitPersonaSessionSnapshot(resolvedC.sessionPath!, { headerType: 'bearer', value: 'tok_runC_file_only_5555555555', adapterUsed: 'json_login' })
 
     const execution = new Execution(store)
     t.after(() => execution.stop())
@@ -308,7 +308,7 @@ describe('run-id vault threading and batched flush', () => {
       runId: runA.id,
       refresh: async () => {
         refreshCallsA += 1
-        writePersonaSessionFile(resolvedA.sessionPath!, sessionAFresh)
+        commitPersonaSessionSnapshot(resolvedA.sessionPath!, sessionAFresh)
         return sessionAFresh
       },
     }, runA.id)
@@ -319,7 +319,7 @@ describe('run-id vault threading and batched flush', () => {
       runId: runB.id,
       refresh: async () => {
         refreshCallsB += 1
-        writePersonaSessionFile(resolvedB.sessionPath!, sessionBFresh)
+        commitPersonaSessionSnapshot(resolvedB.sessionPath!, sessionBFresh)
         return sessionBFresh
       },
     }, runB.id)

@@ -122,7 +122,7 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     const bundle = await signInByHand(t, lab.at(LAB_HOST))
     assert.deepEqual(lab.cookies, [`sid=${FIRST}`], 'the page after the sign-in was sent it')
     assert.deepEqual(
-      bundle.storageState.cookies.map(({ name, value }) => [name, value]),
+      bundle.cookies.map(({ name, value }) => [name, value]),
       [['sid', FIRST]],
     )
   })
@@ -149,9 +149,9 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
   test('a session refresh stores the rotated cookie', async t => {
     if (missing !== null) return t.skip(missing)
     const lab = await app(t, rotates('sid'))
-    const { bundle } = await refresh(lab.at(LAB_HOST), FIRST)
+    const { capture: bundle } = await refresh(lab.at(LAB_HOST), FIRST)
     assert.deepEqual(
-      bundle.storageState.cookies.map(({ name, value }) => [name, value]),
+      bundle.cookies.map(({ name, value }) => [name, value]),
       [['sid', ROTATED]],
     )
   })
@@ -159,8 +159,8 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
   test('a session refresh outside the lab leaves the Secure attribute to the browser', async t => {
     if (missing !== null) return t.skip(missing)
     const site = await app(t, rotates('sid'))
-    const { bundle } = await refresh(site.at(PUBLIC_HOST), FIRST)
-    const values = bundle.storageState.cookies.map(({ value }) => value)
+    const { capture: bundle } = await refresh(site.at(PUBLIC_HOST), FIRST)
+    const values = bundle.cookies.map(({ value }) => value)
     assert.deepEqual(values, [FIRST], 'the browser dropped the rotated cookie')
   })
 

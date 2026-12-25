@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { PlaywrightContextLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
+import type { PlaywrightContextLike, PlaywrightPageLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import { readContextStorageState } from '../src/server/boundary/auth/context-storage-state.ts'
 import type { BrowserActionOutcome } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
@@ -123,10 +123,11 @@ test('a sign-in snapshot asks for IndexedDB and names it when Playwright cannot 
       }
     },
   })
-  const full = await readContextStorageState(context(true))
+  const page = { url: () => 'about:blank' } as unknown as PlaywrightPageLike
+  const full = await readContextStorageState(context(true), page)
   assert.deepEqual(full.origins[0]?.indexedDB, [{ name: 'auth' }])
   assert.equal(warn.mock.callCount(), 0)
-  const partial = await readContextStorageState(context(false))
+  const partial = await readContextStorageState(context(false), page)
   assert.deepEqual(partial.origins[0]?.indexedDB, [])
   assert.match(String(warn.mock.calls[0]?.arguments[0]), /auth\.indexeddb\.unread/)
 })

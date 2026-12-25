@@ -20,12 +20,12 @@ import { describe, test } from 'node:test'
 import { obj, str, union, lit } from '@earendil-works/pi-schema'
 import {
   bundleSecrets,
-  extractBrowserBundleSecrets,
+  captureSecrets,
   isAcceptableSecretNeedle,
   isScrubbableDerivedValue,
-  normalizeBrowserStorageBundle,
+  decodeCapture,
   personaSecrets,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
   type MintedPersonaSession,
   type PersonaCredentialBundle,
   type ResolvedPersona,
@@ -139,7 +139,7 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
     assert.equal(isAcceptableSecretNeedle('aaaaaaaaaaaa'), false)
   })
 
-  test('bundleSecrets, extractBrowserBundleSecrets, writePersonaSessionFile, and personaSecrets keep genuine credentials while rejecting benign cookies', t => {
+  test('bundleSecrets, captureSecrets, commitPersonaSessionSnapshot, and personaSecrets keep genuine credentials while rejecting benign cookies', t => {
     const genuineSessionCookie = 'sess_live_9f8e7d6c5b4a3210fedcba'
     const genuineCsrfToken = 'csrf_tok_88a7b6c5d4e3f2'
     const genuineShortAuthSid = 'sid98765432'
@@ -165,11 +165,9 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
         'X-Api-Key': genuineApiKey,
         Cookie: 'role=user; mode=auto; summary=concise',
       },
-      storage: {
-        localStorage: {
-          theme: 'dark',
-          auth_token: genuineJwt,
-          short_token: 'auto',
+      storageByOrigin: {
+        'https://app.test': {
+          localStorage: { theme: 'dark', auth_token: genuineJwt, short_token: 'auto' },
         },
       },
     }
@@ -182,7 +180,7 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
       assert.ok(fromBundle.includes(genuine), `bundleSecrets must retain genuine secret "${genuine}"`)
     }
 
-    const browserBundle = normalizeBrowserStorageBundle({
+    const browserBundle = decodeCapture({
       v: 1,
       kind: 'browser_session',
       targetOrigin: 'https://app.test',
@@ -207,18 +205,18 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
         Authorization: `Bearer ${genuineJwt}`,
       },
     })
-    const fromBrowser = extractBrowserBundleSecrets(browserBundle)
+    const fromBrowser = captureSecrets(browserBundle)
     for (const benign of ['user', 'auto', 'concise']) {
-      assert.ok(!fromBrowser.includes(benign), `extractBrowserBundleSecrets must exclude "${benign}"`)
+      assert.ok(!fromBrowser.includes(benign), `captureSecrets must exclude "${benign}"`)
     }
     assert.ok(fromBrowser.includes(genuineSessionCookie))
     assert.ok(fromBrowser.includes(genuineJwt))
 
-    // writePersonaSessionFile + personaSecrets also filter polluted scrubTokens (e.g. from login Set-Cookie)
+    // commitPersonaSessionSnapshot + personaSecrets also filter polluted scrubTokens (e.g. from login Set-Cookie)
     const dir = mkdtempSync(join(tmpdir(), 'kovo-r3-h10-vault-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const sessionPath = join(dir, 'persona.session')
-    const written = writePersonaSessionFile(sessionPath, {
+    const written = commitPersonaSessionSnapshot(sessionPath, {
       headerType: 'cookie',
       value: `role=user; mode=auto; summary=concise; app_session=${genuineSessionCookie}`,
       adapterUsed: 'form',
@@ -227,7 +225,7 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
     } satisfies MintedPersonaSession)
 
     for (const benign of ['user', 'auto', 'text', 'system', 'input_text', 'concise', 'role=user', 'summary=concise']) {
-      assert.ok(!(written.scrubTokens ?? []).includes(benign), `writePersonaSessionFile must drop benign scrubToken "${benign}"`)
+      assert.ok(!(written.scrubTokens ?? []).includes(benign), `commitPersonaSessionSnapshot must drop benign scrubToken "${benign}"`)
     }
     assert.ok((written.scrubTokens ?? []).includes(genuineSessionCookie))
     assert.ok((written.scrubTokens ?? []).includes(genuineCsrfToken))
@@ -264,7 +262,9 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
         { name: 'c_9f2a', value: opaqueSid, domain: 'app.test', path: '/' },
         { name: 'return_to', value: 'https%3A%2F%2Fapp.test%2Fsettings', domain: 'app.test', path: '/' },
       ],
-      storage: { localStorage: { 'x.0': opaqueStored, view: 'grid', flag: 'true' } },
+      storageByOrigin: {
+        'https://app.test': { localStorage: { 'x.0': opaqueStored, view: 'grid', flag: 'true' } },
+      },
     })
     assert.ok(secrets.includes(opaqueSid))
     assert.ok(secrets.includes(opaqueStored))

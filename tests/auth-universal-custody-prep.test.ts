@@ -24,7 +24,7 @@ import {
   isRefreshRequestAllowed,
 } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import type { CustodyEvent } from '../src/server/boundary/auth/observed-custody-manifest.ts'
-import { normalizeBrowserStorageBundle } from '../src/server/boundary/custody/vault.ts'
+import { decodeCapture } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
@@ -584,16 +584,16 @@ test('the vault bundle persists a valid custody manifest and fails closed on a m
     storageState: { cookies: [], origins: [] },
   }
   assert.deepEqual(
-    normalizeBrowserStorageBundle({ ...raw, custodyManifest: manifest }).custodyManifest,
+    decodeCapture({ ...raw, custodyManifest: manifest }).custodyManifest,
     manifest,
   )
-  assert.equal(normalizeBrowserStorageBundle(raw).custodyManifest, undefined)
+  assert.equal(decodeCapture(raw).custodyManifest, null)
   const malformed = {
     ...manifest,
     refreshTuples: [{ origin: `${IDP}/x`, method: 'POST', path: '/' }],
   }
   assert.throws(
-    () => normalizeBrowserStorageBundle({ ...raw, custodyManifest: malformed }),
+    () => decodeCapture({ ...raw, custodyManifest: malformed }),
     /custody manifest/,
   )
 })
@@ -750,17 +750,17 @@ test('refresh schedules exp from a cookie-held JWT and keeps the prior exp point
   const rotated = await refresh(cookieState(jwtCookie))
   assert.equal(rotated.observedHeaders.Authorization, undefined)
   const cadence = resolveRefreshCadence('browser_session', {
-    credentials: rotated.bundle.storageState.cookies.map(cookie => cookie.value),
+    credentials: rotated.capture.cookies.map(cookie => cookie.value),
     configuredSec: undefined,
     nowMs: Date.now(),
   })
   assert.equal(cadence.kind, 'exp', 'a cookie JWT must schedule the proactive refresh')
   const refreshIntervalSec = refreshIntervalSecOf('browser_session', cadence)!
   assert.ok(refreshIntervalSec >= 30 && refreshIntervalSec <= 60, `interval ${refreshIntervalSec}s`)
-  assert.equal(rotated.bundle.custodyManifest?.expRefresh?.expiresAtMs, (issuedSec + 60) * 1000)
+  assert.equal(rotated.capture.custodyManifest?.expRefresh?.expiresAtMs, (issuedSec + 60) * 1000)
 
   const opaque = await refresh(cookieState('opaque_rotated_session_cookie_0002'))
-  assert.deepEqual(opaque.bundle.custodyManifest?.expRefresh, priorExp)
+  assert.deepEqual(opaque.capture.custodyManifest?.expRefresh, priorExp)
 })
 
 test('browser login on a single-page identifier+password form sends exactly one POST with the password', async t => {

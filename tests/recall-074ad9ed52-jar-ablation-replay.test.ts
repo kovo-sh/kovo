@@ -270,7 +270,8 @@ describe('delete readback: an absence is replayed only under a jar whose every c
 
 describe('broker jar snapshot custody', () => {
   const FROZEN = roundReadbackJarSessionKey('r1:snapshot')
-  const entry = { name: 'pref', value: 'value-3f9c1d', path: '/' } as JarCookieEntry
+  const cookie = { name: 'pref', value: 'value-3f9c1d', path: '/' }
+  const entry = { cookie } as JarCookieEntry
   const read = {
     ...{ req: { session: 'jar-round' }, runKey: 'run-1', persona: 'owner' },
     ...{ origin: 'http://127.0.0.1:1', method: 'GET' },

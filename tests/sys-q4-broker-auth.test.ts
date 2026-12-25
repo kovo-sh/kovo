@@ -9,7 +9,7 @@
  *     while untouched Vault cookies stay intact and post-reauth / fresher Vault refreshes
  *     immediately supersede older jar entries.
  *  3. Multi-origin `storageByOrigin` isolation & per-origin attachment resolution across
- *     `buildImportedBundle()` (imported-adapter primitive), `buildSessionFromBrowserBundle()`,
+ *     `buildImportedBundle()` (imported-adapter primitive), `scopeToPersona()`,
  *     `frameForSessionOrigin()` and `buildPersonaHeader()`
  *     (zero cross-origin key clobbering, zero `origins[0]` collapse, full secret scrubbing).
  *  4. Provenance-bound ephemeral credential channel: admits signed/opaque Bearer tokens whose
@@ -32,16 +32,16 @@ import { buildImportedBundle } from '../src/server/boundary/auth/persona-auth-co
 import { fingerprintLoginShell } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   buildPersonaHeader,
-  buildSessionFromBrowserBundle,
+  scopeToPersona,
   bundleSecrets,
   createProjectPersona,
   frameForSessionOrigin,
-  normalizeBrowserStorageBundle,
+  decodeCapture,
   personaSecrets,
   resolveRunPersonas,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
-import type { BrowserStorageBundle, MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type { CaptureSnapshot, MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { redact } from '../src/server/redact.ts'
 import { extractBearerTokenDigest, validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
@@ -422,7 +422,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
 // 3. Multi-origin storageByOrigin isolation & per-origin header resolution
 // ============================================================================
 
-test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storageByOrigin & per-origin headers', async t => {
+test('Q4.3: buildImportedBundle and scopeToPersona isolate storageByOrigin & per-origin headers', async t => {
   // (a) Multi-origin imported state with colliding `token` & `access_token` keys
   const imported = buildImportedBundle({
     cookies: [
@@ -498,7 +498,7 @@ test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storag
     canaryMarkers: [],
   })
   const resolved = resolveRunPersonas(storage, projectId, [created.id]).get('multi_origin_user')!
-  writePersonaSessionFile(resolved.sessionPath!, har.session)
+  commitPersonaSessionSnapshot(resolved.sessionPath!, har.session)
 
   const appHdrs = buildPersonaHeader(resolved, APP_ORIGIN)
   const apiHdrs = buildPersonaHeader(resolved, API_ORIGIN)
@@ -510,8 +510,8 @@ test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storag
   })
   assert.equal(buildPersonaHeader(resolved, OTHER_ORIGIN), null)
 
-  // (c) Multi-origin BrowserStorageBundle preserves per-origin storageByOrigin & observedHeadersByOrigin
-  const browserBundle: BrowserStorageBundle = normalizeBrowserStorageBundle({
+  // (c) Multi-origin CaptureSnapshot preserves per-origin storageByOrigin & observedHeadersByOrigin
+  const browserBundle: CaptureSnapshot = decodeCapture({
     v: 1,
     kind: 'browser_session',
     targetOrigin: APP_ORIGIN,
@@ -531,8 +531,8 @@ test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storag
       [API_ORIGIN]: { Authorization: 'Bearer browser_api_bearer_333333', 'X-Org-Id': 'org-api' },
     },
   })
-  const browserSession: MintedPersonaSession = buildSessionFromBrowserBundle(browserBundle, [APP_ORIGIN, API_ORIGIN])
-  writePersonaSessionFile(resolved.sessionPath!, browserSession)
+  const browserSession: MintedPersonaSession = scopeToPersona(browserBundle, [APP_ORIGIN, API_ORIGIN])
+  commitPersonaSessionSnapshot(resolved.sessionPath!, browserSession)
 
   const allowlist = [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN]
   const appAttach = frameForSessionOrigin(browserSession, allowlist, APP_ORIGIN, resolved.headerName)

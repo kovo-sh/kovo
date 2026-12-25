@@ -17,7 +17,7 @@ import {
   buildPersonaHeader,
   createProjectPersona,
   resolveRunPersonas,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
@@ -440,9 +440,9 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
     value: 'app_sid=cookie_v1_alpha33333333',
     adapterUsed: 'browser_session',
   }
-  writePersonaSessionFile(resolvedMap.get('imported_member')!.sessionPath!, importedV1)
-  writePersonaSessionFile(resolvedMap.get('bearer_member')!.sessionPath!, bearerV1)
-  writePersonaSessionFile(resolvedMap.get('cookie_member')!.sessionPath!, cookieV1)
+  commitPersonaSessionSnapshot(resolvedMap.get('imported_member')!.sessionPath!, importedV1)
+  commitPersonaSessionSnapshot(resolvedMap.get('bearer_member')!.sessionPath!, bearerV1)
+  commitPersonaSessionSnapshot(resolvedMap.get('cookie_member')!.sessionPath!, cookieV1)
 
   const execution = new Execution(store)
   t.after(() => execution.stop())
@@ -665,8 +665,8 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
     value: RUNB_TOKEN,
     adapterUsed: 'json_login',
   }
-  writePersonaSessionFile(resolvedA.sessionPath!, expiredSession)
-  writePersonaSessionFile(resolvedB.sessionPath!, runBSession)
+  commitPersonaSessionSnapshot(resolvedA.sessionPath!, expiredSession)
+  commitPersonaSessionSnapshot(resolvedB.sessionPath!, runBSession)
 
   // Construct Execution without custom broker so it wires broker.setReauth -> personaAuth.requestReauth
   const execution = new Execution(store)
@@ -682,7 +682,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
       // every in-flight caller deterministically joins the same single-flight refresh promise.
       await Promise.race([allExpiredSeen, new Promise<void>(r => setTimeout(r, 120))])
       await new Promise<void>(r => setTimeout(r, 25))
-      writePersonaSessionFile(resolvedA.sessionPath!, rotatedSession)
+      commitPersonaSessionSnapshot(resolvedA.sessionPath!, rotatedSession)
       return rotatedSession
     },
   })

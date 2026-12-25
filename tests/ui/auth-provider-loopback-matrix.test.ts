@@ -17,6 +17,8 @@
  * Probe-level history-update pins live in tests/browser-liveness-history-update.test.ts.
  */
 import assert from 'node:assert/strict'
+import { playwrightStorageStateOf } from '../../src/server/boundary/custody/session-snapshot-codec.ts'
+import { writeCaptureCredential } from '../helpers/persona-capture-file.ts'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -25,7 +27,7 @@ import { describe, it, type TestContext } from 'node:test'
 import type { PlaywrightStorageState } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import type { RefreshedBrowserSession } from '../../src/server/boundary/auth/browser-session-auth-types.ts'
 import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
-import { readBrowserSessionCredentialFile } from '../../src/server/boundary/custody/vault.ts'
+import { readPersonaCapture } from '../../src/server/boundary/custody/vault.ts'
 import {
   refreshBrowserSessionForTest,
   type TestRefreshBrowserSessionOptions,
@@ -113,9 +115,10 @@ function refresh(
   origin: string,
   verifyPath: string,
   storageState: PlaywrightStorageState,
-  persistBundlePath: string,
+  persistCredentialPath: string,
   extra: Partial<TestRefreshBrowserSessionOptions> = {},
 ): Promise<RefreshedBrowserSession> {
+  writeCaptureCredential(persistCredentialPath, storageState, origin)
   return refreshBrowserSessionForTest({
     storageState,
     targetOrigin: origin,
@@ -123,13 +126,13 @@ function refresh(
     loginUrl: `${origin}/sign-in`,
     allowLocalLab: true,
     settleMs: SETTLE_MS,
-    persistBundlePath,
+    persistCredentialPath,
     ...extra,
   })
 }
 
 const cookieOf = (refreshed: RefreshedBrowserSession, name: string) =>
-  refreshed.bundle.storageState.cookies.find(entry => entry.name === name)?.value
+  refreshed.capture.cookies.find(entry => entry.name === name)?.value
 
 /** Page checkpoint: the persisted refreshed bundle alone opens the signed-in route in a fresh Chromium context. */
 async function assertPersistedSessionOpens(
@@ -138,10 +141,10 @@ async function assertPersistedSessionOpens(
   url: string,
   expectedMain: string,
 ): Promise<void> {
-  const persisted = readBrowserSessionCredentialFile(bundlePath)
+  const persisted = readPersonaCapture(bundlePath)
   const browser = await (await import('playwright-core')).chromium.launch()
   t.after(() => browser.close())
-  const context = await browser.newContext({ storageState: persisted.bundle.storageState })
+  const context = await browser.newContext({ storageState: playwrightStorageStateOf(persisted.capture) })
   const page = await context.newPage()
   const landing = await page.goto(url)
   assert.equal(landing?.status(), 200)
@@ -201,7 +204,7 @@ describe(
       })
       assert.deepEqual(seen, { handshakes: 1, landings: 1 })
       assert.equal(cookieOf(refreshed, '__session'), FRESH)
-      const persisted = readBrowserSessionCredentialFile(bundlePath).bundle.storageState.cookies
+      const persisted = readPersonaCapture(bundlePath).capture.cookies
       assert.ok(persisted.some(entry => entry.name === '__session' && entry.value === FRESH))
       assert.ok(!persisted.some(entry => entry.value === STALE))
       await assertPersistedSessionOpens(t, bundlePath, `${appOrigin}/`, 'Signed-in workspace')
@@ -271,7 +274,7 @@ describe(
       })
       assert.deepEqual(seen, { authorize: 1, callback: 1 })
       assert.equal(cookieOf(refreshed, 'app_session'), ROTATED)
-      const persisted = readBrowserSessionCredentialFile(bundlePath).bundle.storageState.cookies
+      const persisted = readPersonaCapture(bundlePath).capture.cookies
       assert.ok(persisted.some(entry => entry.name === 'app_session' && entry.value === ROTATED))
       assert.ok(!persisted.some(entry => entry.value === STALE))
       await assertPersistedSessionOpens(
@@ -370,20 +373,18 @@ describe(
       assert.equal(tokens.apiBearer, `Bearer ${rotatedAccess}`)
       assert.equal(refreshed.observedHeaders.Authorization, `Bearer ${rotatedAccess}`)
       assert.equal(cookieOf(refreshed, 'sb-access-token'), rotatedAccess)
-      const stored = refreshed.bundle.storageState.origins
-        .find(entry => entry.origin === origin)
-        ?.localStorage.find(item => item.name === STORAGE_KEY)?.value
+      const stored = refreshed.capture.origins[origin]?.localStorage[STORAGE_KEY]
       assert.deepEqual(JSON.parse(stored ?? '{}'), {
         access_token: rotatedAccess,
         refresh_token: 'rt_rotated_0001',
         expires_in: 3600,
       })
       assert.equal(
-        refreshed.bundle.custodyManifest?.expRefresh?.expiresAtMs,
+        refreshed.capture.custodyManifest?.expRefresh?.expiresAtMs,
         (nowSec + 3600) * 1000,
       )
-      const persisted = readBrowserSessionCredentialFile(bundlePath).bundle
-      assert.ok(!JSON.stringify(persisted.storageState).includes(expiredAccess))
+      const persisted = readPersonaCapture(bundlePath).capture
+      assert.ok(!JSON.stringify(persisted).includes(expiredAccess))
       await assertPersistedSessionOpens(t, bundlePath, `${origin}/app`, 'Project console')
     })
 

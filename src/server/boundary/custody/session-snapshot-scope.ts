@@ -42,6 +42,9 @@ function sessionExpiry(bearer: string | null, cookies: readonly PersonaCookieRec
   return Math.max(...cookies.map(c => c.expires ?? 0))
 }
 
+// @syntactic-regex: rfc RFC 6750 §2.1 Bearer credentials, kept as lenient as the servers that mint `1|opaque` tokens
+const BEARER_CREDENTIAL = /^Bearer\s+(\S+)$/i
+
 const headerNamed = (headers: Readonly<Record<string, string>>, name: string): string | undefined =>
   Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
 
@@ -100,7 +103,7 @@ export function scopeToPersona(
       ? observedHeaders
       : (Object.values(observedHeadersByOrigin)[0] ?? {}))
   const bearer =
-    /^Bearer\s+(\S+)$/i.exec(headerNamed(leadHeaders, 'authorization')?.trim() ?? '')?.[1] ?? null
+    BEARER_CREDENTIAL.exec(headerNamed(leadHeaders, 'authorization')?.trim() ?? '')?.[1] ?? null
   const leadCookies = cookies.filter(
     c => lead !== undefined && recordedCookieAdmitsHost(c.domain, new URL(lead).hostname),
   )

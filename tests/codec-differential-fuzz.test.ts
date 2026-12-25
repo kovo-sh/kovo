@@ -569,10 +569,12 @@ describe('codec differential fuzz: broker cookies', () => {
       const entries = setCookie(line)
       assert.equal(entries.length, host === null || own.includes(host) ? 1 : 0, line)
       for (const { entry } of entries) {
-        assert.equal(entry.value, value, line)
+        assert.equal(entry.cookie.value, value, line)
         assert.deepEqual(
-          [entry.hostOnly, entry.domain],
-          [host === null, host ?? REQUEST.hostname],
+          entry.cookie.scope,
+          host === null
+            ? { kind: 'host_only', host: REQUEST.hostname }
+            : { kind: 'domain', domain: host },
           line,
         )
       }
@@ -591,7 +593,7 @@ describe('codec differential fuzz: broker cookies', () => {
       const expires = new Date(at).toUTCString()
       const [got] = setCookie(`sid=v; Expires=${expires}`)
       assert.equal(got?.action, past ? 'delete' : 'set', expires)
-      if (!past) assert.equal(got?.entry.expiresAt, Date.parse(expires), expires)
+      if (!past) assert.deepEqual(got?.entry.cookie.lifetime, { kind: 'until', at: Date.parse(expires) }, expires)
       return !past
     }))
 

@@ -140,7 +140,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   assert.ok(typeof authRes.refresh === 'function')
 
   // Companion .session file exists and is strictly 0600
-  const sessionPath = credPath + '.session'
+  const sessionPath = credPath + '.v3.session'
   assert.ok(existsSync(sessionPath))
   assert.equal(statSync(sessionPath).mode & 0o777, 0o600)
 

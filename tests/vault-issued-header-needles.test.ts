@@ -16,7 +16,7 @@ import {
 import { looksLikeCookieHeaderString } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import {
   type MintedPersonaSession,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
 
@@ -62,7 +62,7 @@ test('short and base64 session tokens beside a junk cookie stay needles across s
   assert.equal(isolated.session?.bundle?.attachments?.[0]?.headers?.['x-app-sid'], tokens[3])
   assert.equal(readFileSync(path, 'utf8'), file)
   // A refresh that qualifies nothing keeps every earlier token.
-  writePersonaSessionFile(path, cookieSession())
+  commitPersonaSessionSnapshot(path, cookieSession())
   for (const token of tokens.slice(0, 3)) assert.ok(lab.needles().includes(token), token)
 })
 
@@ -104,7 +104,7 @@ test('G4-C3 every session file with `issuedHeaders` is drained, and its values s
       assert.ok(session.headerCustody!.retired.includes(value), `${label}: ${value}`)
     assert.ok(!readFileSync(path, 'utf8').includes('issuedHeaders'))
     // A later session that qualifies nothing keeps them as well.
-    writePersonaSessionFile(path, cookieSession())
+    commitPersonaSessionSnapshot(path, cookieSession())
     for (const value of [...kept, first, second])
       assert.ok(lab.needles().includes(value), `${label}: ${value}`)
   }
@@ -142,12 +142,12 @@ test('a companion is never taken out of the needles, and a replaced one stays am
         retired: [],
       },
     })
-  const written = writePersonaSessionFile(path, session(project))
+  const written = commitPersonaSessionSnapshot(path, session(project))
   assert.ok(written.scrubTokens?.includes(project))
   assert.deepEqual(written.headerCustody?.retired, [])
   for (const value of ['s_19', project]) assert.ok(lab.needles().includes(value), value)
-  writePersonaSessionFile(path, session('p_20'))
-  writePersonaSessionFile(path, session('p_21'))
+  commitPersonaSessionSnapshot(path, session('p_20'))
+  commitPersonaSessionSnapshot(path, session('p_21'))
   for (const value of ['p_20', 'p_21']) assert.ok(lab.needles().includes(value), value)
 })
 

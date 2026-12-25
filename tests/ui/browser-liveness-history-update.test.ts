@@ -6,6 +6,8 @@
  * tests/browser-liveness-history-update.test.ts.
  */
 import assert from 'node:assert/strict'
+import { playwrightStorageStateOf } from '../../src/server/boundary/custody/session-snapshot-codec.ts'
+import { writeCaptureCredential } from '../helpers/persona-capture-file.ts'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -15,7 +17,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { PlaywrightStorageState } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
-import { readBrowserSessionCredentialFile } from '../../src/server/boundary/custody/vault.ts'
+import { readPersonaCapture } from '../../src/server/boundary/custody/vault.ts'
 import { refreshBrowserSessionForTest } from '../helpers/browser-session-test-factory.ts'
 import { assertLayoutGates } from './_gates.ts'
 
@@ -87,6 +89,7 @@ async function loopbackApp(t: { after(fn: () => unknown): void }) {
   }
   const refresh = (mode: Mode, bundlePath: string) => {
     state.mode = mode
+    writeCaptureCredential(bundlePath, storageState, origin)
     return refreshBrowserSessionForTest({
       storageState,
       targetOrigin: origin,
@@ -94,7 +97,7 @@ async function loopbackApp(t: { after(fn: () => unknown): void }) {
       loginUrl: `${origin}/sign-in`,
       allowLocalLab: true,
       settleMs: 400,
-      persistBundlePath: bundlePath,
+      persistCredentialPath: bundlePath,
     })
   }
   return { refresh, dir, origin }
@@ -106,16 +109,16 @@ test('Chromium: handshake landing whose query is stripped by replaceState refres
   const { refresh, dir, origin } = await loopbackApp(t)
   const bundlePath = join(dir, 'handshake-ok.json')
   const refreshed = await refresh('handshake_ok', bundlePath)
-  const fresh = refreshed.bundle.storageState.cookies.find(cookie => cookie.name === 'app_session')
+  const fresh = refreshed.capture.cookies.find(cookie => cookie.name === 'app_session')
   assert.equal(fresh?.value, FRESH)
-  const persisted = readBrowserSessionCredentialFile(bundlePath)
-  assert.ok(persisted.bundle.storageState.cookies.some(cookie => cookie.value === FRESH))
-  assert.ok(!persisted.bundle.storageState.cookies.some(cookie => cookie.value === STALE))
+  const persisted = readPersonaCapture(bundlePath)
+  assert.ok(persisted.capture.cookies.some(cookie => cookie.value === FRESH))
+  assert.ok(!persisted.capture.cookies.some(cookie => cookie.value === STALE))
 
   // Page checkpoint: the persisted fresh session opens the signed-in workspace directly.
   const browser = await (await import('playwright-core')).chromium.launch()
   t.after(() => browser.close())
-  const context = await browser.newContext({ storageState: persisted.bundle.storageState })
+  const context = await browser.newContext({ storageState: playwrightStorageStateOf(persisted.capture) })
   const page = await context.newPage()
   const landing = await page.goto(`${origin}/`)
   assert.equal(landing?.status(), 200)

@@ -36,6 +36,23 @@ export function canonicalOrigin(raw: unknown): CanonicalOrigin | null {
   return url.origin as CanonicalOrigin
 }
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * The IndexedDB databases of one `storageState` origin, kept verbatim: Playwright owns the snapshot format and
+ * validates it when it restores a context. Anything but a list of database objects is rejected, never dropped.
+ */
+export function normalizeOriginIndexedDb(
+  raw: unknown,
+  origin: string,
+): readonly PlaywrightIndexedDb[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw) || !raw.every(isRecord))
+    throw new Error(`storageState indexedDB for ${origin} must be an array of database objects.`)
+  return raw
+}
+
 export type SameSite = 'Strict' | 'Lax' | 'None'
 
 /** One cookie as custody holds it: every attribute is stated, none is guessed. */

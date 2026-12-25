@@ -29,7 +29,7 @@ import {
   type ResolvedPersona,
   resolveRunPersonas,
   frameForSessionOrigin,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import { createEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -98,9 +98,11 @@ describe('v6-auth', () => {
           storage: false,
         },
       ],
-      storage: {
-        localStorage: { 'kovo.bundle.token': 'storage-jwt-value-abcdef123456' },
-        sessionStorage: { 'session-hint': 'session-storage-value-11223344' },
+      storageByOrigin: {
+        [appOrigin]: {
+          localStorage: { 'kovo.bundle.token': 'storage-jwt-value-abcdef123456' },
+          sessionStorage: { 'session-hint': 'session-storage-value-11223344' },
+        },
       },
     },
   }
@@ -158,7 +160,7 @@ describe('v6-auth', () => {
 
   function persistSession(storage: Store, projectId: string, personaId: string, session: MintedPersonaSession): void {
     const persona = resolvedPersona(storage, projectId, personaId)
-    writePersonaSessionFile(persona.sessionPath!, session)
+    commitPersonaSessionSnapshot(persona.sessionPath!, session)
   }
 
   interface MockBrowserOptions {
@@ -327,8 +329,8 @@ describe('v6-auth', () => {
     assert.ok(httpOnly)
     assert.equal(httpOnly.httpOnly, true)
     assert.ok(app.cookies.every(cookie => cookie.name !== 'api_token'), 'api cookie must not attach to app origin')
-    assert.deepEqual(app.storage?.localStorage, bundleSession.bundle?.storage?.localStorage)
-    assert.deepEqual(app.storage?.sessionStorage, bundleSession.bundle?.storage?.sessionStorage)
+    assert.deepEqual(app.storage?.localStorage, bundleSession.bundle?.storageByOrigin?.[appOrigin]?.localStorage)
+    assert.deepEqual(app.storage?.sessionStorage, bundleSession.bundle?.storageByOrigin?.[appOrigin]?.sessionStorage)
 
     const api = frameFor(apiOrigin)
     assert.ok(api)
@@ -481,7 +483,7 @@ describe('v6-auth', () => {
 
     const fresh = resolvedPersona(storage, projectId, persona.id)
     assert.ok(fresh.session?.bundle?.cookies?.some(cookie => cookie.name === 'app_session' && cookie.httpOnly === true))
-    assert.deepEqual(fresh.session?.bundle?.storage?.localStorage, { 'app.access_token': 'storage-token-value-123456' })
+    assert.deepEqual(fresh.session?.bundle?.storageByOrigin?.[appOrigin]?.localStorage, { 'app.access_token': 'storage-token-value-123456' })
     assert.deepEqual(buildPersonaHeader(fresh, appOrigin), { Cookie: 'app_session=sso-session-cookie-value-445566' })
 
     // Route guard: IdP navigation continues, non-allowlisted identity providers are aborted —

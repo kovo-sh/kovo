@@ -171,7 +171,10 @@ test('attachment matching reads the parsed request origin: exact, glob, scheme a
     bundle: {
       headers: { 'X-Default': 'd' },
       attachments: [{ origin: APP, headers: { 'X-App': 'a' } }],
-      storageByOrigin: { 'https://*.custody.example': { localStorage: { k: 'v' } } },
+      storageByOrigin: {
+        [APP]: { localStorage: { k: 'v' } },
+        'https://*.custody.example': { localStorage: { k: 'glob' } },
+      },
     },
   }
   const frame = frameForSessionOrigin(session, [APP, api], APP)
@@ -179,7 +182,7 @@ test('attachment matching reads the parsed request origin: exact, glob, scheme a
   assert.deepEqual(
     frame?.storage,
     { localStorage: { k: 'v' } },
-    'per-origin storage glob binds on the parsed origin',
+    'web storage belongs to one exact origin; a glob names none',
   )
   assert.equal(
     frameForSessionOrigin(session, [APP, api], api),

@@ -5,8 +5,7 @@ import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
-import { canonicalOrigin } from './persona-session-snapshot.ts'
-import { normalizeOriginIndexedDb } from './vault-indexeddb.ts'
+import { canonicalOrigin, normalizeOriginIndexedDb } from './persona-session-snapshot.ts'
 import type { ObservedCustodyManifest, PlaywrightIndexedDb } from './vault-types.ts'
 
 /**
