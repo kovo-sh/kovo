@@ -33,6 +33,7 @@ import {
   normalizePersonaExtraHeaders,
   staticPersonaFrame,
 } from '../../src/server/boundary/custody/persona-extra-headers.ts'
+import { createSecretNeedleBuilder } from '../../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
 
 /** Operator misconfiguration: fatal for the whole race (exit 2), never swallowed per cell. */
@@ -238,18 +239,23 @@ export function loadArenaPersonas(
   return resolved ? parsePersonaMap(resolved.entries) : {}
 }
 
-/** Named secrets (every persona header / cookie value) scrubbed from durable transcripts. */
+/**
+ * Named persona secrets, scrubbed from durable transcripts and counted as leaks on the cassette replay wire: the
+ * vault's own needle policy over every framed header / cookie (so a bare `Bearer` token counts too). A value equal to
+ * a declared persona id / tenant / role is published to the model by design and is never a secret (vault parity).
+ */
 export function personaSecrets(
   personas: Readonly<Record<string, ArenaPersonaWire>>,
 ): NamedSecret[] {
-  const out: NamedSecret[] = []
+  const labels = new Set(Object.entries(personas).flatMap(([id, w]) => [id, w.tenant, w.role]))
+  const needles = createSecretNeedleBuilder()
   for (const [id, wire] of Object.entries(personas)) {
     for (const [name, value] of Object.entries(wire.headers ?? {}))
-      out.push({ value, placeholder: `[persona:${id}:header:${name}]` })
+      needles.addHeader(`[persona:${id}:header:${name}]`, name, value, 'primary_credential')
     for (const [name, value] of Object.entries(wire.cookies ?? {}))
-      out.push({ value, placeholder: `[persona:${id}:cookie:${name}]` })
+      needles.addCookiePair(`[persona:${id}:cookie:${name}]`, name, value, 'primary_credential')
   }
-  return out
+  return needles.build().filter(s => !labels.has(s.value))
 }
 
 export interface ArenaTranscriptSink extends RuntimeTranscriptPort {

@@ -591,7 +591,12 @@ async function replayOne(step, plan, exec, env, startLlm) {
   if (!origin) return fail('scan_origin_unresolved', dry.stderr)
   let llm
   try {
-    llm = await startLlm({ cassette: step.cassette, origins: [origin], dataDir: step.dataDir })
+    llm = await startLlm({
+      cassette: step.cassette,
+      origins: [origin],
+      dataDir: step.dataDir,
+      secrets: [], // the farm script owns the personas: this process never holds their credentials
+    })
   } catch (error) {
     return fail('replay_llm_start_failed', String(error?.message ?? error))
   }

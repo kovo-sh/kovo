@@ -25,6 +25,12 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { cassette, MEMBER_FP, OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
+import {
+  decoyGate,
+  pairAccounting,
+  type PairRow,
+} from '../scripts/lib/proof-gt-pair-accounting.mts'
+import { evaluateProveFlipGate } from '../scripts/lib/prove-flip-gate.mts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 
@@ -125,9 +131,22 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const path = join(dir, 'tp-only.jsonl')
     writeFileSync(path, jsonl([TP]))
     const out = join(dir, 'report.json')
-    const r = await run(t, ['--cassettes', path, '--json', out, '--fail-on-fp'])
-    assert.equal(r.status, 0, r.stderr)
+    const md = join(dir, 'live.md')
+    const [r, look] = await Promise.all([
+      run(t, ['--cassettes', path, '--json', out, '--write-live-md', md, '--fail-on-fp']),
+      run(t, ['--cassettes', path]),
+    ])
+    // Zero replayed decoys is no evidence: the gate fails with its own reason, never `gate=pass` / exit 0.
+    assert.equal(r.status, 1, r.stdout)
+    assert.match(r.stdout, /decoys=0 fpP0=0 rejectedTwins=0 gate=FAIL /)
+    assert.match(r.stderr, /0\.0% FP gate failed: NO_DECOYS_REPLAYED/)
+    assert.match(readFileSync(md, 'utf8'), /0-FP status: \*\*UNPROVEN \(no decoys replayed\)\*\*/)
+    // Without the gate flag a findings-only look still exits 0, but says that 0 FP is unproven.
+    assert.equal(look.status, 0, look.stderr)
+    assert.match(look.stdout, /NO_DECOYS_REPLAYED/)
     const rep = readJson(out)
+    assert.equal(rep.gatePassed, false)
+    assert.equal(rep.accountingHealth.status, 'no_decoys_replayed')
     assert.equal(rep.provable0fp, 0)
     assert.equal(rep.pairs.twin_absent, 1)
     assert.equal(rep.pairs.eligible, 0)
@@ -383,6 +402,63 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.match(rc.stderr, /cut\.jsonl\.gz: read failed/)
     assert.equal(existsSync(join(dir, 'cut.md')), false)
   })
+})
+
+const pairRow = (over: Partial<PairRow>): PairRow => ({
+  caseId: 'tp',
+  app: 'app-a',
+  findingId: 'finding-1',
+  pairedFindingIds: [],
+  isDecoy: false,
+  kernelOracle: 'header_contract',
+  verdictKind: 'confirmed',
+  ...over,
+})
+const SELF_TWINS = ['browser_exec', 'header_contract', 'terminal'].map(kernelOracle =>
+  pairRow({ caseId: kernelOracle, findingId: kernelOracle, kernelOracle }),
+)
+const REJECTED_DECOY = pairRow({
+  caseId: 'decoy',
+  findingId: 'decoy-1',
+  isDecoy: true,
+  kernelOracle: 'intra_tenant_rbac',
+  verdictKind: 'rejected',
+})
+/** The external finding `REJECTED_DECOY` is the clean twin of, so the bundle's accounting joins. */
+const PAIRED = pairRow({
+  caseId: 'paired',
+  findingId: 'decoy-1',
+  kernelOracle: 'intra_tenant_rbac',
+})
+
+test('no decoys: the gate fails, no self-twin is credited, and health names the reason', () => {
+  assert.equal(decoyGate([]).passed, false)
+  const acct = pairAccounting(SELF_TWINS)
+  assert.equal(acct.gate.passed, false)
+  assert.equal(acct.provable0fp, 0)
+  assert.equal(acct.accountingHealth.status, 'no_decoys_replayed')
+  assert.equal(acct.accountingHealth.selfTwinnedEligible, 3)
+})
+
+test('one explicitly rejected decoy: the gate passes and every self-twin is credited', () => {
+  const acct = pairAccounting([...SELF_TWINS, PAIRED, REJECTED_DECOY])
+  assert.equal(acct.gate.passed, true)
+  assert.deepEqual(acct.provableBreakdown, { externalPaired: 1, selfTwinned: 3 })
+  assert.equal(acct.accountingHealth.status, 'ok')
+})
+
+test('the prove-flip gate names the missing decoys, not "0/0 twins"', () => {
+  const v = evaluateProveFlipGate(
+    {
+      ...decoyGate([]),
+      gatePassed: decoyGate([]).passed,
+      totalFindings: 1,
+      cases: [{ caseId: 'tp', isDecoy: false, confirmed: true, rejectReason: null }],
+    },
+    ['tp'],
+  )
+  assert.ok(v.kind === 'not-met')
+  assert.deepEqual(v.reasons, ['no decoys replayed'])
 })
 
 const LIVE_LINE =

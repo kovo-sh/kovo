@@ -10,7 +10,7 @@
  * - F0-2 Proof-GT denominators: per-vulnClass finding/decoy counts, `missing_role_restriction_premise` hits, and the
  *   decoy `explicitlyRejected / evaluated` denominator of a `proof_gt_replay_report_v2` report (`--proof-gt`, else
  *   `~/runs/proof-gt-latest.json` when present), plus the replay hard gate
- *   `fpP0 === 0 && explicitlyRejectedTwins === decoysChecked` (`decoyGate`).
+ *   `decoysChecked > 0 && fpP0 === 0 && explicitlyRejectedTwins === decoysChecked` (`decoyGate`).
  * - F0-3 HEAD off-wire FP_P0 reproduction: an AST check whether lead admission synthesizes a `whitebox_guard` premise.
  *
  * Read-only; no network, LLM, clock or env reads beyond `os.homedir()`. Exit 0 ok, 2 usage / unreadable input.

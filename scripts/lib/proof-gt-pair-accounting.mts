@@ -5,8 +5,8 @@
  * was replayed and EXPLICITLY rejected by the kernel, or when its oracle embeds the clean twin in its own snapshot
  * (`TwinProvenance`) and the whole decoy gate passed. An absent twin, an unreplayable twin, or a confirming twin each get
  * their own closed `PairDisposition` arm, never silent credit. The replay report's hard gate is
- * `fpP0 === 0 && explicitlyRejectedTwins === decoysChecked`: every decoy must be a kernel rejection, not merely
- * "not confirmed".
+ * `decoysChecked > 0 && fpP0 === 0 && explicitlyRejectedTwins === decoysChecked`: every decoy must be a kernel
+ * rejection, not merely "not confirmed", and zero replayed decoys is no evidence, never a pass.
  *
  * Also hosts `denseReplayResults`, the dense-array check the forked replay pool runs before folding its results.
  */
@@ -117,19 +117,20 @@ export interface DecoyGate {
   readonly decoysChecked: number
   readonly fpP0: number
   readonly explicitlyRejectedTwins: number
-  /** `fpP0 === 0 && explicitlyRejectedTwins === decoysChecked`. */
+  /** `decoysChecked > 0 && fpP0 === 0 && explicitlyRejectedTwins === decoysChecked`. */
   readonly passed: boolean
 }
 
-/** The 0-FP hard gate over every replayed decoy verdict (orphan decoys included). */
+/** The 0-FP hard gate over every replayed decoy verdict (orphan decoys included); no decoy verdict never passes. */
 export function decoyGate(decoyVerdicts: readonly ProofGtVerdictKind[]): DecoyGate {
   const fpP0 = decoyVerdicts.filter(v => v === 'confirmed').length
   const explicitlyRejectedTwins = decoyVerdicts.filter(v => v === 'rejected').length
+  const decoysChecked = decoyVerdicts.length
   return {
-    decoysChecked: decoyVerdicts.length,
+    decoysChecked,
     fpP0,
     explicitlyRejectedTwins,
-    passed: fpP0 === 0 && explicitlyRejectedTwins === decoyVerdicts.length,
+    passed: decoysChecked > 0 && fpP0 === 0 && explicitlyRejectedTwins === decoysChecked,
   }
 }
 
@@ -184,10 +185,11 @@ function twinProvenances(rows: readonly PairRow[]): (TwinProvenance | null)[] {
 /**
  * Accounting self-check. `zero_twin_key_overlap`: decoys and confirmed findings exist, at least one decoy belongs to an
  * oracle that needs an EXTERNAL twin, yet no finding joins any decoy by key, so every external pair silently collapses
- * to `twin_absent` (the 0/136 `DECOY-NNN` vs `VULN-NNN` key-schema mismatch).
+ * to `twin_absent` (the 0/136 `DECOY-NNN` vs `VULN-NNN` key-schema mismatch). `no_decoys_replayed`: the rows hold no
+ * decoy (a findings-only bundle or filter), so 0 FP is unproven and the decoy gate did not pass.
  */
 export interface AccountingHealth {
-  readonly status: 'ok' | 'zero_twin_key_overlap'
+  readonly status: 'ok' | 'zero_twin_key_overlap' | 'no_decoys_replayed'
   /** Findings that joined >= 1 external decoy by key (any verdict). */
   readonly externalKeyOverlap: number
   readonly decoysChecked: number
@@ -238,7 +240,6 @@ export function pairAccounting(rows: readonly PairRow[]): PairAccounting {
   const confirmedFindings = rows.filter(r => !r.isDecoy && r.verdictKind === 'confirmed').length
   const externalDecoys = rows.some(r => r.isDecoy && asSelfTwinOracle(r.kernelOracle) === null)
   const broken =
-    gate.decoysChecked > 0 &&
     confirmedFindings > 0 &&
     externalDecoys &&
     externalKeyOverlap === 0 &&
@@ -250,7 +251,8 @@ export function pairAccounting(rows: readonly PairRow[]): PairAccounting {
     provable0fp: externalPaired + selfTwinned,
     provableBreakdown: { externalPaired, selfTwinned },
     accountingHealth: {
-      status: broken ? 'zero_twin_key_overlap' : 'ok',
+      status:
+        gate.decoysChecked === 0 ? 'no_decoys_replayed' : broken ? 'zero_twin_key_overlap' : 'ok',
       externalKeyOverlap,
       decoysChecked: gate.decoysChecked,
       confirmedFindings,
