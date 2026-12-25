@@ -10,9 +10,8 @@
  * `WINNER:` line with `INCONCLUSIVE (FAIRNESS_VIOLATION: <codes>)`. A `target_died` cell is never scored as 0
  * confirmed: it is excluded from the confirmed columns and from the paired head-to-head cohort.
  *
- * Coverage columns (C39-W0-F): `TIER0%` (closed / total host tier-0 obligations), `CONVERGED` (cells whose host
- * coverage summary shows the frontier exhausted / cells with a summary), and `GT_C` (black-box ground-truth coverage,
- * covered / total). Each renders `—` when no cell carried a host `coverageSummary` (legacy runs).
+ * Coverage columns (C39-W0-F): `TIER0%` (closed / total host tier-0 obligations) and `CONVERGED` (cells whose host
+ * coverage summary shows the frontier exhausted / cells with a summary). Each renders `—` when no cell carried a host `coverageSummary` (legacy runs).
  */
 import type { KovoEngineResult } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import {
@@ -97,10 +96,6 @@ export interface ArenaCoverageRow {
   tier0Open: number
   /** Cells whose summary shows the frontier exhausted. */
   convergedCells: number
-  /** Black-box ground-truth coverage summed over cells reporting `gtC`. */
-  gtcCovered: number
-  gtcTotal: number
-  gtcCells: number
 }
 
 export type FairnessCode =
@@ -226,19 +221,11 @@ export function buildScoreRows(results: readonly ArenaCellOutcome[]): ArenaScore
         tier0Total: 0,
         tier0Open: 0,
         convergedCells: 0,
-        gtcCovered: 0,
-        gtcTotal: 0,
-        gtcCells: 0,
       })
       c.cells += 1
       c.tier0Total += cov.tier0Total
       c.tier0Open += cov.tier0Open
       if (coverageConverged(cov)) c.convergedCells += 1
-      if (cov.gtC !== undefined) {
-        c.gtcCovered += cov.gtC.covered
-        c.gtcTotal += cov.gtC.total
-        c.gtcCells += 1
-      }
     }
     if (r.targetDied === true) row.targetDiedCells += 1
     else if (isTwin) row.twinFp += r.confirmedCount
@@ -381,14 +368,13 @@ function fairnessLines(f: ArenaFairnessReport): string[] {
   return lines
 }
 
-/** `TIER0% | CONVERGED | GT_C` cells; `—` when no cell carried a host coverage summary (legacy runs). */
+/** `TIER0% | CONVERGED` cells; `—` when no cell carried a host coverage summary (legacy runs). */
 function coverageColumns(r: ArenaScoreRow): string {
   const c = r.coverage
-  if (c === undefined) return '— | — | —'
+  if (c === undefined) return '— | —'
   const tier0 =
     c.tier0Total > 0 ? `${(((c.tier0Total - c.tier0Open) / c.tier0Total) * 100).toFixed(1)}%` : '—'
-  const gtc = c.gtcCells > 0 ? `${c.gtcCovered}/${c.gtcTotal}` : '—'
-  return `${tier0} | ${c.convergedCells}/${c.cells} | ${gtc}`
+  return `${tier0} | ${c.convergedCells}/${c.cells}`
 }
 
 /**
@@ -402,10 +388,10 @@ export function formatArenaScorecard(
 ): string {
   const head =
     '| ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | 2XX% | OPS | TURNS | $/FINDING | WALL_S | FAILED_CELLS |' +
-    ' CONFIRMED/$ | BUDGET_UTIL | TIER0% | CONVERGED | GT_C |'
+    ' CONFIRMED/$ | BUDGET_UTIL | TIER0% | CONVERGED |'
   const lines = [
     head,
-    '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+    '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   ]
   for (const r of rows) {
     const perFinding = r.confirmed > 0 ? (r.spendUsd / r.confirmed).toFixed(2) : '—'

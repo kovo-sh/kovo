@@ -200,21 +200,19 @@ describe('Root untouched-surface raw facts', () => {
   })
 
   it('dirs_touched rides the ledger summary', () => {
-    const snapshot = {
+    const snapshot: CoverageLedgerSnapshot = {
       version: 1,
       whiteBox: true,
-      dynamicDiscovery: false,
       obligations: [],
       surfaces: [],
       sourceModules: [
-        { rel: 'src/a.ts', tier: 0, inspected: true },
-        { rel: 'lib/c.ts', tier: 0, inspected: false },
+        { rel: 'src/a.ts', inspected: true },
+        { rel: 'lib/c.ts', inspected: false },
       ],
-      saturation: { kind: 'none' },
       seedsRejected: 0,
       staticAssetSeedsSkipped: 0,
-    } as unknown as CoverageLedgerSnapshot
-    const ledger = summarizeCoverage(snapshot, { kind: 'continue' } as never, null)
+    }
+    const ledger = summarizeCoverage(snapshot)
     assert.equal(ledger.sourceModules.dirsTouched, 1)
     assert.equal(ledger.sourceModules.dirsTotal, 2)
     assert.deepEqual(ledger.sourceModules.untouchedDirs, ['lib/'])

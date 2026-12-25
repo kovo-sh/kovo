@@ -1,19 +1,16 @@
 /**
- * QA P1 class flush (`dropped-operations`): OpenAPI / source-map / static-workspace discovery never silently drops a
+ * QA P1 class flush (`dropped-operations`): OpenAPI / static-workspace discovery never silently drops a
  * declared operation. Each site either preserves the operation or reports the drop in structured telemetry.
  *
  *   1. `isOpenApiDocument`: an unquoted YAML `swagger: 2.0` / `openapi: 3.0` (parsed as a number) is still a spec.
  *   2. `declaredSpecDocumentOperations`: `trace` / `query` operations and local `$ref` Path Items are kept.
- *   3. `indexSourceModules`: optional / constrained route literals and `trace` registrations are still counted.
- *   4. `buildStaticWorkspaceSnapshot`: oversize and uncached `retainSource` files are counted, never silent.
+ *   3. `buildStaticWorkspaceSnapshot`: oversize and uncached `retainSource` files are counted, never silent.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import type { SourceWalkPort } from '../src/server/core/coverage/source-map-frontier.ts'
-import { indexSourceModules } from '../src/server/core/coverage/source-map-frontier.ts'
 import {
   isHttpOperationMethodKey,
   isOpenApiDocument,
@@ -98,53 +95,6 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
       false,
       'the table is the lower-case document spelling',
     )
-  })
-})
-
-describe('dropped-operations: source-map frontier route literals', () => {
-  const walkOf =
-    (files: Record<string, string>): SourceWalkPort =>
-    () => ({
-      files: Object.entries(files).map(([rel, text]) => ({
-        rel,
-        ext: rel.slice(rel.lastIndexOf('.')),
-        text,
-      })),
-      truncated: false,
-      oversizeSkipped: 0,
-    })
-  const rank = (text: string, rel = 'routes.php') =>
-    indexSourceModules('/repo', walkOf({ [rel]: text })).modules.find(m => m.rel === rel)
-
-  it('counts optional / constrained / interpolated parameter literals as route registrations', () => {
-    assert.equal(
-      rank("Route::get('/users/{id?}', [UserController::class, 'show']);")?.routeRegistrations,
-      1,
-    )
-    assert.equal(
-      rank("app.get('/users/:id?', show)\napp.put('/users/:id(\\\\d+)', save)", 'r.js')
-        ?.routeRegistrations,
-      2,
-    )
-    assert.equal(rank('get "/users/#{prefix}/items" do\nend', 'r.rb')?.routeRegistrations, 1)
-  })
-
-  it('counts `trace` registrations through the shared operation-method table', () => {
-    assert.equal(rank('router.trace("/debug", h)', 'r.ts')?.routeRegistrations, 1)
-    assert.equal(rank('@TraceMapping("/debug")', 'R.java')?.routeRegistrations, 1)
-  })
-
-  it('still refuses non-path strings and non-method words', () => {
-    assert.equal(rank('log.info("/ not a path")', 'r.ts')?.routeRegistrations, 0)
-    assert.equal(rank('mapping("/x")', 'r.ts')?.routeRegistrations, 0)
-    assert.equal(rank("headers.get('content-type')\nmap.get('id')", 'r.ts')?.routeRegistrations, 0)
-    assert.equal(rank("t('greeting')\nrequire('./util')", 'r.ts')?.pathLiteralCalls, 0)
-  })
-
-  it('counts slashless relative route templates (segment separator or leading route parameter)', () => {
-    assert.equal(rank("@Get(':id')\n@Put('{id}')", 'c.ts')?.routeRegistrations, 2)
-    assert.equal(rank("get 'users/:id', to: 'u#show'", 'r.rb')?.routeRegistrations, 1)
-    assert.equal(rank("path('api/users/<int:pk>/', view)", 'urls.py')?.pathLiteralCalls, 1)
   })
 })
 
