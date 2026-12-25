@@ -18,7 +18,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { scheduleFullSweepAfterLanding } from '../scripts/lib/post-merge-full-sweep.mts'
+import { fastForward } from '../scripts/lib/merge-batch-landing.mts'
 import {
   NOTES_REF,
   readSweepMark,
@@ -26,6 +26,10 @@ import {
 } from '../scripts/lib/post-merge-full-sweep-mark.mts'
 
 const ENV_KEYS = ['PATH', 'KOVO_GATE_STATE_DIR', 'KOVO_TMPDIR'] as const
+
+/** The landing hook as the train reaches it: a published tip's `follow` stage ledgers the sweep on entry. */
+const landed = (repo: string, sha: string) =>
+  fastForward(repo, 'main', sha, sha, 'sweep mark', '', null, 'follow')
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'sweep-mark-fault-'))
@@ -111,7 +115,7 @@ test('a killed git read is a typed error, never none', t => {
 test('a landing whose mark cannot be read ledgers its sweep as owed (fail closed)', t => {
   const f = fixture(t)
   f.killGit()
-  scheduleFullSweepAfterLanding(f.repo, 'main', f.sha)
+  landed(f.repo, f.sha)
   const ledger = join(f.gateState, 'post-merge-full-sweep.jsonl')
   assert.ok(existsSync(ledger), 'the owed sweep is ledgered in the gate state dir')
   const rows = readFileSync(ledger, 'utf8')
@@ -126,6 +130,6 @@ test('a landing whose mark cannot be read ledgers its sweep as owed (fail closed
 
 test('an unmarked landing ledgers nothing', t => {
   const f = fixture(t)
-  scheduleFullSweepAfterLanding(f.repo, 'main', f.sha)
+  landed(f.repo, f.sha)
   assert.equal(existsSync(join(f.gateState, 'post-merge-full-sweep.jsonl')), false)
 })

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildTip } from '../scripts/lib/merge-batch-build-tip.mts'
 import { forceLandCli, readForceLandRows } from '../scripts/lib/merge-train-force-land.mts'
 import { forceLandFixture } from './helpers/force-land-fixture.ts'
 
@@ -19,7 +20,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const { QUEUE_LOCK_BUSY, readQueue, trainPush } = await import(
   pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
 )
-const MERGE_BATCH = pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href
 
 const BRANCH = 'agents/tool'
 
@@ -61,7 +61,7 @@ test('a busy queue lock at settle time defers the settle; a re-run reconciles it
           })
         },
         push: trainPush,
-        loadBuildTip: async () => (await import(MERGE_BATCH)).buildTip,
+        loadBuildTip: async () => buildTip,
       },
     )
   } finally {

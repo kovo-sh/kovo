@@ -31,7 +31,7 @@ import {
   failingTestFilesFromGateLog,
   openFlakyTests,
 } from './merge-batch-main-red.mts'
-import { git } from './merge-batch-default-gate.mts'
+import { git } from './merge-batch-git.mts'
 import { GATE_SUMMARY_RE } from './merge-train-red-lock.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'

@@ -5,7 +5,7 @@
  * any other exit, is an infra fault the caller re-queues — never a conflict, never CONFLICT_DEFERRED. The same holds
  * for a generated-JSON resolution that faulted (`ManifestRegenOutcome` `infra_fault`).
  */
-import { git } from './merge-batch-default-gate.mts'
+import { git } from './merge-batch-git.mts'
 import { gitExitVerdict } from './merge-infra-git.mts'
 import type { InfraFault } from './merge-infra-verdict.mts'
 import {

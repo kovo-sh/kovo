@@ -29,6 +29,7 @@ import {
 import { promoteCheckoutSeeds } from './tsc-seed.mts'
 import { buildReusable, type BuildCache } from './merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './link-worktree-deps.mts'
+import { git } from './merge-batch-git.mts'
 import { identityEnv, mergeGateCmd } from './merge-batch-landing.mts'
 import { createTipPlans, type TipPlans, withTipPlan } from './merge-tip-plan.mts'
 import {
@@ -60,34 +61,6 @@ const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
 const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 const slug = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
 const say = (m: string) => void process.stderr.write(`${m}\n`)
-
-export interface GitResult {
-  readonly ok: boolean
-  readonly status: number | null
-  /** How git ended: only an `exited` run carries a git verdict code; a kill / spawn / ENOBUFS fault named none. */
-  readonly exit: ChildExit
-  readonly out: string
-  readonly err: string
-}
-/** merge-batch's git runner: throws with git's last stderr lines on a non-zero exit unless `allowFail`. */
-export function git(
-  cwd: string,
-  args: string[],
-  { env, allowFail = false }: { env?: Env | undefined; allowFail?: boolean } = {},
-): GitResult {
-  const childEnv = ensureKovoTmpEnv(env ? { ...process.env, ...env } : process.env)
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: childEnv, maxBuffer: 64 << 20 })
-  const tail = () => (r.stderr || '').trim().split('\n').slice(-3).join(' | ')
-  if (r.status !== 0 && !allowFail)
-    throw new Error(`git ${args.join(' ')} failed (${r.status}): ${tail()}`)
-  return {
-    ok: r.status === 0,
-    status: r.status,
-    exit: spawnSyncExit(r),
-    out: (r.stdout || '').trim(),
-    err: (r.stderr || '').trim(),
-  }
-}
 
 /**
  * Whether a merge gate may run on this host: post-job-remote-offload `isLocalNodeDisabled` (the one registry reader)

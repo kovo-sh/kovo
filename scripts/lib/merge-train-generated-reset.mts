@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Train-owned generated JSONs: the composed batch tip's final normalization (merge-batch.mjs `buildTip`, after every
+ * Train-owned generated JSONs: the composed batch tip's final normalization (merge-batch-build-tip.mts `buildTip`, after every
  * branch merged). A branch is never rejected for editing a train-owned generated file; the train rebuilds it.
  *
  * Every GENERATED_JSON_REGISTRY row whose `resolution.baseReset` is not `none` and that the batch selects (`git diff

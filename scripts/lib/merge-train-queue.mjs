@@ -1360,7 +1360,7 @@ export async function cli(argv) {
   }
   if (cmd === 'force-land') {
     const { forceLandCli } = await import('./merge-train-force-land.mts') // lands through merge-batch (imports us)
-    const loadBuildTip = async () => (await import('../merge-batch.mjs')).buildTip
+    const loadBuildTip = async () => (await import('./merge-batch-build-tip.mts')).buildTip
     return forceLandCli(o, {
       queueFile: queuePath(),
       queueDir: queueStateDir(),

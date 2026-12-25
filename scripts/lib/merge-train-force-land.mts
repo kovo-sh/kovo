@@ -67,7 +67,7 @@ import {
   defaultRunHook,
   spawnRemoteSync,
 } from './merge-batch-publish.mts'
-import { git } from './merge-batch-default-gate.mts'
+import { git } from './merge-batch-git.mts'
 import { assertNever, type InfraFault, outcomeExitCode } from './merge-infra-verdict.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import { gateLogFailedTests } from './pre-enqueue-refail.mts'
@@ -411,7 +411,7 @@ export interface ForceLandDeps {
   ) => boolean
   /** Whether the train pushes landings to origin (merge-train-queue `trainPush`). */
   readonly push: (o: { readonly push: null; readonly repo: string }) => boolean
-  /** merge-batch's `buildTip`, loaded only once every check passed (refusals never load merge-batch). */
+  /** merge-batch's `buildTip`, loaded only once every check passed (refusals never load it). */
   readonly loadBuildTip: () => Promise<BuildTip>
 }
 

@@ -254,9 +254,15 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('GC safety: a worktree HEAD origin/main contains loses no commit when removed'),
   ],
   [
+    'scripts/lib/merge-batch-build-tip.mts#isAncestor',
+    not(
+      'train tip build: a branch the tip already contains (or that contains the tip) needs no merge commit, whatever later reverts did',
+    ),
+  ],
+  [
     'scripts/merge-batch.mjs#isAncestor',
     not(
-      'train tip build / push checks and NOOP skip: a sha base already contains makes the merge a no-op whatever later reverts did',
+      'train push checks and NOOP skip: a sha base already contains makes the merge a no-op whatever later reverts did',
     ),
   ],
   [
