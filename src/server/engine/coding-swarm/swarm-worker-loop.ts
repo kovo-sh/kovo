@@ -54,7 +54,7 @@ import { messagesPast } from './board-read-cursors.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type {
-  RootIdleSurfaceFacts,
+  RootHostSummary,
   RootStopWorkerOutcome,
   RootWaitDelivery,
   RootWorkerSpec,
@@ -268,8 +268,7 @@ export interface SwarmWaitResult {
   readonly openLeadCount: number
   /** Only the lead notes posted since the previous `wait()` that no Root turn has read (`boardLeadRows`, board order). */
   readonly openLeads: readonly OpenBoardLead[]
-  /** Untouched-surface names (`slots: 'idle' | 'solo'`) or busy-slot gaps and rejects; `null`: nothing to name. */
-  readonly idleSurface: RootIdleSurfaceFacts | null
+  readonly hostSummary: RootHostSummary
 }
 
 export interface SwarmWorkerPoolOptions {
@@ -437,28 +436,22 @@ export class SwarmWorkerPool {
    */
   async waitForWorkers(
     waitSec: number | undefined,
-    idleSurface: () => RootIdleSurfaceFacts | null,
+    hostSummary: () => RootHostSummary,
   ): Promise<RootWaitDelivery> {
     let result: SwarmWaitResult
     try {
       const waited = await this.wait(this.o.signal, waitSec)
-      result = { ...waited, idleSurface: idleSurface() }
+      result = { ...waited, hostSummary: hostSummary() }
     } catch (err) {
       if (err instanceof RangeError) return { text: err.message, reports: 0, openLeads: 0 }
       throw err
     }
-    if (result.idleSurface !== null)
-      this.o.counter(
-        result.idleSurface.slots === 'busy'
-          ? 'root.wait_busy_write_sibling_facts'
-          : 'root.wait_idle_surface_facts',
-      )
     const text = JSON.stringify(result, null, 1)
     return { text, reports: result.reports.length, openLeads: result.openLeads.length }
   }
 
   /** Block until the next swarm event (immediately when one is pending or nothing runs), then report raw facts. */
-  async wait(signal: AbortSignal, waitSec?: number): Promise<Omit<SwarmWaitResult, 'idleSurface'>> {
+  async wait(signal: AbortSignal, waitSec?: number): Promise<Omit<SwarmWaitResult, 'hostSummary'>> {
     if (waitSec !== undefined && (!Number.isFinite(waitSec) || waitSec <= 0))
       throw new RangeError('wait_for_workers: waitSec must be a positive finite number')
     const deadlineMs = this.o.deadlineMs()

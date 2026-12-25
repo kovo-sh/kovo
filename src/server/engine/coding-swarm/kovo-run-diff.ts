@@ -13,7 +13,7 @@ import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import type { RouteLedgerDelta, RouteSighting, SwarmRouteLedger } from './swarm-route-ledger.ts'
-import type { RouteLedgerFactKind, RouteLedgerRepeat } from './swarm-route-ledger-types.ts'
+import type { RouteLedgerFactKind } from './swarm-route-ledger-types.ts'
 
 const sightingOf = (s: RouteSighting): string =>
   `${s.persona} ${s.status}${s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`} ${s.workerId}:${s.roundId}`
@@ -24,8 +24,6 @@ function factLabelOf(kind: RouteLedgerFactKind): string {
       return 'authentication status split'
     case 'principal_split':
       return 'principal status split'
-    case 'redirect_split':
-      return 'status split'
     case 'multi_persona_write':
       return 'multi-persona 2xx write'
     default:
@@ -43,29 +41,22 @@ export function renderRouteLedgerDiff(delta: RouteLedgerDelta): string | null {
     .join('; ')
 }
 
-/** Raw round footer facts: the round's personas, their host-attested role tags and its repeats of earlier rounds. */
+/** Raw round footer facts: the round's personas and their host-attested role tags. */
 export interface RoundRawFacts {
   readonly roundId: string
   readonly personas: readonly string[]
   readonly roleTags: readonly string[]
   /** The universes its sends reached, host-attested (`[]`: none attested, no field rendered). */
   readonly universes: readonly RouteUniverse[]
-  readonly seenBefore: readonly RouteLedgerRepeat[]
 }
 
 const listOrNone = (xs: readonly string[]): string => (xs.length > 0 ? xs.join(',') : 'none')
-
-/** ` · seen_before=GET /api/b (member 403 w1:r1); ...`: where each repeated answer was first drawn (`''`: none). */
-const renderSeenBefore = (rows: readonly RouteLedgerRepeat[]): string =>
-  rows.length === 0
-    ? ''
-    : ` · seen_before=${rows.map(r => `${r.op} (${r.firstSightings.map(sightingOf).join(', ')})`).join('; ')}`
 
 /** `[r2 facts] personas=member · role_tags=none · universe=fork` (raw facts only: no count of absent cells, no placeholder command). */
 export function renderRoundRawFacts(f: RoundRawFacts): string {
   const head = `[${f.roundId} facts] personas=${listOrNone(f.personas)} · role_tags=${listOrNone(f.roleTags)}`
   const universe = f.universes.length === 0 ? '' : ` · universe=${f.universes.join(',')}`
-  return `${head}${universe}${renderSeenBefore(f.seenBefore)}`
+  return `${head}${universe}`
 }
 
 /**
@@ -102,7 +93,6 @@ export function foldExploreRound(o: {
     personas,
     roleTags,
     universes: delta.universes,
-    seenBefore: delta.seenBefore,
   })
   return {
     ...o.outcome,

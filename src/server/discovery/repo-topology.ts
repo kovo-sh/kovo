@@ -211,18 +211,6 @@ function treeRows(dirs: ReadonlyMap<string, DirNode>): TreeRow[] {
 }
 
 /**
- * One `<dir>/ files=<whole subtree> subdirs=<direct children>` row per top-level directory of `files`, largest first
- * (name order on ties). Deeper directories stay in `repo-tree.md`.
- */
-export function topDirectoryRows(files: readonly string[]): string[] {
-  const dirs = dirTree(files)
-  return [...(dirs.get('')?.children ?? [])]
-    .map(dir => ({ dir, node: dirs.get(dir)! }))
-    .sort((a, b) => b.node.files - a.node.files || (a.dir < b.dir ? -1 : 1))
-    .map(({ dir, node }) => `${dir} files=${node.files} subdirs=${node.children.size}`)
-}
-
-/**
  * Byte-budgeted Markdown: summary + extension histogram + the folded directory tree. Rows are admitted shallowest
  * first (path order within a depth) until the registered byte budget is spent and rendered in path order, so every
  * top-level subtree keeps its counts before any deeper row; omitted rows are counted and point at the full file list.

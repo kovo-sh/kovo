@@ -87,17 +87,11 @@ function orchestrator(f: Facts) {
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
-    unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
-      redirected_writes: [],
-      unprovedLive2xxOps: [],
-      routeStrataGaps: [],
+      sentRoutes: [],
+      discoveredRoutes: [],
       untouchedDirs: [],
-      unprobedRoutes: [],
-      notFoundOnlyRoutes: [],
-      unprobedRoutesByOrigin: {},
       liveRoutes: [],
-      thrashRoutes: [],
     }),
     sourceModulesProgress: () =>
       f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
@@ -140,7 +134,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
     const expected =
       'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
       'confirmed=3 (authz=1 non_authz=2) tier0_open=3 source_modules=1/4 dirs_touched=0/0 ' +
-      'route_ledger=unbound redirected_writes=0 verbs_sent=unbound'
+      'route_ledger=unbound live_routes=0 verbs_sent=unbound'
     assert.equal(root.hostFacts(), expected)
     assert.equal(root.hostFacts(), expected, 'same facts render byte-identically')
   })

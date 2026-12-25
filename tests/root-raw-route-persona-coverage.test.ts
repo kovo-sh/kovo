@@ -1,16 +1,13 @@
 /**
- * PULSE2B3-P0 S3 Rung-1 gate (< 5s, `$0`): raw `(route x persona-stratum)` probe coverage for the Root.
+ * Raw route coverage for the Root (Rung 1, hermetic, `$0`, < 5s):
  *
- *   - `SwarmRouteLedger.probeCoverage()`: a browser-discovered `METHOD /template` no explore round sent and no prove
- *     named is `unprobedRoutes`; an explored route whose every sighting answered `404` is `notFoundOnlyRoutes` with
- *     the persona strata that sent it;
- *   - `ProveThrashTally`: operations settled non-confirmed more than once (never confirmed), most attempts first;
- *   - the Root footer appends `unprobed_routes` / `notfound_only_routes` / `prove_thrash_max` (elided at zero) beside
- *     the `left=... / <sec>s` runway, `wait_for_workers` idle facts carry the full lists and `remainingWallSec`;
+ *   - `SwarmRouteLedger.coverage()` lists live, sent and discovered routes as the wire and their origins gave them, with
+ *     nothing joined, subtracted or retired;
+ *   - the footer and every `wait_for_workers` result carry the live route count and the `route-coverage.json` path;
  *   - `finish_scan` is accepted on the first call with every list open (zero forced continue, zero turn/phase gate).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -20,10 +17,9 @@ import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-reje
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
-  type RootIdleSurfaceFacts,
+  type RootHostSummary,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import { ProveThrashTally } from '../src/server/engine/coding-swarm/root-route-probe-coverage.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   SwarmRouteLedger,
@@ -43,9 +39,9 @@ const tmp = (): string => {
 }
 
 const PERSONAS: readonly LedgerPersona[] = [
-  { id: 'owner', authenticated: true, tenant: 't1', role: 'r-high' },
-  { id: 'peer', authenticated: true, tenant: 't2', role: 'r-high' },
-  { id: 'anon', authenticated: false, tenant: null, role: null },
+  { id: 'owner', authenticated: true },
+  { id: 'peer', authenticated: true },
+  { id: 'anon', authenticated: false },
 ]
 
 let seq = 0
@@ -65,16 +61,11 @@ const ex = (
   bodyDigest: `sha256:${seq}`,
   foreignCanaryHits: [],
 })
-
-const reject = (opId: string, oracle = 'cross_tenant_read') =>
-  proveDispositionOf({ oracle, opId }, { confirmed: false, reasonCode: 'enforced_control' })
-const gap = (opId: string, oracle = 'cross_tenant_read') =>
-  proveDispositionOf({ oracle, opId }, { confirmed: false, reasonCode: 'no_differential' })
 const confirm = (opId: string, oracle = 'cross_tenant_read') =>
   proveDispositionOf({ oracle, opId }, { confirmed: true, receiptId: 'rc' })
 
-describe('SwarmRouteLedger.probeCoverage: unprobed and 404-only (route x persona-stratum) facts', () => {
-  it('lists discovered-but-never-probed templates and 404-only routes with their strata', () => {
+describe('SwarmRouteLedger.coverage: raw route x persona facts', () => {
+  it('lists every discovered and sent route with its raw answers; a prove retires none', () => {
     const ledger = new SwarmRouteLedger({
       target: TARGET,
       counter: () => {},
@@ -107,59 +98,34 @@ describe('SwarmRouteLedger.probeCoverage: unprobed and 404-only (route x persona
       ],
     })
     ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
-    ledger.settleProve(gap('POST /api/gamma'))
-    assert.deepEqual(
-      ledger.probeCoverage().unprobedRoutes,
-      ['GET /api/alpha/:id', 'POST /api/gamma'],
-      'a setup gap never retires a write route',
-    )
+    const wire = (op: string) => ({ op, origin: 'wire_index' })
+    const drew = (persona: string, status: number) => ({ persona, status, locationTemplate: null })
+    const expected = {
+      liveRoutes: [
+        { op: 'GET /api/beta', statuses: [200], liveExemplar: null },
+        { op: 'GET /api/eps', statuses: [200], liveExemplar: null },
+      ],
+      sentRoutes: [
+        { op: 'GET /api/beta', sightings: [drew('owner', 200)] },
+        { op: 'GET /api/delta/:id', sightings: [drew('owner', 404), drew('peer', 404)] },
+        { op: 'GET /api/eps', sightings: [drew('anon', 404), drew('owner', 200)] },
+      ],
+      discoveredRoutes: [
+        wire('GET /api/alpha/:id'),
+        wire('GET /api/beta'),
+        wire('POST /api/gamma'),
+      ],
+    }
+    assert.deepEqual(ledger.coverage(), expected)
+    ledger.settleProve(confirm('GET /api/beta'))
     ledger.settleProve(confirm('POST /api/gamma'))
-
-    const cov = ledger.probeCoverage()
-    assert.deepEqual(cov.unprobedRoutes, ['GET /api/alpha/:id'])
-    assert.deepEqual(cov.notFoundOnlyRoutes, [
-      { op: 'GET /api/delta/:id', strata: ['tenant=t1,role=r-high', 'tenant=t2,role=r-high'] },
-    ])
-    assert.deepEqual(
-      ledger.coverage().unprobedRoutes,
-      cov.unprobedRoutes,
-      'coverage() carries the probe lists into route-coverage.json',
-    )
-
-    ledger.foldExplore({
-      workerId: 'w2',
-      roundId: 'r2',
-      personaCount: 3,
-      plane,
-      exchanges: [ex('peer', 'GET', '/api/alpha/9', 403), ex('anon', 'GET', '/api/delta/3', 401)],
-    })
-    const after = ledger.probeCoverage()
-    assert.deepEqual(after.unprobedRoutes, [], 'an explore send probes the discovered template')
-    assert.deepEqual(after.notFoundOnlyRoutes, [], 'a non-404 sighting clears 404-only')
-  })
-})
-
-describe('ProveThrashTally: repeated non-confirming prove attempts per operation', () => {
-  it('ranks never-confirmed operations settled non-confirmed more than once', () => {
-    const t = new ProveThrashTally()
-    for (let i = 0; i < 3; i += 1) t.settle(reject('GET /api/x/1', 'idor'))
-    t.settle(gap('GET /api/once'))
-    t.settle(gap('PATCH /api/w/1'))
-    t.settle(reject('PATCH /api/w/2'))
-    t.settle(gap('GET /api/z'))
-    t.settle(gap('GET /api/z'))
-    t.settle(confirm('GET /api/z'))
-    t.settle(proveDispositionOf({ oracle: 'idor' }, { confirmed: false, reasonCode: 'x' }))
-    assert.deepEqual(t.routes(), [
-      { op: 'GET /api/x/:id idor', nonConfirming: 3 },
-      { op: 'PATCH /api/w/:id cross_tenant_read', nonConfirming: 2 },
-    ])
+    assert.deepEqual(ledger.coverage(), expected)
   })
 })
 
 function rootOf(routes: RouteCoverageFacts) {
   const counters: string[] = []
-  const idle: (RootIdleSurfaceFacts | null)[] = []
+  const summaries: RootHostSummary[] = []
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no launch expected'),
     isRunning: () => false,
@@ -167,10 +133,9 @@ function rootOf(routes: RouteCoverageFacts) {
     activeChildren: () => 0,
     activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async (_waitSec, idleSurface) => {
-      const surface = idleSurface()
-      idle.push(surface)
-      return { text: JSON.stringify({ idleSurface: surface }), reports: 0, openLeads: 0 }
+    waitForWorkers: async (_waitSec, hostSummary) => {
+      summaries.push(hostSummary())
+      return { text: '{}', reports: 0, openLeads: 0 }
     },
     provesRun: () => ({ authz: 5, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -184,7 +149,6 @@ function rootOf(routes: RouteCoverageFacts) {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    unprobedRouteFamilies: () => [],
     routeCoverage: () => routes,
     spendUsd: () => 0.5,
     elapsedSec: () => 100,
@@ -205,68 +169,49 @@ function rootOf(routes: RouteCoverageFacts) {
       type: 'function',
       function: { name, arguments: JSON.stringify(args) },
     })
-  return { root, counters, idle, call }
+  return { root, counters, summaries, call }
 }
 
 const OPEN: RouteCoverageFacts = {
-  redirected_writes: [],
-  unprovedLive2xxOps: [],
-  routeStrataGaps: [],
-  untouchedDirs: [],
-  unprobedRoutes: ['GET /api/alpha/:id', 'POST /api/gamma'],
-  notFoundOnlyRoutes: [{ op: 'GET /api/delta/:id', strata: ['tenant=t1,role=r-high'] }],
-  unprobedRoutesByOrigin: {},
-  liveRoutes: [],
-  thrashRoutes: [
-    { op: 'GET /api/x/:id idor', nonConfirming: 31 },
-    { op: 'PATCH /api/w/:id cross_tenant_read', nonConfirming: 2 },
+  liveRoutes: [{ op: 'GET /api/delta/:id', statuses: [200], liveExemplar: '/api/delta/7' }],
+  sentRoutes: [
+    {
+      op: 'GET /api/delta/:id',
+      sightings: [{ persona: 'owner', status: 200, locationTemplate: null }],
+    },
   ],
+  discoveredRoutes: [{ op: 'POST /api/gamma', origin: 'declared_spec' }],
+  untouchedDirs: ['src/admin'],
 }
 
-describe('Root dynamic observation: raw probe coverage, remaining wall time, free finish_scan', () => {
-  it('appends raw counts beside the runway on the footer and full lists on idle wait facts', async () => {
-    const { root, idle, call } = rootOf(OPEN)
+describe('Root dynamic observation: raw route summary, remaining wall time, free finish_scan', () => {
+  it('carries the live route count and the file path, never a route name', async () => {
+    const { root, summaries, call } = rootOf(OPEN)
+    const hostDir = tmp()
+    root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
+    root.spillRouteCoverage()
     const footer = root.hostFacts()
     assert.match(footer, /^left=\$1\.50 \(75%\) \/ 480s /)
     assert.match(
       footer,
-      / unprobed_routes=2 unprobed_write_routes=1 redirected_writes=0 verbs_sent=unbound notfound_only_routes=1 prove_thrash_max=31\(GET \/api\/x\/:id idor\)$/,
+      / live_routes=1 verbs_sent=unbound route_coverage=\/kovo-shared\/route-coverage\.json$/,
     )
     assert.doesNotMatch(footer, /must|should|before finishing|continue/i, 'zero coaching prose')
 
     await call('wait_for_workers', { waitSec: 1 })
-    assert.deepEqual(idle.at(-1), {
-      slots: 'idle',
-      idleWorkerSlots: 2,
-      remainingWallSec: 480,
-      tier0Open: [],
-      unprovedLive2xxOps: [],
-      unprobedWriteRoutes: { total: 1, added: ['POST /api/gamma'], file: null },
-      observedLivePaths: { total: 0, added: [] },
-      unprobedLivePrefixOps: { total: 0, added: [] },
-      noWriteSiblingOps: [],
-      observedReadOnlyIdRoutes: [],
-      unprobedRouteFamilies: [],
-      unprobedRouteCount: OPEN.unprobedRoutes.length,
-      routeCoverageFile: null,
-      notFoundOnlyRoutes: OPEN.notFoundOnlyRoutes,
-      thrashRoutes: OPEN.thrashRoutes.map(t => ({ ...t, unsentWriteSiblings: [] })),
-      untouchedDirs: [],
-      provesRun: { authz: 5, nonAuthz: 0 },
-      repeatedRejectClasses: [],
-    })
-  })
-
-  it('elides every probe-coverage segment at zero (lossless, append-only footer)', () => {
-    const { root } = rootOf({
-      ...OPEN,
-      unprobedRoutes: [],
-      notFoundOnlyRoutes: [],
-      unprobedRoutesByOrigin: {},
-      liveRoutes: [],
-      thrashRoutes: [],
-    })
-    assert.doesNotMatch(root.hostFacts(), /unprobed_routes|notfound_only_routes|prove_thrash_max/)
+    assert.deepEqual(summaries, [
+      {
+        activeChildren: 0,
+        maxChildren: 2,
+        unassignedLeads: 0,
+        liveRoutes: 1,
+        routeCoverageFile: '/kovo-shared/route-coverage.json',
+        spendUsd: 0.5,
+        budgetUsd: 2,
+        secondsLeft: 480,
+      },
+    ])
+    assert.deepEqual(JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8')), OPEN)
   })
 
   it('accepts finish_scan on the very first call with every coverage list open', async () => {

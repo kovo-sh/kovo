@@ -62,7 +62,7 @@ export interface OpeningTurnLayout {
   /** Plane facts newer than the shared head, if any, then `observedSurfaceNote(...)`. */
   readonly surface: string
   readonly kind: SwarmSessionKind
-  /** The verbatim role brief (the Root's carries its Turn-0 orientation card). */
+  /** The verbatim role brief. */
   readonly brief: string
 }
 

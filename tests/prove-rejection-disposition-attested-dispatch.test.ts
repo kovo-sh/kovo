@@ -9,13 +9,17 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import {
+  proveDispositionOf,
+  settlesOperation,
+} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import {
   type DispatchRequest,
   dispatchIdentityOf,
 } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { type HopSpec, tappedHop } from './helpers/route-hops.ts'
+import { answered2xxOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 const ORACLE = 'cross_tenant_write'
@@ -26,8 +30,8 @@ function harness() {
     target: TARGET,
     counter: () => undefined,
     personas: [
-      { id: 'alice', authenticated: true, tenant: 't1', role: 'member' },
-      { id: 'bob', authenticated: true, tenant: 't2', role: 'member' },
+      { id: 'alice', authenticated: true },
+      { id: 'bob', authenticated: true },
     ],
     onAnomaly: () => undefined,
   })
@@ -42,8 +46,8 @@ function harness() {
         ...o,
       }),
     )
-  const unproved = () => ledger.unprovedLive2xxOps().map(r => r.op)
-  return { ledger, send, unproved }
+  const answered = () => answered2xxOps(ledger)
+  return { send, answered }
 }
 
 /** A recorded prove exchange's request facts; `script` is the script-authored URL (defaults to the sent one). */
@@ -75,17 +79,16 @@ function confirmedOf(ex: DispatchRequest, pathTemplate: string) {
 
 describe('a flagless prove settles the operation the hop tap sighted', () => {
   test('a confirmed front-controller action settles itself, never its sibling action', () => {
-    const { ledger, send, unproved } = harness()
+    const { send, answered } = harness()
     for (const persona of ['alice', 'bob'])
       for (const path of ['/index.php?action=remove&id=7', '/index.php?action=export'])
         send('POST', path, { persona })
     const REMOVE = 'POST /index.php?action=remove'
-    assert.deepEqual(unproved(), [REMOVE, 'POST /index.php?action=export'])
+    assert.deepEqual(answered(), [REMOVE, 'POST /index.php?action=export'])
     const outcome = confirmedOf(recorded('POST', '/index.php?id=7&action=remove'), '/index.php')
     const d = proveDispositionOf({ oracle: ORACLE }, outcome)
     assert.equal(d.operationKey, `${REMOVE} ${ORACLE}`)
-    ledger.settleProve(d)
-    assert.deepEqual(unproved(), ['POST /index.php?action=export'])
+    assert.equal(settlesOperation(d), true)
   })
 
   test('a host-anchored rejection keys its decisive probe with the same dispatch', () => {
@@ -110,21 +113,19 @@ describe('a flagless prove settles the operation the hop tap sighted', () => {
     assert.equal(d.operationKey, `POST /index.php?action=remove ${ORACLE}`)
   })
 
-  test('a confirmed override POST settles the DELETE row and its exact-method family', () => {
+  test('a confirmed override POST settles the DELETE operation the tap sighted', () => {
     const FORM = 'application/x-www-form-urlencoded'
     const carriers: { headers: Record<string, string>; body?: string }[] = [
       { headers: { 'X-HTTP-Method-Override': 'DELETE' } },
       { headers: { 'content-type': FORM }, body: '_method=delete' },
     ]
     for (const req of carriers) {
-      const { ledger, send, unproved } = harness()
+      const { send, answered } = harness()
       send('POST', '/api/items/7', { req })
-      assert.deepEqual(unproved(), ['DELETE /api/items/:id'], JSON.stringify(req))
-      assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/items'])
+      assert.deepEqual(answered(), ['DELETE /api/items/:id'], JSON.stringify(req))
       const outcome = confirmedOf(recorded('POST', '/api/items/7', req), '/api/items/:id')
-      ledger.settleProve(proveDispositionOf({ oracle: ORACLE }, outcome))
-      assert.deepEqual(unproved(), [], JSON.stringify(req))
-      assert.deepEqual(ledger.unprobedRouteFamilies(), [])
+      const d = proveDispositionOf({ oracle: ORACLE }, outcome)
+      assert.equal(d.operationKey, `DELETE /api/items/:id ${ORACLE}`, JSON.stringify(req))
     }
   })
 

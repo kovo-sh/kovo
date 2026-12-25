@@ -36,6 +36,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -167,7 +168,7 @@ describe('kovo-board route', () => {
       exitCode: 0,
       text:
         'registered 2 source-attested route(s) -> /kovo-shared/source-routes.jsonl ' +
-        '(route_ledger=2d/0s unprobed_write_routes=2)',
+        '(route_ledger=2d/0s)',
     })
     const rows = () => readFileSync(h.routesFile, 'utf8').trimEnd().split('\n')
     assert.deepEqual(
@@ -190,7 +191,7 @@ describe('kovo-board route', () => {
       ],
     )
     assert.equal(h.counters.get('route_ledger.source_routes_registered'), 2)
-    assert.equal(h.routeLedger.probeCoverage().unprobedRoutes.length, 2)
+    assert.equal(discoveredOps(h.routeLedger).length, 2)
     const again = h.run(['route', '-'], BATCH)
     assert.match(again.text, /^registered 0 source-attested route\(s\), 2 already registered/)
     assert.equal(rows().length, 2)
@@ -202,33 +203,6 @@ describe('kovo-board route', () => {
 describe('registered routes in the route ledger', () => {
   const at = `${VIEW}:1`
   const rowsOf = (ops: readonly string[]) => ops.map(op => `${op} ${at}`).join('\n')
-  const senderOf = (h: ReturnType<typeof harness>) => {
-    let n = 0
-    return (method: string, path: string, status: number) =>
-      h.routeLedger.recordHop(
-        tappedHop({
-          exchangeId: `x${++n}`,
-          persona: 'alice',
-          method,
-          url: `${TARGET}${path}`,
-          status,
-        }),
-      )
-  }
-  const unprobed = (h: ReturnType<typeof harness>) => [
-    ...h.routeLedger.probeCoverage().unprobedRoutes,
-  ]
-
-  it('a route the wire only answered 404 stays owed, whatever a sibling method answers', t => {
-    const h = harness(t)
-    const send = senderOf(h)
-    assert.equal(h.run(['route', '-'], rowsOf(['DELETE /docs/{docId}', 'PUT /new'])).exitCode, 0)
-    send('DELETE', '/docs/7', 404)
-    assert.deepEqual(unprobed(h), ['DELETE /docs/:docId', 'PUT /new'])
-    send('GET', '/docs/1', 200)
-    assert.deepEqual(unprobed(h), ['DELETE /docs/:docId', 'PUT /new'])
-  })
-
   it('never attests a mount: the declared spec is not projected under source-read paths', t => {
     const h = harness(t)
     const declared = ['GET /api/items', 'GET /api/users', 'DELETE /api/items/{id}']
@@ -240,7 +214,7 @@ describe('registered routes in the route ledger', () => {
     )
     const mounted = ['GET /ctx/api/items', 'GET /ctx/api/users']
     assert.equal(h.run(['route', '-'], rowsOf(mounted)).exitCode, 0)
-    assert.deepEqual(unprobed(h), [...declared, ...mounted])
+    assert.deepEqual(discoveredOps(h.routeLedger), [...declared, ...mounted])
   })
 })
 

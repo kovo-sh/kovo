@@ -112,17 +112,11 @@ function rootHarness() {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
-      redirected_writes: [],
-      unprovedLive2xxOps: [],
-      routeStrataGaps: [],
+      sentRoutes: [],
+      discoveredRoutes: [],
       untouchedDirs: [],
-      unprobedRoutes: [],
-      notFoundOnlyRoutes: [],
-      unprobedRoutesByOrigin: {},
       liveRoutes: [],
-      thrashRoutes: [],
     }),
     spendUsd: () => 0,
     elapsedSec: () => 0,
@@ -267,7 +261,6 @@ function renderedPromptSurfaces(): Readonly<Record<string, string>> {
     out[`root-brief:${targetMode.kind}`] = renderRootBrief({
       target: TARGET,
       targetMode,
-      orientationCard: 'Host deterministic floor (already ran): floor: 0 confirmed',
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

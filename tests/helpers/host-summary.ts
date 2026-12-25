@@ -1,0 +1,13 @@
+/** A `wait_for_workers` host summary with nothing to report, for tests of the pool itself. */
+import type { RootHostSummary } from '../../src/server/engine/coding-swarm/root-orchestration.ts'
+
+export const noHostSummary = (): RootHostSummary => ({
+  activeChildren: 0,
+  maxChildren: 0,
+  unassignedLeads: 0,
+  liveRoutes: 0,
+  routeCoverageFile: null,
+  spendUsd: 0,
+  budgetUsd: 1,
+  secondsLeft: null,
+})

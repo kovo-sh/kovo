@@ -116,7 +116,6 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
     const rootBrief = renderRootBrief({
       target: TARGET,
       targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
-      orientationCard: 'Host deterministic floor (already ran): floor: 0 confirmed',
       maxChildren: 0,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

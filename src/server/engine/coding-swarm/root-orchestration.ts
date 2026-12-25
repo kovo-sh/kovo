@@ -29,8 +29,8 @@
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
- *     (never a prefix rewrite). `turnFacts()` adds the rows new since the previous one (`RootFooterRows`): unsettled leads
- *     no running worker follows (`RootLeadAssignment`, never forces a spawn) and unsent live frontier rows.
+ *     (never a prefix rewrite). `unassigned_leads` counts the unsettled leads no running worker follows
+ *     (`RootLeadAssignment`, never forces a spawn).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
 import {
@@ -56,11 +56,8 @@ import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
   boardLeadRows,
   isDisposition,
-  noWriteSiblingOpCount,
   renderRootFooter,
   splitTotal,
-  untestedStrataOpCount,
-  unprobedWriteRouteCount,
   writeFinishFacts,
   writeRouteCoverage,
   type FinishFacts,
@@ -73,12 +70,6 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
-import {
-  rootIdleSurfaceOf,
-  RootFooterRows,
-  UnprobedWriteRouteDeltas,
-  type RootIdleSurfaceFacts,
-} from './root-idle-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
@@ -108,7 +99,6 @@ import {
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import type { RouteLedgerTally } from './swarm-route-ledger.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
-import { renderTopThrash } from './root-route-probe-coverage.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 import type { WorkerMode, WorkerModeCounts } from './worker-mode.ts'
@@ -140,12 +130,12 @@ export interface RootOrchestrationHost {
   /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
   uncollectedReports(): number
   /**
-   * Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts; `idleSurface` is read
-   * once the wait wakes (`null`: every worker slot is busy).
+   * Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts; `hostSummary` is read
+   * once the wait wakes.
    */
   waitForWorkers(
     waitSec: number | undefined,
-    idleSurface: () => RootIdleSurfaceFacts | null,
+    hostSummary: () => RootHostSummary,
   ): Promise<RootWaitDelivery>
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
   provesRun(): OracleClassSplit
@@ -167,9 +157,7 @@ export interface RootOrchestrationHost {
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
   sourceModulesProgress(): SourceModulesProgress
-  /** Route families explore rounds observed on the wire that no settled prove named (`SwarmRouteLedger`). */
-  unprobedRouteFamilies(): readonly string[]
-  /** Unproved 2xx ops, strata gaps, probe coverage, prove thrash, untouched dirs (`route-coverage.json`). */
+  /** Raw live, sent and discovered route lists and the untouched source directories (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts
   spendUsd(): number
   elapsedSec(): number
@@ -178,7 +166,21 @@ export interface RootOrchestrationHost {
 
 export type { OracleClassSplit } from './root-finish-telemetry.ts'
 
-export type { RootIdleSurfaceFacts } from './root-idle-surface.ts'
+/** The raw host summary on every `wait_for_workers` result (counts and a path; the lists stay on disk). */
+export interface RootHostSummary {
+  readonly activeChildren: number
+  readonly maxChildren: number
+  /** Unsettled board leads no running worker follows. */
+  readonly unassignedLeads: number
+  /** `RouteCoverageFacts.liveRoutes` rows. */
+  readonly liveRoutes: number
+  /** Path the latest `route-coverage.json` spill is read at (`null`: none written yet). */
+  readonly routeCoverageFile: string | null
+  readonly spendUsd: number
+  readonly budgetUsd: number
+  /** Seconds to the run deadline (`null`: no deadline). */
+  readonly secondsLeft: number | null
+}
 
 /** One `wait_for_workers` result: its raw JSON facts text and the new results it delivered into the Root's turn. */
 export interface RootWaitDelivery {
@@ -285,12 +287,6 @@ function rootToolArgs(call: SwarmLlmToolCall): ToolArgs | string {
 const nonEmpty = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null
 
-/** One turn's `[host progress]` facts: the full footer and the `\n`-led lines of rows new to the conversation. */
-export interface RootTurnFacts {
-  readonly footer: string
-  readonly rows: string
-}
-
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
@@ -306,8 +302,6 @@ export class RootOrchestrator {
   private routeLedger: (() => RouteLedgerTally) | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
-  private readonly writeRouteDeltas = new UnprobedWriteRouteDeltas()
-  private readonly footerRows = new RootFooterRows()
   private readonly leadAssignment = new RootLeadAssignment()
 
   constructor(o: RootOrchestratorOptions) {
@@ -368,12 +362,6 @@ export class RootOrchestrator {
     this.unread = NOTHING_UNREAD
   }
 
-  /** The Root's conversation was reset: idle results and footer rows restart from the full lists. */
-  noteFreshConversation(): void {
-    this.writeRouteDeltas.reset()
-    this.footerRows.reset()
-  }
-
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
   async dispatch(call: SwarmLlmToolCall): Promise<RootToolOutcome> {
     const name = call.function.name
@@ -404,23 +392,7 @@ export class RootOrchestrator {
   /** Raw sub-worker, prove and coverage facts the Root's `[host progress]` line carries every turn (never a gate). */
   hostFacts(): string {
     this.burnMeter.sample()
-    const { board, host } = this.o
-    return renderRootFooter(this.footerFacts(board.readDeltaSince(0).events, host.routeCoverage()))
-  }
-
-  /** {@link hostFacts} plus the lead and frontier rows this conversation's footers have not named yet. */
-  turnFacts(): RootTurnFacts {
-    this.burnMeter.sample()
-    const { board, host, leadPacket } = this.o
-    const { events } = board.readDeltaSince(0)
-    const routes = host.routeCoverage()
-    const rows = this.footerRows.next({
-      unassignedLeads: this.unassignedLeads(events),
-      leadPacket,
-      routes,
-      counter: name => host.counter(name),
-    })
-    return { footer: renderRootFooter(this.footerFacts(events, routes)), rows }
+    return renderRootFooter(this.footerFacts(this.o.board.readDeltaSince(0).events))
   }
 
   private unassignedLeads(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
@@ -445,10 +417,7 @@ export class RootOrchestrator {
     return { kind: 'continue', notice }
   }
 
-  private footerFacts(
-    events: readonly SwarmBoardEvent[],
-    routes: RouteCoverageFacts,
-  ): RootFooterFacts {
+  private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
     const { host, board } = this.o
     return {
       budgetUsd: this.o.cfg.budgetUsd,
@@ -471,35 +440,24 @@ export class RootOrchestrator {
       tier0Open: host.openFrontier().tier0Open.length,
       sourceModules: host.sourceModulesProgress(),
       routeLedger: this.routeLedger === null ? null : this.routeLedger(),
-      unprobedRouteFamilies: host.unprobedRouteFamilies().length,
-      unproved2xxOps: routes.unprovedLive2xxOps.length,
-      untestedStrataOps: untestedStrataOpCount(routes),
-      unprobedRoutes: routes.unprobedRoutes.length,
-      unprobedWriteRoutes: unprobedWriteRouteCount(routes.unprobedRoutes),
-      redirectedWrites: routes.redirected_writes.length,
-      notFoundOnlyRoutes: routes.notFoundOnlyRoutes.length,
-      noWriteSiblingOps: noWriteSiblingOpCount(routes),
-      topThrash: renderTopThrash(routes.thrashRoutes),
+      liveRoutes: host.routeCoverage().liveRoutes.length,
       routeCoverageFile: this.routeCoverageFile,
     }
   }
 
-  /** The untouched surface while a slot is idle or the Root is solo; gaps and rejects only while busy. */
-  private idleSurface(): RootIdleSurfaceFacts | null {
-    const { host } = this.o
-    return rootIdleSurfaceOf({
-      maxChildren: this.liveMaxChildren().maxChildren,
+  /** The raw facts a `wait_for_workers` result closes with. */
+  private hostSummary(): RootHostSummary {
+    const { board, cfg, host } = this.o
+    return {
       activeChildren: host.activeChildren(),
-      remainingWallSec: this.secondsLeft(),
-      tier0Open: () =>
-        host.openFrontier().tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
-      unprobedRouteFamilies: () => host.unprobedRouteFamilies(),
-      routes: host.routeCoverage(),
+      maxChildren: this.liveMaxChildren().maxChildren,
+      unassignedLeads: this.unassignedLeads(board.readDeltaSince(0).events).length,
+      liveRoutes: host.routeCoverage().liveRoutes.length,
       routeCoverageFile: this.routeCoverageFile,
-      writeRouteDeltas: this.writeRouteDeltas,
-      provesRun: host.provesRun(),
-      repeatedRejectClasses: host.repeatedRejectClasses(),
-    })
+      spendUsd: host.spendUsd(),
+      budgetUsd: cfg.budgetUsd,
+      secondsLeft: this.secondsLeft(),
+    }
   }
 
   private spawn(args: ToolArgs): string {
@@ -581,7 +539,7 @@ export class RootOrchestrator {
     const waitSec = args.waitSec ?? undefined
     if (waitSec !== undefined && (typeof waitSec !== 'number' || !(waitSec > 0)))
       return 'wait_for_workers: waitSec must be a positive number'
-    const delivery = await this.o.host.waitForWorkers(waitSec, () => this.idleSurface())
+    const delivery = await this.o.host.waitForWorkers(waitSec, () => this.hostSummary())
     const { reports, openLeads } = this.unread
     this.unread = {
       ...this.unread,
@@ -664,7 +622,7 @@ export class RootOrchestrator {
     }
     this.spillRouteCoverage()
     const events = board.readDeltaSince(0).events
-    const footer = this.footerFacts(events, host.routeCoverage())
+    const footer = this.footerFacts(events)
     const path = writeFinishFacts(this.plane, {
       disposition,
       status,

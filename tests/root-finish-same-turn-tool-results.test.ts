@@ -60,7 +60,6 @@ function harness(spendUsd = 0.1) {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    unprobedRouteFamilies: () => ledger.unprobedRouteFamilies(),
     routeCoverage: () => ({ ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] }),
     spendUsd: () => spendUsd,
     elapsedSec: () => 30,

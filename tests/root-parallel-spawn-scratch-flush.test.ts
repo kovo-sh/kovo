@@ -110,7 +110,6 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
-    orientationCard: 'Host deterministic floor (already ran): floor ok',
     maxChildren: 14,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })

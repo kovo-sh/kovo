@@ -201,7 +201,7 @@ describe('raw universe footer', () => {
     const ledger = new SwarmRouteLedger({
       target: live.origin,
       counter: () => {},
-      personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
+      personas: [{ id: 'alice', authenticated: true }],
       onAnomaly: () => {},
     })
     const stop = rt.hopTap.subscribe(h => tapped && ledger.recordHop(h))

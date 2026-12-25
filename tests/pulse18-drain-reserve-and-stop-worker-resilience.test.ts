@@ -46,6 +46,7 @@ import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
 import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noHostSummary } from './helpers/host-summary.ts'
 
 const DRAIN_MS = 8_000
 const T0 = 1_700_000_000_000
@@ -316,7 +317,7 @@ function settlementPool(deadlineMs: () => number | null) {
   }
   const report = async (): Promise<SwarmWorkerReport> => {
     await pool.drain()
-    const raw = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as {
+    const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
       reports: SwarmWorkerReport[]
     }
     pool.dispose()

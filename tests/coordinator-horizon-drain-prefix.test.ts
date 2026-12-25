@@ -8,8 +8,8 @@
  *   2. the gate's deadline timer (not a poll) aborts the run while a child's provider call hangs (ignoring the abort);
  *      `SwarmWorkerPool.drain()` abandons it after the registered flush grace (`SWARM_DRAIN_FLUSH_GRACE_MS`), so the
  *      engine's `finally` still commits `coding_swarm.stop.deadline === 1` and `host_summary.workers_spawned`;
- *   3. the Root's Turn-0 brief points at the on-disk `$0` repo topology digest in its orientation card
- *      (`coding_swarm.opening.repo_topology_bytes > 0`) and no Turn-0 wire-index frame count; the host summary reports
+ *   3. the Root's Turn-0 brief points at the on-disk `$0` repo topology digest
+ *      and carries no Turn-0 wire-index frame count; the host summary reports
  *      the wire-index frames a scout wrote, at settlement.
  */
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
@@ -105,17 +105,11 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
-      redirected_writes: [],
-      unprovedLive2xxOps: [],
-      routeStrataGaps: [],
+      sentRoutes: [],
+      discoveredRoutes: [],
       untouchedDirs: [],
-      unprobedRoutes: [],
-      notFoundOnlyRoutes: [],
-      unprobedRoutesByOrigin: {},
       liveRoutes: [],
-      thrashRoutes: [],
     }),
     spendUsd: () => 0,
     elapsedSec: () => 0,
@@ -430,11 +424,10 @@ describe('0-byte Turn-0 repo topology pointer + settlement wire-index frames', (
       concurrencyTopology: { explicitOverride: 1 },
       signal: AbortSignal.timeout(20_000),
     })
-    assert.ok((counters.get('coding_swarm.opening.repo_topology_bytes') ?? 0) > 0)
-    assert.match(opening, /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(/)
+    assert.match(opening, /Shared plane pointers: \/kovo-shared\/repo-tree\.md, /)
     assert.ok(
       !opening.includes('teams-handler.ts'),
-      'the digest itself is not inlined in the orientation card',
+      'the digest itself is not inlined in the opening',
     )
     assert.doesNotMatch(opening, /browser frame\(s\) so far/, 'no Turn-0 frame count')
     assert.equal(counters.get('coding_swarm.opening.wire_index_frames'), undefined)

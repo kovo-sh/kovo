@@ -256,7 +256,7 @@ describe('(b) + (c) engine E2E over the live seam', () => {
     )
 
     const plane = `${outputOf(4)}\n${outputOf(5)}`
-    assert.match(plane, /unprobedRoutes/)
+    assert.match(plane, /discoveredRoutes/)
     assert.match(plane, /"fork":"canonical","opId":"GET \/api\/notes\/:id"/)
     const minted = received
       .slice(from)
@@ -298,7 +298,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
   const ROUNDS = 2
   const CATALOG = Array.from({ length: 12 }, (_, i) => `/api/area${String.fromCharCode(97 + i)}`)
 
-  /** `workers` agents take turns: each round sends the first route the shared ledger still lists as unprobed. */
+  /** `workers` agents take turns: each round sends the first route the shared ledger lists as discovered and not sent. */
   async function explore(workers: number) {
     const rt = await seamRuntime()
     const dir = mkdtempSync(join(tmpdir(), 'kovo-audit22-'))
@@ -329,7 +329,9 @@ describe('(d) monotonic, non-redundant exploration', () => {
       const priors: number[] = []
       for (let r = 1; r <= ROUNDS; r += 1)
         for (let w = 1; w <= workers; w += 1) {
-          const next = ledger.probeCoverage().unprobedRoutes[0]
+          const { discoveredRoutes, sentRoutes } = ledger.coverage()
+          const sentOps = new Set(sentRoutes.map(s => s.op))
+          const next = discoveredRoutes.find(d => !sentOps.has(d.op))?.op
           assert.ok(next, 'the catalog outlasts the workers')
           const out = await run(`w${w}`, `r${r}`, next.slice('GET '.length))
           priors.push(out.prior?.length ?? 0)

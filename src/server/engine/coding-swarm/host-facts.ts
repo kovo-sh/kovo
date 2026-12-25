@@ -27,16 +27,8 @@ export type RootFooterKey =
   | 'source_modules'
   | 'dirs_touched'
   | 'route_ledger'
-  | 'unprobed_route_families'
-  | 'unproved_2xx_ops'
-  | 'untested_strata_ops'
-  | 'unprobed_routes'
-  | 'unprobed_write_routes'
-  | 'redirected_writes'
+  | 'live_routes'
   | 'verbs_sent'
-  | 'notfound_only_routes'
-  | 'no_write_sibling'
-  | 'prove_thrash_max'
   | 'route_coverage'
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
@@ -62,22 +54,11 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   source_modules: '<inspected>/<total>',
   dirs_touched: '<touched>/<total> source directories with a module read (0/0: no source)',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
-  unprobed_route_families: 'wire-observed route prefixes no prove named',
-  unproved_2xx_ops:
-    'operations an anonymous persona or 2+ distinct (tenant, role) strata got a 2xx on, no prove settled',
-  untested_strata_ops: 'operations missing a configured (tenant, role) stratum',
-  unprobed_routes:
-    'declared-spec/wire/served-spec METHOD /template no explore round sent, no prove named',
-  unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS (only-4xx writes stay)',
-  redirected_writes: 'writes answered 3xx, never 2xx, no prove settled',
+  live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
-  notfound_only_routes: 'explored routes that only answered 404',
-  no_write_sibling:
-    'live GETs whose POST/PUT/PATCH/DELETE (own path or /:id) are unsent or only 4xx',
-  prove_thrash_max: '<n>(<op>) never-confirmed operation with most proves',
   route_coverage:
-    'path of route-coverage.json: full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +
-    'redirected_writes, notFoundOnlyRoutes, thrashRoutes lists (jq it)',
+    'path of route-coverage.json: full raw liveRoutes ({op, statuses, liveExemplar}), sentRoutes (each answer by ' +
+    'persona), discoveredRoutes ({op, origin}) and untouchedDirs lists (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
@@ -85,29 +66,12 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
   ROOT_PROGRESS_LEGEND,
 ) as RootFooterKey[]
 
-/**
- * Segments every footer delta repeats while present, changed or not: the unassigned leads, the open capacity, the prove
- * split, the untouched source and the write-verb gaps the Root weighs each turn. The one list the delta renderer and the
- * legend both read.
- */
-export const STANDING_FOOTER_KEYS = [
-  'unassigned_leads',
-  'idle_worker_slots',
-  'proves_run',
-  'dirs_touched',
-  'unprobed_write_routes',
-  'redirected_writes',
-  'verbs_sent',
-  'no_write_sibling',
-] as const satisfies readonly RootFooterKey[]
-
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    `${STANDING_FOOTER_KEYS.join(', ')} and changed facts ` +
-    '(one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only left and changed ' +
+    'facts (one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )
 }

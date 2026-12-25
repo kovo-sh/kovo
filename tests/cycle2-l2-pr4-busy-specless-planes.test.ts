@@ -1,30 +1,14 @@
 /**
  * CYCLE2 lens 2 PR-4 (Rung 1, hermetic, `$0`, < 5s), over the REAL route ledger, engine, worker pool and prove host:
- *
- *   (a) a busy Root sees the spec-less live-`2xx` id GETs still owed an update or a delete send; a covered shape is null;
- *   (b) `no_write_sibling` rides every footer delta while open and reads `none` once when it clears;
- *   (c) without workspaces every session of a run shares ONE plane, `route-coverage.json` carries the proves settled
- *       after the last explore round, and it alone outlives a run without a persistent scratch dir.
+ * without workspaces every session of a run shares ONE plane, and `route-coverage.json` alone outlives a run without a persistent scratch dir.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
-
-import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import {
-  FRESH_ROOT_FOOTER,
-  renderRootFooterDelta,
-  type RouteCoverageFacts,
-} from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import {
-  rootIdleSurfaceOf,
-  UnprobedWriteRouteDeltas,
-  type RootIdleSurfaceFacts,
-} from '../src/server/engine/coding-swarm/root-idle-surface.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { type RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -51,72 +35,6 @@ const PERSONAS = [
   { id: 'alice', authenticated: true, tenant: 't-a', role: 'member' },
   { id: 'bob', authenticated: true, tenant: 't-b', role: 'member' },
 ]
-
-describe('(a) busy spec-less rows', () => {
-  const surfaceAfter = (
-    sends: readonly (readonly [method: string, path: string, status: number])[],
-  ): RootIdleSurfaceFacts | null => {
-    const ledger = new SwarmRouteLedger({
-      target: ORIGIN,
-      counter: () => {},
-      personas: PERSONAS,
-      onAnomaly: () => {},
-    })
-    const exchanges = sends.map(([method, path, status], i): ExploreScriptExchange => ({
-      exchangeId: `e${i}`,
-      persona: 'alice',
-      method,
-      path,
-      status,
-      bytes: 2,
-      preview: '{}',
-      bodyDigest: `sha256:${i}`,
-      foreignCanaryHits: [],
-    }))
-    const round = { workerId: 'w1', roundId: 'r1', personaCount: 2, plane: tempDir() }
-    ledger.foldExplore({ ...round, exchanges })
-    return rootIdleSurfaceOf({
-      maxChildren: 1,
-      activeChildren: 1,
-      repeatedRejectClasses: [],
-      remainingWallSec: null,
-      tier0Open: () => [],
-      unprobedRouteFamilies: () => [],
-      routes: { ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] },
-      routeCoverageFile: null,
-      writeRouteDeltas: new UnprobedWriteRouteDeltas(),
-      provesRun: { authz: 0, nonAuthz: 0 },
-    })
-  }
-
-  test('a live id GET stays named until BOTH an update and a delete were sent', () => {
-    const owed = {
-      slots: 'busy',
-      noWriteSiblingOps: [],
-      observedReadOnlyIdRoutes: ['GET /api/items/:id'],
-      repeatedRejectClasses: [],
-    }
-    const get = ['GET', '/api/items/1', 200] as const
-    assert.deepEqual(surfaceAfter([get]), owed)
-    assert.deepEqual(surfaceAfter([get, ['PATCH', '/api/items/1', 403]]), owed)
-    assert.equal(
-      surfaceAfter([get, ['PATCH', '/api/items/1', 403], ['DELETE', '/api/items/1', 403]]),
-      null,
-    )
-    assert.equal(surfaceAfter([['GET', '/api/about', 200]]), null, 'no object id: nothing owed')
-  })
-})
-
-test('(b) no_write_sibling stands on every delta while open, then reads none once', () => {
-  const open = 'left=$1.00 (50%) / none tier0_open=0 no_write_sibling=2'
-  const first = renderRootFooterDelta(open, FRESH_ROOT_FOOTER)
-  const second = renderRootFooterDelta(open, first.state)
-  assert.equal(second.text, 'left=$1.00 (50%) / none no_write_sibling=2')
-  const cleared = 'left=$1.00 (50%) / none tier0_open=0'
-  const third = renderRootFooterDelta(cleared, second.state)
-  assert.equal(third.text, 'left=$1.00 (50%) / none no_write_sibling=none')
-  assert.equal(renderRootFooterDelta(cleared, third.state).text, 'left=$1.00 (50%) / none')
-})
 
 let seq = 0
 const reply = (text: string, name?: string, args?: unknown): SwarmLlmResponse => ({
@@ -241,18 +159,13 @@ async function runToAbort(runScratchDir: string | null) {
 
 const coverageOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as RouteCoverageFacts
 
-describe('(c) no-workspace runs', () => {
-  test('no persistent scratch: only route-coverage.json survives, with the post-prove totals', async () => {
+describe('no-workspace runs', () => {
+  test('no persistent scratch: only route-coverage.json survives, with the run's sends', async () => {
     const r = await runToAbort(null)
-    assert.match(r.childRead, /"unprovedLive2xxOps"/, 'the child read the Root plane by host path')
+    assert.match(r.childRead, /"liveRoutes"/, 'the child read the Root plane by host path')
     assert.ok(existsSync(r.coverageFile), 'the spill the footer names survives teardown')
     assert.deepEqual(filesUnder(r.root), ['shared/route-coverage.json'])
-    const thrash = coverageOf(r.coverageFile).thrashRoutes
-    assert.deepEqual(
-      thrash.map(t => t.nonConfirming),
-      [2],
-      JSON.stringify(thrash),
-    )
+    assert.ok(coverageOf(r.coverageFile).sentRoutes.some(s => s.op === 'GET /api/items/:id'))
     assert.equal(r.counters.get('coding_swarm.prove.projection_failed.route_coverage'), undefined)
   })
 
@@ -262,6 +175,6 @@ describe('(c) no-workspace runs', () => {
     const files = filesUnder(runDir)
     assert.equal(files.filter(f => f.endsWith('/route-coverage.json')).length, 1, files.join('\n'))
     assert.ok(!files.some(f => f.includes('/w1/shared/') || f.includes('/coordinator/shared/')))
-    assert.equal(coverageOf(r.coverageFile).thrashRoutes[0]?.nonConfirming, 2)
+    assert.ok(coverageOf(r.coverageFile).sentRoutes.some(s => s.op === 'GET /api/items/:id'))
   })
 })

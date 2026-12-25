@@ -99,7 +99,6 @@ import {
   disposeSeamWorkspace,
   openSeamTranscriptWriter,
   resolveAllowedOrigins,
-  resolvePersonaAuthPaths,
   resolvePersonas,
   seamWorkspaceFields,
   type SeamBridgeState,
@@ -112,8 +111,6 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   readonly runId: string
   readonly allowedOrigins: readonly string[]
   readonly personas: readonly SeamSwarmPersona[]
-  /** Non-secret pathnames of the personas' attested auth URLs (`resolvePersonaAuthPaths`). */
-  readonly authPaths: readonly string[]
   /** Every agent hop of the seam send, scrubbed, as it lands (`swarm-hop-tap.ts`). */
   readonly hopTap: RouteHopTap
   readonly transcript: RuntimeTranscriptPort
@@ -548,7 +545,6 @@ export function buildCodingSwarmRuntimeFromSeam(
     runId: run.id,
     allowedOrigins,
     personas: personas.summaries,
-    authPaths: resolvePersonaAuthPaths(seam, allowedOrigins),
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
     kernel: escalation.observeKernel(

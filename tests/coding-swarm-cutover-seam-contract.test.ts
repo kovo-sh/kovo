@@ -2,8 +2,7 @@
  * Rung-1 seam contract of the C44 coding-swarm cutover (< 5s, no network, no Docker): one live `codingSwarmEngine` run
  * per mode over an in-memory host runtime and a scripted LLM, plus static guards over `src/`.
  *
- *   - the Root's Turn-0 opening inlines the byte-bounded orientation card (white-box: on-disk repo topology pointers,
- *     `coding_swarm.opening.repo_topology_bytes > 0`) + the run-shared `/kovo-shared` plane (the wire-index line on BB
+ *   - the Root's Turn-0 opening points at the run-shared plane files (white-box: the on-disk repo topology docs) + the `/kovo-shared` plane (the wire-index line on BB
  *     and WB alike); no live-wire-scout prose;
  *   - every live session opens with the byte-identical `buildWorkerSystemPrompt()` prefix of its role, and nothing in
  *     `src/` imports the deleted advisory-surface-map / legacy board / surface-jsonl writer;
@@ -225,10 +224,8 @@ function assertAppendOnly(seen: readonly Seen[]): void {
 }
 
 describe('coding-swarm cutover seam contract (live Root run)', () => {
-  it('white-box: orientation card + shared plane in the Root opening, one prompt per role', async () => {
+  it('white-box: shared plane pointers in the Root opening, one prompt per role', async () => {
     const { rt, counters, seen } = await liveRun(true)
-    assert.ok((counters.get('coding_swarm.opening.repo_topology_bytes') ?? 0) > 0)
-    assert.ok((counters.get('coding_swarm.opening.orientation_card_bytes') ?? 0) > 0)
     assert.equal(
       counters.get('coding_swarm.live_wire_scout.started'),
       undefined,
@@ -238,7 +235,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     const root = seen.find(s => s.id === ROOT_ID)!
     const opening = `${text(root.req, 1)}\n\n${text(root.req, 2)}`
     assert.ok(!opening.includes(REPO_TREE.split('\n')[0]!), 'the repo-tree.md digest stays on disk')
-    assert.match(opening, /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(/)
+    assert.match(opening, /Shared plane pointers: \/kovo-shared\/repo-tree\.md, /)
     assert.doesNotMatch(opening, /not inlined|Live wire scout/)
     assert.match(opening, /Run-shared plane \(read-only, the same for every worker\): /)
     assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)
@@ -269,13 +266,12 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
   })
 
   it('black-box: the shared wire-index plane is cited too (BB + WB parity), no repo topology', async () => {
-    const { counters, seen } = await liveRun(false)
+    const { seen } = await liveRun(false)
     const { req } = seen.find(s => s.id === ROOT_ID)!
     const opening = `${text(req, 1)}\n\n${text(req, 2)}`
     assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)
     assert.equal(opening.includes('Repository topology'), false)
-    assert.equal(counters.get('coding_swarm.opening.repo_topology_bytes'), undefined)
-    assert.ok((counters.get('coding_swarm.opening.orientation_card_bytes') ?? 0) > 0)
+    assert.equal(opening.includes('repo-tree.md'), false)
     assertAppendOnly(seen)
   })
 })

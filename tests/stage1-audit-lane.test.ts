@@ -151,7 +151,6 @@ describe('white-box audit lane', () => {
     targetMode: whitebox
       ? { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: ORIGIN }
       : { kind: 'blackbox', liveBaseUrl: ORIGIN },
-    orientationCard: 'Host deterministic floor (already ran): no confirmations',
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })

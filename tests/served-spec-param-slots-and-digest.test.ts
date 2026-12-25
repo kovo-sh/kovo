@@ -11,6 +11,7 @@ import { test, type TestContext } from 'node:test'
 
 import { planeOpenapiRoutesOf } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 
@@ -23,7 +24,7 @@ function harness(t: TestContext) {
   const ledger = new SwarmRouteLedger({
     target: TARGET,
     counter: () => {},
-    personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
+    personas: [{ id: 'alice', authenticated: true }],
     onAnomaly: () => {},
   })
   let seq = 0
@@ -74,11 +75,7 @@ test('a served spec publishes paramSlots after wire_index and source sightings, 
   ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
   ledger.declareSource([{ method: 'PUT', pathTemplate: '/notes' }])
   ledger.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/declared' }])
-  assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [
-    'GET /reports',
-    'PUT /notes',
-    'POST /declared',
-  ])
+  assert.deepEqual(discoveredOps(ledger), ['GET /reports', 'PUT /notes', 'POST /declared'])
   const query = { parameters: [{ name: 'from', in: 'query', schema: { type: 'string' } }] }
   const paths = {
     '/reports': { get: query },
@@ -100,7 +97,7 @@ test('a body Phase-0 already published adds no rows; another document of the tar
   const first = specOf('public', { '/items': { get: {} } })
   ledger.seedServedSpecDigests([createHash('sha256').update(first).digest('hex')])
   servedSpec('/openapi.json', first)
-  assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
+  assert.deepEqual(discoveredOps(ledger), [])
   servedSpec('/v3/api-docs', specOf('internal', { '/audit': { delete: {} } }))
   assert.deepEqual(
     published().map(([op]) => op),

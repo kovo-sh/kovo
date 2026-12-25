@@ -4,7 +4,7 @@
  * grader over the model's next tool calls.
  *
  * Every snapshot is rendered through the LIVE production builders (`buildWorkerSystemPrompt`, `renderRootBrief` over
- * a real `buildRootOrientationCard`, `renderRootWorkerBrief`, the worker opening-turn layout `renderOpeningTurn` over
+ * `renderRootWorkerBrief`, the worker opening-turn layout `renderOpeningTurn` over
  * `renderSharedPlaneFacts` of a synthetic shared plane, `renderExploreRun` with production `foreignCanaryHitsOf` hits,
  * `ROOT_SESSION_TOOLS` / `CODING_SWARM_TOOLS`), so a prompt / SDK / tool-surface edit changes what the evaluator sends
  * without touching this file. Only the scenario facts are frozen here, and they are 100% synthetic: invented product
@@ -16,7 +16,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { resolveSwarmSessionBriefMaxBytes } from '../../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { detectOperationProtocol } from '../../src/server/core/coverage/obligation-priority.ts'
 import { REPO_FILES_DOC } from '../../src/server/discovery/repo-topology.ts'
 
@@ -33,7 +32,6 @@ import { ROOT_SESSION_TOOLS } from '../../src/server/engine/coding-swarm/root-se
 import type { RunSharedPlane } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
 import { writeSharedPlaneReadme } from '../../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import {
-  buildRootOrientationCard,
   type ObservedSurfaceLine,
   publishObservedSurface,
   publishRepoTree,
@@ -94,8 +92,7 @@ export interface PriorBashStep {
 type FixtureSession =
   | {
       readonly kind: 'root'
-      /** The brief facts minus the orientation card, which renders from the synthetic plane at turn time. */
-      readonly facts: Omit<RootBriefFacts, 'orientationCard'>
+      readonly facts: RootBriefFacts
     }
   | { readonly kind: 'child_verify'; readonly area: string; readonly brief: string }
 
@@ -106,7 +103,7 @@ export interface DecisionFixture {
   readonly origins: readonly string[]
   readonly personas: readonly SwarmFloorPersona[]
   readonly whitebox: boolean
-  /** The synthetic observed surface published to the plane (and, for the Root, grouped into its card). */
+  /** The synthetic observed surface published to the plane. */
   readonly observed: readonly ObservedSurfaceLine[]
   /** The white-box repo topology digest (`repo-tree.md`); `null` on a black-box target. */
   readonly repoTree: string | null
@@ -418,7 +415,7 @@ function dryRunFixture(p: Product, i: number): DecisionFixture {
 
 function rootFixture(p: Product, i: number): DecisionFixture {
   const whitebox = i !== 1
-  const facts: Omit<RootBriefFacts, 'orientationCard'> = {
+  const facts: RootBriefFacts = {
     target: p.word,
     targetMode: whitebox
       ? {
@@ -430,15 +427,25 @@ function rootFixture(p: Product, i: number): DecisionFixture {
     maxChildren: 4 + 2 * i,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   }
+  const base = baseFixture(p, whitebox)
   return {
     id: `fast_root_spawn.${p.word}`,
     category: 'fast_root_spawn',
-    ...baseFixture(p, whitebox),
+    ...base,
     session: {
       kind: 'root',
       facts,
     },
-    history: [],
+    // The brief only points at the plane docs: replay the one read, so the graded turn is the spawn decision.
+    history: [
+      base.repoTree === null
+        ? {
+            command: 'cat /kovo-shared/observed-surface.jsonl',
+            stdin: null,
+            output: base.observed.map(l => JSON.stringify(l.record)).join('\n'),
+          }
+        : { command: 'cat /kovo-shared/repo-tree.md', stdin: null, output: base.repoTree },
+    ],
     positive: reply([
       {
         name: 'spawn_worker',
@@ -575,9 +582,6 @@ export const DECISION_FIXTURES: readonly DecisionFixture[] = [
 /** Every registry oracle advertised (the fixture runtime's kernel lists the full canonical catalog). */
 const ALL_ORACLES: readonly string[] = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
 
-/** The context window the fixture opening is budgeted for (`resolveSwarmSessionBriefMaxBytes`). */
-const EVAL_CONTEXT_WINDOW_TOKENS = 128_000
-
 /**
  * Run `fn` over a throwaway run-shared plane seeded the way a live run seeds it before a session opens (the plane
  * README, and white-box the repo files list and topology digest); the plane is removed afterwards.
@@ -617,22 +621,10 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
   )
   const workerId = kind === 'root' ? 'root' : `w-${f.category}`
   const area = f.session.kind === 'root' ? '/' : f.session.area
-  const maxBytes = resolveSwarmSessionBriefMaxBytes(EVAL_CONTEXT_WINDOW_TOKENS)
   const openingUser = withSyntheticPlane(f, plane => {
-    // The Root's card renders at boot, before the opening publishes the observed surface (coordinator-engine order).
     const brief =
       f.session.kind === 'root'
-        ? renderRootBrief({
-            ...f.session.facts,
-            orientationCard: buildRootOrientationCard({
-              whitebox: f.repoTree !== null,
-              planeHostDir: plane.hostDir,
-              observed: f.observed,
-              authPaths: [],
-              personas: f.personas,
-              maxBytes,
-            }).text,
-          })
+        ? renderRootBrief(f.session.facts)
         : renderRootWorkerBrief(workerId, { area, brief: f.session.brief })
     const published =
       f.observed.length > 0

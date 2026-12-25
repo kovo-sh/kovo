@@ -19,11 +19,7 @@
  * solely by `proveDispositionOf` (`confirmed` / `not_applicable`, method-exact) and keyed by operation AND oracle: a
  * settlement retires a posted anomaly on the same operation (`wire_lead.retired.<kind>`) only within the anomaly's
  * `AnomalyRetirement` scope (a differential fact: any oracle's confirmation; an auto-matrix wire leak: its own oracle;
- * a host canary witness, `foreign_canary` / `vertical_canary` / `redirect_canary`: no single-oracle verdict, so it always posts). A
- * `principal_split` that is the designed role partition (each attested role one
- * consistent answer, every denial a 401 / 403) stays a raw delta fact but posts no lead
- * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
- * writes keep the board.
+ * a host canary witness, `foreign_canary` / `vertical_canary` / `redirect_canary`: no single-oracle verdict, so it always posts).
  */
 import { join } from 'node:path'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
@@ -41,38 +37,22 @@ import {
   type AnomalyRetirement,
   CANARY_WITNESS,
   RouteLedgerSettlement,
-  rolePartitioned,
   statusSplitsOf,
 } from './route-ledger-settlement.ts'
 import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import {
-  discoveredWriteShapeMatcher,
-  routeShapeKeyOf,
-  unprobedRoutesOf,
-} from './route-mount-prefix.ts'
-import { admitRoute, declaredOpOf, specShapesOf, stratumOf } from './route-provenance.ts'
-import { unprobedRoutesByOriginOf } from './route-provenance.ts'
-import { RoundRepeats } from './route-ledger-repeats.ts'
+import { liveExemplarOf, liveRoutesOf } from './route-live.ts'
+import { admitRoute, declaredOpOf } from './route-provenance.ts'
 import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
-import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
-import { methodFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
-import { liveExemplarOf, writeFootholdJoinOf } from './route-write-siblings.ts'
-import { redirectDestinationSplitOf, redirectedWritesOf } from './route-write-siblings.ts'
-import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
-import { liveRoutesOf, unprobedLivePrefixOpsOf } from './route-live-frontier.ts'
-import { hopTemplateOf, operationShapeKeyOf, transportOf } from './route-ledger-operation.ts'
+import { hopTemplateOf, transportOf } from './route-ledger-operation.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import type {
   DiscoveredRouteOrigin,
   NamedRoute,
   RouteSighting,
-  LedgerPersona,
-  UnprovedLive2xxOp,
-  RouteStrataGap,
   RouteLedgerCoverage,
   RouteLedgerTally,
   WireAnomalyKind,
@@ -107,7 +87,7 @@ export class SwarmRouteLedger {
   private readonly verbsSent = new Map<string, number>()
   /** Last rendered fact per `route kind`: a fact resurfaces only when its sightings change. */
   private readonly surfaced = new Map<string, string>()
-  /** What settled proves closed: operations, route families and the handed-off anomalies in their scope. */
+  /** The handed-off anomalies and what settled proves answered in their scope. */
   private readonly settlement: RouteLedgerSettlement
   /** Every discovered `METHOD /template` with the strongest origin that named it, first-seen order (`admitRoute`). */
   private readonly discovered = new Map<string, DiscoveredRouteOrigin>()
@@ -120,7 +100,6 @@ export class SwarmRouteLedger {
   private readonly target: string
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
-  private readonly roster: ReadonlyMap<string, LedgerPersona>
   private readonly onAnomaly: (anomaly: WireAnomaly) => void
 
   constructor(o: SwarmRouteLedgerOptions) {
@@ -136,7 +115,6 @@ export class SwarmRouteLedger {
     this.counter = o.counter
     this.settlement = new RouteLedgerSettlement(o.counter)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
-    this.roster = new Map(o.personas.map(p => [p.id, p]))
     this.onAnomaly = o.onAnomaly
   }
 
@@ -202,7 +180,7 @@ export class SwarmRouteLedger {
 
   /**
    * Seed `discovered` with the plane's repo declared-spec `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`, file
-   * order) as normalized `METHOD /template` keys: raw `unprobedRoutes` / `route-coverage.json` telemetry only (no
+   * order) as normalized `METHOD /template` keys: raw `route-coverage.json` telemetry only (no
    * anomaly, no lead, never a gate).
    */
   seedDeclaredRoutes(rows: readonly NamedRoute[]): void {
@@ -219,7 +197,7 @@ export class SwarmRouteLedger {
   /**
    * Live wire OpenAPI feedback: every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x
    * document seeds `discovered` with its operations (`servers[0].url` pathname / `basePath` mounted) and appends their
-   * rows to the plane's `openapi-routes.jsonl` (created when not yet published). Raw `unprobedRoutes` telemetry only; any
+   * rows to the plane's `openapi-routes.jsonl` (created when not yet published). Raw `discoveredRoutes` telemetry only; any
    * other body is ignored, an unarchived or clipped body is never parsed (`route_ledger.served_body_*`, fail closed).
    */
   foldServedSpecs(f: ServedSpecFold): void {
@@ -357,97 +335,6 @@ export class SwarmRouteLedger {
     this.onAnomaly(a)
   }
 
-  /**
-   * Route families explore rounds sent on the wire with an exact method no settled prove has named yet (sorted, complete): the raw `unprobed_route_families` fact the Root reads. Never a gate.
-   */
-  unprobedRouteFamilies(): string[] {
-    const open = [...this.routes.values()]
-      .map(r => methodFamilyOf(r.method, r.pathTemplate))
-      .filter(k => !this.settlement.hasFamily(k))
-    return [...new Set(open.map(k => k.slice(k.indexOf(' ') + 1)))].sort()
-  }
-
-  /**
-   * Observed operations an anonymous, >= 2 attested strata or single-stratum write (`isLiveWriteFoothold`) `2xx`
-   * answered that no settled prove (method-exact) named yet: the raw `unproved_2xx_ops` fact.
-   */
-  unprovedLive2xxOps(): UnprovedLive2xxOp[] {
-    const out: UnprovedLive2xxOp[] = []
-    for (const [op, entry] of this.routes) {
-      if (this.settlement.has(op)) continue
-      const ok = [...entry.sightings.values()].filter(s => statusBucketOf(s.status) === '2xx')
-      const strata2xx = [...new Set(ok.map(s => stratumOf(this.roster.get(s.persona), s.persona)))]
-      const multi = strata2xx.includes('anonymous') || strata2xx.length >= 2
-      if (multi || isLiveWriteFoothold(op, strata2xx))
-        out.push({ op, strata2xx, sightings: ok.map(renderSighting) })
-    }
-    return out
-  }
-
-  /** Every untested boundary the wire has shown (`RouteStrataGap`). */
-  routeStrataGaps(): RouteStrataGap[] {
-    return this.strataGapsOver(this.probeCoverage())
-  }
-
-  private strataGapsOver(probe: RouteLedgerProbeCoverage): RouteStrataGap[] {
-    const { unprobedRoutes } = probe
-    const configured = [
-      ...new Set(
-        [...this.roster.values()].filter(p => p.authenticated).map(p => stratumOf(p, p.id)),
-      ),
-    ]
-    const out: RouteStrataGap[] = []
-    const specShapes = specShapesOf(this.discovered)
-    for (const [op, entry] of this.routes) {
-      const seen = new Set(
-        [...entry.sightings.values()].map(s => stratumOf(this.roster.get(s.persona), s.persona)),
-      )
-      const missing = configured.filter(s => !seen.has(s))
-      if (configured.length >= 2 && missing.length > 0)
-        out.push({ kind: 'missing_strata', op, missing })
-      if (entry.method !== 'GET') continue
-      // Only a GET the wire answered `2xx` is live: an only-404 / only-denied GET has no write sibling to miss.
-      if (![...entry.sightings.values()].some(s => statusBucketOf(s.status) === '2xx')) continue
-      const foothold = writeFootholdJoinOf(entry, unprobedRoutes)
-      if (foothold.unsentWriteSiblings.length > 0)
-        out.push({ kind: 'no_write_sibling', op, ...foothold })
-    }
-    // Per shape: a write a spec declares on a GET's own shape is the join above. A write seen in a browser frame
-    // or the source does not say the shape's other writes were all discovered, so it never silences this row.
-    const joined = discoveredWriteShapeMatcher(specShapes)
-    const specless = [...this.routes.values()].filter(e => !joined(e.pathTemplate))
-    out.push(...observedReadOnlyIdRoutesOf(specless, this.settlement.ops()))
-    return [...out, ...unprobedLivePrefixOpsOf(unprobedRoutes, this.routes)]
-  }
-
-  /** Unprobed discovered routes (verbatim, also by origin), `404`-only explored routes (+ strata), live routes. */
-  probeCoverage(): RouteLedgerProbeCoverage {
-    const retired = [...this.routes].filter(([, e]) => wireRetiresRoute(e)).map(([op]) => op)
-    const proved = this.settlement.ops()
-    const unprobedRoutes = unprobedRoutesOf({
-      discovered: this.discovered.keys(),
-      // An answered operation covers itself and the bare transport a declared spec names, never a sibling operation.
-      coveredShapes: [...retired, ...proved].flatMap(op => [
-        operationShapeKeyOf(op),
-        routeShapeKeyOf(op),
-      ]),
-      operationKeyOf: operationShapeKeyOf,
-    })
-    const notFoundOnlyRoutes: NotFoundOnlyRoute[] = []
-    for (const [op, entry] of this.routes) {
-      const sightings = [...entry.sightings.values()]
-      if (sightings.length === 0 || sightings.some(s => s.status !== 404)) continue
-      const strata = sightings.map(s => stratumOf(this.roster.get(s.persona), s.persona))
-      notFoundOnlyRoutes.push({ op, strata: [...new Set(strata)] })
-    }
-    return {
-      unprobedRoutes,
-      unprobedRoutesByOrigin: unprobedRoutesByOriginOf(unprobedRoutes, this.discovered),
-      notFoundOnlyRoutes,
-      liveRoutes: liveRoutesOf(this.routes),
-    }
-  }
-
   private countVerb(method: string): void {
     this.verbsSent.set(method, (this.verbsSent.get(method) ?? 0) + 1)
   }
@@ -461,14 +348,19 @@ export class SwarmRouteLedger {
     }
   }
 
-  /** Every raw route-coverage query in one read (the `route-coverage.json` spill and the footer counts). */
+  /** Every raw route list in one read (the `route-coverage.json` spill and the live route count). */
   coverage(): RouteLedgerCoverage {
-    const probe = this.probeCoverage()
     return {
-      unprovedLive2xxOps: this.unprovedLive2xxOps(),
-      routeStrataGaps: this.strataGapsOver(probe),
-      ...probe,
-      redirected_writes: redirectedWritesOf(this.routes, op => this.settlement.has(op)),
+      liveRoutes: liveRoutesOf(this.routes),
+      sentRoutes: [...this.routes].map(([op, { sightings }]) => ({
+        op,
+        sightings: [...sightings.values()].map(({ persona, status, locationTemplate }) => ({
+          persona,
+          status,
+          locationTemplate,
+        })),
+      })),
+      discoveredRoutes: [...this.discovered].map(([op, origin]) => ({ op, origin })),
     }
   }
 
@@ -476,7 +368,6 @@ export class SwarmRouteLedger {
     const targetOrigin = new URL(this.target).origin
     const lines: string[] = []
     const touched = new Set<string>()
-    const repeats = new RoundRepeats(fold)
     const ids = fold.exchanges.map(ex => ex.exchangeId)
     const { byExchange, prior, universes } = this.priors.claimRound(
       fold.workerId,
@@ -520,9 +411,8 @@ export class SwarmRouteLedger {
       this.openExchangeAnomalies(ex, method, pathTemplate, fold)
       const sighting = { persona, status, locationTemplate, workerId, roundId, exchangeId }
       const exemplar = hop === undefined ? null : liveExemplarOf(hop, targetOrigin)
-      const first = this.sight(method, pathTemplate, sighting, exemplar)
-      if (first === null) touched.add(`${method} ${pathTemplate}`)
-      else repeats.note(`${method} ${pathTemplate}`, first)
+      if (this.sight(method, pathTemplate, sighting, exemplar))
+        touched.add(`${method} ${pathTemplate}`)
     }
     if (lines.length > 0) {
       mkdirShared(fold.plane) // a workspace-less worker's host-only plane may not exist before its first round
@@ -542,28 +432,19 @@ export class SwarmRouteLedger {
     for (const key of touched) {
       const entry = this.routes.get(key)
       if (entry === undefined) continue
-      const routeFacts = this.factsOf(key, entry, fold.personaCount)
-      facts.push(...routeFacts)
-      // A split's lead is decided on the route's FULL sightings at every new sighting, never on the deduped delta fact:
-      // a sighting that breaks an earlier role partition (a same-role split) can render the identical bucket pair, so
-      // a delta-gated decision would drop the lead depending on arrival order.
-      const all = [...entry.sightings.values()]
-      for (const { kind, split } of statusSplitsOf(all)) {
-        if (kind !== 'principal_split' || !rolePartitioned(all, this.roster))
-          openAnomaly(kind, entry, split)
-        else if (routeFacts.some(f => f.kind === kind))
-          // Designed role gating (each attested role one consistent answer, denials 401/403): a raw delta fact, no lead.
-          this.counter('route_ledger.status_split_role_partitioned')
-      }
+      facts.push(...this.factsOf(key, entry, fold.personaCount))
+      // A split's lead is decided on the route's FULL sightings at every new sighting, never on the deduped delta fact.
+      for (const { kind, split } of statusSplitsOf([...entry.sightings.values()]))
+        openAnomaly(kind, entry, split)
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     for (const f of facts) if (f.kind === 'multi_persona_write') openAnomaly(f.kind, f, f.sightings)
-    return { roundId: fold.roundId, facts, seenBefore: repeats.rows(), prior, universes }
+    return { roundId: fold.roundId, facts, prior, universes }
   }
 
   /**
    * One tapped, already scrubbed hop (`routeHopOf`). A proof-round hop is a plain sighting at once: it
-   * surfaces in `unprovedLive2xxOps` / coverage like an explored route and never settles an operation (only `settleProve`
+   * surfaces in the coverage like an explored route and never settles an operation (only `settleProve`
    * does). An explore hop waits for `foldExplore`, which sights its round's exchanges.
    */
   recordHop(hop: RouteHop): void {
@@ -582,13 +463,13 @@ export class SwarmRouteLedger {
     }
   }
 
-  /** Record one `(persona, status, redirect target)` sighting of `METHOD template`: `null` when new, else its first sighting. */
+  /** Record one `(persona, status, redirect target)` sighting of `METHOD template`: `true` when new. */
   private sight(
     method: string,
     template: string,
     s: Omit<RouteSighting, 'authenticated'>,
     liveExemplar: string | null,
-  ): RouteSighting | null {
+  ): boolean {
     const key = `${method} ${template}`
     const entry: RouteEntry = this.routes.get(key) ?? {
       method,
@@ -599,10 +480,9 @@ export class SwarmRouteLedger {
     entry.liveExemplar ??= liveExemplar
     this.routes.set(key, entry)
     const at = `${s.persona} ${s.status} ${s.locationTemplate ?? ''}`
-    const first = entry.sightings.get(at)
-    if (first !== undefined) return first
+    if (entry.sightings.has(at)) return false
     entry.sightings.set(at, { ...s, authenticated: this.authenticated.has(s.persona) })
-    return null
+    return true
   }
 
   /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
@@ -645,11 +525,7 @@ export class SwarmRouteLedger {
   private factsOf(key: string, entry: RouteEntry, personaCount: number): RouteLedgerFact[] {
     const all = [...entry.sightings.values()]
     const out: RouteLedgerFact[] = []
-    // Personas a write redirected to different targets (`302` beside `302`) are a raw delta fact, never a lead.
-    const splits = statusSplitsOf(all)
-    for (const { kind, split } of splits) out.push(this.fact(kind, entry, split))
-    const redirects = splits.length > 0 ? [] : redirectDestinationSplitOf(entry.method, all)
-    if (redirects.length >= 2) out.push(this.fact('redirect_split', entry, redirects))
+    for (const { kind, split } of statusSplitsOf(all)) out.push(this.fact(kind, entry, split))
     const writes = all.filter(s => statusBucketOf(s.status) === '2xx')
     if (
       personaCount >= 2 &&

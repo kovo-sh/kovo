@@ -3,8 +3,8 @@
  * operations multiplexed on one URL are distinct routes, and a front-controller `POST` carries its dispatch query
  * (`dispatchQueryOf`). A bare template names only the transport (or a REST route).
  */
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import type { RouteHop } from './swarm-hop-tap.ts'
 
@@ -23,6 +23,12 @@ export const hopTemplateOf = (template: string, hop: RouteHop | undefined): stri
 
 /** The `METHOD /template` transport of one `METHOD /template[?dispatch][#protocol-op]` operation. */
 export const transportOf = (op: string): string => splitOperationSuffix(op).path.split('?', 1)[0]!
+
+/** `METHOD /shape` of one `METHOD /template` key (every id placeholder syntax folds to `{id}`). */
+export function routeShapeKeyOf(op: string): string {
+  const at = op.indexOf(' ')
+  return `${op.slice(0, at)} ${normalizeRouteShape(op.slice(at + 1))}`
+}
 
 /** `METHOD /shape[?dispatch][#protocol-op]`: `routeShapeKeyOf` with the operation multiplexed on the transport kept. */
 export const operationShapeKeyOf = (op: string): string =>

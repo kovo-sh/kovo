@@ -17,7 +17,6 @@ import { afterEach, describe, it } from 'node:test'
 
 import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import type {
-  ExploreScriptExchange,
   ProofScriptExpectedRoles,
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
@@ -31,7 +30,6 @@ import {
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { rejectedProveOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -173,23 +171,6 @@ const hop = (
   status,
 })
 
-const exploreEx = (
-  persona: string,
-  method: string,
-  path: string,
-  status: number,
-): ExploreScriptExchange => ({
-  exchangeId: `e-${persona}-${path}`,
-  persona,
-  method,
-  path,
-  status,
-  bytes: 2,
-  preview: '{}',
-  bodyDigest: `sha256:${persona}`,
-  foreignCanaryHits: [],
-})
-
 describe('actor-scoped dispositions: one persona 403 never retires the route swarm-wide', () => {
   const input = {
     oracle: 'cross_tenant_read',
@@ -207,41 +188,6 @@ describe('actor-scoped dispositions: one persona 403 never retires the route swa
     assert.equal(d.kind, 'not_applicable')
     assert.deepEqual(d.scope, { kind: 'actor', persona: 'peer' })
     assert.equal(settlesOperation(d), false)
-
-    const ledger = new SwarmRouteLedger({
-      target: 'http://127.0.0.1:9',
-      counter: () => {},
-      personas: [
-        { id: 'owner', authenticated: true, tenant: 't1', role: 'r' },
-        { id: 'peer', authenticated: true, tenant: 't2', role: 'r' },
-        { id: 'other', authenticated: true, tenant: 't3', role: 'r' },
-      ],
-      onAnomaly: () => {},
-    })
-    void ledger.foldExplore({
-      workerId: 'w1',
-      roundId: 'r1',
-      exchanges: [
-        exploreEx('owner', 'GET', '/api/orders/7', 200),
-        exploreEx('other', 'GET', '/api/orders/7', 200),
-      ],
-      personaCount: 3,
-      plane: tmp(),
-    })
-    const unproved = () => ledger.unprovedLive2xxOps().map(r => r.op)
-    assert.deepEqual(unproved(), ['GET /api/orders/:id'])
-    ledger.settleProve(d)
-    assert.deepEqual(unproved(), ['GET /api/orders/:id'], "peer's 403 leaves owner/other open")
-    ledger.settleProve(
-      proveDispositionOf(input, { confirmed: false, reasonCode: 'oracle_not_routable' }),
-    )
-    assert.deepEqual(
-      unproved(),
-      ['GET /api/orders/:id'],
-      "one oracle's not_applicable leaves the route open for every other oracle",
-    )
-    ledger.settleProve(proveDispositionOf(input, { confirmed: true, receiptId: 'rc-1' }))
-    assert.deepEqual(unproved(), [], 'a confirmation closes the route')
 
     const reject = rejectedProveOf(input, { confirmed: false }, d, 'w1')
     assert.deepEqual(reject?.scope, { kind: 'actor', persona: 'peer' })
