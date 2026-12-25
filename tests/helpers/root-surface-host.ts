@@ -15,6 +15,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   verbsSent: {},
   declaredSpecOps: 0,
   unanchoredSiblingFiles: 0,
+  codeGraph: null,
 }
 
 export const EMPTY_COVERAGE: RouteCoverageFacts = {
@@ -22,6 +23,8 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   mounts: [],
   declared_spec_ops: 0,
   unanchored_sibling_files: [],
+  unvisited_graph_dirs: null,
+  unvisited_graph_files: null,
   anchoredDirs: [],
 }
 

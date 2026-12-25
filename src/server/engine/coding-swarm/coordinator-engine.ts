@@ -34,6 +34,7 @@ import type {
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
+import { readCodeGraphIndex } from './code-graph-plane.ts'
 import { leadPacketReader } from './anchor-packet-attach.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
@@ -322,6 +323,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
     spillFinalCoverage = spillRouteCoverage
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
+    routeLedger.bindCodeGraph(() => readCodeGraphIndex(scratch.shared.hostDir, counter))
     routeLedger.seedServedSpecDocuments(srt.phase0SpecDocuments)
     // `route-coverage.json` carries the declared-spec operations from turn 0.
     orchestrator.spillRouteCoverage()

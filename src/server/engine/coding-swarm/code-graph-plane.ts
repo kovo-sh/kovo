@@ -22,18 +22,19 @@ import {
   codeGraphFailureReason,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
+  readIndexedFiles,
   renderHeaderHeads,
   runCodeGraphQuery,
 } from '../../discovery/code-graph/index.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { CodeGraphIndexRead } from './code-graph-frontier.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
   CODE_GRAPH_DB_FILE,
   CODE_GRAPH_HEADS_FILE,
   CODE_GRAPH_SUMMARY_FILE,
 } from './shared-plane-readme.ts'
-import type { SwarmSessionKind } from './swarm-prompt-doctrine.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 
 /** The published graph is immutable for the run: read-only for every reader, the host included. */
@@ -136,10 +137,11 @@ function codeGraphStatus(planeHostDir: string): CodeGraphStatus {
 
 /**
  * The opening turn's `kovo-graph` facts (`''` on a run without a repository; one status line while the build is pending
- * or after it failed, because the static `bash` schema advertises `kovo-graph` either way): the one-line pointer, and
- * for child workers the compact summary inlined verbatim below it.
+ * or after it failed, because the static `bash` schema advertises `kovo-graph` either way): the one-line pointer with
+ * the compact summary inlined verbatim below it, the same for the Root and every sub-worker. The published summary never
+ * changes, so neither do these bytes.
  */
-export function codeGraphOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind): string {
+export function codeGraphOpeningLine(plane: RunSharedPlane): string {
   const status = codeGraphStatus(plane.hostDir)
   switch (status.kind) {
     case 'absent':
@@ -149,24 +151,41 @@ export function codeGraphOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKi
     case 'failed':
       return `Code graph: unavailable for this whole run (build failed: ${status.reason}); use rg, not kovo-graph`
     case 'ready':
-      return readyOpeningLine(plane, kind, status.summary)
+      return readyOpeningLine(plane, status.summary)
     default:
       return assertNever(status, 'code graph status')
   }
 }
 
-function readyOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind, summary: string): string {
+function readyOpeningLine(plane: RunSharedPlane, summary: string): string {
   const pointer =
     'Code graph: kovo-graph overview | symbols <name|path:line|-> | callers <def> [--depth N|all] | ' +
     `decorated <Name> | sql "<SELECT>" (host builtin, read-only; --help); summary: ` +
     `${plane.mountedAt}/${CODE_GRAPH_SUMMARY_FILE}`
-  switch (kind) {
-    case 'root':
-      return pointer
-    case 'child_verify':
-      return `${pointer}\n${summary.trimEnd()}`
-    default:
-      return assertNever(kind, 'SwarmSessionKind')
+  return `${pointer}\n${summary.trimEnd()}`
+}
+
+/** The files the plane's graph indexed (`CodeGraphFrontier`); an unreadable graph is counted and reads as `none`. */
+export function readCodeGraphIndex(
+  planeHostDir: string,
+  bump: (name: string) => void,
+): CodeGraphIndexRead {
+  try {
+    const status = codeGraphStatus(planeHostDir)
+    switch (status.kind) {
+      case 'pending':
+        return { kind: 'pending' }
+      case 'absent':
+      case 'failed':
+        return { kind: 'none' }
+      case 'ready':
+        return { kind: 'ready', files: readIndexedFiles(join(planeHostDir, CODE_GRAPH_DB_FILE)) }
+      default:
+        return assertNever(status, 'code graph status')
+    }
+  } catch {
+    bump('surface.code_graph.index_unreadable')
+    return { kind: 'none' }
   }
 }
 

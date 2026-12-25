@@ -50,6 +50,17 @@ export function renderHeaderHeads(dbPath: string): string {
   }
 }
 
+/** Every file the graph at `dbPath` indexed, repo-relative, in path order. */
+export function readIndexedFiles(dbPath: string): string[] {
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const rows = db.prepare('SELECT path FROM files ORDER BY path').all()
+    return rowsOf(rows, { path: 'str' }).map(r => r.path)
+  } finally {
+    db.close()
+  }
+}
+
 /** `head count (first file:line)` of the shown heads, then how many more distinct heads the graph holds. */
 const headsLine = (shown: readonly HeaderHead[], total: number): string =>
   shown.map(x => `${x.head} ${x.c} (${x.path}:${x.line})`).join(' · ') +

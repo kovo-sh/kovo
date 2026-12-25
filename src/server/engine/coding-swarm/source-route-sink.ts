@@ -262,6 +262,7 @@ export class SourceRouteSink {
   followLead(leadSeq: number, anchor: SourceAnchorPacket): void {
     this.leadAnchors.set(leadSeq, anchor)
     this.dirs.add(dirOf(anchor.path))
+    if (this.state.kind === 'bound') this.state.run.routeLedger.recordLeadFile(anchor.path)
   }
 
   /** The directories verified anchors name, sorted: where the run has shown it read, not a list of what is left. */
