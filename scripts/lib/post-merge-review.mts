@@ -41,6 +41,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
 import {
+  CYBER_HOP_REASON,
   CYBER_SHADOWING_ENV,
   cyberEnvPresent,
   cyberTierPinning,
@@ -184,14 +185,11 @@ function git(cwd: string, args: string[], { allowFail = false } = {}) {
 }
 
 /**
- * Safety-stop escalation over kovo-dispatch's ladder (kovo-dispatch-escalation.mts `nextEscalationModel`, `--mode
- * review`): a reviewer stream that ends in `safety_stops:<n>` re-runs the same reviewer contract ONCE per next tier
- * (opus -> opus-cyber when the cyber custody file is provisioned, then stop). The ledger records the tier that
- * produced each outcome; every tier stopping stays a blocking `review_error` with a SAFETY_STOP_EXHAUSTED reason.
+ * Safety-stop escalation (kovo-dispatch-escalation.mts `nextEscalationModel`): a reviewer stream that ends in
+ * `safety_stops:<n>` re-runs the same contract ONCE per next tier (opus -> opus-cyber when custody is provisioned, then
+ * stop). The ledger records each outcome's tier; every tier stopping stays a blocking SAFETY_STOP_EXHAUSTED error.
  */
 export const REVIEW_BASE_TIER = 'opus'
-/** kovo-dispatch-escalation's trigger reason for the Tier-1.5 cyber hop. */
-const SAFETY_STOP_HOP_REASON = 'genuine-safety-stop'
 export const SAFETY_STOP_EXHAUSTED = 'safety_stop_exhausted'
 /** dispatch-outcome's `safety_stops:<n>` violation code, carried in opus-diff-review's shard failure reason. */
 const SAFETY_STOP_RE = /\bsafety_stops:[1-9]\d*/
@@ -391,7 +389,7 @@ export async function runPostMergeReview(
         rv = await runTier(next)
       }
       if (!isSafetyStopped(rv) || deps.signal?.aborted) break
-      next = nextEscalationModel(tier(), SAFETY_STOP_HOP_REASON, { mode: 'review', cyberReady })
+      next = nextEscalationModel(tier(), CYBER_HOP_REASON, { mode: 'review', cyberReady })
       exhausted = next === null
       if (next)
         say(
