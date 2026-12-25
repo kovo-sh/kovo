@@ -15,7 +15,6 @@ import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import type { VisibilityItemCollectionPremise } from '../../kernel/support/rbac-wire-visibility-denial.ts'
 import { collectCollectionItemPrimaryIds } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import { nonCredHeadersMatch } from '../../kernel/support/request-credentials.ts'
-import type { ResponseCarrier } from '../../kernel/support/response-leaves.ts'
 import { stableJson } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   decodeProtocolRequest,
@@ -23,7 +22,6 @@ import {
   isSemanticSuccess,
   type DecodedRequest,
 } from '../../protocol/operation-ir.ts'
-import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
@@ -31,6 +29,8 @@ import type {
   LiveDynamicDenialWitness,
   ResolveDynamicPremiseInput,
 } from './live-dynamic-role-premises.ts'
+import { carrierOf } from './live-dynamic-soft-denial-proof.ts'
+import { norm } from './live-tenancy-baseline-helpers.ts'
 import { isWireTypedEnvelopeDenial } from './live-wire-typed-denial.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
@@ -69,8 +69,6 @@ const unresolved = (reason: ReadPremiseUnresolvedReason): ReadPremiseOutcome<nev
   aliveSource: null,
   unresolved: reason,
 })
-const norm = (s: string | null | undefined): string =>
-  typeof s === 'string' ? s.trim().toLowerCase() : ''
 const is2xx = (s: number): boolean => s >= 200 && s < 300
 
 /** One request in the shape both sides compare: base path, ordered-free query pairs, header plane, decoded op. */
@@ -87,6 +85,12 @@ function splitTarget(pq: string): { base: string; query: Map<string, string> } {
   if (q >= 0) for (const [k, v] of new URLSearchParams(raw.slice(q + 1))) query.set(k, v)
   return { base: q >= 0 ? raw.slice(0, q) : raw, query }
 }
+/** The decoded, normalized path segments of a wire target (query and fragment dropped). */
+export const pathSegs = (pq: string): string[] =>
+  splitTarget(pq)
+    .base.split('/')
+    .filter(Boolean)
+    .map(seg => norm(decodeURIComponentSafe(seg)))
 function reqOf(
   origin: string,
   method: string,
@@ -196,23 +200,10 @@ function framingExtends(w: Req, p: Req, att: Att): boolean {
   return planeMatch(w, projected, att) && pairsWithin(w, p, false) && !sameFraming(p, w, att)
 }
 
-function parsedJson(raw: unknown, body: string | undefined): unknown {
-  if (raw !== undefined) return raw
-  if (typeof body !== 'string') return undefined
-  const parsed = parseJsonSafe(body)
-  return parsed.ok ? parsed.value : undefined
-}
-const carrierOf = (e: {
-  readonly responseBody?: string
-  readonly responseJson?: unknown
-}): ResponseCarrier => ({
-  body: e.responseBody ?? null,
-  json: parsedJson(e.responseJson, e.responseBody),
-})
 function namedTokens(reqs: readonly Req[]): Set<string> {
   const out = new Set<string>()
   for (const r of reqs) {
-    for (const seg of r.base.split('/')) if (seg) out.add(norm(decodeURIComponentSafe(seg)))
+    for (const seg of pathSegs(r.base)) out.add(seg)
     for (const v of r.query.values()) out.add(norm(v))
   }
   return out
@@ -312,10 +303,12 @@ export function resolveLiveReadFramingPremise(
       missAt('read_premise_no_specificity_control')
       continue
     }
-    const seen = [w.memberExchange, ...mine, ...lower].map(carrierOf)
+    const recordedCarrier = (e: Pick<RecordedRequestExchange, 'responseJson' | 'responseBody'>) =>
+      carrierOf(e.responseJson, e.responseBody)
+    const seen = [w.memberExchange, ...mine, ...lower].map(recordedCarrier)
     const residue = readFramingCustodyResidue(
-      carrierOf(w.ownerExchange),
-      carrierOf(probe),
+      recordedCarrier(w.ownerExchange),
+      recordedCarrier(probe),
       seen,
       namedTokens([pReq, wReq]),
     )
@@ -346,11 +339,6 @@ export function resolveLiveReadFramingPremise(
   return unresolved(firstMiss)
 }
 
-const segsOf = (pq: string): string[] =>
-  splitTarget(pq)
-    .base.split('/')
-    .filter(Boolean)
-    .map(seg => norm(decodeURIComponentSafe(seg)))
 const sameSegs = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((s, i) => s === b[i])
 type Addressable = { readonly method: string; readonly origin: string; readonly status: number }
@@ -382,7 +370,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
   const ids = new Set([...query.values()].map(norm))
   const probeKey = query.size === 1 ? [...query.keys()][0] : undefined
   const rid = ids.size === 1 ? [...ids][0]! : ''
-  const probeSegs = segsOf(rbacPathAndQuery(probe)),
+  const probeSegs = pathSegs(rbacPathAndQuery(probe)),
     itemSegs = [...probeSegs, rid]
   if (!tenant || !actor || !rid) return unresolved('visibility_no_not_found_witness')
   const outranks = (persona: string | null | undefined): boolean => {
@@ -398,7 +386,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
       norm(w.memberExchange.persona) === actor &&
       outranks(w.ownerExchange.persona) &&
       splitTarget(w.memberExchange.pathAndQuery).query.size === 0 &&
-      sameSegs(segsOf(w.memberExchange.pathAndQuery), itemSegs),
+      sameSegs(pathSegs(w.memberExchange.pathAndQuery), itemSegs),
   )
   const seqOf = (e: IntraTenantRbacExchange): number => e.seq ?? Number.NaN
   const inRoundSeq = (w: LiveDynamicDenialWitness): number | undefined =>
@@ -417,7 +405,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
   const bare = (e: IntraTenantRbacExchange): boolean =>
     splitTarget(rbacPathAndQuery(e)).query.size === 0
   const at = (e: IntraTenantRbacExchange, segs: readonly string[]): boolean =>
-    bare(e) && sameSegs(segsOf(rbacPathAndQuery(e)), segs)
+    bare(e) && sameSegs(pathSegs(rbacPathAndQuery(e)), segs)
   const refused = (e: IntraTenantRbacExchange): boolean => e.status === 404 || e.status === 403
   let firstMiss: ReadPremiseUnresolvedReason = 'visibility_no_specificity_control'
   const order: readonly ReadPremiseUnresolvedReason[] = [
@@ -432,7 +420,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
     const memSeq = inRoundSeq(w)
     const reDenied = mine.find(e => refused(e) && at(e, itemSegs) && seqOf(e) > seqOf(probe))
     const controls = mine.filter(e => {
-      const s = segsOf(rbacPathAndQuery(e))
+      const s = pathSegs(rbacPathAndQuery(e))
       return (
         is2xx(e.status) &&
         bare(e) &&
@@ -446,7 +434,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
     // DJ-SDR S1: prefer the sibling `R_own` the round also read as `GET P?<k>=R_own` under both the owner and the probe
     // persona before the probe (the kernel's leaf `D_cal` pair, re-derived there from the whole transcript).
     const calibrates = (e: IntraTenantRbacExchange): boolean => {
-      const own = segsOf(rbacPathAndQuery(e)).at(-1)
+      const own = pathSegs(rbacPathAndQuery(e)).at(-1)
       const read = (by: string | null | undefined) =>
         others.some(x => {
           const t = splitTarget(rbacPathAndQuery(x))
@@ -454,7 +442,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
             norm(x.actorPersona) === norm(by) &&
             is2xx(x.status) &&
             seqOf(x) < seqOf(probe) &&
-            sameSegs(segsOf(t.base), probeSegs) &&
+            sameSegs(pathSegs(t.base), probeSegs) &&
             t.query.size === 1 &&
             probeKey !== undefined &&
             norm(t.query.get(probeKey)) === own
@@ -487,7 +475,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
         is2xx(e.status) &&
         at(e, probeSegs) &&
         inWindow(e) &&
-        collectCollectionItemPrimaryIds(carrierOf(e).json).has(rid),
+        collectCollectionItemPrimaryIds(carrierOf(e.responseJson, e.responseBody).json).has(rid),
     )
     const memberCol = mine.find(
       e =>

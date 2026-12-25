@@ -15,7 +15,11 @@ import type { SameOriginTranscript } from '../coding-prove/prove-host-ports.ts'
 import { isConcreteIdValue } from './role-premise-coverage.ts'
 import { carrierOf } from './live-dynamic-soft-denial-proof.ts'
 import { markupCustodyLeaves } from './markup-custody-leaves.ts'
-import { rbacPathAndQuery } from './live-dynamic-read-premises.ts'
+import { pathSegs, rbacPathAndQuery } from './live-dynamic-read-premises.ts'
+import { norm } from './live-tenancy-baseline-helpers.ts'
+
+export { norm } from './live-tenancy-baseline-helpers.ts'
+export { pathSegs } from './live-dynamic-read-premises.ts'
 
 /** `visibility_not_found` (DJ-VIS S1): a member GET 404 vs owner 2xx, read only by the visibility premise resolver. */
 export type DynamicDenialWitnessKind = 'operation_denial' | 'page_denial' | 'visibility_not_found'
@@ -87,22 +91,6 @@ export interface ResolveDynamicPremiseInput {
    * proof vetoes over every hop the host recorded on the witness origin and fails closed on `truncated`.
    */
   readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
-}
-
-export const norm = (s: string | null | undefined): string =>
-  typeof s === 'string' ? s.trim().toLowerCase() : ''
-
-export function pathSegs(raw: string): string[] {
-  const out: string[] = []
-  for (const seg of raw.split('#', 1)[0]!.split('?', 1)[0]!.split('/')) {
-    if (!seg) continue
-    try {
-      out.push(decodeURIComponent(seg).trim().toLowerCase())
-    } catch {
-      out.push(seg.trim().toLowerCase())
-    }
-  }
-  return out
 }
 
 /** An empty listing: `[]`, or an object whose own value is one (`{ items: [] }`, `{ data: [], total: 0 }`). */
