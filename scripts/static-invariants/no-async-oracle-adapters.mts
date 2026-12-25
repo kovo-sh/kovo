@@ -20,9 +20,13 @@ const RETEST_SHIM = `${PROVE}/retest-prove-script.ts`
 const RETEST_CALLER_ROOTS = ['src/server/remediation/', 'src/server/verify/replay/'] as const
 /** Host modules whose value exports put a request on the wire or run a round. */
 const SENDING_MODULES: ReadonlySet<string> = new Set(
-  ['prove-host', 'prove-host-core', 'prove-host-dispatch', 'prove-control-replay'].map(
-    m => `${PROVE}/${m}.ts`,
-  ),
+  [
+    'prove-host',
+    'prove-host-core',
+    'prove-round-origin-lease',
+    'prove-host-dispatch',
+    'prove-control-replay',
+  ].map(m => `${PROVE}/${m}.ts`),
 )
 
 /** The async settlement adapters still live, by basename under `oracles/`: none, and none may be added. */

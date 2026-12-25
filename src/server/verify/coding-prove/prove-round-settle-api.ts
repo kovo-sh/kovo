@@ -10,7 +10,8 @@
  * - Inside a role-scoped `kovo.diff` arm every read carries that arm's role.
  */
 import { beginScopedSeries, primitiveOptions, runExchangeScope } from './prove-exchange-scope.ts'
-import { releaseRoundQuiesce, type ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { releaseRoundQuiesce } from './prove-round-origin-lease.ts'
 import { runRoundSettlePoll } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'

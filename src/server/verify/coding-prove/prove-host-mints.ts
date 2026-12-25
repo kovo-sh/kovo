@@ -36,7 +36,8 @@ import {
   shapeCanaryFormat,
   type ProveCanaryFormat,
 } from './prove-mint-formats.ts'
-import { requestRoundFsSentinelHold, type ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { requestRoundFsSentinelHold } from './prove-round-origin-lease.ts'
 import { mintBrowserExecNonce } from './prove-browser-exec-settlement.ts'
 import { mintBlindExecChallenge } from './prove-blind-exec-mints.ts'
 import { mathTemplateOptOf, renderMathExpr } from './prove-math-expr-template.ts'

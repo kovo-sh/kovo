@@ -13,10 +13,8 @@ import type {
 } from '../src/server/boundary/transport/broker-ws.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
-import {
-  buildProveHostCore,
-  releaseRoundQuiesce,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { releaseRoundQuiesce } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {

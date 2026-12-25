@@ -33,8 +33,8 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import {
   buildProveHostCore,
   priorRunGrantsOf,
-  releaseRoundQuiesce,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { releaseRoundQuiesce } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import {
   hostPersonaIncarnationAt,
   type HostPersonaIncarnation,

@@ -40,11 +40,11 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
+import { sandboxPersonaViews } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   releaseRoundQuiesce,
   roundQuiesceHoldOf,
-  sandboxPersonaViews,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+} from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
   judgedQuiesceSpan,

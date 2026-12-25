@@ -16,11 +16,11 @@ import { after, before, describe, it } from 'node:test'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   releaseRoundQuiesce,
   roundQuiesceHoldOf,
-  type ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+} from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
   judgedQuiesceSpan,

@@ -11,13 +11,12 @@
  * ({@link settleRoundIsolation}).
  */
 import { assertNever } from '../../run-status.ts'
+import type { ProveHostCore, RoundQuietWindow } from './prove-host-core.ts'
 import {
   awaitRoundFsSentinelHold,
   roundQuiesceHoldOf,
   settleRoundLease,
-  type ProveHostCore,
-  type RoundQuietWindow,
-} from './prove-host-core.ts'
+} from './prove-round-origin-lease.ts'
 import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertCanonicalUniverse, hopCustodyOf } from './prove-fork-universe.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
