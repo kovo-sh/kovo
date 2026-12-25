@@ -1,5 +1,5 @@
 /**
- * 4D-01 (R3-05): wire-token noise for the tenancy handle veto.
+ * 4D-01 (R3-05): standalone RFC 3339 timestamps read as ONE token by the tenancy handle veto tokenizer.
  *
  * An RFC 3339 §5.6 `date-time` literal (`2026-12-24T15:42:19.832Z`, `2026-12-24T15:00:00+05:30`) carries `:` separators,
  * so a `[^\w~.+-]` tokenizer split it into `2026-12-24t15` (date + hour) and `19.832z` / `00.000z` fragments: any probe
@@ -14,19 +14,28 @@
  * fragment, so an identical glued / partial string on both planes still matches. A whole literal stays a token: the same
  * timestamp on both planes still matches (fail closed); only the colon / dot fragments of distinct timestamps stop matching.
  */
-import { isReleaseVersion } from './wire-identity-floor.ts'
-
 /** RFC 3339 §5.6 `date-time` shape (`full-date "T" full-time`); every `:` / offset `+` as written or as its `%3A` / `%2B`
  * escape. Field ranges and the standalone edges are checked by {@link isStandalone} / {@link inRanges}. */
 const STAMP =
+  // @syntactic-regex: rfc RFC 3339 §5.6 date-time — `%3A` / `%2B` are RFC 3986 §2.1 pct-encoded `:` / `+`
   /\d{4}-\d\d-\d\dt\d\d(?::|%3a)\d\d(?::|%3a)\d\d(?:\.\d+)?(?:z|(?:[+-]|%2b)\d\d(?::|%3a)\d\d)/gi
-const GLUE = /[\w~.+:@%-]/
-const ESC_END = /%[0-9a-f]{2}$/i
-const ESC_START = /^%[0-9a-f]{2}/i
+const isHexAt = (s: string, k: number): boolean => {
+  const c = s.charAt(k)
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+/** RFC 3986 §2.1 `pct-encoded` (`%` HEXDIG HEXDIG) starting at `k`. */
+const isEscAt = (s: string, k: number): boolean =>
+  k >= 0 && s[k] === '%' && isHexAt(s, k + 1) && isHexAt(s, k + 2)
+/** A char a token or handle glues on: `[A-Za-z0-9_]` or one of `~.+:@%-`. */
+const gluesAt = (s: string, k: number): boolean => {
+  const c = s[k]!,
+    l = c.charCodeAt(0) | 0x20
+  return (l >= 0x61 && l <= 0x7a) || (c >= '0' && c <= '9') || '_~.+:@%-'.includes(c)
+}
 /** Neither neighbour glues on: each is the text edge, a `%XX` escape, or a char outside `[\w~.+:@%-]`. */
 const isStandalone = (s: string, i: number, j: number): boolean =>
-  (i === 0 || !GLUE.test(s[i - 1]!) || ESC_END.test(s.slice(Math.max(0, i - 3), i))) &&
-  (j === s.length || !GLUE.test(s[j]!) || ESC_START.test(s.slice(j, j + 3)))
+  (i === 0 || !gluesAt(s, i - 1) || isEscAt(s, i - 3)) &&
+  (j === s.length || !gluesAt(s, j) || isEscAt(s, j))
 const field = (t: string, at: number, lo: number, hi: number): boolean => {
   const n = Number(t.slice(at, at + 2))
   return n >= lo && n <= hi
@@ -61,22 +70,3 @@ export function rfc3339Parts(s: string): Rfc3339Part[] {
   if (at < s.length || out.length === 0) out.push({ kind: 'text', text: s.slice(at) })
   return out
 }
-
-/** Residual Heuristic (Debt): a pure ISO-8601 calendar date token (`2026-12-12`), public wall-clock time with a few thousand
- * values per decade, read as never an issued handle by shape, not provenance. A date glued to an opaque suffix
- * (`2026-12-12-x9k2m`) stays one whole token and is still matched; an RFC 9110 IMF-fixdate header
- * (`Sat, 12 Dec 2026 10:00:00 GMT`) has no token past the floor. */
-const ISO_DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
-/** Transport addressing, never an issued handle: an IPv4 address literal (`127.0.0.1` loopback, a lab bridge address; at
- * most 32 bits, routed, not presented as a credential) or the exchange's own recorded origin hostname. Only the WHOLE host
- * token goes: the labels of a named host (`ws7hq3k9` in `ws7hq3k9.example.test`) and anything after the authority stay
- * scanned. EP-W1 (M2b): value provenance only, never a header by name (a subdomain tenant handle in `Host`,
- * `t9k2q7.app.local`, stays a redeem token). */
-const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
-
-/** The ONE redeemer-plane noise predicate (4D-01 merged `redeemPlanes` `keep` and `redeems` `nonNoise`): a token may
- * name an issued handle unless it is the exchange's own origin `host`, an IPv4 literal, a pure ISO calendar date or a
- * whole release version (FIX-C10V16-P0-1; its `.` / `-` / `+` pieces stay scanned). A whole RFC 3339 literal is NOT
- * noise: {@link rfc3339Parts} only stops its fragments from colliding. */
-export const isNonNoiseToken = (host: string, t: string): boolean =>
-  t !== host && !IPV4.test(t) && !ISO_DATE.test(t) && !isReleaseVersion(t)

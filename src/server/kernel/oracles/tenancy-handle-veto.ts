@@ -32,6 +32,7 @@ import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import {
   extractMailboxes,
   isDottedCodeIdentifier,
+  isReleaseVersion,
   unrelatedThirdPersonas,
 } from '../support/tenancy-grant-provenance.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
@@ -56,7 +57,7 @@ import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
 import { preAnchorUnborn } from '../support/handle-veto-pre-anchor.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { asJson, repeatsJsonKey, stableCanonicalJson } from '../support/json-leaves.ts'
-import { isNonNoiseToken, rfc3339Parts } from '../support/rfc3339-token.ts'
+import { rfc3339Parts } from '../support/rfc3339-token.ts'
 import { isMixedCaseHandle, refusalIssuerReading } from '../support/refusal-request-echo.ts'
 import {
   classifyOwnCredOnly,
@@ -348,6 +349,21 @@ function rawReq(cx: Custody, ex: TenancyCanaryExchange, f: FactExchange): string
       ]
     : null
 }
+/** Residual Heuristic (Debt): a pure ISO-8601 calendar date token (`2026-12-12`), public wall-clock time with a few thousand values
+ * per decade, read as never an issued handle by shape, not provenance. A date glued to an opaque suffix (`2026-12-12-x9k2m`) stays one whole token and is still matched; an RFC 9110
+ * IMF-fixdate header (`Sat, 12 Dec 2026 10:00:00 GMT`) has no token past the floor. */
+const ISO_DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
+/** Transport addressing, never an issued handle: an IPv4 address literal (`127.0.0.1` loopback, a lab bridge address; at most 32
+ * bits, routed, not presented as a credential) or the exchange's own recorded origin hostname. Only the WHOLE host token goes: the
+ * labels of a named host (`ws7hq3k9` in `ws7hq3k9.example.test`) and anything after the authority stay scanned. EP-W1 (M2b): value
+ * provenance only, never a header by name (a subdomain tenant handle in `Host`, `t9k2q7.app.local`, stays a redeem token). */
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
+/** The ONE redeemer-plane noise predicate (4D-01 merged `redeemPlanes` `keep` and `redeems` `nonNoise`): a token may
+ * name an issued handle unless it is the exchange's own origin `host`, an IPv4 literal, a pure ISO calendar date or a
+ * whole release version (FIX-C10V16-P0-1; its `.` / `-` / `+` pieces stay scanned). A whole RFC 3339 literal is NOT
+ * noise: `rfc3339Parts` only stops its fragments from colliding. */
+const isNonNoiseToken = (host: string, t: string): boolean =>
+  t !== host && !IPV4.test(t) && !ISO_DATE.test(t) && !isReleaseVersion(t)
 const originHost = (origin: string): string =>
   URL.canParse(origin) ? new URL(origin).hostname.toLowerCase() : ''
 const reqCt = (f: FactExchange): [string, string] | undefined =>
@@ -610,8 +626,7 @@ function redeemPlanes(
       ...bv,
     ]),
   )
-  const host = originHost(ex.origin),
-    keep = (t: string) => isNonNoiseToken(host, t)
+  const host = originHost(ex.origin)
   const rawKeys = [...qs.flatMap(([, k]) => k), ...bk]
   const keyOnly = new Set(ft(rawKeys).filter(t => !vals.has(t)))
   const hiK = new Set(
@@ -619,11 +634,11 @@ function redeemPlanes(
       .flatMap(s => splitToks(s))
       .filter(t => t.length >= 6 && isMixedCaseHandle(t))
       .map(t => t.toLowerCase())
-      .filter(t => keyOnly.has(t) && keep(t)),
+      .filter(t => keyOnly.has(t) && isNonNoiseToken(host, t)),
   )
   return {
-    t: [...new Set(ft(raw))].filter(t => keep(t) && !keyOnly.has(t)),
-    k: [...keyOnly].filter(keep),
+    t: [...new Set(ft(raw))].filter(t => isNonNoiseToken(host, t) && !keyOnly.has(t)),
+    k: [...keyOnly].filter(t => isNonNoiseToken(host, t)),
     hiK,
   }
 }
