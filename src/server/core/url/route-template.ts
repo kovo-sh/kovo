@@ -206,14 +206,21 @@ function isPrefixedMixedCaseId(v: string): boolean {
   return rest.length >= 4 && every(rest, isAlnum) && some(rest, isUpper) && some(rest, isLower)
 }
 
+/** A year is the longest number a route word carries (`export-report-2024`); a longer digit run is an id. */
+const YEAR_DIGITS = 4
+
 /**
  * Words that carry a number rather than a random token: one digit run in the whole text (`oauth2callback`,
- * `export-report-2024`), or a number only at the end of each `_`/`-` separated word (`oauth2-callback-v2`). Random
- * tokens interleave digits and letters (`a1b2c3d4e5f6`), and compound ids carry a second bare number (`order-2024-0012`).
+ * `export-report-2024`), or a number only at the end of each `_`/`-` separated word (`oauth2-callback-v2`), never longer
+ * than a year. Random tokens interleave digits and letters (`a1b2c3d4e5f6`), and compound ids carry a second bare number
+ * (`order-2024-0012`) or a long one (`cm1234567890abcd`).
  */
 function isNumberedWords(v: string): boolean {
-  const digitRuns = [...v].filter((ch, i) => isDigit(ch) && !isDigit(v[i - 1] ?? '')).length
-  if (digitRuns <= 1) return true
+  const digitRuns = [...v].flatMap((ch, i) =>
+    isDigit(ch) && !isDigit(v[i - 1] ?? '') ? [leadRun(v.slice(i), isDigit)] : [],
+  )
+  if (digitRuns.some(length => length > YEAR_DIGITS)) return false
+  if (digitRuns.length <= 1) return true
   return v
     .replaceAll('_', '-')
     .split('-')

@@ -171,6 +171,9 @@ test('real ids still fold in lead keys', () => {
     'V1StGXR8_Z5jdHi6B-myT',
     'job-export-a1b2c3d4e5f6',
     'order-2024-000123',
+    'order-2024-0012',
+    'customer-order-00042',
+    'cm1234567890abcdefghijklm',
     'xk4t-9mzq-h2vw-p8dk',
     'authorization-42',
   ])

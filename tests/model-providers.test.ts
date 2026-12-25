@@ -237,7 +237,7 @@ test('v15 is idempotent: reopening, or re-running the step on a migrated DB, cha
   storage = openStore(t, dir)
   assert.deepEqual(
     storage.migrationReport.applied.map(step => step.name),
-    ['v15_model_providers'],
+    ['v15_model_providers', 'v16_finding_fingerprint_static_words'],
   )
   assert.deepEqual(profileProviders(storage), before)
   assert.deepEqual(storage.modelProviderRows.list(), providersBefore)

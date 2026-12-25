@@ -2,11 +2,18 @@ import {
   computeFindingFingerprint,
   normalizeEndpointTemplate,
 } from '../core/dedup/finding-fingerprint.ts'
+import { decodeRows, sqlNullable, sqlText, type RowCodec } from './repos/decode-row.ts'
 import type { StoreMigrationHooks } from './store-facade-migrations.ts'
 import type { MigrationStep } from './store-session.ts'
 
-/** Snake_case route words that finding fingerprints folded to `:id` up to schema v15 (`user_settings`). */
-const FORMERLY_FOLDED_WORD_RE = /^[a-z]{2,10}_[a-z]{8,15}$/
+const isLowercaseWord = (v: string): boolean => [...v].every(ch => ch >= 'a' && ch <= 'z')
+
+/** A 2-10 and an 8-15 letter word: the snake_case pair fingerprints folded to `:id` up to schema v15 (`user_settings`). */
+function isFormerlyFoldedWord(segment: string): boolean {
+  const [head = '', tail = '', ...rest] = segment.split('_')
+  if (rest.length > 0 || !isLowercaseWord(head) || !isLowercaseWord(tail)) return false
+  return head.length >= 2 && head.length <= 10 && tail.length >= 8 && tail.length <= 15
+}
 
 interface FingerprintedRow {
   readonly id: string
@@ -18,6 +25,26 @@ interface FingerprintedRow {
   readonly endpoint: string | null
   readonly method: string | null
   readonly exchangeIds: string | null
+}
+
+const fingerprintedRowCodec: RowCodec<FingerprintedRow> = {
+  source: 'findings',
+  columns: {
+    id: sqlText,
+    runId: sqlText,
+    hash: sqlText,
+    origin: sqlNullable(sqlText),
+    cwe: sqlNullable(sqlText),
+    category: sqlNullable(sqlText),
+    endpoint: sqlNullable(sqlText),
+    method: sqlNullable(sqlText),
+    exchangeIds: sqlNullable(sqlText),
+  },
+}
+
+const exchangeCodec: RowCodec<{ readonly method: string; readonly path: string }> = {
+  source: 'broker_exchanges',
+  columns: { method: sqlText, path: sqlText },
 }
 
 /**
@@ -35,15 +62,13 @@ export const findingFingerprintWordsMigration = ({
   name: 'v16_finding_fingerprint_static_words',
   up(ctx) {
     if (!ctx.tableExists('findings') || !ctx.tableExists('broker_exchanges')) return
-    const rows = ctx.client
-      .prepare(`
+    const findings = ctx.client.prepare(`
         SELECT id, run_id AS runId, fingerprint_hash AS hash,
           json_extract(finding, '$.origin') AS origin, json_extract(finding, '$.cwe') AS cwe,
           json_extract(finding, '$.category') AS category, json_extract(finding, '$.endpoint') AS endpoint,
           json_extract(finding, '$.method') AS method, json_extract(finding, '$.exchangeIds') AS exchangeIds
         FROM findings WHERE fingerprint_hash IS NOT NULL AND json_valid(finding)
       `)
-      .all() as unknown as FingerprintedRow[]
     const exchangesOf = ctx.client.prepare(`
       SELECT method, path_and_query AS path FROM broker_exchanges
       WHERE run_id = ? AND id IN (SELECT value FROM json_each(?))
@@ -55,12 +80,12 @@ export const findingFingerprintWordsMigration = ({
       WHERE id = ?
     `)
     ctx.client.exec('DROP TRIGGER IF EXISTS findings_confirmation_evidence_update')
-    for (const row of rows) {
+    for (const row of decodeRows(fingerprintedRowCodec, findings.all())) {
       const rekeyed = (path: string, method: string | null) => {
         const template = normalizeEndpointTemplate(path, { preserveCase: true })
         const former = template
           .split('/')
-          .map(segment => (FORMERLY_FOLDED_WORD_RE.test(segment) ? ':id' : segment))
+          .map(segment => (isFormerlyFoldedWord(segment) ? ':id' : segment))
           .join('/')
         if (former === template) return []
         const hashOf = (endpoint: string) =>
@@ -77,8 +102,9 @@ export const findingFingerprintWordsMigration = ({
       const found =
         own.length > 0
           ? own
-          : (
-              exchangesOf.all(row.runId, row.exchangeIds ?? '[]') as { method: string; path: string }[]
+          : decodeRows(
+              exchangeCodec,
+              exchangesOf.all(row.runId, row.exchangeIds ?? '[]'),
             ).flatMap(exchange => rekeyed(exchange.path, exchange.method))
       const [first] = found
       if (first === undefined || new Set(found.map(f => f.hash)).size !== 1) continue
