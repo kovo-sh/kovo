@@ -23,7 +23,8 @@
  * pinned to it (raw node dialers, env-proxy warning, kill-switch and loopback-policy resolvers,
  * redirect caps), handing them to the transports through `EgressGatewayHost`:
  * `gateway-address.ts` (classification, pinned DNS, pre-dial validation), `gateway-headers.ts`
- * (wire helpers), `gateway-http1.ts` / `gateway-stream.ts` (dialers),
+ * (wire helpers), `gateway-http1.ts` (HTTP/1.1 exchanges), `wire-body-reader.ts` (response bodies),
+ * `wire-stream.ts` (pre-dial floor, proxy tunnels, TLS / mTLS sockets),
  * `gateway-loopback-proxy.ts` + `gateway-loopback-handlers.ts` (Chromium loopback proxy).
  */
 import { request as httpRequest } from 'node:http'
@@ -55,13 +56,13 @@ import {
 } from './gateway-headers.ts'
 import {
   announcePinnedDial,
+  dialPinnedFetchStream,
   dialPinnedRawHttp1,
   dialSinglePinnedHttp1,
   resolveEgressDialFloors,
   urlDialPort,
 } from './gateway-http1.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
-import { dialPinnedFetchStream } from './gateway-stream.ts'
 import { nextRedirectHop } from './redirect-transition.ts'
 import type { VirtualUpstreamRoutes } from './gateway-virtual-upstream.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
@@ -448,7 +449,7 @@ export function egressRawHttp1<TTls = unknown>(
   address: { address: string; family?: number },
   options: EgressRawHttp1Options<TTls> = {},
 ): Promise<EgressRawHttp1Response<TTls>> {
-  return dialPinnedRawHttp1(GATEWAY_HOST, url, address, options, { kind: 'immediate' })
+  return dialPinnedRawHttp1(GATEWAY_HOST, url, address, options)
 }
 
 // ---------------------------------------------------------------------------

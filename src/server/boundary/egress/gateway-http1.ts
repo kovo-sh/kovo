@@ -1,31 +1,28 @@
 /**
- * `EgressGateway` pinned-IP HTTP/1.1 dialers: the buffered single-hop dial behind `egressFetch`
- * and the `RequestBroker` raw transport hook behind `egressRawHttp1`.
+ * `EgressGateway` HTTP/1.1 exchanges: the `fetch`-shaped pinned dial behind `egressFetch` / `egressFetchStream`, and
+ * `exchangeHttp1`, the one recorded exchange behind `egressRawHttp1`, the proxied / mTLS route and the loopback fixture.
  */
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from 'node:http'
-import type { Socket } from 'node:net'
 import { isAbsolute } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
-import {
-  createPinnedLookup,
-  isMetadataOrLinkLocalAddress,
-  stripBracketsAndZone,
-} from './gateway-address.ts'
+import { createPinnedLookup, resolveAndValidateHost, stripBracketsAndZone } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
-  killSwitchAwareEgressError,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
+  headersToRecord,
   isBodilessResponse,
+  isRedirectStatus,
+  normalizeRequestBody,
   parseRawHeadersNullProto,
   responseBodyDecoding,
   responseHeadersFromRawHeaders,
-  unsupportedContentEncodingError,
 } from './gateway-headers.ts'
 import { EgressDeniedError, HEADER_VALUE_CEILING_CHARS, socketEgressIp } from './gateway-types.ts'
 import type {
@@ -34,8 +31,10 @@ import type {
   PinnedAddress,
   ResponseHeaderCustody,
 } from './gateway-types.ts'
-import { readWireBody, type WireBodyRead } from './wire-body-reader.ts'
-import type { RaceBarrierSlot } from './gateway-race-barrier.ts'
+import { openPullWireReadableStream, readWireBody } from './wire-body-reader.ts'
+import type { WireBodyRead } from './wire-body-reader.ts'
+import { withEgressFloor } from './wire-stream.ts'
+import type { WirePhase } from './wire-stream.ts'
 import type { EgressPolicy, EgressRawHttp1Options } from './gateway.ts'
 
 const RAW_WIRE_PATH_BY_URL = new WeakMap<URL, string>()
@@ -265,180 +264,260 @@ export function requestPinnedHttp1(
 }
 
 // ---------------------------------------------------------------------------
-// Buffered Single-Hop Dial (`egressFetch`)
+// Fetch-Shaped Dial (`egressFetch`, `egressFetchStream`)
 // ---------------------------------------------------------------------------
 
-export async function dialSinglePinnedHttp1(
-  host: EgressGatewayHost,
-  params: PinnedHttp1Dial & { maxResponseBytes: number; signal: AbortSignal },
-): Promise<Response> {
-  const { body, method, timeoutMs, maxResponseBytes, signal } = params
-  return await new Promise<Response>((resolve, reject) => {
+/** One `fetch`-shaped dial and what its caller owns around it. */
+interface PinnedFetchDial extends PinnedHttp1Dial {
+  readonly maxResponseBytes: number
+  readonly signal: AbortSignal
+  /** `idle`: `timeoutMs` also bounds a silent body. `none`: only the wait for headers (a slow stream is not a fault). */
+  readonly bodyTimeout: 'idle' | 'none'
+  /** Throws to refuse the response on its status alone. */
+  readonly admitStatus: (status: number) => void
+  /** Shape of a request-level failure (reset / refused / TLS) before any response. */
+  readonly transportFailure: (err: Error) => Error
+  /** Runs exactly once: on failure, on a bodiless response, or when the body stream settled. */
+  readonly release: () => void
+}
+
+/** Dial once and resolve at the response head; the body is a pull-driven stream of the decoded bytes. */
+function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promise<Response> {
+  const { body, method, timeoutMs, maxResponseBytes, release } = dial
+  const clock = new AbortController()
+  const signal = AbortSignal.any([dial.signal, clock.signal])
+  return new Promise<Response>((resolve, reject) => {
     let settled = false
-    const finish = (err: unknown, value?: Response) => {
+    const fail = (err: unknown) => {
       if (settled) return
       settled = true
       signal.removeEventListener('abort', onAbort)
-      if (err) reject(err)
-      else resolve(value!)
+      release()
+      req.destroy()
+      reject(err)
     }
-
-    const req = requestPinnedHttp1(host, params, res => {
+    const onAbort = () =>
+      fail(signal.reason instanceof Error ? signal.reason : new Error('Egress request aborted.'))
+    const onResponse = (res: IncomingMessage) => {
+      if (settled) return void res.destroy()
       try {
         const status = res.statusCode ?? 0
-        const statusText = res.statusMessage ?? ''
+        dial.admitStatus(status)
         const headers = responseHeadersFromRawHeaders(res.rawHeaders)
+        const head = { status, statusText: res.statusMessage ?? '', headers }
+        const settle = (response: Response) => {
+          settled = true
+          signal.removeEventListener('abort', onAbort)
+          resolve(response)
+        }
         if (isBodilessResponse(method, status)) {
-          finish(null, new Response(null, { status, statusText, headers }))
+          settle(new Response(null, head))
+          release()
           res.destroy()
           return
         }
         const decoding = responseBodyDecoding(
           parseRawHeadersNullProto(res.rawHeaders)['content-encoding'],
         )
-        const decoder = decoding.kind === 'decoded' ? decoding.decoder : undefined
-        const source: NodeJS.ReadableStream = decoder ?? res
-        const failBody = (err: unknown) => {
-          // Settle first: destroying the request emits `aborted`, which must not replace the real cause.
-          finish(err)
-          decoder?.destroy()
-          req.destroy()
-        }
         if (decoding.kind === 'decoded') {
           headers.delete('content-encoding')
           headers.delete('content-length')
-          decoding.pipeFrom(res, failBody)
         }
-        const chunks: Buffer[] = []
-        let total = 0
-        source.on('data', (chunk: Buffer) => {
-          if (settled) return
-          try {
-            if (decoding.kind === 'unsupported') {
-              failBody(unsupportedContentEncodingError(decoding.contentEncoding))
-              return
-            }
-            total += chunk.byteLength
-            if (total > maxResponseBytes) {
-              failBody(
-                new EgressDeniedError(
-                  'response_too_large',
-                  `Egress response exceeded the ${maxResponseBytes}-byte size limit.`,
-                ),
-              )
-              return
-            }
-            chunks.push(chunk)
-          } catch (err) {
-            failBody(err)
-          }
+        if (dial.bodyTimeout === 'none') req.setTimeout(0)
+        const stream = openPullWireReadableStream({
+          wire: res,
+          decoding,
+          maxBytes: maxResponseBytes,
+          signal,
+          label: 'Egress response',
+          wireComplete: () => res.complete,
+          cancelWire: () => req.destroy(),
+          release,
         })
-        source.on('end', () => {
-          try {
-            finish(null, new Response(Buffer.concat(chunks), { status, statusText, headers }))
-          } catch (err) {
-            failBody(err)
-          }
-        })
-        source.on('error', failBody)
-        if (source !== res) res.on('error', failBody)
-        res.once('aborted', () => finish(new Error('Egress HTTP/1.1 response aborted mid-body.')))
-        res.once('close', () => {
-          if (!settled && !res.complete) {
-            finish(new Error('Egress HTTP/1.1 response closed prematurely mid-body.'))
-          }
-        })
+        settle(new Response(stream, head))
       } catch (err) {
-        req.destroy()
-        finish(err)
+        fail(err)
       }
-    })
-
-    req.setTimeout(timeoutMs, () => {
-      const err = new Error(`Egress request timed out after ${timeoutMs}ms.`)
-      req.destroy(err)
-      finish(err)
-    })
-    req.on('error', err => finish(err))
-
-    const onAbort = () => {
-      const reason =
-        signal.reason instanceof Error ? signal.reason : new Error('Egress request aborted.')
-      req.destroy(reason)
-      finish(reason)
     }
-    if (signal.aborted) {
-      onAbort()
-      return
-    }
+    const req = requestPinnedHttp1(host, dial, onResponse)
+    // Stays attached: a socket error after the response settled must never escape as an uncaught 'error'.
+    req.on('error', err => fail(dial.transportFailure(err)))
+    req.setTimeout(timeoutMs, () =>
+      clock.abort(new Error(`Egress request timed out after ${timeoutMs}ms.`)),
+    )
+    if (signal.aborted) return onAbort()
     signal.addEventListener('abort', onAbort, { once: true })
-    req.on('close', () => signal.removeEventListener('abort', onAbort))
-
     if (body) req.write(body)
     req.end()
   })
 }
 
-// ---------------------------------------------------------------------------
-// Raw Transport Hook (`egressRawHttp1`)
-// ---------------------------------------------------------------------------
-
-/**
- * When the dial writes its request: `immediate` (the ordinary hop), or `race_barrier` (one arm of a two-phase
- * synchronized burst, `gateway-race-barrier.ts`): warm the socket, flush all but the final body byte, and hold that
- * tail (a bodyless request holds its whole request) until the barrier releases every arm in one synchronous turn.
- */
-export type Http1WireRelease =
-  | { readonly kind: 'immediate' }
-  | { readonly kind: 'race_barrier'; readonly slot: RaceBarrierSlot }
-
-/** Fires `onWarm` once `socket` finished its TCP connect and (TLS) handshake. */
-function whenSocketWarm(socket: Socket, onWarm: () => void): void {
-  if (socket instanceof TLSSocket) {
-    const protocol = socket.getProtocol()
-    if (protocol !== null && protocol !== 'unknown') onWarm()
-    else socket.once('secureConnect', onWarm)
-    return
-  }
-  if (socket.connecting) socket.once('connect', onWarm)
-  else onWarm()
+/** One buffered hop of `egressFetch`: resolves once the whole body arrived. The caller owns redirects and the switch. */
+export async function dialSinglePinnedHttp1(
+  host: EgressGatewayHost,
+  params: PinnedHttp1Dial & { maxResponseBytes: number; signal: AbortSignal },
+): Promise<Response> {
+  const { status, statusText, headers, body } = await dialPinnedFetch(host, {
+    ...params,
+    bodyTimeout: 'idle',
+    admitStatus: () => {},
+    transportFailure: err => err,
+    release: () => {},
+  })
+  if (body === null) return new Response(null, { status, statusText, headers })
+  const chunks: Uint8Array[] = []
+  for await (const chunk of body) chunks.push(chunk)
+  return new Response(Buffer.concat(chunks), { status, statusText, headers })
 }
 
-/** Phase 1 of a race-barrier arm: warm the socket, flush the request minus its held tail, then arrive. */
-function holdTailAtBarrier(
-  req: ClientRequest,
-  body: string | Buffer | undefined,
-  slot: RaceBarrierSlot,
-  isFinished: () => boolean,
-): void {
-  const bytes =
-    body === undefined ? undefined : Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8')
-  // A tail that cannot be written fails this arm alone: every other arm is already released in the same turn.
-  const releaseTail = (tail: Buffer | undefined) => () => {
-    if (isFinished()) return
-    try {
-      req.end(tail)
-    } catch (err) {
-      req.destroy(err instanceof Error ? err : new Error(String(err)))
-    }
+/**
+ * A request-level transport failure before any response (reset / refused / TLS / socket error) in WHATWG `fetch`'s
+ * rejection contract, `TypeError('fetch failed', { cause })`: this transport returns a `fetch` `Response`, so its
+ * callers classify a reset exactly like a `fetch()` one (the shared provider classifier reads errno codes only inside
+ * that envelope; a bare node error would read as an untyped non-provider failure). Kovo's own refusals pass unchanged.
+ */
+function fetchTransportFailure(err: Error): Error {
+  if (err instanceof EgressDeniedError || err instanceof KillSwitchTrippedError) return err
+  return new TypeError('fetch failed', { cause: err })
+}
+
+/** `egressFetchStream` transport (public contract documented on the `gateway.ts` export). */
+export async function dialPinnedFetchStream(
+  host: EgressGatewayHost,
+  urlInput: string | URL,
+  init: RequestInit,
+  policy: EgressPolicy,
+): Promise<Response> {
+  host.warnIfEnvProxyEnabled()
+  const { ks, tenantId } = host.resolveEgressKillSwitch(policy)
+  ks.assertAllowed(tenantId)
+  const method = (init.method ?? 'GET').toUpperCase()
+  const headers = headersToRecord(init.headers)
+  const body = await normalizeRequestBody(init.body)
+  const ksBound = bindEgressKillSwitchSignal(ks, init.signal, tenantId)
+  let validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
+  try {
+    validated = await resolveAndValidateHost(urlInput, policy, method)
+    ks.assertAllowed(tenantId)
+  } catch (err) {
+    ksBound.release()
+    throw err
   }
-  req.once('socket', socket => {
-    whenSocketWarm(socket, () => {
-      if (isFinished()) return
-      if (bytes === undefined || bytes.byteLength === 0) {
-        slot.arrive({ heldTail: 'whole_request', release: releaseTail(bytes) })
-        return
-      }
-      // The write callback fires once the prefix (headers + all but the last body byte) is flushed to the socket; a
-      // write error fails the arm through the request's 'error' listener, which aborts the barrier.
-      req.write(bytes.subarray(0, bytes.byteLength - 1), err => {
-        if (err || isFinished()) return
-        slot.arrive({
-          heldTail: 'last_body_byte',
-          release: releaseTail(bytes.subarray(bytes.byteLength - 1)),
+  const { url } = validated
+  announcePinnedDial(policy, url, validated.addresses[0]!)
+  return dialPinnedFetch(host, {
+    ...validated,
+    ...resolveEgressDialFloors(policy),
+    method,
+    headers,
+    body,
+    signal: ksBound.signal,
+    bodyTimeout: 'none',
+    admitStatus: status => {
+      if (init.redirect !== 'error' || !isRedirectStatus(status)) return
+      const reason = `Egress streaming request refused HTTP ${status} redirect.`
+      policy.onDenied?.({ url: url.href, origin: url.origin, code: 'redirect_blocked', reason })
+      throw new EgressDeniedError('redirect_blocked', reason)
+    },
+    transportFailure: fetchTransportFailure,
+    release: ksBound.release,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Recorded Exchange (`egressRawHttp1`, proxied / mTLS HTTP/1.1, loopback fixture)
+// ---------------------------------------------------------------------------
+
+/** One recorded HTTP/1.1 exchange over a request its caller opens. */
+export interface Http1Exchange<TTls> {
+  /** Create the request (not yet written); only called while `signal` is live. */
+  readonly open: (onResponse: (res: IncomingMessage) => void) => ClientRequest
+  readonly method: string
+  readonly body: string | Buffer | undefined
+  readonly signal: AbortSignal
+  /** What an aborted exchange rejects with, given the phase the abort interrupted. */
+  readonly abortReason: (signal: AbortSignal, phase: WirePhase) => unknown
+  readonly read:
+    | { readonly kind: 'skip' }
+    | { readonly kind: 'capture'; readonly cap: number; readonly wholeBodyMaxBytes: number | null }
+  readonly tlsOf: ((socket: TLSSocket) => TTls) | null
+  /** Transport label used in the abort / premature-close errors. */
+  readonly label: string
+}
+
+/** Send one request and settle its response with the wire custody every Layer-1 reader carries. */
+export function exchangeHttp1<TTls>(
+  exchange: Http1Exchange<TTls>,
+): Promise<EgressRawHttp1Response<TTls>> {
+  const { method, signal, read, tlsOf } = exchange
+  return new Promise((resolve, reject) => {
+    // Before the request exists: Node would emit an async AbortError on a request nobody listens to yet.
+    if (signal.aborted) return reject(exchange.abortReason(signal, 'headers'))
+    let done = false
+    let phase: WirePhase = 'headers'
+    let decoder: Duplex | undefined
+    const finish = () => {
+      done = true
+      signal.removeEventListener('abort', onAbort)
+    }
+    const fail = (err: unknown) => {
+      if (done) return
+      finish()
+      decoder?.destroy()
+      req.destroy()
+      reject(err)
+    }
+    const onAbort = () => fail(exchange.abortReason(signal, phase))
+    const onResponse = (res: IncomingMessage) => {
+      if (done) return void res.destroy()
+      try {
+        phase = 'body'
+        const status = res.statusCode ?? 0
+        const headers = parseRawHeadersNullProto(res.rawHeaders)
+        const tls = tlsOf && res.socket instanceof TLSSocket ? tlsOf(res.socket) : undefined
+        const egressIp = socketEgressIp(res.socket)
+        const custody = {
+          ...rawHeaderCustody(res.rawHeaders, headers),
+          ...(tls !== undefined ? { tls } : {}),
+          ...(egressIp ? { egressIp } : {}),
+        }
+        if (read.kind === 'skip') {
+          finish()
+          const unread = { body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0, bodyTruncated: false }
+          resolve({ status, headers, ...unread, ...custody })
+          res.destroy()
+          return
+        }
+        readCappedResponseBody({
+          wire: res,
+          exchange: { method, status },
+          headers,
+          cap: read.cap,
+          wholeBodyMaxBytes: read.wholeBodyMaxBytes,
+          label: exchange.label,
+          isDone: () => done,
+          wireComplete: () => res.complete,
+          cancelWire: () => res.destroy(),
+          trailers: () => res.trailers,
+          trackDecomp: stream => {
+            decoder = stream
+          },
+          settle: body => {
+            finish()
+            resolve({ status, ...body, ...custody })
+          },
+          fail,
         })
-      })
-    })
+      } catch (err) {
+        fail(err)
+      }
+    }
+    const req = exchange.open(onResponse)
+    // Stays attached: `fail` is idempotent, so no late 'error' can escape.
+    req.on('error', fail)
+    signal.addEventListener('abort', onAbort, { once: true })
+    if (exchange.body !== undefined) req.write(exchange.body)
+    req.end()
   })
 }
 
@@ -448,201 +527,63 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
   url: URL,
   address: { address: string; family?: number },
   options: EgressRawHttp1Options<TTls>,
-  wireRelease: Http1WireRelease,
 ): Promise<EgressRawHttp1Response<TTls>> {
   host.warnIfEnvProxyEnabled()
   const { ks, tenantId } = host.resolveEgressKillSwitch(options)
-  ks.assertAllowed(tenantId)
-
-  const pinnedIp = stripBracketsAndZone(address.address)
-  if (!pinnedIp || isMetadataOrLinkLocalAddress(pinnedIp)) {
-    throw new EgressDeniedError(
-      'metadata_blocked',
-      `Egress address "${address.address}" is a link-local/cloud-metadata endpoint; never permitted.`,
-    )
-  }
-
-  const socketPath = options.socketPath
-  if (socketPath !== undefined && (url.protocol !== 'http:' || !isAbsolute(socketPath))) {
-    throw new EgressDeniedError(
-      'scheme_blocked',
-      'Unix-socket egress requires plain http: and an absolute socket path.',
-    )
-  }
-
-  const ksBound = bindEgressKillSwitchSignal(ks, options.signal, tenantId)
-  const signal = ksBound.signal
-
-  try {
-    return await new Promise<EgressRawHttp1Response<TTls>>((resolve, reject) => {
-      const isHttps = url.protocol === 'https:'
-      const port = urlDialPort(url)
-      const method = options.method ?? 'GET'
-      const readBody = options.readBody ?? false
-      const cap = Math.max(1, options.maxBodyBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
-      const headers: Record<string, string> = { ...(options.headers ?? {}) }
-      if (!Object.keys(headers).some(k => k.toLowerCase() === 'host')) {
-        headers.Host = url.host
-      }
-      const hostname = stripBracketsAndZone(url.hostname)
-
-      let finished = false
-      let activeDecoder: Duplex | null = null
-      let activeRes: IncomingMessage | null = null
-
-      const cleanupListeners = () => {
-        signal.removeEventListener('abort', onAbort)
-      }
-
-      const fail = (err: unknown) => {
-        if (finished) return
-        finished = true
-        cleanupListeners()
-        try {
-          activeDecoder?.destroy()
-        } catch {
-          /* ignore */
-        }
-        try {
-          activeRes?.destroy()
-        } catch {
-          /* ignore */
-        }
-        try {
-          req.destroy()
-        } catch {
-          /* ignore */
-        }
-        reject(err)
-      }
-
-      const onResponse = (res: IncomingMessage) => {
-        try {
-          activeRes = res
-          const tls =
-            options.extractTls && res.socket instanceof TLSSocket
-              ? options.extractTls(res.socket, hostname)
-              : undefined
-          const egressIp = socketEgressIp(res.socket) ?? null
-          const parsedHeaders = parseRawHeadersNullProto(res.rawHeaders)
-          const headerCustody = rawHeaderCustody(res.rawHeaders, parsedHeaders)
-          if (!readBody || method === 'HEAD') {
-            if (!finished) {
-              finished = true
-              cleanupListeners()
-              resolve({
-                status: res.statusCode ?? 0,
-                headers: parsedHeaders,
-                body: '',
-                bodyBytes: 0,
-                bodyTruncated: false,
-                rawBytes: Buffer.alloc(0),
-                ...headerCustody,
-                ...(tls !== undefined ? { tls } : {}),
-                ...(egressIp ? { egressIp } : {}),
-              })
+  const floor = { ks, tenantId, address: address.address, signal: options.signal }
+  return withEgressFloor(floor, async signal => {
+    const { socketPath, extractTls } = options
+    if (socketPath !== undefined && (url.protocol !== 'http:' || !isAbsolute(socketPath))) {
+      throw new EgressDeniedError(
+        'scheme_blocked',
+        'Unix-socket egress requires plain http: and an absolute socket path.',
+      )
+    }
+    const hostname = stripBracketsAndZone(url.hostname)
+    const family = address.family === 4 || address.family === 6 ? address.family : undefined
+    const method = options.method ?? 'GET'
+    const headers: Record<string, string> = { ...(options.headers ?? {}) }
+    if (!Object.keys(headers).some(k => k.toLowerCase() === 'host')) headers.Host = url.host
+    const request = {
+      ...(socketPath !== undefined
+        ? { socketPath }
+        : {
+            hostname: stripBracketsAndZone(address.address),
+            ...(family ? { family } : {}),
+            port: urlDialPort(url),
+          }),
+      path: rawWirePathOf(url) ?? `${url.pathname}${url.search}`,
+      method,
+      agent: false,
+      signal,
+      headers,
+    }
+    return exchangeHttp1<TTls>({
+      open: onResponse =>
+        url.protocol === 'https:'
+          ? host.httpsRequest(
+              {
+                ...request,
+                servername: !isIpLiteralHost(hostname) ? hostname : undefined,
+                rejectUnauthorized: options.rejectUnauthorized ?? true,
+              },
+              onResponse,
+            )
+          : host.httpRequest(request, onResponse),
+      method,
+      body: options.body,
+      signal,
+      abortReason: ({ reason }) => reason ?? new Error('HTTP/1.1 egress request aborted.'),
+      read:
+        (options.readBody ?? false)
+          ? {
+              kind: 'capture',
+              cap: Math.max(1, options.maxBodyBytes ?? DEFAULT_MAX_RESPONSE_BYTES),
+              wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null,
             }
-            res.destroy()
-            return
-          }
-
-          readCappedResponseBody({
-            wire: res,
-            exchange: { method, status: res.statusCode ?? 0 },
-            headers: parsedHeaders,
-            cap,
-            wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null,
-            label: 'HTTP/1.1 response',
-            isDone: () => finished,
-            wireComplete: () => res.complete,
-            cancelWire: () => res.destroy(),
-            trailers: () => res.trailers,
-            trackDecomp: decoder => {
-              activeDecoder = decoder ?? null
-            },
-            settle: read => {
-              finished = true
-              cleanupListeners()
-              resolve({
-                status: res.statusCode ?? 0,
-                ...read,
-                ...headerCustody,
-                ...(tls !== undefined ? { tls } : {}),
-                ...(egressIp ? { egressIp } : {}),
-              })
-            },
-            fail,
-          })
-        } catch (err) {
-          fail(err)
-        }
-      }
-
-      // Reject an already-aborted signal before `http.request` exists: Node would otherwise emit an
-      // async AbortError on a request with no 'error' listener (uncaughtException).
-      if (signal.aborted) {
-        finished = true
-        reject(signal.reason ?? new Error('HTTP/1.1 egress request aborted.'))
-        return
-      }
-      const family = address.family === 4 || address.family === 6 ? address.family : undefined
-      const requestPath = rawWirePathOf(url) ?? `${url.pathname}${url.search}`
-      const req = isHttps
-        ? host.httpsRequest(
-            {
-              hostname: pinnedIp,
-              ...(family ? { family } : {}),
-              servername: !isIpLiteralHost(hostname) ? hostname : undefined,
-              port,
-              path: requestPath,
-              method,
-              agent: false,
-              rejectUnauthorized: options.rejectUnauthorized ?? true,
-              signal,
-              headers,
-            },
-            onResponse,
-          )
-        : host.httpRequest(
-            {
-              ...(socketPath !== undefined
-                ? { socketPath }
-                : { hostname: pinnedIp, ...(family ? { family } : {}), port }),
-              path: requestPath,
-              method,
-              agent: false,
-              signal,
-              headers,
-            },
-            onResponse,
-          )
-
-      // `on` + attached before any abort/destroy path: fail() is idempotent, so no 'error' can escape.
-      req.on('error', err => fail(err))
-      const onAbort = () => {
-        fail(signal.reason ?? new Error('HTTP/1.1 egress request aborted.'))
-      }
-      if (signal.aborted) {
-        onAbort()
-        return
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-
-      switch (wireRelease.kind) {
-        case 'immediate':
-          if (options.body !== undefined) req.write(options.body)
-          req.end()
-          break
-        case 'race_barrier':
-          holdTailAtBarrier(req, options.body, wireRelease.slot, () => finished)
-          break
-        default:
-          assertNever(wireRelease, 'HTTP/1.1 wire release')
-      }
+          : { kind: 'skip' },
+      tlsOf: extractTls ? socket => extractTls(socket, hostname) : null,
+      label: 'HTTP/1.1 response',
     })
-  } catch (err) {
-    throw killSwitchAwareEgressError(ks, tenantId, ksBound.signal, err)
-  } finally {
-    ksBound.release()
-  }
+  })
 }

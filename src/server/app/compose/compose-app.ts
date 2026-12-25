@@ -38,6 +38,7 @@ export interface ExecutionServices {
   readonly browser: ScopedBrowser
   /** True when the browser was composed here, so `Execution.stop()` must close its Chromium pool + loopback proxy. */
   readonly ownsBrowser: boolean
+  readonly ownsBroker: boolean
   readonly backend: WorkerBackend
   readonly labRunner: LabRunner
   readonly ownsLabRunner: boolean
@@ -125,6 +126,7 @@ export function composeExecutionServices(
     // `storage` activates second-order canary scanning inside the browser context too.
     browser: overrides.browser ?? new ScopedBrowser(broker, { storage }),
     ownsBrowser: !overrides.browser,
+    ownsBroker: !overrides.broker,
     backend:
       overrides.backend ??
       new LinuxWorkerBackend({

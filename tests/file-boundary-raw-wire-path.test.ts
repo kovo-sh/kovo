@@ -21,7 +21,7 @@ import { after, before, test } from 'node:test'
 import { bindRawWirePath, rawWirePathOf } from '../src/server/boundary/egress/gateway-http1.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
-import { openProxyHttp1Route } from '../src/server/boundary/transport/transport-proxy-h1.ts'
+import { http1RouteOf } from '../src/server/boundary/transport/transport.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -227,24 +227,13 @@ test('H2 and proxied H1 wire writers preserve admission-bound rawPath without le
   assert.equal(h2Headers(derived, 'GET', {})[':path'], '/next')
 
   // Plain HTTP via HTTP proxy preserves rawPath in absolute-form request target.
-  const proxyRoute = await openProxyHttp1Route(
-    bound,
-    { address: '127.0.0.1', family: 4 },
-    AbortSignal.timeout(5_000),
-    { protocol: 'http:', host: '127.0.0.1', port: 3128 },
-    { rejectUnauthorized: true, mtls: undefined },
-    {},
-  )
+  const viaProxy = { proxy: { protocol: 'http:', host: '127.0.0.1', port: 3128 } } as const
+  const proxyRoute = http1RouteOf(bound, { address: '127.0.0.1' }, viaProxy)
+  assert.ok(proxyRoute.kind === 'forward_proxy')
   assert.equal(proxyRoute.requestPath, `${origin}${raw}`)
 
-  const unboundRoute = await openProxyHttp1Route(
-    baseUrl,
-    { address: '127.0.0.1', family: 4 },
-    AbortSignal.timeout(5_000),
-    { protocol: 'http:', host: '127.0.0.1', port: 3128 },
-    { rejectUnauthorized: true, mtls: undefined },
-    {},
-  )
+  const unboundRoute = http1RouteOf(baseUrl, { address: '127.0.0.1' }, viaProxy)
+  assert.ok(unboundRoute.kind === 'forward_proxy')
   assert.equal(unboundRoute.requestPath, baseUrl.href)
 
   // bindRawWirePath itself rejects invalid wire paths defensively.

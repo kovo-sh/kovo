@@ -9,9 +9,8 @@
  * must ride a `round_lease` (`burst_not_quiesced`, checked before any send) and every answered arm must be free of
  * `5xx` / `429` jitter (`burst_arm_unstable`). PGT-E4: the release takes one host order tick strictly before any arm's
  * send stamp, recorded per round with the barrier's recorded arms (`burstReleasesOf`), so a causal race producer cites
- * a host-attested barrier (never a model claim). The socket-level last-byte H1 barrier (`executeSynchronizedBurst`)
- * needs the broker send seam and is not on this path yet. Two arms never carry one persona's valid step-up code: it is
- * good for one request, so the second arm would have to leave a time step later.
+ * a host-attested barrier (never a model claim). Two arms never carry one persona's valid step-up code: it is good
+ * for one request, so the second arm would have to leave a time step later.
  */
 import { TARGET_LOAD_POLICY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
 import type { ProveHostCore } from './prove-host-core.ts'

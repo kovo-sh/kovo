@@ -542,6 +542,7 @@ async function performStop(ctx: ExecutionContext) {
     await Promise.allSettled(labRunIds.map(runId => stopRunLabTarget(ctx, runId)))
   }
   await ctx.canaryBroker.stopListener().catch(() => undefined)
+  if (ctx.ownsBroker) ctx.broker.closeTransport()
   const releaseGuard = ctx.releaseRejectionGuard
   ctx.releaseRejectionGuard = null
   try {

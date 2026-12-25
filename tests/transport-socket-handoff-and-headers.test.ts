@@ -12,12 +12,12 @@ import type { Server, Socket } from 'node:net'
 import { test } from 'node:test'
 import {
   httpProxyTunnel,
-  openStream,
+  openPinnedWireStream,
   socks5Tunnel,
   SocketReader,
-} from '../src/server/boundary/transport/transport-socket.ts'
-import { buildH2RequestHeaders, h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
-import { buildProxyHttp1Headers } from '../src/server/boundary/transport/transport-proxy-h1.ts'
+} from '../src/server/boundary/egress/wire-stream.ts'
+import { h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
+import { finalizeRequestHead } from '../src/server/boundary/transport/transport-config.ts'
 import { resolveTransportConfig } from '../src/server/boundary/transport/transport.ts'
 import type { EgressProxy } from '../src/server/boundary/transport/transport-config.ts'
 
@@ -139,16 +139,18 @@ test('SOCKS5 method refusal destroys the proxy socket', async t => {
   await lb.closed[0]
 })
 
-test('openStream releases the proxy connection when the CONNECT deadline aborts', async t => {
+test('openPinnedWireStream releases the proxy connection when the CONNECT deadline aborts', async t => {
   // Silent proxy: drains the CONNECT request but never answers it.
   const lb = await loopback(socket => socket.resume())
   t.after(() => stop(lb))
   const controller = new AbortController()
   setTimeout(() => controller.abort(new Error('deadline')), 50)
   await assert.rejects(
-    openStream(new URL('https://t.test/'), { address: '127.0.0.1', family: 4 }, controller.signal, {
+    openPinnedWireStream(new URL('https://t.test/'), { address: '127.0.0.1' }, controller.signal, {
       rejectUnauthorized: true,
       proxy: proxyAt('http:', lb.port),
+      mtls: null,
+      alpn: null,
     }),
     /deadline/,
   )
@@ -160,14 +162,14 @@ test('display-case authorized headers do not collide with lowercase defaults (h2
   const config = resolveTransportConfig({
     KOVO_AUTHORIZED_HEADERS: JSON.stringify({ Accept: 'application/xml', 'Accept-Language': 'en' }),
   })
-  const h2 = buildH2RequestHeaders(config, { headers: {} })
+  const h2 = finalizeRequestHead(config, {})
   assert.equal(h2.accept, 'application/xml')
   assert.equal(h2['accept-language'], 'en')
   assert.equal(h2.Accept, undefined)
   const wire = h2Headers(new URL('https://t.test/x'), 'GET', h2)
   assert.equal(wire.accept, 'application/xml')
 
-  const h1 = buildProxyHttp1Headers(config, { headers: { accept: 'text/plain' } })
+  const h1 = finalizeRequestHead(config, { accept: 'text/plain' })
   const acceptKeys = Object.keys(h1).filter(k => k.toLowerCase() === 'accept')
   assert.deepEqual(acceptKeys, ['accept'])
   assert.equal(h1.accept, 'text/plain', 'caller header still wins over the profile gap fill')

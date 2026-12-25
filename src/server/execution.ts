@@ -11,14 +11,12 @@ import {
 import {
   RequestBroker,
   type Grant,
-  type RawHttpResponse,
 } from './boundary/transport/broker.ts'
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
 import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
 import { request as httpRequest } from 'node:http'
-import { parseRawHeadersNullProto } from './boundary/egress/gateway.ts'
-import { rawHeaderCustody, readCappedResponseBody } from './boundary/egress/gateway-http1.ts'
-import type { ResponseWireCustody } from './boundary/egress/gateway-types.ts'
+import { exchangeHttp1 } from './boundary/egress/gateway-http1.ts'
+import { wireAbortReason } from './boundary/egress/wire-stream.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
@@ -135,50 +133,6 @@ import {
 } from './orchestration/execution-patch-workflow.ts'
 type CoordinatorTask = ExecCoordinatorTask
 
-/** One loopback fixture exchange read by the shared lossless capped reader (identical body + header custody to live). */
-function dialFixture(
-  fixture: URL, signal: AbortSignal,
-  o: {
-    method: string; headers: Record<string, string>; body: string | undefined; readBody: boolean
-    cap: number; wholeBodyMaxBytes: number | null
-  },
-): Promise<RawHttpResponse & ResponseWireCustody> {
-  return new Promise((resolve, reject) => {
-    let done = false
-    const fail = (err: unknown) => {
-      if (done) return
-      done = true
-      req.destroy()
-      reject(err)
-    }
-    const req = httpRequest(fixture, { method: o.method, headers: o.headers, signal, agent: false }, res => {
-      try {
-        const headers = parseRawHeadersNullProto(res.rawHeaders)
-        const base = { status: res.statusCode ?? 0, ...rawHeaderCustody(res.rawHeaders, headers) }
-        if (!o.readBody || o.method === 'HEAD') {
-          done = true
-          resolve({ ...base, headers, body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0, bodyTruncated: false })
-          res.destroy()
-          return
-        }
-        readCappedResponseBody({
-          wire: res, exchange: { method: o.method, status: base.status },
-          headers, cap: o.cap, wholeBodyMaxBytes: o.wholeBodyMaxBytes, label: 'Fixture HTTP/1.1 response', isDone: () => done,
-          wireComplete: () => res.complete, cancelWire: () => res.destroy(), trailers: () => res.trailers, fail,
-          settle: read => {
-            done = true
-            resolve({ ...base, ...read })
-          },
-        })
-      } catch (err) {
-        fail(err)
-      }
-    })
-    req.on('error', fail)
-    req.end(o.body)
-  })
-}
-
 export function createBroker(options: {
   storage: SecondOrderStore
   canaryBroker: CanaryBroker
@@ -209,10 +163,16 @@ export function createBroker(options: {
       )
       headers['x-kovo-fixture-target'] = url.href
       if (options?.body !== undefined) headers['content-length'] = String(Buffer.byteLength(options.body))
-      return dialFixture(fixture, signal, {
-        method: (options?.method ?? 'GET').toUpperCase(), headers, body: options?.body,
-        readBody: options?.readBody !== false, cap: options?.maxBodyBytes ?? defaultMaxBodyBytes,
-        wholeBodyMaxBytes: options?.wholeBodyMaxBytes ?? null,
+      const method = (options?.method ?? 'GET').toUpperCase()
+      return exchangeHttp1({
+        open: onResponse => httpRequest(fixture, { method, headers, signal, agent: false }, onResponse),
+        method, body: options?.body, signal, abortReason: wireAbortReason, tlsOf: null, label: 'Fixture HTTP/1.1 response',
+        read: options?.readBody === false
+          ? { kind: 'skip' }
+          : {
+              kind: 'capture', cap: options?.maxBodyBytes ?? defaultMaxBodyBytes,
+              wholeBodyMaxBytes: options?.wholeBodyMaxBytes ?? null,
+            },
       })
     },
   })
@@ -271,6 +231,8 @@ export class Execution {
   readonly browser: ScopedBrowser
   /** True when this engine created `browser` itself, so `stop()` must close its Chromium pool + loopback proxy. */
   readonly ownsBrowser: boolean
+  /** True when this engine created `broker` itself, so `stop()` must close its pooled HTTP/2 sessions. */
+  readonly ownsBroker: boolean
   readonly canaryBroker: CanaryBroker
   readonly backend: WorkerBackend
   readonly personaAuth: PersonaAuthManager
@@ -378,6 +340,7 @@ export class Execution {
     this.broker = services.broker
     this.personaCustody = new ExecutionPersonaCustody(services.broker, services.personaAuth.sessions)
     this.ownsBrowser = services.ownsBrowser
+    this.ownsBroker = services.ownsBroker
     this.browser = services.browser
     this.backend = services.backend
     this.ownsLabRunner = services.ownsLabRunner

@@ -8,7 +8,7 @@ import {
   isLocalLabRedirectTargetOrigin,
 } from '../src/server/boundary/transport/approval-judge-stages.ts'
 import { isPrivateOrInternalHost } from '../src/server/boundary/transport/canary-broker-listeners.ts'
-import { httpProxyTunnel, socks5Tunnel } from '../src/server/boundary/transport/transport-socket.ts'
+import { httpProxyTunnel, socks5Tunnel } from '../src/server/boundary/egress/wire-stream.ts'
 import { classifyTargetClass } from '../src/server/target-load-policy.ts'
 
 // host | auto-approval | redirect containment | canary address class | target class (allowLocalLab)

@@ -4,6 +4,7 @@
  * {@link WireBodyCapture}. Every way a body can end short (cap, stream budget, unknown coding, corrupt coding) is its own
  * arm; a wire failure (abort, reset, premature close) rejects through `fail` and is never a capture.
  * A charset mislabeled as a coding (`utf-8`) names no transform, so its body reads as sent.
+ * {@link openPullWireReadableStream} is the same body for `fetch`-shaped callers, who take the bytes as they arrive.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { Duplex } from 'node:stream'
@@ -14,9 +15,11 @@ import {
   ContentDecodeError,
   responseBodyDecoding,
   settledBodyHeaders,
+  unsupportedContentEncodingError,
 } from './gateway-headers.ts'
 import type { ResponseBodyDecoding } from './gateway-headers.ts'
 import { readBoundedStreamBody, streamBodyCodecOf } from './gateway-sse.ts'
+import { EgressDeniedError } from './gateway-types.ts'
 
 /** Wire + settle-once hooks for {@link readWireBody}; the caller owns settlement state. */
 export interface WireBodyRead {
@@ -167,5 +170,90 @@ function readFiniteBody(read: WireBodyRead, decoding: ResponseBodyDecoding): voi
   wire.once('close', () => {
     if (!cancelled && !read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
     else if (cancelled) finish()
+  })
+}
+
+/** One response body to hand to a `fetch`-shaped caller as a stream; the opener owns its request. */
+export interface PullWireRead {
+  readonly wire: NodeJS.ReadableStream
+  readonly decoding: ResponseBodyDecoding
+  readonly maxBytes: number
+  /** Aborting it fails the stream with its reason. */
+  readonly signal: AbortSignal
+  /** Transport label used in the limit / abort / premature-close errors. */
+  readonly label: string
+  readonly wireComplete: () => boolean
+  readonly cancelWire: () => void
+  /** Runs exactly once, when the body ended, failed or was cancelled. */
+  readonly release: () => void
+}
+
+/**
+ * The decoded body as a pull-driven `ReadableStream`: the wire is read only while the consumer keeps up. A body past
+ * `maxBytes`, in an unknown coding, corrupt or cut short errors the stream; it never ends early as if it were whole.
+ */
+export function openPullWireReadableStream(read: PullWireRead): ReadableStream<Uint8Array> {
+  const { wire, decoding, maxBytes, signal, label } = read
+  const decoder = decoding.kind === 'decoded' ? decoding.decoder : undefined
+  const source: NodeJS.ReadableStream = decoder ?? wire
+  let done = false
+  let total = 0
+  let onAbort = () => {}
+  const settle = (): boolean => {
+    if (done) return false
+    done = true
+    signal.removeEventListener('abort', onAbort)
+    read.release()
+    return true
+  }
+  const stopWire = () => {
+    decoder?.destroy()
+    read.cancelWire()
+  }
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const fail = (err: unknown) => {
+        if (!settle()) return
+        controller.error(err)
+        stopWire()
+      }
+      onAbort = () =>
+        fail(signal.reason instanceof Error ? signal.reason : new Error(`${label} aborted.`))
+      source.on('error', fail)
+      if (source !== wire) wire.on('error', fail)
+      if (signal.aborted) return onAbort()
+      signal.addEventListener('abort', onAbort, { once: true })
+      if (decoding.kind === 'decoded') decoding.pipeFrom(wire, fail)
+      source.on('data', (chunk: Buffer) => {
+        if (done) return
+        if (decoding.kind === 'unsupported') {
+          return fail(unsupportedContentEncodingError(decoding.contentEncoding))
+        }
+        total += chunk.byteLength
+        if (total > maxBytes) {
+          return fail(
+            new EgressDeniedError(
+              'response_too_large',
+              `${label} exceeded the ${maxBytes}-byte size limit.`,
+            ),
+          )
+        }
+        controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+        if ((controller.desiredSize ?? 0) <= 0) source.pause()
+      })
+      source.once('end', () => {
+        if (settle()) controller.close()
+      })
+      wire.once('aborted', () => fail(new Error(`${label} aborted mid-body.`)))
+      wire.once('close', () => {
+        if (!read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
+      })
+    },
+    pull() {
+      source.resume()
+    },
+    cancel() {
+      if (settle()) stopWire()
+    },
   })
 }

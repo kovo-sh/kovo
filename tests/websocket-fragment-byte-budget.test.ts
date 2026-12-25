@@ -148,3 +148,28 @@ test(
     assert.equal(result.captureTruncated, false)
   },
 )
+
+test('a large frame delivered in many small chunks reassembles byte for byte', TEST_OPTS, async t => {
+  const payload = Buffer.from(Array.from({ length: 40_000 }, (_, i) => 97 + (i % 26)))
+  const wire = Buffer.concat([
+    serverFrame(0x1, true, payload),
+    serverFrame(0x1, true, Buffer.from('next')),
+  ])
+  const { url } = await startServer(t, socket => {
+    socket.setNoDelay(true)
+    let at = 0
+    const pump = (): void => {
+      if (socket.destroyed || at >= wire.length) return
+      socket.write(wire.subarray(at, (at += 997)))
+      setImmediate(pump)
+    }
+    pump()
+  })
+  const options = { ...wireOptions, maxFrames: 2 }
+  const result = await defaultWsTransport(url, LOOPBACK, new AbortController().signal, options)
+  assert.equal(result.error, null)
+  assert.deepEqual(
+    result.frames.map(f => f.rawBytes.toString()),
+    [payload.toString(), 'next'],
+  )
+})

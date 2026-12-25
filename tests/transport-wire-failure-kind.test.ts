@@ -9,12 +9,14 @@ import {
   awaitH2Connect,
   H2UnavailableError,
   isH2ProtocolFailure,
+} from '../src/server/boundary/transport/transport-h2.ts'
+import type { WireFailureKind } from '../src/server/boundary/egress/wire-stream.ts'
+import {
+  connectTcp,
   stampWireFailure,
   wireAbortReason,
   wireFailureOf,
-} from '../src/server/boundary/transport/transport-h2.ts'
-import type { WireFailureKind } from '../src/server/boundary/transport/transport-h2.ts'
-import { connectTcp } from '../src/server/boundary/transport/transport-socket.ts'
+} from '../src/server/boundary/egress/wire-stream.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
 const stamped = (kind: WireFailureKind) => stampWireFailure(new Error('opaque'), kind)
@@ -55,6 +57,7 @@ describe('typed WireFailureKind replaces prose timeout / H2 regexes', () => {
       'send seam counts deadline aborts',
     )
     assert.equal(isTimeoutError(stamped('h2_unavailable')), false)
+    assert.equal(isTimeoutError(stamped('h2_stream_closed_before_headers')), false)
     assert.equal(isH2ProtocolFailure(stamped('h2_unavailable')), true)
   })
 
@@ -76,7 +79,7 @@ describe('typed WireFailureKind replaces prose timeout / H2 regexes', () => {
   })
 
   test('H2UnavailableError and closed h2 codes classify; prefix-only codes do not', () => {
-    const err = new H2UnavailableError('x', true)
+    const err = new H2UnavailableError('x')
     assert.equal(wireFailureOf(err), 'h2_unavailable')
     assert.equal(isH2ProtocolFailure(err), true)
     assert.equal(

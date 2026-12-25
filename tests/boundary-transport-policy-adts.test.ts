@@ -1,7 +1,7 @@
 /**
  * Boundary request-shape readers take the shared case-insensitive `HeaderBag` plane: an absent (`null`) bag reads
  * exactly like an omitted one, display-case names classify like lowercase ones, and the proxied HTTP/1.1 route adds
- * nothing beyond its closed `proxy-authorization` slot.
+ * nothing beyond `Host` and `proxy-authorization`.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -22,11 +22,31 @@ import {
 } from '../src/server/boundary/transport/request-admission-mutation.ts'
 import { h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
 import {
-  buildProxyHttp1Headers,
-  openProxyHttp1Route,
-} from '../src/server/boundary/transport/transport-proxy-h1.ts'
-import { TransportConfigError } from '../src/server/boundary/transport/transport-config.ts'
-import { resolveTransportConfig } from '../src/server/boundary/transport/transport.ts'
+  finalizeRequestHead,
+  type EgressProxy,
+  TransportConfigError,
+} from '../src/server/boundary/transport/transport-config.ts'
+import {
+  createHttpTransport,
+  resolveTransportConfig,
+} from '../src/server/boundary/transport/transport.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+
+/** One GET through `proxy`; the direct dial must never be reached when a proxy is configured. */
+async function getVia(proxy: EgressProxy, target: string): Promise<number> {
+  const transport = createHttpTransport(
+    resolveTransportConfig({}, { proxy }),
+    async () => assert.fail('a proxied request reached the direct dial'),
+    liveHostRuntime,
+  )
+  try {
+    const signal = AbortSignal.timeout(5_000)
+    const res = await transport(new URL(target), { address: '127.0.0.1', family: 4 }, signal, {})
+    return res.status
+  } finally {
+    transport.close()
+  }
+}
 
 const JSON_RPC_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'items.remove', params: {} })
 
@@ -93,24 +113,34 @@ describe('transport header blocks', () => {
   })
 
   test('proxied HTTP/1.1 headers fill defaults from an absent caller bag', () => {
-    const headers = buildProxyHttp1Headers(resolveTransportConfig({}), { headers: null })
+    const headers = finalizeRequestHead(resolveTransportConfig({}), null)
     assert.equal(typeof headers['user-agent'], 'string')
     assert.equal(headers['content-length'], undefined)
   })
 
-  test('a plain-HTTP proxy route writes only Host and the proxy-authorization slot', async () => {
-    const headers: { host?: string } = {}
-    const route = await openProxyHttp1Route(
-      new URL('http://target.test:8080/x'),
-      { address: '127.0.0.1', family: 4 },
-      AbortSignal.timeout(5_000),
-      { protocol: 'http:', host: '127.0.0.1', port: 3128, authorization: 'Basic dTpw' },
-      { rejectUnauthorized: true, mtls: undefined },
-      headers,
-    )
-    assert.deepEqual(headers, { host: 'target.test:8080' })
-    assert.deepEqual(Object.keys(route.extraHeaders), ['proxy-authorization'])
-    assert.equal(route.socket, undefined)
+  test('a plain-HTTP proxy gets an absolute-form request naming Host and Proxy-Authorization', async t => {
+    const seen: { url?: string; host?: string; auth?: string }[] = []
+    const server = createServer((req, res) => {
+      seen.push({
+        url: req.url,
+        host: req.headers.host,
+        auth: req.headers['proxy-authorization'],
+      })
+      res.end()
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    const { port } = server.address() as AddressInfo
+    const proxy = { protocol: 'http:', host: '127.0.0.1', port } as const
+    const target = 'http://target.test:8080/x'
+    assert.equal(await getVia({ ...proxy, authorization: 'Basic dTpw' }, target), 200)
+    assert.equal(await getVia(proxy, target), 200)
+    const url = 'http://127.0.0.1:8080/x'
+    assert.deepEqual(seen, [
+      { url, host: 'target.test:8080', auth: 'Basic dTpw' },
+      { url, host: 'target.test:8080', auth: undefined },
+    ])
   })
 })
 
@@ -130,13 +160,9 @@ describe('proxied HTTP/1.1 route over an https: egress proxy', () => {
     const { port } = server.address() as AddressInfo
     try {
       await assert.rejects(
-        openProxyHttp1Route(
-          new URL('https://target.test/x'),
-          { address: '127.0.0.1', family: 4 },
-          AbortSignal.timeout(5_000),
+        getVia(
           { protocol: 'https:', host: '127.0.0.1', port, authorization: 'Basic c2VjcmV0OnB3' },
-          { rejectUnauthorized: true, mtls: undefined },
-          {},
+          'https://target.test/x',
         ),
       )
     } finally {
@@ -163,13 +189,9 @@ describe('proxied HTTP/1.1 route over an https: egress proxy', () => {
     const { port } = server.address() as AddressInfo
     try {
       await assert.rejects(
-        openProxyHttp1Route(
-          new URL('http://target.test/x'),
-          { address: '127.0.0.1', family: 4 },
-          AbortSignal.timeout(5_000),
+        getVia(
           { protocol: 'https:', host: '127.0.0.1', port, authorization: 'Basic c2VjcmV0OnB3' },
-          { rejectUnauthorized: true, mtls: undefined },
-          {},
+          'http://target.test/x',
         ),
         TransportConfigError,
       )
