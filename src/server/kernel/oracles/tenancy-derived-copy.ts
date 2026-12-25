@@ -39,6 +39,7 @@ import { findObjectById } from '../support/tenancy-record-id-keys.ts'
 import { bodyNamesId, responseBodyPlane, type BodyNaming } from '../support/response-body-names.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { namesHandle } from '../support/first-sight.ts'
+import { canaryByteView } from '../support/canary-bytes.ts'
 import { isDecimalIntKey } from '../support/carries-token.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -81,7 +82,12 @@ import {
   originQuiesceReject,
 } from '../support/tenancy-window-soundness.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { exchangeAuthorities, exchangeTouch, mentions } from '../support/tenancy-wire-primitives.ts'
+import {
+  asciiDecodings,
+  exchangeAuthorities,
+  exchangeTouch,
+  mentions,
+} from '../support/tenancy-wire-primitives.ts'
 
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
@@ -110,11 +116,54 @@ const mayNameIdToken = (root: unknown, id: string): BodyNaming => {
   )
   return walk.kind !== 'complete' ? 'unknown' : hit ? 'names' : 'absent'
 }
+// @syntactic-regex: rfc RFC 4648 — a letter outside the base16 alphabet (section 8): a run holding one is no hex run
+const hasNonHexLetter = (r: string): boolean => /[g-z]/.test(r)
+// @syntactic-regex: lexer `namesHandle` — the letter (then optional zero padding) a compound's trailing id follows
+const endsInLetter = (r: string): boolean => /[a-z]0*$/.test(r)
+// @syntactic-regex: lexer `carriesNumeral` — a whole decimal digit run
+const isDigitRun = (r: string): boolean => /^[0-9]+$/.test(r)
+// @syntactic-regex: rfc RFC 4648 — runs of the symbols base16, base64 and base64url share
+const alnumRuns = (t: string): readonly string[] => t.match(/[a-z0-9]+/gi) ?? []
+// @syntactic-regex: rfc RFC 4648 — base64 alphabet runs (section 4)
+const base64Runs = (t: string): readonly string[] => t.match(/[a-z0-9+/]+/gi) ?? []
+// @syntactic-regex: rfc RFC 4648 — base64url alphabet runs (section 5)
+const base64urlRuns = (t: string): readonly string[] => t.match(/[a-z0-9_-]+/gi) ?? []
+/**
+ * {@link namesHandle}, or the id closing a digit-led compound (`2col7`, `3tpl07`). An all-hex run (`5dbd7`: a hash, the seed's
+ * own tail) and a longer number stay unnamed.
+ */
+const namesCompound = (hay: string, id: string): boolean =>
+  namesHandle(hay, id) ||
+  alnumRuns(hay).some(
+    r => r.endsWith(id) && hasNonHexLetter(r) && endsInLetter(r.slice(0, -id.length)),
+  )
+/**
+ * The texts the base64(url) / hex runs of `t` spell (`VGVtcGxhdGU6Nw==` -> `Template:7`), NULs dropped (UTF-16). A run is
+ * alphanumeric, or also takes its alphabet's two symbols (`/nodes/<b64>`, `tpl_<b64>`). Only a run that is the canonical
+ * encoding of UTF-8 text decodes, so prose and random tokens spell nothing; an all-digit run is a number, never hex.
+ */
+const encodedTexts = (t: string): string[] => {
+  const runs = [t, ...(asciiDecodings(t) ?? [])].flatMap(d =>
+    [alnumRuns, base64Runs, base64urlRuns].flatMap(runsOf => runsOf(d)),
+  )
+  return [...new Set(runs)]
+    .filter(r => !isDigitRun(r))
+    .flatMap(r =>
+      (['base64url', 'hex'] as const).flatMap(enc => {
+        const spelled =
+          enc === 'hex' ? r.toLowerCase() : r.replaceAll('+', '-').replaceAll('/', '_')
+        const text = Buffer.from(r, enc).toString('utf8')
+        return Buffer.from(text).toString(enc) === spelled ? [text.replaceAll('\0', '')] : []
+      }),
+    )
+}
 /**
  * R5B-12 (veto polarity): {@link bodyNamesId} where a decimal id on a body the graph never decoded (HTML, JSON past the
- * parse ceiling) is read as a handle ({@link namesHandle}: `/templates/9`, `data-id="9"`, `[1,2,9]`, never `© 2029` or
- * `19px`) through the shared `mentions` custody: raw or one ASCII escape layer decoded (a nested layer names it: fail
- * closed), `f`'s own host authority blanked (the origin plane names no object). Any other id or plane: `bodyNamesId`.
+ * parse ceiling) is read as a handle ({@link namesCompound}: `/templates/9`, `data-id="9"`, `[1,2,9]`, never `© 2029` or
+ * `19px`), `f`'s own host authority blanked (the origin plane names no object). R3-05 P0 e313416282: the handle is read
+ * over every view the substring reading had: the shared canary byte view (escapes of any code point, semicolon-less
+ * references, NFKC), the same without NULs (UTF-16) and the {@link encodedTexts} (global node ids). A nested escape layer
+ * names it (`mentions`, fail closed). Any other id or plane: `bodyNamesId`.
  */
 function bodyNamesHandle(
   v: FactCustodyView,
@@ -124,7 +173,12 @@ function bodyNamesHandle(
 ): BodyNaming {
   const p = responseBodyPlane(v, f)
   if (p.kind !== 'text' || !isDecimalIntKey(id)) return bodyNamesId(v, f, id, jsonNames)
-  return mentions([p.text], id, namesHandle, exchangeAuthorities(f)) ? 'names' : 'absent'
+  const bare = p.text.replaceAll('\0', ''),
+    views = [...new Set([p.text, bare])].map(canaryByteView)
+  return mentions(views, id, namesCompound, exchangeAuthorities(f)) ||
+    encodedTexts(bare).some(t => namesCompound(t.toLowerCase(), id))
+    ? 'names'
+    : 'absent'
 }
 /** A static path word (`edit`: a letter, then letters, `_` or `-`; the `%`-free pathname is ASCII): never an id. */
 const isStaticSegment = (s: string): boolean =>
