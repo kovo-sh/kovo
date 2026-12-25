@@ -2,6 +2,7 @@
  * Shared Playwright `KovoPage` / `KovoLocator` sandbox wrapper (`layer: verify`, extracted from
  * `prove-playwright-page.ts` so `user.newPage()` and `kovo.crossSite().newPage()` share ONE wrapper without dual paths).
  */
+import { NO_LIVE_LEASE } from '../../boundary/browser/scoped-browser-live-attest.ts'
 import { createHash } from 'node:crypto'
 import { isRegExp } from 'node:util/types'
 import type { ObservedDialog } from '../../boundary/browser/scoped-browser-attestor.ts'
@@ -137,6 +138,7 @@ export function crossSiteActionCustody(): LiveNavCustody {
     submitResponses: () => [],
     actions: () => [...actions],
     recordAction: (action: string) => void actions.push(action),
+    execWitness: () => NO_LIVE_LEASE,
   })
 }
 
