@@ -4,6 +4,7 @@
  *   - clean twins of `protocol_state`, `field_scope_rls` and `file_boundary` reject with the kernel's own code and count
  *     `kis.host_gap.kernel_sealed` once, `kis.host_gap.captured` never; their verdict still links no capsule;
  *   - their vulnerable twins still confirm;
+ *   - a rejected `timing_dose` and `terminal` round is a kernel verdict the same way;
  *   - a round the host rejected before any kernel ran is still sealed once.
  */
 import assert from 'node:assert/strict'
@@ -205,6 +206,29 @@ const CASES: readonly (Claim & { readonly cleanReason: string })[] = [
   },
 ]
 
+/** Families whose clean round alone is pinned here (their confirming twins live in their own settlement suites). */
+const REJECTED: readonly (Claim & { readonly family: string })[] = [
+  {
+    family: 'timing_dose',
+    oracle: 'timing_dose',
+    mode: 'pg_sleep',
+    script: `
+      const read = notes => kovo.http('alice', at('/docs?notes=') + encodeURIComponent(notes))
+      kovo.bind({ control: await read('abc') })
+      kovo.bind({ probe: await read('abc ' + kovo.mint('timingDose', { unitSeconds: 0.05 })) })`,
+  },
+  {
+    family: 'terminal',
+    oracle: 'auth_bypass',
+    mode: 'client_supplied_identity',
+    script: `
+      await kovo.diff({
+        control: () => kovo.http('anonymous', at('/me')),
+        probe: () => kovo.http('anonymous', at('/me'), { headers: { 'x-user-id': 'alice' } }),
+      })`,
+  },
+]
+
 describe('codec-less kernel evaluations over the production seam', () => {
   for (const c of CASES) {
     it(`${c.oracle}: the clean twin is a kernel verdict, never a host gap`, async () => {
@@ -224,6 +248,18 @@ describe('codec-less kernel evaluations over the production seam', () => {
       const vuln = await prove('vuln', c)
       assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
       assert.equal(vuln.gaps.length, 0)
+    })
+  }
+
+  for (const c of REJECTED) {
+    it(`${c.family}: a kernel-rejected round is never a host gap`, async () => {
+      const run = await prove('clean', c)
+      assert.equal(run.out.confirmed, false, 'a clean twin never confirms')
+      assert.equal(run.counters[`kis.direct.${c.family}_evaluated`], 1, JSON.stringify(run.out))
+      assert.equal(run.counters['kis.host_gap.kernel_sealed'], 1)
+      assert.equal(run.counters['kis.host_gap.captured'] ?? 0, 0)
+      assert.equal(run.gaps.length, 0)
+      assert.ok(run.linkage.includes('no_snapshot_for_probe'), 'no capsule is ever claimed')
     })
   }
 
