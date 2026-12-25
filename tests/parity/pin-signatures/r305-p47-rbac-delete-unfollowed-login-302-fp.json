@@ -1,0 +1,4 @@
+{
+  "id": "r305-p47-rbac-delete-unfollowed-login-302-fp",
+  "signature": "intra_tenant_rbac_bfla/missing_anon_denied_control"
+}

@@ -43,7 +43,12 @@ import {
   verifyPrivilegedControl,
 } from '../support/rbac-priv-control.ts'
 import { sealedRequestBody } from './tenancy-location-id.ts'
-import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
+import {
+  anonArmOf,
+  anonIdentityOf,
+  isAnonReplayRefused,
+} from '../support/anon-replay-refusal.ts'
+import { followedLoginBounce } from '../support/followed-login-bounce.ts'
 import {
   isAnonExchange,
   normStr,
@@ -129,12 +134,28 @@ const readsProbeTarget = (f: FactExchange, probeFact: FactExchange): boolean =>
   f.exchangeId !== probeFact.exchangeId &&
   sameTargetExceptValue(factPlanes(probeFact), factPlanes(f), TARGET_READBACK)
 /**
+ * P47: the anon arm's redirect is a wire-proven followed login bounce: `followedLoginBounce`'s redirect, divergence and
+ * credential-gate legs all hold, and every landing it names was sent after the redirect completed (sealed host order).
+ * An unfollowed redirect, whatever its `Location` spells, proves nothing here.
+ */
+function provenFollowedBounce(view: View, graph: EvidenceFactGraph, aFact: FactExchange): boolean {
+  const b = followedLoginBounce(
+    aFact,
+    graph,
+    g =>
+      anonIdentityOf({ labelledAnon: g.isAnonymous, fingerprint: null, fact: g }) !==
+      'credentialed',
+  )
+  return b.kind === 'bounce' && b.landingIds.every(id => orderedIds(view, aFact.exchangeId, id))
+}
+/**
  * C84-W1 (E3): the legacy denied-control reading of an anon arm, minus a denial that is `410` (`gone`) or an edge
  * challenge off the probe's response media type (`edge_challenge_not_authz`: never an authorization answer, even when
  * `markerSwapControl` or header drift keeps `assessBoundDenialControl` from reaching media-type parity). An unsealable
  * pair or an anon arm whose own sealed outcome does not fold never credits a denial.
  */
 function sealedAnonDenied(
+  view: View,
   graph: EvidenceFactGraph,
   anon: Ex,
   aFact: FactExchange,
@@ -182,8 +203,9 @@ function sealedAnonDenied(
   // S1-RK5: a bodyless `204` states no media type, so ANY typed anon denial (a `401` too) must match its sealed
   // same-operation and same-target `2xx` references' (none stating one: `''`): an HTML edge challenge mismatches, as do
   // references that disagree, and a typed denial with no reference fails closed. An untyped denial (no `Content-Type`,
-  // e.g. a bare `303` sign-in bounce) states no media type to mismatch.
-  const typed204 = bodyless && am !== ''
+  // e.g. a bare `303` sign-in bounce) states no media type to mismatch. P47: neither does a wire-proven followed login
+  // bounce: its own media type labels the redirect stub, and the followed credential gate is the denial.
+  const typed204 = bodyless && am !== '' && !provenFollowedBounce(view, graph, aFact)
   if ((wireForbiddenOrNotFound || typed204) && (am === null || pm === null || am !== pm))
     return false
   return true
@@ -429,7 +451,7 @@ export function verifyRbacControls(
       !anonControlId &&
       bindEvidence([operationRequirement(probeFact, aFact)]).bound && // C-BIND-2 decoded operation
       (anonControlOnTarget(view, aFact, probeFact) || twin(aFact)) &&
-      sealedAnonDenied(graph, anon, aFact, probeFact) &&
+      sealedAnonDenied(view, graph, anon, aFact, probeFact) &&
       anonControlSeqOk(anon)
     )
       anonControlId = anon.exchangeId
