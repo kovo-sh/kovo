@@ -439,8 +439,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   if (norm(sup.actorPersona) === norm(probe.actorPersona) || sup.actorTenant !== tenant)
     return { kind: 'not_applicable', reason: 'pair_unbound' }
   const scopes = asymmetricScopes(i.exchanges, probe, sup.actorPersona, tenant)
-  if (scopes.length === 0)
-    return { kind: 'not_applicable', reason: 'no_asymmetric_scoped_witness' }
+  if (scopes.length === 0) return { kind: 'not_applicable', reason: 'no_asymmetric_scoped_witness' }
   const pathTemplate = normalizePathTemplate(probe.path)
   const reject = (stage: string, code: string): ResourceRbacSettlement => ({
     kind: 'settled',
