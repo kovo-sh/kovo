@@ -34,8 +34,8 @@ test('the violating fixture names every bypass by file and line; the clean fixtu
   assert.deepEqual(
     v.map(x => x.split(' ', 1)[0]).sort(),
     [
-      'src/server/protocol/codecs/jsonrpc-ws.ts:8',
-      'src/server/protocol/codecs/jsonrpc-ws.ts:8',
+      'src/server/protocol/codecs/ws.ts:8',
+      'src/server/protocol/codecs/ws.ts:8',
       `${CODEC}:2`,
       `${CODEC}:6`,
     ].sort(),
@@ -66,9 +66,9 @@ test('one member per receiver, other receivers, and files outside the codecs are
   )
 })
 
-test('only the reducer in jsonrpc-ws.ts is exempt; a same-named function elsewhere is not', t => {
+test('only the reducer in ws.ts is exempt; a same-named function elsewhere is not', t => {
   const reducer = 'function decodeWsFrameOutcome(f) {\n  return f.payload ?? f.data\n}\n'
-  assert.deepEqual(check(t, { 'src/server/protocol/codecs/jsonrpc-ws.ts': reducer }), [])
+  assert.deepEqual(check(t, { 'src/server/protocol/codecs/ws.ts': reducer }), [])
   assert.equal(check(t, { [CODEC]: reducer }).length, 1)
 })
 

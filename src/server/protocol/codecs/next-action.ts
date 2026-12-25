@@ -2,10 +2,11 @@
  * V10-P1 Next.js Server Action codec — fail-closed Flight response classification, pure and zero I/O; a well-formed
  * `Next-Action` id is `next-action:<id>` scoped to its page path so actions on one page never share dedup state.
  */
+import { headerCI } from '../../core/http/header-read.ts'
 import {
-  classifyNextActionResponse,
   decodeNextFlightPayload,
   extractNextActionHeader,
+  readNextActionResponse,
 } from '../../core/http/next-flight.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import type {
@@ -15,12 +16,10 @@ import type {
   ProtocolRequestView,
   ProtocolResponseView,
 } from '../operation-types.ts'
+import { isRecord, statusFailureDecode } from '../wire-error.ts'
 import {
   assignArgs,
-  headerCI,
-  isRecord,
   isSubstantive,
-  outcomeFromHttpStatus,
   parseMultipartFields,
   setArg,
   slotsFromRecord,
@@ -113,15 +112,15 @@ export function decodeNextActionResponse(
 ): CodecResponseDecode {
   if (headerCI(res.headers, 'x-nextjs-action-not-found'))
     return { outcome: 'invalid', hasSubstantiveData: false }
-  const cls = classifyNextActionResponse({
+  const { cls, denialKind } = readNextActionResponse({
     status: res.status,
     headers: res.headers,
     body: res.bodyText ?? null,
     requestHeaders: req.headers,
     ...(req.origin ? { requestOrigin: req.origin } : {}),
   })
-  if (cls === 'auth_redirect' || cls === 'rsc_auth_denial')
-    return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
+  if (denialKind !== null)
+    return { outcome: 'denied', denialReason: cls, denialKind, hasSubstantiveData: false }
   if (cls === 'success') {
     const data = decodeNextFlightPayload(
       res.bodyText ?? '',
@@ -136,8 +135,5 @@ export function decodeNextActionResponse(
     }
   }
   if (cls === 'rsc_error') return { outcome: 'error', hasSubstantiveData: false }
-  const base = outcomeFromHttpStatus(res.status)
-  if (base === 'denied')
-    return { outcome: 'denied', denialReason: `http_${res.status}`, hasSubstantiveData: false }
-  return { outcome: base === 'ok' ? 'error' : base, hasSubstantiveData: false }
+  return statusFailureDecode(res.status)
 }

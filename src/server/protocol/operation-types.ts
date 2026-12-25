@@ -3,6 +3,7 @@
  * and `operation-ir.ts` import, so `src/server/protocol/` stays acyclic. `operation-ir.ts` re-exports every type here,
  * so external callers keep importing from `operation-ir.ts`. Types only — no runtime values.
  */
+import type { AuthDenialKind } from '../core/http/auth-denial-codes.ts'
 import type { CanonicalOperationKey } from './operation-key-serializer.ts'
 
 export type GraphqlWsSubprotocol = 'graphql-transport-ws' | 'subscriptions-transport-ws'
@@ -73,6 +74,8 @@ export interface DecodedResponse {
   readonly transport: ProtocolTransport
   readonly outcome: SemanticOutcome
   readonly denialReason?: string
+  /** The denial's structural kind when the codec read it off the wire itself (Flight): its reason label names no status. */
+  readonly denialKind?: AuthDenialKind
   readonly hasSubstantiveData: boolean
   readonly dataPayload?: unknown
 }

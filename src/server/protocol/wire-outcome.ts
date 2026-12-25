@@ -26,11 +26,11 @@ import { OVERSIZED_OP_ID } from './operation-key-serializer.ts'
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
-  isUnauthenticatedDenialReason,
   restResponseServesRecord,
   type DecodedRequest,
   type ProtocolRequestInput,
 } from './operation-ir.ts'
+import { denialKindOfDecoded } from './wire-error.ts'
 
 export type RefusalKind = 'conflict' | 'precondition' | 'validation'
 export type RedirectKind = 'auth_sink' | 'canonical' | 'other'
@@ -223,12 +223,7 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
   )
     return {
       kind: 'error',
-      servedRefusal:
-        decoded.outcome === 'not_found'
-          ? 'not_found'
-          : isUnauthenticatedDenialReason(decoded.denialReason)
-            ? 'unauthenticated'
-            : 'forbidden',
+      servedRefusal: decoded.outcome === 'not_found' ? 'not_found' : denialKindOfDecoded(decoded),
       status,
       source: 'envelope',
     }
@@ -237,7 +232,7 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
       return { kind: 'ok', substantive: decoded.hasSubstantiveData, status, source: 'wire' }
     case 'denied':
       return {
-        kind: isUnauthenticatedDenialReason(decoded.denialReason) ? 'unauthenticated' : 'forbidden',
+        kind: denialKindOfDecoded(decoded),
         status,
         source: 'envelope',
       }

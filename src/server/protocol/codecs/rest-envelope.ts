@@ -10,16 +10,7 @@
  * this module stays a leaf. Pure, synchronous, zero I/O.
  */
 import type { SemanticOutcome } from '../operation-types.ts'
-
-/** Outcome basis: a structured code / status slot (`code`) or English message phrasing (`text`, veto-only). */
-export type EnvelopeOutcomeBasis = 'code' | 'text'
-
-/** One classified envelope hit (the worst recognized error object; `reason` absent when none is recognized). */
-export interface EnvelopeHit {
-  readonly outcome: SemanticOutcome
-  readonly reason?: string
-  readonly basis: EnvelopeOutcomeBasis
-}
+import type { EnvelopeHit } from '../wire-error.ts'
 
 /** Where the envelope was read: an HTTP response body (`envelope`) or a WebSocket frame member (`frame`). */
 export type EnvelopeOutcomeSource = 'envelope' | 'frame'

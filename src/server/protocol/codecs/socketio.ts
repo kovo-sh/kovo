@@ -26,22 +26,23 @@ import type {
   ProtocolResponseView,
   SemanticOutcome,
 } from '../operation-types.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import {
+  classifyErrorObject,
+  httpPreamble,
+  isRecord,
+  mergeDenialReasons,
+  worstOutcome,
+} from '../wire-error.ts'
 import {
   classifyErrorEnvelope,
-  classifyErrorObject,
   decodeRestResponse,
-  headerCI,
-  isAuthRedirect,
-  isRecord,
   isSubstantive,
-  outcomeFromHttpStatus,
-  parseJsonLoose,
   setArg,
   slotsFromRecord,
   valueTypeOf,
-  worstOutcome,
 } from './rest.ts'
-import { splitWsFrameText, wsTextFramesOf } from './jsonrpc-ws.ts'
+import { splitWsFrameText, wsTextFramesOf } from './ws.ts'
 import { parseSocketIoPacket, readDigits, type SocketIoPacket } from './socketio-packet.ts'
 
 /** Engine.IO protocol revisions this codec frames (`EIO=3` length-prefixed polling, `EIO=4` record-separated polling). */
@@ -378,17 +379,10 @@ export function decodeSocketIoResponse(
   res: ProtocolResponseView,
   req: SocketIoRequestFacts,
 ): CodecResponseDecode {
-  const location = headerCI(res.headers, 'location')
-  if (res.status >= 300 && res.status < 400 && isAuthRedirect(location)) {
-    return { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false }
-  }
+  const preamble = httpPreamble(res)
+  if (preamble) return preamble
   const text = res.bodyText ?? ''
   const isUpgrade = res.status === 101
-  if (!isUpgrade && (res.status < 200 || res.status >= 300)) {
-    const base = outcomeFromHttpStatus(res.status)
-    const denial = base === 'denied' ? { denialReason: `http_${res.status}` } : {}
-    return { outcome: base === 'ok' ? 'error' : base, ...denial, hasSubstantiveData: false }
-  }
   // BH33: a recorded frame array is the conversation itself (never a REST body, never an empty reply).
   const frames = isUpgrade ? wsTextFramesOf(res.json) : null
   if (frames === null) {
@@ -416,7 +410,7 @@ export function decodeSocketIoResponse(
   if (decoded.length === 0) return { outcome: 'ok', hasSubstantiveData: false }
   const outcome = worstOutcome(decoded.map(d => d.outcome))
   if (outcome !== 'ok') {
-    const reason = decoded.find(d => d.outcome === outcome)?.reason
+    const reason = mergeDenialReasons(decoded.filter(d => d.outcome === outcome).map(d => d.reason))
     return {
       outcome,
       ...(outcome === 'denied' ? { denialReason: reason ?? 'socketio_error' } : {}),

@@ -1,6 +1,6 @@
 /**
  * Structured error-envelope outcome ADT (`rest-envelope.ts`) and the WebSocket `frame` outcome source
- * (`ws-frame-outcome.ts`): case-folded envelope members (PascalCase `Success:false` is never `ok`), a hit-less
+ * (`decodeErrorEnvelope(member, 'frame')`): case-folded envelope members (PascalCase `Success:false` is never `ok`), a hit-less
  * `opaque_error` arm that never mints a denial, HTTP-200 / HTTP-400 app-shaped envelopes, and clean twins that stay `ok`.
  */
 import assert from 'node:assert/strict'
@@ -16,10 +16,6 @@ import {
   decodeWsArrayReplyFrame,
   type WsMemberOutcome,
 } from '../src/server/protocol/codecs/ws-array-frame.ts'
-import {
-  decodeWsFrameEnvelope,
-  wsFrameEnvelopeFailure,
-} from '../src/server/protocol/codecs/ws-frame-outcome.ts'
 
 const CANARY = 'kovo_tc_c107e1a9'
 
@@ -66,7 +62,7 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
         assert.equal(o.kind, 'opaque_error', JSON.stringify(json))
         assert.deepEqual(envelopeFailureOf(o), { outcome: 'error' })
       }
-      assert.equal(wsFrameEnvelopeFailure(json)?.denialReason, undefined)
+      assert.equal(envelopeFailureOf(decodeErrorEnvelope(json, 'frame'))?.denialReason, undefined)
       assert.equal(decode(200, json).denialReason, undefined)
     }
   })
@@ -213,7 +209,7 @@ describe('rest-envelope: app-shaped HTTP-200 / HTTP-400 envelopes', () => {
   })
 })
 
-describe('ws-frame-outcome: the dedicated frame outcome source', () => {
+describe('frame source: the dedicated frame outcome source', () => {
   test('a frame member decodes at the frame source with the same grammar as the HTTP envelope', () => {
     for (const json of [
       { Success: false, Data: { requestedId: 42 } },
@@ -223,7 +219,7 @@ describe('ws-frame-outcome: the dedicated frame outcome source', () => {
       'scalar',
       [1, 2],
     ]) {
-      const frame = decodeWsFrameEnvelope(json)
+      const frame = decodeErrorEnvelope(json, 'frame')
       const body = decodeErrorEnvelope(json, 'envelope')
       assert.equal(frame.source, 'frame')
       assert.equal(frame.kind, body.kind, JSON.stringify(json))
@@ -233,8 +229,8 @@ describe('ws-frame-outcome: the dedicated frame outcome source', () => {
 
   test('a reason-less classified frame denial falls back to ws_error, an HTTP body one to envelope', () => {
     const json = { success: false, status: 403 }
-    assert.equal(decodeWsFrameEnvelope(json).kind, 'classified')
-    assert.deepEqual(wsFrameEnvelopeFailure(json), {
+    assert.equal(decodeErrorEnvelope(json, 'frame').kind, 'classified')
+    assert.deepEqual(envelopeFailureOf(decodeErrorEnvelope(json, 'frame')), {
       outcome: 'denied',
       denialReason: 'status_403',
     })

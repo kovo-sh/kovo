@@ -25,8 +25,9 @@ import type {
   ProtocolResponseView,
 } from '../operation-types.ts'
 import { decodeGraphqlResponse } from './graphql.ts'
-import { decodeWsResponse, encodeWsFramesJson, wsTextFramesOf } from './jsonrpc-ws.ts'
-import { headerCI, isRecord, worstOutcome } from './rest.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { isRecord, mergeDenialReasons, worstOutcome } from '../wire-error.ts'
+import { decodeWsResponse, encodeWsFramesJson, isWsFramesEnvelope, wsTextFramesOf } from './ws.ts'
 
 export type { GraphqlWsOperation, GraphqlWsSubprotocol }
 
@@ -66,9 +67,6 @@ const SUBPROTOCOLS = Object.keys(GRAMMARS) as GraphqlWsSubprotocol[]
 const ERROR_TYPE = 'error'
 const COMPLETE_TYPE = 'complete'
 
-const isFramesEnvelope = (v: unknown): v is { frames: readonly unknown[] } =>
-  isRecord(v) && Array.isArray(v.frames) && Object.keys(v).length === 1
-
 /**
  * One recorded WS direction as JSON frame values, via the shared WS wire encoding (`encodeWsFramesJson`): `[]` for an
  * empty direction, `null` when any frame is not JSON.
@@ -84,7 +82,7 @@ function directionFrames(json: unknown, text: string | undefined): readonly unkn
           ? encodeWsFramesJson([text])
           : undefined
   if (encoded === undefined) return typeof text === 'string' && text.trim() !== '' ? null : []
-  if (isFramesEnvelope(encoded)) return encoded.frames
+  if (isWsFramesEnvelope(encoded)) return encoded.frames
   return wsTextFramesOf(encoded) === null ? [encoded] : null
 }
 
@@ -213,7 +211,9 @@ export function decodeGraphqlWsResponse(
         ]),
   ]
   const outcome = worstOutcome(decoded.map(d => d.outcome))
-  const reason = decoded.find(d => d.outcome === outcome)?.denialReason
+  const reason = mergeDenialReasons(
+    decoded.filter(d => d.outcome === outcome).map(d => d.denialReason),
+  )
   return {
     outcome,
     ...(outcome === 'denied' ? { denialReason: reason ?? 'graphql_error' } : {}),

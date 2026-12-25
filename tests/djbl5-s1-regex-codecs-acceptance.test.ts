@@ -15,7 +15,6 @@ import { describe, test } from 'node:test'
 import { scanSemanticSource } from '../scripts/check-no-semantic-regex.ts'
 import * as authDenialCodes from '../src/server/core/http/auth-denial-codes.ts'
 import * as nextFlight from '../src/server/core/http/next-flight.ts'
-import { GENERIC_FAILURE_TOKEN_RE as WIRE_FAILURE_TOKEN_RE } from '../src/server/core/http/wire-failure-token.ts'
 import * as multipart from '../src/server/protocol/codecs/multipart-envelope.ts'
 import * as rest from '../src/server/protocol/codecs/rest.ts'
 
@@ -104,7 +103,6 @@ describe('M3 / M4: REST 2xx message prose mints no denial', () => {
 describe('split modules keep one table, one token grammar, one multipart decoder', () => {
   test('re-exports are the same bindings (no second copy)', () => {
     assert.equal(nextFlight.AUTH_DENIAL_CODE_KINDS, authDenialCodes.AUTH_DENIAL_CODE_KINDS)
-    assert.equal(rest.GENERIC_FAILURE_TOKEN_RE, WIRE_FAILURE_TOKEN_RE)
     assert.equal(rest.decodeMultipartEnvelope, multipart.decodeMultipartEnvelope)
     assert.equal(rest.multipartBoundaryOf, multipart.multipartBoundaryOf)
   })

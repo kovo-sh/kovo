@@ -5,7 +5,7 @@
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
 import { authWireGrammarSink } from './auth-sink-custody.ts'
-import { bareNavigationDirective, navigationMembers } from './flight-row-classify.ts'
+import { bareNavigationDirective, navigationMembers, rowDenialKind } from './flight-row-classify.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import {
   type HeaderBag,
@@ -71,7 +71,7 @@ const HTTP_MULTIPLE_CHOICES = 300
 /** RFC 9110 §15.3 successful class: an integer `2xx` status (absent / fractional statuses are never a success). */
 export const isHttp2xxStatus = (status: number | null): boolean =>
   status !== null && Number.isInteger(status) && status >= HTTP_OK && status < HTTP_MULTIPLE_CHOICES
-const FLIGHT_AUTH_FALLBACK_DIGEST_RE = /^NEXT_HTTP_ERROR_FALLBACK;(?:401|403)(?:;|$)/
+const FLIGHT_AUTH_FALLBACK_DIGEST_RE = /^NEXT_HTTP_ERROR_FALLBACK;(401|403)(?:;|$)/
 const FLIGHT_NOT_FOUND_DIGEST_RE = /^(?:NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK;404)(?:;|$)/
 // Positional auth-page segments: group 1 = login challenge; ungrouped = denial / step-up / non-challenge auth sink.
 const AUTH_LOGIN_SEG_RE =
@@ -251,6 +251,9 @@ function parseHttpErrorStatusValue(raw: unknown): number | null {
   return null
 }
 
+const httpErrorStatusKind = (raw: unknown): AuthDenialKind | null =>
+  httpAuthDenialKind(parseHttpErrorStatusValue(raw))
+
 /** The request origin a Flight stream's redirect targets are read against (`null` = relative references only). */
 type FlightRequestOrigin = string | null | undefined
 
@@ -387,11 +390,17 @@ interface FlightScanResult {
   flightRowCount: number
   sawAuthRedirect: boolean
   sawRscAuthDenial: boolean
+  sawUnauthenticatedDenial: boolean // some auth denial names a dead / absent session (401)
   sawStructuredAuthErrorFrame: boolean
   sawRscError: boolean
   sawDataRow: boolean
   sawExplicitSuccessRow: boolean
   firstDataValue: unknown
+}
+
+function noteAuthDenial(res: FlightScanResult, kind: AuthDenialKind | null): void {
+  res.sawRscAuthDenial = true
+  res.sawUnauthenticatedDenial ||= kind === 'unauthenticated'
 }
 
 function scanFlightErrorFrame(
@@ -408,18 +417,19 @@ function scanFlightErrorFrame(
     if (errParsed && typeof errParsed === 'object' && !Array.isArray(errParsed)) {
       const eo = errParsed as Record<string, unknown>
       const digest = typeof eo.digest === 'string' ? eo.digest.trim() : ''
+      const fallbackStatus = FLIGHT_AUTH_FALLBACK_DIGEST_RE.exec(digest)?.[1]
       if (digest.startsWith('NEXT_REDIRECT;')) {
         const target = digest.split(';')[2] ?? ''
         if (isAuthRedirectTarget(target, requestOrigin)) res.sawAuthRedirect = true
         else res.sawRscError = true
-      } else if (FLIGHT_AUTH_FALLBACK_DIGEST_RE.test(digest)) {
-        res.sawRscAuthDenial = true
+      } else if (fallbackStatus !== undefined) {
+        noteAuthDenial(res, httpAuthDenialKind(Number(fallbackStatus)))
         res.sawStructuredAuthErrorFrame = true
       } else if (FLIGHT_NOT_FOUND_DIGEST_RE.test(digest)) {
         res.sawRscError = true
       } else if (isAuthDenialCode(eo.message)) {
         // A message names no HTTP status: it never unlocks an HTTP 500 denial (only a fallback digest does).
-        res.sawRscAuthDenial = true
+        noteAuthDenial(res, authDenialCodeKindOf(eo.message))
       } else {
         res.sawRscError = true
       }
@@ -453,7 +463,11 @@ function classifyFlightJsonRow(
   // An explicit-success row vetoes a sibling denial even when it classifies `error` (e.g. a mixed auth-link row).
   if (isObj && (obj.ok === true || obj.success === true)) res.sawExplicitSuccessRow = true
   if (rowCls === 'auth_redirect') res.sawAuthRedirect = true
-  else if (rowCls === 'auth_denial') res.sawRscAuthDenial = true
+  else if (rowCls === 'auth_denial')
+    noteAuthDenial(
+      res,
+      isObj ? rowDenialKind(obj, httpErrorStatusKind) : authDenialCodeKindOf(parsed),
+    )
   else if (rowCls === 'error') res.sawRscError = true
   else {
     res.sawDataRow = true
@@ -471,6 +485,7 @@ function scanFlightBody(
     flightRowCount: 0,
     sawAuthRedirect: false,
     sawRscAuthDenial: false,
+    sawUnauthenticatedDenial: false,
     sawStructuredAuthErrorFrame: false,
     sawRscError: false,
     sawDataRow: false,
@@ -697,19 +712,43 @@ export function hasNextActionRequestDifferential(
   return false
 }
 
+/**
+ * {@link classifyNextActionResponse} plus, for its two denial classes only, the denial kind the label cannot name: an
+ * `auth_redirect` and any dead-session (401) Flight signal are `unauthenticated`, every other denial is `forbidden`.
+ */
+export function readNextActionResponse(input: NextActionResponseInput): {
+  readonly cls: NextActionResponseClass
+  readonly denialKind: AuthDenialKind | null
+} {
+  const flightCt = isFlightMediaType(input.headers)
+  const scan = flightCt ? scanFlightBody(input.body, input.requestOrigin) : null
+  const cls = classifyScannedResponse(input, scan)
+  if (cls === 'auth_redirect') return { cls, denialKind: 'unauthenticated' }
+  if (cls !== 'rsc_auth_denial') return { cls, denialKind: null }
+  const dead =
+    scan?.sawUnauthenticatedDenial === true ||
+    httpAuthDenialKind(input.status ?? null) === 'unauthenticated'
+  return { cls, denialKind: dead ? 'unauthenticated' : 'forbidden' }
+}
+
 /** Strict, fail-closed Next.js Server Action response classifier. */
-export function classifyNextActionResponse(
+export const classifyNextActionResponse = (
   input: NextActionResponseInput,
+): NextActionResponseClass => readNextActionResponse(input).cls
+
+/** `scan` is the response's one Flight body scan (`null` off a `text/x-component` response). */
+function classifyScannedResponse(
+  input: NextActionResponseInput,
+  scan: FlightScanResult | null,
 ): NextActionResponseClass {
   const status = typeof input.status === 'number' ? input.status : null
   const reqAction = extractNextActionHeader(input.requestHeaders)
   const hasReqAction = reqAction !== null
-  const flightCt = isFlightMediaType(input.headers)
   const actionRedirect = headerCI(input.headers, 'x-action-redirect')
   const hasActionRedirect = actionRedirect.length > 0
   const hasActionNotFound = headerCI(input.headers, 'x-nextjs-action-not-found').length > 0
 
-  if (!hasReqAction && !flightCt && !hasActionRedirect && !hasActionNotFound) {
+  if (!hasReqAction && scan === null && !hasActionRedirect && !hasActionNotFound) {
     return 'not_next_action'
   }
   if (hasActionNotFound) return 'rsc_error'
@@ -725,8 +764,7 @@ export function classifyNextActionResponse(
     return 'rsc_error'
   }
 
-  if (flightCt) {
-    const scan = scanFlightBody(input.body, input.requestOrigin)
+  if (scan !== null) {
     // Truncated / malformed: never a denial (FP-unsafe for controls) nor success.
     if (scan.failClosed) return 'rsc_error'
     if (scan.sawAuthRedirect) {

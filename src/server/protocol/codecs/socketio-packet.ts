@@ -1,7 +1,7 @@
 /**
  * THE Socket.IO packet grammar (R3-05 confirmation kernel): one Socket.IO packet inside an Engine.IO `message`
  * (`<type>[<n>-][/ns,][ackId][json]`), parsed position by position. Both the Socket.IO codec (`socketio.ts`: polling
- * bodies and `/socket.io/` WebSocket frames) and the WebSocket JSON-frame codec (`jsonrpc-ws.ts`: Socket.IO EVENT frames
+ * bodies and `/socket.io/` WebSocket frames) and the WebSocket JSON-frame codec (`ws.ts`: Socket.IO EVENT frames
  * on any other mount) read packets only here, so a namespace or an event never parses one way on one path and another
  * way on the other. Wire syntax only: no vocabulary. Pure, synchronous, zero I/O.
  */

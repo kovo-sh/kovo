@@ -94,7 +94,7 @@ describe('rules 13-15 lossy identity keys: AST scan', () => {
     for (const rel of [
       'src/server/kernel/support/tenancy-third-party-reach.ts',
       'src/server/kernel/invariants/impact-step-binding.ts',
-      'src/server/protocol/codecs/jsonrpc-ws.ts',
+      'src/server/protocol/codecs/ws.ts',
     ])
       assert.deepEqual(hits(rel, readFileSync(join(REPO_ROOT, rel), 'utf8')), [], rel)
   })

@@ -15,12 +15,19 @@
  * Pure, synchronous, zero I/O.
  */
 import type { ArgSlot, SemanticOutcome } from '../operation-types.ts'
-import { isRecord, isSubstantive, setArg, valueTypeOf, worstOutcome } from './rest.ts'
-import { type WsFrameEnvelope, wsFrameEnvelopeFailure } from './ws-frame-outcome.ts'
+import { isRecord, mergeDenialReasons, worstOutcome } from '../wire-error.ts'
+import { envelopeFailureOf } from './rest-envelope.ts'
+import { decodeErrorEnvelope, isSubstantive, setArg, valueTypeOf } from './rest.ts'
+
+/** One frame's (or frame member's) semantic outcome: `denialReason` only on a classified `denied` reading. */
+export interface WsFrameEnvelope {
+  readonly outcome: SemanticOutcome
+  readonly denialReason?: string
+}
 
 /**
  * One frame's (or frame member's) reduced reading: its envelope outcome and whether an `ok` reading carries data. The
- * single per-frame reducer (`decodeWsFrameOutcome`, `jsonrpc-ws.ts`) and {@link foldWsMemberOutcomes} speak it.
+ * single per-frame reducer (`decodeWsFrameOutcome`, `ws.ts`) and {@link foldWsMemberOutcomes} speak it.
  */
 export interface WsMemberOutcome {
   readonly envelope: WsFrameEnvelope
@@ -80,7 +87,7 @@ function scalarMember(v: unknown, members: WsTupleMemberClassifiers): WsMemberOu
 
 /** Every container is first read as an error envelope; a record member is then a whole frame (the transport reducer). */
 function containerMember(v: object, members: WsTupleMemberClassifiers): WsMemberOutcome {
-  const env = wsFrameEnvelopeFailure(v)
+  const env = envelopeFailureOf(decodeErrorEnvelope(v, 'frame'))
   if (env) return { envelope: env, substantive: false }
   if (isRecord(v)) return members.record(v)
   return { envelope: CHATTER.envelope, substantive: isSubstantive(v) }
@@ -88,7 +95,7 @@ function containerMember(v: object, members: WsTupleMemberClassifiers): WsMember
 
 /**
  * THE fail-closed fold of several reduced frames / members (tuple members, multi-frame conversations, JSON-RPC batch
- * items): the worst outcome wins (no member -> `error`), its first member's denial reason labels it, and the fold is
+ * items): the worst outcome wins (no member -> `error`), its denied members' merged reason labels it ({@link mergeDenialReasons}), and the fold is
  * substantive only when it reads `ok` and a member carries data: an undecodable member reads `error`, so it fails the
  * whole fold and no sibling's data is credited. `any_member` substance (JSON-RPC batch items, each an independent reply,
  * like the tRPC / GraphQL batch codecs) reads data served by any member beside a failing sibling as substance for the
@@ -101,7 +108,9 @@ export function foldWsMemberOutcomes(
   const outcome = worstOutcome(decoded.map(m => m.envelope.outcome))
   const denialReason =
     outcome === 'denied'
-      ? decoded.find(m => m.envelope.outcome === outcome)?.envelope.denialReason
+      ? mergeDenialReasons(
+          decoded.filter(m => m.envelope.outcome === outcome).map(m => m.envelope.denialReason),
+        )
       : undefined
   return {
     envelope: denialReason === undefined ? { outcome } : { outcome, denialReason },
