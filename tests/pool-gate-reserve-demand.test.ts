@@ -1,7 +1,8 @@
 /**
  * PREENQUEUE-GATE-RESERVE a (lib/pool-gate-reserve-demand.mts): a pre-enqueue check borrows a live merge-gate lease's
- * reserved cores only while no merge gate is waiting; a missing / unreadable queue, a coding worker and the
- * merge_checks_first kovo-worker-3 keep the reservation. Real process: `node scripts/pool-scheduler.mjs pick` against
+ * reserved cores only while no merge gate is waiting; a queued ticket counts only while it could claim a gate now (a
+ * free train pipeline slot, narrowed to claimable queued tickets). A missing / unreadable queue, an uncountable claim
+ * group, a coding worker and the merge_checks_first kovo-worker-3 keep the reservation. Real process: `node scripts/pool-scheduler.mjs pick` against
  * a fixed pool (KOVO_POOL_PROBE_FIXTURE, no ssh), a temp lease ledger and a temp merge-train queue dir
  * (KOVO_STATE_DIR); the coding-worker rule also runs in process against `gateReserveInflight` directly.
  */
@@ -12,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { gateReserveInflight } from '../scripts/lib/pool-gate-reserve-demand.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
@@ -63,13 +65,31 @@ function fixture(t: { after: (fn: () => void) => void }, node = NODE) {
   return { pick, writeQueue, state }
 }
 
-const queue = (states: readonly string[]) =>
+/** A live claim of this test process (the queue's boot-safe owner): each `claimedAt` is its own claim group. */
+const liveClaim = (claimedAt: string) => ({
+  claimedBy: process.pid,
+  claimOwner: bootIdentity(process.pid),
+  claimedAt,
+})
+
+/** Queue entries in `states`; every `in_flight` entry is a live claim in a claim group of its own. */
+const queue = (states: readonly string[], extra: readonly object[] = []) =>
   JSON.stringify({
     schema: QUEUE_SCHEMA,
-    entries: states.map((state, i) => ({ branch: `agents/s${i}`, sha: 'a'.repeat(40), state })),
+    entries: [
+      ...states.map((state, i) => ({
+        branch: `agents/s${i}`,
+        sha: 'a'.repeat(40),
+        state,
+        ...(state === 'in_flight' ? liveClaim(`2026-12-25T05:27:${String(i).padStart(2, '0')}Z`) : {}),
+      })),
+      ...extra,
+    ],
   })
 
 const IDLE_LINE = /POOL_GATE_CORE_RESERVE_IDLE job=pre-enqueue-check gate_cores_leased=\d/
+const keepLine = (why: string) =>
+  new RegExp(`^\\[pool-scheduler\\] POOL_GATE_CORE_RESERVE_KEEP job=pre-enqueue-check gate_cores_leased=\\d+(\\.\\d+)? why=${why}$`, 'm')
 
 test("real process: a pre-enqueue check borrows a live gate lease's cores while no gate is queued", t => {
   const { pick, writeQueue } = fixture(t)
@@ -99,17 +119,72 @@ test('real process: a queued ticket, a missing queue or a corrupt queue keeps th
       why,
     )
     assert.doesNotMatch(check.stderr, /POOL_GATE_CORE_RESERVE_IDLE/, why)
+    return check.stderr
   }
-  held('a missing queue file fails closed (never read as an empty train)')
+  assert.match(
+    held('a missing queue file fails closed (never read as an empty train)'),
+    keepLine('queue_unreadable'),
+  )
   writeQueue(queue(['in_flight', 'queued']))
-  held('a queued ticket is the next gate')
+  assert.match(held('a queued ticket claims the free speculative slot'), keepLine('train_queued'))
+  writeQueue(queue(['queued']))
+  assert.match(held('a queued ticket heads the next cycle'), keepLine('train_queued'))
+  writeQueue(queue([], [{ branch: 'agents/dead', sha: 'b'.repeat(40), state: 'in_flight', claimedBy: 0 }]))
+  assert.match(held("a dead claimant's ticket is reclaimed by the next claim"), keepLine('train_queued'))
   writeQueue('{ torn')
-  held('an unparsable queue fails closed')
+  assert.match(held('an unparsable queue fails closed'), keepLine('queue_unreadable'))
   writeQueue(JSON.stringify({ schema: QUEUE_SCHEMA }))
-  held('a queue without an entries array fails closed')
+  assert.match(held('a queue without an entries array fails closed'), keepLine('queue_unreadable'))
   rmSync(join(state, 'merge-train-queue.json'))
   // Merge gates never see the reservation, queued train or not.
   assert.equal(pick('merge-gate', '--dry-run').decision.action, 'place')
+})
+
+test('real process: queued tickets behind a full train pipeline wait for a train slot, not for node cores', t => {
+  const { pick, writeQueue } = fixture(t)
+  assert.equal(pick('merge-gate', '--lease-pid', String(process.pid)).decision.action, 'place')
+  const borrow = (why: string) => {
+    const check = pick('pre-enqueue-check', '--dry-run')
+    assert.deepEqual([check.decision.action, check.decision.node], ['place', NODE], why)
+    assert.match(check.stderr, /POOL_GATE_CORE_RESERVE_IDLE .* reason=train_slots_busy$/m, why)
+    assert.doesNotMatch(check.stderr, /POOL_GATE_CORE_RESERVE_KEEP/, why)
+  }
+  // Head + speculative candidate (two live claim groups) in flight, two tickets queued behind them.
+  writeQueue(queue(['in_flight', 'in_flight', 'queued', 'queued']))
+  borrow('all train pipeline slots busy')
+  // A multi-ticket head (one claim group) plus a candidate is still two groups.
+  const head = liveClaim('2026-12-25T05:20:00Z')
+  writeQueue(
+    queue(
+      ['in_flight', 'queued'],
+      [{ branch: 'agents/h1', sha: 'c'.repeat(40), state: 'in_flight', ...head }, { branch: 'agents/h2', sha: 'd'.repeat(40), state: 'in_flight', ...head }],
+    ),
+  )
+  borrow('a two-ticket head and one candidate')
+})
+
+test('real process: an emergency ticket or an uncountable claim group keeps the reservation behind a busy pipeline', t => {
+  const { pick, writeQueue } = fixture(t)
+  assert.equal(pick('merge-gate', '--lease-pid', String(process.pid)).decision.action, 'place')
+  const held = (why: string) => {
+    const check = pick('pre-enqueue-check', '--dry-run')
+    assert.deepEqual([check.decision.action, check.decision.reason], ['wait', 'gate_cores_reserved'], why)
+    return check.stderr
+  }
+  const emergency = {
+    branch: 'agents/red-fix',
+    sha: 'e'.repeat(40),
+    state: 'queued',
+    priority: 'critical',
+    laneAdmission: { kind: 'critical', via: { kind: 'main_red' } },
+  }
+  writeQueue(queue(['in_flight', 'in_flight'], [emergency]))
+  assert.match(held('the critical lane claims an emergency ticket beside a busy pipeline'), keepLine('train_queued'))
+  const { claimedAt: _drop, ...noClaimedAt } = liveClaim('-')
+  writeQueue(
+    queue(['in_flight', 'in_flight', 'queued'], [{ branch: 'agents/legacy', sha: 'f'.repeat(40), state: 'in_flight', ...noClaimedAt }]),
+  )
+  assert.match(held('a live claim without claimedAt is never read as a busy slot'), keepLine('slots_unknown'))
 })
 
 test('real process: the merge_checks_first kovo-worker-3 refuses a pre-enqueue check whatever the train holds', t => {
