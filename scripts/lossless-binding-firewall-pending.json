@@ -39,7 +39,6 @@
     "src/server/protocol/codecs/rest.ts": 1,
     "src/server/verify/coding-prove/boolean-carrier-guard.ts": 1,
     "src/server/verify/coding-prove/prove-byte-parity.ts": 1,
-    "src/server/verify/coding-prove/prove-csrf-token-carrier.ts": 1,
     "src/server/verify/coding-prove/prove-explicit-bindings.ts": 1,
     "src/server/verify/coding-prove/prove-explore-state.ts": 3,
     "src/server/verify/coding-prove/prove-explore.ts": 1,

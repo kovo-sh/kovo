@@ -75,6 +75,25 @@ export function creditReading(wj: WireJson): { readonly value: unknown } | null 
   return wj.kind === 'unique' ? { value: wj.value } : null
 }
 
+/** A JSON value whose objects keep EVERY member in wire order, a repeated key included (never first- or last-wins). */
+export type WireJsonNode =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly WireJsonNode[]
+  | { readonly members: readonly (readonly [string, WireJsonNode])[] }
+
+/**
+ * Every member occurrence of a decoded document. The first-wins and last-wins readings of a `duplicate_key` text both
+ * miss a middle copy (`{"k":"a","k":"b","k":"a"}`); this reading keeps all three.
+ */
+export function orderedJsonReading(
+  wj: Exclude<WireJson, { kind: 'invalid_or_truncated' }>,
+): WireJsonNode {
+  return decodeOrThrow(wj.rawText, 'every_member', 'decoded').value as WireJsonNode
+}
+
 /** One string / number leaf of a {@link spelledJsonReading}, spelled as it crossed the wire. */
 export type SpelledJsonLeaf = {
   readonly valueType: 'json_string' | 'json_number'
@@ -121,7 +140,8 @@ function exceedsCeilingBytes(s: string): boolean {
   return bytes > WIRE_JSON_CEILING_BYTES
 }
 
-type DuplicateMode = 'first_wins' | 'last_wins'
+/** `every_member`: an object decodes to its ordered `members` instead of a record ({@link orderedJsonReading}). */
+type DuplicateMode = 'first_wins' | 'last_wins' | 'every_member'
 /** `spelled`: every string / number leaf becomes its wire-type-tagged wire spelling ({@link spelledJsonReading}). */
 type LeafMode = 'decoded' | 'spelled'
 type Decoded =
@@ -143,6 +163,8 @@ type Frame =
       readonly kind: 'object'
       readonly segment: string
       readonly target: Record<string, unknown>
+      /** Every member in wire order (`every_member` only, else `null`). */
+      readonly members: (readonly [string, unknown])[] | null
       key: string
       path: string | null
     }
@@ -217,7 +239,7 @@ function decode(s: string, dup: DuplicateMode, leaves: LeafMode): Decoded {
       if (lx.i >= n) return { ok: false, reason: 'truncated' }
       if (s.charCodeAt(lx.i) === close) {
         lx.i++
-        value = c === CH_LBRACE ? {} : []
+        value = c === CH_LBRACKET ? [] : dup === 'every_member' ? { members: [] } : {}
       } else {
         const segment = childSegment(stack)
         if (c === CH_LBRACKET) {
@@ -226,7 +248,8 @@ function decode(s: string, dup: DuplicateMode, leaves: LeafMode): Decoded {
         }
         const key = readMemberKey(lx)
         if (key === null) return failed()
-        stack.push({ kind: 'object', segment, target: {}, key, path: null })
+        const members = dup === 'every_member' ? [] : null
+        stack.push({ kind: 'object', segment, target: {}, members, key, path: null })
         continue
       }
     } else if (c === CH_QUOTE) {
@@ -254,6 +277,7 @@ function decode(s: string, dup: DuplicateMode, leaves: LeafMode): Decoded {
           : { ok: true, value, duplicatePaths, exactNumerals }
       }
       if (top.kind === 'array') top.target.push(value)
+      else if (top.members !== null) top.members.push([top.key, value])
       else {
         const repeated = Object.hasOwn(top.target, top.key)
         if (repeated) duplicatePaths.push(`${frameP(stack, top)}/${escapePointerToken(top.key)}`)
@@ -277,7 +301,7 @@ function decode(s: string, dup: DuplicateMode, leaves: LeafMode): Decoded {
         return { ok: false, reason: 'malformed' }
       lx.i++
       stack.pop()
-      value = top.target
+      value = top.kind === 'object' && top.members !== null ? { members: top.members } : top.target
     }
   }
 }
