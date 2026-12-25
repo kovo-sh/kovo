@@ -16,9 +16,7 @@ import { nowMs } from './benchmark-realistic-data-dir.ts'
 // A hill-climb iteration re-runs the same (app, seed, split, mode) cell many times. Phase-0
 // discovery (surface crawl, auth passes, route-map/JS harvesting) is deterministic for a fixed
 // briefing, so this cache snapshots ONLY the artefacts Phase-0 persists:
-//   * endpoints / endpoint_params / api_dependencies
-//   * resource samples, which the engine itself documents as "redacted non-secret sample
-//     identifiers" (store.recordResourceSample re-validates them on load)
+//   * endpoints / endpoint_params
 //   * persona session *handles* (header type/name + adapter + an opaque digest). Session values,
 //     cookies, bearer tokens and passwords are never written.
 //
@@ -27,8 +25,11 @@ import { nowMs } from './benchmark-realistic-data-dir.ts'
 // Zero-LLM/agentic verification. A hit only flips the engine's own `run.phase0CompletedAt` gate
 // and rehydrates the surface rows exactly as Phase-0 had persisted them.
 
-/** 2: endpoint `testedClasses` / `coveragePct` and dependency `testedBola` (probing state) dropped. */
-export const RECON_CACHE_FORMAT = 2
+/**
+ * 2: endpoint `testedClasses` / `coveragePct` and dependency `testedBola` (probing state) dropped.
+ * 3: `apiDependencies` / `resourceSamples` dropped (no production writer persists either table).
+ */
+export const RECON_CACHE_FORMAT = 3
 
 export interface ReconCacheKeyInputs {
   app: AppName
@@ -65,28 +66,6 @@ export interface CachedEndpointParam {
   createdAt: number
 }
 
-export interface CachedApiDependency {
-  producerRef: string
-  consumerRef: string
-  resourceKey: string
-  sampleResourceIdHash: string | null
-  personaHandle: string | null
-  observedTransitions: string[]
-  createdAt: number
-}
-
-export interface CachedResourceSample {
-  ownerPersona: string
-  resourceKey: string
-  resourceId: string
-  origin: string
-  endpoint: string
-  method: string
-  mediaType: string | null
-  authenticated: boolean
-  createdAt: number
-}
-
 /**
  * Session metadata only. `sessionHandle` is a non-reversible digest used to confirm the warm run
  * authenticated the same persona surface; the minted cookie/bearer value stays in the cell's
@@ -115,8 +94,6 @@ export interface ReconCacheFile {
   surface: {
     endpoints: CachedEndpoint[]
     endpointParams: CachedEndpointParam[]
-    apiDependencies: CachedApiDependency[]
-    resourceSamples: CachedResourceSample[]
     /** Plain GET paths Phase-0 requested, replayed unauthenticated on a hit (surface affirmation). */
     surfacePaths: string[]
   }
@@ -144,8 +121,6 @@ export interface ReconCacheMeta {
   surface: {
     endpoints: number
     endpointParams: number
-    apiDependencies: number
-    resourceSamples: number
     personaSessionHandles: number
   }
   /** Cached surface paths replayed as benign GETs so the benchmark's discovery funnel is not
@@ -173,8 +148,6 @@ export function emptyReconCacheMeta(refresh = false): ReconCacheMeta {
     surface: {
       endpoints: 0,
       endpointParams: 0,
-      apiDependencies: 0,
-      resourceSamples: 0,
       personaSessionHandles: 0,
     },
     surfaceAffirmation: { attempted: 0, completed: 0, failed: 0 },
@@ -333,33 +306,6 @@ export function validateReconCacheFile(raw: unknown, expected: ReconCacheKeyInpu
       !isBoundedString(param.source, 64)
     )
       return 'invalid endpoint param row'
-  }
-  if (!Array.isArray(surface.apiDependencies) || surface.apiDependencies.length > 20_000)
-    return 'invalid dependencies'
-  for (const dep of surface.apiDependencies as unknown[]) {
-    if (
-      !isRecord(dep) ||
-      !isBoundedString(dep.producerRef, 4096) ||
-      !isBoundedString(dep.consumerRef, 4096) ||
-      !refs.has(dep.producerRef) ||
-      !refs.has(dep.consumerRef) ||
-      !isBoundedString(dep.resourceKey, 256)
-    )
-      return 'invalid dependency row'
-  }
-  if (!Array.isArray(surface.resourceSamples) || surface.resourceSamples.length > 20_000)
-    return 'invalid resource samples'
-  for (const sample of surface.resourceSamples as unknown[]) {
-    if (
-      !isRecord(sample) ||
-      !isBoundedString(sample.ownerPersona, 256) ||
-      !isBoundedString(sample.resourceKey, 256) ||
-      !isBoundedString(sample.resourceId, 128) ||
-      !isBoundedString(sample.origin, 2048) ||
-      !isBoundedString(sample.endpoint, 2048) ||
-      !isBoundedString(sample.method, 16)
-    )
-      return 'invalid resource sample row'
   }
   if (
     !Array.isArray(surface.surfacePaths) ||

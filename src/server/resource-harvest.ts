@@ -19,23 +19,6 @@ import {
   type CharTest,
 } from './core/text/ascii-chars.ts'
 
-export interface ResourceSampleRow {
-  id: string
-  runId: string
-  ownerPersona: string
-  resourceKey: string
-  /** Collection the id belongs to (e.g. `/invoices`); absent on legacy rows (treated as `''`). */
-  collectionPath?: string
-  resourceId: string
-  origin: string
-  endpoint: string
-  method: string
-  mediaType: string | null
-  authenticated: boolean
-  createdAt: number
-  updatedAt: number
-}
-
 export const RESOURCE_STATIC_ASSET_RE = /\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|pdf)(?:\?|$)/i
 /** Sentinel path / field values that name a view or literal, never an object (compared lowercase). */
 const RESOURCE_IGNORED_VALUES: Readonly<Record<string, true>> = {
@@ -111,21 +94,4 @@ export function isOpaqueResourceId(raw: string, opts?: { keyed?: boolean }): boo
     if (opts?.keyed || someChar(value, ch => isAsciiDigit(ch) || ch === '_') || hasCamelHump(value)) return true
   }
   return isHashId(value)
-}
-
-/**
- * Normalize the collection a harvested identifier belongs to. Trailing opaque id segments are
- * dropped so `/invoices/42` and `/invoices` share the `/invoices` collection, while `/orders`
- * and `/tickets` never collide on a shared `id` field name.
- */
-export function collectionPathFor(endpoint: string): string {
-  const bare = (endpoint.split('?')[0]?.split('#')[0] ?? '').trim()
-  const segments = bare.split('/').filter(Boolean)
-  while (segments.length) {
-    const last = decodePathSegment(segments[segments.length - 1]!)
-    if (!isOpaqueResourceId(last)) break
-    segments.pop()
-  }
-  const normalized = ('/' + segments.join('/')).slice(0, 512)
-  return normalized === '/' ? '' : normalized
 }

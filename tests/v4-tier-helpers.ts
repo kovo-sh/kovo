@@ -144,17 +144,6 @@ export interface V4StoreContract {
     source: string
   }): { id: string }
   listEndpointParams(runId: string, endpointId?: string): Array<Record<string, unknown>>
-  recordApiDependency(input: {
-    runId: string
-    producerEndpointId: string
-    consumerEndpointId: string
-    resourceKey: string
-    sampleResourceIdHash?: string | null
-    personaHandle?: string | null
-    observedTransitions?: string[]
-    testedBola?: boolean
-  }): { id: string }
-  listApiDependencies(runId: string): Array<Record<string, unknown>>
   insertSecondOrderCanary(input: {
     runId: string
     assignmentId: string

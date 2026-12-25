@@ -358,7 +358,6 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     })
     const seeds = {
       approvedOrigins: [LAB],
-      resourceSamples: [],
       phase0Frames: [],
       personas: new Map(),
     }
@@ -378,7 +377,6 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
           },
         ],
       ]),
-      resourceSamples: [{ origin: LAB, resourceId: '42' }],
       phase0Frames: [{ origin: LAB, entityIds: ['43'] }],
     })
     // The run reads a seeded list, then creates two objects (JSON body + same-origin Location redirect).
@@ -398,7 +396,7 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     assert.equal(admitted[0]?.meta.collectionPath, '/api/items')
     assert.equal(admitted[0]?.meta.createdByExchangeId, 'ex-POST-/api/items')
 
-    for (const id of ['41', '42', '43', '44']) {
+    for (const id of ['41', '43', '44']) {
       const verdict = approve(LAB, 'DELETE', `/api/items/${id}`, explore())
       assert.equal(verdict.kind, 'denied', id)
       assert.equal(
