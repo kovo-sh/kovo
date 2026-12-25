@@ -295,6 +295,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
         facts: {
           kind: 'role_premise_gap',
           probeMethod: 'GET',
+          probeIsReadOperation: true,
           probePath: REPORT,
           probePersona: 'member',
           denialWitnessCount: 0,

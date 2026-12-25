@@ -648,6 +648,7 @@ export async function settleProveIntraTenantRbac(
         ? {
             kind: 'role_premise_gap',
             probeMethod: probe.method,
+            probeIsReadOperation: probeOp.isReadOperation,
             probePath: resolvedPath,
             probePersona: probe.actorPersona,
             denialWitnessCount,
