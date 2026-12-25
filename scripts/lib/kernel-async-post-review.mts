@@ -39,7 +39,7 @@
  * `KERNEL_LANE_INFRA_FAULT_TOKEN` line the P0 retry schedule reads (post-merge-p0-retry-schedule.mts: an infra stall
  * never spends a P0 attempt). R3-05 stays fail-closed: an infra fault never passes, nothing is stamped.
  */
-import { spawnSync as nodeSpawnSync } from 'node:child_process'
+import { type SpawnSyncOptions, spawnSync as nodeSpawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { runKernelCheck, settleKernelCheckUnplaced } from './kernel-check-offload.mts'
 import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
@@ -271,8 +271,13 @@ export function runPostMergeKernelLane(
     )
     return laneInfraFault(outcome.detail)
   }
-  const run = (cmd: string, args: readonly string[], cwd: string): SpawnResult =>
-    spawn(cmd, [...args], { cwd, env, encoding: 'utf8', maxBuffer: 64 << 20 })
+  const run = (
+    cmd: string,
+    args: readonly string[],
+    cwd: string,
+    bounds: SpawnSyncOptions = {},
+  ): SpawnResult =>
+    spawn(cmd, [...args], { cwd, env, encoding: 'utf8', maxBuffer: 64 << 20, ...bounds })
   const wt = job.localWorktree
   const retry = <T,>(step: string, fn: () => Step<T>, before?: () => void) =>
     retryOnce(step, fn, { stream: job.stream, say, before })
@@ -292,8 +297,8 @@ export function runPostMergeKernelLane(
       timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
       clock: wallClock,
       env,
-      runLocal: (argv, cwd) => {
-        const r = run(argv[0]!, argv.slice(1), cwd)
+      runLocal: (argv, cwd, bounds) => {
+        const r = run(argv[0]!, argv.slice(1), cwd, bounds)
         local.error = r.error
         local.signal = r.signal ?? null
         return { status: r.status, stdout: text(r.stdout), stderr: text(r.stderr) }
@@ -420,6 +425,7 @@ export function runPostMergeKernelLane(
             head: () => headSha,
             scheduler: spawnPoolScheduler,
             clock: wallClock,
+            timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
           },
         ),
       job.stream,

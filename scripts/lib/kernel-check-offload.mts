@@ -65,6 +65,16 @@ const KERNEL_CHECK_JOB_KIND = 'merge-train-check'
 /** The dispatch-row detail of a kernel check the pool never placed in its budget: an infra fault, not a verdict. */
 export const KERNEL_CHECK_UNPLACED = 'kernel-check-unplaced'
 
+/**
+ * The `spawnSync` bounds of a local check: every `runLocal` that spawns the check spreads them, so a hung child is
+ * killed (status null, a failed check) and the host-wide post-job lock is released.
+ */
+interface LocalCheckBounds {
+  readonly timeout: number
+  /** Never SIGTERM: a child spinning in a synchronous loop never runs its own handler for it. */
+  readonly killSignal: 'SIGKILL'
+}
+
 export interface KernelCheckSpec {
   /** Lock name + telemetry label (`[A-Za-z0-9._-]`). */
   readonly label: string
@@ -77,12 +87,16 @@ export interface KernelCheckSpec {
   readonly checker: 'worktree' | 'trusted-host'
   /** Why this check must stay on this host, else null. */
   readonly pinLocal: string | null
-  /** The check's run timeout; also the budget of the capacity wait (from the first pick). */
+  /** The check's run timeout, local (`LocalCheckBounds`) or remote; also the capacity wait's budget (from the first pick). */
   readonly timeoutMs: number
   /** The capacity wait's clock (production: post-job-placement `wallClock`). */
   readonly clock: WaitClock
   readonly env: Env
-  readonly runLocal: (argv: readonly string[], cwd: string) => RunResult
+  readonly runLocal: (
+    argv: readonly string[],
+    cwd: string,
+    bounds: LocalCheckBounds,
+  ) => RunResult
   readonly scheduler: SchedulerSpawn
   readonly say: (line: string) => void
 }
@@ -166,7 +180,7 @@ const unframe = (r: RunResult): RunResult => unframeOutput(r, 'remote kernel che
 /** Run one kernel check: remote when `local` is disabled and the remote run is provably identical (module doc). */
 export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
   try {
-    const runHere = () => s.runLocal(s.local, s.cwd)
+    const runHere = () => s.runLocal(s.local, s.cwd, { timeout: s.timeoutMs, killSignal: 'SIGKILL' })
     const command = {
       label: s.label,
       cwd: s.cwd,

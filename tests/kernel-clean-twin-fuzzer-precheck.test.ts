@@ -100,6 +100,22 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     assert.ok(thrown.lines.some(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_FAILED job=fuzz-stream')))
     assert.equal(existsSync(join(state, 'review-rejects')), false)
   })
+  test('a hung fuzzer is killed at the check timeout, fails closed and releases the kernel-check lock', () => {
+    const state = join(scratch, 'state-hang')
+    // Ignores SIGTERM and would pass if it were ever left to finish, so an unapplied timeout reads as a PASS.
+    const hung = stubWorktree(
+      'wt-hang',
+      "process.on('SIGTERM', () => {})\nsetTimeout(() => process.exit(0), 4000)\n",
+    )
+    const { out, lines } = run(hung, state, spawnSync, 1000)
+    assert.equal(out?.rejection, null, JSON.stringify({ out, lines }))
+    assert.match(out?.detail ?? '', /clean-twin fuzzer failed closed \(.*ETIMEDOUT\)/)
+    assert.equal(existsSync(join(state, 'review-rejects')), false)
+    // Twin: the next check on the same host lock runs, and a fuzzer that finishes in time still passes.
+    const next = run(stubWorktree('wt-in-time', 'process.exitCode = 0\n'), state)
+    assert.equal(next.out, null, JSON.stringify(next))
+    assert.ok(next.lines.some(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream')))
+  })
   test('the real fuzzer on this worktree passes the pre-check (the --fast summary)', () => {
     const spawned: { args: string[]; ms: number; stdout: string; stderr: string }[] = []
     const timed = ((cmd: string, args: readonly string[], opts: object) => {

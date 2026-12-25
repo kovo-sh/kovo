@@ -133,13 +133,12 @@ function runChild(c: CheckerChild, label: string): ChildReview {
     timeoutMs: timeout,
     clock: wallClock,
     env,
-    runLocal: argv => {
+    runLocal: (argv, _cwd, bounds) => {
       const r = spawnSync(argv[0]!, argv.slice(1), {
         env,
         encoding: 'utf8',
         maxBuffer: 16 << 20,
-        timeout,
-        killSignal: 'SIGKILL',
+        ...bounds,
       })
       raw = r
       return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' }
