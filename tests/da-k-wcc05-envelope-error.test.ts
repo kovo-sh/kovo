@@ -13,7 +13,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryVerdict,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { dataBesideError } from '../src/server/protocol/codecs/rest-envelope.ts'
+import { dataBesideError } from '../src/server/protocol/operation-ir.ts'
 import { writeAccepted } from '../src/server/protocol/wire-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'

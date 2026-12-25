@@ -3,10 +3,10 @@
  * Date.now(), zero Math.random(), zero module-level mutable state, static regex literals only (WS-20).
  */
 import {
+  dataBesideError,
   decodeProtocolResponse,
   protocolOperationsOverlapForPublicVeto,
 } from '../../protocol/operation-ir.ts'
-import { dataBesideError } from '../../protocol/codecs/rest-envelope.ts'
 import {
   canonicalizeReflectionText,
   decodeBase64Ascii,

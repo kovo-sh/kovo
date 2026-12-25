@@ -2,7 +2,7 @@
  * anchor publicness & carrier veto, anti-reflection vs write / delete guards, non-null principal_b id + non-empty target
  * tuple, handle-flow veto, and the principal_a baseline sweep vs seed provenance taint -> {@link ProbedClaim}. */
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { dataBesideError } from '../../protocol/codecs/rest-envelope.ts'
+import { dataBesideError } from '../../protocol/operation-ir.ts'
 import {
   hasReflectionInRequest,
   hasSubstantiveJson,
@@ -234,10 +234,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
     mode === 'read' && !isBaseline && gqlSurviving === null
       ? restDataBesideError(probeFact, input.victimCanary)
       : gqlSurviving
-  if (
-    (probeFact.semanticOutcome !== 'ok' || probeFact.hasTypedDenialError) &&
-    partial === null
-  ) {
+  if ((probeFact.semanticOutcome !== 'ok' || probeFact.hasTypedDenialError) && partial === null) {
     // A non-ok probe whose data view carries the unreflected seed canary is no enforced-control witness.
     const leaked =
       mode === 'read' &&
