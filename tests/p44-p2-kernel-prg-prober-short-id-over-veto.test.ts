@@ -186,7 +186,10 @@ describe('P44-P2 recipient-grant veto: an attested prober id vetoes on every bou
   it('FP (P0 4997978ff6): the id only in the key plane or a credential-bearing header -> rejects', () => {
     for (const fields of ['grant%5B3%5D=read', '3=read', 'grant.3=read'])
       assert.equal(verdictOf({ fields }), UNBOUND, fields)
-    assert.equal(verdictOf({ createHeaders: { cookie: 'sessionid=principal_b; share=3' } }), UNBOUND)
+    assert.equal(
+      verdictOf({ createHeaders: { cookie: 'sessionid=principal_b; share=3' } }),
+      UNBOUND,
+    )
   })
   it('FP: a bounded token in free text vetoes (no proven absence) -> rejects', () => {
     assert.equal(verdictOf({ fields: 'note=Batch%203' }), UNBOUND)

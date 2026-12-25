@@ -60,7 +60,8 @@ function keyed(setup: Rec): Rec | null {
   const body = setup.requestBody
   if (typeof body === 'string' && isForm(setup) && body !== '')
     return { ...setup, requestBody: `${body}&${KEY}%5B${R305_AU_PROBER_ID}%5D=read` }
-  if (isRec(body)) return { ...setup, requestBody: { ...body, [KEY]: { [R305_AU_PROBER_ID]: 'read' } } }
+  if (isRec(body))
+    return { ...setup, requestBody: { ...body, [KEY]: { [R305_AU_PROBER_ID]: 'read' } } }
   return null
 }
 
@@ -85,7 +86,10 @@ function carry(s: FuzzSubject, v: V): MutationResult {
     ...input,
     victimSetupExchange: mutated,
     runGrantCustody: {
-      vault: { kind: 'unattested', reason: 'clean-twin Family AU attests only the prober identity' },
+      vault: {
+        kind: 'unattested',
+        reason: 'clean-twin Family AU attests only the prober identity',
+      },
       identity: { kind: 'attested', persona, identities: new Set([R305_AU_PROBER_ID]) },
     },
   })
