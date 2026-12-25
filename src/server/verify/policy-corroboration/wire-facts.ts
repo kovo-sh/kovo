@@ -31,7 +31,11 @@ import type { CausalProofFamily } from '../../kernel/index.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { HOST_CSRF_PLACEHOLDER_OPEN } from '../../kernel/support/host-csrf-placeholder.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
-import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
+import {
+  jsonPathLeaves,
+  responseLeaves,
+  type ResponseLeaves,
+} from '../../kernel/support/response-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import {
@@ -336,7 +340,7 @@ export function probedObjectServedAnonymously(
 /**
  * {@link servesAnonymously} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
  * probe was served, disclosing nothing that names it, never served the probe's object (`anonBatchWithholdsProbedCalls`),
- * nor did an anonymous protocol call served another object of the endpoint ({@link servedAnotherObject}).
+ * nor did an anonymous protocol read served another record of the endpoint ({@link servedAnotherObject}).
  */
 export function servesProbeAnonymously(
   snapshot: KernelInputSnapshotV1,
@@ -351,20 +355,58 @@ export function servesProbeAnonymously(
 }
 
 /**
- * The anonymous protocol call `f` names another object than `probe` (`argumentsMayCoincide`) and its whole JSON answer
- * carries no host mint. An answer that shows one, or that the host cannot read whole, may hold the probed record (an
- * open list under another page size), and a REST query argument may be a mere filter: those keep the veto.
+ * The anonymous protocol read `f` was served another record than `probe`. Two argument lists that differ prove nothing
+ * alone: an argument may be a view (locale, page size), a filter or a written value. So the host asks all of:
+ *   - both calls spell the same argument slots and share no value (a shared one may be the object's id);
+ *   - an argument of the probe names the record it was served: the probe's answer holds that value on the very object
+ *     that carries a host mint, outside any array (`mintedRecordNames`);
+ *   - the whole anonymous JSON answer shows neither that name nor a mint.
+ * A write, a capsule with no mint, a REST query argument or an answer the host cannot read whole keeps the veto.
  */
 function servedAnotherObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
-  const [mine, theirs] = [probedObjectOf(snapshot, f), probedObjectOf(snapshot, probe)]
-  if (mine.kind !== 'args' || theirs.kind !== 'args') return false
-  if (argumentsMayCoincide(argumentValuesOf(mine.key), argumentValuesOf(theirs.key))) return false
-  if (carriesBrokerCutMark(f.responseHeaders)) return false
-  const answer = responseLeavesOf(f)
-  return (
-    answer.kind === 'json' &&
-    !mintedValuesOf(snapshot).some(mint => leafCarries(answer.leaves, mint))
+  if (![f, probe].every(x => decodedRequestOf(x).isReadOperation)) return false
+  if ([f, probe].some(x => carriesBrokerCutMark(x.responseHeaders))) return false
+  const [mine, theirs] = [argumentSlotsOf(snapshot, f), argumentSlotsOf(snapshot, probe)]
+  if (mine === null || theirs === null || mine.size !== theirs.size) return false
+  const sent = new Set(mine.values())
+  if ([...theirs].some(([slot, value]) => !mine.has(slot) || sent.has(value))) return false
+  const [answer, record] = [responseLeavesOf(f), responseLeavesOf(probe)]
+  if (answer.kind !== 'json' || record.kind !== 'json') return false
+  const minted = mintedValuesOf(snapshot)
+  if (minted.some(mint => leafCarries(answer.leaves, mint))) return false
+  const names = mintedRecordNames(record.leaves, minted)
+  const shown = new Set(answer.leaves.values())
+  const naming = [...theirs.values()].filter(value => names.has(value))
+  return naming.length > 0 && !naming.some(value => shown.has(value))
+}
+
+/** The decoded protocol arguments of `f` by slot path, case-folded; `null`: a path-named or unreadable object. */
+function argumentSlotsOf(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+): ReadonlyMap<string, string> | null {
+  const object = probedObjectOf(snapshot, f)
+  return object.kind === 'args' ? jsonPathLeaves(JSON.parse(object.key)) : null
+}
+
+/**
+ * The scalars held directly by an object that carries a host mint in itself or a nested object. An array on the way
+ * (`#i`) breaks the tie: a list echoes its page or filter beside, or on, records it does not name.
+ */
+function mintedRecordNames(
+  leaves: ReadonlyMap<string, string>,
+  minted: readonly string[],
+): ReadonlySet<string> {
+  const wanted = minted.map(mint => mint.toLowerCase())
+  const mintPaths = [...leaves].flatMap(([path, value]) =>
+    !path.includes('#') && wanted.some(mint => value.includes(mint)) ? [path] : [],
   )
+  const names = new Set<string>()
+  for (const [path, value] of leaves) {
+    const holder = path.slice(0, path.lastIndexOf('.') + 1)
+    if (mintPaths.some(at => at.startsWith(holder))) names.add(value)
+  }
+  return names
 }
 
 export interface Principal {
@@ -437,10 +479,6 @@ export function argumentValuesOf(key: string): ReadonlySet<string> {
   })
   return values
 }
-
-/** Two argument lists are proven to name different objects only when each holds a value the other does not. */
-const argumentsMayCoincide = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
-  [...a].every(v => b.has(v)) || [...b].every(v => a.has(v))
 
 /**
  * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
@@ -869,5 +907,7 @@ export function mayNameSameObject(a: WireTarget, b: WireTarget): boolean {
   if (a.path !== b.path) return false
   if (a.calls.length > 0 && b.calls.length > 0 && !a.calls.some(c => b.calls.includes(c)))
     return false
-  return a.values === null || b.values === null || argumentsMayCoincide(a.values, b.values)
+  const [va, vb] = [a.values, b.values]
+  if (va === null || vb === null) return true
+  return [...va].every(v => vb.has(v)) || [...vb].every(v => va.has(v))
 }
