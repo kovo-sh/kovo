@@ -15,7 +15,6 @@ import {
   csrfTokenStateOf,
   requestBodyViewOf,
 } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
-import { losslessJsonOf } from '../src/server/verify/coding-prove/prove-lossless-wire-body.ts'
 
 const [TOKEN, ROTATED, SID, CANARY, APP, CROSS] = [
   'a3f9c27e10b84d65e2c1',
@@ -137,16 +136,22 @@ describe('lossless wire body', () => {
   })
 
   it('keeps every repeated JSON key in wire order and rejects malformed text', () => {
-    assert.deepEqual(losslessJsonOf('{"t":"a","t":"b"}'), {
-      members: [
-        ['t', 'a'],
-        ['t', 'b'],
-      ],
+    const view = (requestBody: string) =>
+      requestBodyViewOf({ requestBody, requestJson: undefined, requestHeaders: {} })
+    assert.deepEqual(view('{"t":"a","t":"b"}'), {
+      kind: 'json',
+      node: {
+        members: [
+          ['t', 'a'],
+          ['t', 'b'],
+        ],
+      },
+      folded: { t: 'b' },
     })
     const escaped = String.raw`["a\"b\\c\/d\b\f\n\r\t\u00e9\ud83d\ude00"]`
-    assert.deepEqual(losslessJsonOf(escaped), JSON.parse(escaped))
-    assert.equal(losslessJsonOf('{"t":"a",}'), undefined)
-    assert.equal(losslessJsonOf('t=a'), undefined)
+    const parsed: unknown = JSON.parse(escaped)
+    assert.deepEqual(view(escaped), { kind: 'json', node: parsed, folded: parsed })
+    for (const text of ['{"t":"a",}', 't=a']) assert.deepEqual(view(text), { kind: 'opaque' }, text)
   })
 
   it('decodes a form body only under its declared media type', () => {
