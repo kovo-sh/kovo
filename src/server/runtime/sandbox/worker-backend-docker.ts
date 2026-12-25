@@ -1,7 +1,7 @@
 /**
  * Docker host plumbing for the worker backend (Council 15 split of `worker-backend.ts`): Docker endpoint
- * allow-listing, sibling-container (DooD) scratch roots, worker image auto-pull, the `kovo_verify` SDK files, and the
- * Docker verification concurrency gate. Mount args and mount backing dirs live in `mount-manifest.ts`.
+ * allow-listing, sibling-container (DooD) scratch roots, worker image auto-pull, and
+ * worker failure formatting. Mount args and mount backing dirs live in `mount-manifest.ts`.
  * Config-free: callers pass `env` / `WorkerHost` explicitly (the facade binds `process.env`).
  */
 import { randomUUID } from 'node:crypto'
@@ -17,12 +17,14 @@ import {
   statSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, posix } from 'node:path'
-import { cpus as osCpus, freemem as osFreemem } from 'node:os'
+import { freemem as osFreemem } from 'node:os'
 import ipaddr from 'ipaddr.js'
-import type { DockerRunner, DoodScratchConfig, WorkerHost } from './worker-backend-types.ts'
-
-export const DOCKER_VERIFY_RAM_GB_PER_SLOT = 1.0
-export const DOCKER_VERIFY_MAX_CEILING = 8
+import type {
+  BoundedDockerStderr,
+  DockerRunner,
+  DoodScratchConfig,
+  WorkerHost,
+} from './worker-backend-types.ts'
 
 /** The kernel's `MemAvailable` in bytes (`os.freemem()` where `/proc/meminfo` does not exist). */
 export function readHostAvailMemBytes(): number {
@@ -36,95 +38,6 @@ export function readHostAvailMemBytes(): number {
     /* non-Linux fallback */
   }
   return osFreemem()
-}
-
-/** Hardware concurrency cap for CPU/RAM-bound Docker verification containers (`max(1, min(cpu, floor(availGb / 1.0)))`). */
-export function computeDockerVerifyHardwareCap(input: {
-  cpuCount?: number
-  availMemBytes?: number
-  ceiling?: number
-  env: NodeJS.ProcessEnv
-}): number {
-  const envRaw = input.env.KOVO_DOCKER_VERIFY_CONCURRENCY?.trim()
-  if (envRaw) {
-    const parsed = Number(envRaw)
-    if (Number.isFinite(parsed) && parsed > 0)
-      return Math.max(1, Math.min(DOCKER_VERIFY_MAX_CEILING, Math.floor(parsed)))
-  }
-  const hardCeiling = Math.max(1, Math.floor(input.ceiling ?? DOCKER_VERIFY_MAX_CEILING))
-  const cpuCount = Math.max(1, Math.floor(input.cpuCount ?? osCpus().length))
-  const availGb = Math.max(0, input.availMemBytes ?? readHostAvailMemBytes()) / 1024 ** 3
-  const ramCap = Math.max(1, Math.floor(availGb / DOCKER_VERIFY_RAM_GB_PER_SLOT))
-  return Math.max(1, Math.min(hardCeiling, cpuCount, ramCap))
-}
-
-/** Race-free FIFO bounded semaphore gating concurrent Docker verification container executions. */
-export class DockerVerifySemaphore {
-  readonly maxConcurrent: number
-  private active = 0
-  private peak = 0
-  private readonly waiters: Array<() => void> = []
-  constructor(maxConcurrent: number) {
-    this.maxConcurrent = Math.max(1, Math.floor(maxConcurrent))
-  }
-  get activeCount(): number {
-    return this.active
-  }
-  get queuedCount(): number {
-    return this.waiters.length
-  }
-  get peakActiveCount(): number {
-    return this.peak
-  }
-  private releasePermit(): void {
-    const next = this.waiters.shift()
-    if (next) {
-      next()
-      return
-    }
-    this.active = Math.max(0, this.active - 1)
-  }
-  async acquire(signal?: AbortSignal): Promise<() => void> {
-    signal?.throwIfAborted()
-    if (this.active < this.maxConcurrent && this.waiters.length === 0) {
-      this.active += 1
-      if (this.active > this.peak) this.peak = this.active
-    } else {
-      await new Promise<void>((resolve, reject) => {
-        let settled = false
-        const onAbort = () => {
-          if (settled) return
-          settled = true
-          const idx = this.waiters.indexOf(grant)
-          if (idx >= 0) this.waiters.splice(idx, 1)
-          reject(signal?.reason instanceof Error ? signal.reason : new Error('Aborted'))
-        }
-        const grant = () => {
-          if (settled) {
-            this.releasePermit()
-            return
-          }
-          settled = true
-          signal?.removeEventListener('abort', onAbort)
-          if (signal?.aborted) {
-            this.releasePermit()
-            reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
-            return
-          }
-          resolve()
-        }
-        signal?.addEventListener('abort', onAbort, { once: true })
-        this.waiters.push(grant)
-      })
-    }
-    let released = false
-    return () => {
-      if (!released) {
-        released = true
-        this.releasePermit()
-      }
-    }
-  }
 }
 
 export function clamp(val: number | undefined, fallback: number, min: number, max: number): number {
@@ -345,7 +258,7 @@ export function prepareSessionScratchDir(
   return targetDir
 }
 
-export const DEFAULT_WORKER_PULL_TIMEOUT_MS = 300_000
+const DEFAULT_WORKER_PULL_TIMEOUT_MS = 300_000
 const inflightImagePulls = new WeakMap<DockerRunner, Map<string, Promise<void>>>()
 
 function workerPullTimeoutMs(explicit: number | undefined, env: NodeJS.ProcessEnv): number {
@@ -419,32 +332,25 @@ export async function pullWorkerImageIfMissing(
   await raceWithAbort(task, signal)
 }
 
-const workerFailureGuidance = 'Build the local worker image and check Docker availability.'
-
 /**
- * Build an operator-actionable worker failure message. Docker CLI stderr holds the real cause
- * (missing image, daemon socket, OOM, conflict); the old generic message hid it and made worker
- * failures indistinguishable from a missing image.
+ * Build an operator-actionable worker failure message: the caller's `prefix`, the exit status, and the captured Docker
+ * CLI stderr verbatim (it holds the real cause: missing image, daemon socket, OOM, conflict). Bytes the capture
+ * bound dropped are reported, never silently cut.
  */
-export function formatWorkerFailure(stderr: string, exitCode: number | null): string {
-  // kovo-cap: render:operator-facing failure summary keeps the first stderr lines of a Docker CLI error
-  const detail = stderr
-    .replace(/\u001b\[[0-9;]*m/g, '')
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-    .slice(0, 3)
-    .join(' ')
-    .slice(0, 400)
+export function formatWorkerFailure(
+  prefix: string,
+  stderr: BoundedDockerStderr,
+  exitCode: number | null,
+): string {
   const code = typeof exitCode === 'number' ? `exit ${exitCode}` : 'terminated'
-  return detail
-    ? `The isolated worker failed (${code}): ${detail}. ${workerFailureGuidance}`
-    : `The isolated worker failed (${code}). ${workerFailureGuidance}`
+  const detail = stderr.text().trim()
+  const cut = stderr.droppedBytes > 0 ? ` [stderr truncated: ${stderr.droppedBytes} bytes dropped]` : ''
+  return `${prefix} (${code})${detail ? `: ${detail}` : ''}${cut}`
 }
 
 /**
  * Resolve the supplementary host GID passed to `--group-add` so non-root container UID `10001`
- * can access group-scoped (`0o750`/`0o770`/`0o640`/`0o660`) RPC/IPC mounts without world bits.
+ * can access group-scoped (`0o750`/`0o770`/`0o640`/`0o660`) IPC mounts without world bits.
  * Returns `null` when host runs as UID `10001` (owner-only `0o700`/`0o600`), root (`uid=0`),
  * or when no positive non-root GID is available (never emits `--group-add 0`).
  */
@@ -462,12 +368,14 @@ export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv): number | null {
   return null
 }
 
-/** Session-lifetime `/kovo-ipc` dir (cold, warm, verify containers), tracked for process-exit cleanup. */
+/** Session-lifetime `/kovo-ipc` dir, tracked for process-exit cleanup. */
 export function allocateSessionIpcDir(host: WorkerHost, prefix: string): string {
   const { ipcDir } = host.makeOneShotIpcDir(`${prefix}-${randomUUID()}`)
   host.trackLiveStagedRepoDir(ipcDir)
   return ipcDir
 }
+
+/** Untrack and remove a session's host `/kovo-ipc` dir. */
 export function disposePtcHostDir(host: WorkerHost, dir: string | undefined): void {
   if (!dir) return
   host.liveStagedRepoDirs.delete(dir)

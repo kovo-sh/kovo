@@ -1,12 +1,11 @@
 /**
  * Worker backend contracts (Council 15 split of `worker-backend.ts`): host <-> worker wire schemas, session /
- * container option types, container labels, warm-pool keys, and the `WorkerHost` services contract the
+ * container option types, container labels, and the `WorkerHost` services contract the
  * `worker-backend.ts` facade injects into the sandbox mechanism modules. Import through the facade.
  */
 import { realpathSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 import { z } from 'zod'
-import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
 import {
   MAX_SHELL_COMMAND_BYTES,
   MAX_SHELL_ENV_VALUE_BYTES,
@@ -30,7 +29,6 @@ export const sessionNamespace = 'dev.kovo.session'
 export const createdAtNamespace = 'dev.kovo.created-at'
 /** Matrix cells label every container so the cell reaper can remove exactly its own. */
 export const cellNamespace = 'dev.kovo.cell'
-export const warmNamespace = 'dev.kovo.warm'
 /** Host PID that created/owns the container; stale sweep never reaps live-PID containers. */
 export const WORKER_OWNER_PID_LABEL = 'kovo.owner_pid'
 /** Linux PID namespace inode link (`pid:[...]`) of the owner process. */
@@ -165,31 +163,12 @@ export interface WorkerSessionOptions {
   cpus?: number
   pidsLimit?: number
   tmpfsMb?: number
-  /**
-   * Host directory holding the Layer-1 verification RPC socket/token/context. Mounted read-only
-   * at `/kovo-rpc`; the rest of the container filesystem stays read-only.
-   */
-  rpcMountDir?: string
-  /**
-   * Optional warm-pool policy key (`${runId}:${secretEpoch}`). When provided, `openSession`
-   * acquires strictly from that policy's pool and never takes a container from another run's pool.
-   */
-  warmPoolPolicy?: string
 }
 
-/** Container-reuse counters for one backend/pool (diagnostic seam; no secrets). */
+/** Container counters for one backend (diagnostic seam; no secrets). */
 export interface WorkerContainerStats {
-  /** `container create` round-trips that succeeded (cold creates + warm prewarm). */
+  /** Session containers launched: every session is one cold `container create`. */
   created: number
-  /** Sessions served by a container that had already been used at least once. */
-  reused: number
-  /** Sessions served in total by this backend (warm or cold). */
-  sessions: number
-  /** Cold `container create` calls for sessions (warm-pool misses). */
-  coldSessions: number
-  /** Idle warm containers currently available for the next assignment. */
-  idle: number
-  capacity: number
 }
 
 export type DoodScratchConfig =
@@ -204,7 +183,25 @@ export type DoodScratchConfig =
       volumeName: string
     }
 
-export const maxDockerStderrBytes = 8 * 1024
+const maxDockerStderrBytes = 8 * 1024
+
+/** Docker CLI stderr kept up to `maxDockerStderrBytes`; `droppedBytes` counts everything past the bound. */
+export class BoundedDockerStderr {
+  private readonly chunks: Buffer[] = []
+  private keptBytes = 0
+  droppedBytes = 0
+
+  push(chunk: Buffer): void {
+    const kept = chunk.subarray(0, maxDockerStderrBytes - this.keptBytes)
+    this.chunks.push(kept)
+    this.keptBytes += kept.length
+    this.droppedBytes += chunk.length - kept.length
+  }
+
+  text(): string {
+    return Buffer.concat(this.chunks).toString('utf8')
+  }
+}
 
 /**
  * Per-line cap for worker NDJSON responses (a single flood line must not exhaust memory). This is
@@ -267,28 +264,7 @@ export class BoundedLineDecoder {
   }
 }
 
-export interface PreparedReadableMount {
-  /** Host directory guaranteed readable/traversable by container UID 10001 (`0o755` dirs / `0o644` files). */
-  mountDir: string
-  /** True when Kovo staged a clean container-readable copy in `tmpdir()` instead of binding directly. */
-  staged: boolean
-  /** Remove any temporary staged directory (idempotent no-op when `staged === false`). */
-  cleanup(): void
-}
-
 export type DockerRunner = (args: string[], signal: AbortSignal, input?: string) => Promise<string>
-
-/** Session options that change the container shape; warm containers only serve exact matches. */
-export function workerOptionsSignature(options?: WorkerSessionOptions): string {
-  return JSON.stringify({
-    memoryMb: options?.memoryMb ?? null,
-    cpus: options?.cpus ?? null,
-    pidsLimit: options?.pidsLimit ?? null,
-    tmpfsMb: options?.tmpfsMb ?? null,
-    reposDir: options?.reposDir ?? null,
-    rpcMountDir: options?.rpcMountDir ?? null,
-  })
-}
 
 export interface ContainerArgsInput {
   image: string
@@ -298,7 +274,6 @@ export interface ContainerArgsInput {
   runLabel: string
   owner?: string
   cell?: string
-  warm?: boolean
   ownerPid?: number
   ownerPidNs?: string | null
   ownerStartTime?: string | null
@@ -307,8 +282,6 @@ export interface ContainerArgsInput {
   options?: WorkerSessionOptions
   /** Host tmpfs (or DooD scratch) dir mounted at /kovo-ipc for spilled large-output pointers. */
   ipcDir?: string
-  /** Per-container host dir mounted readonly at /kovo-ptc for warm-container PTC RPC. */
-  ptcHostDir?: string
   /** Optional environment override for sibling-container (DooD) mount resolution. */
   env?: NodeJS.ProcessEnv
 }
@@ -318,8 +291,6 @@ export interface PreparedReposMount {
   mountDir: string
   /** True when Kovo staged a clean container-readable copy instead of binding `reposDir` directly. */
   staged: boolean
-  /** Number of secret/sensitive or unsafe entries excluded while staging. */
-  excludedCount: number
   /** Remove any temporary staged directory (idempotent no-op when `staged === false`). */
   cleanup(): void
 }
@@ -328,7 +299,6 @@ export interface StageReposLimits {
   maxBytes?: number
   maxFiles?: number
   maxInodes?: number
-  maxDepth?: number
 }
 
 export function normalizeReposDirKey(reposDir?: string): string | undefined {
@@ -345,27 +315,9 @@ export interface RunRepoSnapshotLease {
   runKey: string
   sourceDir: string
   prepared: PreparedReposMount
-  /** Active borrowers: owning warm-pool slots + open sessions + in-flight run/verifyStaticAst calls. */
+  /** Active borrowers: open sessions + in-flight `run` calls. */
   activeLeases: number
-  /** Marked true once retired by evictRunWarmPool / policy rotation / closeWarmPool; cleaned up when activeLeases hits 0. */
-  retired: boolean
-}
-
-export function policyRunKey(policy: string): string {
-  const idx = policy.lastIndexOf(':')
-  return idx > 0 ? policy.slice(0, idx) : policy
-}
-
-export interface WarmPoolSlot {
-  policy: string
-  runKey: string
-  pool: WarmWorkerPoolCore
-  reposSource?: string
-  preparedRepos?: RunRepoSnapshotLease
-  warmed: boolean
-  /** Concurrent in-flight `openSession` calls + active sessions referencing this slot. */
-  activeSessions: number
-  /** Marked true once replaced/evicted so containers don't recycle into a retired slot. */
+  /** Marked true once retired by evictRunWarmPool / closeWarmPool; cleaned up when activeLeases hits 0. */
   retired: boolean
 }
 
@@ -403,29 +355,21 @@ export interface WorkerHost {
   readonly processSessionId: string
   /** Containers this process created but has not removed yet (reaped on exit). */
   readonly liveContainers: Set<string>
-  /** Staged host dirs (repos, IPC, PTC, verify roots, SDK copies) reaped on exit. */
+  /** Staged host dirs (repos, IPC) reaped on exit. */
   readonly liveStagedRepoDirs: Set<string>
   trackLiveContainer(name: string): void
   trackLiveStagedRepoDir(dir: string): void
   /** The real Docker CLI executor (default `DockerRunner`). */
   readonly dockerCliRunner: DockerRunner
-  /** The single container-create argument builder (cold, warm, and verify containers). */
+  /** The single container-create argument builder. */
   workerContainerCreateArgs(input: ContainerArgsInput): string[]
   /** Lazy, process-cached `docker image inspect` identity of a worker image reference. */
   inspectWorkerImageIdentity(imageRef: string): {
     imageId: string | null
     sourceHash: string | null
   }
-  /** Process-wide warm pool registry lookup (one pool per cell/image/runLabel/owner/options). */
-  sharedWarmPool(input: SharedWarmPoolInput): WarmWorkerPoolCore
   /** Restricted Docker CLI environment (`PATH`, validated `DOCKER_HOST`, `XDG_RUNTIME_DIR`). */
   dockerEnv(): NodeJS.ProcessEnv
-  /** Hardware cap for concurrent Docker verification containers (honours `KOVO_DOCKER_VERIFY_CONCURRENCY`). */
-  dockerVerifyHardwareCap(): number
-  /** Warm-pool escape hatch (`KOVO_WARM_WORKERS`). */
-  warmWorkersEnabled(): boolean
-  /** Default idle warm containers per cell (`KOVO_WARM_SLOTS`). */
-  warmPoolCapacity(): number
   /** Opt-in bounded worker image auto-pull (`KOVO_WORKER_AUTO_PULL`). */
   ensureWorkerImageAvailable(
     image: string,
@@ -441,15 +385,4 @@ export interface WorkerHost {
   makeOneShotIpcDir(sessionId: string | undefined): { ipcDir: string; cleanupDir: string }
   /** Worker image: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */
   resolveWorkerImage(explicitImage: string | undefined): string
-}
-
-export interface SharedWarmPoolInput {
-  cell: string
-  image: string
-  dockerRunner: DockerRunner
-  runLabel: string
-  owner?: string
-  options?: WorkerSessionOptions
-  reposDirPreStaged?: boolean
-  capacity?: number
 }

@@ -2,26 +2,17 @@
  * R2-22 regression & invariant guard suite:
  *   1. PR-22a — Single authoritative `src/server/chromium-launch.ts`, duplicate exported-name
  *      static guard, and Playwright loader non-MODULE_NOT_FOUND rethrow contract.
- *   2. PR-22b — Worker RPC & IPC mount permission hardening (M-8 / L-7): zero world-readable
- *      (`0o444`) or world-writable (`0o666`/`0o777`) worker token/context/socket/IPC modes,
- *      group-scoped `0o750`/`0o770`/`0o640`/`0o660` paired with `--group-add <hostGid>` (never 0),
+ *   2. PR-22b — Worker IPC mount permission hardening (M-8 / L-7): zero world-readable or
+ *      world-writable (`0o777`) worker IPC modes, group-scoped `0o770` paired with `--group-add <hostGid>` (never 0),
  *      and strictly owner-only `0o700`/`0o600` under UID `10001`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -36,10 +27,8 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import * as personaAuth from '../src/server/boundary/auth/persona-auth.ts'
 import * as scopedBrowser from '../src/server/boundary/browser/scoped-browser.ts'
-import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   LinuxWorkerBackend,
-  ensureRpcMountReadable,
   resolveWorkerSharedGid,
   workerContainerCreateArgs,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -226,39 +215,8 @@ test('PR-22a: browser entrypoints share the single launch.ts builder (no per-ent
   assert.ok(errA.cause instanceof Error)
 })
 
-test('PR-22b: ensureRpcMountReadable strips world bits, workerContainerCreateArgs emits --group-add (never 0), and one-shot IPC is 0o770/0o700', async t => {
-  const scratch = mkdtempSync(join(tmpdir(), 'kovo-r2-22-ipc-'))
-  t.after(() => rmSync(scratch, { recursive: true, force: true }))
-
-  // 1. ensureRpcMountReadable strips world-readable/writable 0o755/0o444/0o666 down to 0o750/0o640/0o660.
-  const rpcDir = join(scratch, 'rpc-world')
-  mkdirSync(rpcDir, { mode: 0o755 })
-  chmodSync(rpcDir, 0o755)
-  const tokenPath = join(rpcDir, VERIFY_RPC_TOKEN_NAME)
-  const contextPath = join(rpcDir, VERIFY_RPC_CONTEXT_NAME)
-  const socketPath = join(rpcDir, VERIFY_RPC_SOCKET_NAME)
-  writeFileSync(tokenPath, 'tok\n', { mode: 0o444 })
-  chmodSync(tokenPath, 0o444)
-  writeFileSync(contextPath, '{}\n', { mode: 0o444 })
-  chmodSync(contextPath, 0o444)
-  const sockServer = createServer()
-  await new Promise<void>((resolveListen, rejectListen) => {
-    sockServer.once('error', rejectListen)
-    sockServer.listen(socketPath, () => {
-      sockServer.off('error', rejectListen)
-      resolveListen()
-    })
-  })
-  t.after(() => new Promise<void>(resolveClose => sockServer.close(() => resolveClose())))
-  chmodSync(socketPath, 0o666)
-
-  ensureRpcMountReadable(rpcDir)
-  assert.equal(statSync(rpcDir).mode & 0o777, 0o750)
-  assert.equal(statSync(tokenPath).mode & 0o777, 0o640)
-  assert.equal(statSync(contextPath).mode & 0o777, 0o640)
-  assert.equal(lstatSync(socketPath).mode & 0o777, 0o660)
-
-  // 2. resolveWorkerSharedGid + workerContainerCreateArgs --group-add contract.
+test('PR-22b: workerContainerCreateArgs emits --group-add (never 0), and one-shot IPC is 0o770/0o700', async t => {
+  // 1. resolveWorkerSharedGid + workerContainerCreateArgs --group-add contract.
   const origGetuid = process.getuid
   const origGetgid = process.getgid
   try {
@@ -307,7 +265,7 @@ test('PR-22b: ensureRpcMountReadable strips world bits, workerContainerCreateArg
     process.getgid = origGetgid
   }
 
-  // 3. LinuxWorkerBackend.run() creates one-shot /kovo-ipc dir as 0o770 (non-10001) with zero world bits.
+  // 2. LinuxWorkerBackend.run() creates one-shot /kovo-ipc dir as 0o770 (non-10001) with zero world bits.
   const prevUmask = process.umask(0o077)
   t.after(() => { process.umask(prevUmask) })
   let observedIpcMode = -1

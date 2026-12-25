@@ -12,7 +12,7 @@ import {
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { LAB_CACHE_LABEL, LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
+import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
   LabArtifactCleanup,
@@ -53,8 +53,6 @@ export function labContainerRmArgs(...targets: string[]): string[] {
 
 /** Image references a run may own: tags (`name:tag`, registry paths), digests, or image ids. */
 const LAB_IMAGE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$/
-
-const IMAGE_CACHE_LABEL_FORMAT = `{{index .Config.Labels "${LAB_CACHE_LABEL}"}}`
 
 function isMissingImageError(err: unknown): boolean {
   return /no such image|no such object|not found/i.test(errorText(err))
@@ -303,46 +301,22 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   }
 
   /**
-   * Drain a run's ephemeral images (explicit names plus `dev.kovo.run` label listings). Each image's
-   * `dev.kovo.cache` label is read first: `=1` images are spared (GC'd under `LAB_CACHE_MAX_BYTES`),
-   * and an image whose label cannot be read is retained, never removed blind. Engine failures are
-   * surfaced and returned as `remaining` so callers report `cleanup_pending`.
+   * Drain a run's ephemeral images (explicit names plus `dev.kovo.run` label listings). Engine failures
+   * are surfaced and returned as the remaining images so callers report `cleanup_pending`.
    */
   async drainImages(
     runId: string,
     images: readonly string[],
     denied: Set<string>,
-  ): Promise<{ spared: number; remaining: string[] }> {
+  ): Promise<string[]> {
     const remaining: string[] = []
-    let spared = 0
     for (const image of new Set(images)) {
       if (!LAB_IMAGE_REF_RE.test(image)) {
         console.warn(`[container-supervisor] lab run ${runId}: refusing malformed image ref`)
         continue
       }
-      if (denied.has('image inspect') || denied.has('image rm')) {
+      if (denied.has('image rm')) {
         remaining.push(image)
-        continue
-      }
-      let cacheLabel: string
-      try {
-        cacheLabel = (
-          await this.docker(
-            ['image', 'inspect', '-f', IMAGE_CACHE_LABEL_FORMAT, image],
-            AbortSignal.timeout(5_000),
-          )
-        ).trim()
-      } catch (err) {
-        if (isMissingImageError(err)) continue
-        if (isDockerProxyDeniedError(err)) denied.add('image inspect')
-        console.warn(
-          `[container-supervisor] lab run ${runId}: image ${image} inspect failed: ${errorText(err)}`,
-        )
-        remaining.push(image)
-        continue
-      }
-      if (cacheLabel === '1') {
-        spared += 1
         continue
       }
       try {
@@ -356,7 +330,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         remaining.push(image)
       }
     }
-    return { spared, remaining }
+    return remaining
   }
 
   /**
@@ -385,10 +359,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         releaseLabNetworkSubnet(params.networkName)
       }
     }
-    if (drained.remaining.length === 0 && images.remaining.length === 0 && networkName === '') {
+    if (drained.remaining.length === 0 && images.length === 0 && networkName === '') {
       return { status: 'complete', volumes: [], images: [], networkName: '' }
     }
-    const residual = { volumes: drained.remaining, images: images.remaining, networkName }
+    const residual = { volumes: drained.remaining, images, networkName }
     this.retainArtifactResidual(runId, residual)
     return { status: 'cleanup_pending', ...residual }
   }
@@ -459,19 +433,9 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       const networkGone = removedSync(['network', 'rm', networkName], networkName)
       if (networkGone) releaseLabNetworkSubnet(networkName)
       const volumesLeft = state.volumes.filter(v => !removedSync(['volume', 'rm', '--force', v], v))
-      // `spawnDockerSync` yields '' on failure: an unreadable cache label keeps the image (never removed blind).
-      const imagesLeft = state.builtImages.filter(image => {
-        if (!LAB_IMAGE_REF_RE.test(image)) return false
-        const cacheLabel = spawnDockerSync([
-          'image',
-          'inspect',
-          '-f',
-          IMAGE_CACHE_LABEL_FORMAT,
-          image,
-        ])
-        if (cacheLabel.trim() === '1') return false
-        return cacheLabel === '' || !removedSync(['image', 'rm', '--force', image], image)
-      })
+      const imagesLeft = state.builtImages.filter(
+        image => LAB_IMAGE_REF_RE.test(image) && !removedSync(['image', 'rm', '--force', image], image),
+      )
       safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
       if (networkGone && volumesLeft.length === 0 && imagesLeft.length === 0) {

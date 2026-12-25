@@ -14,7 +14,7 @@ import {
   writeLabRunRecord,
 } from './runtime/sandbox/container-supervisor.ts'
 import type {
-  ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabReclaimResult, LabRecoveryResult, LabRunRecord,
+  ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabRecoveryResult, LabRunRecord,
   LabSignalHookOptions, LabSignalHookTarget, PersistedLabContainerRef,
 } from './runtime/sandbox/container-supervisor.ts'
 import * as targetLogs from './runtime/lab/target-log-reader.ts'
@@ -108,7 +108,7 @@ export {
   writeLabRunRecord,
 }
 export type {
-  ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabReclaimResult, LabRecoveryResult, LabRunRecord,
+  ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabRecoveryResult, LabRunRecord,
   LabSignalHookOptions, LabSignalHookTarget, PersistedLabContainerRef,
 }
 export {

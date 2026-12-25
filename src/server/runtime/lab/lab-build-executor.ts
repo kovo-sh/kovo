@@ -26,7 +26,6 @@ import { join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { classifyHostLiteral, isPublicIpAddress } from '../../boundary/egress/gateway-address.ts'
 import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
-import { LAB_CACHE_LABEL } from '../sandbox/container-supervisor-contract.ts'
 import { validateLabRunId } from './lab-proxy-relay.ts'
 import {
   forEachFromRef,
@@ -234,9 +233,7 @@ export interface LabImageBuildInput {
  * fetched daemon-side on the host network.
  *
  * The image is stamped with the owning run's `dev.kovo.run` label at build time, so crash recovery can discover an
- * image built before the supervisor recorded it (a mid-boot crash has no `builtImages` yet). `dev.kovo.cache` is
- * pinned to `0`: CLI labels override Dockerfile/base-image `LABEL`s, so a target Dockerfile cannot mark its own
- * ephemeral image as a spared cache image.
+ * image built before the supervisor recorded it (a mid-boot crash has no `builtImages` yet).
  */
 export function buildLabImageBuildArgs(input: LabImageBuildInput): string[] {
   const runId = validateLabRunId(input.runId)
@@ -283,8 +280,6 @@ function buildLabels(runId: string): string[] {
     `${LAB_LABELS.lab}=1`,
     '--label',
     `${LAB_LABELS.run}=${runId}`,
-    '--label',
-    `${LAB_CACHE_LABEL}=0`,
   ]
 }
 

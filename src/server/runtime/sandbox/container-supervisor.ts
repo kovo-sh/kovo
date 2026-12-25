@@ -33,7 +33,6 @@ import {
 import type {
   ContainerSupervisorOptions,
   LabContainerStore,
-  LabReclaimResult,
   LabRecoveryResult,
   LabRunRecord,
   PersistedLabContainerRef,
@@ -41,7 +40,6 @@ import type {
 import {
   ContainerSupervisorReaper,
   dockerArgvBatches,
-  isMissingContainerError,
   labContainerRmArgs,
 } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
@@ -66,7 +64,6 @@ export type {
   LabArtifactCleanup,
   LabContainerStatus,
   LabContainerStore,
-  LabReclaimResult,
   LabRecoveryResult,
   LabRunRecord,
   PersistedLabContainerRef,
@@ -193,58 +190,6 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   }
 
   /**
-   * Reclaim containers persisted in SQLite (`Store.recover()`). Each candidate is removed only
-   * when its `dev.kovo.run` label matches the requested run.
-   */
-  async reclaimPersisted(
-    containers: ReadonlyArray<PersistedLabContainerRef>,
-    storage?: LabContainerStore,
-  ): Promise<LabReclaimResult> {
-    const result: LabReclaimResult = { removed: 0, skipped: 0, mismatched: 0 }
-    const seen = new Set<string>()
-    for (const ref of containers) {
-      if (
-        typeof ref?.runId !== 'string' ||
-        typeof ref?.containerName !== 'string' ||
-        !LAB_RUN_ID_RE.test(ref.runId) ||
-        !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(ref.containerName)
-      ) {
-        result.skipped += 1
-        continue
-      }
-      const key = `${ref.runId}\u0000${ref.containerName}`
-      if (seen.has(key)) continue
-      seen.add(key)
-
-      let label: string | null = null
-      try {
-        label = (await this.docker(
-          ['inspect', '-f', `{{index .Config.Labels "${LAB_LABELS.run}"}}`, ref.containerName],
-          AbortSignal.timeout(5_000),
-        )).trim()
-      } catch (err) {
-        if (isMissingContainerError(err)) {
-          this.deleteContainerRow(storage, ref.runId, ref.containerName)
-        }
-        result.skipped += 1
-        continue
-      }
-      if (label !== ref.runId) {
-        result.mismatched += 1
-        continue
-      }
-      const removed = await this.tryDocker(labContainerRmArgs(ref.containerName), AbortSignal.timeout(10_000))
-      if (removed) {
-        result.removed += 1
-        this.deleteContainerRow(storage, ref.runId, ref.containerName)
-      } else {
-        result.skipped += 1
-      }
-    }
-    return result
-  }
-
-  /**
    * Reap every resource for a run: containers/networks/volumes by label, plus every path in the
    * persisted crash record and SQLite registry rows. Idempotent.
    */
@@ -339,9 +284,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const volumeTargets = new Set<string>([...(record?.volumes ?? []), ...(await listOwned('volume'))])
     const drained = await this.drainVolumes(runId, [...volumeTargets].filter(v => DOCKER_OBJECT_NAME_RE.test(v)), denied)
     result.volumesRemoved = drained.removed
-    // Ephemeral run images (record + `dev.kovo.run` labels); `dev.kovo.cache=1` images are spared.
-    const images = await this.drainImages(runId, [...(record?.images ?? []), ...(await listOwned('image'))], denied)
-    if (images.spared > 0) console.warn(`[container-supervisor] lab run ${runId}: spared ${images.spared} cache image(s)`)
+    // Ephemeral run images (record + `dev.kovo.run` labels).
+    const residualImages = await this.drainImages(runId, [...(record?.images ?? []), ...(await listOwned('image'))], denied)
     if (denied.size > 0) {
       result.proxyDenied = [...denied].sort()
       // Distinct from "0 removed": the Docker endpoint refused these verbs, so resources may remain.
@@ -366,7 +310,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         containerNames: residualContainers,
         networkName: residualNetwork,
         volumes: drained.remaining,
-        images: images.remaining,
+        images: residualImages,
         listingIncomplete,
       },
       record ?? { startedAt: Date.now() },

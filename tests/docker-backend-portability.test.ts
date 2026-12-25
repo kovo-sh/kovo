@@ -7,7 +7,7 @@
  *     by the local-socket / allow-list policy: an untrusted `tcp://` or `ssh://` context endpoint fails closed.
  *  3. A failed/aborted container create keeps its name tracked while `rm --force` is retried after a delay, and the
  *     stale sweep reaps this session's own untracked never-started (`created`) containers past the grace threshold.
- *  4. One `applyWorkerGroupMode` re-groups IPC / RPC / verify-root paths to the configured shared GID (override
+ *  4. One `applyWorkerGroupMode` re-groups worker IPC dirs to the configured shared GID (override
  *     included) so `--group-add <gid>` actually matches the mount's group.
  */
 import assert from 'node:assert/strict'
@@ -17,7 +17,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import * as facade from '../src/server/runtime/sandbox/worker-backend.ts'
-import { allocatePtcHostDir } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import {
   applyWorkerGroupMode,
   dockerHost,
@@ -34,9 +33,9 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
 import type {
   DockerRunner,
-  WorkerHost,
 } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { sessionNamespace } from '../src/server/runtime/sandbox/worker-backend-types.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix))
 
@@ -233,34 +232,26 @@ describe('4. shared-GID group mode', () => {
     }
   })
 
-  it(
-    'RPC mount and PTC dirs follow a KOVO_WORKER_SHARED_GID override consistently',
-    { skip },
-    () => {
-      const env = { KOVO_WORKER_SHARED_GID: String(altGid) }
-      assert.equal(resolveWorkerSharedGid(env), altGid)
-      const rpcDir = tmp('kovo-rpc-')
-      writeFileSync(join(rpcDir, 'token'), 'x', { mode: 0o600 })
-      const tracked: string[] = []
-      const host = {
-        env,
-        trackLiveStagedRepoDir: (d: string) => tracked.push(d),
-      } as unknown as WorkerHost
-      try {
-        const resolved = facade.ensureRpcMountReadable(rpcDir, resolveWorkerSharedGid(env))
-        assert.equal(statSync(resolved).gid, altGid)
-        assert.equal(statSync(resolved).mode & 0o777, 0o750)
-        assert.equal(statSync(join(resolved, 'token')).gid, altGid)
-        assert.equal(statSync(join(resolved, 'token')).mode & 0o777, 0o640)
-        const ptcDir = allocatePtcHostDir(host, 'gid-override')
-        assert.equal(statSync(ptcDir).gid, altGid)
-        assert.deepEqual(tracked, [ptcDir])
-      } finally {
-        rmSync(rpcDir, { recursive: true, force: true })
-        for (const d of tracked) rmSync(d, { recursive: true, force: true })
-      }
-    },
-  )
+  it('the one-shot IPC dir follows a KOVO_WORKER_SHARED_GID override', { skip }, async () => {
+    using _env = withEnv({ KOVO_WORKER_SHARED_GID: String(altGid), KOVO_WORKER_AUTO_PULL: undefined })
+    assert.equal(resolveWorkerSharedGid(process.env), altGid)
+    let ipc: { gid: number; mode: number } | undefined
+    const backend = new facade.LinuxWorkerBackend({
+      dockerRunner: async args => {
+        if (args[1] === 'create') {
+          const mount = args.find(a => a.includes('target=/kovo-ipc')) ?? ''
+          const { gid, mode } = statSync(/^type=bind,source=([^,]+),/.exec(mount)?.[1] ?? '')
+          ipc = { gid, mode: mode & 0o777 }
+        }
+        return args[1] === 'start'
+          ? JSON.stringify({ exitCode: 0, stdout: '', stderr: '', outputs: {} })
+          : ''
+      },
+    })
+    const job = { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] }
+    await backend.run(job, AbortSignal.timeout(5_000))
+    assert.deepEqual(ipc, { gid: altGid, mode: 0o770 })
+  })
 
   it('fails closed when the host cannot re-group to the configured GID', { skip }, () => {
     const foreign = [65534, 4242, 31337].find(g => !groups().includes(g))

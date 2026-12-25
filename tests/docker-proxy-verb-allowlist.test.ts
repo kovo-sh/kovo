@@ -4,7 +4,7 @@
  * The allowlist is read statically from `docker-compose.yml` (no Docker needed). The local lab needs
  * Docker API sections the README topology denies, so:
  *   1. `assertLabRunnerAllowed` (container-launching lab paths) must fail fast with
- *      `LAB_REQUIRES_HOST_DOCKER` for the compose `DOCKER_HOST`, even with `KOVO_ALLOW_LOCAL_LAB=1`,
+ *      `LAB_REQUIRES_HOST_DOCKER` for the compose `DOCKER_HOST` (any non-`unix:///` endpoint), even with `KOVO_ALLOW_LOCAL_LAB=1`,
  *      while `assertLocalLabAllowed` (local-lab origin scans, no lab containers) stays allowed there;
  *   2. lab recovery must surface proxy HTTP 403 denials distinctly instead of reporting "0 removed".
  */
@@ -18,7 +18,6 @@ import {
   LabRequiresHostDockerError,
   assertLabRunnerAllowed,
   assertLocalLabAllowed,
-  dockerHostTargetsComposeProxy,
 } from '../src/server/runtime/lab/lab-runner-base.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { isDockerProxyDeniedError } from '../src/server/runtime/sandbox/container-supervisor-proxy-denial.ts'
@@ -82,10 +81,6 @@ describe('docker-proxy verb allowlist vs local lab', () => {
       'if the proxy ever allows every lab verb, revisit LAB_REQUIRES_HOST_DOCKER',
     )
     assert.deepEqual(denied.map(v => v.verb).sort(), ['build', 'exec', 'network', 'volume'])
-    assert.ok(
-      dockerHostTargetsComposeProxy(kovoEnv.DOCKER_HOST),
-      `compose DOCKER_HOST ${kovoEnv.DOCKER_HOST}`,
-    )
   })
 
   test('lab fails fast with LAB_REQUIRES_HOST_DOCKER on the compose DOCKER_HOST, even when opted in', () => {
@@ -103,17 +98,18 @@ describe('docker-proxy verb allowlist vs local lab', () => {
         (err: unknown) => err instanceof LabRequiresHostDockerError,
       )
     })
-    // Host daemon endpoints stay allowed (socket, loopback TCP); non-lab projects keep their own error.
-    for (const host of [
-      undefined,
-      'unix:///var/run/docker.sock',
-      'tcp://127.0.0.1:2375',
-      'tcp://docker-proxy.example:2375',
-    ]) {
+    // Only the host daemon socket is allowed: every TCP endpoint is refused, whatever its host name.
+    for (const host of [undefined, 'unix:///var/run/docker.sock']) {
       withEnv({ DOCKER_HOST: host, KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
         assert.doesNotThrow(() => assertLabRunnerAllowed('local-lab')),
       )
     }
+    for (const host of ['tcp://127.0.0.1:2375', 'tcp://docker-proxy.example:2375']) {
+      withEnv({ DOCKER_HOST: host, KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+        assert.throws(() => assertLabRunnerAllowed('local-lab'), LabRequiresHostDockerError),
+      )
+    }
+    // Non-lab projects keep their own error.
     withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
       for (const gate of [assertLabRunnerAllowed, assertLocalLabAllowed]) {
         assert.throws(

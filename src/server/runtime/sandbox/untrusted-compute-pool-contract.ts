@@ -6,8 +6,6 @@ import type { ResourceLimits } from 'node:worker_threads'
 import type { ComposeParseOptions } from '../../compose-parse.ts'
 import type { UntrustedTaskOptions } from '../../core/ports/runtime-discovery.ts'
 
-export type UntrustedComputeIsolation = 'thread' | 'process'
-
 export type UntrustedTaskKind =
   | 'parse_compose'
   | 'parse_compose_env'
@@ -83,13 +81,13 @@ export class UntrustedComputeWorkerError extends Error {
 }
 
 export interface UntrustedComputePoolOptions {
-  /** Maximum concurrent worker isolates/processes (clamped 1..16). Defaults to 2. */
+  /** Maximum concurrent worker isolates (clamped 1..16). Defaults to 2. */
   maxConcurrency?: number
   /** Maximum pending tasks waiting for a worker slot (clamped 1..1024). Defaults to 64. */
   maxQueueSize?: number
   /** Default wall-clock timeout per task in ms (clamped 10..120000). Defaults to 5000ms. */
   defaultTimeoutMs?: number
-  /** V8 resource limits enforced per worker isolate / child process. */
+  /** V8 resource limits enforced per worker isolate. */
   resourceLimits?: ResourceLimits
   /** Recycle a worker after this many completed tasks (defaults to 100). */
   maxTasksPerWorker?: number
@@ -99,12 +97,6 @@ export interface UntrustedComputePoolOptions {
   workerEntry?: URL | string
   /** Optional structured-clone `workerData` passed to worker_threads isolates. */
   workerData?: unknown
-  /**
-   * Isolation backend:
-   * - `'thread'`: bounded `worker_threads` V8 isolate (default for pure JS tasks & custom thread entries)
-   * - `'process'`: pooled disposable `child_process.fork` IPC worker (full crash/SIGSEGV isolation for native parsers)
-   */
-  isolation?: UntrustedComputeIsolation
 }
 
 export interface ParseComposeInWorkerOptions extends ComposeParseOptions, UntrustedTaskOptions {}
