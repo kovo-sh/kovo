@@ -16,6 +16,7 @@ import {
   assessTenantBoundaryRelation,
   UNATTESTED_TENANT_HIERARCHY,
 } from '../../kernel/support/tenant-boundary-relation.ts'
+import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party-reach.ts'
 import { kernelOrderOf, toTenancyExchange } from './prove-exchange-views.ts'
 import { recordedArmIdentityOf } from './prove-fact-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
@@ -57,7 +58,8 @@ export function roundKernelView(
   onCounter: (name: string, delta?: number) => void,
 ): (
   ex: RecordedProveExchange,
-) => TenancyCanaryExchange & { readonly armIdentity: Readonly<HostArmIdentity> } {
+) => TenancyCanaryExchange &
+  HostUniverseStamp & { readonly armIdentity: Readonly<HostArmIdentity> } {
   onCounter(ROUND_VIEW_PROJECTED)
   const stamped = new Set<RoundCredentialCustody['kind']>()
   const factLog = evidenceFactLog(evidence)

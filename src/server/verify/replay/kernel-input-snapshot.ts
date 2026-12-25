@@ -355,7 +355,7 @@ export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
 export type KisWindowStamps = Pick<
   TenancyCanaryExchange,
   'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders'
-> & { readonly jarLineage?: JarLineage } & HostUniverseStamp // P46: replay keeps the fork-isolation input
+> & { readonly jarLineage?: JarLineage } & Partial<HostUniverseStamp> // P46: absent only at rest; hydrate states `unattested`
 /** The sealed fact of one kernel exchange view (every capture's one projection). */
 export function kisFactOf(ex: OracleExchange): KisFact {
   return {

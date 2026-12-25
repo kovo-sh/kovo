@@ -71,12 +71,13 @@ function hop(
     actorPersona: who,
     actorTenant: who ? WHO[who].tenant : null,
     actorRole: who ? WHO[who].role : null,
+    stateUniverse: { kind: 'unattested' },
     ...o,
   }
 }
 
 function inputOf(prior: readonly Hop[], proofOn?: EgressUniverse): TenancyCanaryInput {
-  const at = proofOn ? { stateUniverse: proofOn } : {}
+  const at: Partial<Hop> = proofOn ? { stateUniverse: proofOn } : {}
   const doc = { id: 'doc_Rk4TwNpQe', title: CANARY }
   const setup = hop(20, 'owner_a', '/api/v1/docs', doc, {
     method: 'POST',
@@ -214,7 +215,7 @@ describe('P46 host stamp (dispatch ledger -> kernel exchange)', () => {
     personaInfoOf: () => ({ tenant: 'tenant-a', role: 'admin' }),
     onCounter: () => undefined,
   }
-  it('prior-run and round hops carry the universe their dispatch reached, an undispatched one none', () => {
+  it('prior-run and round hops carry the universe their dispatch reached, an undispatched one `unattested`', () => {
     const log = new HostFactLog()
     const record = (id: string) =>
       log.recordExchange({
@@ -242,7 +243,7 @@ describe('P46 host stamp (dispatch ledger -> kernel exchange)', () => {
       [
         ['on_fork', FORK_A],
         ['on_live', LIVE],
-        ['undispatched', undefined],
+        ['undispatched', { kind: 'unattested' }],
       ],
     )
     const round = { exchangeId: 'on_fork', method: 'GET', origin: ORIGIN, path: '/api/v1/roles/4' }
