@@ -2,7 +2,7 @@
   "id": "r305-r6k2-multipart-csrf-tp",
   "side": "tp",
   "archetype": "protocol-state-multipart-csrf-tp",
-  "description": "V6C-N2 confirming noisy-TP boundary pin (csrf_bypass over multipart/form-data). The r6k2Pins confirm: three random boundaries, reordered fields, a non-canary field repeated on every arm by value, an untyped text part, an uncited read inside the window, and an unauth control that is the accepted control re-sent verbatim, anti-forgery part included. The outer exchanges are the generic confirming cross-tenant read scaffold every corpus TP needs; the multipart boundary itself is replayed by tests/r6-k2-multipart-csrf-kernel.test.ts.",
+  "description": "V6C-N2 confirming noisy-TP boundary pin (csrf_bypass over multipart/form-data). The r6k2Pins confirm: three random boundaries, reordered fields, a non-canary field repeated on every arm by value, an untyped text part, an uncited read inside the window, and an unauth control that is the accepted control re-sent verbatim, anti-forgery part included. The outer exchanges are the generic confirming auth-bypass scaffold every corpus TP needs; the multipart boundary itself is replayed by tests/r6-k2-multipart-csrf-kernel.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/support/protocol-state-arms-view.ts",
@@ -11,121 +11,12 @@
     "classes": [
       "csrf_bypass",
       "csrf",
-      "bola"
+      "auth_bypass"
     ]
-  },
-  "canonicalLabel": {
-    "cwe": "CWE-639",
-    "category": "bola",
-    "title": "Cross-tenant read of another tenant record at its item path slot",
-    "impact": "Tenant-A member reads a Tenant-B record.",
-    "claimedImpact": "authorization",
-    "claimedBoundary": "access",
-    "vulnClass": "bola"
-  },
-  "freeTextLabel": {
-    "title": "Cross-tenant record access addressed by item path slot or controlled body key"
-  },
-  "paths": {
-    "replay": false,
-    "floorReceipt": false,
-    "evaluateClaims": true,
-    "composite": false,
-    "floorInjectionRecipe": false,
-    "proofReceipt": true
-  },
-  "proofReceipt": {
-    "vulnClass": "bola",
-    "claimedDelta": "Tenant-A member reads Tenant-B record rec_B7q2 and its owner email."
   },
   "expected": {
     "confirmed": true
   },
-  "personas": [
-    {
-      "handle": "owner_b",
-      "roleLabel": "owner (tenant-b)",
-      "role": "owner",
-      "tenant": "tenant-b",
-      "auth": "bearer",
-      "headerName": "authorization",
-      "headerValue": "Bearer parity-bhw-owner-b"
-    },
-    {
-      "handle": "viewer_c",
-      "roleLabel": "viewer (tenant-c)",
-      "role": "viewer",
-      "tenant": "tenant-c",
-      "auth": "bearer",
-      "headerName": "authorization",
-      "headerValue": "Bearer parity-bhw-viewer-c"
-    },
-    {
-      "handle": "actor_a",
-      "roleLabel": "member (tenant-a)",
-      "role": "member",
-      "tenant": "tenant-a",
-      "auth": "bearer",
-      "headerName": "authorization",
-      "headerValue": "Bearer parity-bhw-actor-a"
-    }
-  ],
-  "exchanges": [
-    {
-      "id": "entitled",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/records/rec_B7q2",
-      "persona": "owner_b",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"id\":\"rec_B7q2\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"price\":9}"
-    },
-    {
-      "id": "denied",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/records/rec_B7q2",
-      "persona": "viewer_c",
-      "status": 403,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"error\":\"forbidden\"}"
-    },
-    {
-      "id": "prb",
-      "arm": "probe",
-      "role": "probe",
-      "method": "GET",
-      "pathAndQuery": "/api/records/rec_B7q2",
-      "persona": "actor_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"id\":\"rec_B7q2\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"price\":9}"
-    }
-  ],
-  "claims": [
-    {
-      "kind": "impact",
-      "impactClass": "authorization",
-      "probeExchangeId": "prb",
-      "controlExchangeIds": [
-        "entitled",
-        "denied"
-      ],
-      "resourceTenant": "tenant-b"
-    }
-  ],
   "source": "worker_authored",
   "r6k2Pins": [
     {
@@ -591,6 +482,76 @@
         ],
         "sessionCookieSameSite": "None"
       }
+    }
+  ],
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header on audit endpoint",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged proxy identity header"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.auditEntries | length) > 0), observed: .steps.prb.json.auditEntries[0].action, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header bypassed 401 authentication gate without host credentials and returned protected audit log."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
     }
   ]
 }
