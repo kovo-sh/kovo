@@ -26,11 +26,16 @@
  * producer miss is a typed `unarmed` reason.
  */
 import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
-import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../../kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { visibilityDenialArms, type SensitiveDisclosureCausalRequest } from '../../kernel/index.ts'
+import {
+  armWithAsync,
+  type CausalUnarmed,
+  otherLedgerWrites,
+  type ProducerMiss,
+} from './causal/producer-kit.ts'
 import { armThirdTenantDenialControl } from './auto-armer/families/auth-and-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
@@ -123,20 +128,11 @@ export type SensitiveDisclosureUnarmedReason =
   | { readonly kind: 'anon_control_missing'; readonly exposure: string }
   | { readonly kind: 'third_tenant_control_missing'; readonly reason: ThirdTenantControlGap }
 
+type DisclosureMiss = ProducerMiss<SensitiveDisclosureUnarmedReason>
+
 export type SensitiveDisclosureBindResult =
   | { readonly kind: 'bound'; readonly binding: SensitiveDisclosureBinding }
-  | { readonly kind: 'unarmed'; readonly reason: SensitiveDisclosureUnarmedReason }
-
-class Unarmed extends Error {
-  readonly reason: SensitiveDisclosureUnarmedReason
-  constructor(reason: SensitiveDisclosureUnarmedReason) {
-    super(reason.kind)
-    this.reason = reason
-  }
-}
-const unarmed = (reason: SensitiveDisclosureUnarmedReason): never => {
-  throw new Unarmed(reason)
-}
+  | CausalUnarmed<SensitiveDisclosureUnarmedReason>
 
 const toCodecPath = (path: DisclosureCodecPath): CodecPath =>
   path.map(step =>
@@ -161,15 +157,15 @@ export const latestRecorded = (
     )
 
 /** The ONE host string mint the plant's request carries (a date / boolean / enum mint is no secret draw). */
-function plantedSecret(state: RoundState, plant: RecordedProveExchange) {
+function plantedSecret(state: RoundState, plant: RecordedProveExchange, miss: DisclosureMiss) {
   const body = plant.requestBody ?? ''
   const carried = [...state.deltaMints.values()].filter(
     (m): m is Extract<HostDeltaMint, { readonly kind: 'string' }> =>
       m.kind === 'string' && body.includes(m.value),
   )
   const [mint] = carried
-  if (mint === undefined) return unarmed({ kind: 'secret_mint_unbound' })
-  if (carried.length > 1) return unarmed({ kind: 'secret_mint_ambiguous' })
+  if (mint === undefined) return miss({ kind: 'secret_mint_unbound' })
+  if (carried.length > 1) return miss({ kind: 'secret_mint_ambiguous' })
   return { mintId: mint.mintId, alphabet: mint.alphabet, length: mint.length, value: mint.value }
 }
 
@@ -183,31 +179,30 @@ export async function bindSensitiveDisclosureSpec(
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
 ): Promise<SensitiveDisclosureBindResult> {
-  try {
-    return { kind: 'bound', binding: await bindOrThrow(core, state, spec) }
-  } catch (err) {
-    if (!(err instanceof Unarmed)) throw err
-    return { kind: 'unarmed', reason: err.reason }
-  }
+  return armWithAsync(async (miss: DisclosureMiss) => ({
+    kind: 'bound',
+    binding: await bindOrMiss(core, state, spec, miss),
+  }))
 }
 
-async function bindOrThrow(
+async function bindOrMiss(
   core: ProveHostCore,
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
+  miss: DisclosureMiss,
 ): Promise<SensitiveDisclosureBinding> {
   const at = (exchangeId: string): RecordedProveExchange =>
     state.exchanges.find(e => e.exchangeId === exchangeId) ??
-    unarmed({ kind: 'arm_unrecorded', exchangeId })
+    miss({ kind: 'arm_unrecorded', exchangeId })
   const probe = at(spec.mode === 'secret_mint' ? spec.exposure : spec.targets[0].exposure)
   const viewer = probe.actorPersona
   if (viewer === ANONYMOUS_PERSONA || !personaInfoOf(core, viewer).authenticated)
-    unarmed({ kind: 'viewer_anonymous' })
+    miss({ kind: 'viewer_anonymous' })
   const anonAfter = (exposure: RecordedProveExchange, victim: RecordedProveExchange): string =>
     latestRecorded(
       state.exchanges,
       e => e.actorPersona === ANONYMOUS_PERSONA && e.seq > victim.seq && sameRequest(e, exposure),
-    )?.exchangeId ?? unarmed({ kind: 'anon_control_missing', exposure: exposure.exchangeId })
+    )?.exchangeId ?? miss({ kind: 'anon_control_missing', exposure: exposure.exchangeId })
 
   let victim: RecordedProveExchange
   let disclosure: CitedDisclosure
@@ -218,7 +213,7 @@ async function bindOrThrow(
       victim = plant
       disclosure = {
         kind: 'secret_mint',
-        mint: plantedSecret(state, plant),
+        mint: plantedSecret(state, plant, miss),
         plant: plant.exchangeId,
         lowBefore: spec.lowBefore,
         exposure: probe.exchangeId,
@@ -264,9 +259,9 @@ async function bindOrThrow(
 
   const victimTenancy = derivePersonaTenancy(core.personaMap, viewer, victim.actorPersona)
   if (!victimTenancy.ok)
-    return unarmed({ kind: 'victim_tenancy_unattested', reason: victimTenancy.reason })
+    return miss({ kind: 'victim_tenancy_unattested', reason: victimTenancy.reason })
   if (victimTenancy.tenancy === 'cross_tenant')
-    return { boundary: await crossTenantBoundary(core, state, probe, victim), disclosure }
+    return { boundary: await crossTenantBoundary(core, state, probe, victim, miss), disclosure }
   const tenant = personaInfoOf(core, viewer).tenant
   const order = settlementPersonaOrder({
     roleWitnesses: roundRoleWitnessesOf(state.fork, core.roleWitnesses),
@@ -276,8 +271,8 @@ async function bindOrThrow(
   // C108: an outranked peer's denial never arms a read: its mandatory actor scope twin is a refused READ of the object a
   // served WRITE probe addresses (`kernel/causal/visibility-entitlement.ts`), so the role custody is the projection.
   if (!order.outranks(victim.actorPersona, viewer, tenant))
-    return unarmed({ kind: 'outranked_peer_denial_missing' })
-  const pair = withheldPairOf(spec, at)
+    return miss({ kind: 'outranked_peer_denial_missing' })
+  const pair = withheldPairOf(spec, at, miss)
   return {
     boundary: {
       ...cite,
@@ -302,10 +297,11 @@ async function crossTenantBoundary(
   state: RoundState,
   probe: RecordedProveExchange,
   victim: RecordedProveExchange,
+  miss: DisclosureMiss,
 ): Promise<SensitiveDisclosureBinding['boundary']> {
   const ownerTenantId = personaInfoOf(core, victim.actorPersona).tenant
   if (ownerTenantId === null || ownerTenantId === '')
-    return unarmed({ kind: 'victim_tenancy_unattested', reason: 'missing_tenant' })
+    return miss({ kind: 'victim_tenancy_unattested', reason: 'missing_tenant' })
   const peer = await armThirdTenantDenialControl(core, state, {
     ownerTenantId,
     proberPersona: probe.actorPersona,
@@ -313,7 +309,7 @@ async function crossTenantBoundary(
     anchorSeq: victim.seq,
     recorded: state.exchanges,
   })
-  if (!peer.ok) return unarmed({ kind: 'third_tenant_control_missing', reason: peer.reason })
+  if (!peer.ok) return miss({ kind: 'third_tenant_control_missing', reason: peer.reason })
   // CC-R4 Item 3 (read side): the denied peer's served same-operation twin before the owner arm cites
   // `canonical_op_denied`, exactly as the write-side small-domain outsider; any other shape keeps `peer_denied`.
   const third = thirdTenantControlOf(state.exchanges, { create: victim, probe }, peer)
@@ -333,13 +329,14 @@ async function crossTenantBoundary(
 function withheldPairOf(
   spec: SensitiveDisclosureCausalSpec,
   at: (exchangeId: string) => RecordedProveExchange,
+  miss: DisclosureMiss,
 ): { readonly served: string; readonly withheld: string } {
   if (spec.mode === 'projection_differential') {
     const [first] = spec.targets
     return { served: first.privileged, withheld: first.lowBefore }
   }
   const pair = spec.withheldPair
-  if (pair.kind === 'untagged') return unarmed({ kind: 'withheld_pair_untagged' })
+  if (pair.kind === 'untagged') return miss({ kind: 'withheld_pair_untagged' })
   return { served: at(pair.served).exchangeId, withheld: at(pair.withheld).exchangeId }
 }
 
@@ -378,14 +375,11 @@ export function buildSensitiveDisclosureCausalRequest(
   ledger: readonly RawFactExchangeInput[],
 ): SensitiveDisclosureCausalRequest {
   const named = citedIds(binding)
-  const otherWrites = ledger
-    .filter(x => !named.has(x.exchangeId) && !isBodilessReadMethod(x.method.toUpperCase()))
-    .map(x => x.exchangeId)
   return {
     family: 'sensitive_disclosure',
     ledger,
     boundary: binding.boundary,
-    disclosure: { ...binding.disclosure, otherWrites },
+    disclosure: { ...binding.disclosure, otherWrites: otherLedgerWrites(ledger, named) },
     premises: [],
   }
 }

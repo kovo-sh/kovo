@@ -10,7 +10,7 @@ import {
   type ExportedArtifactArming,
   type ExportedArtifactMode,
 } from '../prove-causal-exported-artifact-producer.ts'
-import { causalMissRejection } from '../prove-causal-veto.ts'
+import { causalMissRejection } from '../causal/producer-kit.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'

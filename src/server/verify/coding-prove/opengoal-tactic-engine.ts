@@ -258,7 +258,7 @@ function goalOfUnsat(
 }
 
 /**
- * The goal state a relayed causal primitive miss names (`prove-causal-miss-relay.ts`): the stage's own typed move, on the
+ * The goal state a relayed causal primitive miss names (`causal/producer-kit.ts`): the stage's own typed move, on the
  * primitives whose missing evidence the host itself sends. An uncredited dimension control re-witnesses the family's
  * principal control; an unwitnessed state delta needs host entropy redrawn, so a fresh bracket carrying a fresh mint.
  */

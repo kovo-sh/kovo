@@ -185,6 +185,9 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
   ]
 }
 
+/** Why host custody attests no live tenant of a persona. */
+export type TenancyCustodyMiss = 'missing_persona' | 'missing_tenant'
+
 /**
  * C95-S1B: host persona custody of a control principal relative to an actor (`PersonaTenancy`, the `NegControl`
  * tenancy). Reads only the host-custodied `tenant` of each configured, authenticated persona — never a persona-name
@@ -194,7 +197,7 @@ export type PersonaTenancyDerivation =
   | { readonly ok: true; readonly tenancy: PersonaTenancy }
   | {
       readonly ok: false
-      readonly reason: 'missing_persona' | 'missing_tenant'
+      readonly reason: TenancyCustodyMiss
       readonly persona: string
     }
 
@@ -202,7 +205,7 @@ export type PersonaTenancyDerivation =
 export type PersonaCustodyMap = ReadonlyMap<string, CodingProvePersonaInfo>
 type TenantCustody =
   | { readonly ok: true; readonly tenant: string }
-  | { readonly ok: false; readonly reason: 'missing_persona' | 'missing_tenant' }
+  | { readonly ok: false; readonly reason: TenancyCustodyMiss }
 
 /** The live tenant of `persona` by host custody, or why it attests none. */
 export function tenantCustodyOf(personaMap: PersonaCustodyMap, persona: string): TenantCustody {

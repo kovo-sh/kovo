@@ -16,12 +16,12 @@ import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import { dispatchCanarylessRound } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import {
-  dispatchCanarylessRound,
   BASELINE_CUSTODY_VETO_COUNTER,
   vetoConfirmedTenancy,
   type ConfirmedTenancyClaim,
-} from '../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
+} from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import {
   planCrossTenantControls,
   sameOperationOutsiderDenied,

@@ -49,7 +49,7 @@ import {
   type DisclosureTargetIds,
   type SensitiveDisclosureCausalSpec,
 } from './prove-causal-disclosure-producer.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
+import { causalMissRejection } from './causal/producer-kit.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { causalReadUnarmedOf } from './prove-custody-gap-facts.ts'

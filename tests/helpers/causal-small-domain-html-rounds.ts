@@ -12,11 +12,11 @@ import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters
 import { createKernel, type CausalProofFacadeResult } from '../../src/server/kernel/index.ts'
 import {
   armCausalTenancyDelta,
-  evaluateCausalProofWithKis,
   armRbacSmallDomainK6,
   judgeRbacSmallDomainK6,
   type CausalDeltaClaim,
 } from '../../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { evaluateCausalProofWithKis } from '../../src/server/verify/coding-prove/causal/producer-kit.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

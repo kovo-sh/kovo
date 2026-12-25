@@ -24,12 +24,7 @@ import {
   type CodecPath,
 } from '../../kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import type {
-  CausalAuthzResult,
-  CausalProofFacadeResult,
-  CausalProofRequest,
-  CrossTenantDeltaRequest,
-} from '../../kernel/index.ts'
+import type { CausalProofFacadeResult, CrossTenantDeltaRequest } from '../../kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { decodeAddressPlanes } from '../../kernel/support/object-address-planes.ts'
@@ -37,6 +32,7 @@ import { addressRequestOf, handleReadings } from './prove-addressed-handles.ts'
 import { deriveEntityPath } from './prove-causal-codec-paths.ts'
 import {
   bodyKeyAddressControlCitable,
+  type BodyKeyAddressControlMiss,
   buildBodyKeyAddressControl,
 } from './prove-body-key-control.ts'
 import {
@@ -45,6 +41,7 @@ import {
   docOf,
   readingAt,
   seedCreateOf,
+  type BoundEntityMiss,
   type BoundProbeEntity,
 } from './prove-causal-seed-anchor.ts'
 import {
@@ -54,6 +51,7 @@ import {
   type SmallDomainEntityOrigin,
   type SmallDomainPlan,
   type SmallDomainTransitionRequest,
+  type SmallDomainUnarmedReason,
 } from './prove-causal-small-domain-producer.ts'
 import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -67,8 +65,27 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { planCrossTenantControls, thirdTenantControlOf } from './support/cross-tenant-controls.ts'
-import { deriveDeltaFieldPath, plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
+import {
+  type CrossTenantControlMiss,
+  planCrossTenantControls,
+  thirdTenantControlOf,
+} from './support/cross-tenant-controls.ts'
+import {
+  type DeltaFieldPathReason,
+  deriveDeltaFieldPath,
+  plantedWriteAnchorOf,
+} from './prove-transition-target-derivation.ts'
+import {
+  type CausalArming,
+  type CausalKisCore,
+  type CausalUnarmed,
+  evaluateCausalProofWithKis,
+  otherLedgerWrites,
+  unarmed,
+} from './causal/producer-kit.ts'
+
+/** The tapped evaluator's kit home, re-exported for `prove-causal-oob-producer.ts` alone (every other caller: the kit). */
+export { evaluateCausalProofWithKis, type CausalKisCore }
 
 /** The legacy settlement's picks for a write claim: the owner's create, the owner's baseline and readback. */
 export interface CausalDeltaClaim {
@@ -78,17 +95,34 @@ export interface CausalDeltaClaim {
   readonly readback: RecordedRoundExchange
 }
 
+/** Why a typed-delta claim binds no codec paths. */
+type DeltaPathMiss = BoundEntityMiss | `field_${DeltaFieldPathReason}`
+
+/** {@link DeltaPathMiss}, or an entity the temporal round could bind only at a body map key. */
+export type TypedDeltaPathMiss = DeltaPathMiss | 'body_address_control_missing'
+
+/** Why a body-keyed probe cites no key control. */
+type BodyKeyControlMiss = BodyKeyAddressControlMiss | 'body_address_control_fieldless'
+
+/** Why a write claim arms no causal request. */
+export type CausalTenancyUnarmedReason =
+  | SmallDomainUnarmedReason
+  | CrossTenantControlMiss
+  | DeltaPathMiss
+  | BodyKeyControlMiss
+  | 'delta_mint_ambiguous'
+  | 'planted_row_ambiguous'
+  | 'run_ledger_round_unstamped'
+  | 'victim_missing_tenant'
+
 /**
  * The causal arming of one write claim: not a typed-state delta, a named producer miss, or the kernel request (a
  * 128-bit cross-tenant delta, or K6's mint-free small-domain transition, same-tenant or PGT5-K6 cross-tenant).
  */
 export type CausalTenancyDelta =
   | { readonly kind: 'not_applicable' }
-  | { readonly kind: 'unarmed'; readonly reason: string }
-  | { readonly kind: 'armed'; readonly request: CrossTenantDeltaRequest }
+  | CausalArming<CausalTenancyUnarmedReason, CrossTenantDeltaRequest>
   | { readonly kind: 'armed_small_domain'; readonly request: SmallDomainTransitionRequest }
-
-const unarmed = (reason: string): CausalTenancyDelta => ({ kind: 'unarmed', reason })
 
 /** The mint's wire text (`null`: a day-number date, or a boolean / enum mint the kernel refuses as a delta). */
 function mintText(mint: HostDeltaMint): string | null {
@@ -199,7 +233,7 @@ interface BoundDeltaPaths extends DeltaPaths {
 export function typedDeltaPathsOf(
   claim: CausalDeltaClaim,
   mint: HostDeltaMint,
-): DeltaPaths | string {
+): DeltaPaths | TypedDeltaPathMiss {
   // The temporal producer's round binds on its owner reads alone (no sibling scope is threaded there yet) and cites no
   // body-key control: an entity named only at a map key never arms there.
   const paths = deltaPathsAt(claim, mint, docOf(claim.create), [])
@@ -216,7 +250,7 @@ function deltaPathsAt(
   mint: HostDeltaMint,
   createDoc: CodecDocument,
   exchanges: readonly RecordedRoundExchange[],
-): BoundDeltaPaths | string {
+): BoundDeltaPaths | DeltaPathMiss {
   const scope = { target: claim.baseline, exchanges }
   const bound = boundProbeEntityOf(claim.probe, createDoc, ownerReadDocs(claim), scope)
   if (typeof bound === 'string') return bound
@@ -230,7 +264,7 @@ function deltaPathsAt(
 type BodyKeyControlArming =
   | { readonly kind: 'none' }
   | { readonly kind: 'cited'; readonly control: CitedBodyKeyAddressControl }
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | CausalUnarmed<BodyKeyControlMiss>
 
 /**
  * DJ-BHW F2b: the differential key control of a probe that names the owner's entity only at a body map key, picked by
@@ -246,10 +280,10 @@ function bodyKeyControlOf(
 ): BodyKeyControlArming {
   const { carrier } = bound
   if (carrier.plane === 'path') return { kind: 'none' }
-  if (fieldPath === null) return { kind: 'unarmed', reason: 'body_address_control_fieldless' }
+  if (fieldPath === null) return unarmed('body_address_control_fieldless')
   // P1-A: the anchor's own `seq` on the ledger's axis (a bound run restamps the round onto fact-log `seq`).
   const anchorSeq = exchanges.find(x => x.exchangeId === claim.create.exchangeId)?.seq
-  if (anchorSeq === undefined) return { kind: 'unarmed', reason: 'body_address_control_missing' }
+  if (anchorSeq === undefined) return unarmed('body_address_control_missing')
   const res = buildBodyKeyAddressControl({
     carrier,
     principalBHandle: bound.handle,
@@ -259,7 +293,7 @@ function bodyKeyControlOf(
     exchanges,
     ownerPersona: claim.create.actorPersona,
   })
-  return res.ok ? { kind: 'cited', control: res.control } : { kind: 'unarmed', reason: res.reason }
+  return res.ok ? { kind: 'cited', control: res.control } : unarmed(res.reason)
 }
 
 /**
@@ -300,43 +334,6 @@ export function bodyKeyControlUncitable(
   return !bodyKeyAddressControlCitable({ ...pick, ownerPersona: anchor.actorPersona })
 }
 
-/** Every other host-recorded non-read exchange of the ledger (host-derived, never model-picked). */
-export function otherLedgerWrites(
-  ledger: readonly { readonly exchangeId: string; readonly method: string }[],
-  named: ReadonlySet<string>,
-): readonly string[] {
-  return ledger
-    .filter(x => !named.has(x.exchangeId) && !isBodilessReadMethod(x.method.toUpperCase()))
-    .map(x => x.exchangeId)
-}
-
-/** The prove-host slice the tapped causal evaluation needs (the kernel, the run's KIS tap, its counters). */
-export type CausalKisCore = Pick<ProveHostCore, 'kernel' | 'kernelSnapshots' | 'onCounter'>
-
-/**
- * C95-S1E: the ONE verdict-bearing live `kernel.evaluateCausalProof` call site (`preparations/browser-exec.ts` reads the
- * pure kernel once more, only to plan a re-arm). Every evaluation, confirmed AND rejected, hands its exact
- * request + result to the run's KIS tap (a replayable `schemaVersion: 2` capsule); the tap never alters the verdict.
- */
-export function evaluateCausalProofWithKis(
-  core: CausalKisCore,
-  request: CrossTenantDeltaRequest,
-): CausalAuthzResult
-export function evaluateCausalProofWithKis(
-  core: CausalKisCore,
-  request: CausalProofRequest,
-): CausalProofFacadeResult
-export function evaluateCausalProofWithKis(
-  core: CausalKisCore,
-  request: CausalProofRequest,
-): CausalProofFacadeResult {
-  const result = core.kernel.evaluateCausalProof(request)
-  if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onCausalProofEvaluated(request, result)
-  else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
-  return result
-}
-
 /**
  * K6: arms a mint-free served write as a `small_domain_transition` (`prove-causal-small-domain-producer.ts` plans the
  * side-effect-free custody; the anonymous, third-tenant and ledger producers are this module's own). The third-tenant
@@ -372,7 +369,7 @@ async function armSmallDomainTransition(
       : null
   if (planted === 'planted_row_ambiguous') return unarmed(planted)
   const controls = await planCrossTenantControls(core, state, claim, plan.ownerTenantId)
-  if (controls.kind === 'unarmed') return unarmed(controls.reason)
+  if (controls.kind === 'unarmed') return controls
   const { anon, outsider, refused } = controls
   const roundLedger = roundFactExchanges(core, state)
   const run =
@@ -384,7 +381,7 @@ async function armSmallDomainTransition(
   const priorRun = run?.kind === 'run_window' ? run.priorRunExchanges : []
   const field = plan.target.kind === 'field' ? plan.target.fieldPath : null
   const keyed = bodyKeyControlOf(bound, field, claim, [...priorRun, ...ledger])
-  if (keyed.kind === 'unarmed') return unarmed(keyed.reason)
+  if (keyed.kind === 'unarmed') return keyed
   const peer =
     plan.custody.kind === 'outranked_peer' ? [plan.custody.peer, plan.custody.scopeTwin] : []
   const arms = [
@@ -434,7 +431,7 @@ async function armSmallDomainTransition(
 /** K6 inside the intra-tenant RBAC settlement: not its claim, a named producer miss, or the armed kernel request. */
 export type RbacSmallDomainK6 =
   | { readonly kind: 'not_applicable' }
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | CausalUnarmed<CausalTenancyUnarmedReason | 'role_differential_unbound'>
   | {
       readonly kind: 'armed'
       readonly request: SmallDomainTransitionRequest
@@ -469,7 +466,7 @@ export async function armRbacSmallDomainK6(
     case 'armed_small_domain': {
       const { request } = arming
       if ('crossTenant' in request || request.entitlement.peer.kind !== 'bound_denial')
-        return { kind: 'unarmed', reason: 'role_differential_unbound' }
+        return unarmed('role_differential_unbound')
       const { create, ownerBefore, ownerAfter } = request.effect
       return {
         kind: 'armed',
@@ -588,7 +585,7 @@ export async function armCausalTenancyDelta(
   const anchor = victimAnchorOf(owner, claim, { ...paths, createDoc: create.doc })
   if (typeof anchor === 'string') return unarmed(anchor)
   const controls = await planCrossTenantControls(core, state, claim, ownerTenantId)
-  if (controls.kind === 'unarmed') return unarmed(controls.reason)
+  if (controls.kind === 'unarmed') return controls
   const { anon, outsider, refused } = controls
   const roundLedger = roundFactExchanges(core, state)
   const run = proveCausalRunLedger(
@@ -601,7 +598,7 @@ export async function armCausalTenancyDelta(
   const ledger = run.kind === 'run_window' ? run.ledger : roundLedger
   const priorRun = run.kind === 'run_window' ? run.priorRunExchanges : []
   const keyed = bodyKeyControlOf(paths.bound, fieldPath, claim, [...priorRun, ...ledger])
-  if (keyed.kind === 'unarmed') return unarmed(keyed.reason)
+  if (keyed.kind === 'unarmed') return keyed
   const actorTenant = personaInfoOf(core, actor).tenant
   const seedCreate =
     anchor.kind === 'planted_row' &&

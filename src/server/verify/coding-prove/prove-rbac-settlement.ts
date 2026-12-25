@@ -67,7 +67,7 @@ import {
   type CausalDeltaClaim,
   type RbacSmallDomainK6,
 } from './prove-causal-authz-settlement.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
+import { causalMissRejection } from './causal/producer-kit.ts'
 import {
   refusalFactOf,
   refusedBesideProbe,

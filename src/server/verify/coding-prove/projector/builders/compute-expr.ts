@@ -16,7 +16,7 @@ import {
   type HostEvalChallenge,
   type HostEvalDelivery,
 } from '../../prove-algebraic-eval-producer.ts'
-import { nextMoveClause } from '../../prove-causal-miss-relay.ts'
+import { nextMoveClause } from '../../causal/producer-kit.ts'
 import { settledKernelClass } from '../../prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {

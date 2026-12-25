@@ -18,7 +18,7 @@ import {
   type SensitiveDisclosureCausalSpec,
   type SensitiveDisclosureUnarmedReason,
 } from '../prove-causal-disclosure-producer.ts'
-import { causalMissRejection } from '../prove-causal-veto.ts'
+import { causalMissRejection } from '../causal/producer-kit.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
 import type { ProofRoundEnvelope } from '../prove-round-envelope.ts'

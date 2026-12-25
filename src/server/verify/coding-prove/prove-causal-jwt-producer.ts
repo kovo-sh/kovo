@@ -26,9 +26,16 @@ import {
   captureIdpIssuanceLedger,
   idpIssuanceReadLabel,
 } from '../../runtime/lab/ext-oidc-issuance-ledger.ts'
-import { evaluateCausalProofWithKis, otherLedgerWrites } from './prove-causal-authz-settlement.ts'
+import {
+  type CausalArming,
+  type CausalSettlement,
+  otherLedgerWrites,
+  settleCausalArming,
+  unarmed,
+} from './causal/producer-kit.ts'
 import {
   type CausalDeltaEffectRound,
+  type TypedDeltaUnarmedReason,
   typedDeltaEffectOf,
 } from './prove-causal-temporal-producer.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
@@ -56,10 +63,20 @@ export interface JwtCausalCustody {
   readonly servedJwsDigests: readonly string[]
 }
 
+/** Why the probe's token rides no single representable carrier atom. */
+type CarrierMiss = 'carrier_ambiguous' | 'carrier_unrepresentable'
+
+/** Why a `jwt_oauth_bypass` round arms no request. */
+export type JwtCausalUnarmedReason =
+  | TypedDeltaUnarmedReason
+  | CarrierMiss
+  | 'header_name_repeated'
+  | 'delta_mint_missing'
+  | 'role_arms_not_distinct'
+  | 'probe_token_not_attested_jws'
+
 /** The causal arming of one round: a named producer miss, or the kernel request. */
-export type JwtCausalArming =
-  | { readonly kind: 'unarmed'; readonly reason: string }
-  | { readonly kind: 'armed'; readonly request: JwtOauthBypassCausalRequest }
+export type JwtCausalArming = CausalArming<JwtCausalUnarmedReason, JwtOauthBypassCausalRequest>
 
 /** The causal adapter's host-forged technique (every legacy `JwtTamperKind` is one). */
 export type JwtForgeTechnique = Extract<
@@ -69,7 +86,6 @@ export type JwtForgeTechnique = Extract<
 
 type Carried = Pick<JwtOauthBypassCausalRequest, 'carrier'> & { readonly token: string }
 
-const unarmed = (reason: string): JwtCausalArming => ({ kind: 'unarmed', reason })
 const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex')
 const BEARER = 'Bearer '
 
@@ -79,7 +95,10 @@ const repeatsHeaderName = (ex: RecordedRoundExchange): boolean => {
 }
 
 /** The probe's single representable carrier atom and the token it carries, else the named miss. */
-function carriedToken(probe: RecordedRoundExchange, jwsSha256: string | null): Carried | string {
+function carriedToken(
+  probe: RecordedRoundExchange,
+  jwsSha256: string | null,
+): Carried | CarrierMiss {
   const headers = Object.entries(probe.requestHeaders).map(
     ([k, v]) => [k.trim().toLowerCase(), v.trim()] as const,
   )
@@ -164,9 +183,10 @@ export function buildJwtOauthBypassCausalRequest(
 }
 
 /** A round's causal settlement: the producer's named miss, or the kernel's verdict (confirmed or refused). */
-export type JwtCausalSettlement =
-  | Extract<JwtCausalArming, { readonly kind: 'unarmed' }>
-  | { readonly kind: 'settled'; readonly result: CausalProofFacadeResult }
+export type JwtCausalSettlement = CausalSettlement<
+  JwtCausalUnarmedReason,
+  JwtOauthBypassCausalRequest
+>
 
 /**
  * Settles a `jwt_oauth_bypass` round on the causal kernel alone: the producer arms the request from the round's own
@@ -191,15 +211,5 @@ export function settleJwtOauthBypassCausal(
     deltaMints: state.deltaMints.values(),
   }
   const arming = buildJwtOauthBypassCausalRequest(round, arms, custody, tamperKind)
-  if (arming.kind === 'unarmed') {
-    core.onCounter?.(`coding_prove.causal_jwt.unarmed.${arming.reason}`)
-    return arming
-  }
-  const result = evaluateCausalProofWithKis(core, arming.request)
-  core.onCounter?.(
-    result.ok
-      ? 'coding_prove.causal_jwt.confirmed'
-      : `coding_prove.causal_jwt.rejected.${result.rejectCode}`,
-  )
-  return { kind: 'settled', result }
+  return settleCausalArming(core, { scope: 'causal_jwt', refusal: 'rejected' }, arming)
 }

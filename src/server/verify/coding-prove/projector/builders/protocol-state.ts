@@ -22,7 +22,7 @@ import {
 } from '../../../inline/non-authz-dispatch.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
 import type { ProjectorSettle, TranscriptRound } from '../../oracle-module-contract.ts'
-import { causalMissRejection } from '../../prove-causal-veto.ts'
+import { causalMissRejection } from '../../causal/producer-kit.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import {
   type CausalSettled,

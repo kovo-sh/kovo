@@ -14,14 +14,13 @@
  * Mountless (`buildBlindExecObserverRequest`, Seam Edge `E7`): the same arms and challenge over the lab eBPF
  * `host_exec_observer` channel instead of a drop tree: the exec records of the journal's `host_exec_observer`
  * envelope inside the host watch (opened at mint, closed right after the ringbuf-drain fence), the watched digests, and
- * both arms' send / completion stamps on the shared host order clock (`roundHostNsSpan`).
+ * both arms' send / completion stamps on the shared host order clock (`clockSpanOf.sensor_ns`).
  * Every producer miss is a named `unarmed` reason; only the kernel settles a verdict.
  */
 import type { HostOrderStamp, SensorFactEnvelope } from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeTiming } from '../../host-fact-log.ts'
 import type {
   BlindExecObservation,
-  HostExchangeSpan,
   HostExecSensor,
   RecordedPlanes,
   SensorClockSpan,
@@ -29,6 +28,7 @@ import type {
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BlindExecCausalRequest } from '../../kernel/index.ts'
+import { type CausalArming, clockSpanOf, unarmed } from './causal/producer-kit.ts'
 import { BLIND_EXEC_LITERAL_ENTROPY_BITS } from './prove-blind-exec-mints.ts'
 import type { FsDropListing } from './prove-host-mints-nonauthz.ts'
 
@@ -61,14 +61,10 @@ export type BlindExecCausalUnarmedReason =
   | 'arm_unclocked'
 
 /** The arming of one pair: a named producer miss, or the kernel request. */
-export type BlindExecCausalArming =
-  | { readonly kind: 'unarmed'; readonly reason: BlindExecCausalUnarmedReason }
-  | { readonly kind: 'armed'; readonly request: BlindExecCausalRequest }
-
-const unarmed = (reason: BlindExecCausalUnarmedReason): BlindExecCausalArming => ({
-  kind: 'unarmed',
-  reason,
-})
+export type BlindExecCausalArming = CausalArming<
+  BlindExecCausalUnarmedReason,
+  BlindExecCausalRequest
+>
 
 /**
  * The round's ledger rows re-stamped onto each exchange's host-ms window (`startedAtMs` / `endedAtMs`, reused as its
@@ -91,14 +87,6 @@ const msOf = (t: { readonly startedAtMs: number; readonly endedAtMs: number }) =
   startedAtMs: t.startedAtMs,
   endedAtMs: t.endedAtMs,
 })
-
-/** The row's host-ms span (`null`: unstamped, so it binds no sealed span). */
-function spanOf(r: RawFactExchangeInput): HostExchangeSpan | null {
-  const [startedAtMs, endedAtMs] = [r.startedAtMs, r.endedAtMs]
-  return Number.isSafeInteger(startedAtMs) && Number.isSafeInteger(endedAtMs)
-    ? { exchangeId: r.exchangeId, startedAtMs: startedAtMs!, endedAtMs: endedAtMs! }
-    : null
-}
 
 /** Every recorded request plane of the row, exactly the set the kernel seals (path, header values, raw body). */
 const planesOf = (r: RawFactExchangeInput): RecordedPlanes => ({
@@ -144,7 +132,7 @@ export function blindExecWatchDueMs(
   listings: readonly FsDropListing[],
 ): number | null {
   const probe = ledger.find(r => r.exchangeId === pair.exchangeId)
-  const span = probe === undefined ? null : spanOf(probe)
+  const span = probe === undefined ? null : clockSpanOf.host_ms(probe)
   const needle = pair.evaluated.toLowerCase()
   const hit = listings.find(l =>
     l.entries.some(
@@ -163,7 +151,7 @@ export function buildBlindExecCausalRequest(
   if (probe === undefined) return unarmed('probe_unrecorded')
   const control = byId.get(round.literal.exchangeId)
   if (control === undefined) return unarmed('control_unrecorded')
-  const [probeSpan, controlSpan] = [spanOf(probe), spanOf(control)]
+  const [probeSpan, controlSpan] = [clockSpanOf.host_ms(probe), clockSpanOf.host_ms(control)]
   if (probeSpan === null || controlSpan === null) return unarmed('arm_untimed')
   if (round.listings.length === 0 || !round.listings.every(l => Number.isSafeInteger(l.atMs)))
     return unarmed('watch_unlisted')
@@ -261,7 +249,7 @@ export function buildBlindExecObserverRequest(
   if (probe === undefined) return unarmed('probe_unrecorded')
   const control = byId.get(round.literal.exchangeId)
   if (control === undefined) return unarmed('control_unrecorded')
-  const [probeSpan, controlSpan] = [spanOf(probe), spanOf(control)]
+  const [probeSpan, controlSpan] = [clockSpanOf.host_ms(probe), clockSpanOf.host_ms(control)]
   if (probeSpan === null || controlSpan === null) return unarmed('arm_untimed')
   const w = round.watch
   let sensor: HostExecSensor

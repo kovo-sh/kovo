@@ -19,7 +19,7 @@ import {
 import {
   vetoConfirmedTenancy,
   type ConfirmedTenancyClaim,
-} from '../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
+} from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   brokerSiblingGuard,
