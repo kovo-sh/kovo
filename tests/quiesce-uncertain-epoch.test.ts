@@ -21,7 +21,10 @@ import {
   type OriginQuiesceProof,
 } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import {
+  ANY_UNIVERSE,
+  originDispatchLedgerOf,
+} from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
@@ -94,7 +97,7 @@ async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
   const core: LeaseCore = {
     originQuiesce: port,
     roundLeases: new Map([
-      [SESSION, new Map([[ORIGIN, { pending: Promise.resolve(token), settled: token }]])],
+      [SESSION, new Map([[ORIGIN, { pending: Promise.resolve(token), settled: token, forkId: null }]])],
     ]),
     onCounter: name => void counters.push(name),
     allowedOrigins: new Set([ORIGIN]),
@@ -147,10 +150,10 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
 
   it('a session without a lease on the origin reads as hop_lease', async () => {
     const { core, barrier, token } = await leasedCore({ retireOwnWrite: true })
-    assert.deepEqual(roundQuiesceScopeOf(core, 'other-round').leaseWindowOf([ORIGIN]), {
+    assert.deepEqual(roundQuiesceScopeOf(core, 'other-round').leaseWindowOf([ORIGIN], ANY_UNIVERSE), {
       kind: 'hop_lease',
     })
-    assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf(['https://other.test']), {
+    assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf(['https://other.test'], ANY_UNIVERSE), {
       kind: 'hop_lease',
     })
     barrier.releaseLease(token)
@@ -159,7 +162,7 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
   it('a snapshot on a disposed barrier fails closed as uncertain and is counted', async () => {
     const { core, barrier, counters } = await leasedCore({ retireOwnWrite: false })
     barrier.dispose()
-    assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf([ORIGIN]), {
+    assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf([ORIGIN], ANY_UNIVERSE), {
       kind: 'round_lease',
       uncertainEpoch: true,
       heldTokens: [...(core.roundLeases.get(SESSION)?.values() ?? [])].flatMap(
