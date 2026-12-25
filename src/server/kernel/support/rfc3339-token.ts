@@ -16,19 +16,29 @@
  */
 import { isReleaseVersion } from './wire-identity-floor.ts'
 
-/** RFC 3339 §5.6 `time-hour ":" time-minute ":" time-second`, with the `:` as written or as its `%3A` escape. */
-const COLON = String.raw`(?::|%3a)`
-/** Edge of a standalone literal: the text edge, a `%XX` escape, or a char no token / handle glues on. */
-const EDGE_BEFORE = String.raw`(?<=^|[^\w~.+:@%-]|%[0-9a-f]{2})`
-const EDGE_AFTER = String.raw`(?=$|[^\w~.+:@%-]|%[0-9a-f]{2})`
-// @syntactic-regex: rfc RFC 3339 §5.6 date-time — full-date "T" full-time (time-numoffset as written or `%2B`-escaped)
-const RFC3339_LITERAL = new RegExp(
-  EDGE_BEFORE +
-    String.raw`\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])t(?:[01]\d|2[0-3])${COLON}[0-5]\d${COLON}(?:[0-5]\d|60)` +
-    String.raw`(?:\.\d+)?(?:z|(?:[+-]|%2b)(?:[01]\d|2[0-3])${COLON}[0-5]\d)` +
-    EDGE_AFTER,
-  'gi',
-)
+/** RFC 3339 §5.6 `date-time` shape (`full-date "T" full-time`); every `:` / offset `+` as written or as its `%3A` / `%2B`
+ * escape. Field ranges and the standalone edges are checked by {@link isStandalone} / {@link inRanges}. */
+const STAMP =
+  /\d{4}-\d\d-\d\dt\d\d(?::|%3a)\d\d(?::|%3a)\d\d(?:\.\d+)?(?:z|(?:[+-]|%2b)\d\d(?::|%3a)\d\d)/gi
+const GLUE = /[\w~.+:@%-]/
+const ESC_END = /%[0-9a-f]{2}$/i
+const ESC_START = /^%[0-9a-f]{2}/i
+/** Neither neighbour glues on: each is the text edge, a `%XX` escape, or a char outside `[\w~.+:@%-]`. */
+const isStandalone = (s: string, i: number, j: number): boolean =>
+  (i === 0 || !GLUE.test(s[i - 1]!) || ESC_END.test(s.slice(Math.max(0, i - 3), i))) &&
+  (j === s.length || !GLUE.test(s[j]!) || ESC_START.test(s.slice(j, j + 3)))
+const field = (t: string, at: number, lo: number, hi: number): boolean => {
+  const n = Number(t.slice(at, at + 2))
+  return n >= lo && n <= hi
+}
+/** Canonical `yyyy-mm-ddthh:mm:ss[.f](z|±hh:mm)` within RFC 3339 §5.6 field ranges (leap second `60` allowed). */
+const inRanges = (t: string): boolean =>
+  field(t, 5, 1, 12) &&
+  field(t, 8, 1, 31) &&
+  field(t, 11, 0, 23) &&
+  field(t, 14, 0, 59) &&
+  field(t, 17, 0, 60) &&
+  (t.endsWith('z') || (field(t, t.length - 5, 0, 23) && field(t, t.length - 2, 0, 59)))
 
 /** One text cut at its standalone RFC 3339 literals, in order: `text` runs still need tokenizing, `rfc3339` is final. */
 export type Rfc3339Part =
@@ -39,14 +49,14 @@ export type Rfc3339Part =
 export function rfc3339Parts(s: string): Rfc3339Part[] {
   const out: Rfc3339Part[] = []
   let at = 0
-  for (const m of s.matchAll(RFC3339_LITERAL)) {
-    const i = m.index
+  for (const m of s.matchAll(STAMP)) {
+    const i = m.index,
+      j = i + m[0].length,
+      token = m[0].toLowerCase().replaceAll('%3a', ':').replaceAll('%2b', '+')
+    if (!isStandalone(s, i, j) || !inRanges(token)) continue
     if (i > at) out.push({ kind: 'text', text: s.slice(at, i) })
-    out.push({
-      kind: 'rfc3339',
-      token: m[0].toLowerCase().replaceAll('%3a', ':').replaceAll('%2b', '+'),
-    })
-    at = i + m[0].length
+    out.push({ kind: 'rfc3339', token })
+    at = j
   }
   if (at < s.length || out.length === 0) out.push({ kind: 'text', text: s.slice(at) })
   return out

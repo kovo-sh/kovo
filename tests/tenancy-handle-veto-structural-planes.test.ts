@@ -292,7 +292,9 @@ describe('tenancy handle veto: RFC 3339 timestamps tokenize whole (4D-01)', () =
   })
 
   it('a timestamp beside a real issued handle never masks it', () => {
-    const page = ownerPage(2, { json: { share: 'shr4Kq8Zt2', createdAt: '2026-12-24T15:42:19.000Z' } })
+    const page = ownerPage(2, {
+      json: { share: 'shr4Kq8Zt2', createdAt: '2026-12-24T15:42:19.000Z' },
+    })
     vetoes('handle after a distinct timestamp', [page], {
       path: `${DOC_PATH}?since=2026-12-24T15:00:00.000Z&s=shr4Kq8Zt2`,
     })
