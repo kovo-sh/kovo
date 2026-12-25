@@ -21,10 +21,7 @@ function isLedgerObligation(o: CoverageObligation): o is LedgerObligation {
   return 'kind' in o && 'handlerRef' in o
 }
 
-export type CoverageFacts = Pick<
-  RootSurfaceHost,
-  'openFrontier' | 'sourceModulesProgress'
-> & {
+export type CoverageFacts = Pick<RootSurfaceHost, 'openFrontier' | 'sourceModulesProgress'> & {
   /** Tracked source directories with no inspected module, sorted (the `route-coverage.json` `untouchedDirs`). */
   untouchedDirs(): readonly string[]
 }

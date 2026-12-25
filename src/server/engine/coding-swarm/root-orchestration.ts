@@ -42,10 +42,7 @@ import {
   type LiveMaxSubWorkers,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
-import type {
-  KovoEngineConfig,
-  TerminalDisposition,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { KovoEngineConfig, TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,

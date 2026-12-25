@@ -15,7 +15,10 @@ import { afterEach, describe, it } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { RootOrchestrator, type RootOrchestrationHost } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import {
+  RootOrchestrator,
+  type RootOrchestrationHost,
+} from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {

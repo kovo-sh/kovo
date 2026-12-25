@@ -15,8 +15,14 @@ import { summarizeCoverage } from '../src/server/core/coverage/coverage-summary.
 import type { CoverageLedgerSnapshot } from '../src/server/core/coverage/coverage-summary.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import { RootOrchestrator, type RootOrchestrationHost } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootFrontierLead, RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
+import {
+  RootOrchestrator,
+  type RootOrchestrationHost,
+} from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import type {
+  RootFrontierLead,
+  RootHostSummary,
+} from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { narrationNotice } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {

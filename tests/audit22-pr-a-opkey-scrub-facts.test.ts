@@ -67,7 +67,9 @@ async function loopbackHost(t: TestContext, status: number) {
 
 const ORACLE = 'cross_tenant_read'
 const keyOf = (probe: ProofDecisiveProbe | null) =>
-  dispositionKeyOf(proveDispositionOf({ oracle: ORACLE }, { confirmed: false, decisive: { probe } }))
+  dispositionKeyOf(
+    proveDispositionOf({ oracle: ORACLE }, { confirmed: false, decisive: { probe } }),
+  )
 
 describe('(a) direct decisive.probe on a rejected proof', () => {
   it('a tagged probe is emitted off the wire and keys the flagless disposition', async t => {
