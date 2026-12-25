@@ -26,14 +26,13 @@
  * probe removes. Counts `coding_prove.tenancy.prg_witness.create_sent` once the second create is on its way.
  */
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
-import { headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import {
   decodeHtmlWireCharRefs,
   htmlAttributeOf,
   htmlFormScopes,
 } from '../../core/http/html-wire-codec.ts'
-import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
-import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
+import { exchangeIsPostRedirectGet } from '../../protocol/wire-outcome.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { requestBodyViewOf } from './prove-csrf-token-carrier.ts'
 import { wireCarriesMint, wireSwapMint } from './prove-handle-subst.ts'
@@ -110,19 +109,26 @@ type FormBodyRewrite = (
   fresh: ReadonlyMap<string, string>,
 ) => ProveWireBody & { readonly body?: string }
 
-/** The create's sole submitted value per field name and how to rewrite its body, else `null` (not a form create). */
+/** The value of every field name sent exactly once. */
+function soleValues(pairs: readonly (readonly [string, string])[]): ReadonlyMap<string, string> {
+  const counts = new Map<string, number>()
+  for (const [k] of pairs) counts.set(k, (counts.get(k) ?? 0) + 1)
+  return new Map(pairs.filter(([k]) => counts.get(k) === 1))
+}
+
+/**
+ * The create's sole submitted value per field name and how to rewrite its body, else `null` (not a form create, or a
+ * malformed url-encoded one, which is only ever replayed verbatim). Repeated fields keep every value, in order.
+ */
 function formBodyOf(
   create: RecordedProveExchange,
 ): { readonly sent: ReadonlyMap<string, string>; readonly rewrite: FormBodyRewrite } | null {
   const view = requestBodyViewOf(create)
   if (view.kind !== 'form') return null
-  const counts = new Map<string, number>()
-  for (const [k] of view.pairs) counts.set(k, (counts.get(k) ?? 0) + 1)
-  const sent = new Map(view.pairs.filter(([k]) => counts.get(k) === 1))
   const parts = replayProveWireBody(create).multipartParts
   if (parts !== undefined)
     return {
-      sent,
+      sent: soleValues(view.pairs),
       rewrite: (swap, fresh) => {
         const mapped = replayBodyOf(create, swap).multipartParts ?? parts
         return {
@@ -133,12 +139,14 @@ function formBodyOf(
         }
       },
     }
-  if (requestMediaTypeOf(create.requestHeaders) !== 'application/x-www-form-urlencoded') return null
+  if (!hasMediaType(create.requestHeaders, 'application/x-www-form-urlencoded')) return null
+  const sentPlane = parseDecodedFormUrlEncodedPlane(create.requestBody ?? '')
+  if (sentPlane.kind === 'malformed_percent_encoding') return null
   return {
-    sent,
+    sent: soleValues(sentPlane.entries),
     rewrite: (swap, fresh) => {
       const plane = parseDecodedFormUrlEncodedPlane(swap(create.requestBody ?? ''))
-      if (plane.kind !== 'unique') return replayBodyOf(create, swap)
+      if (plane.kind === 'malformed_percent_encoding') return replayBodyOf(create, swap)
       const out = new URLSearchParams()
       for (const [k, v] of plane.entries) out.append(k, fresh.get(k) ?? v)
       return { body: out.toString() }
@@ -183,7 +191,7 @@ const formPageBefore = (
       ex.origin === create.origin &&
       ex.path === create.path &&
       ex.status === 200 &&
-      requestMediaTypeOf(ex.responseHeaders) === 'text/html',
+      hasMediaType(ex.responseHeaders, 'text/html'),
   ) ?? null
 
 /** Records the witness hops on `state` (see the module doc); a typed host send refusal ends it `send_failed`. */
@@ -218,7 +226,7 @@ export async function recordPrgDisjointWitness(
         headers: accept0 === '' ? {} : { accept: accept0 },
       })
       const refresh =
-        form1.status === 200 && requestMediaTypeOf(form1.responseHeaders) === 'text/html'
+        form1.status === 200 && hasMediaType(form1.responseHeaders, 'text/html')
           ? formDefaultRefresh(
               form.sent,
               form0.responseBody,

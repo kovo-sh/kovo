@@ -42,7 +42,7 @@ import {
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
-import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
+import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { queryPairsOf, queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import {
   foldPairs,
@@ -116,12 +116,10 @@ export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
   if (host !== undefined) return { kind: 'json', node: jsonNodeOf(host), folded: host }
   if (typeof wire !== 'string' || wire.length === 0) return { kind: 'absent' }
   const media = requestMediaTypeOf(ex.requestHeaders)
-  if (media === 'application/x-www-form-urlencoded')
-    return {
-      kind: 'form',
-      pairs: queryPairsOf(new URLSearchParams(wire)),
-      folded: decodeFormBody(wire),
-    }
+  if (media === 'application/x-www-form-urlencoded') {
+    const pairs = queryPairsOf(new URLSearchParams(wire))
+    return { kind: 'form', pairs, folded: foldPairs(pairs) }
+  }
   const parts =
     media === 'multipart/form-data'
       ? multipartPairsOf(contentTypeOf(ex.requestHeaders), wire)

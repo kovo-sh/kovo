@@ -36,7 +36,7 @@ const letterId = (n: number): string => LETTER_IDS[n] ?? assert.fail(`create ${n
  * Form twins (`numeric` pages, ids from `3`; the owner renders the `add/` form before creating, the non-owner reads
  * `add/?copy=<id>` before probing): `select-options`: that page lists the next id as a bare `<option>` value;
  * `form-token`: the form carries a one-shot hidden token the create must submit once (a repeat answers `200` with a
- * form error); `collection-link`: the non-owner page links the next id's change page.
+ * form error) beside a repeated `tag` field, both values of which it requires; `collection-link`: the non-owner page links the next id's change page.
  */
 type Twin =
   | 'numeric'
@@ -119,7 +119,9 @@ async function startApp(t: TestContext, twin: Twin) {
       }
       if (req.method === 'POST' && path === createPath) {
         if (twin === 'form-token') {
-          const token = new URLSearchParams(raw).get('form_token') ?? ''
+          const form = new URLSearchParams(raw)
+          const token = form.get('form_token') ?? ''
+          if (form.getAll('tag').join() !== 'a,b') return reply(200, '<p>Pick both tags</p>')
           if (tokens.get(token) !== 'issued') return reply(200, '<p>Form expired, submit again</p>')
           tokens.set(token, 'used')
         }
@@ -150,7 +152,8 @@ const formScript = (twin: Twin): string => `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const page = await (await bo.fetch(${JSON.stringify(ADD)})).text();
 const token = /name="form_token" value="([^"]+)"/.exec(page)?.[1];
-const fields = { body: kovo.mint('victimCanary'), ...(token ? { form_token: token } : {}) };
+const fields = [['body', kovo.mint('victimCanary')],
+  ...(token ? [['form_token', token], ['tag', 'a'], ['tag', 'b']] : [])];
 const entry = await bo.fetch(${JSON.stringify(ADD)}, { method: 'POST', redirect: 'manual',
   body: new URLSearchParams(fields) });
 kovo.bind({ victimSetup: entry });
