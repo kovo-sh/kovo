@@ -193,8 +193,7 @@ export async function settleCanarylessCausalWrite(
     planted && reads.beforeRead?.exchangeId === create.exchangeId
       ? ownerReReadOf(exchanges, create, create.seq, probe, mint)
       : untagged && reads.beforeRead !== undefined
-        ? (ownerReReadOf(exchanges, reads.beforeRead, create.seq, probe, mint) ??
-          reads.beforeRead)
+        ? (ownerReReadOf(exchanges, reads.beforeRead, create.seq, probe, mint) ?? reads.beforeRead)
         : reads.beforeRead
   if (reads.beforeRead === undefined || readback === undefined)
     return (await dbRowDiff()) ?? unarmed('owner_readback_missing')
