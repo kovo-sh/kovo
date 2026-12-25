@@ -46,7 +46,7 @@ type LeafV = (typeof R305_AS_VARIANTS)['opaqueTenancyLeafBesideShare'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 /** Fresh ids / values / exchange id no transcript uses. */
-export const R305_AS_CREATED_ID = 'kovo_as_rec_5d81e0'
+const R305_AS_CREATED_ID = 'kovo_as_rec_5d81e0'
 const OPAQUE = 'kovo_as_org_3b9f27'
 const MARK = 'kovo_as_mutated'
 
