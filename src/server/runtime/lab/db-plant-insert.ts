@@ -24,6 +24,7 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { dialectOf } from './db-plant-dialects.ts'
 import {
   type Closure,
+  columnSql,
   DbPlantProtocolError,
   existingRoots,
   type ReadMany,
@@ -31,6 +32,7 @@ import {
   scopeVerdict,
   type SelectSpec,
   singlePkOf,
+  tableSql,
   walkClosures,
 } from './db-plant-reads.ts'
 import { defaultAttachedKeys, holdsKey } from './db-plant-default-keys.ts'
@@ -362,8 +364,10 @@ export async function insertOwnedBatch(
     const statementOf = (plan: InsertPlan, next: Planned['next']): Planned | DbPlantRefusal => {
       const cells = cellsOf(d, graph, req, plan, sibling, ledger)
       if (cells === null) return 'insert_unsatisfiable'
-      const into = `${d.ident(req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`
-      const from = `${d.ident(req.owner.table)} WHERE ${d.equals(d.ident(ownerPk), req.owner.pk)}`
+      const into = `${tableSql(d, graph, req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`
+      const owner = req.owner.table
+      const isOwner = d.equals(columnSql(d, graph, owner, ownerPk), req.owner.pk)
+      const from = `${tableSql(d, graph, owner)} WHERE ${isOwner}`
       const statement = `INSERT INTO ${into} SELECT ${[...cells.values()].join(', ')} FROM ${from}`
       return { i, req, plaintext: plan.plaintext, statement, named: new Set(cells.keys()), next }
     }
@@ -444,8 +448,9 @@ function planOf(
       const [parent, ...more] = ownerClosure.rows.filter(r => r.table === fk.refTable)
       const parentPk = singlePkOf(graph, fk.refTable)
       if (parent === undefined || more.length > 0 || parentPk === null) continue
-      const where = `${d.ident(fk.refTable)} WHERE ${d.equals(d.ident(parentPk), parent.pk)}`
-      cells.set(fk.column, `(SELECT ${d.ident(fk.refColumn)} FROM ${where})`)
+      const isParent = d.equals(columnSql(d, graph, fk.refTable, parentPk), parent.pk)
+      const from = `${tableSql(d, graph, fk.refTable)} WHERE ${isParent}`
+      cells.set(fk.column, `(SELECT ${d.ident(fk.refColumn)} FROM ${from})`)
     }
   }
   const unique = new Set(table.uniqueKeys.flat())
@@ -492,14 +497,14 @@ function cellsOf(
   ledger: readonly string[],
 ): Map<string, string> | null {
   const cells = new Map(plan.cells)
-  const pk = d.ident(singlePkOf(graph, req.table)!)
+  const pk = columnSql(d, graph, req.table, singlePkOf(graph, req.table)!)
   const columns = graph.tables.get(req.table)!.columns
   for (const [name, fill] of plan.templated) {
     if (sibling !== null) {
       const copied = siblingCopy(d, name, columns.get(name)!, plan.plaintext, ledger)
       cells.set(
         name,
-        `(SELECT ${copied} FROM ${d.ident(req.table)} WHERE ${d.equals(pk, sibling)})`,
+        `(SELECT ${copied} FROM ${tableSql(d, graph, req.table)} WHERE ${d.equals(pk, sibling)})`,
       )
     } else if (fill.kind === 'required') {
       if (fill.orphan === null) return null
@@ -648,8 +653,8 @@ async function verifyInserted(
     // Roll the fresh rows back: an engine default that names an existing row would attach the canary to it.
     await host.write(
       dropped.map(({ cell }) => {
-        const pk = host.d.ident(singlePkOf(graph, cell.table)!)
-        return `DELETE FROM ${host.d.ident(cell.table)} WHERE ${host.d.equals(pk, cell.pk)}`
+        const pk = columnSql(host.d, graph, cell.table, singlePkOf(graph, cell.table)!)
+        return `DELETE FROM ${tableSql(host.d, graph, cell.table)} WHERE ${host.d.equals(pk, cell.pk)}`
       }),
       signal,
     )
