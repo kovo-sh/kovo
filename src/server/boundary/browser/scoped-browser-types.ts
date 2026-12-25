@@ -484,7 +484,6 @@ export interface PlaywrightContext {
       expires?: number
     }>,
   ): Promise<void>
-  setExtraHTTPHeaders?(headers: Record<string, string>): Promise<void>
   route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<void>
   routeWebSocket?(
     url: string,

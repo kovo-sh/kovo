@@ -483,7 +483,6 @@ describe('run-scoped baseline persona SessionJar', () => {
   })
 })
 
-
 // ---------------------------------------------------------------------------------------------
 
 describe('browser launch failures', () => {
