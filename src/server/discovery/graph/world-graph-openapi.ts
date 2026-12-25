@@ -68,6 +68,9 @@ function percentDecoded(text: string): string | null {
   }
 }
 
+/** RFC 6901 token unescape (`~1` before `~0`). */
+const pointerKey = (token: string): string => token.replaceAll('~1', '/').replaceAll('~0', '~')
+
 /** Target of one `$ref` (`#/pointer`, `file`, `file#/pointer`), or `null` when its document or pointer does not exist. */
 function followRef(doc: SpecDocument, ref: string): { readonly doc: SpecDocument; readonly value: unknown } | null {
   const hash = ref.indexOf('#')
@@ -78,12 +81,12 @@ function followRef(doc: SpecDocument, ref: string): { readonly doc: SpecDocument
   let value = target.root
   for (const raw of pointer.split('/').slice(1)) {
     const holder = asRecord(value)
-    const verbatim = raw.replace(/~1/g, '/').replace(/~0/g, '~')
+    const verbatim = pointerKey(raw)
     // A pointer in a URI fragment is percent-encoded (`#/~1users~1%7Bid%7D`); a key spelled verbatim wins.
     const key = holder && !Object.hasOwn(holder, verbatim)
-      ? percentDecoded(raw)?.replace(/~1/g, '/').replace(/~0/g, '~')
+      ? pointerKey(percentDecoded(raw) ?? raw)
       : verbatim
-    if (!holder || key === undefined || !Object.hasOwn(holder, key)) return null
+    if (!holder || !Object.hasOwn(holder, key)) return null
     value = holder[key]
   }
   return { doc: target, value }

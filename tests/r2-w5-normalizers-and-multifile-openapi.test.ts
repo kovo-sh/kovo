@@ -11,7 +11,10 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { extractRouteFamily, normalizeRouteShape } from '../src/server/core/coverage/obligation-priority.ts'
+import {
+  extractRouteFamily,
+  normalizeRouteShape,
+} from '../src/server/core/coverage/obligation-priority.ts'
 import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { canonicalRoute, erasedRoute, matchesTemplate } from '../src/server/core/url/route-shape.ts'
 import { isPlaceholderSegment } from '../src/server/core/url/route-template.ts'
@@ -74,7 +77,10 @@ describe('F-04: route shape and lead key fold the same segments', () => {
     '[id]',
   ]
 
-  for (const [expected, segments] of [['literal', LITERAL], ['folded', IDS]] as const)
+  for (const [expected, segments] of [
+    ['literal', LITERAL],
+    ['folded', IDS],
+  ] as const)
     for (const seg of segments)
       it(`${seg} is ${expected} in both`, () => {
         const want = expected === 'folded' ? '{id}' : seg
@@ -95,8 +101,19 @@ describe('F-04: route shape and lead key fold the same segments', () => {
 describe('F-18: one wildcard-aware placeholder predicate', () => {
   it('accepts every template syntax and no concrete segment', () => {
     const placeholders = [
-      '*', '*path', ':id', ':id(\\d+)', '{id}', '{code:[0-9]{4}}', `{${'n'.repeat(80)}}`, '[id]', '[...slug]',
-      '[[...slug]]', '<id>', '<int:id>', '%7Bid%7D',
+      '*',
+      '*path',
+      ':id',
+      ':id(\\d+)',
+      '{id}',
+      '{code:[0-9]{4}}',
+      `{${'n'.repeat(80)}}`,
+      '[id]',
+      '[...slug]',
+      '[[...slug]]',
+      '<id>',
+      '<int:id>',
+      '%7Bid%7D',
     ]
     for (const s of placeholders) assert.equal(isPlaceholderSegment(s), true, s)
     for (const s of ['files', '42', 'usr_123', 'a*b', ':', '{}', '{a}-{b}', '%zz'])
@@ -242,11 +259,17 @@ describe('F-09: multi-file OpenAPI', () => {
       walkRouteIRFiles(root, budget),
       readRouteIRPaths(root, ['openapi.json', 'x.json'], budget),
     ]) {
-      assert.deepEqual(walk.files.map(f => f.path), ['openapi.json'])
+      assert.deepEqual(
+        walk.files.map(f => f.path),
+        ['openapi.json'],
+      )
       assert.equal(walk.readReferenced('x.json'), DELETE_ITEM)
-      assert.deepEqual(walk.truncated, [])
+      assert.equal(walk.truncated.length, 0)
       assert.equal(walk.readReferenced('x.json'), null)
-      assert.deepEqual(walk.truncated.map(t => [t.budget, t.dropped]), [['maxFiles', 1]])
+      assert.deepEqual(
+        walk.truncated.map(t => [t.budget, t.dropped]),
+        [['maxFiles', 1]],
+      )
     }
   })
 
@@ -256,7 +279,11 @@ describe('F-09: multi-file OpenAPI', () => {
     assert.deepEqual(ir.records, [])
     assert.equal(ir.diagnostics.unresolvedPathRefs, 2)
     const body = spec({ '/a': { get: {} }, '/b': { $ref: 'b.json' } })
-    const served = servedSpecRoutesOf(body, '/kovo-scratch/exchanges/x.body', 'https://app.example.test')
+    const served = servedSpecRoutesOf(
+      body,
+      '/kovo-scratch/exchanges/x.body',
+      'https://app.example.test',
+    )
     assert.equal(served.rows.length, 1)
     assert.equal(served.unresolvedPathRefs, 1)
   })
