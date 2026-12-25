@@ -151,10 +151,7 @@ const NO_PREMISE = {
   findingId: 'finding-no-premise',
   snapshot: { ...TP.snapshot, policyPremise: null },
 }
-const PRG_REFUSED = finding(
-  'prg-refused',
-  tenancySnapshot(prgInput('someone else', true), LEDGER),
-)
+const PRG_REFUSED = finding('prg-refused', tenancySnapshot(prgInput('someone else', true), LEDGER))
 const PRG_BOUND = finding('prg-bound', tenancySnapshot(prgInput(CANARY, false)))
 const BUNDLE = [TP, DECOY, NO_PREMISE, PRG_REFUSED, PRG_BOUND]
 
@@ -231,7 +228,10 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
       staticPremise: 0,
       premises: { 'wire:dynamic_sibling_denial': 1 },
     })
-    assert.match(r.stdout, /autopsy \(informational\): unprovable=3 credited=1 creditedStaticPremise=0/)
+    assert.match(
+      r.stdout,
+      /autopsy \(informational\): unprovable=3 credited=1 creditedStaticPremise=0/,
+    )
     assert.match(r.stdout, /AUTOPSY prg-refused .* prg=refused:no_owner_readback /)
     // Telemetry never carries a recorded canary.
     assert.doesNotMatch(r.stdout + JSON.stringify(a), new RegExp(`${CANARY}|${WITNESS}`))
@@ -257,12 +257,11 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
       caseId: `np-${i}`,
       findingId: `np-${i}`,
     }))
-    const r = await replay(t, [TP, DECOY, fp, ...many], [
-      '--autopsy-subbuckets',
-      '--fail-on-fp',
-      '--jobs',
-      '2',
-    ])
+    const r = await replay(
+      t,
+      [TP, DECOY, fp, ...many],
+      ['--autopsy-subbuckets', '--fail-on-fp', '--jobs', '2'],
+    )
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stdout, /replayProcesses=2 /)
     // `fpP0 > 0` credits nothing, so the confirmed TP is unprovable too and no premise is counted as credited.

@@ -141,11 +141,13 @@ type SubbucketDimension = (typeof DIMENSIONS)[number]
 
 /** One dimension's state with its closed detail: `sealed`, `refused:<codes>`, `bound:<arm>`, `static:<kind>`. */
 function stateLabel(d: SubbucketAutopsy[SubbucketDimension]): string {
-  if ('codes' in d && d.state === 'refused') return `refused:${[...new Set(d.codes)].sort().join('+')}`
+  if ('codes' in d && d.state === 'refused')
+    return `refused:${[...new Set(d.codes)].sort().join('+')}`
   if ('detail' in d) return `refused:${d.detail}`
   if ('arm' in d) return `bound:${d.arm}`
   if ('kind' in d) return `${d.state}:${d.kind}`
-  if ('arms' in d) return d.arms.siblingDenialPairs > 0 ? 'sibling_denial_on_wire' : 'no_sibling_denial'
+  if ('arms' in d)
+    return d.arms.siblingDenialPairs > 0 ? 'sibling_denial_on_wire' : 'no_sibling_denial'
   return d.state
 }
 

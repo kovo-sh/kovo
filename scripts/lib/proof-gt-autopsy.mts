@@ -122,7 +122,11 @@ function ledgerSpan(s: KernelInputSnapshotV1, kind: BindingObservation['kind']):
 }
 
 /** The modes with a PRG claim (`prgClaimOf`); `secondary_fk_write` and `derived_copy` bind on their own legs. */
-const PRG_MODES: ReadonlySet<string> = new Set<TenancyCanaryInput['mode']>(['read', 'write', 'delete'])
+const PRG_MODES: ReadonlySet<string> = new Set<TenancyCanaryInput['mode']>([
+  'read',
+  'write',
+  'delete',
+])
 
 /** The victim mint's fact key, selected as the oracle's admission does (`tenancy-canary-admission.ts`). */
 function mintKeyOf(input: TenancyCanaryInput): string | null {
