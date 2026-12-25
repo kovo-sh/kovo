@@ -14,8 +14,9 @@ import {
   findings,
 } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
+import { scanExchangesOf } from './run-coverage-reads.ts'
 
-/** Every persisted telemetry row of one run that coverage-gap classification reads. */
+/** Every persisted telemetry row of one run that coverage-gap classification reads (`exchanges`: the scan's own). */
 export interface RunCoverageTelemetry {
   exchanges: Array<typeof brokerExchanges.$inferSelect>
   events: Array<typeof events.$inferSelect>
@@ -39,7 +40,7 @@ export class RunTelemetryRowsRepository {
   coverageTelemetry(runId: string): RunCoverageTelemetry {
     const { db } = this
     return {
-      exchanges: db.select().from(brokerExchanges).where(eq(brokerExchanges.runId, runId)).all(),
+      exchanges: db.select().from(brokerExchanges).where(scanExchangesOf(db, runId)).all(),
       events: db.select().from(events).where(eq(events.runId, runId)).all(),
       endpoints: db.select().from(endpoints).where(eq(endpoints.runId, runId)).all(),
       coverage: db.select().from(coverageEntries).where(eq(coverageEntries.runId, runId)).all(),
