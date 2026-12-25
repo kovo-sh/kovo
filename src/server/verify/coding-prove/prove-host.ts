@@ -22,7 +22,6 @@ import {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   closeSettledRound,
-  standingHostGapOf,
   type DecisiveProof,
   type DecisiveSlot,
 } from './prove-host-gap.ts'
@@ -672,11 +671,12 @@ export class CodingProveHost {
       r: RoundExecutionResult,
       notes: Map<string, ProveScriptNote>,
       rounds: RejectedProofRounds,
+      hostGap: DecisiveSlot['hostGap'],
     ) => {
       const { exchanges } = rounds.round === 2 ? rounds.round2 : rounds.round1
       this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
       decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
-      decisive.hostGap = standingHostGapOf(exchanges)
+      decisive.hostGap = hostGap
       this.onRejected?.(roundRejection(input, rounds.round, r, exchanges))
       return rejectedProofOutcome({
         ...rounds,
@@ -692,7 +692,7 @@ export class CodingProveHost {
     }
     const attempt1 = await runRoundInQuietWindow(
       this.rounds,
-      1,
+      { round: 1 },
       input,
       usedPlaintexts,
       timeoutMs,
@@ -702,7 +702,7 @@ export class CodingProveHost {
     const round1 = roundRecordOf(ex1, attempt1.out)
     const cleanupRows = (...a: ProveRoundAttempt[]) => a.flatMap(x => x.out.cleanupWarnings)
     if (!r1.confirmed) {
-      const settledR1 = rejected(r1, attempt1.notes, { round: 1, round1 })
+      const settledR1 = rejected(r1, attempt1.notes, { round: 1, round1 }, attempt1.hostGap)
       // C93 M4: an RBAC peer pivot on bound peer owner custody re-proves as a FRESH 2-round tenancy proof.
       const fresh = freshPeerTenancyProofOf(rawInput, r1, n => this.core.onCounter?.(n))
       if (fresh === null) return withCleanupWarnings(settledR1, cleanupRows(attempt1))
@@ -712,7 +712,7 @@ export class CodingProveHost {
 
     const attempt2 = await runRoundInQuietWindow(
       this.rounds,
-      2,
+      { round: 2, priorRound1: attempt1 },
       input,
       usedPlaintexts,
       timeoutMs,
@@ -722,7 +722,7 @@ export class CodingProveHost {
     if (!r2.confirmed) {
       const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
       return withCleanupWarnings(
-        rejected(r2, attempt2.notes, { round: 2, round1, round2 }),
+        rejected(r2, attempt2.notes, { round: 2, round1, round2 }, attempt2.hostGap),
         cleanupRows(attempt1, attempt2),
       )
     }

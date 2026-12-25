@@ -95,14 +95,15 @@ function harness(steps: Step[], runHorizon: ProveRunHorizon) {
       assert.ok(pending, 'settle without a scripted verdict')
       const r = pending
       pending = null
-      return r as Awaited<ReturnType<ProveRoundRunner['settle']>>
+      return { result: r, hostGap: null }
     },
   }
   const prove = async (timeoutMs: number): Promise<[ProveRoundAttempt, ProveRoundAttempt]> => {
     const used = new Set<string>()
-    const a1 = await runRoundInQuietWindow(runner, 1, INPUT, used, timeoutMs, null)
+    const a1 = await runRoundInQuietWindow(runner, { round: 1 }, INPUT, used, timeoutMs, null)
     assert.equal(a1.result.confirmed, true, 'Round 1 confirms in every scenario')
-    const a2 = await runRoundInQuietWindow(runner, 2, INPUT, used, timeoutMs, null)
+    const turn = { round: 2, priorRound1: a1 } as const
+    const a2 = await runRoundInQuietWindow(runner, turn, INPUT, used, timeoutMs, null)
     assert.equal(steps.length, 0, 'every scripted round execution ran')
     return [a1, a2]
   }
@@ -188,9 +189,10 @@ test('(c) Round 2 times out twice: stays rejected with a host note naming Round 
 test('(c2) a Round 2 after a REJECTED Round 1 is never retried', async () => {
   const h = harness([{ script: SANDBOX_TIMEOUT }, { script: SANDBOX_TIMEOUT }], UNBOUNDED)
   const used = new Set<string>()
-  const a1 = await runRoundInQuietWindow(h.runner, 1, INPUT, used, 1_000, null)
+  const a1 = await runRoundInQuietWindow(h.runner, { round: 1 }, INPUT, used, 1_000, null)
   assert.equal(a1.result.confirmed, false)
-  const a2 = await runRoundInQuietWindow(h.runner, 2, INPUT, used, 1_000, null)
+  const turn = { round: 2, priorRound1: a1 } as const
+  const a2 = await runRoundInQuietWindow(h.runner, turn, INPUT, used, 1_000, null)
   assert.equal(a2.result.confirmed, false)
   assert.equal(h.timeouts.length, 2)
   assert.deepEqual(retryCounters(h.counters), [])

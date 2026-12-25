@@ -324,4 +324,19 @@ describe('host-gap capsule', () => {
     const { claims } = await gapOf(t, '')
     assert.equal(claims.privilegedControl, null)
   })
+
+  it('travels on a non-tenancy rejection without bumping the tenancy round-view counters', async t => {
+    const origin = await startJsonFixture(t, PERSONAS, recordsApp('enforced', 'json', []))
+    const kernelSnapshots = loopbackKisCapture(origin, PERSONAS).port
+    const { host, counters } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots })
+    const { outcome, hostGap } = await host.runProofScriptDecisive({
+      oracle: 'compute_expr',
+      script: `${CREATE}
+        await kovo.http('peer', '/api/clone?src=' + id);`,
+    })
+    assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
+    assert.ok(hostGap !== null && hostGap.facts.length > 0)
+    const bumped = [...counters.keys()].filter(c => c.startsWith('ep_probe_iso.round_view.'))
+    assert.deepEqual(bumped, [])
+  })
 })

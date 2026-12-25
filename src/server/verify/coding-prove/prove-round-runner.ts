@@ -36,7 +36,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import type { settleRound } from './prove-host-settlement.ts'
+import type { ClosedRound } from './prove-host-gap.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
@@ -79,8 +79,13 @@ export interface ProveRoundRunner {
   readonly nextSessionSeq: () => number
   /** The round's script phase (`prove-host.ts`): a rejecting result on script failure, else `null`. */
   readonly scriptPhase: ProveRoundScriptPhase
-  /** The host's round settlement through the untouched kernel (`prove-host.ts` wires `settleRound`). */
-  readonly settle: typeof settleRound
+  /** The host's round settlement through the untouched kernel, closed (`prove-host.ts` wires `settleRound`). */
+  readonly settle: (
+    core: ProveHostCore,
+    state: RoundState,
+    input: ProofScriptInput,
+    usedPlaintexts: Set<string>,
+  ) => Promise<ClosedRound>
 }
 
 /**
@@ -133,13 +138,17 @@ export interface ProveRoundOut {
   firstSight: RoundFirstSight | null
 }
 
-/** One proof round attempt: its result, host notes, recorded exchanges and out-facts. */
-export interface ProveRoundAttempt {
-  readonly result: RoundExecutionResult
+/** One proof round attempt: its closed round, host notes, recorded exchanges and out-facts. */
+export interface ProveRoundAttempt extends ClosedRound {
   readonly notes: Map<string, ProveScriptNote>
   readonly exchanges: RecordedRoundExchange[]
   readonly out: ProveRoundOut
 }
+
+/** Which round of the two-round proof runs: Round 2 always carries the Round 1 it must reproduce. */
+export type ProveRoundTurn =
+  | { readonly round: 1 }
+  | { readonly round: 2; readonly priorRound1: ProveRoundAttempt }
 
 const pendingRoundOut = (): ProveRoundOut => ({
   lines: [],
@@ -182,7 +191,7 @@ async function runIsolatedRound(
   roundOut: ProveRoundOut,
   cancel: AbortSignal | null,
   universe: RoundUniversePlan,
-): Promise<RoundExecutionResult> {
+): Promise<ClosedRound> {
   const { core } = runner
   const sandbox = openRoundSandbox(
     core,
@@ -212,7 +221,7 @@ async function runIsolatedRound(
     })
     // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
     // settlement (anonymous controls, settlement replays) runs under its own phase signal.
-    if (scriptFailure) return scriptFailure
+    if (scriptFailure) return { result: scriptFailure, hostGap: null }
     // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
     // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
     // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class
@@ -221,14 +230,17 @@ async function runIsolatedRound(
     const holds = roundSettlementHoldsOf(core, state.session)
     const { runtime, onCounter } = core
     const clock = armSettlementClock({ runtime, timeoutMs, holds, cancel, onCounter })
+    // Noted before the chain settles, so a chain transport failure keeps the closed round's facts.
+    let hostGap: ClosedRound['hostGap'] = null
     const settled = await runHostSettlementPhase(clock, () =>
       tapSettlement(settlementTap, async () => {
         // A live page create still landing its DB reads settles only after they sealed (or voided) its span.
         await drainPageCreateLanding(state)
         // A forked round settles on the fork its probe ran in (disposed with the round, below).
         enterSettlementFork(state)
-        const result = await runner.settle(core, state, input, usedPlaintexts)
-        return settleChainReceipt(core, state, result, input.oracle)
+        const closed = await runner.settle(core, state, input, usedPlaintexts)
+        hostGap = closed.hostGap
+        return settleChainReceipt(core, state, closed.result, input.oracle)
       }),
     ).catch((err: unknown) =>
       settlementTransportRejection(err, inferPathTemplate(input, state.exchanges), core.onCounter),
@@ -237,7 +249,7 @@ async function runIsolatedRound(
     roundOut.firstSight = roundFirstSightSummaryOf(core, state)
     const { inferred, precedence } = roundOut.firstSight
     core.onCounter?.(`coding_prove.first_sight.${inferred.status}.${precedence}`)
-    return withFirstSightSummary(settled, roundOut.firstSight)
+    return { result: withFirstSightSummary(settled, roundOut.firstSight), hostGap }
   } finally {
     // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
     settleRoundIsolation(core, state.session)
@@ -279,23 +291,29 @@ async function runIsolatedRound(
  */
 export async function runRoundInQuietWindow(
   runner: ProveRoundRunner,
-  round: 1 | 2,
+  turn: ProveRoundTurn,
   input: ProofScriptInput,
   usedPlaintexts: Set<string>,
   timeoutMs: number,
   cancel: AbortSignal | null,
 ): Promise<ProveRoundAttempt> {
-  const run = () => quietWindowAttempt(runner, round, input, usedPlaintexts, timeoutMs, cancel)
+  const run = () => quietWindowAttempt(runner, turn.round, input, usedPlaintexts, timeoutMs, cancel)
   const first = await run()
   const settled =
     !cancel?.aborted && replaysWithoutObserve(runner.core, usedPlaintexts, first)
       ? supersedeAttempt(first, await run())
       : first
-  const attempt =
-    round === 2
-      ? await retryRound2OnTimeout(runner, input, usedPlaintexts, cancel, settled)
-      : settled
-  return pairWithRound1(runner.core, round, input, usedPlaintexts, attempt)
+  if (turn.round === 1) return settled
+  const { priorRound1 } = turn
+  const attempt = await retryRound2OnTimeout(
+    runner,
+    input,
+    usedPlaintexts,
+    cancel,
+    priorRound1,
+    settled,
+  )
+  return pairWithRound1(runner.core, input, priorRound1, attempt)
 }
 
 /**
@@ -315,7 +333,7 @@ async function quietWindowAttempt(
   const attempt = async (): Promise<ProveRoundAttempt> => {
     const notes = new Map<string, ProveScriptNote>()
     const [exchanges, out] = [[] as RecordedRoundExchange[], pendingRoundOut()]
-    const result = await runIsolatedRound(
+    const closed = await runIsolatedRound(
       runner,
       round,
       input,
@@ -327,7 +345,7 @@ async function quietWindowAttempt(
       cancel,
       universe,
     )
-    return { result, notes, exchanges, out }
+    return { ...closed, notes, exchanges, out }
   }
   let first = await attempt()
   if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {
@@ -372,12 +390,12 @@ async function retryRound2OnTimeout(
   input: ProofScriptInput,
   usedPlaintexts: Set<string>,
   cancel: AbortSignal | null,
+  r1: ProveRoundAttempt,
   settled: ProveRoundAttempt,
 ): Promise<ProveRoundAttempt> {
   const { core } = runner
-  const r1 = confirmedRound1.get(usedPlaintexts)
   const timeout = round2TransientTimeoutOf(settled.result)
-  if (!r1?.result.confirmed || timeout === null || cancel?.aborted) return settled
+  if (!r1.result.confirmed || timeout === null || cancel?.aborted) return settled
   const budget = round2RetryBudgetOf(core.runHorizon, core.runtime.wallNow())
   if (budget.kind === 'no_budget') {
     core.onCounter?.('coding_prove.round2_timeout_retry.no_budget')
@@ -404,36 +422,21 @@ async function retryRound2OnTimeout(
 }
 
 /**
- * A confirmed Round 1 awaiting its Round 2, keyed by the proof call's own `usedPlaintexts` ledger (one fresh set per
- * two-round proof, shared by both rounds). Taken (deleted) by Round 2; a proof that never reaches Round 2 drops its
- * entry with the ledger (weak key), so nothing outlives the proof call.
- */
-const confirmedRound1 = new WeakMap<Set<string>, ProveRoundAttempt>()
-
-/**
  * Round 1 -> Round 2 pairing: Round 2 must reproduce the firstSight binding a confirmed Round 1 settled on, and any
  * divergence (verdict flip, binding mismatch, status or hop) names the exact first divergent hop as `round_diff`.
  */
 function pairWithRound1(
   core: ProveHostCore,
-  round: 1 | 2,
   input: ProofScriptInput,
-  usedPlaintexts: Set<string>,
+  r1: ProveRoundAttempt,
   attempt: ProveRoundAttempt,
 ): ProveRoundAttempt {
-  if (round === 1) {
-    if (attempt.result.confirmed) confirmedRound1.set(usedPlaintexts, attempt)
-    else confirmedRound1.delete(usedPlaintexts)
-    return attempt
-  }
-  const r1 = confirmedRound1.get(usedPlaintexts)
-  confirmedRound1.delete(usedPlaintexts)
-  const [s1, s2] = [r1?.out.firstSight, attempt.out.firstSight]
-  if (!r1 || !s1 || !s2) return attempt
+  const [s1, s2] = [r1.out.firstSight, attempt.out.firstSight]
+  if (!r1.result.confirmed || !s1 || !s2) return attempt
   const check = checkRoundPair(
     { confirmed: r1.result.confirmed, exchanges: r1.exchanges, firstSight: s1 },
     { confirmed: attempt.result.confirmed, exchanges: attempt.exchanges, firstSight: s2 },
-    preRoundIsolationOf(input, roundSettlementIntentOf(round, input)),
+    preRoundIsolationOf(input, roundSettlementIntentOf(2, input)),
   )
   if (check.diff !== null) core.onCounter?.(`coding_prove.round_diff.${check.diff.divergenceKind}`)
   return { ...attempt, result: withRoundPairCheck(attempt.result, check) }
