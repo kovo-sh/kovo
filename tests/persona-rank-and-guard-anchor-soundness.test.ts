@@ -133,7 +133,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
   })
 })
 
-describe('intra_tenant_rbac named guard anchors never bind (retired verifier, loopback)', () => {
+describe('intra_tenant_rbac never binds a premise without a wire witness (loopback)', () => {
   async function startApp(secure: { on: boolean }) {
     const state = { role: 'member', title: 'seed' }
     const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
