@@ -61,6 +61,7 @@ import {
   isNonJsonCreate,
   isStaticTail,
   lineageAfter,
+  mintNamesProber,
   type CreatedObjectBinding,
   type PrgBindingInput,
 } from './tenancy-created-id-html-read.ts'
@@ -471,6 +472,7 @@ export function createdObjectBinding(
   w: CreatedBindingInput,
   peer: boolean,
 ): CreatedBinding | null {
+  if (mintNamesProber(graph, mintKey, w)) return null // P44-P2: a recipient grant binds no leg
   const v = nonEchoingCreatedBinding(graph, mintKey, w, peer)
   switch (v.kind) {
     case 'bound':

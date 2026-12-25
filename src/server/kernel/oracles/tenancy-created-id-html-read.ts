@@ -36,6 +36,7 @@ import {
   sealedRequestBody,
 } from './tenancy-location-id.ts'
 import { pathSegments, sameOwner, sameSegments } from './tenancy-peer-denial-witness.ts'
+import type { WithRunGrantCustody } from '../causal/run-grant-custody-input.ts'
 import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { ambiguousTarget, requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
@@ -231,7 +232,6 @@ function ownerAnchoredPageId(
     path = w.probeExchange.path
   if (
     !inPlaceWrite(mf, c) ||
-    writeNamesProber(mf, pf) ||
     !pf.isReadOperation ||
     !isNonJsonCreate(pf) ||
     pf.origin !== mf.origin ||
@@ -251,11 +251,38 @@ function ownerAnchoredPageId(
   )
   return pages && addressed ? { id, anchorPaths: [segs, ...pages.map(p => p.own)] } : null
 }
-/** R3-05 P0 a48e71ab86: write `mf` may name prober `pf`'s tenant ref / persona (a reassignment: audience change). */
-const writeNamesProber = (mf: FactExchange, pf: FactExchange): boolean =>
-  [pf.tenant, pf.actorPersona, pf.canonicalActor]
+/**
+ * R3-05 P0 a48e71ab86 / P44-P2: the victim mint `mintKey`'s request names the prober (an explicit recipient grant or a
+ * reassignment: an audience change, so the prober may be entitled to the created object and no created-object leg binds
+ * it): its tenant ref, persona, or one of the identity values the host attested for its persona ({@link
+ * attestedProberIds}: a user id, login or email, `to=3`), except a value naming the owner's own persona / tenant (shared
+ * scope). Veto polarity: one layer of URL / JSON / HTML escapes decoded, an unobservable request counts.
+ */
+export function mintNamesProber(
+  graph: EvidenceFactGraph,
+  mintKey: string,
+  w: Pick<PrgBindingInput, 'probeExchange'>,
+): boolean {
+  const mf = graph.exchangesById.get(mintKey),
+    pf = graph.exchangesById.get(oracleFactId(w.probeExchange))
+  if (!mf || !pf) return false
+  const owner = new Set([mf.tenant, mf.actorPersona, mf.canonicalActor].map(normStr))
+  const ids = [...attestedProberIds(w, pf)].filter(v => !owner.has(normStr(v)))
+  return [pf.tenant, pf.actorPersona, pf.canonicalActor, ...ids]
     .map(normStr)
     .some(t => !!t && exchangeMentions(mf, t, 'request', boundedContains))
+}
+/**
+ * P44-P2: the identity values the host attested for prober `pf`'s persona, sealed beside the kernel input as the probe's
+ * run-grant custody pair (`HostTenancySettlementInput.runGrantCustody.identity`); empty when absent, `unattested`, or
+ * attested for another persona (the tenant / persona veto of {@link mintNamesProber} still runs).
+ */
+function attestedProberIds(w: object, pf: FactExchange): ReadonlySet<string> {
+  const custody = 'runGrantCustody' in w ? (w as WithRunGrantCustody<object>).runGrantCustody : null
+  const id = custody?.identity
+  const own = id?.kind === 'attested' && !!pf.actorPersona && normStr(id.persona) === normStr(pf.actorPersona)
+  return own ? id.identities : new Set()
+}
 /**
  * `mf` names the canary's object in place: a canonical credentialed actor's authenticated `POST` / `PUT` / `PATCH`
  * non-read without a typed denial, whose request carries `c`, answered 2xx or a same-origin PRG bounce.
@@ -574,7 +601,7 @@ export function htmlSeedReadBinding(
     path.includes('%')
   )
     return null
-  const obj = writeNamesProber(mf, pf) ? null : inPlaceObject(mf, c) // naming no prober identity
+  const obj = inPlaceObject(mf, c) // naming no prober identity: `createdObjectBinding`'s mintNamesProber veto
   if (!obj || graph.exchanges.some(e => !sameOwner(e, mf) && requestContainsLiteral(e, c)))
     return null
   const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
