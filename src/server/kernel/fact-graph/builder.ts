@@ -16,6 +16,7 @@ import {
   type FailedCallInputScrub,
   type ProtocolTransport,
 } from '../../protocol/operation-ir.ts'
+import { jsonReadingsOf, wireBodyOf } from '../../protocol/wire-payload.ts'
 import {
   detectShareOrGrantSignals,
   hasReflectionInRequest,
@@ -473,6 +474,8 @@ interface NormalizedExchange {
   readonly fact: FactExchange
   /** Veto-polarity substance: truncated wire body or optional-auth `WWW-Authenticate` text body still vetoes. */
   readonly vetoSub: boolean
+  /** Veto polarity: one reading of a repeated-key reply served data, even when the fold in `fact` reads a refusal. */
+  readonly servedReading: boolean
   /** Oversized (`> MAX_JSON_PARSE_CHARS`) JSON response wire text: never confirms a probe, still vetoes on 2xx. */
   readonly oversizedJson: boolean
   /** A request or response header name repeats once case-folded (graph integrity fails closed). */
@@ -630,9 +633,10 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     (!isMasked && servedBesideBatchFailure(fact, dRes.hasSubstantiveData)) ||
     payload === 'truncated' ||
     (!isMasked && vetoTextSub)
+  const servedReading = raw.isMasked !== true && servedInSomeReading(fact, dReq)
   const procedures = dReq.transport === 'trpc' ? dReq.procedures.length : 0,
     vetoLinks = vetoLinkReading(raw, fact, roots, requestWire, procedures)
-  return { fact, vetoSub, oversizedJson, repeatedHeaders, vetoLinks }
+  return { fact, vetoSub, servedReading, oversizedJson, repeatedHeaders, vetoLinks }
 }
 /**
  * c60-0a80a4e2f2 (VETO polarity only): a 2xx tRPC / JSON-RPC batch (codecs reading `hasSubstantiveData` as "any member
@@ -646,6 +650,24 @@ const servedBesideBatchFailure = (f: FactExchange, anyMemberServed: boolean): bo
   f.status !== null &&
   isHttp2xx(f.status) &&
   f.semanticOutcome !== 'ok'
+/**
+ * VETO polarity only: a 2xx reply whose raw text repeats a JSON key serves unmasked data in either reading, whatever
+ * outcome the merged decode names (disagreeing readings are an `error`, never a refusal). Each wire reading is judged
+ * alone: the one fold a caller parsed decides neither the refusal nor the mask of the other reading.
+ */
+const servedInSomeReading = (f: FactExchange, op: DecodedOperation): boolean => {
+  const { status, responseHeaders: headers, responseBody: body } = f
+  if (status === null || !isHttp2xx(status) || body === null) return false
+  const wire = wireBodyOf(body)
+  return (
+    wire.kind === 'json_duplicate_key' &&
+    jsonReadingsOf(wire).some(
+      json =>
+        !detectMaskedPayload(json, null) &&
+        decodeProtocolResponse(op, { status, headers, body, json }).dataState !== 'none',
+    )
+  )
+}
 /** Build an immutable, indexed `EvidenceFactGraph` from raw host-verified exchanges and minted canaries. */
 export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): EvidenceFactGraph {
   const freeze = Object.freeze
@@ -739,7 +761,8 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         ex.transport === 'graphql' && gqlPartialSurvivingData(ex.responseJson, 'control') !== null,
       norm = norms.get(ex),
       oversized = norm?.oversizedJson === true,
-      anonSub = (servedRecord(ex) && norm?.vetoSub === true) || oversized,
+      anonSub =
+        (servedRecord(ex) && norm?.vetoSub === true) || norm?.servedReading === true || oversized,
       vetoActor =
         ex.canonicalActor === null || (ex.isReadOperation && !ex.hasAuthHeaders && credentialPlane)
     if (vetoActor && wireOk && (isSubstantiveSuccess(ex) || anonSub || gqlAnonData))
