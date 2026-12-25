@@ -46,17 +46,33 @@ const wireTokenSlots = (row: Readonly<Record<string, unknown>>): readonly unknow
   ...[row.code, row.errorCode, row.error_code],
 ]
 
-/**
- * A bare error envelope whose status / result / code slot is a failure token (`{"code":"invalid"}`). A domain record that
- * carries the same token (`{"id":"inv_1","ownerId":"u_1","status":"failed"}`) is served data, never a failure row.
- */
-export function isBareFailureRow(row: Readonly<Record<string, unknown>>): boolean {
-  return wireTokenSlots(row).some(isBareFailureToken) && isBareEnvelope(row)
-}
-
-/** True when a status / result / code slot names an auth denial. It types a row already read as a failure, never makes one. */
+/** True when a status / result / code slot is, as a whole, an auth-denial table code. */
 export function namesAuthDenial(row: Readonly<Record<string, unknown>>): boolean {
   return wireTokenSlots(row).some(v => authDenialCodeKindOf(v) !== null)
+}
+
+/**
+ * A bare error envelope whose status / result / code slot is an auth-denial table code or any other failure token
+ * (`{"code":"invalid"}`). A domain record that carries a lifecycle word (`{"id":"inv_1","ownerId":"u_1","status":"failed"}`)
+ * is no failure row. An auth-denial code beside a non-envelope member ({@link namesAuthDenial} on a row that is not bare)
+ * is ambiguous: a refusal naming its resource, or a served record. The classifier reads it as neither data nor a denial.
+ */
+export function isBareFailureRow(row: Readonly<Record<string, unknown>>): boolean {
+  return (
+    isBareEnvelope(row) && (namesAuthDenial(row) || wireTokenSlots(row).some(isBareFailureToken))
+  )
+}
+
+/**
+ * True when a row carries a record member and does not declare its own failure (`ok: false`, an auth flag, a 401 / 403
+ * status). Its denial words may be the record's own fields (`{"id":"d_1","status":"failed","error":"Forbidden"}`), so the
+ * row is never a credited denial: the REST codec's `mixed` envelope rule.
+ */
+export function isUndeclaredRecordRow(
+  row: Readonly<Record<string, unknown>>,
+  declaresFailure: boolean,
+): boolean {
+  return !declaresFailure && !isBareEnvelope(row)
 }
 
 // @syntactic-regex: wire-grammar RFC 9110 §15.5.2 reason phrase of 401 (both spellings), not a semantic wordlist

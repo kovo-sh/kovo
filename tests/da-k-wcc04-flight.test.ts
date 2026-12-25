@@ -27,7 +27,7 @@ test('@kernel wcc04 TP: a domain record keeps its failure-word lifecycle fields 
     { id: 7, status: 'failed' },
   ]
   for (const slot of TOKEN_SLOTS)
-    for (const token of [...TOKENS, ...AUTH_TOKENS]) rows.push({ ...RECORD, [slot]: token })
+    for (const token of TOKENS) rows.push({ ...RECORD, [slot]: token })
   for (const row of rows) {
     assert.equal(classify(row), 'success', JSON.stringify(row))
     assert.deepEqual(decodeNextFlightPayload(bodyOf(row), CT), row)
@@ -53,6 +53,38 @@ test('@kernel wcc04 FP: a bare failure envelope is a wire failure, whatever enve
     }
   assert.equal(classify({ error: 'not_found' }), 'rsc_error')
   assert.equal(classify({ status: 'failed', data: RECORD }), 'rsc_error')
+})
+
+test('@kernel wcc04 FP: an auth-denial code beside record members is neither served data nor a credited denial', () => {
+  const reference = { id: RECORD.id, ownerId: RECORD.ownerId }
+  for (const slot of TOKEN_SLOTS)
+    for (const token of AUTH_TOKENS)
+      for (const beside of [reference, RECORD]) {
+        const row = { ...beside, [slot]: token }
+        assert.equal(classify(row), 'rsc_error', JSON.stringify(row))
+        assert.equal(decodeNextFlightPayload(bodyOf(row), CT), undefined)
+      }
+  // A denial code in a second slot is not hidden by an ordinary status, and a numeric status never hides it.
+  assert.equal(classify({ ...reference, status: 'ok', code: 'FORBIDDEN' }), 'rsc_error')
+  assert.equal(classify({ ...reference, status: 200, code: 'FORBIDDEN' }), 'rsc_error')
+  // A record member outside the wire slots that spells a denial word stays data.
+  assert.equal(classify({ ...RECORD, note: 'forbidden' }), 'success')
+})
+
+test('@kernel wcc04 FP: a second failure member never turns a served record into a credited denial', () => {
+  const undeclared = [
+    { state: 'forbidden', error: 'preview_failed' },
+    { state: 'forbidden', message: 'sync_failed' },
+    { state: 'forbidden', validationErrors: { title: ['too long'] } },
+    { status: 'failed', error: 'Forbidden' },
+    { reason: 'forbidden' },
+  ]
+  for (const own of undeclared)
+    assert.equal(classify({ ...RECORD, ...own }), 'rsc_error', JSON.stringify(own))
+  // A row that declares its own failure, and a bare envelope, stay denials.
+  for (const declared of [{ ok: false, code: 'FORBIDDEN' }, { status: 403 }, { forbidden: true }])
+    assert.equal(classify({ ...RECORD, ...declared }), 'rsc_auth_denial', JSON.stringify(declared))
+  assert.equal(classify({ code: 'FORBIDDEN', error: 'Not allowed' }), 'rsc_auth_denial')
 })
 
 test('@kernel wcc04 FP: explicit failure members still reject a row that carries record fields', () => {

@@ -8,6 +8,7 @@ import { authWireGrammarSink } from './auth-sink-custody.ts'
 import {
   bareNavigationDirective,
   isBareFailureRow,
+  isUndeclaredRecordRow,
   namesAuthDenial,
   navigationMembers,
   type RowDenialKind,
@@ -284,7 +285,6 @@ function classifyFlightObjectRow(
 
   let hasAnyError =
     explicitlyFailed || hasExplicitAuthFlag || httpErrStatus !== null || isBareFailureRow(obj)
-  // Read only once the row is a failure: a denial code on a domain record alone never makes it one.
   let hasExplicitAuthSignal =
     hasExplicitAuthFlag ||
     isHttpAuthStatus ||
@@ -358,12 +358,17 @@ function classifyFlightObjectRow(
     }
   }
 
-  // A mixed row carrying an auth-sink navigation member is ambiguous (denial or data): fail closed, never served data.
+  // A mixed row carrying an auth-denial code or an auth-sink navigation member is ambiguous (denial or data): fail closed,
+  // never served data and never a denial a control may be credited with.
   if (!hasAnyError)
-    return navigationMembers(obj).some(t => isAuthRedirectTarget(t, requestOrigin))
+    return namesAuthDenial(obj) ||
+      navigationMembers(obj).some(t => isAuthRedirectTarget(t, requestOrigin))
       ? 'error'
       : 'data'
   if (explicitlySucceeded || hasNonEmptyDataPayload(obj)) return 'error'
+  // A second failure member (`error`, `message`, `validationErrors`) never turns a served record into a credited denial.
+  const declared = explicitlyFailed || hasExplicitAuthFlag || isHttpAuthStatus
+  if (isUndeclaredRecordRow(obj, declared)) return 'error'
   return hasExplicitAuthSignal ? 'auth_denial' : 'error'
 }
 
