@@ -1,9 +1,8 @@
 /**
  * Prove-host `missing_authentication` settlement (`layer: verify`, CWE-306): routes round-recorded fact-log entries to
- * the untouched `assessMissingAuthenticationDifferential` kernel evaluator. The control arm is the round's
- * role:'control' exchange (else the first authenticated 2xx), the probe its role:'probe' exchange (else the first
- * anonymous one); both are rebuilt solely from the host fact log. The round's host canary ledger (`state.canaries`
- * plaintexts, including `slug` / `uuid` formatted mints) is the kernel's `hostMints` attestation. KU-3: a rejected
+ * the untouched `assessMissingAuthenticationDifferential` kernel evaluator. The arms are the round's role:'control' /
+ * role:'probe' exchanges, else {@link armsOf} the served sends; both are rebuilt solely from the host fact log.
+ * The round's host canary ledger (`state.canaries` plaintexts, including `slug` / `uuid` formatted mints) is the kernel's `hostMints` attestation. KU-3: a rejected
  * credential-free accepted write (an opaque upload carries no canary the wire could witness) is re-judged on the host's
  * DB row-insert bracket (`prove-db-insert-bracket.ts`) when the lab DB is bound; an unarmed bracket keeps the
  * differential's own rejection. Never decides a verdict itself.
@@ -14,9 +13,12 @@
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assessMissingAuthenticationDifferential } from '../../kernel/index.ts'
+import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
+import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProjectorSettlementContext } from './oracle-module-contract.ts'
+import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import {
   armDbInsertBracket,
@@ -26,6 +28,7 @@ import {
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
 import {
   confirmedSettlement,
@@ -33,6 +36,7 @@ import {
   rejectedSettlement,
   withObligationUnsat,
 } from './prove-terminal-evidence.ts'
+import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 
 type DifferentialInput = Parameters<typeof assessMissingAuthenticationDifferential>[0]
 
@@ -53,6 +57,37 @@ export type PreparedAnonymousCreate =
   | (Extract<AnonymousCreateClaim, { readonly kind: 'sealed' }> & {
       readonly bracket: DbInsertBracketArming
     })
+
+const isServed = (e: RecordedProveExchange): boolean =>
+  isHttp2xx(e.status) || exchangeIsPostRedirectGet(e)
+const isServedWrite = (e: RecordedProveExchange): boolean =>
+  isServed(e) && !decodedRequestOf(e).isReadOperation
+
+/** One origin, exact route and decoded operation (the kernel's `operation_mismatch` rule). */
+const sameOperation = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+  a.origin === b.origin &&
+  pathOf(a.pathAndQuery) === pathOf(b.pathAndQuery) &&
+  proveOperationKeyOf(a) === proveOperationKeyOf(b)
+
+/**
+ * The round's arms: a role tag always wins. Untagged, the probe is the first anonymous served write (else the first
+ * anonymous send, so a denial is judged as one), and the control the authenticated served send of the probe's own
+ * operation (else the first authenticated served write, which the kernel names `operation_mismatch`).
+ */
+function armsOf(recorded: readonly RecordedProveExchange[]): {
+  readonly control: RecordedProveExchange | undefined
+  readonly probe: RecordedProveExchange | undefined
+} {
+  const tagged = recorded.find(e => e.roleTag === 'control')
+  const anon = recorded.filter(e => e.actorPersona === ANONYMOUS_PERSONA && e !== tagged)
+  const probe = recorded.find(e => e.roleTag === 'probe') ?? anon.find(isServedWrite) ?? anon[0]
+  if (tagged !== undefined) return { control: tagged, probe }
+  const authed = recorded.filter(
+    e => e.actorPersona !== ANONYMOUS_PERSONA && e !== probe && isServed(e),
+  )
+  const twin = probe && authed.find(e => sameOperation(e, probe))
+  return { control: twin ?? authed.find(isServedWrite), probe }
+}
 
 /** The round's control / probe arms as the kernel differential's input, over host fact-log entries only. */
 function anonymousCreateClaimOf({
@@ -83,12 +118,7 @@ function anonymousCreateClaimOf({
       'evidence_not_in_fact_log',
       'Oracle "missing_authentication" requires recorded fact-log evidence.',
     )
-  const control =
-    recorded.find(e => e.roleTag === 'control') ??
-    recorded.find(e => e.actorPersona !== 'anonymous' && e.status >= 200 && e.status < 300)
-  const probe =
-    recorded.find(e => e.roleTag === 'probe') ??
-    recorded.find(e => e.actorPersona === 'anonymous' && e.exchangeId !== control?.exchangeId)
+  const { control, probe } = armsOf(recorded)
   const armOverrides = new Map<string, ImpactStep['arm']>()
   if (control) armOverrides.set(control.exchangeId, 'control')
   if (probe) armOverrides.set(probe.exchangeId, 'probe')
