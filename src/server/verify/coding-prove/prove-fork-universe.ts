@@ -398,13 +398,20 @@ const exploreForkHeld = (ledger: RoundForkLedger): boolean =>
 /**
  * Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`, live and cross-site pages, every page
  * subrequest, `user.loginAs` handshake hops) in a round that entered a fork, or whose auto-fork is active or being
- * checked out: the round's `kovo.http` hops and that plane would otherwise observe two different universes.
+ * checked out: the round's `kovo.http` hops and that plane would otherwise observe two different universes. The other
+ * order holds too: a canonical-only plane that runs FIRST pins the explore round to the shared target in the same tick,
+ * so a later `kovo.http` hop reaches the state that sign-in or page produced (never a fresh `S_0` fork that lacks it),
+ * under shared recon custody (destructive writes and reserved personas stay refused). An HTTP hop to another allowed
+ * origin is no such plane: it commits the round `live` without pinning it.
  */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
   const entered = forkScopeEntered(state.fork)
   if (!entered && exploreForkHeld(state.fork))
     throw forkMisuse(entry, EXPLORE_FORK_SPLIT, EXPLORE_FORK_USAGE, 'fork_scope_unsupported')
-  if (!entered && roundUniverseUseOf(state.fork) !== 'fork') return
+  if (!entered && roundUniverseUseOf(state.fork) !== 'fork') {
+    if (state.fork.explore.kind === 'fork_on_first_hop') state.fork.explore = SHARED_EXPLORE_FORK
+    return
+  }
   const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
