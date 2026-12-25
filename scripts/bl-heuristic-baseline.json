@@ -1,14 +1,14 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2894, "wordlistSets": 116 },
+  "total": { "regexHits": 2893, "wordlistSets": 116 },
   "debt": {
     "rejectedSyntacticTags": 52,
     "V2_map_entries": 29,
     "V3_split_literal": 94,
     "V4_probed_binding": 110,
     "V5_inline_probed_array": 61,
-    "lookup_record": 230
+    "lookup_record": 229
   },
   "subdirs": {
     "<root>": { "regexHits": 169, "wordlistSets": 10 },
@@ -26,7 +26,7 @@
     "runtime": { "regexHits": 184, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
     "storage": { "regexHits": 33, "wordlistSets": 0 },
-    "verify": { "regexHits": 80, "wordlistSets": 6 }
+    "verify": { "regexHits": 79, "wordlistSets": 6 }
   },
   "files": {
     "regexHits": {
@@ -252,13 +252,12 @@
       "verify/coding-prove/prove-anon-replay-headers.ts": 2, "verify/coding-prove/prove-artifact.ts": 2,
       "verify/coding-prove/prove-browser-exec-twin-controls.ts": 1, "verify/coding-prove/prove-byte-parity.ts": 1,
       "verify/coding-prove/prove-explore.ts": 4, "verify/coding-prove/prove-field-restriction-premises.ts": 3,
-      "verify/coding-prove/prove-handle-veto-diagnostics.ts": 1, "verify/coding-prove/prove-host-core.ts": 1,
-      "verify/coding-prove/prove-host-mints.ts": 1, "verify/coding-prove/prove-http-body.ts": 4,
-      "verify/coding-prove/prove-lossless-wire-body.ts": 1, "verify/coding-prove/prove-mass-assign-premise.ts": 1,
-      "verify/coding-prove/prove-oob-custody.ts": 1, "verify/coding-prove/prove-oracle-routing.ts": 2,
-      "verify/coding-prove/prove-pre-probe-arms.ts": 1, "verify/coding-prove/prove-protocol-wire-credentials.ts": 5,
-      "verify/coding-prove/prove-request-targets.ts": 1, "verify/coding-prove/prove-sandbox-api.ts": 3,
-      "verify/coding-prove/prove-secondary-fk-int-control.ts": 1,
+      "verify/coding-prove/prove-host-core.ts": 1, "verify/coding-prove/prove-host-mints.ts": 1,
+      "verify/coding-prove/prove-http-body.ts": 4, "verify/coding-prove/prove-lossless-wire-body.ts": 1,
+      "verify/coding-prove/prove-mass-assign-premise.ts": 1, "verify/coding-prove/prove-oob-custody.ts": 1,
+      "verify/coding-prove/prove-oracle-routing.ts": 2, "verify/coding-prove/prove-pre-probe-arms.ts": 1,
+      "verify/coding-prove/prove-protocol-wire-credentials.ts": 5, "verify/coding-prove/prove-request-targets.ts": 1,
+      "verify/coding-prove/prove-sandbox-api.ts": 3, "verify/coding-prove/prove-secondary-fk-int-control.ts": 1,
       "verify/coding-prove/prove-stored-created-id-remap.ts": 1, "verify/coding-prove/prove-terminal-evidence.ts": 2,
       "verify/coding-prove/prove-wire-diff.ts": 1, "verify/coding-prove/support/binary-upload-attestation.ts": 1,
       "verify/coding-prove/support/host-tenancy-helpers.ts": 1, "verify/coding-prove/support/json-leaves.ts": 1,

@@ -103,7 +103,7 @@ describe('G2: inferred privileged control is K3-admitted, never a raw 2xx range'
     assert.equal(pick([own, probe]), undefined)
     assert.equal(fault([own, probe]), 'same_persona')
     const hint = misorderedControlHint(misorderedControlOf([own, probe], probe, outranks)!, probe)
-    assert.match(hint, /control_fault=same_persona control=viewer_a@own probe=viewer_a@probe/)
+    assert.equal(hint, 'control_fault=same_persona control=viewer_a@own probe=viewer_a@probe')
 
     const low = ex({ exchangeId: 'low', seq: 3, actorPersona: 'guest_a', roleTag: 'control' })
     const inverted = (a: string, b: string) => a === 'viewer_a' && b === 'guest_a'

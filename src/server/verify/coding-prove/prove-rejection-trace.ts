@@ -146,9 +146,6 @@ export function traceOf(
 
 /** ASCII digit `0-9` (charset syntax, never semantics). */
 export const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
-/** ASCII hex digit `0-9a-fA-F`. */
-export const isHexCode = (c: number): boolean =>
-  isDigitCode(c) || ((c | 32) >= 97 && (c | 32) <= 102)
 /** The base64url / `\w` + `-` alphabet `A-Za-z0-9_-`. */
 export const isUrlTokenCode = (c: number): boolean =>
   isDigitCode(c) || ((c | 32) >= 97 && (c | 32) <= 122) || c === 95 || c === 45

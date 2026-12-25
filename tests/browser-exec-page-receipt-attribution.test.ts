@@ -25,10 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import {
-  handleVetoLineOf,
-  maskedTokenShapeOf,
-} from '../src/server/verify/coding-prove/prove-handle-veto-diagnostics.ts'
+import { handleVetoLineOf } from '../src/server/verify/coding-prove/prove-handle-veto-diagnostics.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {
@@ -287,7 +284,7 @@ describe('browser_exec receipt attribution (P0)', () => {
 })
 
 describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
-  it('renders a masked shape, planes and issuer / redeemer, never the token', () => {
+  it('renders the masked length, planes and issuer / redeemer, never the token', () => {
     const state = newState()
     const token = 'inv-7f3a9c-0042'
     exchange(state, { pathAndQuery: '/handles/next', responseBody: `{"handle":"${token}"}` })
@@ -302,13 +299,12 @@ describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
       requestHeaders: { 'x-handle': token },
       roleTag: 'probe',
     })
-    assert.equal(maskedTokenShapeOf(token), 'a{3}-x{6}-9{4} len=15')
     const line = handleVetoLineOf('handle_prior_appearance', token, state.exchanges)
     assert.ok(line)
     assert.ok(!line.includes(token) && !line.includes('7f3a9c'), line)
     assert.match(
       line,
-      /^veto handle_collision \(handle_prior_appearance\): handle shape=a\{3\}-x\{6\}-9\{4\}/,
+      /^veto handle_collision \(handle_prior_appearance\): handle shape=<opaque:15>;/,
     )
     assert.match(line, /#2 bob \[victimSetup\] req:query/)
     assert.match(line, /issuer=#1 alice resp:body/)
@@ -318,7 +314,7 @@ describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
     assert.equal(handleVetoLineOf('order_violation', token, state.exchanges), null)
   })
 
-  it('a real handle_prior_appearance veto names the shape, plane and personas', async t => {
+  it('a real handle_prior_appearance veto names the masked length, plane and personas', async t => {
     let nextId = 7730
     const items = new Map<number, string>()
     const app = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
@@ -375,7 +371,7 @@ describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
     assert.ok(line, out.hint ?? out.reasonCode)
     assert.match(
       line,
-      /^veto handle_collision \(handle_prior_appearance\): handle shape=9\{4\} len=4;/,
+      /^veto handle_collision \(handle_prior_appearance\): handle shape=<opaque:4>;/,
     )
     assert.match(line, /#\d+ owner_b req:path/)
     assert.match(line, /redeemer=#\d+ member_a \[probe\] req:path/)
