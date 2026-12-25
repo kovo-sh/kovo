@@ -44,7 +44,7 @@ const CLAIMS = { probe: 'prb', anonControls: ['anon'], controls: [], transcript:
 
 const hostGap = (): KernelInputSnapshotV1 =>
   captureHostGapSnapshot({
-    oracle: 'protocol_state',
+    oracle: 'intra_tenant_rbac',
     reasonCode: CODE,
     reason: 'the round reached no kernel oracle',
     missingFact: null,
@@ -95,7 +95,7 @@ test('TP: a host_gap capsule settles no attempt and keeps the explore_unproved l
 
 test('TRAP: the kernel-sealed twin still settles the operation and drops the explore lead', () => {
   const { attempted, leads, drops } = intake(kernelSealed())
-  assert.deepEqual(attempted, [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members' }])
+  assert.deepEqual(attempted, [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members', oracle: 'intra_tenant_rbac' }])
   assert.deepEqual(leads, [])
   assert.equal(drops.get('operation_prove_attempted'), 1)
 })

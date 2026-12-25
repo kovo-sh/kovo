@@ -89,7 +89,7 @@ export interface KernelRejectLead extends VerificationLeadCore {
   readonly missingFact: string | null
 }
 /**
- * A live authenticated 2xx explore hit no prove round ever sealed (`selectUnprovedExploreLeads`): no kernel attempt,
+ * A live authenticated 2xx explore hit no access-control prove round sealed (`selectUnprovedExploreLeads`): no kernel attempt,
  * so no reject code and no persisted snapshot. The Judged pass argues it over an in-memory capsule of its cited raw
  * broker rows (`run-evidence.ts`), admitted only through the `$0` thin wire; otherwise it stays an internal lead.
  */
@@ -97,6 +97,8 @@ export interface UnprovedExploreLead extends VerificationLeadCore {
   readonly admitClass: 'explore_unproved'
   readonly reasonCode: null
   readonly kisSnapshotId: null
+  /** Every further `(persona, object)` served beside a refusal of that very object, in record order. */
+  readonly alternateWitnesses: readonly ExploreWitnessRef[]
   readonly missingFact: null
 }
 export type VerificationLead = KernelRejectLead | UnprovedExploreLead
@@ -104,9 +106,9 @@ type MintedKeys = typeof leadBrand | 'leadId' | 'disposition'
 type FieldsOf<L> = L extends VerificationLead ? Omit<L, MintedKeys> : never
 export type VerificationLeadFields = FieldsOf<VerificationLead>
 
-/** Deterministic run-local identity of a lead: one per `(origin, operationKey, family)`. */
-const leadKeyOf = (v: { origin: string; operationKey: string; family: string }): string =>
-  `${v.family}|${v.origin}|${v.operationKey}`
+/** Deterministic run-local identity of a lead: one per stored row, `(origin, operationKey, family, oracle)`. */
+const leadKeyOf = (v: VerificationLeadFields): string =>
+  `${v.family}|${v.oracle}|${v.origin}|${v.operationKey}`
 
 /** The only constructor of a `VerificationLead` (always `open`; operators move it via disposition updates). */
 export function mintVerificationLead(fields: FieldsOf<KernelRejectLead>): KernelRejectLead
@@ -122,7 +124,10 @@ export function witnessRefsOf(lead: VerificationLead): readonly WitnessRef[] {
     const { probeExchangeId, witnesses } = lead
     const cited = new Set(witnesses.flatMap(w => w.exchangeIds))
     cited.delete(probeExchangeId)
-    return [{ kind: 'explore', probeExchangeId, denialExchangeIds: [...cited] }]
+    return [
+      { kind: 'explore', probeExchangeId, denialExchangeIds: [...cited] },
+      ...lead.alternateWitnesses,
+    ]
   }
   const { kisSnapshotId, admitClass, reasonCode, missingFact, alternateWitnesses } = lead
   return [
@@ -170,6 +175,17 @@ export function storedWitnessSnapshotIds(
   return refs.flatMap(r => (r.kind === 'sealed' ? [r.kisSnapshotId] : []))
 }
 
+/** The raw broker rows a stored lead's explore witnesses cite (`[]`: a sealed lead, or malformed evidence). */
+export function storedExploreExchangeIds(
+  evidence: Readonly<Record<string, unknown>>,
+): readonly string[] {
+  if (storedWitnessSnapshotIds(evidence) === null) return []
+  const refs = (evidence[WITNESS_REFS_EVIDENCE_KEY] ?? []) as readonly WitnessRef[]
+  return refs.flatMap(r =>
+    r.kind === 'explore' ? [r.probeExchangeId, ...r.denialExchangeIds] : [],
+  )
+}
+
 /** One witness of a STORED lead; its provenance is `null` when the row that names it recorded none. */
 export type StoredWitnessRef =
   | {
@@ -205,8 +221,8 @@ export function ownWitnessRefOf(lead: StoredLeadWitnesses): StoredWitnessRef {
 }
 
 /**
- * Every further sealed witness of a stored lead, each with the provenance of its own attempt (a row recorded before
- * `WitnessRef[]` names bare capsules, so those carry the row's). `null`: malformed evidence, as
+ * Every further witness of a stored lead: a sealed one with the provenance of its own attempt (a row recorded before
+ * `WitnessRef[]` names bare capsules, so those carry the row's), an explore one with the raw rows it cites. `null`: malformed evidence, as
  * {@link storedWitnessSnapshotIds}.
  */
 export function alternateWitnessRefsOf(
@@ -216,14 +232,15 @@ export function alternateWitnessRefsOf(
   if (ids === null) return null
   const recorded = (lead.evidence[WITNESS_REFS_EVIDENCE_KEY] ?? []) as readonly WitnessRef[]
   const own = ownWitnessRefOf(lead)
+  if (own.kind === 'explore')
+    return recorded.filter(
+      r => r.kind === 'explore' && r.probeExchangeId !== own.probeExchangeId,
+    )
   return ids
     .filter(id => id !== lead.kisSnapshotId)
     .map(kisSnapshotId => {
       const ref = recorded.find(r => r.kind === 'sealed' && r.kisSnapshotId === kisSnapshotId)
-      if (ref !== undefined) return ref
-      return own.kind === 'sealed'
-        ? { ...own, kisSnapshotId }
-        : { kind: 'sealed', kisSnapshotId, admitClass: null, rejectCode: null }
+      return ref ?? { ...own, kisSnapshotId }
     })
 }
 

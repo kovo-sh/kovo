@@ -15,7 +15,7 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { canonicalizeLeadOperationKey } from '../../core/url/lead-operation-key.ts'
-import { storedWitnessSnapshotIds } from '../../../lead.ts'
+import { storedExploreExchangeIds, storedWitnessSnapshotIds } from '../../../lead.ts'
 import { storedOperatorNote } from '../operator-note.ts'
 import { verificationLeads } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
@@ -97,11 +97,13 @@ function carriesNewAttempt(prior: StoredVerificationLead, input: VerificationLea
   const known = new Set([
     ...prior.exchangeIds,
     ...(storedWitnessSnapshotIds(prior.evidence) ?? []),
+    ...storedExploreExchangeIds(prior.evidence),
     ...(prior.kisSnapshotId === null ? [] : [prior.kisSnapshotId]),
   ])
   const carried = [
     ...(input.exchangeIds ?? []),
     ...(storedWitnessSnapshotIds(input.evidence ?? {}) ?? []),
+    ...storedExploreExchangeIds(input.evidence ?? {}),
   ]
   return carried.some(id => !known.has(id))
 }
@@ -294,7 +296,8 @@ export class VerificationLeadsRepository {
   }
 
   /**
-   * Mark every not-yet-superseded lead on `(runId, origin, operationKey)` superseded by `findingId`; returns the count.
+   * Mark every not-yet-superseded lead on `(runId, origin, operationKey)` whose class the finding settles superseded by
+   * `findingId`; returns the count. `settles` decides per lead class: a lead of any other class stays open.
    * BH16-04: matches the key as given AND its canonical lead form (`{orgId}` / `:orgId` -> `:id`, protocol `#<opId>`
    * kept), so a minted finding key supersedes leads saved by the rejection tap. A multiplexed key never matches an
    * opId-less or different-opId row on the same transport.
@@ -304,6 +307,7 @@ export class VerificationLeadsRepository {
     origin: string,
     operationKey: string,
     findingId: string,
+    settles: (leadVulnClass: string) => boolean,
   ): number {
     if (!findingId.trim()) {
       throw new InvariantError(
@@ -312,9 +316,9 @@ export class VerificationLeadsRepository {
       )
     }
     const t = verificationLeads
-    return this.db
-      .update(t)
-      .set({ supersededByFindingId: findingId, updatedAt: Date.now() })
+    const settled = this.db
+      .select({ id: t.id, vulnClass: t.vulnClass })
+      .from(t)
       .where(
         and(
           eq(t.runId, runId),
@@ -325,8 +329,15 @@ export class VerificationLeadsRepository {
           isNull(t.supersededByFindingId),
         ),
       )
-      .returning({ id: t.id })
-      .all().length
+      .all()
+      .filter(l => settles(l.vulnClass))
+    for (const { id } of settled)
+      this.db
+        .update(t)
+        .set({ supersededByFindingId: findingId, updatedAt: Date.now() })
+        .where(eq(t.id, id))
+        .run()
+    return settled.length
   }
 
   /** Operator triage of one lead (`open` / `dismissed` / `reverify_requested`). */

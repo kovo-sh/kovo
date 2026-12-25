@@ -95,27 +95,38 @@ const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, numbe
 
 /**
  * What earlier sessions of a resumed run confirmed (the live ledger is in memory and ended with them): the operation of
- * every receipt committed with a finding, plus that of every lead a finding superseded, whose own class is not the proved
- * one. A confirmed capsule no committed receipt cites is one round of an unfinished proof: its operation stays open. A
+ * every receipt committed with a finding, plus that of every lead a finding superseded (its key keeps a protocol opId the
+ * receipt may lack), under the class that finding proved, or the lead's own when no receipt names one. A confirmed capsule no committed receipt cites is one round of an unfinished proof: its operation stays open. A
  * capsule that fails to decode is skipped here: it fails the close's selection closed.
  */
 export function priorConfirmedOperationsOf(
   storage: LiveRunGraph['storage'],
   runId: string,
 ): readonly LedgerOperation[] {
+  // Only `FindingSink.confirm` writes a replay spec, in the finding's own transaction: a confirmed receipt is committed.
+  const committed = storage
+    .listReplaySpecs(runId)
+    .flatMap(({ findingId, proofReceipt: p }) =>
+      p?.verification?.confirmed === true ? [{ findingId, receipt: p.receipt }] : [],
+    )
+  const receipts = committed.map(c => c.receipt)
+  const provedClassOf = new Map(committed.map(c => [c.findingId, c.receipt.vulnClass]))
   const superseded = storage
     .listVerificationLeadsForRun(runId, { includeSuperseded: true })
-    .filter(l => l.supersededByFindingId !== null)
-    .map(({ origin, operationKey }): LedgerOperation => ({
-      origin: leadOrigin(origin),
-      operationKey,
-      scope: { kind: 'any_oracle' },
-      vulnClass: null,
-    }))
-  // Only `FindingSink.confirm` writes a replay spec, in the finding's own transaction: a confirmed receipt is committed.
-  const receipts = storage
-    .listReplaySpecs(runId)
-    .flatMap(({ proofReceipt: p }) => (p?.verification?.confirmed === true ? [p.receipt] : []))
+    .flatMap(({ origin, operationKey, vulnClass, supersededByFindingId }): LedgerOperation[] =>
+      supersededByFindingId === null
+        ? []
+        : [
+            {
+              origin: leadOrigin(origin),
+              operationKey,
+              scope: {
+                kind: 'finding_class',
+                vulnClass: provedClassOf.get(supersededByFindingId) ?? vulnClass,
+              },
+            },
+          ],
+    )
   if (receipts.length === 0) return superseded
   const reader = storage.createKisExchangeReader(runId)
   try {

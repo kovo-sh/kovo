@@ -126,7 +126,7 @@ test('digit-bearing static words stay literal in lead keys, so a confirmed one n
   )
 
   const ledger = createConfirmedOperationLedger()
-  ledger.observe(ORIGIN, 'GET', '/api/search-v2', undefined, null)
+  ledger.observe(ORIGIN, 'GET', '/api/search-v2', undefined, 'bfla')
   const { leads } = selectWireLeads({
     rows: [row('kis-del', '/api/delete-account')],
     confirmed: ledger.operations(),
@@ -147,7 +147,7 @@ test('long numbered static words stay literal in lead keys, and a confirmed one 
   ]) {
     assert.equal(canonicalLeadOperationKey('GET', `/api/${word}`), `GET /api/${word}`)
     const ledger = createConfirmedOperationLedger()
-    ledger.observe(ORIGIN, 'GET', `/api/${word}`, undefined, null)
+    ledger.observe(ORIGIN, 'GET', `/api/${word}`, undefined, 'bfla')
     const { leads } = selectWireLeads({
       rows: [row('kis-same', `/api/${word}`), row('kis-del', '/api/delete-account')],
       confirmed: ledger.operations(),
@@ -187,7 +187,7 @@ test('real ids still fold in lead keys', () => {
 
 test('a confirmed numbered object covers the lead on its sibling object', () => {
   const ledger = createConfirmedOperationLedger()
-  ledger.observe(ORIGIN, 'GET', '/api/orders/sales-order-1042', undefined, null)
+  ledger.observe(ORIGIN, 'GET', '/api/orders/sales-order-1042', undefined, 'bfla')
   const { leads } = selectWireLeads({
     rows: [row('kis-sibling', '/api/orders/sales-order-1043')],
     confirmed: ledger.operations(),

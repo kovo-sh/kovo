@@ -1,7 +1,7 @@
 /**
  * Tier 2 pre-close wire selector pins (< 1s, $0, no network): `selectWireLeads` over sealed KIS capsules admits a
  * kernel-rejected attempt iff ALL six predicates hold — (1) live authenticated 2xx (or Post-Redirect-Get 302/303)
- * probe, (2) operation not Tier 1 confirmed (findings ledger: any oracle; a kernel-confirmed capsule: its own oracle;
+ * probe, (2) operation not Tier 1 confirmed (findings ledger: the question its class settles; a kernel-confirmed capsule: its own oracle;
  * template- and `#opId`-aware), (3) no kernel refutation in the SAME oracle nor integrity failure / Stage E drop in ANY
  * oracle on the same (operation, probing persona, concrete path), (4) no anonymous 2xx on
  * the probe's exact object (access-control / tenancy capsules), (5) one lead per `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by
@@ -174,11 +174,11 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
     'post',
     '/api/orgs/{orgId}/api-keys/rotate',
     undefined,
-    null,
+    'bfla',
   )
   assert.deepEqual(dropsOf([admissible()], ledger.operations()), { operation_already_confirmed: 1 })
   const other = createConfirmedOperationLedger()
-  other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke', undefined, null)
+  other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke', undefined, 'bfla')
   assert.equal(select([admissible()], other.operations()).leads.length, 1)
   const confirmedCapsule = row(
     'ok',
@@ -198,7 +198,7 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
       },
     ])
   const a = createConfirmedOperationLedger()
-  a.observe(ORIGIN, 'POST', '/graphql', 'gql:mutation:rotateKeys', null)
+  a.observe(ORIGIN, 'POST', '/graphql', 'gql:mutation:rotateKeys', 'bfla')
   const res = select([gql('g1', 'rotateKeys'), gql('g2', 'renameWidget')], a.operations())
   assert.deepEqual(
     res.leads.map(l => l.operationKey),
@@ -228,12 +228,18 @@ test('predicate 2 scope: a kernel-confirmed oracle suppresses only its own oracl
   assert.deepEqual(dropsOf([domConfirmed, read('dup', 'dom_reflection', 'rejected')]), {
     operation_already_confirmed: 1,
   })
-  // The Tier 1 findings ledger reports no oracle: it covers every oracle (fail closed).
+  // A Tier 1 finding covers the question its class settles, and no other contract on the operation.
   const ledger = createConfirmedOperationLedger()
-  ledger.observe(ORIGIN, 'GET', '/items/9', undefined, null)
+  ledger.observe(ORIGIN, 'GET', '/items/9', undefined, 'bola')
   assert.deepEqual(dropsOf([read('ten', 'tenancy_canary', 'rejected')], ledger.operations()), {
     operation_already_confirmed: 1,
   })
+  const injection = createConfirmedOperationLedger()
+  injection.observe(ORIGIN, 'GET', '/items/9', undefined, 'sqli')
+  assert.equal(
+    select([read('ten', 'tenancy_canary', 'rejected')], injection.operations()).leads.length,
+    1,
+  )
 })
 
 test('predicate 3: a refutation in the same oracle, or an integrity failure in ANY oracle, suppresses its scope', () => {
