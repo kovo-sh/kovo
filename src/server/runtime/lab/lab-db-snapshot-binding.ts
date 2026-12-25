@@ -31,6 +31,7 @@ import {
   type DbPlantExecutor,
   type DbSchemaGraph,
 } from './db-plant.ts'
+import { drainReadSessions } from './db-plant-read-session.ts'
 import {
   captureCreatePostSnapshot,
   captureCreatePreSnapshot,
@@ -238,6 +239,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (plants.length === 0) return unattestedDigest('lab_db_tables_unmatched', '')
       return digestDbScope(plants, signal)
     },
+    drainSessions: () => drainReadSessions(args.exec),
     locateAddressedRows: async (pks, signal): Promise<AddressedRowLocation> => {
       const r = await everyPlant(signal)
       return r.kind === 'plants' ? locateAddressedRow(r.plants, pks, signal) : failedRead(r)

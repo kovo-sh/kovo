@@ -130,7 +130,8 @@ describe('DbPlant.lookupKeys (the startup plant attribution primitive)', () => {
       [{ kind: 'keys', keys: ['7'] }],
     )
     const lookup = argvLog.at(-1)!
-    assert.deepEqual(lookup.slice(0, 4), ['exec', '--env', 'PGPASSWORD=lab-only', 'lab-pg'])
+    assert.deepEqual(lookup.slice(0, 3), ['exec', '--env', 'PGPASSWORD=lab-only'])
+    assert.equal(lookup[lookup.indexOf('psql') - 1], 'lab-pg')
     assert.equal(lookup.at(-1)!.includes('a@lab.test'), false, 'the value rides hex-encoded')
   })
 })
