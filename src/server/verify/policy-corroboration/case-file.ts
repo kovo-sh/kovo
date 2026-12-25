@@ -56,7 +56,7 @@ import {
   type ReviewerFacts,
 } from './blindness.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
-import { RESTRICTION_BASIS_GUIDE, WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
+import { ADJUDICATION_FACTS_GUIDE, WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
 import {
   denialOutcomeOf,
   isSameObjectDenial,
@@ -124,27 +124,10 @@ value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive
 impact: INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted.
 When production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag that
 this actor holds (and the check is not bypassed or misapplied), the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED — no
-per-record grant (share token, visibility check, or self-scoping) is required; submit it as platformGlobalAuthority
-checked_and_held (none when no such check runs on that branch, bypassed_or_misapplied when it is bypassed or
-misapplied for this actor).
-Submit the executed branch's impact as executedBranchData: tenant_private_or_state_change when that branch changes
-state or its response exposes tenant-private or restricted records or fields, public_lookup_or_form_defaults when it
-changes no state and returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value lists
-or metadata. Submit production code's decision for that branch as executedBranchPolicy: restricted_or_bypassed when a
-restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or misapplied for this
-actor; explicitly_open_branch when the source deliberately routes this request onto a branch that skips the
-restriction by design (e.g. a lookup or options branch that serves dropdown values without the guard its other
-branches run, an unconditional read-open directory whose reads skip the guard its writes run, or a search or
-directory branch whose code explicitly overrides, resets or widens an inherited / parent query scope by design, as
-opposed to a guard omitted on a direct record lookup);
-authorized_by_role_or_scope when the executed branch explicitly grants this actor's role or scope (e.g. a scoped
-role with an explicit action or field-read grant) this action or these fields — a guard on a sibling branch or
-another action (e.g. an edit refused to that role), or a filter on a different entity, never overrules that grant;
-unspecified when the source states none of these. Submit what the restriction you rely on restricts as
-restrictionBasis: ${RESTRICTION_BASIS_GUIDE}.
-Submit what establishes that the check is needed as requirementBasis: executable_production_code when committed
-production code or access-policy config does, non_executable_text_only when only a comment, a docstring, a disabled
-annotation, a document or a test says so, none_found otherwise. public_lookup_or_form_defaults,
+per-record grant (share token, visibility check, or self-scoping) is required: submit
+platformGlobalAuthority checked_and_held.
+${ADJUDICATION_FACTS_GUIDE}
+public_lookup_or_form_defaults,
 every executedBranchPolicy other than restricted_or_bypassed (explicitly_open_branch, authorized_by_role_or_scope,
 unspecified), every restrictionBasis other than same_entity_read_restricted and, for a write,
 same_entity_same_operation_restricted, and every requirementBasis other than executable_production_code never pair with

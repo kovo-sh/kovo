@@ -148,7 +148,7 @@ function basisFree(text: string): string {
 }
 
 function enumFreeSystemOf(system: string): string {
-  const s = cut(system, ' Submit what the restriction you rely on', '\nSubmit what establishes')
+  const s = cut(system, '\nSubmit what the restriction you rely on', '\nSubmit what establishes')
   return basisFree(
     swap(
       s,

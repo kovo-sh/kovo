@@ -96,7 +96,9 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
     )
   }
   const [args, probeArgs] = [callArgsOf(read, mine), callArgsOf(probe, theirs)]
-  return read.path === probe.path && args.length > 0 && isDeepStrictEqual(args, probeArgs)
+  // A tRPC path spells the procedure, so a query and a mutation of one record never share it.
+  const isSameEndpoint = mine.transport === 'trpc' || read.path === probe.path
+  return isSameEndpoint && args.length > 0 && isDeepStrictEqual(args, probeArgs)
 }
 
 /**
