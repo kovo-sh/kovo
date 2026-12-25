@@ -185,7 +185,7 @@ describe('classifyRowWithFrontier', () => {
     assert.ok(c.links.some(l => l.table === 'share_links' && l.pk === '9'))
   })
 
-  it('classifies a site-wide row as no_owner_fk and an absent row as owner_fk_unproven', async () => {
+  it('classifies a site-wide row as no_owner_fk and an absent row as absent, never an owner verdict', async () => {
     const plant = plantOf(seedDb())
     const res = await resolveLiveRowOwnership(plant, PERSONAS, signal())
     const w = await classifyRowWithFrontier(
@@ -201,10 +201,7 @@ describe('classifyRowWithFrontier', () => {
       res,
       signal(),
     )
-    assert.deepEqual(gone.kind === 'classified' ? gone.custody.owner : gone, {
-      kind: 'owner_fk_unproven',
-      reason: 'U6',
-    })
+    assert.deepEqual(gone, { kind: 'absent' })
   })
 
   it('G4: attests live custody on same-table frontier siblings, never assuming owned', async () => {

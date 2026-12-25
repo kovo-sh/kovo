@@ -131,6 +131,15 @@ export interface FrontierClassification {
   readonly omitted: readonly DbOmittedTable[]
 }
 
+/**
+ * One keyed row's frontier read: classified, or no single row to classify. Neither other arm is an ownership verdict:
+ * `absent` (the read matched no row) and `ambiguous` (the key matched several) never read as an unproven owner.
+ */
+export type RowFrontierRead =
+  | FrontierClassification
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ambiguous'; readonly cause: 'multiple_rows' }
+
 export interface FrontierRow {
   readonly key: string
   readonly row: DbRowObservation
@@ -180,7 +189,8 @@ async function frontierOf(
     level = []
     for (const [i, r] of fresh.entries()) {
       const found = rows[i]!
-      if (found.length !== 1) continue
+      if (found.length > 1) throw new Error(`row ownership: ${r.table} primary key is not unique`)
+      if (found.length === 0) continue // a dangling FK names no ancestor
       const schema = graph.tables.get(r.table)!
       out.set(rowKey(r), {
         key: rowKey(r),
@@ -215,7 +225,11 @@ async function frontierOf(
     const schema = graph.tables.get(via)!
     for (const vals of found[i]!) {
       const pk = readRowKey(graph, via, req.columns, vals)
-      if (pk === null) continue
+      if (pk === null) {
+        // A referencing row with a NULL key cell cannot be named as a link: its table is uncovered, never clean.
+        omitted.push({ table: via, reason: 'fk_unwalkable' })
+        continue
+      }
       const key = rowKey({ table: via, pk })
       if (visited.has(key) || out.has(key)) continue
       out.set(key, {
@@ -270,8 +284,8 @@ export async function classifyFrontierSiblings(
 
 /**
  * One keyed row's live custody and grant frontier (module doc). The row is read whole by its primary key
- * (`keyedRowSelect`: single-column or composite); a row the read does not find exactly once is `owner_fk_unproven`
- * with no frontier. Throws on a read failure or an unkeyable target.
+ * (`keyedRowSelect`: single-column or composite); a row the read does not find exactly once is `absent` / `ambiguous`.
+ * Throws on a read failure or an unkeyable target.
  */
 export async function classifyRowWithFrontier(
   plant: DbPlant,
@@ -279,7 +293,7 @@ export async function classifyRowWithFrontier(
   resolution: LiveOwnershipResolution,
   signal: AbortSignal,
   custodyOf: CustodyWalk = liveCustodyOf,
-): Promise<FrontierClassification> {
+): Promise<RowFrontierRead> {
   const graph = resolution.graph
   const t = graph.tables.get(target.table)
   const keyed = keyedRowSelect(graph, target.table, target.pk)
@@ -291,14 +305,9 @@ export async function classifyRowWithFrontier(
     [{ table: target.table, key: keyed.key, columns }],
     signal,
   )
-  if (rows!.length !== 1)
-    return {
-      kind: 'classified',
-      custody: { kind: 'unowned', owner: { kind: 'owner_fk_unproven', reason: 'U6' } },
-      links: [],
-      omitted: [],
-    }
-  const values = rows![0]!
+  const [values, ...copies] = rows!
+  if (values === undefined) return { kind: 'absent' }
+  if (copies.length > 0) return { kind: 'ambiguous', cause: 'multiple_rows' }
   const cells = new Map(columns.map((c, i) => [c, values[i] ?? null] as const))
   const custody = await custodyOf(plant, resolution, target, cells, signal)
   const ref = { table: target.table, pk: target.pk }

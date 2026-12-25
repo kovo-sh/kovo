@@ -90,7 +90,8 @@ const BOB = { principal: 'bob', tenant: 'tenant_b' }
 
 async function classify(plant: DbPlant, table: string, pk: string) {
   const live = await resolveLiveRowOwnership(plant, PERSONAS, signal)
-  return classifyRowWithFrontier(plant, { table, pk, owner: BOB }, live, signal)
+  const read = await classifyRowWithFrontier(plant, { table, pk, owner: BOB }, live, signal)
+  return read.kind === 'classified' ? read : assert.fail(`${table}:${pk} is ${read.kind}`)
 }
 
 describe('the catalog keeps composite FKs structured', () => {
