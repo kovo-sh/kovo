@@ -29,9 +29,12 @@ import {
   decodedRequestOf,
   emptyJsonRootOf,
   isAnonymousKisFact,
+  isRefusedProbe,
   isSameOperation,
   isServedStatus,
+  isTypedRefusalOfProbe,
   namesProbedObject,
+  objectArgsOf,
   principalOf,
   rankRelationOf,
   requestTextOf,
@@ -138,7 +141,7 @@ export function counterpartyWitnessOf(
   probe: KisFact,
 ): CounterpartyWitness | null {
   const leaves = wholeLeavesOf(probe)
-  if (leaves === null || isAnonymousKisFact(snapshot, probe)) return null
+  if (leaves === null || isRefusedProbe(probe) || isAnonymousKisFact(snapshot, probe)) return null
   if (restrictingPeerDenials(snapshot, probe).length > 0) return 'same_object_refused'
 
   const facts = snapshot.facts.filter(f => f !== probe && f.origin === probe.origin)
@@ -213,14 +216,20 @@ export function counterpartyWitnessOf(
     )
   }
 
-  const { argSlots } = decodedRequestOf(probe)
+  const decoded = decodedRequestOf(probe)
+  const { argSlots } = decoded
   const ignorableSelector = argSlots.some(slot => slot.location !== 'path')
-  // A lower role's `403` on a request that names no object: the route itself is restricted by role.
+  // A GraphQL inline literal (`invoice(id: 1)`) names an object without an argument slot.
+  const objectArgs = objectArgsOf(probe, decoded)
+  const namesNoObject =
+    argSlots.length === 0 && objectArgs !== null && Object.keys(objectArgs).length === 0
+  // A lower role's `403` or typed `2xx` refusal of a request that names no object: the operation is restricted by role.
   const drawsRoleLine =
-    argSlots.length === 0 &&
+    namesNoObject &&
     others.some(
       f =>
-        f.status === 403 &&
+        (f.status === 403 || isTypedRefusalOfProbe(snapshot, f, probe)) &&
+        isSameOperation(f, probe, snapshot.opId) &&
         actor.tenant !== null &&
         principalOf(snapshot, f).tenant === actor.tenant &&
         namesProbedObject(snapshot, f, probe),

@@ -30,8 +30,14 @@ import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-cu
 import { HOST_CSRF_PLACEHOLDER_OPEN } from '../../kernel/support/host-csrf-placeholder.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
+import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
+import { statusAdmitsOk } from '../../kernel/support/typed-outcome.ts'
 import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
-import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  inspectGraphqlRequestSlots,
+} from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
@@ -145,6 +151,26 @@ function isDataFreeRefusal(f: KisFact): boolean {
   if (decoded.hasSubstantiveData) return false
   return decoded.outcome === 'denied' || (decoded.transport !== 'rest' && decoded.outcome !== 'ok')
 }
+
+/**
+ * A whole-request `2xx` whose complete raw body is a clean typed GraphQL / tRPC / JSON-RPC `forbidden` envelope (the
+ * kernel's own reading). A `207` / `208`, a broker-cut body, or one kept only pre-parsed (a repeated key is lost there)
+ * refuses nothing.
+ */
+const isTypedForbiddenFact = (f: KisFact): boolean =>
+  !carriesBrokerCutMark(f.responseHeaders) &&
+  statusAdmitsOk(f.status, 'credit') &&
+  typeof f.responseBody === 'string' &&
+  isTypedEnvelopeForbidden(f.status, f.responseBody, decodedRequestOf(f))
+
+/**
+ * The probe's own `2xx` is a protocol envelope that refused it or errored with no data: it was granted nothing, so no
+ * refusal of a peer sets the actor apart. An untyped REST body stays served.
+ */
+export const isRefusedProbe = (probe: KisFact): boolean =>
+  isServedStatus(probe.status) &&
+  decodedRequestOf(probe).transport !== 'rest' &&
+  isDataFreeRefusal(probe)
 
 /**
  * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
@@ -357,6 +383,26 @@ export function namesProbedObject(
   )
 }
 
+/**
+ * A typed `2xx` refusal (`isTypedForbiddenFact`) of what the probe asked. A GraphQL envelope refuses the whole document
+ * over any one field of it, so both documents must be the same one (host mints masked): a refused `{ id salary }` says
+ * nothing about a served `{ id }`.
+ */
+export function isTypedRefusalOfProbe(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  probe: KisFact,
+): boolean {
+  if (!isTypedForbiddenFact(f)) return false
+  if (decodedRequestOf(f).transport !== 'graphql') return true
+  const [mine, theirs] = [f, probe].map(x => inspectGraphqlRequestSlots(protocolInputOf(x)))
+  if (!mine || !theirs || [...mine, ...theirs].some(slot => slot.truncated)) return false
+  const minted = mintedValuesOf(snapshot)
+  const documentsOf = (slots: typeof mine): unknown =>
+    slots.map(slot => maskMinted(slot.canonicalSignature, minted))
+  return isDeepStrictEqual(documentsOf(mine), documentsOf(theirs))
+}
+
 /** The recorded request headers under lower-cased names, per-hop framing and trace correlation left out. */
 function comparableHeadersOf(f: KisFact): Map<string, string> | null {
   if (f.requestHeaders === undefined) return null
@@ -394,20 +440,23 @@ function carriesProbeCustody(refused: KisFact, probe: KisFact): boolean {
 }
 
 /**
- * The same-operation `401` / `403` facts that restrict the probe actor: another authenticated principal of the actor's
+ * The same-operation refusals (`401` / `403`, or a typed `2xx` one) that restrict the probe actor: another authenticated principal of the actor's
  * own known tenant, of proven equal or higher rank, refused the probe's concrete object. A cross-tenant refusal is
  * tenant isolation at work, a lower-ranked one is an intended role line, a refusal of another object says nothing about
  * this one, and the actor's own refusal beside its served probe is a precondition (stale token), never a policy line.
  * A refused write counts only with the probe's request custody (`carriesProbeCustody`): a CSRF `403` is no denial.
+ * None restricts an actor whose own probe was refused (`isRefusedProbe`).
  */
 export function restrictingPeerDenials(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): readonly KisFact[] {
+  if (isRefusedProbe(probe)) return []
   const actor = principalOf(snapshot, probe)
   const isRead = decodedRequestOf(probe).isReadOperation
   return sameOperationFactsOf(snapshot, probe).filter(f => {
-    if (f === probe || !isAuthDenial(f.status) || isAnonymousKisFact(snapshot, f)) return false
+    if (f === probe || isAnonymousKisFact(snapshot, f)) return false
+    if (!isAuthDenial(f.status) && !isTypedRefusalOfProbe(snapshot, f, probe)) return false
     const peer = principalOf(snapshot, f)
     if (peer.handle === actor.handle || peer.tenant === null || peer.tenant !== actor.tenant)
       return false
