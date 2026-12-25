@@ -28,6 +28,7 @@ import {
   PUBLIC_TENANTS,
 } from '../support/tenant-identity.ts'
 import { MAX_WIRE_BODY_CHARS, wireHeaderValues } from '../wire-leaves.ts'
+import { parseSseStream } from '../wire-event-leaves.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isEnumShaped, nk, pk, stripWhere } from './tenancy-server-defaults.ts'
 import { isGrantRouteWord } from '../support/tenancy-third-party-reach.ts'
@@ -252,17 +253,32 @@ export function objectHasPublicShareIntent(node: unknown, _depth = 0, res?: Noun
   })
 }
 /**
- * WCC-03 (veto polarity): `f` with the one trusted reply of its JSON-RPC event stream as `responseJson`, so a public /
- * shared record vetoes as in a plain JSON body; `null` when the stream has no trusted reply (it may declare one).
+ * WCC-03 (veto polarity): `fact` is `f` with the one trusted reply of its JSON-RPC event stream as the response JSON, so
+ * a record declares its audience alike over a stream and a plain JSON body. `beside`: the JSON the stream serves outside
+ * that reply (a push, an event of another type), which may name the record's audience too. `null`: a cut, flawed or
+ * unsealed stream (fail closed).
  */
-function withStreamedReply(f: FactExchange): FactExchange | null {
-  const text = sealFactCustodyView([f])?.responseText(f) ?? null,
-    reply = text === null ? null : rpcStreamReplyOf(f, text)
-  return reply && { ...f, responseJson: reply.json }
+function readStreamedReply(
+  f: FactExchange,
+): { readonly fact: FactExchange; readonly beside: readonly unknown[] } | null {
+  const text = sealFactCustodyView([f])?.responseText(f) ?? null
+  if (text === '') return { fact: f, beside: [] }
+  const reply = text === null ? null : rpcStreamReplyOf(f, text)
+  const parsed = text === null ? null : parseSseStream(text)
+  if (reply === null || parsed?.kind !== 'event_stream') return null
+  const beside = parsed.dispatched.flatMap(({ type, data }) => {
+    const doc = parseWireJsonText(data)
+    if (doc.kind === 'invalid_or_truncated') return []
+    const readings = doc.kind === 'unique' ? [doc.value] : [doc.firstWins, doc.lastWins]
+    return type === 'message'
+      ? readings.flat().filter(x => isObj(x) && Object.hasOwn(x, 'method'))
+      : readings
+  })
+  return { fact: { ...f, responseJson: reply.json }, beside }
 }
 /** BH4-01/C29: victim/canary-bound scan; `scopes`: attested ids. */
 export function isShareOrGrantFact(
-  sealed: FactExchange,
+  served: FactExchange,
   explicitFlag?: boolean,
   includeResponse = false,
   victimId: string | null = null,
@@ -270,11 +286,12 @@ export function isShareOrGrantFact(
   canary: string | null = null,
   scopes: readonly string[] = [],
 ): boolean {
-  const streamed = includeResponse && isRpcEventStream(sealed),
-    f0 = streamed ? withStreamedReply(sealed) : sealed
-  if (f0 === null) return true
-  // The wire refutation of visibility pairs never read a streamed reply, so it strips nothing beside one.
-  const dflt = streamed ? null : refuted
+  const streamed = includeResponse && isRpcEventStream(served) ? readStreamedReply(served) : 'plain'
+  if (streamed === null) return true
+  // R3-05 review: the wire refutation (`tenancy-visibility-wire-control.ts`) reads the anchor's plain `responseJson` only,
+  // so its recipient guards never saw a streamed record: no pair it refuted leaves the scan of a stream.
+  const [f0, dflt, beside] =
+    streamed === 'plain' ? [served, refuted, []] : [streamed.fact, null, streamed.beside]
   const strip = (k: string, v: unknown): boolean =>
     (isAudienceScalar(v) || isAudienceList(v)) &&
     !(typeof v === 'string' && v.startsWith('\u0001')) &&
@@ -303,6 +320,7 @@ export function isShareOrGrantFact(
   const fullResponse = includeResponse && scope === null
   if (detectShareOrGrantSignals(fact, fullResponse).some(s => s !== 'path_share_grant')) return true
   const res = new Set(splitKeyTokens(`${pathPart} ${fact.opId}`).map(sing))
+  if (responseScopeHasShare(beside, res)) return true
   const hit = (j: unknown): boolean =>
     objectHasShareKey(j, 0, res) || objectHasPublicShareIntent(j, 0, res)
   const req = [...res].every(t => plainKey(t) && !SHAREY_KEY_RE.test(t) && !VIS_SCOPE_RE.test(t))
