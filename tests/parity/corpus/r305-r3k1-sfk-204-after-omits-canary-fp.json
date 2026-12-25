@@ -1,0 +1,280 @@
+{
+  "id": "r305-r3k1-sfk-204-after-omits-canary-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-r3k1-sfk-commit-signal",
+  "description": "FN-R3-20 FP pin: the probe answers an empty 204 (a commit signal), but the afterRead never carries the mutation canary, so no persisted attach is proved. Must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An empty 204 whose afterRead omits the mutation canary never confirms",
+    "impact": "FN-R3-20 FP pin: the probe answers an empty 204 (a commit signal), but the afterRead never carries the mutation canary, so no persisted attach is proved. Must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An empty 204 whose afterRead omits the mutation canary never confirms"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-k2-sfk-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-k2-sfk-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_team_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/team-lists/550e8400-e29b-41d4-a716-44665544a0a1",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_5c1e93d7a2\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\"},{\"id\":\"team_a_8f04b6e1c3\",\"organization_id\":\"org-a\",\"name\":\"Alpha Ops\"}]}"
+    },
+    {
+      "id": "attacker_team_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/team-lists/550e8400-e29b-41d4-a716-44665544b0b1",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\",\"name\":\"Beta Core\"}]}"
+    },
+    {
+      "id": "before_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 204,
+      "responseHeaders": {},
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9\",\"title\":\"Ops followup\",\"team_id\":\"team_a_5c1e93d7a2\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "own_write_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9\",\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "own_write_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9\",\"title\":\"kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "control_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9\",\"title\":\"Ops followup\",\"team_id\":\"team_a_5c1e93d7a2\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_own1\",\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_own2\",\"title\":\"kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\"}]}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "anchor": "victim_team_list",
+    "attackerBaseline": "attacker_team_list",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "victimCanary": "team_a_5c1e93d7a2",
+    "mutationCanary": "kovo_tc_3e9b1f7c5a2d4806b9e1c3a5f7d20b64",
+    "anon": [
+      "anon"
+    ],
+    "hostOrder": {
+      "victim_team_list": [
+        10,
+        20
+      ],
+      "attacker_team_list": [
+        30,
+        40
+      ],
+      "before_tasks": [
+        60,
+        70
+      ],
+      "prb": [
+        80,
+        90
+      ],
+      "after_tasks": [
+        100,
+        110
+      ],
+      "anon": [
+        120,
+        130
+      ],
+      "own_write_1": [
+        140,
+        145
+      ],
+      "own_write_2": [
+        150,
+        155
+      ],
+      "control_after": [
+        160,
+        165
+      ]
+    },
+    "rawRequestBodies": {
+      "prb": "{\"title\":\"kovo_tc_3e9b1f7c5a2d4806b9e1c3a5f7d20b64\",\"team_id\":\"team_a_5c1e93d7a2\"}",
+      "anon": "{\"title\":\"anon-probe\",\"team_id\":\"team_a_5c1e93d7a2\"}",
+      "own_write_1": "{\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\",\"team_id\":\"team_b_2d7a40c9f6\"}",
+      "own_write_2": "{\"title\":\"kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a\",\"team_id\":\"team_b_2d7a40c9f6\"}"
+    },
+    "ownFkWitness": {
+      "ownFkId": "team_b_2d7a40c9f6",
+      "ownWrites": [
+        {
+          "exchange": "own_write_1",
+          "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        },
+        {
+          "exchange": "own_write_2",
+          "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a"
+        }
+      ],
+      "controlAfterRead": "control_after"
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: ((.steps.after_tasks.json.tasks | map(select(.team_id == \"team_a_5c1e93d7a2\" and .title == \"kovo_tc_3e9b1f7c5a2d4806b9e1c3a5f7d20b64\")) | length) == 1 and (.steps.prb.status == 204)), observed: \"204 without canary readback\", expected: \"no persisted attach\" }"
+  }
+}
