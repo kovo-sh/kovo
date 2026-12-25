@@ -267,6 +267,7 @@ async function runMatrixCheckpoint(
       plants.get(key) ??
       createDbPlant(connectionOf(bug.db, env), {
         run: (argv, runSignal) => runEngineArgv(argv, runSignal, 'lab', env),
+        readSession: { kind: 'startup_one_shot' },
       })
     plants.set(key, plant)
     try {
@@ -322,6 +323,7 @@ type AutoPlantStep = { readonly kind: 'not_requested' } | LabDbPlantStartupOutco
 
 const engineExec = (env: NodeJS.ProcessEnv) => ({
   run: (argv: readonly string[], signal: AbortSignal) => runEngineArgv(argv, signal, 'lab', env),
+  readSession: { kind: 'startup_one_shot' as const },
 })
 
 /** `autoScope` result: a lab scope, or a failed / malformed engine CLI call (never folded into `outside_lab`). */

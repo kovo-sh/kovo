@@ -30,7 +30,7 @@ import {
   resetOrReuseWarmPod,
   resetWarmPod,
 } from '../../runtime/lab/lab-fork-warm-pod.ts'
-import type { WarmPodResetPort } from '../../runtime/lab/lab-fork-warm-pod.ts'
+import type { WarmPodResetOutcome, WarmPodResetPort } from '../../runtime/lab/lab-fork-warm-pod.ts'
 import { activeDialOf, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -57,6 +57,23 @@ async function dbStateDigestOf(
   if (port.kind !== 'bound')
     return { kind: 'unattested', reason: 'fork_db_port_unbound', detail: port.kind }
   return port.digestScope(signal)
+}
+
+/**
+ * `port`'s reset once `fork`'s own read sessions are gone: an open client could still hold a lock on a table the reset
+ * drops. A session that outlives its kill refuses the reset.
+ */
+async function drainThenReset(
+  { dbSnapshots }: Pick<ProveForkUniverse, 'dbSnapshots'>,
+  port: Extract<WarmPodResetPort, { kind: 'bound' }>,
+  signal: AbortSignal,
+): Promise<WarmPodResetOutcome> {
+  try {
+    if (dbSnapshots.kind === 'bound') await dbSnapshots.drainSessions()
+  } catch (error) {
+    return { kind: 'cold_fork', reason: `db_sessions_undrained: ${forkErrorText(error)}` }
+  }
+  return resetWarmPod(port, signal)
 }
 
 /** What one explore round did on the fork it leases, recorded as its hops are prepared and answered. */
@@ -299,7 +316,7 @@ export class WarmExploreForks {
     before: DbStateDigest,
     ended: AbortSignal,
   ): Promise<DbStateDigest | null> {
-    const outcome = await resetWarmPod(port, ended)
+    const outcome = await drainThenReset(fork, port, ended)
     if (outcome.kind === 'cold_fork') {
       this.#onCounter?.('coding_prove.fork.explore_reset_refused')
       if (!this.#resetWarned && !ended.aborted) {

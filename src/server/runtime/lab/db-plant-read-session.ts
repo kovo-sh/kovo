@@ -10,33 +10,66 @@
  *   - a queued caller's abort only dequeues it; an in-flight caller's abort, a child error / exit (SQL error with
  *     `ON_ERROR_STOP` / `-bail`, DB restart, missing CLI) or unexpected trailing bytes kill the child's process group
  *     and reset the slot, so no leftover byte ever reaches a later query; the next read spawns fresh;
+ *   - a frame settles only whole: bytes past its sentinel, a raw NUL or invalid UTF-8 reject its query
+ *     (`protocol_invalid`) and reset the slot, never a success first;
+ *   - {@link drainReadSessions} ends every child and waits for its exit, so a warm reset (`DROP TABLE`) or a fork's
+ *     removal never races an open client;
  *   - the executor's `lifetimeSignal` (the run's lifetime) kills every session at once and refuses new ones, so warm
  *     snapshot restores (`DROP DATABASE`) never race a live client;
  *   - a read snapshot (`SqlClient.readSnapshot`) holds one read-only transaction open across its statements on a SECOND
  *     child of its own (ordinary reads never land inside it), one snapshot at a time. Its statements are pinned to the
  *     child that opened it: once that child is gone they reject, never run on a fresh child outside the transaction.
  *
- * Writes never ride a session (`plant`, `insertOwned`, sequence floors and deletes stay one-shot `exec`), and an
- * executor without `readSession` (hermetic `{ run }` stubs, fork / startup executors) keeps every read one-shot. A
- * one-shot client exits after each statement, so it can hold no transaction: its `readSnapshot` is consistent per
- * statement only (the live lab executor reaches that case only for a SQLite container without `sqlite3`). Every read still runs live SQL: nothing here caches an answer.
+ * Every client speaks one pinned wire (UTF-8, and UTC for Postgres). Each SQLite ladder rung has a session of its own
+ * (`sqliteSessionArgv`), so a snapshot is a real transaction on all four.
+ *
+ * Writes never ride a session (`plant`, `insertOwned`, sequence floors and deletes stay one-shot `exec`). A one-shot
+ * client exits after each statement, so it can hold no transaction: a production executor without sessions says so
+ * ({@link StartupOneShot}) and its `readSnapshot` is refused; only a hermetic `{ run }` stub (no `readSession` at all)
+ * runs the body over its one-shot reads. Every read still runs live SQL: nothing here caches an answer.
  */
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { addAbortListener } from 'node:events'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import type { DisposableChild } from '../disposable-handles.ts'
+import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
 import { runEngineArgv, spawnEngineArgv } from './container-engine-runner.ts'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
-import type { SqliteAccess } from './db-plant-sqlite-client.ts'
-import { serverClientBin } from './lab-db-mysql-client.ts'
+import {
+  type SqliteAccess,
+  type SqliteClient,
+  sqliteScriptFrame,
+  sqliteSessionArgv,
+} from './db-plant-sqlite-client.ts'
+import { MYSQL_WIRE_PIN, serverClientBin } from './lab-db-mysql-client.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import { settledWithin } from './until-aborted.ts'
 
 /** Spawns admitted piped engine children for persistent read sessions, all reaped when `lifetimeSignal` aborts. */
-export interface DbReadSessionSpawner {
+interface PersistentSpawner {
   spawn(host: TeardownHost, argv: readonly string[]): DisposableChild
   readonly lifetimeSignal: AbortSignal
 }
+
+/** A production executor that holds no session (startup planting, fork freezes): its reads are one-shot. */
+interface StartupOneShot {
+  readonly kind: 'startup_one_shot'
+}
+
+/** How an executor's reads travel: over persistent sessions, or declared one-shot (which refuses snapshots). */
+export type DbReadSessionSpawner = PersistentSpawner | StartupOneShot
+
+type ServerConnection = Exclude<DbConnection, { readonly engine: 'sqlite' }>
+
+/** What a read client talks to: a server's own client binary, or one rung of the SQLite client ladder. */
+type ReadTarget =
+  | { readonly kind: 'server'; readonly conn: ServerConnection }
+  | {
+      readonly kind: 'sqlite'
+      readonly conn: Extract<DbConnection, { readonly engine: 'sqlite' }>
+      readonly client: SqliteClient
+    }
 
 export type SqlRun = (sql: string, access: SqliteAccess, signal: AbortSignal) => Promise<string>
 
@@ -48,6 +81,15 @@ export interface SqlClient {
 }
 
 const teardownFailed = channel('lab.db_read_session.teardown_failed')
+const strictFrames = channel('lab.db_read_session.strict_frames')
+const sqliteTxSnapshots = channel('lab.db_read_session.sqlite_tx_snapshots')
+const drainedBeforeReset = channel('lab.db_read_session.drained_before_reset')
+
+/** `exec --env` pairs pinning a Postgres client's encoding and time zone, whatever the container's own environment. */
+export const PG_WIRE_PINS: readonly string[] = [
+  ...['--env', 'PGCLIENTENCODING=UTF8'],
+  ...['--env', 'PGTZ=UTC'],
+]
 
 /** The live lab executor: one-shot `exec` for every write, and persistent read sessions reaped at `lifetimeSignal`. */
 export function createLabDbExecutor(
@@ -73,16 +115,17 @@ export function authEnv(auth: DbClientAuth, envName: string): string[] {
 }
 
 /**
- * Engine-native interactive read client argv (no shell; SANDBOX-RULE admits `exec -i`); `clientBin` is the engine's
- * client binary (`sqlite3`; `serverClientBin`: `psql`, or the MySQL-family client the container ships).
+ * Engine-native interactive read client argv (no shell; SANDBOX-RULE admits `exec -i`); `clientBin` is the server's
+ * client binary (`serverClientBin`: `psql`, or the MySQL-family client the container ships).
  */
-export function persistentReadArgv(conn: DbConnection, clientBin: string): string[] {
+export function persistentReadArgv(conn: ServerConnection, clientBin: string): string[] {
   switch (conn.engine) {
     case 'postgres':
       return [
         'exec',
         '-i',
         ...authEnv(conn.auth, 'PGPASSWORD'),
+        ...PG_WIRE_PINS,
         conn.container,
         clientBin,
         '--no-psqlrc',
@@ -104,24 +147,13 @@ export function persistentReadArgv(conn: DbConnection, clientBin: string): strin
         '--batch',
         '--raw',
         '--skip-column-names',
+        MYSQL_WIRE_PIN,
         '--unbuffered',
         `--user=${conn.user}`,
         `--database=${conn.database}`,
       ]
-    case 'sqlite':
-      return [
-        'exec',
-        '-i',
-        conn.container,
-        clientBin,
-        '-batch',
-        '-bail',
-        '-noheader',
-        '-readonly',
-        conn.file,
-      ]
     default:
-      return assertNever(conn)
+      return assertNever(conn.engine)
   }
 }
 
@@ -193,9 +225,62 @@ interface Job {
 interface Live {
   readonly dc: DisposableChild
   readonly stack: AsyncDisposableStack
-  stdout: Buffer
+  /** Settles once the child exited and its pipes closed. */
+  readonly closed: Promise<void>
   stderr: string
-  active: { readonly job: Job; readonly sentinel: Buffer } | null
+  active: { readonly job: Job; readonly frame: FrameReader } | null
+}
+
+/** What one more chunk made of a frame: still open, its strictly decoded body, or why it can never be one. */
+type FrameRead =
+  | { readonly kind: 'open' }
+  | { readonly kind: 'whole'; readonly out: string }
+  | { readonly kind: 'invalid'; readonly why: string }
+
+/**
+ * One query's stdout up to its sentinel line. Only the bytes that could still start the sentinel are searched again, so
+ * a frame costs O(bytes) however it is chunked.
+ */
+class FrameReader {
+  readonly #end: Buffer
+  readonly #chunks: Buffer[] = []
+  #size = 0
+  /** The newest bytes a sentinel may start in; the leading newline stands for the start of the frame. */
+  #tail: Buffer = Buffer.from('\n')
+
+  constructor(sentinel: string) {
+    this.#end = Buffer.from(`\n${sentinel}\n`)
+  }
+
+  push(chunk: Buffer): FrameRead {
+    const window = Buffer.concat([this.#tail, chunk])
+    const windowStart = this.#size - this.#tail.length
+    this.#chunks.push(chunk)
+    this.#size += chunk.length
+    const at = window.indexOf(this.#end)
+    if (at < 0) {
+      this.#tail = window.subarray(Math.max(0, window.length - this.#end.length + 1))
+      return { kind: 'open' }
+    }
+    const bodyEnd = windowStart + at + 1 // the newline before the sentinel is the body's own
+    if (this.#size > bodyEnd + this.#end.length - 1)
+      return { kind: 'invalid', why: 'unexpected stdout past the sentinel' }
+    const body = Buffer.concat(this.#chunks).subarray(0, bodyEnd)
+    if (body.includes(0)) return { kind: 'invalid', why: 'raw NUL byte' }
+    try {
+      const out = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body)
+      return { kind: 'whole', out }
+    } catch (err) {
+      return { kind: 'invalid', why: `not UTF-8 (${String(err)})` }
+    }
+  }
+}
+
+/** One session's child argv, and how it takes a statement. */
+interface SessionWire {
+  readonly argv: readonly string[]
+  readonly engine: DbConnection['engine']
+  readonly frame: (sql: string, sentinel: string) => string
 }
 
 /** One connection's persistent read client: a FIFO queue over at most one live child (module doc). */
@@ -204,18 +289,15 @@ class ReadSession {
   #live: Live | null = null
   /** Settles once every snapshot asked for so far has closed. */
   #snapshots: Promise<void> = Promise.resolve()
-  readonly #argv: readonly string[]
-  readonly #engine: DbConnection['engine']
-  readonly #spawner: DbReadSessionSpawner
+  readonly #wire: SessionWire
+  readonly #spawner: PersistentSpawner
+  /** Every child of the spawner still being reaped, awaited by {@link drainReadSessions}. */
+  readonly #reaping: Set<Promise<void>>
 
-  constructor(
-    argv: readonly string[],
-    engine: DbConnection['engine'],
-    spawner: DbReadSessionSpawner,
-  ) {
-    this.#argv = argv
-    this.#engine = engine
+  constructor(wire: SessionWire, spawner: PersistentSpawner, reaping: Set<Promise<void>>) {
+    this.#wire = wire
     this.#spawner = spawner
+    this.#reaping = reaping
     addAbortListener(spawner.lifetimeSignal, () => this.#shutdown())
   }
 
@@ -245,7 +327,8 @@ class ReadSession {
     try {
       await turn(prior, signal)
       const pin: Pin = { live: null }
-      await this.query(snapshotOpenSql(this.#engine), signal, pin)
+      await this.query(snapshotOpenSql(this.#wire.engine), signal, pin)
+      if (this.#wire.engine === 'sqlite') sqliteTxSnapshots.publish({ argv0: this.#wire.argv[0] })
       let open = true
       const run: SqlRun = (sql, access, s) => {
         if (access !== 'read') return Promise.reject(new Error('DB read snapshot: write refused'))
@@ -294,26 +377,33 @@ class ReadSession {
     if (this.#live?.active?.job === job) this.#fail(job.signal.reason)
   }
 
-  /** Kill the live child (if any), reject its in-flight query with `err`, and move on to the next queued query. */
-  #fail(err: unknown): void {
+  /** End the live child (if any), reject its in-flight query with `err`, and move on to the next queued query. */
+  #fail(err: unknown, how: 'kill' | 'eof' = 'kill'): void {
     const live = this.#live
     if (live === null) return
     this.#live = null
-    this.#kill(live)
+    this.#reap(live, how)
     if (live.active !== null) this.#settle(live.active.job, { ok: false, err })
     this.#pump()
   }
 
-  #kill(live: Live): void {
-    reap(live).catch((err: unknown) =>
-      teardownFailed.publish({ argv0: this.#argv[0], error: String(err) }),
+  /** Tracked until the child is gone: a drain waits for it, and its failure is the drain's too. */
+  #reap(live: Live, how: 'kill' | 'eof'): void {
+    const reaped: Promise<void> = reap(live, how).finally(() => this.#reaping.delete(reaped))
+    this.#reaping.add(reaped)
+    reaped.catch((err: unknown) =>
+      teardownFailed.publish({ argv0: this.#wire.argv[0], error: String(err) }),
     )
   }
 
-  #shutdown(): void {
-    const reason = this.#spawner.lifetimeSignal.reason as unknown
+  /** Reject every query, queued or in flight, and end the child (`#reaping` holds it until it is gone). */
+  end(reason: unknown, how: 'kill' | 'eof'): void {
     for (const job of this.#queue.splice(0)) this.#settle(job, { ok: false, err: reason })
-    this.#fail(reason)
+    this.#fail(reason, how)
+  }
+
+  #shutdown(): void {
+    this.end(this.#spawner.lifetimeSignal.reason, 'kill')
   }
 
   #pump(): void {
@@ -338,23 +428,22 @@ class ReadSession {
     }
     if (job.pin !== null) job.pin.live = live
     const sentinel = freshReadSentinel()
-    live.active = { job, sentinel: Buffer.from(sentinel) }
+    live.active = { job, frame: new FrameReader(sentinel) }
     live.stderr = ''
-    live.dc.child.stdin?.write(persistentReadFrame(this.#engine, job.sql, sentinel))
+    live.dc.child.stdin?.write(this.#wire.frame(job.sql, sentinel))
   }
 
   #spawn(): Live {
     const stack = new AsyncDisposableStack()
-    const dc = this.#spawner.spawn(stack, this.#argv)
-    const live: Live = { dc, stack, stdout: Buffer.alloc(0), stderr: '', active: null }
-    this.#live = live
+    const dc = this.#spawner.spawn(stack, this.#wire.argv)
     const { child } = dc
+    const closed = new Promise<void>(resolve => void child.once('close', () => resolve()))
+    const live: Live = { dc, stack, closed, stderr: '', active: null }
+    this.#live = live
     const failIfCurrent = (err: unknown): void =>
       void (this.#live === live ? this.#fail(err) : undefined)
     child.stdout?.on('data', (chunk: Buffer) => {
-      if (this.#live !== live) return
-      live.stdout = Buffer.concat([live.stdout, chunk])
-      this.#drain(live)
+      if (this.#live === live) this.#read(live, chunk)
     })
     child.stderr?.on('data', (chunk: Buffer) => void (live.stderr += chunk.toString('utf8')))
     child.stdin?.on('error', err =>
@@ -373,33 +462,40 @@ class ReadSession {
     return live
   }
 
-  /** Resolve the in-flight query once its sentinel line arrives; any stray byte (idle or past it) resets the slot. */
-  #drain(live: Live): void {
-    const active = live.active
+  /** Resolve the in-flight query once its frame is whole; an invalid frame or a stray idle byte resets the slot. */
+  #read(live: Live, chunk: Buffer): void {
+    const { active } = live
     if (active === null)
       return this.#fail(new Error('DB read session: unexpected stdout while idle'))
-    const { sentinel } = active
-    const lineEnd = sentinel.length + 1
-    const startsWith =
-      live.stdout.length >= lineEnd &&
-      live.stdout.subarray(0, sentinel.length).equals(sentinel) &&
-      live.stdout[sentinel.length] === 0x0a
-    const mid = startsWith ? -1 : live.stdout.indexOf(Buffer.from(`\n${sentinel.toString()}\n`))
-    if (!startsWith && mid < 0) return
-    const bodyEnd = startsWith ? 0 : mid + 1
-    const out = live.stdout.subarray(0, bodyEnd).toString('utf8')
-    const rest = live.stdout.subarray(bodyEnd + lineEnd)
-    live.stdout = Buffer.alloc(0)
-    live.active = null
-    this.#settle(active.job, { ok: true, out })
-    if (rest.length > 0)
-      return this.#fail(new Error('DB read session: unexpected stdout past the sentinel'))
-    this.#pump()
+    const read = active.frame.push(chunk)
+    switch (read.kind) {
+      case 'open':
+        return
+      case 'invalid':
+        return this.#fail(new Error(`DB read session: protocol_invalid: ${read.why}`))
+      case 'whole':
+        live.active = null
+        strictFrames.publish({ argv0: this.#wire.argv[0] })
+        this.#settle(active.job, { ok: true, out: read.out })
+        return this.#pump()
+      default:
+        return assertNever(read)
+    }
   }
 }
 
-const reap = (live: Live): Promise<void> =>
-  live.dc.killGroup('SIGKILL').then(() => live.stack.disposeAsync())
+/**
+ * Settles once `live`'s child is gone. `eof` closes its stdin first and lets it exit: killing the engine CLI alone
+ * would leave the client inside the container to notice later, with its connection still open.
+ */
+async function reap(live: Live, how: 'kill' | 'eof'): Promise<void> {
+  if (how === 'eof') {
+    live.dc.child.stdin?.end()
+    await settledWithin(live.closed, FORWARDER_CLOSE_GRACE_MS)
+  }
+  await live.dc.killGroup('SIGKILL')
+  await live.stack.disposeAsync()
+}
 
 /** `prior`, or a rejection the moment `signal` aborts. */
 async function turn(prior: Promise<void>, signal: AbortSignal): Promise<void> {
@@ -409,56 +505,103 @@ async function turn(prior: Promise<void>, signal: AbortSignal): Promise<void> {
   await Promise.race([prior, aborted.promise])
 }
 
-const sessionsByExecutor = new WeakMap<DbReadSessionSpawner, Map<string, ReadSession>>()
+/** One spawner's sessions, and every child of theirs still being reaped. */
+interface SpawnerSessions {
+  readonly sessions: Map<string, ReadSession>
+  readonly reaping: Set<Promise<void>>
+}
+
+const sessionsBySpawner = new WeakMap<PersistentSpawner, SpawnerSessions>()
 
 function sessionFor(
-  conn: DbConnection,
-  clientBin: string,
-  spawner: DbReadSessionSpawner,
+  wire: SessionWire,
+  spawner: PersistentSpawner,
   use: 'reads' | 'snapshots',
 ): ReadSession {
-  const argv = persistentReadArgv(conn, clientBin)
-  assertSandboxRuleArgv(argv, 'lab')
-  let sessions = sessionsByExecutor.get(spawner)
-  if (sessions === undefined) {
-    sessions = new Map()
-    sessionsByExecutor.set(spawner, sessions)
-    const owned = sessions
-    addAbortListener(spawner.lifetimeSignal, () => owned.clear())
+  assertSandboxRuleArgv(wire.argv, 'lab')
+  let owned = sessionsBySpawner.get(spawner)
+  if (owned === undefined) {
+    const { sessions } = (owned = { sessions: new Map(), reaping: new Set() })
+    sessionsBySpawner.set(spawner, owned)
+    addAbortListener(spawner.lifetimeSignal, () => sessions.clear())
   }
-  const key = [use, ...argv].join('\0')
-  let session = sessions.get(key)
+  const key = [use, ...wire.argv].join('\0')
+  let session = owned.sessions.get(key)
   if (session === undefined) {
-    session = new ReadSession(argv, conn.engine, spawner)
-    if (!spawner.lifetimeSignal.aborted) {
-      sessions.set(key, session)
-    }
+    session = new ReadSession(wire, spawner, owned.reaping)
+    if (!spawner.lifetimeSignal.aborted) owned.sessions.set(key, session)
   }
   return session
 }
 
 /**
- * The client of `oneShot` with every `read` routed through `conn`'s persistent session when `executor` can spawn one (module doc);
- * `write`s, and every call on an executor without `readSession`, stay on `oneShot`. For SQLite, wrap only the
- * `sqlite3` CLI rung: a failed session read rejects like a failed one-shot exec, so the caller's client ladder still
- * resolves `python3` / `node` / the helper when `sqlite3` is absent.
+ * Ends every read session of `executor` and settles once each child is gone (rejects when one outlives its kill): call
+ * it before resetting or removing the databases they read. A query still running is rejected; a later one spawns afresh.
+ */
+export async function drainReadSessions(executor: DbPlantExecutor): Promise<void> {
+  const spawner = executor.readSession
+  if (spawner === undefined || 'kind' in spawner) return
+  const owned = sessionsBySpawner.get(spawner)
+  if (owned === undefined) return
+  const reason = new Error('DB read session: drained before its database is reset or removed')
+  for (const session of owned.sessions.values()) session.end(reason, 'eof')
+  const children = owned.reaping.size
+  await Promise.all(owned.reaping)
+  drainedBeforeReset.publish({ children })
+}
+
+/** `target`'s session: its client's argv (the MySQL-family binary resolved in the container) and frame. */
+async function wireOf(
+  target: ReadTarget,
+  executor: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<SessionWire> {
+  const { engine } = target.conn
+  const frame = (sql: string, sentinel: string) => persistentReadFrame(engine, sql, sentinel)
+  switch (target.kind) {
+    case 'server': {
+      const bin = await serverClientBin(target.conn, executor, signal)
+      return { argv: persistentReadArgv(target.conn, bin), engine, frame }
+    }
+    case 'sqlite': {
+      const argv = sqliteSessionArgv(target.conn, target.client)
+      return {
+        argv,
+        engine,
+        frame: target.client.kind === 'sqlite3_cli' ? frame : sqliteScriptFrame,
+      }
+    }
+    default:
+      return assertNever(target)
+  }
+}
+
+/**
+ * The client of `oneShot` with every `read` routed through `target`'s persistent session when `executor` can spawn one
+ * (module doc); `write`s, and every call on an executor without sessions, stay on `oneShot`. A failed session read
+ * rejects like a failed one-shot exec, so the SQLite client ladder still resolves the next rung when one is absent.
  */
 export function createPersistentReadClient(
-  conn: DbConnection,
+  target: ReadTarget,
   executor: DbPlantExecutor,
   oneShot: SqlRun,
 ): SqlClient {
   const spawner = executor.readSession
   if (spawner === undefined) return { run: oneShot, readSnapshot: (_signal, body) => body(oneShot) }
-  const clientBin = (signal: AbortSignal): Promise<string> =>
-    conn.engine === 'sqlite' ? Promise.resolve('sqlite3') : serverClientBin(conn, executor, signal)
+  if ('kind' in spawner) {
+    const refusal = `DB read snapshot: ${spawner.kind} executor holds no transaction`
+    return { run: oneShot, readSnapshot: () => Promise.reject(new Error(refusal)) }
+  }
   return {
     run: async (sql, access, signal) =>
       access === 'read'
-        ? sessionFor(conn, await clientBin(signal), spawner, 'reads').query(sql, signal)
+        ? sessionFor(await wireOf(target, executor, signal), spawner, 'reads').query(sql, signal)
         : oneShot(sql, access, signal),
     readSnapshot: async (signal, body) =>
-      sessionFor(conn, await clientBin(signal), spawner, 'snapshots').snapshot(signal, body),
+      sessionFor(await wireOf(target, executor, signal), spawner, 'snapshots').snapshot(
+        signal,
+        body,
+      ),
   }
 }
 
