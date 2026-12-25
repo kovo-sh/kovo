@@ -9,8 +9,9 @@
  *   - `probe` / `control`: a thunk (`() => user.fetch(...)`) or an already recorded response / exchange id. Thunks run
  *     through `kovo.diff` (`prove-diff.ts`): host-ordered `control < observe < probe < observe`, each attributed to
  *     one recorded exchange (fail-closed causal attribution). A control thunk needs a probe thunk.
- *     A recorded probe that is a Post/Redirect/Get session context switch (`303`, empty body, `Set-Cookie`) resolves
- *     to the unique later read that rode the switched jar (`prove-prg-cookie-switch.ts`).
+ *     A recorded probe that is a Post/Redirect/Get session context switch (`302` / `303` with `Set-Cookie`)
+ *     resolves to the unique later read that rode the switched jar (`prove-prg-cookie-switch.ts`), unless the call marks
+ *     `before` / `after` / `observe`: a bracketed probe is the write itself.
  *   - `observe`: a thunk the host runs right before and right after a probe thunk (bound `beforeRead` / `afterRead`).
  *   - `before` / `after`: owner readbacks, each a thunk or a recorded response, in strict host order
  *     `control < before < probe < after`: a recorded arm must already sit on its side of the probe (host-checked
@@ -90,6 +91,8 @@ export interface KovoProveDeps {
   readonly diff: KovoDiffDeps
   /** The round's recorded exchanges (host order), read to resolve a recorded arm. */
   readonly exchanges: () => readonly RecordedProveExchange[]
+  /** Plaintexts of the round's host-minted canaries, read when a recorded probe resolves. */
+  readonly canaries: () => readonly string[]
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: ProveCallRecord) => void
   /** The round's host twin custody ports (a `twins` call runs `prove-twin-race.ts` `runTwinProve` over them). */
@@ -207,14 +210,18 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     }
     const marked = arm('probe')
     if (marked === null) throw misuse('probe is required')
-    // A recorded PRG context switch resolves to the read that rode its switched jar (`prove-prg-cookie-switch.ts`).
+    const [control, before, after] = [arm('control'), arm('before'), arm('after')]
+    const observe = opts['observe']
+    // An unbracketed recorded PRG context switch resolves to the read that rode its switched jar
+    // (`prove-prg-cookie-switch.ts`); a marked readback claims the write itself, which stays the probe.
+    const bracketed = before !== null || after !== null || observe !== undefined
     const prg =
-      marked.kind === 'recorded' ? resolvePrgSwitchProbe(marked.ex, deps.exchanges()) : null
+      marked.kind === 'recorded' && !bracketed
+        ? resolvePrgSwitchProbe(marked.ex, deps.exchanges(), deps.canaries())
+        : null
     if (prg?.kind === 'resolved') deps.diff.onCounter?.(PRG_SWITCH_PROBE_RESOLVED_COUNTER)
     if (prg?.kind === 'ambiguous') deps.diff.onCounter?.(PRG_SWITCH_PROBE_AMBIGUOUS_COUNTER)
     const probe: ProveArm = prg === null ? marked : { kind: 'recorded', ex: prg.probe }
-    const [control, before, after] = [arm('control'), arm('before'), arm('after')]
-    const observe = opts['observe']
     if (observe !== undefined && typeof observe !== 'function')
       throw misuse('observe must be a function (the host runs it before and after the probe)')
     if (observe !== undefined && (before !== null || after !== null))

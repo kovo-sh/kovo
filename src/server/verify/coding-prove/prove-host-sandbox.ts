@@ -561,6 +561,7 @@ export function openRoundSandbox(
   const prove = kovoProveApi({
     diff: diffDeps,
     exchanges: () => state.exchanges,
+    canaries: () => state.canaries.map(c => c.plaintext),
     record: call => state.proveCalls.push(call),
     twins: {
       ...choreography,

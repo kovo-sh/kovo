@@ -663,6 +663,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     const prove = kovoProveApi({
       diff: {} as never,
       exchanges: () => [],
+      canaries: () => [],
       record: call => recorded.push(call),
       twins: {} as never,
     })
