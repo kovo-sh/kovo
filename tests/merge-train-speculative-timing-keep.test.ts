@@ -15,6 +15,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
+import { createCycleLanding, withCycleLanding } from '../scripts/lib/merge-batch-ticket-landing.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -235,4 +236,73 @@ test('timing-only head failure whose re-gate lands a different tip: the kept can
   assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_REUSE')), text)
   assert.equal(r.released(CAND), 1, 'released once the re-gate landed elsewhere')
   assert.equal(r.entry(HEAD).state, 'landed')
+})
+
+// The production io (merge-batch.mjs `withCycleLanding`) must AND the re-gate's exact-head `admit` with the cycle
+// landing filter, never replace it (post-merge review pmr-cb898319d53a).
+const shaE = (i: number) => i.toString(16).padStart(40, 'e')
+type Claim = { branch: string; sha: string; landing: unknown }
+
+test('a caller admit survives the cycle landing admission: the re-claim is exactly the admitted head', t => {
+  const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-spec-admit-landing-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'merge-train-queue.json')
+  const branches = ['agents/first', 'agents/sibling', 'agents/head']
+  const entries = branches.map((branch, i) => {
+    const enqueuedAt = new Date(NOW - (3 - i) * 60_000).toISOString()
+    return {
+      branch,
+      sha: shaE(i + 1),
+      priority: 'normal',
+      nonKernel: true,
+      preEnqueue: { kind: 'verified' },
+      state: 'queued',
+      attempts: 0,
+      infraFaults: 0,
+      enqueuedAt,
+      updatedAt: enqueuedAt,
+    }
+  })
+  writeFileSync(
+    file,
+    JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
+  )
+  const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
+  const lines: string[] = []
+  const landing = createCycleLanding(
+    { push: false, remoteGate: 'auto', syncWarmFarm: false },
+    l => lines.push(l),
+    { localCeiling: 8 },
+  )
+  const io = withCycleLanding(
+    {
+      runMergeBatch: async () => null,
+      queue: {
+        dequeueReadyBatch: (o: Record<string, unknown>) =>
+          q.dequeueReadyBatch({ ...o, env, now: () => NOW }) as Claim[],
+        releaseClaims: (claims: readonly Claim[], o: Record<string, unknown>) =>
+          q.releaseClaims(claims, { ...o, env }),
+      },
+    },
+    landing,
+  )
+  // The head claim fixes the cycle landing.
+  const first = io.queue.dequeueReadyBatch({ file, max: 1 })
+  assert.deepEqual(
+    first.map(c => c.branch),
+    ['agents/first'],
+  )
+  // A timing re-gate's exact-head admit: the older same-landing sibling must stay unclaimed.
+  const want = new Map([['agents/head', shaE(3)]])
+  const claims = io.queue.dequeueReadyBatch({
+    file,
+    admit: (e: Claim) => want.get(e.branch) === e.sha,
+  })
+  assert.deepEqual(
+    claims.map(c => c.branch),
+    ['agents/head'],
+  )
+  const sibling = q.readQueue(file).entries.find((e: Claim) => e.branch === 'agents/sibling')
+  assert.equal(sibling.state, 'queued')
+  assert.equal(sibling.requeues, undefined)
 })
