@@ -3,8 +3,32 @@
  * `TextDecoder` / `btoa` / `atob` bridge the realm toolkit calls at script time, and the response-view shape a
  * fail-fast member read names. Every value it returns is a primitive or a realm value (`realmGuard`).
  */
+import { isProxy } from 'node:util/types'
 import { realmSearchParamsInitOf, registerRealmSearchParams } from './prove-form-carriers.ts'
 import { type ProveRealmMembrane, realmGuard } from './prove-sandbox-binary.ts'
+
+/** Host `URL` behind each realm `URL` shim (set by the shim constructor; the one source of the shim's parts). */
+const URL_OF_SHIM = new WeakMap<object, URL>()
+/** The host `URL` serializer, captured at load: it reads internal slots, never an own or patched `href`. */
+const serializeUrl = URL.prototype.toString
+
+/**
+ * `v` as a url argument: the current `href` of a realm `URL` shim (its registered host `URL`) or of a host `URL`, as a
+ * string; any other value unchanged (a forged or Proxy-wrapped `URL` has no registry entry). Never runs script code.
+ */
+export function urlArgumentOf(v: unknown): unknown {
+  if (v === null || typeof v !== 'object') return v
+  const isHostUrl = () => !isProxy(v) && Reflect.getPrototypeOf(v) === URL.prototype
+  const host = URL_OF_SHIM.get(v) ?? (isHostUrl() ? v : undefined)
+  if (host === undefined) return v
+  try {
+    return Reflect.apply(serializeUrl, host, [])
+  } catch (err) {
+    // `Object.create(URL.prototype)`: no host url behind it, so the caller refuses the value by shape.
+    if (err instanceof TypeError) return v
+    throw err
+  }
+}
 
 /** The script-facing errors the bridge raises inside the realm (built by the sandbox API that owns their usage text). */
 export interface RealmShimErrors {
@@ -23,7 +47,6 @@ export function responseViewShapeOf(v: object): string {
 /** Host side of the realm shims: every value it returns is a primitive or a realm value. */
 export function realmShimBridge(membrane: ProveRealmMembrane, errors: RealmShimErrors) {
   const guard = realmGuard(membrane)
-  const URL_OF_SHIM = new WeakMap<object, URL>()
   const hostUrlOf = (shim: object): URL => {
     const host = URL_OF_SHIM.get(shim)
     if (!host) throw new TypeError('URL accessor called on a non-URL receiver')

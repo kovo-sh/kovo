@@ -7,6 +7,9 @@
  *   - `redirect` is the Fetch redirect mode: `'manual'` (the default: a 3xx is the response), `'error'` (a redirect
  *     response rejects with the Fetch `TypeError`, {@link refuseRedirectResponse}) or `'follow'` (explore only: the host
  *     refuses it in a proof round, a `kovo.sync` arm and a jar);
+ *   - the Fetch fields in {@link BENIGN_INIT_FIELDS} are accepted at the values a brokered send already honors (the
+ *     jar always sends its cookies, no HTTP cache, no CORS mode) and dropped; any other value fails closed
+ *     (`credentials: 'omit'` would not be honored: send as `kovo.users.anon`), as does every other key (`signal`);
  *   - `role` fails closed: slot attribution is `kovo.diff` / `kovo.bind`, never a silent settlement tag;
  *   - a `ReadableStream` body fails with the Fetch `TypeError` (proof requests do not stream).
  * Normalizing is idempotent, so `user.fetch` runs it at the call (a misuse throws synchronously) and `kovo.http` again
@@ -21,6 +24,39 @@ export type FetchRedirectMode = keyof typeof REDIRECT_MODES
 
 const isRedirectMode = (v: unknown): v is FetchRedirectMode =>
   typeof v === 'string' && Object.hasOwn(REDIRECT_MODES, v)
+
+const oneOf =
+  (...accepted: readonly string[]) =>
+  (v: unknown): boolean =>
+    typeof v === 'string' && accepted.includes(v)
+
+interface BenignInitField {
+  readonly accepts: (v: unknown) => boolean
+  readonly problem: string
+}
+
+/** Fetch `RequestInit` fields with no effect on a brokered send at the accepted values (never sent, never recorded). */
+const BENIGN_INIT_FIELDS: Readonly<
+  Record<'credentials' | 'cache' | 'mode' | 'keepalive' | 'priority', BenignInitField>
+> = {
+  credentials: {
+    accepts: oneOf('include', 'same-origin'),
+    problem:
+      "credentials must be 'include' or 'same-origin' (the user's jar always sends its cookies); " +
+      'for a request without this session use kovo.users.anon.fetch(url, init)',
+  },
+  cache: {
+    accepts: oneOf('default', 'no-store', 'reload', 'no-cache', 'force-cache'),
+    problem:
+      "cache must be 'default', 'no-store', 'reload', 'no-cache' or 'force-cache' (every send reaches the target)",
+  },
+  mode: { accepts: oneOf('cors'), problem: "mode must be 'cors' (every response is readable)" },
+  keepalive: { accepts: v => typeof v === 'boolean', problem: 'keepalive must be a boolean' },
+  priority: {
+    accepts: oneOf('high', 'low', 'auto'),
+    problem: "priority must be 'high', 'low' or 'auto'",
+  },
+}
 
 /** A request init in the one spelling the wire codec reads (`redirect` validated; pairs joined into a record). */
 export type NormalizedFetchInit = Record<string, unknown> & {
@@ -51,7 +87,13 @@ export function normalizeFetchInit(
   init: Readonly<Record<string, unknown>>,
   misuse: (why: string) => ProveSandboxApiMisuseError,
 ): NormalizedFetchInit {
-  const { redirect = 'manual', headers, ...rest } = init
+  const { redirect = 'manual', headers, ...others } = init
+  const rest: Record<string, unknown> = others
+  for (const [key, field] of Object.entries(BENIGN_INIT_FIELDS)) {
+    if (!Object.hasOwn(rest, key)) continue
+    if (rest[key] !== undefined && !field.accepts(rest[key])) throw misuse(field.problem)
+    delete rest[key]
+  }
   if (Object.hasOwn(rest, 'role'))
     throw misuse('no role option: slots are kovo.diff arms or kovo.bind({ <slot>: res })')
   if (isRealmBodyStream(rest['body']))
