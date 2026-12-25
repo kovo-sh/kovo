@@ -13,7 +13,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { acquireSurfaceCsrfPreWindow } from '../src/server/verify/coding-prove/auto-armer/csrf-surface.ts'
+import { acquireSurfaceCsrfPreWindow } from '../src/server/verify/coding-prove/choreography/csrf-surface-custody.ts'
 import { openRoundAuthHandshake } from '../src/server/verify/coding-prove/prove-auth-handshake-round.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {

@@ -212,7 +212,7 @@ export interface AuthHandshakePort {
   /** Round jar namespace (`state.session`). */
   readonly jarNamespace: string
   /**
-   * Run-scoped allocator of `persona`'s next generation ordinal (`ProveHostCore.nextHandshakeGenerationOrdinal`):
+   * Run-scoped allocator of `persona`'s next generation ordinal (`RunLedger.nextHandshakeGenerationOrdinal`):
    * every call returns a fresh ordinal, so concurrent logins (in one round or across rounds) never share an id or jar.
    */
   readonly nextGenerationOrdinal: (persona: string) => number

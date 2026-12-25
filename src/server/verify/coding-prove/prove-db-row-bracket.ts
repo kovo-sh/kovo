@@ -226,7 +226,7 @@ async function sendPeerOwnRun(
     demandKey: `${replay.arm.demandKey}\0peer_own\0${pk}`,
   }
   const plan = { intent: state.settlementIntent, arms: [arm], onCounter }
-  const [sent] = await runArmSandwich(state.exchanges, plan, replay.dispatch)
+  const [sent] = await runArmSandwich(state, plan, replay.dispatch)
   onCounter('coding_prove.db_row_bracket.peer_own_sent')
   return sent === undefined || sent.kind === 'failed' ? null : arm
 }
@@ -250,7 +250,7 @@ async function sendPeerTransitionWindow(
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const repeat: CausalArm = { ...own, demandKey: `${own.demandKey}\0repeat` }
   const plan = { intent: state.settlementIntent, arms: [repeat], onCounter }
-  await runArmSandwich(state.exchanges, plan, replay.dispatch)
+  await runArmSandwich(state, plan, replay.dispatch)
   onCounter('coding_prove.db_row_bracket.peer_own_repeat_sent')
   await captureRoundDbSnapshot(core, state, 's6PeerRepeat', signal)
 }
@@ -476,7 +476,7 @@ export async function bracketDbRowPreWindow(
   if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
   else state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
-  await runArmSandwich(state.exchanges, { intent, arms: controlArms, onCounter }, dispatch)
+  await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
   return 'opened_on_hop'
 }

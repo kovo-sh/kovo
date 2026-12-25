@@ -20,7 +20,7 @@ import type {
 } from '../prove-arm-plan.ts'
 import {
   type ArmDispatch,
-  type ArmRoundTranscript,
+  type ArmRound,
   roundHoldsArm,
   runArmSandwich,
   type SandwichArmOutcome,
@@ -71,7 +71,7 @@ type RefutersAreNeverTactics = PinNever<Extract<RefuterArmCode, DischargerTactic
 
 /** Send every refuter arm the claim demands, in order, before the settlement's first verdict. */
 export async function runEagerRefuters(
-  round: ArmRoundTranscript,
+  round: ArmRound,
   plan: {
     readonly intent: RoundSettlementIntent
     readonly arms: readonly RefuterArm[]
@@ -178,9 +178,7 @@ const presentOrHeld = <A extends CausalArm>(
   state: RoundState,
   decision: ArmDecision<A>,
 ): ArmDecision<A> =>
-  decision.kind === 'arm' && roundHoldsArm(state.exchanges, decision.arm)
-    ? decision
-    : { kind: 'present' }
+  decision.kind === 'arm' && roundHoldsArm(state, decision.arm) ? decision : { kind: 'present' }
 
 export const isOwnerPersonaExchange = (
   e: RecordedRoundExchange,
@@ -471,10 +469,10 @@ export async function completeTenancyCausalArms(
   const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
   const base = { intent: intentOf(plan.mode), onCounter }
   const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
-  const vetoes = await runEagerRefuters(state.exchanges, { ...base, arms: refuterArms }, arm =>
+  const vetoes = await runEagerRefuters(state, { ...base, arms: refuterArms }, arm =>
     sendRefuter(core, state, arm),
   )
-  const reads = await runArmSandwich(state.exchanges, { ...base, arms: readbackArms }, dispatch)
+  const reads = await runArmSandwich(state, { ...base, arms: readbackArms }, dispatch)
   const outcomes: readonly SandwichArmOutcome<RefuterArm | ReadbackArm>[] = [...vetoes, ...reads]
   let afterRead: RecordedRoundExchange | null = null
   for (const o of outcomes) {

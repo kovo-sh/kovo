@@ -12,6 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import {
   runIsolatedAnonControl,
   type AnonControlSend,
@@ -74,6 +75,7 @@ function round(probe: RecordedProveExchange, extra: readonly RecordedProveExchan
   const mint = { handle: M_HANDLE, kind: 'mutationCanary', plaintext: M } as const
   const state = {
     exchanges: [ownerRead, probe, ...extra],
+    choreography: newRoundChoreographyState(),
     mints: new Map([[M_HANDLE, mint]]),
     canaries: [mint],
     fork: newSharedRoundForkLedger(),

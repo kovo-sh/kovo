@@ -121,7 +121,7 @@ export function commitRoundExchange(
   const { span } = hop
   const recorded = withHostHop(c.build({ exchangeId, seq }), hop)
   if (span.kind === 'stamped') recordHostOrder(state, exchangeId, span.sentOrder, span.doneOrder)
-  state.exchanges.push(recorded)
+  state.choreography.transcript.append(state, recorded)
   core.onCounter?.(HOST_HOP_COMMITTED)
   if (c.channel !== 'http' && c.channel !== 'page') return recorded
   const rotated = Object.keys(recorded.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')

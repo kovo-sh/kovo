@@ -63,7 +63,6 @@ type Step = { readonly script: RoundExecutionResult } | { readonly settle: Round
 function harness(steps: Step[], runHorizon: ProveRunHorizon) {
   const counters: string[] = []
   const timeouts: { round: number; timeoutMs: number }[] = []
-  let seq = 0
   const core = buildProveHostCore({
     ...proveHostTestPorts(),
     runId: 'w3-s1',
@@ -83,7 +82,6 @@ function harness(steps: Step[], runHorizon: ProveRunHorizon) {
   let pending: RoundExecutionResult | null = null
   const runner: ProveRoundRunner = {
     core,
-    nextSessionSeq: () => ++seq,
     scriptPhase: async (_core, round, _input, _state, _vm, _scope, opts) => {
       timeouts.push({ round, timeoutMs: opts.timeoutMs })
       const step = next()

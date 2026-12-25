@@ -77,8 +77,6 @@ import { replaysWithoutObserve } from './prove-read-observe.ts'
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
 export interface ProveRoundRunner {
   readonly core: ProveHostCore
-  /** The next run-unique round session sequence number (shared with explore rounds). */
-  readonly nextSessionSeq: () => number
   /** The round's script phase (`prove-host.ts`): a rejecting result on script failure, else `null`. */
   readonly scriptPhase: ProveRoundScriptPhase
   /** The host's round settlement through the untouched kernel (`prove-host.ts` wires `settleRound`). */
@@ -125,6 +123,8 @@ type QuietWindowRaceOut = 'none' | 'eligible' | 'ineligible' | 'unprobed'
  * whether its quiesce window settled the quiet-window race (`takeQuietWindowRace`).
  */
 export interface ProveRoundOut {
+  /** The closed round's transcript, every host arm under the tag it was sent with. */
+  transcript: RecordedRoundExchange[]
   lines: readonly string[]
   mintKinds: readonly string[]
   browserRoleTags: readonly (string | null)[]
@@ -157,6 +157,7 @@ export type ProveRoundTurn =
   | { readonly round: 2; readonly priorRound1: ProveRoundAttempt }
 
 const pendingRoundOut = (): ProveRoundOut => ({
+  transcript: [],
   lines: [],
   mintKinds: [],
   browserRoleTags: [],
@@ -203,7 +204,6 @@ async function runIsolatedRound(
   usedPlaintexts: Set<string>,
   timeoutMs: number,
   notes: Map<string, ProveScriptNote>,
-  exchanges: RecordedRoundExchange[],
   roundOut: ProveRoundOut,
   cancel: AbortSignal | null,
   universe: RoundUniversePlan,
@@ -212,12 +212,12 @@ async function runIsolatedRound(
   const { core } = runner
   const sandbox = openRoundSandbox(
     core,
-    runner.nextSessionSeq(),
+    core.runLedger.nextSessionSeq(),
     round,
     input,
     usedPlaintexts,
     notes,
-    exchanges,
+    [],
     PROOF_ROUND_IO,
     cancel,
   )
@@ -300,6 +300,7 @@ async function runIsolatedRound(
     if (dbRowQuiesceRacesOf(settlementTap).length > 0)
       core.onCounter?.('coding_prove.db_row_read.quiesce_race_settled')
     core.wire.endSession(state.session)
+    roundOut.transcript = state.choreography.transcript.recorded(state)
     roundOut.probeAdjudication = state.probeAdjudication
     roundOut.preProbeObserve = state.preProbeObserve
     roundOut.lines = state.console.snapshot()
@@ -362,7 +363,7 @@ async function quietWindowAttempt(
   let universe: RoundUniversePlan = 'auto_fork'
   const attempt = async (): Promise<ProveRoundAttempt> => {
     const notes = new Map<string, ProveScriptNote>()
-    const [exchanges, out] = [[] as RecordedRoundExchange[], pendingRoundOut()]
+    const out = pendingRoundOut()
     const closed = await runIsolatedRound(
       runner,
       round,
@@ -370,13 +371,12 @@ async function quietWindowAttempt(
       usedPlaintexts,
       timeoutMs,
       notes,
-      exchanges,
       out,
       cancel,
       universe,
       observe,
     )
-    return { ...closed, notes, exchanges, out }
+    return { ...closed, notes, exchanges: out.transcript, out }
   }
   let first = await attempt()
   if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {

@@ -29,7 +29,7 @@ import type { RoundState } from '../prove-round-state.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { diffArmJarForkRole } from '../prove-diff.ts'
-import { attestedRedirectTarget } from './attested-redirect.ts'
+import { attestedRedirectTarget } from '../auto-armer/attested-redirect.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   forkDialWireOf,
@@ -53,13 +53,6 @@ export type CsrfSurfaceOutcome =
   | { readonly kind: 'acquired'; readonly status: Extract<CsrfSurfaceStatus, { kind: 'armed' }> }
   | { readonly kind: 'unarmed' }
   | { readonly kind: 'failed'; readonly code: string }
-
-/**
- * Round -> (universe, origin) -> warm-up (released with the round object; one warm-up per origin per universe per round).
- * A `kovo.fork` / `kovo.prove({ twins })` round warms on the fork its hop dials: a pair the live target (or a sibling fork)
- * minted is unknown to the fork's own `S_0` copy, so its token refusal would pass as an anonymous denial.
- */
-const SURFACES = new WeakMap<RoundState, Map<string, Promise<CsrfSurfaceOutcome>>>()
 
 /**
  * Warm the round's `control` jar on `hop`'s origin before the round's first unsafe authenticated hop there. Method-keyed:
@@ -107,7 +100,11 @@ const needsControlPair = (
   !isReplaySafeReadMethod(hop.method) &&
   personaInfoOf(core, hop.persona).authenticated
 
-/** The one warm-up of `hop`'s origin in the universe the hop itself dials. */
+/**
+ * The one warm-up of `hop`'s origin in the universe the hop itself dials, held on the round (`choreography.csrfSurfaces`).
+ * A `kovo.fork` / `kovo.prove({ twins })` round warms on the fork its hop dials: a pair the live target (or a sibling fork)
+ * minted is unknown to the fork's own `S_0` copy, so its token refusal would pass as an anonymous denial.
+ */
 function warmOnce(
   core: ProveHostCore,
   state: RoundState,
@@ -116,15 +113,14 @@ function warmOnce(
   const origin = hop.resolvedUrl.origin
   const { dial } = hop
   const key = surfaceKeyOf(dial, origin)
-  let byOrigin = SURFACES.get(state)
-  if (!byOrigin) SURFACES.set(state, (byOrigin = new Map()))
-  const prior = byOrigin.get(key)
+  const { csrfSurfaces } = state.choreography
+  const prior = csrfSurfaces.get(key)
   if (prior) return prior
   const pending = warmControlJar(core, state, hop).then(outcome => {
     core.onCounter?.(`coding_prove.auto_armer.csrf_surface_${outcomeCounter(outcome)}`)
     return outcome
   })
-  byOrigin.set(key, pending)
+  csrfSurfaces.set(key, pending)
   return pending
 }
 
@@ -137,7 +133,7 @@ export function csrfSurfaceOutcomeOf(
   origin: string,
   dial: HopDial,
 ): Promise<CsrfSurfaceOutcome> | null {
-  return SURFACES.get(state)?.get(surfaceKeyOf(dial, origin)) ?? null
+  return state.choreography.csrfSurfaces.get(surfaceKeyOf(dial, origin)) ?? null
 }
 
 /**

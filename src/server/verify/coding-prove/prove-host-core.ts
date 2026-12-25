@@ -35,6 +35,7 @@ import {
   type PersonaSendPlane,
 } from './prove-host-persona-sessions.ts'
 import { newRoundNamespace } from './prove-round-session-plan.ts'
+import { RunLedger } from './choreography/run-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { WarmExploreForks } from './prove-explore-fork-warm.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
@@ -295,8 +296,8 @@ export interface ProveHostCore {
   readonly credentialVault: ProveCredentialVaultPort
   /** Run-scoped HMAC of a host-held credential value (`user.loginAs` fingerprints; never the value). */
   readonly bindWireValue: (value: string) => WireBindingHmac
-  /** Run-scoped `persona_login` generation ordinal of `persona` (`<persona>#g<n>`): fresh on every call, never reused. */
-  readonly nextHandshakeGenerationOrdinal: (persona: string) => number
+  /** The run's round session and `persona_login` generation ordinals: fresh on every call, never reused. */
+  readonly runLedger: RunLedger
   /** Run-scoped `kovo.users.disposable()` pool (lease ordinals + retired leases) and the vault pool user slots. */
   readonly disposablePool: DisposableRunPool
   readonly wire: {
@@ -318,8 +319,6 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
   const hostPersonaSessions: HostPersonaSessions = new Map()
   // One run-scoped HMAC key per host (released with the host): fingerprints never compare across runs.
   const wireCustody = new BrokerWireAuthCustody()
-  // Persona -> next generation ordinal; released with the host, bounded by the run's login calls.
-  const generationOrdinals = new Map<string, number>()
   return {
     runId: opts.runId,
     roundNamespace: newRoundNamespace(),
@@ -369,11 +368,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     ws: opts.sendWebsocket,
     credentialVault: opts.credentialVault,
     bindWireValue: value => wireCustody.bind(opts.runId, value),
-    nextHandshakeGenerationOrdinal: persona => {
-      const ordinal = generationOrdinals.get(persona) ?? 0
-      generationOrdinals.set(persona, ordinal + 1)
-      return ordinal
-    },
+    runLedger: new RunLedger(),
     disposablePool: openDisposableRunPool(opts.runId, opts.personas),
   }
 }

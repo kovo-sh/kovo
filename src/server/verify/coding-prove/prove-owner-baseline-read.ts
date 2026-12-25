@@ -53,7 +53,7 @@ export async function readMissingBaseline(
       demandKey: `${owner}\0GET\0${url}`,
     }
     const plan = { intent: state.settlementIntent, arms: [arm], onCounter }
-    const [sent] = await runArmSandwich(state.exchanges, plan, dispatch)
+    const [sent] = await runArmSandwich(state, plan, dispatch)
     if (sent !== undefined && sent.kind !== 'failed' && isHttp2xx(sent.exchange.status)) {
       onCounter('coding_prove.control_first.baseline_read')
       return { kind: 'held', owner, baseline: sent.exchange }

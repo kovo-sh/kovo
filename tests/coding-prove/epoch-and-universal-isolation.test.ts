@@ -30,11 +30,10 @@ import {
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
   CANDIDATE_TAGS_ISOLATED,
-  type CandidateControls,
-  reinstateControls,
-  roleSlotOverlayOf,
-  settleWithOwnControls,
-} from '../../src/server/verify/coding-prove/prove-candidate-role-slots.ts'
+  CandidateTranscriptOverlay,
+} from '../../src/server/verify/coding-prove/choreography/transcript-overlay.ts'
+import { newRoundChoreographyState } from '../../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
+import { roleSlotOverlayOf } from '../../src/server/verify/coding-prove/prove-candidate-role-slots.ts'
 import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../../src/server/verify/coding-prove/prove-host-dispatch.ts'
@@ -249,14 +248,18 @@ describe('G7: the sandwich ledger', () => {
     demandKey: 'op',
   })
   const harness = () => {
-    const round = [row(1, 'probe')]
+    const round = {
+      exchanges: [row(1, 'probe')],
+      choreography: newRoundChoreographyState(),
+    }
+    const { exchanges } = round
     const counters: string[] = []
     const run = async (placement: CausalArm['placement']) => {
       const intent = { kind: 'tenancy', mode: 'write' } as const
       const plan = { intent, arms: [arm(placement)], onCounter: (c: string) => counters.push(c) }
       const [out] = await runArmSandwich(round, plan, async () => {
-        const sent = row(round.length + 1)
-        round.push(sent)
+        const sent = row(exchanges.length + 1)
+        exchanges.push(sent)
         return sent
       })
       if (out === undefined || out.kind === 'failed') assert.fail(JSON.stringify(out))
@@ -264,8 +267,8 @@ describe('G7: the sandwich ledger', () => {
     }
     /** Retag the held probe and record a later one, as a probe re-send does. */
     const reprobe = () => {
-      round[0] = row(1)
-      round.push(row(round.length + 1, 'probe'))
+      exchanges[0] = row(1)
+      exchanges.push(row(exchanges.length + 1, 'probe'))
     }
     return { round, counters, run, reprobe }
   }
@@ -284,7 +287,7 @@ describe('G7: the sandwich ledger', () => {
   test('a pre_probe arm keeps its in-round adoption until the ledger is reset', async () => {
     const { round, run } = harness()
     assert.deepEqual(await run('pre_probe'), ['dispatched', 2])
-    round.push(row(3, 'probe'))
+    round.exchanges.push(row(3, 'probe'))
     assert.deepEqual(await run('pre_probe'), ['adopted', 2])
     resetSandwichLedger(round)
     assert.deepEqual(await run('pre_probe'), ['dispatched', 4])
@@ -302,21 +305,21 @@ describe('M4b: universal candidates never read a role tag a sibling set', () => 
     })
     const { core, state } = round
     const { exchanges } = state
+    const { transcript } = state.choreography
     const read = { method: 'GET', url: TARGET }
     const owner = await dispatchExchange(core, state, 'owner', { ...read, role: 'beforeRead' })
     const probe = await dispatchExchange(core, state, 'attacker', { ...read, role: 'probe' })
-    const held: CandidateControls = new Map()
     const isolated: number[] = []
     const onCounter = (name: string, delta = 1) => {
       if (name === CANDIDATE_TAGS_ISOLATED) isolated.push(delta)
     }
     /** One candidate's settlement: its refuters, then the `control` ids its kernel would read. */
     const settle = (oracle: string) =>
-      settleWithOwnControls(exchanges, held, oracle, onCounter, async () => {
+      transcript.settleAs(state, oracle, onCounter, async () => {
         const plan = { mode: 'read', owner, beforeRead: undefined, afterRead: undefined } as const
         const arms = await completeTenancyCausalArms(core, state, probe, plan)
         assert.equal(arms.kind, 'completed', JSON.stringify(arms))
-        return exchanges.filter(e => e.roleTag === 'control').map(e => e.exchangeId)
+        return state.exchanges.filter(e => e.roleTag === 'control').map(e => e.exchangeId)
       })
     const between = tagsOf(exchanges)
     const first = await settle('candidate_a')
@@ -331,32 +334,76 @@ describe('M4b: universal candidates never read a role tag a sibling set', () => 
     assert.deepEqual(tagsOf(exchanges), clean)
     assert.deepEqual(isolated, [1, 1, 1])
     assert.equal(state.exchanges, exchanges, 'the transcript array keeps its identity')
-    const seen = await settleWithOwnControls(exchanges, held, 'candidate_c', onCounter, async () =>
-      tagsOf(exchanges).includes('control'),
+    const seen = await transcript.settleAs(state, 'candidate_c', onCounter, async () =>
+      tagsOf(state.exchanges).includes('control'),
     )
     assert.equal(seen, false, 'a candidate that demands no such arm reads none')
-    for (const own of held.values()) reinstateControls(exchanges, own)
-    assert.deepEqual(tagsOf(exchanges), [...between, 'control'])
+    transcript.closeCandidates(state)
+    assert.deepEqual(tagsOf(state.exchanges), [...between, 'control'])
+    assert.deepEqual(tagsOf(exchanges), clean, 'the recorded rows were never retagged')
   })
 
   test('a settlement that throws still leaves its siblings a clean transcript', async () => {
     /** SYNTHETIC transcript rows: the isolation reads only the id and the slot tag. */
     const row = (exchangeId: string, roleTag?: string) =>
       ({ exchangeId, ...(roleTag ? { roleTag } : {}) }) as RecordedProveExchange
-    const exchanges = [row('x1', 'control'), row('x2', 'probe')]
-    const failed = settleWithOwnControls(
-      exchanges,
-      new Map(),
+    const transcript = new CandidateTranscriptOverlay()
+    const round = { exchanges: [row('x1', 'control'), row('x2', 'probe')] }
+    const failed = transcript.settleAs(
+      round,
       'a',
       () => {},
       async () => {
-        exchanges.push(row('x3', 'control'), row('x4', 'afterRead'))
+        transcript.append(round, row('x3', 'control'))
+        transcript.append(round, row('x4', 'afterRead'))
+        assert.deepEqual(tagsOf(round.exchanges), ['control', 'probe', 'control', 'afterRead'])
         throw new Error('socket closed')
       },
     )
     await assert.rejects(failed, /socket closed/)
     // The round's own (script) control and every other slot stand.
-    assert.deepEqual(tagsOf(exchanges), ['control', 'probe', '-', 'afterRead'])
+    assert.deepEqual(tagsOf(round.exchanges), ['control', 'probe', '-', 'afterRead'])
+  })
+
+  test('a deadline that outruns a candidate loses none of its rows, and a late mask reaches every copy', async () => {
+    const row = (exchangeId: string, responseBody: string, roleTag?: string) =>
+      ({ exchangeId, responseBody, ...(roleTag ? { roleTag } : {}) }) as RecordedProveExchange
+    const transcript = new CandidateTranscriptOverlay()
+    const own = [row('x1', 'late-secret')]
+    const round = { exchanges: own }
+    let end = () => {}
+    const hung = transcript.settleAs(
+      round,
+      'a',
+      () => {},
+      async () => {
+        transcript.append(round, row('x2', 'denied', 'control'))
+        await new Promise<void>(resolve => (end = resolve))
+      },
+    )
+    await assert.rejects(
+      transcript.settleAs(
+        round,
+        'b',
+        () => {},
+        async () => {},
+      ),
+      /another candidate's view is open/,
+    )
+    assert.deepEqual(tagsOf(transcript.recorded(round)), ['-', 'control'])
+    transcript.rewrite(round, e => ({
+      ...e,
+      responseBody: e.responseBody.replace('late-secret', '***'),
+    }))
+    for (const rows of [own, round.exchanges, transcript.recorded(round)])
+      assert.deepEqual(
+        rows.map(e => e.responseBody),
+        ['***', 'denied'],
+      )
+    end()
+    await hung
+    assert.equal(round.exchanges, own)
+    assert.deepEqual(tagsOf(own), ['-', '-'])
   })
 
   test('kernel role slots are a view: the round keeps the tags it recorded', () => {

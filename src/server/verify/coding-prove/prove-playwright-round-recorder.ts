@@ -49,7 +49,7 @@ import {
 } from './prove-fork-universe.ts'
 import { admitPageHop } from './prove-live-page-write-seal.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
-import { acquireSurfaceCsrfPreWindow } from './auto-armer/csrf-surface.ts'
+import { acquireSurfaceCsrfPreWindow } from './choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { extractHandles, tryParseJson } from './prove-handle-subst.ts'

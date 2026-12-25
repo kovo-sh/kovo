@@ -135,9 +135,9 @@ export function remaskHandshakeHops(
 ): void {
   const live = [...secrets].filter(s => s.length >= LEDGER_SECRET_MIN_CHARS)
   if (live.length === 0 || exchangeIds.size === 0) return
-  state.exchanges.forEach((e, i) => {
-    if (!exchangeIds.has(e.exchangeId)) return
-    state.exchanges[i] = {
+  state.choreography.transcript.rewrite(state, e => {
+    if (!exchangeIds.has(e.exchangeId)) return e
+    return {
       ...e,
       requestHeaders: maskedRecord(e.requestHeaders, live),
       rawRequestHeaders: maskedRecord(e.rawRequestHeaders, live),

@@ -23,7 +23,11 @@ import {
   type ArmPlan,
   type CausalArm,
 } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import { runArmSandwich } from '../src/server/verify/coding-prove/prove-arm-sandwich.ts'
+import {
+  type ArmRound,
+  runArmSandwich,
+} from '../src/server/verify/coding-prove/prove-arm-sandwich.ts'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { anonReplayBodyOf } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
@@ -95,14 +99,16 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     demandKey,
   })
 
+  const armRound = (): ArmRound => ({ exchanges: [], choreography: newRoundChoreographyState() })
+
   it('one dispatch per demand per round; R2 re-dispatches its own arm and never cites R1', async () => {
     const counters: string[] = []
     let n = 0
-    const r1: RecordedProveExchange[] = []
-    const r2: RecordedProveExchange[] = []
-    const dispatchOn = (round: RecordedProveExchange[]) => async () => {
+    const r1 = armRound()
+    const r2 = armRound()
+    const dispatchOn = (round: ArmRound) => async () => {
       const ex = fakeExchange(`x${++n}`)
-      round.push(ex)
+      round.exchanges.push(ex)
       return ex
     }
     const plan: ArmPlan = {
@@ -119,7 +125,7 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     assert.equal(second[0]!.kind, 'dispatched')
     assert.equal(n, 2, 'R2 re-dispatches its own arm')
     const r2Ex = second[0]!.kind === 'dispatched' ? second[0]!.exchange : null
-    assert.ok(r2Ex && r2.includes(r2Ex) && !r1.includes(r2Ex))
+    assert.ok(r2Ex && r2.exchanges.includes(r2Ex) && !r1.exchanges.includes(r2Ex))
     // A distinct operation is a distinct demand in the same round.
     await runArmSandwich(r1, { ...plan, arms: [armOf('op-2')] }, dispatchOn(r1))
     assert.equal(n, 3)
@@ -128,7 +134,7 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
 
   it('fails closed when an adopted exchange is not on the round transcript', async () => {
     const counters: string[] = []
-    const round: RecordedProveExchange[] = []
+    const round = armRound()
     const plan: ArmPlan = {
       intent: { kind: 'tenancy', mode: 'read' },
       arms: [armOf('op')],
@@ -148,7 +154,7 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
       arms: [armOf('op')],
       onCounter: name => counters.push(name),
     }
-    const out = await runArmSandwich([], plan, async () => {
+    const out = await runArmSandwich(armRound(), plan, async () => {
       throw new Error('transport down')
     })
     assert.equal(out[0]!.kind, 'failed')
@@ -156,7 +162,7 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
   })
 
   it('a failed send holds no demand: the next pass sends the arm anew, then adopts it', async () => {
-    const round: RecordedProveExchange[] = []
+    const round = armRound()
     const plan: ArmPlan = {
       intent: { kind: 'tenancy', mode: 'read' },
       arms: [armOf('op')],
@@ -166,7 +172,7 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     const flaky = async () => {
       if ((sends += 1) === 1) throw new Error('transport down')
       const ex = fakeExchange(`x${sends}`)
-      round.push(ex)
+      round.exchanges.push(ex)
       return ex
     }
     const kinds: string[] = []

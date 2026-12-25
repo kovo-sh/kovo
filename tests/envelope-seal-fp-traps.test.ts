@@ -7,7 +7,7 @@ import { describe, test } from 'node:test'
 import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { postVerdictSubRound } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
-import { withSubRound } from '../src/server/verify/coding-prove/auto-armer/sub-round.ts'
+import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -110,7 +110,7 @@ describe('sealRoundEnvelope', () => {
     state.exchanges.push(hop(log, 'late', 2, 'alice', false))
     adjudicateRoundProbe(state, state.exchanges[0]!, [])
     assert.equal(postVerdictSubRound(state, () => {}).probeAdjudication, null)
-    await withSubRound(
+    await withHostSendScope(
       state,
       state.exchanges,
       () => {},

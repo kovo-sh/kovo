@@ -1,5 +1,5 @@
 /**
- * Sub-round host-order and `seq` continuity (Rung-1, no I/O): both sub-round modes (`withSubRound`, `postVerdictSubRound`)
+ * Sub-round host-order and `seq` continuity (Rung-1, no I/O): both sub-round modes (`withHostSendScope`, `postVerdictSubRound`)
  * commit through the real `commitRoundExchange` on the parent's one causal clock, so a joined hop keeps its stamps, no
  * two hops share a `seq` or minted id, a jar rotation in the sub-round reaches the round's subscribers, and a cleanup hop
  * never lands in the settled transcript.
@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { postVerdictSubRound } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
-import { withSubRound } from '../src/server/verify/coding-prove/auto-armer/sub-round.ts'
+import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {
   nextHostTick,
@@ -66,7 +66,7 @@ test('an isolated sub-round hop joins the parent stamped, strictly after every e
   const counters: string[] = []
   const first = hop(parent)
   let inner = ''
-  await withSubRound(
+  await withHostSendScope(
     parent,
     parent.exchanges,
     n => void counters.push(n),
@@ -106,7 +106,7 @@ test('a jar rotated by a sub-round hop reaches the round subscribers until they 
   const rotated: string[] = []
   const stop = onRoundJarRotated(parent, origin => void rotated.push(origin))
   const rotateInSub = () =>
-    withSubRound(
+    withHostSendScope(
       parent,
       [],
       () => {},

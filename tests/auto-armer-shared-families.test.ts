@@ -1,16 +1,17 @@
 /**
- * Shared host auto-armer primitives and families: the cloned sub-round runner (`auto-armer/sub-round.ts`), the shared
+ * Shared host auto-armer primitives and families: the cloned sub-round runner (`choreography/host-send-scope.ts`), the shared
  * armer helpers (`support/prove-armer-helpers.ts`), and the tenancy family's rejection routing (C104b B10a named
  * third-tenant denial control brokering), its replays sent for real (127.0.0.1 app <- real broker <- prove host core).
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   autoArmTenancyRejection,
   type TenancyRejectionClaim,
 } from '../src/server/verify/coding-prove/oracles/tenancy/rejection-armer.obligation.ts'
-import { withSubRound } from '../src/server/verify/coding-prove/auto-armer/sub-round.ts'
+import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -90,6 +91,7 @@ const exchange = (
 const roundState = (exchanges: RecordedProveExchange[], seq: number): RoundState =>
   ({
     exchanges,
+    choreography: newRoundChoreographyState(),
     canaries: [],
     seq,
     bindings: newProveRoundBindings({ k: 'v' }),
@@ -175,7 +177,7 @@ async function armerRound(
 describe('auto-armer sub-round runner', () => {
   test('a sub-round is seeded, shares host seq, and its hops join the parent once', async () => {
     const parent = roundState([CREATE, PROBE], 3)
-    const out = await withSubRound(
+    const out = await withHostSendScope(
       parent,
       [PROBE],
       () => {},
@@ -203,7 +205,7 @@ describe('auto-armer sub-round runner', () => {
   test('hops join the parent even when the sub-round throws', async () => {
     const parent = roundState([PROBE], 3)
     await assert.rejects(
-      withSubRound(
+      withHostSendScope(
         parent,
         [],
         () => {},

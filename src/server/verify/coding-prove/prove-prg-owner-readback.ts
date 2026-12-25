@@ -64,6 +64,6 @@ export async function readPrgCreatedLocation(
     demandKey: `${create.actorPersona}\0GET\0${url}`,
   }
   const plan = { intent: state.settlementIntent, arms: [arm], onCounter }
-  const [sent] = await runArmSandwich(state.exchanges, plan, dispatch)
+  const [sent] = await runArmSandwich(state, plan, dispatch)
   if (sent?.kind === 'dispatched') onCounter(PRG_OWNER_READBACK_COUNTER)
 }
