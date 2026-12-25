@@ -363,12 +363,12 @@ export async function liveRound(
       lease.noteScriptNavigation()
       if (opts.entryAnswered !== false)
         lease.noteRootDocument({
-        url: FEED,
-        status: 200,
-        exchangeRef: `doc-live-${v}`,
-        redirect: null,
-        respondedAtMs: Date.now(),
-      })
+          url: FEED,
+          status: 200,
+          exchangeRef: `doc-live-${v}`,
+          redirect: null,
+          respondedAtMs: Date.now(),
+        })
       lease.noteCommitted(FEED)
       attestor.execute()
       await taint(lease, mint.nonce)

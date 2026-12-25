@@ -495,7 +495,13 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
   test('W1: custody keeps every refused request with ledger stamps; only root attempts reach the run sink', async () => {
     const base = ledgerSite(() => 'ok')
     const { ledger, attempts } = base
-    const lease = openLiveEntryCustody('lp_c', { kind: 'navigate' }, () => undefined, NO_SUBMITS, () => NO_LIVE_LEASE)
+    const lease = openLiveEntryCustody(
+      'lp_c',
+      { kind: 'navigate' },
+      () => undefined,
+      NO_SUBMITS,
+      () => NO_LIVE_LEASE,
+    )
     const custody: LiveNavCustody = lease.custody
     // The live page's own `onDenied` order: stamp into custody first, then count the denial on the ledger.
     const site: WireTapSite = {

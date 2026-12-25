@@ -635,7 +635,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/boundary/auth/browser-session-auth.ts": 1,
     "src/server/boundary/auth/persona-auth-manager-base.ts": 2,
     "src/server/boundary/auth/persona-auth-probe.ts": 4,
-    "src/server/boundary/browser/browser-session-hydration.ts": 3,
     "src/server/boundary/browser/launch.ts": 1,
     "src/server/boundary/browser/scoped-browser-launch-guards.ts": 1,
     "src/server/boundary/browser/wire-tap-page-response.ts": 1,

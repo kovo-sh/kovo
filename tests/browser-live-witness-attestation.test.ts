@@ -14,12 +14,7 @@
  * option, a stored inline payload attests on a clean URL, a fragment-delivered DOM payload and a `page.route` lease are
  * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
  */
-import {
-  attestorHelper,
-  FEED,
-  liveRound,
-  type CredentialOf,
-} from './helpers/live-witness-round.ts'
+import { attestorHelper, FEED, liveRound, type CredentialOf } from './helpers/live-witness-round.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -31,9 +26,7 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
-import {
-  LiveExecAttestation,
-} from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
+import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { crossSiteActionCustody } from '../src/server/verify/coding-prove/prove-playwright-page-wrap.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'

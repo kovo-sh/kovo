@@ -16,9 +16,7 @@ import {
   createHostExecutionAttestor,
   NO_PRIOR_NONCES,
 } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
-import {
-  LiveExecAttestation,
-} from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
+import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { tearDownLivePage } from '../src/server/boundary/browser/scoped-browser-live-page-teardown.ts'
 import { readBeforeAbort } from '../src/server/boundary/browser/page-read-deadline.ts'
 

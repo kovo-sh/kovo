@@ -11,7 +11,4 @@ export {
   jarMirrorSecrets,
   mirrorJarDelta,
 } from './browser-session-hydration.ts'
-export type {
-  ClientReadableSeed,
-  CookieMirrorContext,
-} from './browser-session-hydration.ts'
+export type { ClientReadableSeed, CookieMirrorContext } from './browser-session-hydration.ts'
