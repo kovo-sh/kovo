@@ -1,6 +1,6 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
+import { isHttp2xx, isTransportHeaderKey, servedRecord } from '../fact-graph/predicates.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -84,6 +84,8 @@ import { inertOutsideHop, ownTenantContainerGrant } from '../support/tenancy-own
 import { scopeBareGet } from '../support/bare-object-action-get.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
+import { onForeignFork } from '../support/tenancy-foreign-fork.ts'
+import { capabilityTokens } from '../support/wire-capability-tokens.ts'
 import {
   ambiguousTarget,
   isMethodOverridden,
@@ -589,6 +591,71 @@ function inWindowLeafSiblingGrant(
 /** C108-W0: typed reject citations moved to `support/kernel-citations.ts` (re-exported until W2). */
 export { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
 
+/**
+ * R3-05 review of P48: an owner-side write that may have shaped the round carries a value the foreign-fork grant `g`
+ * displayed or sent, so the owner may have addressed the record to the prober. Every plane of `g` counts (request target,
+ * body and form; response body, JSON keys and non-transport headers): the causal scan reads whole prober JSON leaves only,
+ * and only for a foreign prober. The mount `g` shares with the probe and a canonical short decimal id name no one. A grant
+ * the owner side issued tells the owner nothing new, so there only a mailbox counts. An unreadable response of `g` or owner
+ * request fails closed; an unread request body of `g` (a part the host only hashed) shows no value to compare.
+ */
+function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
+  const { cv } = ctx,
+    own = proberOwnOf(ctx.probe)
+  const ownerSide = (x: OracleExchangeLike): boolean =>
+    !own(x) && normStr(x.actorTenant) === normStr(ctx.owner)
+  const writes = [...new Set([...ctx.proof, ...ctx.run])].filter(y => {
+    const fy = cv.fact(y)
+    return (
+      y !== g &&
+      ownerSide(y) &&
+      (!fy.isReadOperation || isMethodOverridden(fy)) &&
+      !onForeignFork(y, [ctx.probe, ...ctx.proof]) &&
+      !cv.before(ctx.probe, y)
+    )
+  })
+  if (writes.length === 0) return false
+  const req = requestJsonOf(g, cv),
+    shown = cv.response(g),
+    heads = headerTokens(
+      Object.fromEntries(
+        Object.entries(f.responseHeaders).filter(([k]) => !isTransportHeaderKey(k)),
+      ),
+    ),
+    leaves: Leaves = { vals: new Set(), truncated: false },
+    keys: string[] = []
+  const nodes = [g.responseJson, f.responseJson, f.args, req?.json]
+  for (const n of nodes) addLeaves(n, leaves)
+  if (shown === null || heads === null || leaves.truncated) return true
+  if (nodes.some(n => keysOf(n, keys) === null)) return true
+  const segs = segsOf(g.path),
+    apart = segs.findIndex((s, i) => s !== ctx.probeSegs[i]),
+    mount = new Set(apart < 0 ? segs : segs.slice(0, apart)),
+    ownerIssued = ownerSide(g)
+  const texts = [g.path, f.pathAndQuery, req?.text ?? '', shown, ...heads, ...leaves.vals, ...keys]
+  // `:12` is the JSON punctuation of a raw body, not a value.
+  const names = (v: string): boolean =>
+    !v.startsWith(':') &&
+    (ownerIssued ? mailbox(v) : idSeg(v) && !(allDigits(v) && v.length <= 3) && !mount.has(v))
+  const named = new Set(
+    texts
+      .flatMap(t => [t, percentDecode(t)])
+      .flatMap(capabilityTokens)
+      .map(normStr)
+      .filter(names),
+  )
+  return writes.some(y => {
+    const fy = cv.fact(y),
+      sent = requestJsonOf(y, cv),
+      sentHeads = headerTokens(fy.requestHeaders)
+    if (sent === null || sentHeads === null) return true
+    const planes = [y.path, fy.pathAndQuery, sent.text, ...sentHeads]
+      .concat(safeSerialize(sent.json) ?? '', safeSerialize(fy.args) ?? '')
+      .flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
+    return [...named].some(v => planes.some(t => boundedContains(t, v)))
+  })
+}
+
 /** R305-GRANT-01: a run-wide effective grant (no proof copy, not `sentAfterProofWindow`) vetoes `v` per `outsideGrantVetoes`. */
 export function priorRunGrantVeto<
   V extends { confirmed: boolean; evidence: object; oracleId?: string; mode?: string },
@@ -603,15 +670,15 @@ export function priorRunGrantVeto<
   // P35: the run-wide hit, plus the `thirdPartyReachOf` conjunct when that arm vetoed (persisted in `evidence`).
   let hit: OracleExchangeLike | undefined,
     via: TPR.ThirdPartyReachVia | null = null
-  // P48: a grant that only changed state on a foreign fork reaches no proof hop, in this scan or the causal one.
-  const live = run.filter(ex => {
-    const f = cv.fact(ex)
-    return (
-      !TV.isEffectiveGrant(f, ex.isShareOrGrantMutation) || !TPR.foreignForkStateOnly(ex, f, ctx)
-    )
-  })
-  for (const ex of live) {
+  // P48: a grant that only changed state on a foreign fork re-scopes no proof hop. This scan alone skips it, and only when
+  // no owner-side write carries a value it displayed or sent; the causal scan below reads the whole run.
+  const stateOnly = (ex: OracleExchangeLike, f: FactExchange): boolean =>
+    TV.isEffectiveGrant(f, ex.isShareOrGrantMutation) &&
+    TPR.foreignForkStateOnly(ex, f, ctx) &&
+    !shownValueReachesOwner(ex, f, ctx)
+  for (const ex of run) {
     if (ids.has(k(ex)) || TPR.sentAfterProofWindow(cv, pool, ex)) continue
+    if (stateOnly(ex, cv.fact(ex))) continue
     if (scopeBareGet(i, ex, cv.fact(ex), owner, sealScope)) {
       hit = ex
       break
@@ -628,7 +695,7 @@ export function priorRunGrantVeto<
   const causal =
     hit || !ctx.proberForeign || v.oracleId !== 'tenancy_canary'
       ? null
-      : causalVeto(i, [...pool, ...live], cv, ctx, owner, hostMintLedger, v.mode)
+      : causalVeto(i, [...pool, ...run], cv, ctx, owner, hostMintLedger, v.mode)
   const citations = hit
     ? citationOf('grant', hit.exchangeId, 'run_wide')
     : citationOf('grant', causal?.id)

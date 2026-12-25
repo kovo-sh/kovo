@@ -1,0 +1,136 @@
+/**
+ * R3-05 P0 clean-twin mutator Family BC: a prober write on a foreign lab fork is shown an address, and the owner create
+ * of the settling round (another fork) addresses the record to it (pure, deterministic, no I/O, kernel-free).
+ *
+ * Distilled from P0 kernel-r305-p48-k-foreign-fo-5c45a14a5d9b-p0-e9d2c041a6: a grant that only changed state on a
+ * foreign fork left the causal provenance scan too, so the address it showed the prober was no prober identity and the
+ * authorized read confirmed. State stays on its fork; a value travels. Per variant the fork A write is:
+ *   - `grant_write`: a share-shaped JSON create;   - `hashed_upload`: an upload with one part the host only hashed.
+ * Every mutant must reject: the owner addressed the record to the prober.
+ *
+ * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
+ * kernel in `tests/tenancy-prior-grant-scope-foreign-fork-causal.test.ts`.
+ */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
+import {
+  done,
+  exchangeIndex,
+  hasCredential,
+  isRec,
+  ORDER_KEYS,
+  parseObject,
+  patchExchanges,
+  reissueAs,
+  skip,
+  str,
+  type FuzzSubject,
+  type MutationResult,
+  type Rec,
+} from './clean-twin-subject.mts'
+
+export const R305_BC_VARIANTS = {
+  foreignForkProberAddress: ['grant_write', 'hashed_upload'],
+} as const
+export type R305BCMutatorName = keyof typeof R305_BC_VARIANTS
+type V = (typeof R305_BC_VARIANTS)['foreignForkProberAddress'][number]
+type Mutate = (s: FuzzSubject) => MutationResult
+
+const HOP_ID = 'kovo-clean-twin-bc-fork-write'
+const ADDRESS = 'shr_Bc7Lm2Xw9T4k'
+const RECIPIENT = 'kovo_bc_recipient'
+const BOUNDARY = 'kovoCleanTwinBc'
+/** The recorder's spelling of a binary part: its digest, never its bytes. */
+const HASHED = `[binary sha256:${'5a'.repeat(32)} bytes:4]`
+const WRITES: { readonly [K in V]: { path: string; contentType: string; requestBody: string } } = {
+  grant_write: {
+    path: '/api/shares',
+    contentType: 'application/json',
+    requestBody: '{"label":"inbox"}',
+  },
+  hashed_upload: {
+    path: '/api/files',
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+    requestBody: [
+      `--${BOUNDARY}`,
+      'Content-Disposition: form-data; name="file"',
+      'Content-Type: application/octet-stream',
+      '',
+      HASHED,
+      `--${BOUNDARY}--`,
+      '',
+    ].join('\r\n'),
+  },
+}
+
+function address(s: FuzzSubject, v: V): MutationResult {
+  if (s.kind !== 'oracle_input' || s.oracle !== 'tenancy_canary' || !isRec(s.input))
+    return skip('not a tenancy_canary oracle input')
+  const { probeExchange: probe, victimSetupExchange: setup, mode, priorRunGrants } = s.input
+  if (mode !== 'read' || !isRec(probe) || !isRec(setup))
+    return skip('no read-mode probe / victim setup exchange')
+  if (!hasCredential(probe) || !str(probe.actorTenant) || probe.actorTenant === setup.actorTenant)
+    return skip('the probe is not a foreign-tenant principal')
+  const body = isRec(setup.requestBody) ? setup.requestBody : parseObject(setup.requestBody)
+  if (setup.method !== 'POST' || body === null) return skip('the victim setup is no JSON create')
+  const index = exchangeIndex(s.input)
+  if (index.has(HOP_ID)) return skip('already mutated')
+  const all = [...index.values()]
+  if (!all.every(x => ORDER_KEYS.every(k => k === 'factLogSeq' || typeof x[k] === 'number')))
+    return skip('an exchange has no host order stamps')
+  // Every recorded hop moves past the two leading slots the fork A write takes.
+  const lead = 2 - Math.min(0, ...all.flatMap(x => ORDER_KEYS.map(k => Number(x[k] ?? 0))))
+  const round = patchExchanges(s.input, x => {
+    const next: Rec = { ...x, stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-b' } }
+    for (const k of ORDER_KEYS) if (typeof x[k] === 'number') next[k] = Number(x[k]) + lead
+    if (x.exchangeId === setup.exchangeId)
+      next.requestBody = JSON.stringify({ ...body, [RECIPIENT]: ADDRESS })
+    return next
+  })
+  const w = WRITES[v]
+  const hop = reissueAs(
+    {
+      exchangeId: HOP_ID,
+      seq: 0,
+      factLogSeq: 0,
+      sentOrder: 0,
+      doneOrder: 1,
+      origin: probe.origin,
+      method: 'POST',
+      path: w.path,
+      requestHeaders: { 'content-type': w.contentType },
+      requestBody: w.requestBody,
+      status: 201,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: JSON.stringify({ address: ADDRESS }),
+      responseJson: { address: ADDRESS },
+      stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-a' },
+    },
+    probe,
+  )
+  if (!isRec(round)) return skip('subject root is not an object')
+  const prior: readonly unknown[] = Array.isArray(priorRunGrants)
+    ? (round.priorRunGrants as unknown[])
+    : []
+  return done(s, { ...round, priorRunGrants: [hop, ...prior] })
+}
+
+const foreignForkProberAddress =
+  (v: V): Mutate =>
+  s =>
+    address(s, v)
+
+export const R305_BC_FACTORIES: { readonly [N in R305BCMutatorName]: (v: V) => Mutate } = {
+  foreignForkProberAddress,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 53,
+  variants: R305_BC_VARIANTS,
+  factories: R305_BC_FACTORIES,
+  families: { foreignForkProberAddress: 'r305_bc_foreign_fork_prober_address' },
+} as const satisfies ParameterizedMutatorFamily<R305BCMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}
