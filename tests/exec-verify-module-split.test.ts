@@ -4,6 +4,9 @@
  * inline paths stay deleted.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import * as facade from '../src/server/verify/inline/exec-verify.ts'
@@ -16,46 +19,9 @@ import {
 import * as replayFeedback from '../src/server/replay-feedback.ts'
 import * as replayVerifier from '../src/server/verify/replay/replay-verifier.ts'
 import { persistedAgentScriptOf } from '../src/server/verify/replay/replay-verifier.ts'
-import type { Candidate, Finding } from '../src/domain.ts'
-import type { EvidenceReview } from '../src/server/evidence-checks.ts'
-import type { Run, Store } from '../src/server/store.ts'
-
-type QueryResult = { all: () => unknown[]; get: () => unknown }
-
-function fakeStorage(opts: { rows?: unknown[]; row?: unknown; runThrows?: boolean } = {}) {
-  const calls: Array<{ op: string; args: unknown[] }> = []
-  const query: QueryResult = { all: () => opts.rows ?? [], get: () => opts.row }
-  const storage = {
-    db: { select: () => ({ from: () => ({ where: () => query }) }) },
-    run: (runId: string) => {
-      calls.push({ op: 'run', args: [runId] })
-      if (opts.runThrows) throw new Error('store closed')
-      return { id: runId, status: 'finalizing' }
-    },
-    updateProposedFinding: (...args: unknown[]) => {
-      calls.push({ op: 'updateProposedFinding', args })
-      return {}
-    },
-    upsertFindingRecord: (record: unknown) => {
-      calls.push({ op: 'upsertFindingRecord', args: [record] })
-    },
-    findingsRepo: {
-      resolveRunOriginPolicy: () => {
-        calls.push({ op: 'resolveRunOriginPolicy', args: [] })
-        return undefined
-      },
-    },
-  }
-  return { storage: storage as unknown as Store, calls }
-}
-
-const RUN = {
-  id: 'run-split',
-  goalRevision: 1,
-  scopeRevision: 2,
-  candidates: [],
-  approved: [],
-} as unknown as Run
+import { responseReview } from '../src/server/response-checks.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 describe('inline verifier has one path per helper', () => {
   test('exec-verify.ts exports only the verifier and the receipt-mode reader', () => {
@@ -84,30 +50,34 @@ describe('inline verifier has one path per helper', () => {
 })
 
 describe('finding store helpers', () => {
-  test('restoreSupersededFindings and selectBaselineFindingRow read through the storage', () => {
-    const row = { id: 'baseline-row' }
-    const { storage, calls } = fakeStorage({ rows: [], row })
-    assert.deepEqual(restoreSupersededFindings(storage, RUN, 'finding-1'), [])
-    assert.equal(calls.length, 0, 'no dependents → no origin-policy lookup or updates')
-    const review = { rule: { id: 'hsts' }, coverage: { caseId: 'c1' } } as unknown as EvidenceReview
-    assert.equal(selectBaselineFindingRow(storage, RUN, { id: 'a1' } as Candidate, review), row)
-  })
+  test('a baseline row persists its verification class, reads back, and supersedes nothing', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-exec-verify-split-'))
+    const store = openPrimedStore(dir)
+    t.after(() => {
+      store.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const { runId } = await setupApprovedRun(store, {
+      environment: 'public',
+      seeds: ['https://app.example.invalid'],
+    })
+    const run = store.run(runId)
+    const asset = run.candidates[0]!
+    const review = responseReview(null, undefined, ['hsts'])[0]!
+    assert.equal(selectBaselineFindingRow(store, run, asset, review), undefined)
 
-  test('upsertBaselineFinding persists the verification-class mapping', () => {
-    const { storage, calls } = fakeStorage()
-    const review = {
-      rule: { id: 'hsts', title: 'HSTS', category: 'misconfig-exposure', cwe: 'CWE-319' },
-      coverage: { caseId: 'c1', expected: 'x', observed: 'y' },
-    } as unknown as EvidenceReview
-    const asset = { id: 'a1', origin: 'https://app.test' } as Candidate
-    upsertBaselineFinding(storage, RUN, asset, review, 'inconclusive', 'no record', ['ev1'], 'f1')
-    const [call] = calls
-    assert.equal(call?.op, 'upsertFindingRecord')
-    const record = call?.args[0] as Record<string, unknown> & { finding: Finding }
-    assert.equal(record.verificationClass, 'open_proof_gap')
-    assert.equal(record.existingId, 'f1')
-    assert.equal(record.finding.title, 'HSTS could not be assessed')
-    assert.equal(record.finding.scopeRevision, 2)
+    upsertBaselineFinding(store, run, asset, review, 'inconclusive', 'no record', ['ev1'])
+    const row = selectBaselineFindingRow(store, run, asset, review)
+    assert.ok(row)
+    assert.equal(row.verificationClass, 'open_proof_gap')
+    assert.equal(row.finding.title, `${review.rule.title} could not be assessed`)
+    assert.equal(row.finding.scopeRevision, run.scopeRevision)
+    assert.deepEqual(restoreSupersededFindings(store, run, row.id), [])
+
+    upsertBaselineFinding(store, run, asset, review, 'dismissed', 'met', ['ev2'], row.id)
+    const updated = selectBaselineFindingRow(store, run, asset, review)
+    assert.equal(updated?.id, row.id, 'the existing row is updated in place')
+    assert.equal(updated?.verificationClass, 'dismissed')
   })
 })
 
