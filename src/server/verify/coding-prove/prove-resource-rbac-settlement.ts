@@ -33,6 +33,7 @@ import {
   scopedPersonaRankFromFactLog,
 } from '../inline/live-resource-scoped-witnesses.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
+import { isFollowedLoginBounceRefusal } from '../../kernel/support/anon-replay-refusal.ts'
 import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.ts'
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
@@ -292,6 +293,26 @@ function entitlementsOf(
     .map(({ exchangeId, id }) => ({ exchangeId, id }))
 }
 
+/**
+ * The anonymous control on the probe's exact request: its latest wire `401` / `403`, else its latest wire-proven followed
+ * login bounce, which on a write must sit between the privileged control and the baseline read (the kernel's order).
+ */
+function anonControlOf(
+  i: ResourceRbacSettlementInput,
+  sup: RecordedProveExchange,
+): RecordedProveExchange | undefined {
+  const { probe, exchanges, beforeRead: base } = i
+  const anon = exchanges.filter(e => e.actorPersona === ANON && sameTarget(e, probe))
+  const denied = anon.findLast(e => e.status === 401 || e.status === 403)
+  if (denied || anon.length === 0) return denied
+  const graph = buildEvidenceFactGraph({ exchanges: authzRoundFacts(i.envelope, exchanges) })
+  return anon.findLast(e => {
+    if (isWrite(probe) && !(base && sup.seq < e.seq && e.seq < base.seq)) return false
+    const fact = graph.exchangesById.get(e.exchangeId)
+    return fact !== undefined && isFollowedLoginBounceRefusal(fact, graph)
+  })
+}
+
 /** Host slot selection over the round (the kernel re-verifies custody, entitlement mint, order and effect). */
 function selectSlots(
   i: ResourceRbacSettlementInput,
@@ -303,9 +324,7 @@ function selectSlots(
   const custodyEx = exchanges.find(e => e.roleTag === 'victimSetup') ?? custodyOf(before, sup, r2)
   if (!custodyEx) return 'resource_custody_unbound'
   const entitled = entitlementsOf(i, before, custodyEx, r2)
-  const anon = exchanges.findLast(
-    e => e.actorPersona === ANON && (e.status === 401 || e.status === 403) && sameTarget(e, probe),
-  )
+  const anon = anonControlOf(i, sup)
   if (!anon) return 'anon_denial_unbound'
   const alive = before.findLast(
     e =>

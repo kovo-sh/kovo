@@ -27,6 +27,12 @@ import {
   verifyWireRoleDominanceReadback,
   type WireRoleDominancePremise,
 } from '../src/server/kernel/causal/wire-role-dominance-premise.ts'
+import {
+  bounceTo,
+  HTML,
+  LOGIN_GATE,
+  PUBLIC_PAGE_WITH_DIALOG,
+} from './helpers/followed-login-bounce-wire.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import type {
@@ -47,6 +53,8 @@ interface Row {
   readonly status: number
   readonly body: unknown
   readonly json?: unknown
+  /** Response headers of an HTML reply (`body` is then its raw text). */
+  readonly html?: Record<string, string>
 }
 const r = (
   id: string,
@@ -120,9 +128,13 @@ function exchange(row: Row, seq: number): IntraTenantRbacExchange {
     requestHeaders: headers,
     ...(row.json === undefined ? {} : { requestBody: row.json }),
     status: row.status,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(row.body),
-    responseJson: row.body,
+    ...(row.html === undefined
+      ? {
+          responseHeaders: { 'content-type': 'application/json' },
+          responseBody: JSON.stringify(row.body),
+          responseJson: row.body,
+        }
+      : { responseHeaders: row.html, responseBody: String(row.body) }),
     actorPersona: row.who === null ? null : `${row.who}_a`,
     actorTenant: row.who === null ? null : TENANT,
     actorRole: row.who,
@@ -422,6 +434,83 @@ describe('KU-2 wire_role_dominance: each guard is decisive (one-element mutation
   })
 })
 
+describe('EA-08: an anonymous control may be a wire-proven followed login bounce', () => {
+  const bounce = (location = '/login') => ({ status: 302, body: '', html: bounceTo(location) })
+  const landing = (body = LOGIN_GATE): Row => ({
+    ...r('landing', null, 'GET', '/login', 200, body),
+    html: HTML,
+  })
+  const BOTH = ['anon_sep', 'anon_probe']
+  /** The confirming world, its anonymous `arms` answered by `edit` and `follow` sent right after them. */
+  const bounced = (
+    arms: readonly string[],
+    follow: readonly Row[],
+    edit: Partial<Row> = bounce(),
+  ) =>
+    insertBefore(
+      arms.reduce((rows, id) => replace(rows, id, edit), world()),
+      'curator_sep',
+      ...follow,
+    )
+
+  it('true positive: both anonymous arms bounced, then followed to one login gate', () => {
+    assert.equal(code(judge(bounced(BOTH, [landing()]))), 'ok')
+  })
+  it('true positive: the read arm alone bounced beside a 401 write arm', () => {
+    assert.equal(code(judge(bounced(['anon_sep'], [landing()]))), 'ok')
+  })
+
+  const MISSING = 'wire_dominance_anon_control_missing'
+  // `read arm`: only the separating read bounced (the write arm a 401); `both arms`: the bounced write is unproven too.
+  const twins: readonly (readonly [string, (arms: readonly string[]) => Row[]])[] = [
+    [
+      'a public page carrying a <dialog> login form',
+      arms => bounced(arms, [landing(PUBLIC_PAGE_WITH_DIALOG)]),
+    ],
+    [
+      'a credentialed principal bounced to the same gate (principal_also_bounced)',
+      arms =>
+        bounced(arms, [
+          landing(),
+          { ...r('founder_old', 'founder', 'GET', INV, 302, ''), html: bounceTo('/login') },
+        ]),
+    ],
+    [
+      'the login page viewed only before the redirect',
+      arms => insertBefore(bounced(arms, []), 'anon_sep', landing()),
+    ],
+    [
+      'an off-origin redirect nobody followed, whatever its Location spells',
+      arms => bounced(arms, [], bounce('https://sso.example.test/login')),
+    ],
+    ['an anonymous 404', arms => bounced(arms, [landing()], { status: 404 })],
+    ['an unfollowed same-origin redirect to /login', arms => bounced(arms, [])],
+  ]
+  for (const [name, run] of twins) {
+    it(`clean twin, read arm: ${name} -> ${MISSING}`, () =>
+      assert.equal(code(judge(run(['anon_sep']))), MISSING))
+    it(`clean twin, both arms: ${name} -> ${MISSING}`, () =>
+      assert.equal(code(judge(run(BOTH))), MISSING))
+  }
+  it(`clean twin: an anonymous 2xx on the read after the landing (public_access_veto) -> ${MISSING}`, () => {
+    const again = r('anon_again', null, 'GET', INV, 200, { title: 'Q3', total: 1200 })
+    assert.equal(code(judge(bounced(BOTH, [landing(), again]))), MISSING)
+  })
+  it(`clean twin: a bounced write sent after the superior's baseline read -> ${MISSING}`, () => {
+    const probe = world().find(x => x.id === 'anon_probe')!
+    const at = (id: string) =>
+      insertBefore(
+        without(withLedgerPair(world()), 'anon_probe'),
+        id,
+        { ...probe, ...bounce() },
+        landing(),
+      )
+    const ledger = { ...PREMISE, ...DOM_PAIR }
+    assert.equal(code(judge(at('curator_dom'), ledger)), MISSING)
+    assert.equal(code(judge(at('curator_sep'), ledger)), 'ok', 'decisive: ahead of the baseline')
+  })
+})
+
 // ---- the rejecting parity pin through the live kernel-parity-pin harness ----
 const PIN = 'r305-ku2-wire-role-dominance-fp'
 const PIN_TEST = join(REPO, 'tests', 'kernel-parity-pin.test.ts')
@@ -479,5 +568,30 @@ describe('KU-2 rejecting parity pin (live harness)', () => {
     ) as { signature: string }
     assert.equal(v.signature, pinned.signature)
     assert.equal(v.signature, 'intra_tenant_rbac_bfla/wire_dominance_object_mismatch')
+  })
+})
+
+describe('EA-08 parity pins (live harness): the followed landing alone decides the verdict', () => {
+  it('the pinned dialog-page case rejects; the same transcript landing on a login gate confirms', async () => {
+    const id = 'r305-ea08-public-page-dialog-fp'
+    const fp = JSON.parse(readFileSync(join(REPO, `tests/parity/corpus/${id}.json`), 'utf8')) as {
+      exchanges: { id: string; body: string }[]
+    }
+    assert.equal(fp.exchanges.find(x => x.id === 'landing')?.body, PUBLIC_PAGE_WITH_DIALOG)
+    const tp = {
+      ...fp,
+      id: 'ea08-login-gate-twin',
+      side: 'tp',
+      expected: { confirmed: true },
+      exchanges: fp.exchanges.map(x => (x.id === 'landing' ? { ...x, body: LOGIN_GATE } : x)),
+    }
+    const verdicts = await harnessVerdict(SUITE_TEARDOWN, [fp, tp])
+    assert.equal(
+      verdicts.get(id)?.signature,
+      'intra_tenant_rbac_bfla/wire_dominance_anon_control_missing',
+    )
+    const v = verdicts.get(tp.id)
+    assert.ok(v, 'harness verdict')
+    assert.equal(v.confirmed, true, v.reason)
   })
 })

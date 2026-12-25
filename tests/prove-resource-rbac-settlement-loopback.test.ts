@@ -14,6 +14,12 @@
  */
 import assert from 'node:assert/strict'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
+import {
+  bounceTo,
+  HTML,
+  LOGIN_GATE,
+  PUBLIC_PAGE_WITH_DIALOG,
+} from './helpers/followed-login-bounce-wire.ts'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
@@ -262,6 +268,46 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
       assert.equal(out.result.receipt?.premise, 'cross_resource_entitlement_ablation')
       for (const c of [RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND, RESOURCE_RBAC_KERNEL_EVALUATED])
         assert.ok(counters.includes(c), c)
+    }
+  })
+
+  test('EA-08: a followed login bounce is the anonymous control only between the control and the baseline', () => {
+    const bounced = (gate: string, late = false): RecordedProveExchange[] => {
+      const html = (e: RecordedProveExchange, status: number, h: object, body: string) =>
+        ({
+          ...e,
+          status,
+          responseHeaders: h,
+          responseBody: body,
+          responseJson: undefined,
+        }) as RecordedProveExchange
+      const xs = round().flatMap(e =>
+        e.exchangeId === 'anon'
+          ? [
+              html(e, 302, bounceTo('/login'), ''),
+              html(ex('landing', 'anonymous', 'GET', '/login', 200, {}), 200, HTML, gate),
+            ]
+          : [e],
+      )
+      const arms = xs.filter(e => e.actorPersona === 'anonymous')
+      const rest = xs.filter(e => e.actorPersona !== 'anonymous')
+      const at = rest.findIndex(e => e.roleTag === (late ? 'probe' : 'beforeRead'))
+      return [...rest.slice(0, at), ...arms, ...rest.slice(at)].map((e, n) => ({
+        ...e,
+        seq: n + 1,
+      }))
+    }
+    const verdict = (xs: RecordedProveExchange[]) => {
+      const { out } = settleDirect(xs)
+      assert.equal(out.kind, 'settled')
+      return out.kind === 'settled' ? out.result : assert.fail()
+    }
+    const tp = verdict(bounced(LOGIN_GATE))
+    assert.equal(tp.confirmed, true, `${tp.reasonCode}: ${tp.hint}`)
+    for (const xs of [bounced(PUBLIC_PAGE_WITH_DIALOG), bounced(LOGIN_GATE, true)]) {
+      const fp = verdict(xs)
+      assert.equal(fp.confirmed, false)
+      assert.equal(fp.reasonCode, 'anon_denial_unbound')
     }
   })
 
