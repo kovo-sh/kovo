@@ -20,11 +20,7 @@ import {
   type RbacPremiseQuery,
   type RbacPremiseQueryResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  closeSettledRound,
-  type DecisiveProof,
-  type DecisiveSlot,
-} from './prove-host-gap.ts'
+import { closeSettledRound, type DecisiveProof, type DecisiveSlot } from './prove-host-gap.ts'
 import { preflightScriptFactsOf } from './prove-ts-typecheck.ts'
 import { freshPeerTenancyProofOf, queryRbacPremiseOnHost } from './prove-authz-peer-retarget.ts'
 import {
