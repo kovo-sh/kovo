@@ -30,7 +30,7 @@ const BARE_FAILURE_CODES: ReadonlySet<string> = new Set([
 /**
  * True when `raw` is, as a whole wire code, a non-auth failure token (generic or bare-only). These are ordinary lifecycle
  * values of a domain record too (`{ id, status: "failed" }`), so such a token decides an outcome only on a row that is a
- * bare envelope ({@link isBareEnvelope}). Auth-denial table codes are not read here: they refuse on any row.
+ * bare envelope ({@link isBareEnvelope}). Auth-denial table codes are not read here: they are never data on any row.
  */
 export function isBareFailureToken(raw: unknown): boolean {
   if (typeof raw !== 'string') return false

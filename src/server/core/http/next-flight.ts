@@ -7,7 +7,7 @@
 import { authWireGrammarSink } from './auth-sink-custody.ts'
 import {
   bareNavigationDirective,
-  isFailureRow,
+  isBareFailureRow,
   namesAuthDenial,
   navigationMembers,
   type RowDenialKind,
@@ -283,7 +283,7 @@ function classifyFlightObjectRow(
   const isHttpAuthStatus = isHttpAuthDeniedStatus(httpErrStatus)
 
   let hasAnyError =
-    explicitlyFailed || hasExplicitAuthFlag || httpErrStatus !== null || isFailureRow(obj)
+    explicitlyFailed || hasExplicitAuthFlag || httpErrStatus !== null || isBareFailureRow(obj)
   let hasExplicitAuthSignal =
     hasExplicitAuthFlag ||
     isHttpAuthStatus ||
@@ -357,9 +357,11 @@ function classifyFlightObjectRow(
     }
   }
 
-  // A mixed row carrying an auth-sink navigation member is ambiguous (denial or data): fail closed, never served data.
+  // A mixed row carrying an auth-denial code or an auth-sink navigation member is ambiguous (denial or data): fail closed,
+  // never served data and never a denial a control may be credited with.
   if (!hasAnyError)
-    return navigationMembers(obj).some(t => isAuthRedirectTarget(t, requestOrigin))
+    return namesAuthDenial(obj) ||
+      navigationMembers(obj).some(t => isAuthRedirectTarget(t, requestOrigin))
       ? 'error'
       : 'data'
   if (explicitlySucceeded || hasNonEmptyDataPayload(obj)) return 'error'

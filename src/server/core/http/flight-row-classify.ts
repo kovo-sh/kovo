@@ -52,14 +52,14 @@ export function namesAuthDenial(row: Readonly<Record<string, unknown>>): boolean
 }
 
 /**
- * A row whose status / result / code slot makes it a failure. An auth-denial table code always does: a refusal may name
- * the resource it refuses (`{"code":"FORBIDDEN","id":"inv_1","ownerId":"u_1"}`), so such a row is never served data. Any
- * other failure token does only on a bare error envelope (`{"code":"invalid"}`): a domain record that carries one
- * (`{"id":"inv_1","ownerId":"u_1","status":"failed"}`) is served data.
+ * A bare error envelope whose status / result / code slot is an auth-denial table code or any other failure token
+ * (`{"code":"invalid"}`). A domain record that carries a lifecycle word (`{"id":"inv_1","ownerId":"u_1","status":"failed"}`)
+ * is no failure row. An auth-denial code beside a non-envelope member ({@link namesAuthDenial} on a row that is not bare)
+ * is ambiguous: a refusal naming its resource, or a served record. The classifier reads it as neither data nor a denial.
  */
-export function isFailureRow(row: Readonly<Record<string, unknown>>): boolean {
+export function isBareFailureRow(row: Readonly<Record<string, unknown>>): boolean {
   return (
-    namesAuthDenial(row) || (wireTokenSlots(row).some(isBareFailureToken) && isBareEnvelope(row))
+    isBareEnvelope(row) && (namesAuthDenial(row) || wireTokenSlots(row).some(isBareFailureToken))
   )
 }
 

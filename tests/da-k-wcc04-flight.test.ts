@@ -55,18 +55,18 @@ test('@kernel wcc04 FP: a bare failure envelope is a wire failure, whatever enve
   assert.equal(classify({ status: 'failed', data: RECORD }), 'rsc_error')
 })
 
-test('@kernel wcc04 FP: an auth-denial code refuses even when the row names the resource it refuses', () => {
+test('@kernel wcc04 FP: an auth-denial code beside record members is neither served data nor a credited denial', () => {
   const reference = { id: RECORD.id, ownerId: RECORD.ownerId }
   for (const slot of TOKEN_SLOTS)
     for (const token of AUTH_TOKENS)
       for (const beside of [reference, RECORD]) {
         const row = { ...beside, [slot]: token }
-        assert.equal(classify(row), 'rsc_auth_denial', JSON.stringify(row))
+        assert.equal(classify(row), 'rsc_error', JSON.stringify(row))
         assert.equal(decodeNextFlightPayload(bodyOf(row), CT), undefined)
       }
   // A denial code in a second slot is not hidden by an ordinary status, and a numeric status never hides it.
-  assert.equal(classify({ ...reference, status: 'ok', code: 'FORBIDDEN' }), 'rsc_auth_denial')
-  assert.equal(classify({ ...reference, status: 200, code: 'FORBIDDEN' }), 'rsc_auth_denial')
+  assert.equal(classify({ ...reference, status: 'ok', code: 'FORBIDDEN' }), 'rsc_error')
+  assert.equal(classify({ ...reference, status: 200, code: 'FORBIDDEN' }), 'rsc_error')
   // A record member outside the wire slots that spells a denial word stays data.
   assert.equal(classify({ ...RECORD, note: 'forbidden' }), 'success')
 })
