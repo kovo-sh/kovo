@@ -193,10 +193,17 @@ describe('DbPlant Postgres catalog (pg_constraint by table OID)', () => {
     const lab = pgLab(file, false)
     const graph = await createDbPlant(PG, lab.exec).introspect(signal)
     for (const table of ['projects', 'ledgers', 'tasks'])
-      assert.deepEqual(graph.tables.get(table)?.compositeForeignKeys, [], table)
+      assert.ok(
+        graph.tables.get(table)!.foreignKeys.every(f => f.columns.length === 1),
+        table,
+      )
     assert.deepEqual(graph.tables.get('projects')?.foreignKeys, [
-      { column: 'organization_id', target: 'in_graph', refTable: 'organizations', refColumn: 'id' },
-      { column: 'user_id', target: 'in_graph', refTable: 'users', refColumn: 'id' },
+      {
+        target: 'in_graph',
+        refTable: 'organizations',
+        columns: [{ column: 'organization_id', refColumn: 'id' }],
+      },
+      { target: 'in_graph', refTable: 'users', columns: [{ column: 'user_id', refColumn: 'id' }] },
     ])
     assert.equal(graph.tables.get('users')?.columns.get('created_at')?.valueClass, 'temporal')
     const fkSql = lab.catalogSql.get('foreignKeys')!
@@ -209,8 +216,10 @@ describe('DbPlant Postgres catalog (pg_constraint by table OID)', () => {
         'no constraint-name join over information_schema',
       )
     }
-    const qualified = "quote_ident(rns.nspname) || '.' || quote_ident(rcl.relname)"
-    assert.ok(fkSql.includes(qualified), 'foreign-schema parents qualify')
+    assert.ok(
+      fkSql.includes("CASE WHEN CAST(rns.nspname AS text) = 'public'"),
+      'parents outside public qualify',
+    )
     assert.ok(fkSql.includes('pc.conrelid = con.conrelid'), 'partition FK clones are skipped')
   })
 })

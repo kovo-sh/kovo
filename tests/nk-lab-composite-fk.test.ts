@@ -99,8 +99,7 @@ describe('the catalog keeps composite FKs structured', () => {
       CREATE TABLE cells (x INTEGER, y INTEGER, PRIMARY KEY (x, y));
       CREATE TABLE marks (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, FOREIGN KEY (a, b) REFERENCES cells);`)
     const { tables } = await plant.introspect(signal)
-    assert.deepEqual(tables.get('tasks')!.foreignKeys, [])
-    assert.deepEqual(tables.get('tasks')!.compositeForeignKeys, [
+    assert.deepEqual(tables.get('tasks')!.foreignKeys, [
       {
         target: 'in_graph',
         refTable: 'projects',
@@ -110,7 +109,7 @@ describe('the catalog keeps composite FKs structured', () => {
         ],
       },
     ])
-    assert.deepEqual(tables.get('marks')!.compositeForeignKeys, [
+    assert.deepEqual(tables.get('marks')!.foreignKeys, [
       {
         target: 'in_graph',
         refTable: 'cells',

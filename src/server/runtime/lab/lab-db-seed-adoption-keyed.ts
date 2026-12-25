@@ -62,7 +62,7 @@ export async function lookupMultiColumnKeyRows(
     tables.flatMap(table => {
       const keyCol = custodyKeyOf(graph, table)
       return markerColumns(graph, table).map(col => {
-        const req: DbRowSelect = { table, keyColumn: col, key, columns: [keyCol ?? col] }
+        const req: DbRowSelect = { table, key: [[col, key]], columns: [keyCol ?? col] }
         return { i, keyCol, req }
       })
     }),

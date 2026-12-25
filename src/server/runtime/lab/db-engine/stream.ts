@@ -105,6 +105,14 @@ export function integerOf<K extends string>(row: StreamRecord<K>, key: K, what: 
 /** `value`'s UTF-8 bytes as hex digits: the only form in which a value enters SQL text. */
 export const utf8Hex = (value: string): string => Buffer.from(value, 'utf8').toString('hex')
 
+/** A list the types prove holds an element. */
+export type NonEmpty<T> = readonly [T, ...T[]]
+
+export const mapNonEmpty = <T, U>(
+  [first, ...rest]: NonEmpty<T>,
+  of: (item: T, at: number) => U,
+): NonEmpty<U> => [of(first, 0), ...rest.map((item, i) => of(item, i + 1))]
+
 /** The standard SQL quoted identifier. */
 export const doubleQuoted = (name: string): string => `"${name.replaceAll('"', '""')}"`
 

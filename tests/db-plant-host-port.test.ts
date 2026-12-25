@@ -127,10 +127,18 @@ describe('DbPlant over real SQLite (introspection, UPDATE-only plant, PK readbac
     const notes = graph.tables.get('notes')!
     assert.deepEqual(notes.primaryKey, ['id'])
     assert.deepEqual(
-      [...notes.foreignKeys].sort((a, b) => a.column.localeCompare(b.column)),
+      [...notes.foreignKeys].sort((a, b) => a.columns[0].column.localeCompare(b.columns[0].column)),
       [
-        { column: 'project_id', target: 'in_graph', refTable: 'projects', refColumn: 'id' },
-        { column: 'reviewer_tenant', target: 'in_graph', refTable: 'tenants', refColumn: 'id' },
+        {
+          target: 'in_graph',
+          refTable: 'projects',
+          columns: [{ column: 'project_id', refColumn: 'id' }],
+        },
+        {
+          target: 'in_graph',
+          refTable: 'tenants',
+          columns: [{ column: 'reviewer_tenant', refColumn: 'id' }],
+        },
       ],
     )
     assert.equal(notes.columns.get('body')?.declaredType, 'VARCHAR(255)')
@@ -313,7 +321,7 @@ describe('DbPlant server-engine argv (postgres / mysql / mariadb)', () => {
       const plant = createDbPlant(conn, scriptedServerExecutor(argvLog, conn.engine))
       const graph = await plant.introspect(signal)
       assert.deepEqual(graph.tables.get('docs')?.foreignKeys, [
-        { column: 'org_id', target: 'in_graph', refTable: 'orgs', refColumn: 'id' },
+        { target: 'in_graph', refTable: 'orgs', columns: [{ column: 'org_id', refColumn: 'id' }] },
       ])
       for (const [column, reason] of [
         ['tag', 'column_too_short'],

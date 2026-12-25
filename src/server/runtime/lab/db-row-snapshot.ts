@@ -196,8 +196,7 @@ function catalogDigestOf(graph: DbSchemaGraph, tables: readonly string[]): strin
     const columns = [...t.columns]
       .sort(([a], [b]) => byText(a, b))
       .map(([name, c]) => [name, c.declaredType, c.valueClass])
-    const fks = t.foreignKeys.map(f => [f.column, f.refTable, f.refColumn])
-    return [table, graph.engine, columns, t.primaryKey, fks, t.compositeForeignKeys]
+    return [table, graph.engine, columns, t.primaryKey, t.foreignKeys]
   })
   return sha256(JSON.stringify(slice))
 }
@@ -214,8 +213,8 @@ function catalogFkEdgesOf(graph: DbSchemaGraph, tables: readonly string[]): DbFk
     const schema = graph.tables.get(table)
     if (schema === undefined) continue
     for (const fk of walkableFksOf(graph, schema)) {
-      if (fk.companions.length !== 0) continue
-      const edge = { table, column: fk.column, refTable: fk.refTable }
+      if (fk.columns.length !== 1) continue
+      const edge = { table, column: fk.key.column, refTable: fk.refTable }
       edges.set(JSON.stringify([edge.table, edge.column, edge.refTable]), edge)
       reached.add(fk.refTable)
     }
@@ -253,7 +252,6 @@ async function readTargets(
   }
   const reqs = specs.map(s => ({
     table: s.target.table,
-    keyColumn: s.keyColumn,
     key: s.key,
     columns: s.columns,
   }))
@@ -263,8 +261,7 @@ async function readTargets(
   for (const [i, s] of specs.entries()) {
     const out = outcomes[i]!
     if (out.kind === 'refused') return refused(`${out.reason}:${s.target.table}`)
-    // A composite key's first-column read returns every sibling under that column: narrowed here, never counted.
-    const rows = out.rows.filter(values => s.matches(s.columns, values))
+    const { rows } = out
     if (rows.length > 1) return refused(`key_not_unique:${s.target.table}`)
     const values = rows[0] ?? null
     if (values !== null && values.length !== s.columns.length) return truncated('count_mismatch')

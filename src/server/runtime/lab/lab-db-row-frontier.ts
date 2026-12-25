@@ -18,8 +18,9 @@ import type {
   DbRowObservation,
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
-import type { DbPlant, DbRowRef, DbRowSelect, DbSchemaGraph } from './db-plant.ts'
-import { singlePkOf, unwalkableFksOf, walkableFksOf } from './db-plant-reads.ts'
+import type { DbPlant, DbRowKey, DbRowRef, DbRowSelect, DbSchemaGraph } from './db-plant.ts'
+import { mapNonEmpty } from './db-engine/stream.ts'
+import { fkHeld, singlePkOf, unwalkableFksOf, walkableFksOf } from './db-plant-reads.ts'
 import {
   fkEdgesOf,
   liveCustodyOf,
@@ -58,17 +59,14 @@ export function readRowKey(
 }
 
 /**
- * How the host reads one keyed row (AUDIT20 PR3): an equality read on its first primary-key column, narrowed to the
- * rows whose every primary-key cell spells the key (`matches`; a single-column key matches every row the read returns).
+ * How the host reads one keyed row (AUDIT20 PR3): an equality read on every primary-key column at once.
  * `no_primary_key`: the catalog declares none; `pk_shape_mismatch`: a composite key whose columns are not the
  * catalog's declared key columns in order, or a single-column key spelled as a composite.
  */
 export type KeyedRowSelect =
   | {
       readonly kind: 'select'
-      readonly keyColumn: string
-      readonly key: string
-      readonly matches: (columns: readonly string[], values: readonly (string | null)[]) => boolean
+      readonly key: DbRowKey
     }
   | {
       readonly kind: 'refused'
@@ -83,18 +81,14 @@ export function keyedRowSelect(graph: DbSchemaGraph, table: string, pk: string):
   const components = compositePkComponents(pk)
   if (rest.length === 0)
     return components === null
-      ? { kind: 'select', keyColumn: first, key: pk, matches: () => true }
+      ? { kind: 'select', key: [[first, pk]] }
       : { kind: 'refused', reason: 'pk_shape_mismatch' }
   const declared = (c: readonly (readonly [string, string])[]): boolean =>
     c.length === t.primaryKey.length && c.every(([column], i) => column === t.primaryKey[i])
   if (components === null || !declared(components))
     return { kind: 'refused', reason: 'pk_shape_mismatch' }
-  const matches = (columns: readonly string[], values: readonly (string | null)[]): boolean =>
-    components.every(([c, spelling]) => {
-      const at = columns.indexOf(c)
-      return at >= 0 && values[at] === spelling
-    })
-  return { kind: 'select', keyColumn: first, key: components[0]![1], matches }
+  const key = mapNonEmpty([first, ...rest], (column, i) => [column, components[i]![1]] as const)
+  return { kind: 'select', key }
 }
 
 /**
@@ -109,7 +103,7 @@ function unwalkableOf(
   const out: DbOmittedTable[] = []
   const own = graph.tables.get(table)
   for (const fk of own === undefined ? [] : unwalkableFksOf(graph, own))
-    if (fk.columns.every(c => (cells.get(c.column) ?? null) !== null))
+    if (fkHeld(fk, c => cells.get(c) ?? null))
       out.push({ table: fk.refTable, reason: 'fk_unwalkable' })
   for (const via of own?.unreadableReferrers ?? [])
     out.push({ table: via, reason: 'fk_unwalkable' })
@@ -179,8 +173,7 @@ async function frontierOf(
     for (const r of fresh) visited.add(rowKey(r))
     const reqs = fresh.map(r => ({
       table: r.table,
-      keyColumn: singlePkOf(graph, r.table)!,
-      key: r.pk,
+      key: [[singlePkOf(graph, r.table)!, r.pk]] as const,
       columns: whole(r.table),
     }))
     const rows = await selectWhole(plant, reqs, signal)
@@ -203,14 +196,14 @@ async function frontierOf(
     }
   }
   // Inbound: every row referencing the row or an ancestor through a declared FK to its own key. A composite FK is read
-  // by its key component alone: a row with a NULL companion is share evidence the kernel judges, never dropped here.
+  // by its key component alone: a row with a NULL component is share evidence the kernel judges, never dropped here.
   const inbound: { readonly via: string; readonly req: DbRowSelect }[] = []
   for (const r of chain) {
     for (const [via, j] of graph.tables)
       for (const fk of walkableFksOf(graph, j).filter(f => f.refTable === r.table))
         inbound.push({
           via,
-          req: { table: via, keyColumn: fk.column, key: r.pk, columns: whole(via) },
+          req: { table: via, key: [[fk.key.column, r.pk]], columns: whole(via) },
         })
   }
   const found = await selectWhole(
@@ -293,21 +286,19 @@ export async function classifyRowWithFrontier(
   if (t === undefined || keyed.kind === 'refused')
     throw new Error(`row ownership: ${target.table} row key unreadable`)
   const columns = wholeRowColumns(t)
-  const [read] = await selectWhole(
+  const [rows] = await selectWhole(
     plant,
-    [{ table: target.table, keyColumn: keyed.keyColumn, key: keyed.key, columns }],
+    [{ table: target.table, key: keyed.key, columns }],
     signal,
   )
-  // A composite key's first-column read returns every sibling under that column: narrowed here, never counted.
-  const rows = read!.filter(values => keyed.matches(columns, values))
-  if (rows.length !== 1)
+  if (rows!.length !== 1)
     return {
       kind: 'classified',
       custody: { kind: 'unowned', owner: { kind: 'owner_fk_unproven', reason: 'U6' } },
       links: [],
       omitted: [],
     }
-  const values = rows[0]!
+  const values = rows![0]!
   const cells = new Map(columns.map((c, i) => [c, values[i] ?? null] as const))
   const custody = await custodyOf(plant, resolution, target, cells, signal)
   const ref = { table: target.table, pk: target.pk }

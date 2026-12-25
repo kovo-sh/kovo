@@ -1,7 +1,7 @@
 /**
  * Batched `DbPlant.insertOwned` (`layer: runtime`, `db-plant.ts` sibling). Every request keeps its own row-level
  * verdict; only the engine round trips are shared:
- *   1. graph-only refusals (column, unprojectable composite FK, no owner reference) are decided per request without any read;
+ *   1. graph-only refusals (column, composite FK to a table with no single key, no owner reference) are decided per request without any read;
  *   2. the owners' FK closures and the tenant roots are read in batched levels (one exec per level, not per table);
  *   3. every admitted INSERT rides ONE fail-stop write exec (each statement its own row); the per-row truth is then read
  *      back from the DB itself: each fresh row is located by its own canary in ONE batched read, and only when the
@@ -27,19 +27,17 @@ import { DbPlantProtocolError } from './db-engine/stream.ts'
 import {
   type Closure,
   columnSql,
-  type DbRowFk,
   existingRoots,
   fkColumnsOf,
-  holdsUnprojectable,
+  fksTo,
+  holdsUnkeyedComposite,
   insertInto,
+  keyedSpec,
   type KeyBoundsRead,
-  readColumnsOf,
   readFrom,
   type ReadMany,
-  rowFksOf,
   rowKey,
   scopeVerdict,
-  type SelectSpec,
   singlePkOf,
   walkClosures,
 } from './db-plant-reads.ts'
@@ -49,6 +47,8 @@ import { mintTextKey, type TextKeyShape, textKeyShapesOf } from './db-plant-text
 import type {
   DbCellRef,
   DbColumnSchema,
+  DbForeignKey,
+  DbGraphForeignKey,
   DbInsertRequest,
   DbPlantOutcome,
   DbPlantRefusal,
@@ -182,7 +182,8 @@ export function columnRefusal(
   const column = table.columns.get(name)
   if (!column) return 'column_unknown'
   if (singlePkOf(graph, tableName) === null) return 'no_single_primary_key'
-  if (table.primaryKey.includes(name) || fkColumnsOf(table).includes(name)) return 'column_is_key'
+  if (table.primaryKey.includes(name) || fkColumnsOf(table.foreignKeys).includes(name))
+    return 'column_is_key'
   if (canaryFormatsOf(column).length > 0) return null
   return column.valueClass === 'text' ? 'column_too_short' : 'column_not_text'
 }
@@ -317,7 +318,7 @@ export async function insertOwnedBatch(
   for (const [i, req] of reqs.entries()) {
     const bad = columnRefusal(graph, req.table, req.column)
     if (bad !== null) out.set(i, refuse(bad))
-    else if (holdsUnprojectable(graph, graph.tables.get(req.table)!))
+    else if (holdsUnkeyedComposite(graph, graph.tables.get(req.table)!))
       out.set(i, refuse('composite_foreign_key'))
     else {
       const ownerPk = singlePkOf(graph, req.owner.table)
@@ -407,18 +408,18 @@ export async function insertOwnedBatch(
 }
 
 /** The table's FKs to the owner's table, single or composite. */
-const ownerFksOf = (graph: DbSchemaGraph, req: DbInsertRequest): DbRowFk[] =>
-  rowFksOf(graph, graph.tables.get(req.table)!).filter(f => f.refTable === req.owner.table)
+const ownerFksOf = (graph: DbSchemaGraph, req: DbInsertRequest): DbGraphForeignKey[] =>
+  fksTo(graph.tables.get(req.table)!, req.owner.table)
 
 /** FKs of the table other than its references to the owner's table (each pinned through the owner's closure). */
-const otherForeignKeys = (graph: DbSchemaGraph, req: DbInsertRequest): DbRowFk[] =>
-  rowFksOf(graph, graph.tables.get(req.table)!).filter(f => f.refTable !== req.owner.table)
+const otherForeignKeys = (graph: DbSchemaGraph, req: DbInsertRequest): DbForeignKey[] =>
+  graph.tables.get(req.table)!.foreignKeys.filter(f => f.refTable !== req.owner.table)
 
 /** The table's FKs to the owner's table whose own columns hold a UNIQUE key of it (each owner holds at most one row). */
-const uniqueOwnerFks = (graph: DbSchemaGraph, req: DbInsertRequest): DbRowFk[] => {
+const uniqueOwnerFks = (graph: DbSchemaGraph, req: DbInsertRequest): DbGraphForeignKey[] => {
   const { uniqueKeys } = graph.tables.get(req.table)!
   return ownerFksOf(graph, req).filter(f => {
-    const held = readColumnsOf([f])
+    const held = fkColumnsOf([f])
     return uniqueKeys.some(k => k.every(c => held.includes(c)))
   })
 }
@@ -459,14 +460,14 @@ function planOf(
   const cells = new Map<string, string>()
   const guards: string[] = []
   /** Fills every component of `fk` from its ONE parent row (`cellOf`: that row's column as SQL). */
-  const pin = (fk: DbRowFk, cellOf: (refColumn: string) => string): void => {
-    for (const { column, refColumn } of [fk, ...fk.companions]) {
+  const pin = (fk: DbGraphForeignKey, cellOf: (refColumn: string) => string): void => {
+    for (const { column, refColumn } of fk.columns) {
       const sql = cellOf(refColumn)
       const prior = cells.get(column)
       if (prior === undefined) cells.set(column, sql)
       else if (prior !== sql) guards.push(`${prior} = ${sql}`)
       // A tuple with a NULL component references nothing: it would attach the row to no parent.
-      if (fk.companions.length > 0) guards.push(`${sql} IS NOT NULL`)
+      if (fk.columns.length > 1) guards.push(`${sql} IS NOT NULL`)
     }
   }
   for (const fk of ownerFksOf(graph, req)) pin(fk, d.ident)
@@ -478,6 +479,7 @@ function planOf(
     if (ownerClosure === undefined) throw new Error('lab db plant: owner closure was never walked')
     if (ownerClosure.kind === 'refused') return ownerClosure.reason
     for (const fk of others) {
+      if (fk.target !== 'in_graph') continue
       const [parent, ...more] = ownerClosure.rows.filter(r => r.table === fk.refTable)
       const parentPk = singlePkOf(graph, fk.refTable)
       if (parent === undefined || more.length > 0 || parentPk === null) continue
@@ -487,7 +489,7 @@ function planOf(
     }
   }
   const unique = new Set(table.uniqueKeys.flat())
-  const fkColumns = new Set(fkColumnsOf(table))
+  const fkColumns = new Set(fkColumnsOf(table.foreignKeys))
   for (const [name, c] of table.columns) {
     if (cells.has(name) || c.fill !== 'required') continue
     if (fkColumns.has(name)) return 'insert_unsatisfiable'
@@ -652,8 +654,7 @@ async function locate(
 ): Promise<string[][]> {
   const specs = planned.map(p => {
     const pk = singlePkOf(host.graph, p.req.table)!
-    const spec = { table: p.req.table, keyColumns: [p.req.column], keys: [p.plaintext] } as const
-    return { ...spec, columns: [pk], match: 'exact' } as const
+    return keyedSpec(p.req.table, [[p.req.column, p.plaintext]], [pk])
   })
   const rows = await host.read(specs, signal)
   return rows.map((found, at) => {
@@ -711,13 +712,9 @@ async function verifyInserted(
     signal,
   )
   const readbacks = await host.read(
-    located.map(({ cell }) => ({
-      table: cell.table,
-      keyColumns: [singlePkOf(graph, cell.table)!],
-      keys: [cell.pk],
-      columns: [cell.column],
-      match: 'exact',
-    })),
+    located.map(({ cell }) =>
+      keyedSpec(cell.table, [[singlePkOf(graph, cell.table)!, cell.pk]], [cell.column]),
+    ),
     signal,
   )
   for (const [at, { p, cell }] of located.entries()) {

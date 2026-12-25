@@ -283,8 +283,16 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
     const { plant } = twoSchemas('read')
     const graph = await plant.introspect(signal)
     assert.deepEqual(graph.tables.get('billing.invoices')!.foreignKeys, [
-      { column: 'user_id', target: 'in_graph', refTable: 'billing.users', refColumn: 'id' },
-      { column: 'author_id', target: 'in_graph', refTable: 'users', refColumn: 'id' },
+      {
+        target: 'in_graph',
+        refTable: 'billing.users',
+        columns: [{ column: 'user_id', refColumn: 'id' }],
+      },
+      {
+        target: 'in_graph',
+        refTable: 'users',
+        columns: [{ column: 'author_id', refColumn: 'id' }],
+      },
     ])
     const rows = await plant.scanRows(
       [

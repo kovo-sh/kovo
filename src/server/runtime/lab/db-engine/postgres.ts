@@ -88,13 +88,24 @@ const TABLES =
   "AND ns.nspname NOT IN ('pg_catalog', 'information_schema') AND ns.nspname NOT LIKE 'pg\\_%' " +
   "AND has_schema_privilege(ns.oid, 'USAGE')"
 
+/** One name of a graph key: quoted only where it holds a `.` or a `"`, so no two pairs of names share a key. */
+const keyPart = (name: string): string =>
+  `CASE WHEN strpos(${name}, '.') = 0 AND strpos(${name}, '"') = 0 THEN ${name} ` +
+  `ELSE '"' || replace(${name}, '"', '""') || '"' END`
+
 /**
- * A table's graph key: its bare name in the session's own schema, else the quoted `schema.table`. A bare name holding a
- * `.` is qualified too, so two relations never share a key.
+ * A relation's graph key, a function of its catalog row alone: its bare name in `public`, the schema every Postgres
+ * database is created with, else `schema.table`. It reads no session setting (`search_path`, `quote_all_identifiers`),
+ * so two logins, or an app's database and its fork, name one relation alike. A bare name holding a `.` is qualified
+ * too, so two relations never share a key.
  */
-const tableKey = (cl: string, ns: string): string =>
-  `CASE WHEN ${ns}.nspname = current_schema() AND strpos(CAST(${cl}.relname AS text), '.') = 0 ` +
-  `THEN CAST(${cl}.relname AS text) ELSE quote_ident(${ns}.nspname) || '.' || quote_ident(${cl}.relname) END`
+const canonicalRelationKey = (cl: string, ns: string): string => {
+  const [schema, name] = [`CAST(${ns}.nspname AS text)`, `CAST(${cl}.relname AS text)`]
+  return (
+    `CASE WHEN ${schema} = 'public' AND strpos(${name}, '.') = 0 THEN ${name} ` +
+    `ELSE ${keyPart(schema)} || '.' || ${keyPart(name)} END`
+  )
+}
 
 /**
  * Column `a`'s type as `ty`, every domain layer unwrapped to the type it stores: a domain's own length modifier applies
@@ -133,7 +144,7 @@ const FILL =
  * The key columns of every `contype` constraint, read from `pg_constraint` by table OID (`conrelid`) and key position
  * (`conkey` / `confkey` ordinality): constraint NAMES are only unique per table in Postgres, so a name join over
  * `information_schema` multiplies same-named constraints of two tables into phantom composite keys, and drops a foreign
- * key whose referenced unique index carries no constraint. Both ends render as graph keys (`tableKey`), so a foreign key
+ * key whose referenced unique index carries no constraint. Both ends render as graph keys (`canonicalRelationKey`), so a foreign key
  * resolves within and across schemas and never aliases a same-named table of another one.
  * A foreign key to a partitioned table also stores one clone row per referenced partition under the SAME `conrelid`
  * (`conparentid` = the referencing table's own constraint): those clones are skipped, the parent row carries the key.
@@ -228,7 +239,7 @@ const reads: DbCatalogReads = {
   columns: streamQuery(
     streamRows,
     {
-      t: tableKey('cl', 'ns'),
+      t: canonicalRelationKey('cl', 'ns'),
       ns: 'ns.nspname',
       rel: 'cl.relname',
       part: "CASE WHEN cl.relkind = 'p' THEN 1 ELSE 0 END",
@@ -246,26 +257,26 @@ const reads: DbCatalogReads = {
   ),
   primaryKeys: streamQuery(
     streamRows,
-    { t: tableKey('cl', 'ns'), c: 'a.attname', seq: 'k.seq' },
+    { t: canonicalRelationKey('cl', 'ns'), c: 'a.attname', seq: 'k.seq' },
     constraintColumns('p'),
   ),
   foreignKeys: streamQuery(
     streamRows,
     {
-      t: tableKey('cl', 'ns'),
+      t: canonicalRelationKey('cl', 'ns'),
       k: 'con.conname',
       seq: 'k.seq',
       c: 'a.attname',
       in: '1',
       rns: 'NULL',
-      rt: tableKey('rcl', 'rns'),
+      rt: canonicalRelationKey('rcl', 'rns'),
       rc: 'ra.attname',
     },
     constraintColumns('f'),
   ),
   uniqueKeys: streamQuery(
     streamRows,
-    { t: tableKey('cl', 'ns'), k: 'ic.relname', seq: 'k.seq', c: 'a.attname' },
+    { t: canonicalRelationKey('cl', 'ns'), k: 'ic.relname', seq: 'k.seq', c: 'a.attname' },
     'pg_catalog.pg_index AS i ' +
       'JOIN pg_catalog.pg_class AS cl ON cl.oid = i.indrelid JOIN pg_catalog.pg_class AS ic ON ic.oid = i.indexrelid ' +
       'JOIN pg_catalog.pg_namespace AS ns ON ns.oid = cl.relnamespace ' +

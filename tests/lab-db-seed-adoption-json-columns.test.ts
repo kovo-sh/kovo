@@ -178,10 +178,9 @@ describe('JSON-column lookups render the engine text cast (scripted postgres jso
       const containsSql = log.at(-1)!
       const select = {
         table: 'documents',
-        keyColumn: 'id',
-        key: '8101',
-        columns: ['data'] as [string],
-      }
+        key: [['id', '8101']],
+        columns: ['data'],
+      } as const
       assert.deepEqual(await plant.selectRows([select], signal), [
         { kind: 'rows', rows: [['8101']] },
       ])

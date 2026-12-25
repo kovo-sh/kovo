@@ -216,7 +216,11 @@ describe('G2: the Postgres catalog', () => {
     assert.deepEqual([...graph.unreadableTables].sort(), ['audit.log', 'audit.seen'])
     const users = graph.tables.get('users')!
     assert.deepEqual(users.foreignKeys, [
-      { column: 'log_id', target: 'outside_graph', refTable: 'audit.log', refColumn: 'id' },
+      {
+        target: 'outside_graph',
+        refTable: 'audit.log',
+        columns: [{ column: 'log_id', refColumn: 'id' }],
+      },
     ])
     assert.deepEqual(users.unreadableReferrers, ['audit.seen'])
     assert.deepEqual(walkableFksOf(graph, users), [])
@@ -366,10 +370,9 @@ describe('G3: a MySQL-family foreign key into another database', () => {
       const orders = graph.tables.get('orders')!
       assert.deepEqual(orders.foreignKeys, [
         {
-          column: 'user_id',
           target: 'outside_graph',
           refTable: '`auth`.`users`',
-          refColumn: 'id',
+          columns: [{ column: 'user_id', refColumn: 'id' }],
         },
       ])
       assert.deepEqual(walkableFksOf(graph, orders), [])
@@ -410,10 +413,14 @@ describe('G3: a SQLite foreign key in any case', () => {
     const { plant } = sqliteLab(ddl)
     const { tables } = await plant.introspect(signal)
     assert.deepEqual(tables.get('Users')!.foreignKeys, [
-      { column: 'tenant_id', target: 'in_graph', refTable: 'Tenants', refColumn: 'Id' },
+      {
+        target: 'in_graph',
+        refTable: 'Tenants',
+        columns: [{ column: 'tenant_id', refColumn: 'Id' }],
+      },
     ])
     assert.deepEqual(tables.get('notes')!.foreignKeys, [
-      { column: 'user_id', target: 'in_graph', refTable: 'Users', refColumn: 'id' },
+      { target: 'in_graph', refTable: 'Users', columns: [{ column: 'user_id', refColumn: 'id' }] },
     ])
     assert.equal((await frontierOf(plant, 'notes', '21')).custody.kind, 'owned')
     assert.equal((await frontierOf(plant, 'notes', '22')).custody.kind, 'unowned')
@@ -427,7 +434,7 @@ describe('G3: a SQLite foreign key in any case', () => {
     assert.deepEqual(
       tables
         .get('a')!
-        .foreignKeys.map(f => [f.column, f.target, f.refTable])
+        .foreignKeys.map(f => [f.columns[0].column, f.target, f.refTable])
         .sort(),
       [
         ['x', 'outside_graph', 'é'],

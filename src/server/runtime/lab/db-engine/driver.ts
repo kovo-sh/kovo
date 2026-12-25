@@ -19,7 +19,7 @@ import type { SqliteAccess, SqliteClient } from '../db-plant-sqlite-client.ts'
 import { MYSQL_MARIADB_DRIVER } from './mysql-mariadb.ts'
 import { POSTGRES_DRIVER } from './postgres.ts'
 import { SQLITE_DRIVER } from './sqlite.ts'
-import type { StreamQuery } from './stream.ts'
+import type { NonEmpty, StreamQuery } from './stream.ts'
 
 declare const sqlOperandSym: unique symbol
 
@@ -33,8 +33,6 @@ export interface SqlOperand {
 }
 
 export type DbEngineFamily = 'postgres' | 'mysql_mariadb' | 'sqlite'
-
-type NonEmpty<T> = readonly [T, ...T[]]
 
 export interface DbEngineSql {
   ident(name: string): string
@@ -59,7 +57,7 @@ export interface DbEngineSql {
   digestCell(op: SqlOperand): string
   /** Exact (binary) equality of `op`'s text form and `value`. */
   equals(op: SqlOperand, value: string): string
-  /** Exact equality of `ops`, component by component, and any of `tuples`. */
+  /** Exact equality of `ops`, component by component, and any of `tuples`: `(op0 = v0 AND op1 = v1) OR ...`. */
   inTuples(ops: NonEmpty<SqlOperand>, tuples: NonEmpty<NonEmpty<string>>): string
   /** Binary (case-sensitive, wildcard-free) containment of `value` anywhere in `op`'s text form. */
   contains(op: SqlOperand, value: string): string

@@ -6,6 +6,8 @@ import { type DbCatalogReads, DRIVERS } from './db-engine/driver.ts'
 import {
   DbPlantProtocolError,
   integerOf,
+  mapNonEmpty,
+  type NonEmpty,
   type StreamQuery,
   type StreamRecord,
   textOf,
@@ -14,8 +16,8 @@ import type {
   DbCellForm,
   DbColumnFill,
   DbColumnSchema,
-  DbCompositeForeignKey,
   DbEngine,
+  DbForeignKey,
   DbSchemaGraph,
   DbRelation,
   DbTableSchema,
@@ -86,7 +88,7 @@ interface MutableTable {
   readonly relation: DbRelation
   readonly columns: Map<string, DbColumnSchema>
   readonly pk: { column: string; seq: number }[]
-  readonly fks: Map<string, FkPart[]>
+  readonly fks: Map<string, NonEmpty<FkPart>>
   readonly uniques: Map<string, { seq: number; column: string }[]>
   readonly unreadableReferrers: Set<string>
 }
@@ -206,7 +208,8 @@ export function buildSchemaGraph(
       refTable,
       refColumn: r.rc,
     }
-    holder.fks.set(key, [...(holder.fks.get(key) ?? []), part])
+    const known = holder.fks.get(key)
+    holder.fks.set(key, known === undefined ? [part] : [...known, part])
   }
   for (const r of uniqueKeys) {
     const uniques = holderOf(r, 'uniqueKeys')?.uniques
@@ -217,37 +220,32 @@ export function buildSchemaGraph(
   }
   const primaryKeyOf = (t: MutableTable): string[] =>
     [...t.pk].sort((a, b) => a.seq - b.seq).map(p => p.column)
+  const foreignKeyOf = ([first, ...rest]: NonEmpty<FkPart>): DbForeignKey => {
+    const { refTable } = first
+    const [head, ...tail] = [first, ...rest].sort((a, b) => a.seq - b.seq)
+    const parts: NonEmpty<FkPart> = [head!, ...tail]
+    const parent = tables.get(refTable)
+    const declared = mapNonEmpty(parts, ({ column, refColumn }) => ({ column, refColumn }))
+    if (parent === undefined) return { target: 'outside_graph', refTable, columns: declared }
+    // sqlite `REFERENCES parent` without columns names the parent's primary key, component by component.
+    const parentPk = primaryKeyOf(parent)
+    const implied = parentPk.length === parts.length ? parentPk : []
+    const refColumns = parts.map((p, i) => {
+      if (p.refColumn === null) return implied[i]
+      return engine === 'sqlite' ? sqliteResolve(parent.columns.keys(), p.refColumn) : p.refColumn
+    })
+    if (!refColumns.every(c => c !== undefined))
+      return { target: 'key_unresolved', refTable, columns: declared }
+    const columns = mapNonEmpty(parts, ({ column }, i) => ({ column, refColumn: refColumns[i]! }))
+    return { target: 'in_graph', refTable, columns }
+  }
   const graph = new Map<string, DbTableSchema>()
   for (const [name, t] of tables) {
-    const declared = [...t.fks.values()].map((parts): DbCompositeForeignKey => {
-      const { refTable } = parts[0]!
-      const parent = tables.get(refTable)
-      const parentPk = parent ? primaryKeyOf(parent) : []
-      // sqlite `REFERENCES parent` without columns names the parent's primary key, component by component.
-      const implied = parentPk.length === parts.length ? parentPk : []
-      const refColumnOf = (spelled: string): string =>
-        engine === 'sqlite' && parent ? sqliteResolve(parent.columns.keys(), spelled) : spelled
-      const columns = [...parts]
-        .sort((a, b) => a.seq - b.seq)
-        .map((p, i) => ({
-          column: p.column,
-          refColumn: p.refColumn === null ? (implied[i] ?? '') : refColumnOf(p.refColumn),
-        }))
-      return { target: parent ? 'in_graph' : 'outside_graph', refTable, columns }
-    })
     graph.set(name, {
       relation: t.relation,
       columns: t.columns,
       primaryKey: primaryKeyOf(t),
-      foreignKeys: declared
-        .filter(fk => fk.columns.length === 1)
-        .map(({ target, refTable, columns: [c] }) => ({
-          column: c!.column,
-          target,
-          refTable,
-          refColumn: c!.refColumn,
-        })),
-      compositeForeignKeys: declared.filter(fk => fk.columns.length > 1),
+      foreignKeys: [...t.fks.values()].map(foreignKeyOf),
       uniqueKeys: [...t.uniques.values()].map(parts =>
         [...parts].sort((a, b) => a.seq - b.seq).map(p => p.column),
       ),
