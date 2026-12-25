@@ -52,11 +52,7 @@ import {
   type OutcomeExchange,
 } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
-import {
-  kisLosslessPathOf,
-  kisPayloadOf,
-  kisQueryPairsOf,
-} from '../replay/kis-capsule-arms.ts'
+import { kisLosslessPathOf, kisPayloadOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {
   NonAuthzLeafDepthExceededError,

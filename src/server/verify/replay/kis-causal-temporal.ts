@@ -8,7 +8,6 @@ import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 
 type Scope = TemporalRevocationCausalRequest['revocationScope']
 
-
 /** A closed revocation scope (the kernel's `RevocationScope<ArmId>`). */
 export function isRevocationScope(v: unknown): boolean {
   if (!isRec(v)) return false

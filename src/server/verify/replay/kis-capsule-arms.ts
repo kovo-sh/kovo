@@ -193,13 +193,15 @@ export function kisArmsOf(s: KisArmHolder): readonly KisArm[] {
 
 // ---- recorded query plane ----
 
+/** The recorded query fields of a fact, or of any projection that copied them. */
+type QueryPlane = { readonly [K in 'query' | 'queryPairs']?: KisFact[K] | undefined }
+
 /** The fact's recorded query as ordered wire pairs, every copy of a repeated name kept. */
-export const kisQueryPairsOf = (
-  f: Pick<KisFact, 'query' | 'queryPairs'>,
-): readonly (readonly [string, string])[] => f.queryPairs ?? Object.entries(f.query ?? {})
+export const kisQueryPairsOf = (f: QueryPlane): readonly (readonly [string, string])[] =>
+  f.queryPairs ?? Object.entries(f.query ?? {})
 
 /** The fact's path with a repeated-name query back on the line (a single-value `query` record cannot carry it). */
-export const kisLosslessPathOf = (f: Pick<KisFact, 'path' | 'queryPairs'>): string =>
+export const kisLosslessPathOf = (f: Pick<KisFact, 'path'> & QueryPlane): string =>
   f.queryPairs === undefined
     ? f.path
     : `${f.path}?${new URLSearchParams(f.queryPairs.map(([k, v]) => [k, v]))}`

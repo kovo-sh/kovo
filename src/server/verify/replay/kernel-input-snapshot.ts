@@ -8,10 +8,7 @@
  *
  * Diagnostic data only: snapshots never feed a finding, receipt, or verdict.
  */
-import type {
-  BrowserCrossOriginReadWitness,
-  BrowserNavCarrier,
-} from '../../kernel/index.ts'
+import type { BrowserCrossOriginReadWitness, BrowserNavCarrier } from '../../kernel/index.ts'
 import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
 import type { WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import type {
@@ -45,10 +42,7 @@ import {
   KIS_PLANTED_ROW_CUSTODY_TAG,
   type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
-import {
-  decodeKisMintCustody,
-  type KisMintCustodyFields,
-} from './kis-mint-custody-codec.ts'
+import { decodeKisMintCustody, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { resealHostBindingLedger } from '../coding-prove/binding-ledger-canonical.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
@@ -104,7 +98,10 @@ export {
   kisCanariesOfLedger,
   type KisKernelFamily,
 } from './kernel-input-snapshot-hydrator.ts'
-export { captureCausalProofSnapshot, captureHeaderContractSnapshot } from './kis-extended-capsules.ts'
+export {
+  captureCausalProofSnapshot,
+  captureHeaderContractSnapshot,
+} from './kis-extended-capsules.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
 export { KIS_ARM_IDENTITY_SCHEMA_VERSION } from './kis-arm-identity.ts'

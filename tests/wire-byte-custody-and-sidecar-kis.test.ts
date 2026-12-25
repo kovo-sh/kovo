@@ -513,20 +513,25 @@ describe('G7: no capsule arm persists a secret', () => {
 
   it('the sanitized capsule replays the live verdict (a confirmed round stays confirmed)', () => {
     const live = captured(crossTenantRequest([]))
-    assert.equal(live.verdict.confirmed, true, live.verdict.reason)
+    assert.ok(live.verdict.confirmed, live.verdict.reason)
     const replayed = evaluateSnapshot(persistAndRead(live).snapshot)
-    assert.equal(replayed?.confirmed, true, replayed?.reason)
+    assert.ok(replayed?.confirmed, replayed?.reason ?? 'no verdict')
   })
 
   it('short credential fields of a text body are fingerprinted in place; every other byte is verbatim', () => {
-    const json = sanitizedBody('{ "user":"a","pwd" : "s3cr3t-a", "pass":5, "n":1.0,"x":{"otp":"991823"} }')
+    const json = sanitizedBody(
+      '{ "user":"a","pwd" : "s3cr3t-a", "pass":5, "n":1.0,"x":{"otp":"991823"} }',
+    )
     assert.match(
       json,
       /^\{ "user":"a","pwd" : "kis-fp:[0-9a-f]{16}", "pass":5, "n":1\.0,"x":\{"otp":"kis-fp:[0-9a-f]{16}"\} \}$/,
     )
     const counters = '{"pass": 5, "fail": 0, "note": "pwd: \\"pass\\""}'
     assert.equal(sanitizedBody(counters), counters)
-    const form = sanitizedBody('user=a%20b&pwd=s3cr3t-a&keep=%7e', 'application/x-www-form-urlencoded')
+    const form = sanitizedBody(
+      'user=a%20b&pwd=s3cr3t-a&keep=%7e',
+      'application/x-www-form-urlencoded',
+    )
     assert.match(form, /^user=a%20b&pwd=kis-fp%3A[0-9a-f]{16}&keep=%7e$/)
     assert.equal(
       new URLSearchParams(form).get('pwd'),

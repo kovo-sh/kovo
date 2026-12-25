@@ -50,8 +50,9 @@ const FINGERPRINT_PREFIX = 'kis-fp:'
  * name counters and numeric fields that redaction elsewhere must keep (e.g. `{ pass, fail }` gate tallies). Residual
  * heuristic (debt): applied only to structurally parsed string values, never as a pattern over raw text. */
 const KIS_SHORT_CREDENTIAL_KEY_RE = /^(?:pass|pwd|otp)$/i
+const isShortCredentialKey = (k: string): boolean => KIS_SHORT_CREDENTIAL_KEY_RE.test(k)
 const isKisCredentialKey = (k: string): boolean =>
-  isSensitiveCredentialKey(k) || KIS_SHORT_CREDENTIAL_KEY_RE.test(k)
+  isSensitiveCredentialKey(k) || isShortCredentialKey(k)
 
 const fingerprintText = (v: string): string =>
   v.startsWith(FINGERPRINT_PREFIX)
@@ -316,7 +317,7 @@ function sanitizeBodyText(
   canaries: readonly string[],
 ): string {
   const sealed = sealBodyTextFields(text, isFormBody(headers, text), (name, value) =>
-    value !== '' && KIS_SHORT_CREDENTIAL_KEY_RE.test(name) && !canaries.includes(value)
+    value !== '' && isShortCredentialKey(name) && !canaries.includes(value)
       ? fingerprint(value)
       : null,
   )

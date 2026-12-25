@@ -10,6 +10,7 @@
  */
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
+import { fillFormFields } from '../../protocol/request-body-encoder.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import {
   BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
@@ -224,6 +225,7 @@ export function sealBodyTextFields(text: string, isForm: boolean, seal: FieldVal
   if (tryParseJson(text) !== undefined) {
     const decoded = (raw: string): string => JSON.parse(`"${raw}"`) as string
     return text.replace(
+      // @syntactic-regex: wire-grammar JSON
       JSON_STRING_TOKEN_RE,
       (token: string, name: string, colon?: string, value?: string) => {
         if (colon === undefined || value === undefined) return token
@@ -232,15 +234,7 @@ export function sealBodyTextFields(text: string, isForm: boolean, seal: FieldVal
       },
     )
   }
-  if (!isForm) return text
-  return text
-    .split('&')
-    .map(raw => {
-      const [pair] = new URLSearchParams(raw)
-      const sealed = pair === undefined ? null : seal(pair[0], pair[1])
-      return sealed === null ? raw : `${raw.split('=', 1)[0]}=${encodeURIComponent(sealed)}`
-    })
-    .join('&')
+  return isForm ? fillFormFields(text, seal) : text
 }
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')

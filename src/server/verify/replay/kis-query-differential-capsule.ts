@@ -22,7 +22,6 @@ import { isRec, mapQueryDiffExchanges } from './kis-capsule-arms.ts'
 import type { KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
 import type { KisCanary, KisCaptureMeta, KisKernelResult } from './kernel-input-snapshot.ts'
 
-
 const ARM_NAMES: readonly QuotientArmName[] = [
   'base_1',
   'base_2',
