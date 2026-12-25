@@ -11,7 +11,8 @@ import { normStr } from './tenant-identity.ts'
 type Rec = Record<string, unknown>
 const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
 
-const isErrorKey = (k: string): boolean => k === 'errors' || k === 'error'
+/** Any case (`Error`, `ERRORS`): a PascalCase serializer's error subtree is no more data than a camelCase one. */
+const isErrorKey = (k: string): boolean => /^errors?$/i.test(k)
 const OWN = { enumerable: true, writable: true, configurable: true } as const
 /**
  * Data view of a response with every `error` / `errors` subtree removed at any depth. Exact and total (iterative, linear,

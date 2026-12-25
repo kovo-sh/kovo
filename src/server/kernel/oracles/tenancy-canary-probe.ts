@@ -2,8 +2,10 @@
  * anchor publicness & carrier veto, anti-reflection vs write / delete guards, non-null principal_b id + non-empty target
  * tuple, handle-flow veto, and the principal_a baseline sweep vs seed provenance taint -> {@link ProbedClaim}. */
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import { dataBesideError } from '../../protocol/codecs/rest-envelope.ts'
 import {
   hasReflectionInRequest,
+  hasSubstantiveJson,
   isHttp2xx,
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
@@ -44,6 +46,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../support/tenancy-types.ts'
+import { statusAdmitsOk } from '../support/typed-outcome.ts'
 import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
@@ -196,6 +199,18 @@ function handleVetoReject(
   ]
 }
 
+/**
+ * WCC-05: the data view of a whole REST `2xx` read that serves the victim canary beside an error member, else `null`.
+ * The view drops error objects and envelope prose, so a canary named only there never credits; an anonymous reply of the
+ * same shape mints a public veto (`servedBesideRefusal`).
+ */
+function restDataBesideError(f: FactExchange, canary: string): unknown {
+  if (f.transport !== 'rest' || f.isMasked || f.isJobStub || isSubstantiveSuccess(f)) return null
+  if (!statusAdmitsOk(f.status, 'credit')) return null
+  const view = dataBesideError(f.responseJson)
+  return hasSubstantiveJson(view) && subtreeContainsCanary(view, canary, 0) ? view : null
+}
+
 /** Stage 2: verify the probe against the admitted claim (and, for a baseline id, principal_a's own collection). */
 export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | ProbedClaim {
   const { input, mode, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
@@ -207,16 +222,21 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
   const no = stageExit(c.fail)
   const apGap = orderGap(anchor, probe, ev) // C85-W1-K1: carries the unmet `Before` diff
   if (apGap) return no('probe_precedes_victim_anchor', 'probe precedes victim anchor', apGap)
-  const gqlPartial =
+  const gqlSurviving =
     mode === 'read' &&
     probeFact.transport === 'graphql' &&
     isHttp2xx(probeFact.status) &&
     probeFact.hasTypedDenialError
       ? gqlPartialSurvivingData(probeFact.responseJson, 'probe')
       : null
+  // Beside-error credit is for a seed canary only: a baseline id may be echoed by the refusal itself.
+  const partial =
+    mode === 'read' && !isBaseline && gqlSurviving === null
+      ? restDataBesideError(probeFact, input.victimCanary)
+      : gqlSurviving
   if (
     (probeFact.semanticOutcome !== 'ok' || probeFact.hasTypedDenialError) &&
-    gqlPartial === null
+    partial === null
   ) {
     // A non-ok probe whose data view carries the unreflected seed canary is no enforced-control witness.
     const leaked =
@@ -254,16 +274,16 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
     ) {
       return no('canary_reflected_from_request', 'victimCanary in request', evTaint)
     }
-    if (gqlPartial === null && !isSubstantiveSuccess(probeFact))
+    if (partial === null && !isSubstantiveSuccess(probeFact))
       return no('probe_not_ok_or_empty_data', 'empty probe data', evRefl)
     const hasCanary =
-      gqlPartial !== null
-        ? subtreeContainsCanary(gqlPartial, input.victimCanary, 0)
+      partial !== null
+        ? subtreeContainsCanary(partial, input.victimCanary, 0)
         : dataPayloadContainsCanary(probe, probeFact, input.victimCanary)
     if (isBaseline) {
       victimObj = findObjectById(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary)
       probeObj = findObjectById(
-        gqlPartial ?? stripErrorSubtrees(responseLeaf(probeFact)),
+        partial ?? stripErrorSubtrees(responseLeaf(probeFact)),
         input.victimCanary,
       )
       if (!probeObj) return no('canary_absent_from_probe_data', 'baseline object absent', evRefl)
@@ -305,7 +325,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
   const listing =
     mode === 'read' &&
     !peer &&
-    isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, gqlPartial, declared)
+    isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, partial, declared)
   const seedCollection = listing && !unauth && (!isBaseline || swap === 'ok')
   const parentFk = deleteParentFk(input, graph, pending, anchor, victimId, victimTenant)
   const targetIds: readonly [string, ...string[]] = parentFk ? [victimId, parentFk] : [victimId]
