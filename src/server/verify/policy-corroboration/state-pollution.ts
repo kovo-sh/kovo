@@ -167,17 +167,18 @@ export interface AuthorityFlip {
 const foldedSegmentsOf = (path: string): string[] =>
   splitLeadOperationKey(canonicalLeadOperationKey('GET', path)).path.split('/').filter(Boolean)
 
-/** The collection of the innermost object a folded path names, or the whole path when it names none. */
-const collectionOf = (segments: readonly string[]): string => {
-  const at = segments.lastIndexOf(':id')
-  return (at < 0 ? segments : segments.slice(0, at)).join('/')
-}
+/** The collection a folded path lists, or whose item it names; `''` at the origin root, which is no collection. */
+const collectionOf = (segments: readonly string[]): string =>
+  (segments.at(-1) === ':id' ? segments.slice(0, -1) : segments).join('/')
 
 /** `path` is on the flipped path's resource family: the same collection, or nested under the flipped path. */
 function inFlippedFamily(flipped: string, path: string): boolean {
   const [from, to] = [foldedSegmentsOf(flipped), foldedSegmentsOf(path)]
-  if (collectionOf(from) === collectionOf(to)) return true
-  return from.length > 0 && from.length <= to.length && from.every((seg, i) => seg === to[i])
+  const collection = collectionOf(from)
+  if (collection !== '' && collection === collectionOf(to)) return true
+  // Everything is nested under the origin root, so a flip of `/` itself speaks for `/` alone.
+  if (from.length === 0) return to.length === 0
+  return from.length <= to.length && from.every((seg, i) => seg === to[i])
 }
 
 /**
