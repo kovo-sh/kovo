@@ -134,7 +134,11 @@ async function notesTarget(t: TestContext) {
     return answer(200, note)
   })
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => new Promise<void>(done => server.close(() => done())))
+  t.after(async () => {
+    const closed = new Promise<void>(done => server.close(() => done()))
+    server.closeAllConnections()
+    await closed
+  })
   const address = server.address()
   assert.ok(address !== null && typeof address === 'object')
   return { origin: `http://127.0.0.1:${address.port}`, state }

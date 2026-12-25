@@ -940,10 +940,7 @@ describe('intake exclusions and limits', () => {
     const live = destructiveReject('without_peer_refusal')
     assert.equal(one([], [], { boardLeads: [post] }), 'board_lead')
     assert.equal(one([], [], { boardLeads: [post], approvedOrigins: [] }), 'no_approved_origin')
-    assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [post] }), [
-      'review',
-      'board_lead',
-    ])
+    assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [post] }), ['review', 'board_lead'])
     // The sealed RBAC review argues a same-tenant role question: a cross-tenant post on the operation is its own review.
     const crossTenant = { ...post, oracle: 'bola' }
     assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [crossTenant] }), [
