@@ -2041,7 +2041,7 @@ export class HostFactLog {
           exchange.wireCredentialProvenance,
         ),
         secretMatches: exchange.secretMatches?.length
-          ? exchange.secretMatches.slice(0, 16).map(m => m.sha256Prefix)
+          ? exchange.secretMatches.map(m => m.sha256Prefix)
           : undefined,
         jarLineage: exchange.jarLineage,
         // The broker's egress arm identity by default (as `jarLineage`); an explicit `meta.armIdentity` wins.
