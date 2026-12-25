@@ -203,14 +203,23 @@ export function classifyInteractiveCapturedOrigins(params: {
 }
 
 /**
- * A capture keeps the web storage of `verifyOrigin` alone: what an identity provider or a sibling app stores in the same
- * browser is not this session's. Cookies stay whole (a refresh needs the provider's), and each dropped origin is named.
+ * A capture keeps the web storage of every origin its persona may use: the app origins the sign-in visited and those the
+ * operator allowlisted. The session may live on any of them, not only where the operator ended (`verifyOrigin`). What an
+ * identity provider or an unvisited sibling stores is not this session's. Cookies stay whole (a refresh needs the
+ * provider's), and each dropped origin is named.
  */
-export function keepVerifyOriginStorage(
+export function keepAppOriginStorage(
   state: PlaywrightStorageState,
-  verifyOrigin: string,
+  { capturedAppOrigins, verifyOrigin }: InteractiveCaptureMetadata,
+  operatorAllowedOrigins: readonly string[],
 ): PlaywrightStorageState {
-  const kept = state.origins.filter(entry => normalizeScopeOrigin(entry.origin) === verifyOrigin)
+  const appOrigins = new Set(
+    [...capturedAppOrigins, ...operatorAllowedOrigins].map(origin => normalizeScopeOrigin(origin)),
+  )
+  const kept = state.origins.filter(entry => {
+    const origin = normalizeScopeOrigin(entry.origin)
+    return origin !== null && appOrigins.has(origin)
+  })
   const dropped = state.origins.filter(entry => !kept.includes(entry)).map(entry => entry.origin)
   if (dropped.length > 0)
     console.info(JSON.stringify({ type: 'auth.capture_storage.dropped', verifyOrigin, dropped }))
@@ -218,13 +227,13 @@ export function keepVerifyOriginStorage(
 }
 
 /**
- * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or `verifyOrigin` web storage)
+ * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or app-origin web storage)
  * because the browser dropped its `Secure` cookie over plain HTTP: the operator reads that reason, not a later
  * "session expired".
  */
 export function assertNoSessionLostToSecureCookie(
   capture: CaptureSnapshot,
-  { capturedAppOrigins, verifyOrigin }: InteractiveCaptureMetadata,
+  { capturedAppOrigins }: InteractiveCaptureMetadata,
   exchanges: readonly CapturedExchange[],
   policy: AuthOriginPolicy,
 ): void {
@@ -234,10 +243,10 @@ export function assertNoSessionLostToSecureCookie(
     capture.cookies.some(cookie =>
       cookieMatchesAllowedOrigins(recordedDomainOf(cookie), appOrigins),
     ) ||
-    // A session kept in the verify origin's web storage is usable as is (`scopeToPersona` admits it).
+    // A session kept in an app origin's web storage is usable as is (`scopeToPersona` admits it).
     Object.entries(capture.origins).some(
       ([origin, { localStorage, sessionStorage, indexedDB }]) =>
-        origin === verifyOrigin &&
+        appOrigins.has(origin) &&
         Object.keys(localStorage).length + Object.keys(sessionStorage).length + indexedDB.length >
           0,
     )

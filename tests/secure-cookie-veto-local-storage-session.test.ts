@@ -53,6 +53,17 @@ test('a session held only in app-origin localStorage survives an unrelated dropp
   assert.doesNotThrow(() => assertNoSessionLostToSecureCookie(bundle, meta, droppedSecure, policy))
 })
 
+test('a session held in the storage of an app origin other than verifyOrigin is an app credential', () => {
+  const sibling = 'http://billing.example.test'
+  const bundle = bundleWith([
+    { origin: APP, localStorage: [{ name: 'session', value: 'opaque-sess-0123456789' }] },
+  ])
+  const endedOnSibling = { ...meta, verifyOrigin: sibling, capturedAppOrigins: [sibling, APP] }
+  assert.doesNotThrow(() =>
+    assertNoSessionLostToSecureCookie(bundle, endedOnSibling, droppedSecure, policy),
+  )
+})
+
 test('clean twin: no app credential at all still reports the dropped Secure cookie', () => {
   assert.throws(
     () => assertNoSessionLostToSecureCookie(bundleWith([]), meta, droppedSecure, policy),
