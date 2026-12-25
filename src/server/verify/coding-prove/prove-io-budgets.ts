@@ -9,6 +9,8 @@
  * `archiveBodyBytes` is written clipped and marked `bodyTruncated` (`coding_prove.explore_archive_body_clipped`); an
  * oversized `kovo.state` write fails closed (`state_too_large`).
  */
+import { REQUEST_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
+
 // kovo-cap: physical:PROVE_SCRIPT_IO_BUDGETS (per-round byte bounds; clipped / dropped bytes counted and marked)
 export const PROVE_SCRIPT_IO_BUDGETS = Object.freeze({
   /** Total UTF-8 bytes one round's `console.*` buffer retains. */
@@ -26,7 +28,7 @@ export const PROVE_SCRIPT_IO_BUDGETS = Object.freeze({
   /** UTF-8 bytes of an explore script's JSON-projected return value. */
   returnValueBytes: 16 * 1024,
   /** Bytes of one decoded in-memory request body (`multipart` / `bodyBase64`). */
-  requestBodyBytes: 1024 * 1024,
+  requestBodyBytes: REQUEST_BODY_MAX_BYTES,
 } as const)
 
 /** Clip `text` to at most `maxBytes` UTF-8 bytes on a code-point boundary. */

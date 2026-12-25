@@ -14,8 +14,14 @@ import { mirrorOutgoingCsrfCookie, stampWireCsrfBinding } from './broker-csrf-wi
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { csrfCookieNameRegex, csrfRequestHeaderOf } from '../../core/http/csrf-extract.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { reencodeMultipartBody } from './broker-helpers.ts'
+import {
+  appendFormField,
+  appendJsonMember,
+  formFieldNames,
+  wireBodyLike,
+  wireBodyTextOf,
+} from '../../protocol/request-body-encoder.ts'
 import { type CsrfCarrierSlots, NO_CARRIER_SLOTS, gateCsrfEchoes } from './broker-csrf-echo-gate.ts'
 import { jarCookieRidesToOrigin } from './broker-hop-cookies.ts'
 import { decodeCookieValue } from '../identity/cookie-ablation.ts'
@@ -465,7 +471,8 @@ const serverNamedFormField = (jar: SessionJar, url: URL): boolean =>
 
 /**
  * Body carrier of an unsafe submit: a urlencoded / structured multipart form field or a JSON key. A raw caller-encoded
- * multipart body is never rewritten (a real browser capture replays its own form verbatim).
+ * multipart body is never rewritten (a real browser capture replays its own form verbatim). The carrier is spliced into
+ * the staged bytes: everything the script wrote reaches the wire byte-identical.
  */
 function bindCsrfBody(
   hop: CsrfCarrierHop & { readonly jar: SessionJar },
@@ -480,30 +487,35 @@ function bindCsrfBody(
   const multipart = multipartForm && Boolean(multipartParts?.length)
   if (field === null && (ct.includes('application/x-www-form-urlencoded') || multipartForm))
     return { body: hop.body }
-  if (field !== null && (ct.includes('application/x-www-form-urlencoded') || multipart)) {
-    presented.push({ name: field.name, value: field.token.value })
-    const parts: BrokerMultipartPart[] = [...(multipartParts ?? [])]
-    const params = new URLSearchParams(!multipart && typeof hop.body === 'string' ? hop.body : '')
-    const supplied = new Set(multipart ? parts.map(p => p.name) : params.keys())
-    // A script-supplied field (even empty) stays verbatim; only an absent CSRF field is attached.
-    if (supplied.has(field.name)) return { body: hop.body }
+  if (field !== null && multipart) {
     const {
       name,
       token: { value },
     } = field
-    if (multipart) parts.push({ name, contentType: 'text/plain', content: value })
-    else params.append(name, value)
-    return { body: multipart ? reencodeMultipartBody(hop, parts) : params.toString() }
+    presented.push({ name, value })
+    const parts = multipartParts ?? []
+    // A script-supplied field (even empty) stays verbatim; only an absent CSRF field is attached.
+    if (parts.some(p => p.name === name)) return { body: hop.body }
+    const carrier: BrokerMultipartPart = { name, contentType: 'text/plain', content: value }
+    return { body: reencodeMultipartBody(hop, [...parts, carrier]) }
+  }
+  // Bytes that are not UTF-8 are no form / JSON text the binder can read: sent exactly as staged, unbound.
+  const text = wireBodyTextOf(hop.body)
+  if (text === null) return { body: hop.body }
+  if (field !== null && ct.includes('application/x-www-form-urlencoded')) {
+    presented.push({ name: field.name, value: field.token.value })
+    if (formFieldNames(text).has(field.name)) return { body: hop.body }
+    return {
+      body: wireBodyLike(hop.body, appendFormField(text, field.name, field.token.value)),
+    }
   }
   const name = jsonCarrierKeyOf(cfg, headerToken)
   if (ct.includes('application/json') && name !== null) {
     // An empty body becomes `{}`; a malformed or non-object JSON body is left untouched.
-    const parsed =
-      typeof hop.body === 'string' && hop.body ? safeJsonParse<unknown>(hop.body, null) : {}
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || name in parsed)
-      return { body: hop.body }
+    const bound = appendJsonMember(text, name, headerToken.value)
+    if (bound === null) return { body: hop.body }
     presented.push({ name, value: headerToken.value })
-    return { body: JSON.stringify({ ...parsed, [name]: headerToken.value }) }
+    return { body: wireBodyLike(hop.body, bound) }
   }
   return { body: hop.body }
 }
