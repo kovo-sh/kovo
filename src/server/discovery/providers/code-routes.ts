@@ -1,9 +1,9 @@
 /**
  * `code-routes` (Council 9 Wave 2A): Phase-0 projection of the repository's declared-spec `RouteGuardIR`.
  *
- * Thin hook over `extractDeclaredRouteIR` (`../route-ir/declared-spec-routes.ts`): projects the declared-spec
- * `RouteGuardIR` records (OpenAPI / Swagger documents) of the run's repository (the bounded declared-spec walk of the
- * repo root) onto the discovery surface — one `EndpointObservation` per HTTP / server-action operation (with its
+ * Thin hook over the ONE surface walk (`../surface-topology.ts`): projects the declared-spec
+ * `RouteGuardIR` records (OpenAPI / Swagger documents) of the run's repository (the declared documents of its
+ * topology walk) onto the discovery surface — one `EndpointObservation` per HTTP / server-action operation (with its
  * `file:line` anchor) and one `DiscoveredParamCandidate` per declared parameter slot. The declared-spec producer emits
  * HTTP operations only; GraphQL root operations (code-first servers included, via their emitted schema) reach the surface through the ONE SDL codec (`phase0/static-routes.ts`), each
  * anchored at its declaring field `file:line`, so this provider never re-projects them. Zero network.
@@ -14,7 +14,10 @@
  */
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { ParamLocation } from '../../../domain.ts'
+import { RepoRootUnreadableError } from '../repo-topology.ts'
 import { extractDeclaredRouteIR } from '../route-ir/declared-spec-routes.ts'
+import { DECLARED_SPEC_ROUTE_IR_BUDGET } from '../route-ir/walker.ts'
+import { buildSurfaceTopology } from '../surface-topology.ts'
 import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile } from '../route-ir/types.ts'
 import type { DiscoveredParamCandidate, EndpointObservation, Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 
@@ -90,12 +93,19 @@ function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult,
 
 /**
  * Declared-spec route IR of the whole repository source (every workspace unit stays in scope) projected onto the
- * approved origins. Black-box scans attach no repository and never call this.
+ * approved origins. Black-box scans attach no repository and never call this. An unreadable root is one cause-coded
+ * truncation (Phase-0 goes on without the repository), never a silently empty surface.
  */
 export function extractCodeRoutesDelta(source: CodeRoutesSource, origins: readonly string[], signal: AbortSignal): SurfaceDelta {
   if (signal.aborted) throw signal.reason ?? new DOMException('discovery aborted', 'AbortError')
-  const result = extractDeclaredRouteIR({ source: { kind: 'root', root: source.root }, signal })
-  return routeIRDelta(origins, result, CODE_ROUTES_PROVIDER_ID)
+  try {
+    return routeIRDelta(origins, buildSurfaceTopology(source.root, signal).openapiRoutes, CODE_ROUTES_PROVIDER_ID)
+  } catch (err) {
+    if (!(err instanceof RepoRootUnreadableError)) throw err
+    const limit = DECLARED_SPEC_ROUTE_IR_BUDGET.maxFiles
+    const unreadable = { providerId: CODE_ROUTES_PROVIDER_ID, budget: 'maxFiles', limit, dropped: 1, reason: `unreadable:${err.code}` }
+    return { endpoints: [], params: [], truncations: [unreadable] }
+  }
 }
 
 /**

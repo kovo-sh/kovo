@@ -29,11 +29,10 @@ import type {
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
 import type { RepoTopologyTelemetry } from '../discovery/repo-topology.ts'
+import { buildSurfaceTopology, type SurfaceTopology } from '../discovery/surface-topology.ts'
 import {
-  buildSurfaceTopology,
   SURFACE_TOPOLOGY_DOCS,
   writeSurfaceTopologyDocs,
-  type SurfaceTopology,
 } from '../engine/coding-swarm/seam-surface.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
 
@@ -156,7 +155,7 @@ export async function projectCodingSurface(
     filesWritten.push(name)
   }
   // ONE repo walk (unreadable root throws): topology docs + advisory declared-spec routes from its file list.
-  const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir)
+  const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir, null)
   if (topology) {
     writeSurfaceTopologyDocs(topology, input.outDir, row => redactJsonValue(row, secrets))
     filesWritten.push(...SURFACE_TOPOLOGY_DOCS)

@@ -3,7 +3,15 @@
  * `ReportBody.coverageSummary` (`reports.body` JSON, zero schema migrations). It reports what the run actually
  * inspected and settled — routes/modules, obligation outcomes by class, settlement tier, stop reason and a black-box
  * Good-Turing coverage estimate — and never a composite score.
+ *
+ * Versioned: `RunCoverageSummaryV1 | RunCoverageSummaryV2`, told apart by `schemaVersion`. `readRunCoverageSummary` is
+ * the one reader of persisted bodies and refuses a summary that breaks an integrity invariant:
+ *   1. every count is a safe integer;          2. no count is negative;
+ *   3. observed <= known in every stratum;     4. the stored completeness flag equals the one its counts derive;
+ *   5. stratum labels are distinct.
  */
+
+import { assertNever } from './run-status.ts'
 
 /** Settled obligation outcome classes plus `open` (unsettled frontier work). */
 export const RUN_COVERAGE_OUTCOME_CLASSES = [
@@ -19,10 +27,14 @@ export type RunCoverageOutcomeClass = (typeof RUN_COVERAGE_OUTCOME_CLASSES)[numb
 /** Settlement tier attested by the settling stage: 0 static, 1 deterministic runtime, 2 agentic. */
 export type RunCoverageSettlementTier = 0 | 1 | 2
 
+/** Record kind of a durable frontier row: obligation `lead`s, retained `observation`s, `meta` resume checkpoints. */
+export const FRONTIER_LANES = ['lead', 'observation', 'meta'] as const
+export type FrontierLane = (typeof FRONTIER_LANES)[number]
+
 /** One open frontier obligation, saved so a resumed run can hydrate it without re-probing settled work. */
 export interface RunCoverageOpenObligation {
   readonly itemKey: string
-  readonly lane: string
+  readonly lane: FrontierLane
   readonly origin: string
   readonly classSig: string
   readonly status: string
@@ -33,12 +45,8 @@ export interface RunCoverageOpenObligation {
   readonly attempts: number
 }
 
-export interface RunCoverageSummary {
-  readonly schemaVersion: 1
-  /** Known Phase-0 routes, and those with at least one recorded live exchange. */
-  readonly routes: { readonly known: number; readonly inspected: number }
-  /** White-box declaring modules (route IR source files), and those with at least one inspected route. */
-  readonly modules: { readonly known: number; readonly inspected: number }
+/** What both versions record about the run's obligations and its stop. */
+interface RunCoverageSettlement {
   /** Settled frontier obligations per attested tier; settled rows without an attested tier stay `unattributed`. */
   readonly settledByTier: {
     readonly tier0: number
@@ -50,85 +58,249 @@ export interface RunCoverageSummary {
   readonly stopReason: string
   /** Good-Turing sample coverage `1 - f1/n` over black-box operation observations; `null` when nothing was observed. */
   readonly gtC: number | null
-  readonly hasUninspectedModules: boolean
-  /** Open obligations at close, for `--resume-run` hydration (stripped from portable exports). */
+  /** Open obligations at close, for `--resume-run` hydration (never in a `PortableCoverageSummary`). */
   readonly openFrontierSnapshot?: readonly RunCoverageOpenObligation[]
 }
 
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+export interface RunCoverageSummaryV1 extends RunCoverageSettlement {
+  readonly schemaVersion: 1
+  /** Known Phase-0 routes, and those with at least one recorded live exchange. */
+  readonly routes: { readonly known: number; readonly inspected: number }
+  /** White-box declaring modules (route IR source files), and those with at least one inspected route. */
+  readonly modules: { readonly known: number; readonly inspected: number }
+  readonly hasUninspectedModules: boolean
+}
+
+/** What a stratum counts; closed, so a portable summary can never carry a route, file or host name as a label. */
+export const RUN_COVERAGE_STRATUM_LABELS = ['routes', 'modules'] as const
+export type RunCoverageStratumLabel = (typeof RUN_COVERAGE_STRATUM_LABELS)[number]
+
+export interface RunCoverageStratum {
+  readonly label: RunCoverageStratumLabel
+  readonly known: number
+  readonly observed: number
+}
+
+export interface RunCoverageSummaryV2 extends RunCoverageSettlement {
+  readonly schemaVersion: 2
+  readonly strata: readonly RunCoverageStratum[]
+  /** `coverageStrataComplete(strata)`: stored for readers, recomputed on every read. */
+  readonly complete: boolean
+}
+
+export type RunCoverageSummary = RunCoverageSummaryV1 | RunCoverageSummaryV2
+
+/** Why a persisted summary was refused: an unreadable shape, or the integrity invariant it breaks. */
+export type CoverageSummaryViolation =
+  | 'unsupported_version'
+  | 'malformed'
+  | 'unsafe_count'
+  | 'negative_count'
+  | 'observed_exceeds_known'
+  | 'completeness_mismatch'
+  | 'duplicate_label'
+
+export type CoverageSummaryRead =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'invalid'; readonly violation: CoverageSummaryViolation }
+  | { readonly kind: 'valid'; readonly summary: RunCoverageSummary }
+
+/** Every stratum fully observed; a summary that measured nothing is never complete. */
+export function coverageStrataComplete(strata: readonly RunCoverageStratum[]): boolean {
+  return strata.length > 0 && strata.every(s => s.observed === s.known)
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
+const memberOf = <const T extends string>(members: readonly T[], v: unknown): T | undefined =>
+  members.find(m => m === v)
 
-function isOpenObligation(v: unknown): v is RunCoverageOpenObligation {
-  if (!isRecord(v)) return false
-  const strings = ['itemKey', 'lane', 'origin', 'classSig', 'status', 'tieKey'] as const
-  return (
-    strings.every(k => typeof v[k] === 'string') &&
-    isCount(v.attempts) &&
-    isRecord(v.features) &&
-    (v.payloadJson === null || typeof v.payloadJson === 'string')
-  )
+/** Carries the violation out of the nested field readers; never leaves `readRunCoverageSummary`. */
+class Refusal extends Error {
+  readonly violation: CoverageSummaryViolation
+  constructor(violation: CoverageSummaryViolation) {
+    super(violation)
+    this.violation = violation
+  }
+}
+function refuse(violation: CoverageSummaryViolation): never {
+  throw new Refusal(violation)
+}
+
+function recordOf(v: unknown): Record<string, unknown> {
+  return isRecord(v) ? v : refuse('malformed')
+}
+function textOf(v: unknown): string {
+  return typeof v === 'string' ? v : refuse('malformed')
+}
+function countOf(v: unknown): number {
+  if (typeof v !== 'number') return refuse('malformed')
+  if (!Number.isSafeInteger(v)) return refuse('unsafe_count')
+  return v < 0 ? refuse('negative_count') : v
+}
+function observedWithin(known: number, observed: number): void {
+  if (observed > known) refuse('observed_exceeds_known')
+}
+
+function readInspected(v: unknown): { known: number; inspected: number } {
+  const pair = recordOf(v)
+  const known = countOf(pair.known)
+  const inspected = countOf(pair.inspected)
+  observedWithin(known, inspected)
+  return { known, inspected }
+}
+
+function readStrata(v: unknown): RunCoverageStratum[] {
+  if (!Array.isArray(v)) return refuse('malformed')
+  const strata = v.map((raw: unknown): RunCoverageStratum => {
+    const row = recordOf(raw)
+    const label = memberOf(RUN_COVERAGE_STRATUM_LABELS, row.label) ?? refuse('malformed')
+    const known = countOf(row.known)
+    const observed = countOf(row.observed)
+    observedWithin(known, observed)
+    return { label, known, observed }
+  })
+  if (new Set(strata.map(s => s.label)).size !== strata.length) refuse('duplicate_label')
+  return strata
+}
+
+function readFeatures(v: unknown): RunCoverageOpenObligation['features'] {
+  const out: Record<string, string | number | boolean> = {}
+  for (const [key, value] of Object.entries(recordOf(v))) {
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+      return refuse('malformed')
+    out[key] = value
+  }
+  return out
+}
+
+function readOpenObligation(v: unknown): RunCoverageOpenObligation {
+  const row = recordOf(v)
+  return {
+    itemKey: textOf(row.itemKey),
+    lane: memberOf(FRONTIER_LANES, row.lane) ?? refuse('malformed'),
+    origin: textOf(row.origin),
+    classSig: textOf(row.classSig),
+    status: textOf(row.status),
+    tieKey: textOf(row.tieKey),
+    features: readFeatures(row.features),
+    payloadJson: row.payloadJson === null ? null : textOf(row.payloadJson),
+    attempts: countOf(row.attempts),
+  }
+}
+
+function readGtC(v: unknown): number | null {
+  if (v === null) return null
+  return typeof v === 'number' && v >= 0 && v <= 1 ? v : refuse('malformed')
+}
+
+function readSettlement(s: Record<string, unknown>): RunCoverageSettlement {
+  const tiers = recordOf(s.settledByTier)
+  const counts = recordOf(s.outcomes)
+  const outcomes: Record<RunCoverageOutcomeClass, number> = { ...ZERO_OUTCOMES }
+  for (const k of RUN_COVERAGE_OUTCOME_CLASSES) outcomes[k] = countOf(counts[k])
+  const snapshot = s.openFrontierSnapshot
+  if (snapshot !== undefined && !Array.isArray(snapshot)) return refuse('malformed')
+  return {
+    settledByTier: {
+      tier0: countOf(tiers.tier0),
+      tier1: countOf(tiers.tier1),
+      tier2: countOf(tiers.tier2),
+      unattributed: countOf(tiers.unattributed),
+    },
+    outcomes,
+    stopReason: textOf(s.stopReason),
+    gtC: readGtC(s.gtC),
+    ...(snapshot !== undefined ? { openFrontierSnapshot: snapshot.map(readOpenObligation) } : {}),
+  }
+}
+
+function readVersioned(s: Record<string, unknown>): RunCoverageSummary {
+  switch (s.schemaVersion) {
+    case 1: {
+      const routes = readInspected(s.routes)
+      const modules = readInspected(s.modules)
+      const hasUninspectedModules = modules.inspected < modules.known
+      if (typeof s.hasUninspectedModules !== 'boolean') return refuse('malformed')
+      if (s.hasUninspectedModules !== hasUninspectedModules) return refuse('completeness_mismatch')
+      return { schemaVersion: 1, routes, modules, ...readSettlement(s), hasUninspectedModules }
+    }
+    case 2: {
+      const strata = readStrata(s.strata)
+      const complete = coverageStrataComplete(strata)
+      if (typeof s.complete !== 'boolean') return refuse('malformed')
+      if (s.complete !== complete) return refuse('completeness_mismatch')
+      return { schemaVersion: 2, strata, complete, ...readSettlement(s) }
+    }
+    default:
+      return refuse('unsupported_version')
+  }
 }
 
 /**
- * Read a persisted `coverageSummary` from a report body. Legacy reports (written before C39) carry none and yield
- * `null`; a malformed summary also yields `null` so a resumed run never hydrates from a corrupt snapshot.
+ * Read a persisted `coverageSummary` from a report body. Legacy reports (written before C39) carry none (`absent`); a
+ * summary that is malformed or breaks an invariant is `invalid`, so a resumed run never hydrates from a corrupt snapshot.
  */
-export function readRunCoverageSummary(body: unknown): RunCoverageSummary | null {
-  if (!isRecord(body) || !isRecord(body.coverageSummary)) return null
-  const s = body.coverageSummary
-  if (
-    s.schemaVersion !== 1 ||
-    typeof s.stopReason !== 'string' ||
-    typeof s.hasUninspectedModules !== 'boolean'
-  )
-    return null
-  const routes = readPair(s.routes)
-  const modules = readPair(s.modules)
-  const tiers = s.settledByTier
-  const outcomes = s.outcomes
-  if (!routes || !modules || !isRecord(tiers) || !isRecord(outcomes)) return null
-  const { tier0, tier1, tier2, unattributed } = tiers
-  if (!isCount(tier0) || !isCount(tier1) || !isCount(tier2) || !isCount(unattributed)) return null
-  const outcomeCounts: Partial<Record<RunCoverageOutcomeClass, number>> = {}
-  for (const k of RUN_COVERAGE_OUTCOME_CLASSES) {
-    const n = outcomes[k]
-    if (!isCount(n)) return null
-    outcomeCounts[k] = n
-  }
-  const gtC =
-    s.gtC === null
-      ? null
-      : typeof s.gtC === 'number' && s.gtC >= 0 && s.gtC <= 1
-        ? s.gtC
-        : undefined
-  if (gtC === undefined) return null
-  const snapshot = s.openFrontierSnapshot
-  const openFrontierSnapshot: RunCoverageOpenObligation[] = []
-  if (snapshot !== undefined) {
-    if (!Array.isArray(snapshot)) return null
-    for (const item of snapshot) {
-      if (!isOpenObligation(item)) return null
-      openFrontierSnapshot.push(item)
-    }
-  }
-  return {
-    schemaVersion: 1,
-    routes,
-    modules,
-    settledByTier: { tier0, tier1, tier2, unattributed },
-    outcomes: { ...ZERO_OUTCOMES, ...outcomeCounts },
-    stopReason: s.stopReason,
-    gtC,
-    hasUninspectedModules: s.hasUninspectedModules,
-    ...(snapshot !== undefined ? { openFrontierSnapshot } : {}),
+export function readRunCoverageSummary(body: unknown): CoverageSummaryRead {
+  if (!isRecord(body) || body.coverageSummary === undefined || body.coverageSummary === null)
+    return { kind: 'absent' }
+  try {
+    return { kind: 'valid', summary: readVersioned(recordOf(body.coverageSummary)) }
+  } catch (err) {
+    if (err instanceof Refusal) return { kind: 'invalid', violation: err.violation }
+    throw err
   }
 }
 
-function readPair(v: unknown): { known: number; inspected: number } | null {
-  return isRecord(v) && isCount(v.known) && isCount(v.inspected)
-    ? { known: v.known, inspected: v.inspected }
-    : null
+type PortableSettlement = Pick<
+  RunCoverageSettlement,
+  'settledByTier' | 'outcomes' | 'stopReason' | 'gtC'
+>
+/** The summary a signed bundle carries: an explicit field list, so a field added later stays home until listed here. */
+export type PortableCoverageSummary =
+  | (Pick<RunCoverageSummaryV1, 'schemaVersion' | 'routes' | 'modules' | 'hasUninspectedModules'> &
+      PortableSettlement)
+  | (Pick<RunCoverageSummaryV2, 'schemaVersion' | 'strata' | 'complete'> & PortableSettlement)
+
+/** Project a summary onto its portable field list (counts only; no open obligation, payload or item key). */
+export function portableCoverageSummary(s: RunCoverageSummary): PortableCoverageSummary {
+  const settlement: PortableSettlement = {
+    settledByTier: {
+      tier0: s.settledByTier.tier0,
+      tier1: s.settledByTier.tier1,
+      tier2: s.settledByTier.tier2,
+      unattributed: s.settledByTier.unattributed,
+    },
+    outcomes: {
+      confirmed: s.outcomes.confirmed,
+      enforced_control: s.outcomes.enforced_control,
+      not_applicable: s.outcomes.not_applicable,
+      blocked_missing_prereq: s.outcomes.blocked_missing_prereq,
+      transient_error: s.outcomes.transient_error,
+      open: s.outcomes.open,
+    },
+    stopReason: s.stopReason,
+    gtC: s.gtC,
+  }
+  switch (s.schemaVersion) {
+    case 1:
+      return {
+        schemaVersion: 1,
+        routes: { known: s.routes.known, inspected: s.routes.inspected },
+        modules: { known: s.modules.known, inspected: s.modules.inspected },
+        hasUninspectedModules: s.hasUninspectedModules,
+        ...settlement,
+      }
+    case 2:
+      return {
+        schemaVersion: 2,
+        strata: s.strata.map(({ label, known, observed }) => ({ label, known, observed })),
+        complete: s.complete,
+        ...settlement,
+      }
+    default:
+      return assertNever(s, 'run coverage summary version')
+  }
 }
 
 /** All-zero outcome tally (every class present, so readers never see a missing key). */

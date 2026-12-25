@@ -156,7 +156,7 @@ test('FrontierStore round-trips an item and rejects a corrupted column on get an
   const store = new FrontierStore({ db, runId: 'run' })
   const item = {
     itemKey: 'k',
-    lane: 'lead',
+    lane: 'lead' as const,
     origin: 'http://app.test',
     classSig: 'c',
     status: 'open',

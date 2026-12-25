@@ -8,7 +8,8 @@ import { extname, join } from 'node:path'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import { mintOperationKey } from '../../../protocol/operation-key.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
-import { buildRepoTopologyDigest } from '../../repo-topology.ts'
+import type { RepoTopologyDigest } from '../../repo-topology.ts'
+import { buildSurfaceTopology } from '../../surface-topology.ts'
 import { parseGraphqlSdlOperations } from '../../route-ir/graphql-sdl.ts'
 import { readRepoRegularFile } from './repo-files.ts'
 import type { StaticExtractedRoute } from './types.ts'
@@ -22,26 +23,36 @@ const SDL_EXTS: Readonly<Record<string, true>> = {
 export const isSdlSourcePath = (path: string): boolean =>
   Object.hasOwn(SDL_EXTS, extname(path).toLowerCase())
 
+/** The repo's GraphQL SDL documents, read from a topology walk's own file list (never a second walk). */
+export function readSdlDocuments(
+  repoRoot: string,
+  digest: RepoTopologyDigest,
+): { readonly documents: Array<{ rel: string; code: string }>; readonly unread: number } {
+  const documents: Array<{ rel: string; code: string }> = []
+  let unread = 0
+  for (const rel of digest.repoFiles.split('\n')) {
+    if (!isSdlSourcePath(rel)) continue
+    const code = readRepoRegularFile(join(repoRoot, rel), DECLARED_SPEC_MAX_FILE_BYTES)
+    if (code === null) unread += 1
+    else documents.push({ rel, code })
+  }
+  return { documents, unread }
+}
+
 /** GraphQL SDL documents from the static snapshot, or the ONE topology walk of `reposDir`; null when it is absent. */
 function collectSdlSourceEntries(
   reposDir: string,
   staticSnapshot?: StaticWorkspaceSnapshot,
 ): Array<{ rel: string; code: string }> | null {
-  const sourceEntries: Array<{ rel: string; code: string }> = []
   if (staticSnapshot) {
+    const sourceEntries: Array<{ rel: string; code: string }> = []
     for (const [rel, code] of staticSnapshot.sourceByPath.entries()) {
       if (isSdlSourcePath(rel)) sourceEntries.push({ rel, code })
     }
     return sourceEntries
   }
   if (!reposDir || !existsSync(reposDir)) return null
-  for (const rel of buildRepoTopologyDigest(reposDir).repoFiles.split('\n')) {
-    if (!isSdlSourcePath(rel)) continue
-    const code = readRepoRegularFile(join(reposDir, rel), DECLARED_SPEC_MAX_FILE_BYTES)
-    if (code === null) continue
-    sourceEntries.push({ rel, code })
-  }
-  return sourceEntries
+  return readSdlDocuments(reposDir, buildSurfaceTopology(reposDir, null).digest).documents
 }
 
 /**
