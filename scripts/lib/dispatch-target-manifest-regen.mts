@@ -13,8 +13,9 @@
  *   - Main (and `--promote-main`, whose landing is a main merge) is never touched: `strict-main`, no regen, no deferral.
  *   - A `fence: 'none'` row (the kernel manifest) whose generator gives no pass fails closed (`failed`).
  *   - A `fence: 'shrink-only'` row (a ratchet baseline) keeps the branch's copy when the generator refuses or its output
- *     grows over the pre-regen / target copy (ratchet-regen-fence.mts `ratchetRegenVerdict`): the gate judges it as
- *     before, so the regen only ever tightens it.
+ *     grows over the pre-regen / target copy beyond what the target TREE itself measures (ratchet-regen-fence.mts
+ *     `ratchetRegenVerdictOverBaseTree`, merge-train-manifest-conflict.mts `measureBaseTree`): the gate judges it as
+ *     before, so the regen never raises a key past the target tree's own measurement.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -28,12 +29,13 @@ import {
 import {
   type GeneratedJsonRegen,
   generatedJsonRegenCommands,
+  measureBaseTree,
   regenTriggeredBy,
   runGeneratedJsonRegen,
   trackedRegenRows,
 } from './merge-train-manifest-conflict.mts'
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
-import { ratchetRegenVerdict } from './ratchet-regen-fence.mts'
+import { ratchetRegenVerdictOverBaseTree } from './ratchet-regen-fence.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -107,10 +109,14 @@ function regenRow(
     return out.kind === 'passed' ? null : `${row.path}: generator ${out.kind}: ${out.detail}`
   if (out.kind !== 'passed') return keep(`generator ${out.kind}: ${out.detail}`)
   try {
-    const v = ratchetRegenVerdict(
+    const v = ratchetRegenVerdictOverBaseTree(
       readFileSync(file, 'utf8'),
       pre,
       blobAt(wt, target, row.path, i.env),
+      () =>
+        measureBaseTree({ repo: wt, rev: target, depsSource: wt }, row.path, i.env, bwt =>
+          runGeneratedJsonRegen(row, bwt, i.env, i.say),
+        ),
     )
     return v.kind === 'shrink-only' ? null : keep(`growth refused: ${v.growth.join(', ')}`)
   } catch (err) {
