@@ -867,7 +867,7 @@ export async function withPooledRuntime<R>(
     )
     try {
       const result = await use(rt, lease.origin, () => lease.traffic().served)
-      const reach = classifyReachability(lease.traffic(), [])
+      const reach = classifyReachability(lease.traffic())
       if (reach.kind !== 'reached') throw new InvalidMatrixCell('unreached', reach.reason)
       return result
     } finally {
