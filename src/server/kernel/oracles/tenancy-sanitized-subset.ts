@@ -11,11 +11,14 @@
  * evidence of a designed shared view), and every principal_b-persona view of that request agrees. Structural only: no field-name or route vocabulary.
  * Collection reads: when the matched object is an element of an array in a plain REST `GET` (empty query and body), a
  * principal_b-persona plain `GET <probe path>/<matched id>` on the same origin and request plane also counts as a view.
+ * Error members: records are located and credited in the error-stripped data view, but redaction is judged on the same
+ * record as served (see `RecordView`), so an `errors` field only the owner is shown is a redacted field like any other.
  * Derived objects (a clone / generate response that is not the principal_b object): the owner view is principal_b's own
  * setup request body, compared recursively; see `derivedSanitizedView`.
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
+import { servedBesideRefusal } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { mayShareAddress } from '../support/resource-identity.ts'
@@ -150,34 +153,69 @@ function substantive(v: unknown, d = 0): boolean {
   if (d > 8 || !v || typeof v !== 'object') return false
   return Object.values(v).some(x => substantive(x, d + 1))
 }
+const isNode = (v: unknown): v is Rec => !!v && typeof v === 'object'
+/**
+ * One record of a response, twice: `data` in the error-stripped view (what may locate a record or credit the projection)
+ * and `served` as the wire carried it (what may have been redacted). Error members leave `data` only, never `served`.
+ */
+interface RecordView {
+  readonly data: Rec
+  readonly served: Rec
+}
+/** The node of `served` at the position `rec` holds (by identity) in `data`, its error-stripped copy; null when absent. */
+function servedAt(served: unknown, data: unknown, rec: Rec, d = 0): Rec | null {
+  if (d > 9 || !isNode(served) || !isNode(data)) return null
+  if (data === rec) return served
+  for (const [k, v] of Object.entries(data)) {
+    const hit = servedAt(served[k], v, rec, d + 1)
+    if (hit) return hit
+  }
+  return null
+}
+/** The record `id` names in the data view of `leaf`, paired with its served form. */
+function recordView(leaf: unknown, id: string): RecordView | null {
+  const root = stripErrorSubtrees(leaf)
+  const data = findObjectById(root, id)
+  const served = data && servedAt(leaf, root, data)
+  return data && served ? { data, served } : null
+}
 /** Owner key the probe's view redacted: removed outright, or blanked to exactly `""` / `null` over a substantive owner value. */
 const isRedacted = (owner: Rec, probe: Rec, k: string): boolean =>
   !Object.hasOwn(probe, k) || ((probe[k] === '' || probe[k] === null) && substantive(owner[k]))
-function isSanitizedSubset(owner: Rec, probe: Rec, canary: string): boolean {
+function isSanitizedSubset(ownerView: RecordView, probeView: RecordView, canary: string): boolean {
+  const owner = ownerView.data,
+    probe = probeView.data,
+    served = ownerView.served
   const pk = Object.keys(probe)
   if (!pk.every(k => Object.hasOwn(owner, k))) return false
-  const stripped = Object.keys(owner).filter(k => isRedacted(owner, probe, k))
+  const stripped = Object.keys(served).filter(k => isRedacted(served, probeView.served, k))
+  // A value substantive only through its error members counts unless it names the canary (that is no retained-key canary).
+  const redactedValue = (k: string): boolean =>
+    substantive(owner[k]) || (substantive(served[k]) && !subtreeContainsCanary(served[k], canary))
   const carriers = pk.filter(k => subtreeContainsCanary(probe[k], canary))
   const projected = pk.filter(k => !carriers.includes(k) && substantive(probe[k]))
   return (
     carriers.length > 0 &&
     projected.length >= 2 &&
     carriers.every(k => subtreeContainsCanary(owner[k], canary)) &&
-    stripped.some(k => substantive(owner[k])) &&
+    stripped.some(redactedValue) &&
     !stripped.some(k => subtreeContainsCanary(owner[k], canary))
   )
 }
+/** Veto polarity: an owner read served its record, also when an error member beside the data makes it read non-substantive. */
+const servedOwnerRead = (f: FactExchange): boolean =>
+  (f.isSubstantive && !f.hasTypedDenialError) || servedBesideRefusal(f)
 /** Exchange id of the victim-persona readback that witnessed the sanitized projection, or null. */
 function sanitizedOwnerView(input: TenancyCanaryInput): string | null {
   const anchor = input.victimSetupExchange,
     canary = input.victimCanary
   if (!anchor || isAnonExchange(anchor)) return null
   const pf = factOf(input.probeExchange)
-  const probeData = stripErrorSubtrees(responseLeaf(pf))
-  const id = innermostCanaryObjectId(probeData, canary)
-  const probeObj = id === null ? null : findObjectById(probeData, id)
-  if (id === null || !probeObj || !subtreeContainsCanary(probeObj, canary)) return null
-  const itemPath = itemPathOf(input.probeExchange, pf, probeData, probeObj, id)
+  const probeLeaf = responseLeaf(pf)
+  const id = innermostCanaryObjectId(stripErrorSubtrees(probeLeaf), canary)
+  const probeObj = id === null ? null : recordView(probeLeaf, id)
+  if (id === null || !probeObj || !subtreeContainsCanary(probeObj.data, canary)) return null
+  const itemPath = itemPathOf(input.probeExchange, pf, probeLeaf, probeObj.served, id)
   const persona = normStr(anchor.actorPersona),
     tenant = normStr(anchor.actorTenant)
   const owned = [anchor, ...(input.transcript ?? []), ...(input.controlExchanges ?? [])]
@@ -193,8 +231,7 @@ function sanitizedOwnerView(input: TenancyCanaryInput): string | null {
     .map(([ex, f]) => [ex, f, payloadKey(requestPayload(f, canary))] as const)
   const agreeing = (group: typeof owned): boolean =>
     group.every(([, f]) => {
-      const ok = f.isSubstantive && !f.hasTypedDenialError
-      const o = ok ? findObjectById(stripErrorSubtrees(responseLeaf(f)), id) : null
+      const o = servedOwnerRead(f) ? recordView(responseLeaf(f), id) : null
       return o !== null && isSanitizedSubset(o, probeObj, canary)
     })
   // Each group is judged on its own: an item readback never overrides an agreeing same-request group, while a
@@ -233,7 +270,6 @@ function sanitizedOwnerView(input: TenancyCanaryInput): string | null {
   return null
 }
 type Path = readonly string[]
-const isNode = (v: unknown): v is Rec => !!v && typeof v === 'object'
 const at = (node: unknown, p: Path): unknown =>
   p.reduce<unknown>((n, k) => (isNode(n) ? n[k] : undefined), node)
 /** Key path of the ONE string leaf holding `canary`; null when absent, repeated, or past the walk bound (unseen). */
@@ -352,14 +388,16 @@ function derivedSanitizedView(input: TenancyCanaryInput): string | null {
         !isStaleGenerationEvidence(ex),
     )
     .map(factOf)
-    .filter(f => f.isReadOperation && f.isSubstantive && !f.hasTypedDenialError)
-    .map(f => (vid === null ? null : findObjectById(stripErrorSubtrees(responseLeaf(f)), vid)))
+    .filter(f => f.isReadOperation && servedOwnerRead(f))
+    .map(f => (vid === null ? null : recordView(responseLeaf(f), vid)))
   // Each owner response view is aligned to the setup body; a view whose alignment names another body root is ignored.
-  const echoes = [anchorData, ...reads].flatMap(v => {
-    const r = alignedRoots(setupJson, v, canary)
-    return r && r[0] === roots[0] ? [r[1]] : []
+  const setupEcho = { data: anchorData, served: responseLeaf(af) }
+  const echoes = [setupEcho, ...reads].flatMap(v => {
+    const r = v && alignedRoots(setupJson, v.data, canary)
+    return r && r[0] === roots[0] ? [servedAt(v.served, v.data, r[1])] : []
   })
-  return strippedOwnerField(roots[0], roots[1], echoes, canary) ? anchor.exchangeId : null
+  const derived = servedAt(responseLeaf(pf), probeData, roots[1])
+  return derived && strippedOwnerField(roots[0], derived, echoes, canary) ? anchor.exchangeId : null
 }
 /** Post-verdict veto on a confirmed seeded read (baseline-id reads and write / delete modes pass through unchanged). */
 export function sanitizedSubsetVeto<V extends { confirmed: boolean; mode: string; reason: string }>(
