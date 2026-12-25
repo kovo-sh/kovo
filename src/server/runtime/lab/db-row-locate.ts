@@ -7,15 +7,15 @@
  *   - `locateOwnedRowKeys`: the rows of one table a persona's live anchors reach through declared FKs, the candidates its
  *     live custody walk (`lab-db-seed-adoption-fk-walk.ts`) can prove, however many (a composite-key row by its
  *     `compositeRowPk`). It proves nothing: the caller captures the ones it claims.
- *   - `scanGrantRowsOf`: every row of every database, for the caller to reduce host-side before anything is signed.
+ *   - `scanGrantRowsOf`: every row of every table (keyed or not) of every database, for the caller to reduce host-side before anything is signed.
  * Never throws (a typed refusal; an aborted read is `read_aborted`) and never branches on a table or column name.
  */
-import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph, DbTableSchema } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import type { CreatePlant } from './db-row-create-scan.ts'
 import {
-  captureDbScopeSnapshot,
+  readTableRows,
   type AddressedRowLocation,
   type DbLocateFailure,
   type DbRowRead,
@@ -102,8 +102,9 @@ export async function locateAddressedRow(
 }
 
 /**
- * Every row of every one of `plants`, host-side only (module doc). A row (or omitted table) of a database other than
- * `home` carries that database's index in its table name, so two databases' rows never share one key.
+ * Every row of every one of `plants`, host-side only (module doc). No table is left out: one declaring no primary key may
+ * hold a grant too, its rows keyed by their whole cell tuple (`readTableRows`). A row of a database other than `home`
+ * carries that database's index in its table name, so two databases' rows never share one key.
  */
 export async function scanGrantRowsOf(
   plants: readonly CreatePlant[],
@@ -113,19 +114,16 @@ export async function scanGrantRowsOf(
   const scans = await Promise.all(
     plants.map(async p => ({
       at: p.plantIndex,
-      read: (await captureDbScopeSnapshot(p.plant, p.graph, signal)).capture,
+      read: await readTableRows(p.plant, p.graph, [...p.graph.tables.keys()], signal),
     })),
   )
   const rows: DbRowObservation[] = []
-  const omittedTables: DbOmittedTable[] = []
   for (const { at, read } of scans) {
     if (read.kind !== 'complete') return read
-    const placed = <T extends { readonly table: string }>(r: T): T =>
-      at === home ? r : { ...r, table: JSON.stringify(['lab_db', at, r.table]) }
-    for (const r of read.rows) rows.push(placed(r))
-    omittedTables.push(...read.omittedTables.map(placed))
+    for (const r of read.rows)
+      rows.push(at === home ? r : { ...r, table: JSON.stringify(['lab_db', at, r.table]) })
   }
-  return { kind: 'complete', rows, links: [], omittedTables }
+  return { kind: 'complete', rows, links: [], omittedTables: [] }
 }
 
 /** One declared FK `from` of table `via`, walked from the row it references to the rows of `via` holding it. */

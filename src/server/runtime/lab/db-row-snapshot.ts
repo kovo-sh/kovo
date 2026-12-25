@@ -358,54 +358,36 @@ export async function captureDbRowSnapshot(
 }
 
 /**
- * KU-3: the whole-scope read of a credential-free create's row-insert bracket (`prove-db-insert-bracket.ts`): EVERY row
- * of every keyed table of `graph`, each cell typed by the engine catalog's `DbValueClass` (never a column name),
- * sorted by `(table, pk)`. AUDIT20 PR3: a composite-key table is in scope, its rows keyed by `compositeRowPk`; a table
- * declaring no primary key has no row key, so it is outside the scope and named in `omittedTables`
- * (`no_primary_key`), the same in every read of one catalog. Row custody is not classified (no persona plane is
- * read): every row is `owner_identity_unresolved`; the insert stage never reads custody. A null or repeated key is
- * refused.
- * Never throws (a `refused` capture naming the read error; an aborted read is `truncated`).
+ * Every row of `tables` in one snapshot, each cell typed by the engine catalog's `DbValueClass` (never a column name),
+ * keyed by `readRowKey` and sorted by `(table, pk)`. A table declaring no primary key is keyed by its whole cell tuple:
+ * its identical rows are one observation (a copy carries no cell the first does not). A null or repeated declared key is
+ * refused. Row custody is not classified (no persona plane is read): every row is `owner_identity_unresolved`.
+ * Never throws (a `refused` read naming the error; an aborted read is `truncated`).
  */
-export async function captureDbScopeSnapshot(
+export async function readTableRows(
   plant: DbPlant,
   graph: DbSchemaGraph,
+  tables: readonly string[],
   signal: AbortSignal,
-): Promise<DbSnapshotReadOutcome> {
-  const keyedTable = (t: string): boolean => graph.tables.get(t)!.primaryKey.length !== 0
-  const tables = [...graph.tables.keys()].filter(keyedTable).sort(byText)
-  const omittedTables = [...graph.tables.keys()]
-    .filter(t => !keyedTable(t))
-    .sort(byText)
-    .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' }))
-  const catalogDigest = catalogDigestOf(graph, tables)
-  const outcome = (capture: DbRowRead): DbSnapshotReadOutcome => ({
-    catalogDigest,
-    tables,
-    ownershipDigest: '',
-    capture,
-    ownerProofs: new Map(),
-    unresolvedParties: [],
-  })
+): Promise<DbRowRead> {
   const scans: { table: string; columns: [string, ...string[]] }[] = []
   for (const table of tables) {
     const [first, ...rest] = [...graph.tables.get(table)!.columns.keys()].sort(byText)
-    if (first === undefined) return outcome({ kind: 'refused', reason: `no_columns:${table}` })
+    if (first === undefined) return { kind: 'refused', reason: `no_columns:${table}` }
     scans.push({ table, columns: [first, ...rest] })
   }
   try {
     const outs = await plant.readSnapshot(signal, view => view.scanRows(scans, signal))
-    if (outs.length !== scans.length) return outcome({ kind: 'truncated', cause: 'count_mismatch' })
+    if (outs.length !== scans.length) return { kind: 'truncated', cause: 'count_mismatch' }
     const rows: DbRowObservation[] = []
     for (const [i, scan] of scans.entries()) {
       const out = outs[i]!
-      if (out.kind === 'refused')
-        return outcome({ kind: 'refused', reason: `${out.reason}:${scan.table}` })
+      if (out.kind === 'refused') return { kind: 'refused', reason: `${out.reason}:${scan.table}` }
       const schema = graph.tables.get(scan.table)!
       for (const values of out.rows) {
         const pk = readRowKey(graph, scan.table, scan.columns, values)
         if (pk === null || values.length !== scan.columns.length)
-          return outcome({ kind: 'refused', reason: `row_unkeyed:${scan.table}` })
+          return { kind: 'refused', reason: `row_unkeyed:${scan.table}` }
         const ref = { table: scan.table, pk }
         rows.push(
           observeRow(schema, ref, scan.columns, values, { kind: 'owner_identity_unresolved' }),
@@ -413,12 +395,43 @@ export async function captureDbScopeSnapshot(
       }
     }
     rows.sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
-    if (rows.some((r, i) => i > 0 && r.table === rows[i - 1]!.table && r.pk === rows[i - 1]!.pk))
-      return outcome({ kind: 'refused', reason: 'key_not_unique' })
-    return outcome({ kind: 'complete', rows, links: [], omittedTables })
+    const repeats = (r: DbRowObservation, i: number): boolean =>
+      i > 0 && r.table === rows[i - 1]!.table && r.pk === rows[i - 1]!.pk
+    if (rows.some((r, i) => repeats(r, i) && graph.tables.get(r.table)!.primaryKey.length !== 0))
+      return { kind: 'refused', reason: 'key_not_unique' }
+    const distinct = rows.filter((r, i) => !repeats(r, i))
+    return { kind: 'complete', rows: distinct, links: [], omittedTables: [] }
   } catch (err) {
-    if (signal.aborted) return outcome({ kind: 'truncated', cause: 'read_aborted' })
-    return outcome({ kind: 'refused', reason: `read_failed: ${errText(err)}` })
+    if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
+    return { kind: 'refused', reason: `read_failed: ${errText(err)}` }
+  }
+}
+
+/**
+ * KU-3: the whole-scope read of a credential-free create's row-insert bracket (`prove-db-insert-bracket.ts`): every row
+ * of every keyed table of `graph` (`readTableRows`), composite keys included. A table declaring no primary key cannot
+ * name the ONE inserted row (a second identical row shows no diff), so it is outside the scope and named in
+ * `omittedTables` (`no_primary_key`), the same in every read of one catalog.
+ */
+export async function captureDbScopeSnapshot(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  signal: AbortSignal,
+): Promise<DbSnapshotReadOutcome> {
+  const keyedTable = (t: string): boolean => graph.tables.get(t)!.primaryKey.length !== 0
+  const all = [...graph.tables.keys()].sort(byText)
+  const tables = all.filter(keyedTable)
+  const omittedTables = all
+    .filter(t => !keyedTable(t))
+    .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' }))
+  const read = await readTableRows(plant, graph, tables, signal)
+  return {
+    catalogDigest: catalogDigestOf(graph, tables),
+    tables,
+    ownershipDigest: '',
+    capture: read.kind === 'complete' ? { ...read, omittedTables } : read,
+    ownerProofs: new Map(),
+    unresolvedParties: [],
   }
 }
 
