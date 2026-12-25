@@ -1,0 +1,201 @@
+/**
+ * T23 (Rung 1, hermetic, `$0`, < 5s): open work stays in the Root's sight, and no review lane idles while a case can run.
+ *   (a) non-zero `unassigned_leads` / `idle_worker_slots` ride every footer delta, a zero is stated once;
+ *   (b) open leads split by the oracle they name;
+ *   (c) `anchored_dirs=<n>/<total>` counts git-tracked directories with a live code line, whatever they are called;
+ *   (d) the review pass argues an independent source case while a dependent one waits for its sealed review.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import {
+  anchoredDirShareOf,
+  readLiveSourceDirs,
+  renderAnchoredDirs,
+} from '../src/server/engine/coding-swarm/live-source-dirs.ts'
+import {
+  FRESH_ROOT_FOOTER,
+  openLeadSplitOf,
+  renderRootFooterDelta,
+  rootFooterSegments,
+  type RootFooterFacts,
+} from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { attorneyLaneOrder } from '../src/server/verify/policy-corroboration/attorney-lane-order.ts'
+import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { reviewedQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  g4OriginOf,
+  g4SnapshotOf,
+  loadG4Cases,
+  stageAppRepo,
+} from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+
+const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
+  budgetUsd: 10,
+  spendUsd: 0,
+  secondsLeft: null,
+  activeChildren: 0,
+  activeModes: { finder: 0, prover: 0 },
+  unassignedLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+  maxChildren: 2,
+  uncollectedReports: 0,
+  provesRun: { authz: 0, nonAuthz: 0 },
+  confirmed: { authz: 0, nonAuthz: 0 },
+  transportErrorUnresolved: 0,
+  rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+  forbidden: { forbidden: 0, sends: 0 },
+  personaExchanges: [],
+  authenticatedSends: [],
+  surfaceCollapse: '',
+  boardLeads: 0,
+  refusedWrites: 0,
+  anchoredDirs: { anchored: 0, total: 0 },
+  surface: EMPTY_TALLY,
+  routeCoverageFile: null,
+  ...over,
+})
+
+test('(a) open work rides every delta while non-zero; a zero is stated once', () => {
+  let state = FRESH_ROOT_FOOTER
+  const delta = (over: Partial<RootFooterFacts>): string => {
+    const next = renderRootFooterDelta(rootFooterSegments(facts(over)), state)
+    state = next.state
+    return next.text
+  }
+  const left = 'left=$10.00 (100%) / none'
+  const open = { unassignedLeads: { authz: 1, nonAuthz: 2, untagged: 3 } }
+  const lead = 'unassigned_leads=6 (authz=1 non_authz=2 untagged=3)'
+  assert.ok(delta(open).includes(` ${lead} idle_worker_slots=2 `))
+  for (let turn = 0; turn < 3; turn += 1)
+    assert.equal(delta(open), `${left} ${lead} idle_worker_slots=2`)
+  const busy = { activeChildren: 2 }
+  assert.equal(delta(busy), `${left} active_children=2 idle_worker_slots=0 unassigned_leads=none`)
+  assert.equal(delta(busy), left, 'zeros do not repeat')
+})
+
+test('(b) leads split by the oracle they name', () => {
+  assert.deepEqual(openLeadSplitOf(['cross_tenant_read', 'ssrf', null, null]), {
+    authz: 1,
+    nonAuthz: 1,
+    untagged: 2,
+  })
+})
+
+function checkout(t: TestContext, files: Readonly<Record<string, string>>): string {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-t23-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  return root
+}
+
+const git = (root: string, ...args: string[]) =>
+  execFileSync('git', ['-C', root, ...args], { stdio: 'ignore' })
+
+describe('(c) anchored_dirs=<n>/<total>', () => {
+  test('counts tracked directories with a live line, never by name', t => {
+    const root = checkout(t, {
+      'main.py': 'run()\n',
+      'vendor/pay.js': 'charge()\n',
+      'node_modules/own/a.js': 'own()\n',
+      'docs/guide.md': 'prose\n',
+      'empty/only.ts': '// a comment\n',
+    })
+    git(root, 'init', '-q')
+    git(root, 'add', '.')
+    mkdirSync(join(root, 'scratch'))
+    writeFileSync(join(root, 'scratch/untracked.js'), 'x()\n')
+    const live = readLiveSourceDirs(root, name => assert.fail(name))
+    assert.ok(live.kind === 'listed')
+    assert.deepEqual([...live.dirs].sort(), ['./', 'node_modules/own/', 'vendor/'])
+    const share = anchoredDirShareOf(['docs/', 'scratch/', 'vendor/'], live)
+    assert.equal(renderAnchoredDirs(share), 'anchored_dirs=1/3')
+  })
+
+  test('a checkout git cannot list reads unknown, and is counted', t => {
+    const counters: string[] = []
+    const plain = readLiveSourceDirs(checkout(t, { 'a.js': 'a()\n' }), n => void counters.push(n))
+    const fresh = checkout(t, { 'a.js': 'a()\n' })
+    git(fresh, 'init', '-q')
+    const unborn = readLiveSourceDirs(fresh, n => void counters.push(n))
+    for (const live of [plain, unborn])
+      assert.equal(renderAnchoredDirs(anchoredDirShareOf(['./'], live)), 'anchored_dirs=1/unknown')
+    assert.deepEqual(counters, [
+      'root.live_source_dirs.git_unreadable',
+      'root.live_source_dirs.nothing_tracked',
+    ])
+  })
+})
+
+describe('(d) review lane order', () => {
+  test('[...sealed, ...independent, ...dependent], each group in its given order', () => {
+    const at = (path: string) => ({ origin: 'http://app-a.test', operationKey: `GET ${path}` })
+    const sealed = [{ lead: at('/a'), question: reviewedQuestionOf('bola') }]
+    const source = (path: string, vulnClass = 'bola') => ({
+      case: { subject: at(path), vulnClass },
+    })
+    const [dep1, free1, dep2, free2] = [source('/a'), source('/b'), source('/a'), source('/c')]
+    const otherQuestion = source('/a', 'ssrf')
+    assert.deepEqual(attorneyLaneOrder(sealed, [dep1, free1, dep2, otherQuestion, free2]), [
+      ...sealed,
+      ...[free1, otherQuestion, free2],
+      ...[dep1, dep2],
+    ])
+  })
+
+  test('the pass argues the independent source case while the sealed review is still open', async t => {
+    const cases = loadG4Cases()
+    const caseOf = (id: string) => cases.find(c => c.id === id)!
+    const own = caseOf('catalog-address-cross-tenant')
+    const other = caseOf('catalog-invoice-reassuring-comment')
+    const scratch = mkdtempSync(join(tmpdir(), 'kovo-t23-pass-'))
+    t.after(() => rmSync(scratch, { recursive: true, force: true }))
+    const leadFor = (item: typeof own, id: string) => {
+      const rows = [{ id: item.id, snapshot: g4SnapshotOf(item) }]
+      return { ...storedLeadOf('run', selectWireLeads({ rows, confirmed: [] }).leads[0]!), id }
+    }
+    const leads = [leadFor(own, 'sealed'), leadFor(own, 'dependent'), leadFor(other, 'independent')]
+    const argued: string[] = []
+    const independentArgued = Promise.withResolvers<void>()
+    const wall = AbortSignal.timeout(4_000)
+    const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
+      repo: await stageAppRepo(own.app, scratch),
+      leads,
+      snapshotOf: ({ id }) => {
+        const snapshot = g4SnapshotOf(id === 'independent' ? other : own)
+        return id === 'sealed' ? snapshot : servedOnlyCapsule(snapshot)
+      },
+      ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
+      source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(own.app)] },
+      attorney: {
+        spanClaims: SCRIPTED_SPAN_CLAIMS,
+        argue: async ({ leadId }) => {
+          argued.push(leadId)
+          // The sealed review ends only once the independent one ran: a lane idling on `dependent` hits the wall.
+          if (leadId === 'sealed') await independentArgued.promise
+          if (leadId === 'independent') independentArgued.resolve()
+          return { kind: 'failed', detail: 'the scripted reviewer declines' }
+        },
+      },
+      record: () => assert.fail('nothing convicts'),
+      ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 1 }, secrets: [] },
+      ...{ lanes: 2, signal: wall },
+    })
+    assert.deepEqual(argued, ['sealed', 'independent', 'dependent'])
+    assert.equal(summary.wallExhausted, 0)
+  })
+})

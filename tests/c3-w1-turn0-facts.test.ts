@@ -172,7 +172,7 @@ const ZERO: RootFooterFacts = {
   secondsLeft: 300,
   activeChildren: 0,
   activeModes: { finder: 0, prover: 0 },
-  unassignedLeads: 0,
+  unassignedLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   maxChildren: 3,
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
@@ -185,17 +185,17 @@ const ZERO: RootFooterFacts = {
   surfaceCollapse: '',
   boardLeads: 0,
   refusedWrites: 0,
-  anchoredDirs: 0,
+  anchoredDirs: { anchored: 0, total: 0 },
   surface: EMPTY_TALLY,
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
 
 describe('footer segments', () => {
-  test('raw counts render at zero; an unchanged delta is the runway alone', () => {
+  test('raw counts render at zero; an unchanged delta is the runway and the free slots', () => {
     const footer = renderRootFooter(ZERO)
     for (const seg of [
       'proves_run=0 (authz=0 non_authz=0)',
-      'anchored_dirs=0',
+      'anchored_dirs=0/0',
       'route_ledger=0d/0s',
       'unsent_operations=0',
       'live_routes=0',
@@ -207,7 +207,7 @@ describe('footer segments', () => {
     const { state } = renderRootFooterDelta(rootFooterSegments(ZERO), FRESH_ROOT_FOOTER)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(ZERO), state).text,
-      'left=$10.00 (100%) / 300s',
+      'left=$10.00 (100%) / 300s idle_worker_slots=3',
     )
   })
 

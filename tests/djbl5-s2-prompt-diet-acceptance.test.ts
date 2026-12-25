@@ -135,7 +135,7 @@ const fullFacts: RootFooterFacts = {
   secondsLeft: 300,
   activeChildren: 2,
   activeModes: { finder: 1, prover: 1 },
-  unassignedLeads: 1,
+  unassignedLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
   maxChildren: 4,
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
@@ -151,7 +151,7 @@ const fullFacts: RootFooterFacts = {
   surfaceCollapse: ' target_surface_collapsed=2 after="POST /x" by=alice seq=4 paths=/a,/b',
   boardLeads: 2,
   refusedWrites: 3,
-  anchoredDirs: 1,
+  anchoredDirs: { anchored: 1, total: 2 },
   surface: {
     discovered: 3,
     wireSent: 2,
@@ -181,18 +181,22 @@ describe('typed Root footer legend + delta footer', () => {
     const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // Spend moved (left only) and nothing else: the delta is the runway alone.
+    // Spend moved (left only) and nothing else: the delta is the runway and the standing open work.
+    const openLead = 'unassigned_leads=1 (authz=1 non_authz=0 untagged=0)'
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
-      spent.slice(0, spent.indexOf(' active_children=')),
+      `${spent.slice(0, spent.indexOf(' active_children='))} ${openLead} idle_worker_slots=2`,
     )
     const changed = renderRootFooterDelta(
       rootFooterSegments({ ...fullFacts, activeChildren: 3, boardLeads: 0 }),
       first.state,
     )
-    assert.equal(changed.text, `${left} active_children=3 idle_worker_slots=1 board_leads=none`)
+    assert.equal(
+      changed.text,
+      `${left} active_children=3 ${openLead} idle_worker_slots=1 board_leads=none`,
+    )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER).text,

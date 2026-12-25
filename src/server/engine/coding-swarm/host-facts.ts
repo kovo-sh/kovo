@@ -39,7 +39,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_children: 'running sub-workers',
   active_finders: 'running finders',
   active_provers: 'running provers',
-  unassigned_leads: 'unclaimed, unsettled leads',
+  unassigned_leads: 'unclaimed, unsettled leads (untagged: names no oracle)',
   idle_worker_slots: 'free sub-worker slots',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'reports wait_for_workers has not delivered',
@@ -53,7 +53,9 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
   board_leads: 'kovo-board lead notes posted',
   refused_writes: 'refused shared-explore writes no isolated round has sent',
-  anchored_dirs: 'source directories a verified file:line names (kovo-board route, lead --at)',
+  anchored_dirs:
+    'source directories a verified file:line names (kovo-board route, lead --at) / git-tracked directories with ' +
+    'live code',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',
@@ -75,8 +77,9 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: the first carries every fact, later ones only left and changed ' +
-    'facts (one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, non-zero ' +
+    'unassigned_leads and idle_worker_slots, and changed facts ' +
+    '(one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )
 }

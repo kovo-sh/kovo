@@ -29,9 +29,9 @@
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
  *     (never a prefix rewrite). `unassigned_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither
- *     claimed nor settled; never forces a spawn). A prover spawned on a lead holds its claim from the spawn on, and
- *     every prover pulls further open leads itself (`BoardLeadLifecycle.claimForSpawn`); a Root with no sub-worker
- *     claims and settles them itself, and reads the run's unread source directories (`unreadDirCoverage`).
+ *     claimed nor settled; never forces a spawn) and rides every delta while non-zero, as `idle_worker_slots` does.
+ *     A prover spawned on a lead holds its claim from the spawn on, and every prover pulls further open leads itself (`BoardLeadLifecycle.claimForSpawn`); a Root with no sub-worker
+ *     claims and settles them itself.
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
 import {

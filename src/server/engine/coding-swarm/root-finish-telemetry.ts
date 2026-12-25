@@ -20,11 +20,13 @@ import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
+import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.ts'
+import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
@@ -43,6 +45,25 @@ export const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
 /** `N (authz=A non_authz=B)`: the raw footer rendering of one split tally. */
 export const renderSplit = (s: OracleClassSplit): string =>
   `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
+
+/** Open board leads by the oracle each one names, `untagged` when it names none. */
+export interface OpenLeadSplit extends OracleClassSplit {
+  readonly untagged: number
+}
+
+/** The split of the leads naming `oracles` (one entry per lead). */
+export function openLeadSplitOf(oracles: readonly (string | null)[]): OpenLeadSplit {
+  const tagged = oracles.filter(o => o !== null)
+  const nonAuthz = tagged.filter(isSwarmNonAuthzOracle).length
+  return { authz: tagged.length - nonAuthz, nonAuthz, untagged: oracles.length - tagged.length }
+}
+
+/** `unassigned_leads=N (authz=A non_authz=B untagged=C)`, elided (lossless) at zero. */
+function openLeadSegment(s: OpenLeadSplit): RootFooterSegment[] {
+  const total = splitTotal(s) + s.untagged
+  const text = `unassigned_leads=${total} (authz=${s.authz} non_authz=${s.nonAuthz} untagged=${s.untagged})`
+  return total === 0 ? [] : [{ key: 'unassigned_leads', text }]
+}
 
 /** Prove keys (`oracle` + `opId`, else `pathTemplate`) whose LATEST verdict is a transport failure (`http_error`). */
 export class ProveTransportErrorLedger {
@@ -150,8 +171,8 @@ export interface RootFooterFacts {
   readonly activeChildren: number
   /** The running sub-workers by mode (`active_finders`, `active_provers`). */
   readonly activeModes: WorkerModeCounts
-  /** Board leads in state `open`: not claimed, acquitted or confirmed (`unassigned_leads`; a raw count, never a gate). */
-  readonly unassignedLeads: number
+  /** Board leads in state `open`: not claimed, acquitted or confirmed (`unassigned_leads`; raw counts, never a gate). */
+  readonly unassignedLeads: OpenLeadSplit
   readonly maxChildren: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
   readonly uncollectedReports: number
@@ -168,8 +189,8 @@ export interface RootFooterFacts {
   readonly boardLeads: number
   /** Refused shared-explore writes still open (`refused_writes`). */
   readonly refusedWrites: number
-  /** Source directories a verified anchor names (`anchored_dirs`). */
-  readonly anchoredDirs: number
+  /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
+  readonly anchoredDirs: AnchoredDirShare
   /** Raw surface-ledger counts, `route_ledger` through `unanchored_sibling_files` (only the last is elided at zero). */
   readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
@@ -217,7 +238,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
  * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `active_provers`, `proves_run`,
- * `anchored_dirs` (`0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
+ * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
@@ -229,7 +250,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
     ...counted('active_finders', f.activeModes.finder),
     { key: 'active_provers', text: `active_provers=${f.activeModes.prover}` },
-    ...counted('unassigned_leads', f.unassignedLeads),
+    ...openLeadSegment(f.unassignedLeads),
     {
       key: 'idle_worker_slots',
       text: `idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)}`,
@@ -257,7 +278,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...spaced('target_surface_collapsed', f.surfaceCollapse),
     ...counted('board_leads', f.boardLeads),
     ...counted('refused_writes', f.refusedWrites),
-    { key: 'anchored_dirs', text: `anchored_dirs=${f.anchoredDirs}` },
+    { key: 'anchored_dirs', text: renderAnchoredDirs(f.anchoredDirs) },
     { key: 'route_ledger', text: renderRouteLedger(f.surface) },
     { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
     { key: 'live_routes', text: `live_routes=${f.surface.live}` },
@@ -282,13 +303,18 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
+/** Open work the Root can act on now (`unassigned_leads` is elided at zero): repeated on every delta until zero. */
+const standsOpen = ({ key, text }: RootFooterSegment): boolean =>
+  key === 'unassigned_leads' || (key === 'idle_worker_slots' && text !== 'idle_worker_slots=0')
+
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
 export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not.
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so does non-zero standing open
+ * work (`standsOpen`): a zero is stated once.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],
@@ -302,7 +328,7 @@ export function renderRootFooterDelta(
       continue
     }
     next.set(seg.key, seg.text)
-    if (state.prev.get(seg.key) !== seg.text) out.push(seg.text)
+    if (standsOpen(seg) || state.prev.get(seg.key) !== seg.text) out.push(seg.text)
   }
   for (const key of state.prev.keys()) if (!next.has(key)) out.push(`${key}=none`)
   return { text: out.join(' '), state: { prev: next } }
