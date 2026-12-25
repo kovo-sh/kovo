@@ -109,6 +109,8 @@ export interface CrossSiteWireRecorder {
   wireLog(): CrossSiteWireLog
   /** Every WebSocket Chromium opened on this page (`cross-site-ws-recorder.ts`), in creation order. */
   webSockets(): readonly CrossSiteWsRecord[]
+  /** The page is gone: settle every WebSocket still open on it. */
+  teardown(): void
   /** Wait for every started navigation, in-flight wire request and WebSocket handshake on this page to settle. */
   drain(signal: AbortSignal): Promise<void>
 }
@@ -483,5 +485,11 @@ export async function attachCrossSiteWireRecorder(
     omittedRequests > 0 || overflowed
       ? { kind: 'overflow', exchanges: exchanges(), omitted: Math.max(omittedRequests, 1) }
       : { kind: 'lossless', exchanges: exchanges() }
-  return { exchanges, wireLog, webSockets: () => ws.webSockets(), drain }
+  return {
+    exchanges,
+    wireLog,
+    webSockets: () => ws.webSockets(),
+    teardown: () => ws.teardown(),
+    drain,
+  }
 }

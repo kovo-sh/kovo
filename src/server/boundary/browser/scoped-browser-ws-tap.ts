@@ -6,19 +6,25 @@
  * host tap as a structural, secret-free {@link BrowserObservedWsFrame} (opcode, byte length, SHA-256 — never the
  * payload) and then forwarded unchanged (text stays text, binary stays binary). A c2s message is first judged by the
  * context's own admission, one at a time in the order the page sent them; the first refusal closes both sides `1008`
- * with nothing more forwarded. Every close is forwarded to the other
- * side with its code and reason (the first one is recorded), so connectivity and disconnect semantics match
- * Playwright's default auto-forwarding.
+ * with nothing more forwarded. Every close is recorded and forwarded to the other side with its code and reason, so
+ * connectivity and disconnect semantics match Playwright's default auto-forwarding.
  *
  * {@link BrowserWsVisitLedger} is the per-visit host tap: it folds frames per connection and hands one
- * {@link BrowserWsConnectionObservation} per connection to its sink on close, or on visit teardown for sockets
- * still open (`end.kind === 'visit_teardown'`). Retained frame digests are bounded per visit; the surplus is counted
- * (`framesOmitted`) and never kept.
+ * {@link BrowserWsConnectionObservation} per connection to its sink once the socket settles (`browser-ws-witness.ts`):
+ * on the answering close or a host refusal, else on visit teardown. A half-closed socket stays open, so the frames its
+ * server still sends are recorded and its principal channel is held. Retained frame digests are bounded per visit; the
+ * surplus is counted (`framesOmitted`) and never kept.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { assuredSubprotocolOf } from '../../protocol/ws-client-message-proof.ts'
 import { principalLineage } from '../transport/broker-jar-types.ts'
+import {
+  BrowserWsCloseLedger,
+  isWsSettled,
+  type WsPeer,
+  type WsSettledEnd,
+} from './browser-ws-witness.ts'
 import type { PageClientMessage } from './wire-tap-request-guard.ts'
 import type { WsConnectPermits } from './ws-connect-permits.ts'
 
@@ -36,17 +42,17 @@ export interface BrowserObservedWsFrame {
   readonly sha256: string
 }
 
-/** The first close the relay saw on a connection (forwarded to the other side). */
+/** One side's close as the relay saw it (forwarded to the other side), or the relay's own refusal of both. */
 export interface BrowserObservedWsClose {
   readonly provenance: 'browser_observed'
   readonly connectionId: string
   /** `host`: the relay refused a client message. */
-  readonly closedBy: 'page' | 'server' | 'host'
+  readonly closedBy: WsPeer | 'host'
   readonly code: number | null
   readonly reason: string | null
 }
 
-/** Host tap receiving every relayed socket's open, frames, and close. */
+/** Host tap receiving every relayed socket's open, frames, and closes (each side's own). */
 export interface BrowserWsFrameTap {
   /** `url` is the socket's `origin + pathname` (query and fragment never leave the relay). */
   open(connection: { readonly connectionId: string; readonly url: string }): void
@@ -168,7 +174,6 @@ export async function relayTappedWebSocket(
   const spendPermit = await dialCustodyOf(dial, upgradeUrl)
   observe(() => tap.open({ connectionId, url }))
   let seq = 0
-  let closed = false
   let refused = false
   const send = (
     direction: BrowserWsFrameDirection,
@@ -193,8 +198,6 @@ export async function relayTappedWebSocket(
     code: number | undefined,
     reason: string | undefined,
   ): void => {
-    if (closed) return
-    closed = true
     const close = { provenance: 'browser_observed', connectionId, closedBy } as const
     observe(() => tap.close({ ...close, code: code ?? null, reason: reason ?? null }))
   }
@@ -207,9 +210,9 @@ export async function relayTappedWebSocket(
     throw err
   }
   // Close is forwarded on EVERY side's close, exactly like Playwright's default: a page-initiated close completes only
-  // when the server's answering close is forwarded back to the page. Only the first close is recorded on the tap.
+  // when the server's answering close is forwarded back to the page.
   const relayClose = (
-    closedBy: 'page' | 'server',
+    closedBy: WsPeer,
     to: TappableWebSocketRoute,
     code: number | undefined,
     reason: string | undefined,
@@ -281,14 +284,7 @@ export interface BrowserWsConnectionObservation {
   readonly frames: readonly BrowserObservedWsFrame[]
   /** Frames relayed but not retained because the per-visit digest ceiling was reached. */
   readonly framesOmitted: number
-  readonly end:
-    | {
-        readonly kind: 'closed'
-        readonly closedBy: BrowserObservedWsClose['closedBy']
-        readonly code: number | null
-        readonly reason: string | null
-      }
-    | { readonly kind: 'visit_teardown' }
+  readonly end: WsSettledEnd
 }
 
 /**
@@ -320,9 +316,7 @@ const BROWSER_WS_TAP_FRAME_DIGESTS = 2_048
 
 interface OpenConnection {
   readonly url: string
-  readonly frames: BrowserObservedWsFrame[]
-  frameCount: number
-  framesOmitted: number
+  readonly ledger: BrowserWsCloseLedger<BrowserObservedWsFrame>
   readonly channel: { close(sentClientActivity: boolean): void } | null
   clientFrames: boolean
 }
@@ -345,9 +339,7 @@ export class BrowserWsVisitLedger implements BrowserWsFrameTap {
   open(connection: { readonly connectionId: string; readonly url: string }): void {
     this.#open.set(connection.connectionId, {
       url: connection.url,
-      frames: [],
-      frameCount: 0,
-      framesOmitted: 0,
+      ledger: new BrowserWsCloseLedger(),
       channel: this.#principal.kind === 'persona' ? this.#principal.openChannel() : null,
       clientFrames: false,
     })
@@ -359,39 +351,42 @@ export class BrowserWsVisitLedger implements BrowserWsFrameTap {
       throw new Error(
         `browser WebSocket frame for unknown or settled connection ${frame.connectionId}`,
       )
-    conn.frameCount += 1
     if (frame.direction === 'c2s') conn.clientFrames = true
-    if (this.#retained >= BROWSER_WS_TAP_FRAME_DIGESTS) {
-      conn.framesOmitted += 1
-      return
-    }
+    if (this.#retained >= BROWSER_WS_TAP_FRAME_DIGESTS) return conn.ledger.omit()
     this.#retained += 1
-    conn.frames.push(frame)
+    conn.ledger.retain(frame)
   }
 
   close(close: BrowserObservedWsClose): void {
-    const { closedBy, code, reason } = close
-    this.#settle(close.connectionId, { kind: 'closed', closedBy, code, reason })
-  }
-
-  /** Settle every still-open connection as `visit_teardown` (call before the context is torn down). */
-  flush(): void {
-    for (const connectionId of [...this.#open.keys()])
-      this.#settle(connectionId, { kind: 'visit_teardown' })
-  }
-
-  #settle(connectionId: string, end: BrowserWsConnectionObservation['end']): void {
+    const { connectionId, closedBy, code, reason } = close
     const conn = this.#open.get(connectionId)
+    // A page confirms the close it was handed once more after its socket settled.
     if (!conn) return
+    if (closedBy === 'host') conn.ledger.closeBoth(closedBy, code, reason)
+    else conn.ledger.closeSide(closedBy, code, reason)
+    this.#emitSettled(connectionId, conn)
+  }
+
+  /** Settle every still-open or half-closed connection as `visit_teardown` (call before the context is torn down). */
+  flush(): void {
+    for (const [connectionId, conn] of [...this.#open]) {
+      conn.ledger.teardown()
+      this.#emitSettled(connectionId, conn)
+    }
+  }
+
+  #emitSettled(connectionId: string, conn: OpenConnection): void {
+    const { end, frames, omitted } = conn.ledger
+    if (!isWsSettled(end)) return
     this.#open.delete(connectionId)
     conn.channel?.close(conn.clientFrames)
     this.#sink({
       provenance: 'browser_observed',
       connectionId,
       url: conn.url,
-      frameCount: conn.frameCount,
-      frames: conn.frames,
-      framesOmitted: conn.framesOmitted,
+      frameCount: frames.length + omitted,
+      frames,
+      framesOmitted: omitted,
       end,
     })
   }

@@ -513,6 +513,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     },
     mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, hostile),
     'test-model',
+    () => false,
   )
   const run = store.run(runId)
   const leadsJson = formatReviewedLeadsJson(

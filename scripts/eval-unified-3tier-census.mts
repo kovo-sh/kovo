@@ -42,6 +42,7 @@ import {
 } from '../src/server/core/url/lead-operation-key.ts'
 import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { splitOperationSuffix } from '../src/server/protocol/operation-key.ts'
+import { foldStatus, outcomeIsOk } from '../src/server/protocol/wire-outcome.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { listStoredProjectPersonas } from '../src/server/storage/store-facade-personas.ts'
 import { runs } from '../src/server/storage/schema.ts'
@@ -52,7 +53,6 @@ import { statePollutionOf } from '../src/server/verify/policy-corroboration/stat
 import {
   decodedRequestOf,
   isAnonymousKisFact,
-  isServedStatus,
   operationKeyOf,
   probedObjectServedAnonymously,
   responseLeavesOf,
@@ -173,7 +173,7 @@ function attributedDeltaOf(facts: readonly KisFact[], probe: KisFact): readonly 
       f =>
         f !== probe &&
         f.origin === probe.origin &&
-        isServedStatus(f.status) &&
+        outcomeIsOk(foldStatus(f.status)) &&
         (isPathOrParent(f.path, probe.path) || isPathOrParent(probe.path, f.path)) &&
         !isRead(f),
     )
@@ -184,14 +184,14 @@ function attributedDeltaOf(facts: readonly KisFact[], probe: KisFact): readonly 
     JSON.stringify(a.query ?? {}) === JSON.stringify(b.query ?? {})
   for (const after of reads.filter(f => f.seq > probe.seq)) {
     const earlier = reads.filter(
-      f => f.seq < probe.seq && sameView(f, after) && isServedStatus(f.status),
+      f => f.seq < probe.seq && sameView(f, after) && outcomeIsOk(foldStatus(f.status)),
     )
     const before = earlier.at(-1)
     if (before === undefined) continue
     if (writes.some(w => w.seq > before.seq && w.seq < after.seq)) continue
     if (probe.method === 'DELETE' && after.path === probe.path && [404, 410].includes(after.status))
       return ['(deleted)']
-    if (!isServedStatus(after.status)) continue
+    if (!outcomeIsOk(foldStatus(after.status))) continue
     const [was, now] = [wholeLeavesOf(before), wholeLeavesOf(after)]
     if (was === null || now === null) continue
     const prior = earlier.at(-2)
@@ -211,7 +211,7 @@ function attributedDeltaOf(facts: readonly KisFact[], probe: KisFact): readonly 
 
 /** What the recorded wire proves `probe` did (see the module comment); never a claim, never a status alone. */
 export function recordedEffectOf(snapshot: KernelInputSnapshotV1, probe: KisFact): RecordedEffect {
-  if (!isServedStatus(probe.status)) return { kind: 'absent' }
+  if (!outcomeIsOk(foldStatus(probe.status))) return { kind: 'absent' }
   if (!decodedRequestOf(probe).isReadOperation) {
     const changed = attributedDeltaOf(snapshot.facts, probe)
     return changed.length > 0 ? { kind: 'state_delta', changed } : { kind: 'served_only' }
@@ -234,7 +234,7 @@ function restrictionFactOf(snapshot: KernelInputSnapshotV1, probe: KisFact): str
   const tenant = tenantOf(snapshot, probe)
   if (tenant === null) return null
   const foreign = snapshot.facts.some(f => {
-    if (f.origin !== probe.origin || !isServedStatus(f.status)) return false
+    if (f.origin !== probe.origin || !outcomeIsOk(foldStatus(f.status))) return false
     if (isAnonymousKisFact(snapshot, f) || !isPathOrParent(f.path, probe.path)) return false
     const owner = tenantOf(snapshot, f)
     // A collection path names no object: two tenants may both be served it.

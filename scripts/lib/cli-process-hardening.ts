@@ -1,5 +1,5 @@
 /** CLI process hardening + startup self-check (split from `scripts/cli.ts`; re-exported there). */
-import { disableConcurrentV8Recompilation } from '../../src/server/verify/coding-prove/prove-host.ts'
+import { disableConcurrentV8Recompilation } from '../../src/server/verify/coding-prove/v8-recompilation.ts'
 
 export interface CliHardeningStatus {
   prototypeClean: boolean

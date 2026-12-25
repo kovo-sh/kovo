@@ -9,6 +9,9 @@
  */
 import { stripTypeScriptTypes } from 'node:module'
 
+/** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
+export const PROVE_SCRIPT_LINE_OFFSET = 1
+
 /** Node's codes for text the type stripper cannot erase (invalid or non-erasable TypeScript syntax). */
 type NotErasableCode = 'ERR_INVALID_TYPESCRIPT_SYNTAX' | 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX'
 const NOT_ERASABLE_CODES: ReadonlySet<string> = new Set<NotErasableCode>([

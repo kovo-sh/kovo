@@ -197,7 +197,7 @@ describe('browser_observed WebSocket frame relay tap', () => {
     assert.match(warnings[0]!, /sink down/)
   })
 
-  test('server close is forwarded to the page with code and reason and recorded once', async () => {
+  test('server close is forwarded to the page with code and reason, and the page answer is recorded too', async () => {
     const { page, server } = fakePageRoute('wss://app.example/ws')
     const tap = recordingTap()
     await relayTappedWebSocket(page, admitting(tap), 'blocked')
@@ -209,14 +209,12 @@ describe('browser_observed WebSocket frame relay tap', () => {
       [{ code: 4001, reason: 'session ended' }],
       'the page answer is forwarded (Playwright default)',
     )
-    assert.equal(tap.closes.length, 1)
     assert.deepEqual(
-      {
-        closedBy: tap.closes[0]!.closedBy,
-        code: tap.closes[0]!.code,
-        reason: tap.closes[0]!.reason,
-      },
-      { closedBy: 'server', code: 4001, reason: 'session ended' },
+      tap.closes.map(c => [c.closedBy, c.code, c.reason]),
+      [
+        ['server', 4001, 'session ended'],
+        ['page', 4001, 'session ended'],
+      ],
     )
   })
 
@@ -234,7 +232,7 @@ describe('browser_observed WebSocket frame relay tap', () => {
     )
     assert.deepEqual(
       tap.closes.map(c => c.closedBy),
-      ['page'],
+      ['page', 'server'],
     )
   })
 
@@ -261,6 +259,8 @@ describe('BrowserWsVisitLedger (per-visit host tap)', () => {
     a.server.emitMessage('y')
     await b.page.emitMessage('z')
     a.server.emitClose(1000, 'done')
+    assert.equal(observations.length, 0, 'half-closed until the page answers')
+    a.page.emitClose(1000, 'done')
     assert.equal(observations.length, 1)
     assert.equal(observations[0]!.url, 'wss://app.example/a')
     assert.equal(observations[0]!.frameCount, 2)
@@ -270,16 +270,17 @@ describe('BrowserWsVisitLedger (per-visit host tap)', () => {
     )
     assert.deepEqual(observations[0]!.end, {
       kind: 'closed',
-      closedBy: 'server',
+      initiatedBy: 'server',
       code: 1000,
       reason: 'done',
+      peerCode: 1000,
     })
 
     ledger.flush()
     assert.equal(observations.length, 2)
     assert.equal(observations[1]!.url, 'wss://app.example/b')
     assert.equal(observations[1]!.provenance, 'browser_observed')
-    assert.deepEqual(observations[1]!.end, { kind: 'visit_teardown' })
+    assert.deepEqual(observations[1]!.end, { kind: 'visit_teardown', halfClosedBy: null })
     ledger.flush()
     assert.equal(observations.length, 2, 'flush is idempotent')
   })

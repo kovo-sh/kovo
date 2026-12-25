@@ -25,13 +25,13 @@ import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
 } from '../../core/url/lead-operation-key.ts'
+import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import type { CausalProofFamily } from '../../kernel/index.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { HOST_CSRF_PLACEHOLDER_OPEN } from '../../kernel/support/host-csrf-placeholder.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
-import { statusAdmitsOk } from '../../kernel/support/typed-outcome.ts'
 import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import {
   decodeProtocolRequest,
@@ -41,6 +41,16 @@ import {
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import {
+  authDenialOf,
+  foldOutcome,
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+  outcomeIsRedirect,
+  statusAdmitsOk,
+  type OutcomeExchange,
+} from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {
@@ -102,11 +112,35 @@ export const isSameOperation = (a: KisFact, b: KisFact, snapshotOpId: string | n
 export const sameOperationFactsOf = (snapshot: KernelInputSnapshotV1, probe: KisFact): KisFact[] =>
   snapshot.facts.filter(f => isSameOperation(f, probe, snapshot.opId))
 
-export const isAuthDenial = (status: number): boolean => status === 401 || status === 403
-export const isServedStatus = (status: number): boolean => status >= 200 && status <= 299
+/** The request target with its recorded query: the plane a redirect `Location` is compared on. */
+export function pathAndQueryOf({ path, query }: KisFact): string {
+  const search = new URLSearchParams(query).toString()
+  return search === '' || path.includes('?') ? path : `${path}?${search}`
+}
 
-/** RFC 9110 `204 No Content` / `205 Reset Content`: a 2xx that by definition serves no representation. */
-const isNoContent = (status: number): boolean => status === 204 || status === 205
+/** The fact's raw recorded wire fields, as the one canonical outcome fold (`protocol/wire-outcome.ts`) reads them. */
+export const outcomeExchangeOf = (f: KisFact): OutcomeExchange => ({
+  status: f.status,
+  origin: f.origin,
+  method: f.method,
+  pathAndQuery: pathAndQueryOf(f),
+  requestHeaders: f.requestHeaders,
+  ...(typeof f.requestBody === 'string'
+    ? { requestBody: f.requestBody }
+    : { requestJson: f.requestBody }),
+  responseHeaders: f.responseHeaders,
+  responseBody: f.responseBody,
+  responseJson: f.responseJson,
+})
+
+/**
+ * Veto polarity over a bare status: a write answered `2xx` or `3xx` may have landed. A login bounce stays in, since a
+ * status alone cannot tell it from a Post-Redirect-Get.
+ */
+export function statusMayHaveLanded(status: number): boolean {
+  const outcome = foldStatus(status)
+  return outcomeIsOk(outcome) || outcomeIsRedirect(outcome)
+}
 
 /** A fact's decoded response leaves (a bracketed JSON text body is read as JSON, never as one text leaf). */
 export function responseLeavesOf(f: KisFact): ResponseLeaves {
@@ -139,17 +173,21 @@ export function emptyJsonRootOf(f: KisFact): 'container' | 'null_value' | null {
 
 /**
  * A 2xx whose decoded protocol envelope is a refusal or an error with no data beside it (GraphQL `200` + `errors[]`):
- * nothing was served. An untyped REST error body stays "served" (the veto direction fails closed).
+ * nothing was served. An untyped REST error body, and a REST record beside a refusal member (`{ id, error }`), stay
+ * "served" (the veto direction fails closed). The typed fold keeps no data presence for a multiplexed error, so those
+ * read it off the protocol decode.
  */
 function isDataFreeRefusal(f: KisFact): boolean {
-  const decoded = decodeProtocolResponse(decodedRequestOf(f), {
+  const decodedRequest = decodedRequestOf(f)
+  const decoded = decodeProtocolResponse(decodedRequest, {
     status: f.status,
     ...(f.responseHeaders ? { headers: f.responseHeaders } : {}),
     ...(f.responseBody !== undefined ? { body: f.responseBody } : {}),
     ...(f.responseJson !== undefined ? { json: f.responseJson } : {}),
   })
-  if (decoded.hasSubstantiveData) return false
-  return decoded.outcome === 'denied' || (decoded.transport !== 'rest' && decoded.outcome !== 'ok')
+  if (decoded.outcome === 'ok' || decoded.hasSubstantiveData) return false
+  if (decoded.transport !== 'rest') return true
+  return outcomeIsAuthDenial(foldOutcome(outcomeExchangeOf(f), { decodedRequest }))
 }
 
 /**
@@ -170,7 +208,7 @@ export const isTypedForbiddenFact = (f: KisFact): boolean =>
 function isUnreadAnswer(f: KisFact): boolean {
   if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return true
   const isWrite = !decodedRequestOf(f).isReadOperation
-  if (isNoContent(f.status)) return isWrite
+  if (statusFramesNoContent(f.status)) return isWrite
   if (f.responseJson !== undefined) return false
   return f.responseBody === undefined || (isWrite && f.responseBody.trim() === '')
 }
@@ -181,21 +219,21 @@ function isUnreadAnswer(f: KisFact): boolean {
  * is no refusal.
  */
 export const isRefusedProbe = (probe: KisFact): boolean =>
-  isServedStatus(probe.status) &&
+  outcomeIsOk(foldStatus(probe.status)) &&
   decodedRequestOf(probe).transport !== 'rest' &&
   !isUnreadAnswer(probe) &&
   isDataFreeRefusal(probe)
 
 /**
  * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
- * the protocol envelope refused it. A read must have served data: never a `204` / `205`, a data-free protocol refusal,
+ * the protocol envelope refused it. A read must have served data: never a `204`, a data-free protocol refusal,
  * nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all, a broker-cut or truncated
  * body, or any projected leaf does (fail closed toward the veto).
  */
 export function servesAnonymously(f: KisFact): boolean {
-  if (!isServedStatus(f.status)) return false
+  if (!outcomeIsOk(foldStatus(f.status))) return false
   if (!decodedRequestOf(f).isReadOperation) return !isDataFreeRefusal(f)
-  if (isNoContent(f.status)) return false
+  if (statusFramesNoContent(f.status)) return false
   if (
     f.responseBody === undefined &&
     f.responseJson === undefined &&
@@ -470,7 +508,9 @@ export function restrictingPeerDenials(
   const isRead = decodedRequestOf(probe).isReadOperation
   return sameOperationFactsOf(snapshot, probe).filter(f => {
     if (f === probe || isAnonymousKisFact(snapshot, f)) return false
-    if (!isAuthDenial(f.status) && !isTypedRefusalOfProbe(snapshot, f, probe)) return false
+    // A status-only fold: a login redirect is an authentication guard, never a role line drawn against a peer.
+    const isWireDenial = authDenialOf(foldStatus(f.status)).kind === 'denied'
+    if (!isWireDenial && !isTypedRefusalOfProbe(snapshot, f, probe)) return false
     const peer = principalOf(snapshot, f)
     if (peer.handle === actor.handle || peer.tenant === null || peer.tenant !== actor.tenant)
       return false
@@ -623,7 +663,7 @@ export function priorRunExchangesOf(snapshot: KernelInputSnapshotV1): PriorRunEx
   if (probe === undefined) return { touching: [], unrelated: siblings }
   const reach = probeReachOf(snapshot, probe)
   const touches = (f: KisFact): boolean => {
-    if (!isServedStatus(f.status) && !(f.status >= 300 && f.status <= 399)) return false
+    if (!statusMayHaveLanded(f.status)) return false
     if (f.origin !== probe.origin) return false
     if (decodedRequestOf(f).isReadOperation && f.isShareOrGrantMutation !== true) return false
     return reach.actor(f) || reach.object(f)

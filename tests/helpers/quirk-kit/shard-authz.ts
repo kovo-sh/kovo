@@ -42,6 +42,11 @@ const DEFECTS: readonly MatrixDefect[] = [
     id: 'identity-header-bypass',
     defect: { oracle: 'auth_bypass', method: 'GET', transport: 'http', concurrent: false },
     app: reportApp,
+    cleanGuard: {
+      kind: 'denies',
+      decided: ({ req, res }) =>
+        res.status === 401 && req.headers['x-forwarded-user'] === 'qa-reviewer',
+    },
     inapplicable: {
       Q13: ['compound', 'compound-fk-shadow'],
       Q15: ['cookie', 'cookie+expires-maxage', 'cookie+frame-header', 'cookie+rotate-on-write'],

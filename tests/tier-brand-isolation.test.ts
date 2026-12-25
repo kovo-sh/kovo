@@ -509,7 +509,13 @@ describe('source_evidenced_findings store', () => {
 
   it('persists only a branded verdict, idempotently, and dismisses it', async t => {
     const { storage, runId } = await tier3Store(t)
-    const row = storage.recordSourceEvidencedFinding(runId, subject, minted(replied()), 'flash')
+    const row = storage.recordSourceEvidencedFinding(
+      runId,
+      subject,
+      minted(replied()),
+      'flash',
+      () => false,
+    )
     assert.deepEqual(
       [
         row.tier,
@@ -529,6 +535,7 @@ describe('source_evidenced_findings store', () => {
       subject,
       minted(replied({ steelmanDefense: 'other' })),
       'flash',
+      () => false,
     )
     assert.equal(again.id, row.id, 'one row per (run, origin, operation, class)')
     assert.equal(again.steelmanDefense, row.steelmanDefense)
@@ -561,7 +568,7 @@ describe('source_evidenced_findings store', () => {
       wireWitness: witness,
     })
     assert.throws(
-      () => storage.recordSourceEvidencedFinding(runId, subject, verdict, 'flash'),
+      () => storage.recordSourceEvidencedFinding(runId, subject, verdict, 'flash', () => false),
       /is not the reviewed intake row/,
     )
     const row = storage.recordSourceEvidencedFinding(
@@ -569,6 +576,7 @@ describe('source_evidenced_findings store', () => {
       { ...subject, sourceLeadRef: 'lead-7' },
       verdict,
       'flash',
+      () => false,
     )
     assert.deepEqual(row.wireWitness, witness)
     const insert = (intake: string, kis: string | null) =>

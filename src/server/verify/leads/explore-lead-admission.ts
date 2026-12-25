@@ -1,7 +1,7 @@
 /**
  * Phase-1-close explore intake: live authenticated 2xx explore hits no prove round sealed -> open `verification_leads`
  * rows. Sibling of the wire selector (`lead-admission.ts`), which imports the
- * operation identity and the fact -> wire-outcome adapter defined here (this module takes only types from it: no
+ * operation identity defined here (this module takes only types from it: no
  * runtime cycle). Every status is read through the canonical fold (`protocol/wire-outcome.ts`).
  * Pure, synchronous, zero I/O over the run's recorded broker rows.
  */
@@ -10,13 +10,7 @@ import { canonicalRouteKeyOf, leadOperationKeyCovers } from '../../core/url/lead
 import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
 import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import {
-  authDenialOf,
-  foldOutcome,
-  foldStatus,
-  outcomeIsOk,
-  type OutcomeExchange,
-} from '../../protocol/wire-outcome.ts'
+import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   decodedRequestOf,
@@ -24,6 +18,7 @@ import {
   isAnonymousKisFact,
   isTypedForbiddenFact,
   operationKeyOf,
+  outcomeExchangeOf,
   probedObjectOf,
   servesAnonymously,
 } from '../policy-corroboration/wire-facts.ts'
@@ -33,26 +28,6 @@ import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
   origin.trim().replace(/\/+$/, '').toLowerCase()
-
-/** The recorded request target of a fact. */
-export function pathAndQueryOf(f: KisFact): string {
-  const query = new URLSearchParams(f.query ?? {}).toString()
-  return query ? `${f.path}?${query}` : f.path
-}
-
-/** A recorded fact as the raw exchange the canonical wire fold reads. */
-export const outcomeExchangeOf = (f: KisFact): OutcomeExchange => ({
-  status: f.status,
-  origin: f.origin,
-  method: f.method,
-  pathAndQuery: pathAndQueryOf(f),
-  requestHeaders: f.requestHeaders,
-  requestBody: typeof f.requestBody === 'string' ? f.requestBody : undefined,
-  requestJson: typeof f.requestBody === 'string' ? undefined : f.requestBody,
-  responseHeaders: f.responseHeaders,
-  responseBody: f.responseBody,
-  responseJson: f.responseJson,
-})
 
 /** Same origin, and either operation key covers the other (template-aware both ways, opId-aware). */
 export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =>

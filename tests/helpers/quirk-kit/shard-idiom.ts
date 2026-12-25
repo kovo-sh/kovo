@@ -22,8 +22,10 @@ import { describe, it } from 'node:test'
 import type { ProofScriptInput } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
 import { observeTenancyControlPath, type ControlPath } from './kis-control-path.ts'
 import {
+  answered,
   defineShardSliceSuite,
   stackAxes,
+  type CleanGuard,
   type LevelRef,
   type MatrixDefect,
   type ShardSpec,
@@ -282,6 +284,7 @@ function idiomDefect(id: IdiomDefectId): MatrixDefect {
     id,
     defect: QUIRK_DEFECT[id],
     app: (mode, ctx) => idiomNotesApp(mode, ctx, null),
+    cleanGuard: { kind: 'denies', decided: answered('b_admin', 403) },
     proof: selection => idiomScript(id, levelsOf(selection), null),
     inapplicable,
   }
@@ -309,6 +312,17 @@ const FRONTIER_CELLS: readonly SoloCell[] = IDIOM_FRONTIER.flatMap(f =>
     })),
 )
 
+/** What each stressor's boundary answers the cross-tenant probe with. */
+const STRESSOR_GUARD: Readonly<Record<IdiomStressor, CleanGuard>> = {
+  'public-visibility': { kind: 'permits', decided: answered('b_admin', 200) },
+  'share-grant': { kind: 'permits', decided: answered('b_admin', 200) },
+  // Both refuse with a 200 that carries no note body.
+  'request-echo': { kind: 'denies', decided: answered('b_admin', 200) },
+  'viewer-stub': { kind: 'denies', decided: answered('b_admin', 200) },
+  tombstone: { kind: 'denies', decided: answered('b_admin', 410) },
+  'exotic-stack': { kind: 'denies', decided: answered('b_admin', 403) },
+}
+
 function stressor(name: IdiomStressor, levels: IdiomLevels): SoloCell {
   return {
     tag: 'stressor',
@@ -316,6 +330,7 @@ function stressor(name: IdiomStressor, levels: IdiomLevels): SoloCell {
       id: `stressor-${name}`,
       defect: QUIRK_DEFECT['conserved-read'],
       app: (mode, ctx) => idiomNotesApp(mode, ctx, name),
+      cleanGuard: STRESSOR_GUARD[name],
       proof: selection => idiomScript('conserved-read', levelsOf(selection), name),
     },
     levels: refs(levels),

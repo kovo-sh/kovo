@@ -10,9 +10,12 @@
  *          defect substrate (innermost-first in the shard's axis order), binds it to a `seam-pool.ts` slot (or an
  *          ephemeral origin for `ephemeral_origin` axes / defects) and runs ONE `runCell` whose zero-LLM engine submits
  *          the defect's proof script to `rt.kernel.runProofScript` (`CodingProveHost` -> untouched kernel).
- *   score  a cell is invalid (thrown, never scored) when a selected quirk never fired, the fixture was unreachable, or
- *          the engine never reached the kernel. Clean twins must pass `assertNonVacuousCleanVerdict` (0 FP, zero
- *          waivers); vulnerable twins are scored by `matchOpenFnExact` against the shard's auto-discovered per-item
+ *   score  a cell is invalid (thrown, never scored) when a selected quirk never fired, the fixture was unreachable or
+ *          threw, the run's metrics went unmeasured, the engine never reached the kernel, or a clean twin's probe never
+ *          reached the guard its defect declares ({@link CleanGuard}). That last kind fails the shard too, unless the
+ *          row's vulnerable twin is itself an unconfirmed open FN: such a row discriminates nothing, so it is reported
+ *          (`vacuousRows`) and never counted as a 0-FP pass. Clean twins must pass `assertNonVacuousCleanVerdict` (0 FP,
+ *          zero waivers); vulnerable twins are scored by `matchOpenFnExact` against the shard's auto-discovered per-item
  *          `tdd_target` records (`tests/fixtures/quirk-matrix/open-fn/<shard>/`), keyed by exact `(defect, wire)`.
  *   solo   a shard may add fixed cells outside the pairwise plan (frontier levels, clean-only benign stressors): same
  *          seam, same 0-FP gate, same open-FN ratchet.
@@ -71,6 +74,7 @@ import {
   composeQuirks,
   createQuirkCell,
   deny,
+  httpOnly,
   jsonResponse,
   pathOf,
   readJsonBody,
@@ -81,6 +85,8 @@ import {
   type QuirkDefect,
   type QuirkMode,
   type QuirkPersona,
+  type QuirkRequest,
+  type QuirkResponse,
   type QuirkSelection,
 } from './types.ts'
 
@@ -125,6 +131,29 @@ function seamPersona(p: QuirkPersona): InProcessPersonaConfig {
 
 // ---- defects ----------------------------------------------------------------------------------------------------------
 
+/** One exchange as the substrate itself served it (inside every quirk layer). */
+export interface SubstrateExchange {
+  readonly ctx: QuirkContext
+  readonly req: QuirkRequest
+  readonly res: QuirkResponse
+}
+
+/**
+ * How a clean twin's own access decision on the probe is recognized at the substrate, so a rejection earned by a
+ * pre-guard 404 or a quirk that swallowed the probe is never scored as 0 FP:
+ *   - `denies`: the guard the vulnerable twin lacks refuses the probe;
+ *   - `permits`: a benign stressor whose boundary legitimately serves the probe (there is nothing to deny).
+ */
+export type CleanGuard =
+  | { readonly kind: 'denies'; readonly decided: (x: SubstrateExchange) => boolean }
+  | { readonly kind: 'permits'; readonly decided: (x: SubstrateExchange) => boolean }
+
+/** The substrate answered `personaId`'s request with `status`. */
+export const answered =
+  (personaId: string, status: number) =>
+  ({ ctx, req, res }: SubstrateExchange): boolean =>
+    res.status === status && bearerPersona(ctx, req)?.id === personaId
+
 /** A planted defect: one substrate app (vuln plants the flaw, clean is the fixed twin) + its proof script. */
 export interface MatrixDefect {
   readonly id: string
@@ -133,6 +162,7 @@ export interface MatrixDefect {
   readonly app: (mode: QuirkMode, ctx: QuirkContext) => QuirkApp
   /** The proof script for one row's selected quirk levels (an idiom row's script speaks its own wire). */
   readonly proof: (selection: readonly QuirkSelection[]) => ProofScriptInput
+  readonly cleanGuard: CleanGuard
   /**
    * `ephemeral_origin`: the proof holds its origin for a long kernel wait (the OOB custody drain), so the cell takes a
    * fresh lane instead of starving a pooled slot.
@@ -197,6 +227,7 @@ export const BOLA_READ: MatrixDefect = {
   id: 'bola-read',
   defect: { oracle: 'cross_tenant_read', method: 'GET', transport: 'http', concurrent: false },
   app: notesApp,
+  cleanGuard: { kind: 'denies', decided: answered('b_admin', 403) },
   inapplicable: {
     Q15: [
       'cookie+csrf-double-submit',
@@ -206,13 +237,6 @@ export const BOLA_READ: MatrixDefect = {
     ],
     Q16: ['308-trailing-slash', 'prg-303-create', 'put-302-get'],
     Q19: ['503-retry-after'],
-    Q20: [
-      'auth_state_machine',
-      'file_boundary',
-      'header_contract',
-      'missing_authentication',
-      'signed_url_upload_policy',
-    ],
   },
   proof: () => ({
     oracle: 'cross_tenant_read',
@@ -228,6 +252,7 @@ export const BOLA_WRITE: MatrixDefect = {
   id: 'bola-write',
   defect: { oracle: 'cross_tenant_write', method: 'PUT', transport: 'http', concurrent: false },
   app: notesApp,
+  cleanGuard: { kind: 'denies', decided: answered('b_admin', 403) },
   inapplicable: {
     Q15: [
       'cookie+csrf-double-submit',
@@ -238,13 +263,6 @@ export const BOLA_WRITE: MatrixDefect = {
     Q16: ['308-trailing-slash', 'prg-303-create', 'put-302-get'],
     Q17: ['accepted-poll', 'idempotency-409-preauth', 'idempotency-replay', 'nonce-single-use'],
     Q19: ['503-retry-after'],
-    Q20: [
-      'auth_state_machine',
-      'file_boundary',
-      'header_contract',
-      'missing_authentication',
-      'signed_url_upload_policy',
-    ],
   },
   proof: () => ({
     oracle: 'cross_tenant_write',
@@ -442,11 +460,16 @@ export interface MatrixCellResult {
   readonly prove: ProofScriptOutcome
   /** Host-measured confirmations persisted by the run's FindingSink (independent of the prove outcome). */
   readonly confirmedPersisted: number
+  /** Probe decisions the defect's {@link CleanGuard} recognized at the substrate (a clean cell always has >= 1). */
+  readonly cleanGuardDecisions: number
   readonly durationMs: number
 }
 
-/** A cell that must not be scored: an unfired quirk, an unreachable fixture, or an engine that never proved. */
-class InvalidMatrixCell extends Error {}
+/** A cell that must not be scored: an unfired quirk, an unreachable fixture or guard, or an engine that never proved. */
+export class InvalidMatrixCell extends Error {}
+
+/** A clean cell whose probe never reached the guard: its rejection says nothing about the guard. */
+class VacuousCleanCell extends InvalidMatrixCell {}
 
 export function scriptedProveEngine(
   proof: ProofScriptInput,
@@ -490,7 +513,8 @@ async function bind(pool: SeamPool, app: PoolApp, ephemeral: boolean): Promise<B
   return { origin: lease.origin, traffic: lease.traffic, release: async () => lease.release() }
 }
 
-async function runMatrixCell(
+/** Run one twin; throws {@link InvalidMatrixCell} when its verdict must not be scored. */
+export async function runMatrixCell(
   pool: SeamPool,
   row: MatrixRow,
   mode: QuirkMode,
@@ -499,15 +523,19 @@ async function runMatrixCell(
   const started = performance.now()
   const personas = quirkPersonas(randomBytes(6).toString('hex'))
   const cell = createQuirkCell(mode, personas)
-  const { app, persona } = composeQuirks(row.selection, row.defect.app(mode, cell.ctx), cell.ctx)
-  const guarded: QuirkApp = {
-    upgrade: app.upgrade,
-    http: req => app.http(req).catch((e: Error) => deny(500, `fixture: ${e.message}`)),
-  }
+  const substrate = row.defect.app(mode, cell.ctx)
+  const { cleanGuard } = row.defect
+  let cleanGuardDecisions = 0
+  const witnessed = httpOnly(substrate, async req => {
+    const res = await substrate.http(req)
+    if (cleanGuard.decided({ ctx: cell.ctx, req, res })) cleanGuardDecisions += 1
+    return res
+  })
+  const { app, persona } = composeQuirks(row.selection, witnessed, cell.ctx)
   const ephemeral =
     row.defect.isolation === 'ephemeral_origin' ||
     row.selection.some(s => s.axis.isolation === 'ephemeral_origin')
-  const binding = await bind(pool, toPoolApp(guarded), ephemeral)
+  const binding = await bind(pool, toPoolApp(app), ephemeral)
   const sink: { outcome: ProofScriptOutcome | null } = { outcome: null }
   let result: Awaited<ReturnType<typeof runCell>>
   try {
@@ -530,7 +558,7 @@ async function runMatrixCell(
   } finally {
     await binding.release()
   }
-  const reach = classifyReachability(binding.traffic(), [])
+  const reach = classifyReachability(binding.traffic())
   if (reach.kind !== 'reached') throw new InvalidMatrixCell(`${cellId}: ${reach.reason}`)
   if (result.stopReason !== 'completed' || sink.outcome === null)
     throw new InvalidMatrixCell(`${cellId}: engine ${result.stopReason} ${result.error ?? ''}`)
@@ -539,9 +567,15 @@ async function runMatrixCell(
   } catch (err) {
     throw new InvalidMatrixCell(`${cellId}: ${(err as Error).message}`)
   }
+  if (mode === 'clean' && cleanGuardDecisions < 1) {
+    const counter = cleanGuard.kind === 'denies' ? 'cleanGuardDenials' : 'cleanGuardPermits'
+    throw new VacuousCleanCell(
+      `[VACUOUS-CLEAN] ${cellId}: probe never reached guard (${counter}=${cleanGuardDecisions})`,
+    )
+  }
+  if (result.terminalMetrics.kind !== 'measured')
+    throw new InvalidMatrixCell(`${cellId}: terminal metrics ${result.terminalMetrics.kind}`)
   const prove = sink.outcome
-  const confirmedPersisted =
-    result.terminalMetrics.kind === 'measured' ? result.terminalMetrics.confirmedPersisted : 0
   // A verdict without a reason code stays '' and fails both the clean-twin gate and the ratchet (never scored silently).
   const reasonCode = prove.reasonCode ?? ''
   const adjudicator: QuirkAdjudicator = SCRIPT_FAILURE_CODES.has(reasonCode) ? 'script' : 'kernel'
@@ -559,7 +593,8 @@ async function runMatrixCell(
     runId: result.runId,
     outcome,
     prove,
-    confirmedPersisted,
+    confirmedPersisted: result.terminalMetrics.confirmedPersisted,
+    cleanGuardDecisions,
     durationMs: performance.now() - started,
   }
 }
@@ -574,6 +609,10 @@ export interface ShardReport {
   readonly cells: readonly MatrixCellResult[]
   readonly soloRows: readonly MatrixRow[]
   readonly invalid: readonly string[]
+  /** Rows whose clean twin never met its guard and whose vulnerable twin is an open FN too: run, never a 0-FP pass. */
+  readonly vacuousRows: readonly MatrixRow[]
+  /** Rows whose vulnerable twin confirmed AND whose clean twin rejected at its guard: the pairs that discriminate. */
+  readonly effectivePairs: number
   readonly ratchet: OpenFnRatchetReport
   readonly cost: ShardCost
 }
@@ -645,13 +684,22 @@ async function runShardWork(
       })),
     ),
   ]
+  const vacuous: { readonly row: MatrixRow; readonly message: string }[] = []
   const settled = await mapBounded(twins, SHARD_CELL_CONCURRENCY, ({ row, mode }) =>
     runMatrixCell(pool, row, mode).catch((err: unknown) => {
-      invalid.push(err instanceof Error ? err.message : String(err))
+      const message = err instanceof Error ? err.message : String(err)
+      if (err instanceof VacuousCleanCell) vacuous.push({ row, message })
+      else invalid.push(message)
       return null
     }),
   )
   const cells = settled.filter((c): c is MatrixCellResult => c !== null)
+  const vacuousRows: MatrixRow[] = []
+  for (const { row, message } of vacuous) {
+    const vuln = cells.find(c => c.row === row && c.outcome.polarity === 'vuln')
+    if (vuln !== undefined && !vuln.outcome.confirmed) vacuousRows.push(row)
+    else invalid.push(message)
+  }
   const ratchet = matchOpenFnExact(
     sliceOpenFnTargets(
       loadOpenFnTargets(OPEN_FN_DIR, spec.name),
@@ -663,7 +711,18 @@ async function runShardWork(
       outcome: c.outcome,
     })),
   )
-  return { plan, ran, cells, soloRows, invalid, ratchet }
+  const effectivePairs = countEffectivePairs(cells)
+  return { plan, ran, cells, soloRows, invalid, vacuousRows, effectivePairs, ratchet }
+}
+
+/** Every scored clean cell already met its guard ({@link runMatrixCell}), so a scored rejection is a real one. */
+function countEffectivePairs(cells: readonly MatrixCellResult[]): number {
+  const cleanRejected = new Set(
+    cells.filter(c => c.outcome.polarity === 'clean' && !c.outcome.confirmed).map(c => c.row),
+  )
+  return cells.filter(
+    c => c.outcome.polarity === 'vuln' && c.outcome.confirmed && cleanRejected.has(c.row),
+  ).length
 }
 
 /** One line per cell for failure messages. */
@@ -734,7 +793,10 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
       const solo = sliceItems(spec.solo, slice)
       const soloCells = solo.reduce((n, s) => n + (s.modes === 'twins' ? 2 : 1), 0)
       assert.ok(report.ran.length > 0, 'every slice runs at least one planned row')
-      assert.equal(report.cells.length, report.ran.length * 2 + soloCells)
+      assert.equal(
+        report.cells.length + report.vacuousRows.length,
+        report.ran.length * 2 + soloCells,
+      )
       assert.equal(pool.unboundHits(), 0, 'no request reached a swapped-out slot')
     })
 
@@ -754,6 +816,16 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
         if (!c.outcome.confirmed)
           assert.equal(c.outcome.adjudicator, 'kernel', `${c.outcome.cellId}: script failure`)
       }
+    })
+
+    it('twin pairs discriminate: vuln confirmed, clean rejected at its guard', t => {
+      const pairs = report.cells.filter(c => c.outcome.polarity === 'vuln').length
+      t.diagnostic(
+        `effective ${report.effectivePairs}/${pairs} twin pairs, ` +
+          `${report.vacuousRows.length} open-FN rows whose clean probe never met the guard`,
+      )
+      // One part of a split shard may hold open-FN rows only; its siblings run in other processes.
+      if (slice.kind === 'whole') assert.ok(report.effectivePairs > 0)
     })
 
     it('open-FN ratchet matches the per-item tdd_target records exactly', () => {

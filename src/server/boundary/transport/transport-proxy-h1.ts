@@ -131,6 +131,7 @@ export function readProxiedHttp1Response(
   }
   readCappedResponseBody({
     wire: res,
+    exchange: { method: methodName, status: res.statusCode ?? 0 },
     headers: parsedHeaders,
     cap,
     wholeBodyMaxBytes: ctx.wholeBodyMaxBytes,

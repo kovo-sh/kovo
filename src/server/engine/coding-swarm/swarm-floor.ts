@@ -17,6 +17,7 @@ import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 
 /** Host broker exchange-id response header (the fact-log id `rt.kernel.prove` accepts as an evidence ref). */
@@ -98,16 +99,15 @@ export function tallyLedgerSend(
 ): boolean {
   ledger.sends += 1
   foldPersonaSend(ledger.sendsByPersona, persona, status)
-  if (status === 403) ledger.sends403 += 1
-  const ok = is2xx(status)
+  const outcome = foldStatus(status)
+  if (outcome.kind === 'forbidden') ledger.sends403 += 1
+  const ok = outcomeIsOk(outcome)
   if (ok) {
     ledger.sends2xx += 1
     if (op !== null) ledger.ok2xxOps.add(op)
   }
   return ok
 }
-
-const is2xx = (status: number): boolean => status >= 200 && status < 300
 
 export interface BoundedRender {
   readonly text: string

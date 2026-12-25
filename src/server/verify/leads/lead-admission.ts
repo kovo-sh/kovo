@@ -65,18 +65,15 @@ import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import {
   anonVetoScopeOf,
   isAnonymousKisFact,
+  outcomeExchangeOf,
+  pathAndQueryOf,
   probedObjectOf,
   servesAnonymously,
   servesProbeAnonymously,
   type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
-import {
-  leadOrigin,
-  outcomeExchangeOf,
-  pathAndQueryOf,
-  sameLeadOperation,
-} from './explore-lead-admission.ts'
+import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { assertNever } from '../../../shared/run-status.ts'

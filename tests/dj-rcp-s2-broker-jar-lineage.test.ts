@@ -294,13 +294,14 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
       }) as const
     ledger.open({ connectionId: 'c1', url: 'wss://app.lineage.example/ws' })
     ledger.frame(frame('s2c', 0))
-    ledger.close({
-      provenance: 'browser_observed',
-      connectionId: 'c1',
-      closedBy: 'server',
-      code: 1000,
-      reason: null,
-    })
+    for (const closedBy of ['server', 'page'] as const)
+      ledger.close({
+        provenance: 'browser_observed',
+        connectionId: 'c1',
+        closedBy,
+        code: 1000,
+        reason: null,
+      })
     assert.equal(epochOf(runId, 'member_a'), before, 'a read-only socket never bumps')
     ledger.open({ connectionId: 'c1', url: 'wss://app.lineage.example/ws' })
     ledger.frame(frame('c2s', 0))
