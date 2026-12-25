@@ -41,6 +41,15 @@ import { bindEvidence, operationRequirement } from '../../kernel/support/evidenc
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import {
+  authDenialOf,
+  exchangeIsPostRedirectGet,
+  foldOutcome,
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../../protocol/wire-outcome.ts'
+import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
   type KisFact,
@@ -62,7 +71,12 @@ import {
   type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
-import { is2xx, isDenied, leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
+import {
+  leadOrigin,
+  outcomeExchangeOf,
+  pathAndQueryOf,
+  sameLeadOperation,
+} from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -152,12 +166,9 @@ export interface WireLeadSelection {
   readonly wireVetoes: readonly WireVetoedOperation[]
 }
 
-const isPrgRedirect = (s: number): boolean => s === 302 || s === 303
-
 /** Decoded protocol opId of a sealed fact (`''` REST); `null` when the binding layer cannot observe its operation. */
 function factOpId(f: KisFact): string | null {
-  const q = new URLSearchParams(f.query ?? {}).toString()
-  const pathAndQuery = q ? `${f.path}?${q}` : f.path
+  const pathAndQuery = pathAndQueryOf(f)
   const recorded = {
     origin: f.origin,
     method: f.method,
@@ -366,26 +377,30 @@ function redirectTargetOf(f: KisFact): string | null {
 }
 
 /**
- * A live authenticated Post-Redirect-Get mutation: a `302`/`303` to a recorded `Location` answering an authenticated
- * non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and the probe's
+ * A live authenticated Post-Redirect-Get mutation: a same-origin `302`/`303` that is neither a login sink nor a
+ * canonical path move (`exchangeIsPostRedirectGet`) answering an authenticated non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and the probe's
  * redirect target differs from every anonymous redirect target (an auth bounce sends both to the same place). Without
  * a refused anonymous control, or with an anonymous redirect whose target is unreadable, there is no wire evidence the
  * redirect is not an auth bounce: fail closed.
  */
 function isLivePrgProbe(probe: KisFact, anon: readonly KisFact[]): boolean {
   // `anon` carries the probe itself when it was sent without a host credential.
-  if (!isPrgRedirect(probe.status) || anon.includes(probe) || isReplaySafeReadMethod(probe.method))
-    return false
+  if (anon.includes(probe) || isReplaySafeReadMethod(probe.method)) return false
+  if (!exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return false
   const target = redirectTargetOf(probe)
   if (target === null) return false
-  const denied = anon.filter(f => isDenied(f.status))
-  const redirected = anon.filter(f => f.status >= 300 && f.status <= 399)
+  const denied = anon.filter(f => outcomeIsAuthDenial(foldStatus(f.status)))
+  const redirected = anon.filter(f => outcomeIsRedirect(foldStatus(f.status)))
   if (denied.length + redirected.length === 0) return false
   return redirected.every(f => {
     const anonTarget = redirectTargetOf(f)
     return anonTarget !== null && anonTarget !== target
   })
 }
+
+/** The wire refused the request on authentication: `401` / `403` or a login / SSO redirect (never a body's wording). */
+const isWireRefused = (f: KisFact): boolean =>
+  authDenialOf(foldOutcome(outcomeExchangeOf(f), { envelope: false })).kind === 'denied'
 
 /** An exact request target: the canonical operation plus the concrete probed pathname (never the template route). */
 const exactTargetKey = (op: string, path: string): string => JSON.stringify([op, path])
@@ -398,7 +413,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const anon = anonFactsOf(s, probe, sameOp)
   const witness: RejectCodeWitnessContext = {
     anonDeniedOnSameObject: anon.some(
-      f => isDenied(f.status) && f.path === probe.path && operationOf(f, s) === op,
+      f => isWireRefused(f) && f.path === probe.path && operationOf(f, s) === op,
     ),
     oracle: kisOracleIdentityOf(s),
     bodyless204WriteNoReadback: isBodyless204WriteNoReadback(s, probe),
@@ -615,7 +630,7 @@ function selectFromSummaries(
       count(reason)
       vetoed.set(claim, { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle })
     }
-    if ((!is2xx(b.probeStatus) && !b.probeLivePrg) || b.probeIsAnon)
+    if ((!outcomeIsOk(foldStatus(b.probeStatus)) && !b.probeLivePrg) || b.probeIsAnon)
       count('probe_not_live_authenticated_2xx')
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
     else if (covering.some(c => coveredBy(c, b, r.oracle))) count('operation_already_confirmed')

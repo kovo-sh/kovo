@@ -43,6 +43,7 @@ import {
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import {
   kisOracleIdentityOf,
@@ -578,7 +579,9 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     status: f.status,
     body: previewOf(f, secrets, canaries),
   }))
-  const opId = snapshot.opId === null ? '' : `#${snapshot.opId}`
+  // A multiplexed lead's route already ends in its `#<opId>`.
+  const named = splitOperationSuffix(lead.pathTemplate).opId === snapshot.opId
+  const opId = snapshot.opId === null || named ? '' : `#${snapshot.opId}`
   return {
     contract: contractOf(snapshot),
     operation: `${lead.method.toUpperCase()} ${lead.pathTemplate}${opId}`,
