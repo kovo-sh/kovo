@@ -42,6 +42,7 @@ import {
 import type { SeamTrace } from '../core/ports/run-graph.ts'
 import { confirmedCvssOf, type ConfirmedSeverityInput } from './confirmed-finding-copy.ts'
 import type { CompositeGradeInput } from './composite-grade.ts'
+import { settlesReviewOf } from './policy-corroboration/verdict-facts-shared.ts'
 import { confirmedFindingFingerprint, resolveConfirmedOpId } from './confirmed-finding-identity.ts'
 
 export type ConfirmedOutcomeKind = 'kernel'
@@ -570,7 +571,14 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     const stored = storage.upsertChainFinding(run, assetId, finding, specRow.id, origins, lineage)
     const persistedId = stored?.id ?? findingId
     // BH16-04: the repository matches the minted key and its canonical lead form (`:id` params, `#<opId>` kept).
-    storage.supersedeVerificationLeadByOperation(run.id, outcome.origin, operationKey, persistedId)
+    // Only a lead asking the question this class settles: any other contract on the operation is still unproved.
+    storage.supersedeVerificationLeadByOperation(
+      run.id,
+      outcome.origin,
+      operationKey,
+      persistedId,
+      leadClass => settlesReviewOf(outcome.vulnClass, leadClass),
+    )
     return { finding, persistedId, opId }
   }
   return {

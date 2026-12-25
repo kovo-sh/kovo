@@ -14,8 +14,8 @@
  * actors, an unscoped class meeting either. A selector wire veto is directional (`refutesQuestion`): one about narrow
  * actors never drops a claim that names none. A source review argued only its own claims, so its stored row settles the
  * identical question alone (`asksSameQuestion`). Never source-reviewed (counted): a question Tier 1 proved on the
- * operation, or one an earlier close already corroborated or source-reviewed there (a settled row that names no class
- * settles every question of its operation); a class the source review does not cover; a lead with an
+ * operation, or one an earlier close already corroborated or source-reviewed there; a class the source review
+ * does not cover; a lead with an
  * unreadable witness; a board lead that names no exact
  * `METHOD /path` operation; a board post whose question a sealed lead's own source review argues on its exact operation
  * (each post is decided on its own class, and the ones left open are one case; a post on an operation with a live effect
@@ -99,9 +99,9 @@ export interface ReviewedOperationRef {
   readonly operationKey: string
 }
 
-/** An operation settled outside this pass; `vulnClass` is `null` when its record names no class (settles them all). */
+/** An operation settled outside this pass, for the question its class asks (`settlesReviewOf`) alone. */
 export interface SettledOperationRef extends ReviewedOperationRef {
-  readonly vulnClass: string | null
+  readonly vulnClass: string
 }
 
 /** The reviewed operation and the intake row it started from (the persisted Tier 3 row's identity). */
@@ -512,7 +512,7 @@ function settledExclusionOf(
   vulnClass: string,
 ): SourceReviewExclusion | null {
   const settles = (o: SettledOperationRef): boolean =>
-    (o.vulnClass === null || settlesReviewOf(o.vulnClass, vulnClass)) && coversOperation(o, subject)
+    settlesReviewOf(o.vulnClass, vulnClass) && coversOperation(o, subject)
   if (proved.some(settles)) return 'already_proved'
   if (corroborated.some(settles)) return 'already_corroborated'
   return reviewed.some(

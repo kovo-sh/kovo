@@ -1,8 +1,8 @@
 /**
  * Tier 2 pre-close wire selector pins (< 1s, $0, no network): `selectWireLeads` over sealed KIS capsules admits a
  * kernel-rejected attempt iff ALL six predicates hold — (1) live authenticated 2xx (or Post-Redirect-Get 302/303)
- * probe, (2) operation not covered by a committed Tier 1 finding (any oracle; a kernel-confirmed capsule covers nothing;
- * template- and `#opId`-aware), (3) no kernel refutation in the SAME oracle nor integrity failure / Stage E drop in ANY
+ * probe, (2) operation not covered by a committed Tier 1 finding (the question its class settles; a kernel-confirmed
+ * capsule alone covers nothing; template- and `#opId`-aware), (3) no kernel refutation in the SAME oracle nor integrity failure / Stage E drop in ANY
  * oracle on the same (operation, probing persona, concrete path), (4) no anonymous 2xx on
  * the probe's exact object (access-control / tenancy capsules), (5) one lead per `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by
  * `TIER2_JUDGED_BUDGET.maxCalls` — plus the rep12 clean-twin
@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import {
   createConfirmedOperationLedger,
   selectWireLeads,
-  type LeadOperation,
+  type LedgerOperation,
   type SealedKisRow,
   type WireLeadDrop,
 } from '../src/server/verify/leads/lead-admission.ts'
@@ -121,9 +121,9 @@ const admissible = (
     { anon: [`${id}-anon`], ...extra },
   )
 
-const select = (rows: readonly SealedKisRow[], confirmed: readonly LeadOperation[] = []) =>
+const select = (rows: readonly SealedKisRow[], confirmed: readonly LedgerOperation[] = []) =>
   selectWireLeads({ rows, confirmed })
-const dropsOf = (rows: readonly SealedKisRow[], confirmed: readonly LeadOperation[] = []) =>
+const dropsOf = (rows: readonly SealedKisRow[], confirmed: readonly LedgerOperation[] = []) =>
   Object.fromEntries(select(rows, confirmed).drops) as Partial<Record<WireLeadDrop, number>>
 
 test('admitted shape: one open lead on the canonical identity, probe first, same-operation facts as its witness', () => {
@@ -172,11 +172,11 @@ test('predicate 2: only a committed finding suppresses its operation, opId-aware
     'post',
     '/api/orgs/{orgId}/api-keys/rotate',
     undefined,
-    null,
+    'bfla',
   )
   assert.deepEqual(dropsOf([admissible()], ledger.operations()), { operation_already_confirmed: 1 })
   const other = createConfirmedOperationLedger()
-  other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke', undefined, null)
+  other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke', undefined, 'bfla')
   assert.equal(select([admissible()], other.operations()).leads.length, 1)
   const confirmedCapsule = row(
     'ok',
@@ -200,7 +200,7 @@ test('predicate 2: only a committed finding suppresses its operation, opId-aware
       },
     ])
   const a = createConfirmedOperationLedger()
-  a.observe(ORIGIN, 'POST', '/graphql', 'gql:mutation:rotateKeys', null)
+  a.observe(ORIGIN, 'POST', '/graphql', 'gql:mutation:rotateKeys', 'bfla')
   const res = select([gql('g1', 'rotateKeys'), gql('g2', 'renameWidget')], a.operations())
   assert.deepEqual(
     res.leads.map(l => l.operationKey),
@@ -233,9 +233,21 @@ test('predicate 2 scope: a finding covers every oracle, a confirmed capsule not 
     ],
   )
   assert.equal(open.drops.size, 0)
-  const ledger = createConfirmedOperationLedger()
-  ledger.observe(ORIGIN, 'GET', '/items/9', undefined, null)
-  assert.deepEqual(dropsOf(rows, ledger.operations()), { operation_already_confirmed: 2 })
+  // A committed finding covers the question its class settles, and no other contract on the operation.
+  for (const [vulnClass, left] of [
+    ['bola', ['dom_reflection']],
+    ['dom_reflection', ['tenancy_canary']],
+    ['sqli', ['dom_reflection', 'tenancy_canary']],
+  ] as const) {
+    const ledger = createConfirmedOperationLedger()
+    ledger.observe(ORIGIN, 'GET', '/items/9', undefined, vulnClass)
+    const scoped = select(rows, ledger.operations())
+    assert.deepEqual(
+      scoped.leads.map(l => l.oracle),
+      left,
+      vulnClass,
+    )
+  }
 })
 
 test('predicate 3: a refutation in the same oracle, or an integrity failure in ANY oracle, suppresses its scope', () => {

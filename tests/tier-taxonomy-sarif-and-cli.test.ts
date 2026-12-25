@@ -74,6 +74,7 @@ const exploreLead = (): VerificationLead =>
     admitClass: 'explore_unproved',
     reasonCode: null,
     kisSnapshotId: null,
+    alternateWitnesses: [],
     missingFact: null,
   })
 

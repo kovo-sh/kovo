@@ -46,6 +46,7 @@ import {
   type SealedKisRow,
 } from '../../src/server/verify/leads/lead-admission.ts'
 import {
+  kisOracleIdentityOf,
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -548,7 +549,11 @@ async function replayRun(run: RecordedRun, judge: JudgeConfig, m: ReplayMetrics)
   // Every admitted lead persists and is reviewed: no count cap exists.
   const { leads, drops, refutingCapsules } = selectWireLeads({
     rows: sealed,
-    confirmed: sealed.flatMap(r => confirmedProbeOfCapsule(r.snapshot) ?? []),
+    // The recording holds no finding: a confirmed capsule stands for one, of the class its own oracle proves.
+    confirmed: sealed.flatMap(({ snapshot }) => {
+      const probe = confirmedProbeOfCapsule(snapshot)
+      return probe === null ? [] : [{ ...probe, vulnClass: kisOracleIdentityOf(snapshot) }]
+    }),
   })
   m.tier2Evaluated += sealed.filter(r => r.snapshot.outcome === 'rejected').length
   for (const [reason, n] of drops) bump(m.tier2DropReasons, reason, n)

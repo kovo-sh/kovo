@@ -7,8 +7,9 @@
  * A rejected row admits iff ALL hold:
  *   1. its sealed probe is a live authenticated 2xx, or a live authenticated Post-Redirect-Get `302`/`303` mutation
  *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed);
- *   2. no committed Tier 1 finding covers the operation, for any oracle (template-aware either way, opId-aware). A
- *      kernel-confirmed capsule is one round of a proof, not a finding: it covers nothing;
+ *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
+ *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
+ *      one round of a proof, not a finding: alone it covers nothing;
  *   3. no row on the same (operation, persona, object: the path, plus the decoded arguments on a GraphQL / RPC endpoint)
  *      is kernel-refuted in the SAME oracle, nor integrity-failed or a
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
@@ -72,7 +73,8 @@ import {
 import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
 import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
 import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
-import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
+import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
+import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { stageEReadingOf, type StageEReading } from './stage-e-reading.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -87,17 +89,18 @@ export interface LeadOperation {
   readonly origin: string
   readonly operationKey: string
 }
-/**
- * An operation a committed finding proved, covered for every oracle (the sink reports none). `vulnClass` is the class the
- * confirm proved, `null` when its record names none.
- */
+/** A ledger entry: an operation a committed finding proved, covered for the question its `vulnClass` settles alone. */
 export interface LedgerOperation extends LeadOperation {
-  readonly vulnClass: string | null
+  readonly vulnClass: string
+}
+/** An operation a kernel oracle judged, and that oracle. */
+export interface AttemptedLeadOperation extends LeadOperation {
+  readonly oracle: string
 }
 /**
  * The run's Tier 1 confirmed operations, fed by the `FindingSink` after every committed confirm (`findings` rows persist
  * no protocol opId, so the sink reports the canonical opId-aware identity). Deduplicated: bounded by distinct
- * (operation, class) pairs. The class scopes the post-loop review intake only; the wire selector stays class-blind.
+ * (operation, class) pairs. The class scopes the lead selectors and the post-loop review intake alike.
  */
 export interface ConfirmedOperationLedger {
   observe(
@@ -105,7 +108,7 @@ export interface ConfirmedOperationLedger {
     method: string,
     path: string,
     opId: string | undefined,
-    vulnClass: string | null,
+    vulnClass: string,
   ): void
   operations(): readonly LedgerOperation[]
 }
@@ -130,7 +133,7 @@ export function createConfirmedOperationLedger(
 }
 export interface WireLeadSelectionInput {
   readonly rows: readonly SealedKisRow[]
-  readonly confirmed: readonly LeadOperation[]
+  readonly confirmed: readonly LedgerOperation[]
 }
 /** Why a rejected row did not become a lead (finite, secret-free). */
 export type WireLeadDrop =
@@ -510,6 +513,10 @@ function isRefuted(refuted: ReadonlySet<string>, oracle: string, b: BoundRowSumm
 const witnessObjectKey = (oracle: string, b: BoundRowSummary): string =>
   JSON.stringify([oracle, b.op, b.probeActorPersona, b.target.path, b.target.object])
 
+/** One probe exchange read for one contract, whatever actors the oracle reads it for. */
+const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>
+  JSON.stringify([b.op, b.probeExchangeId, reviewedContractOf(oracle)])
+
 /** The keys a row poisons at the given reach (`[]` at `none`). */
 function refutationKeysOf(
   r: WireLeadRowSummary,
@@ -534,12 +541,13 @@ function refutationKeysOf(
  */
 export interface WireLeadAccumulator {
   add(row: SealedKisRow): void
-  select(confirmed: readonly LeadOperation[]): WireLeadSelection
+  select(confirmed: readonly LedgerOperation[]): WireLeadSelection
   /**
-   * Every bound operation a sealed prove attempt settled (`judgedAttempt`): the explore intake skips them. An attempt
+   * Every bound operation a sealed prove attempt settled (`judgedAttempt`), with the oracle that judged it: the explore
+   * intake skips those an access-control oracle judged. An attempt
    * dropped before the claim was judged (a setup gap, a missing control, host glue) leaves its operation open.
    */
-  attemptedOperations(): readonly LeadOperation[]
+  attemptedOperations(): readonly AttemptedLeadOperation[]
 }
 
 /**
@@ -558,7 +566,7 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
     attemptedOperations: () =>
       rows.flatMap(r =>
         r.bound && judgedAttempt(r, r.bound)
-          ? [{ origin: r.bound.origin, operationKey: r.bound.operationKey }]
+          ? [{ origin: r.bound.origin, operationKey: r.bound.operationKey, oracle: r.oracle }]
           : [],
       ),
   }
@@ -566,7 +574,7 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
 
 function selectFromSummaries(
   rows: readonly WireLeadRowSummary[],
-  confirmed: readonly LeadOperation[],
+  confirmed: readonly LedgerOperation[],
 ): WireLeadSelection {
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
@@ -585,6 +593,20 @@ function selectFromSummaries(
         !b.anonScopedOut.includes(serve.exchangeId) &&
         !(b.target.object.kind === 'args' && serve.withheld === b.target.object.key),
     )
+  // A proof evaluates its probe under sibling oracles too (a cross-tenant one under the role oracle), and their rejected
+  // capsules re-read an exchange a committed finding proved. Same exchange and contract: no second violation. The finding
+  // must cover the confirmed capsule: one confirmed round of an unfinished proof proves nothing.
+  const provedProbes = new Set(
+    live
+      .filter(
+        ({ r, b }) =>
+          r.outcome === 'confirmed' && confirmed.some(c => confirmationCovers(c, b, r.oracle)),
+      )
+      .map(({ r, b }) => provedProbeKey(r.oracle, b)),
+  )
+  const isProved = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
+    confirmed.some(c => confirmationCovers(c, b, r.oracle)) ||
+    provedProbes.has(provedProbeKey(r.oracle, b))
   // One lead per (operation, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
   // as alternate witnesses (a replayed copy of an already kept object is a `duplicate_operation`, never an alternate).
   const picks: {
@@ -618,7 +640,7 @@ function selectFromSummaries(
     if ((!outcomeIsOk(foldStatus(b.probeStatus)) && !b.probeLivePrg) || b.probeIsAnon)
       count('probe_not_live_authenticated_2xx')
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
-    else if (confirmed.some(c => sameLeadOperation(c, b))) count('operation_already_confirmed')
+    else if (isProved(r, b)) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
     else if (b.anonVeto === 'access_control_or_tenancy' && servedAnonTo(b))
       veto('operation_anon_2xx')

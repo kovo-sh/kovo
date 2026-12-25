@@ -31,7 +31,7 @@ import {
 import {
   createWireLeadAccumulator,
   type ConfirmedOperationLedger,
-  type LeadOperation,
+  type AttemptedLeadOperation,
   type WireLeadSelection,
 } from '../verify/leads/lead-admission.ts'
 import { withRunDominance } from '../verify/leads/run-wire-dominance.ts'
@@ -72,7 +72,7 @@ export type RunEvidenceStore = Pick<
 export interface SealedSelection {
   /** Its `wireVetoes` come from every readable attempt; its `leads` are empty while one is unreadable. */
   readonly selection: WireLeadSelection
-  readonly attempted: readonly LeadOperation[]
+  readonly attempted: readonly AttemptedLeadOperation[]
   /** Kernel-rejected attempts. */
   readonly evaluated: number
   /** Persisted capsules that failed to decode (any one fails the whole selection closed). */

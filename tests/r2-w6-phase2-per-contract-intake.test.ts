@@ -1,8 +1,7 @@
 /**
  * Rung-1 (<5s, no network, no LLM): a settled operation excludes the post-loop review of its own QUESTION only.
  *   a. a confirm (Tier 1) or a corroboration (Tier 2) of one contract leaves a lead of another contract open;
- *   b. a lead of the settled contract and actors stays excluded, also where the kernel class and the lead's oracle differ in name;
- *   c. a settled row that names no class excludes the whole operation.
+ *   b. a lead of the settled contract and actors stays excluded, also where the kernel class and the lead's oracle differ in name.
  * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`; only the model behind
  * `AttorneyPort` is scripted.
  */
@@ -74,7 +73,7 @@ const decide = (oracles: readonly (string | null)[], source: Partial<SourceRevie
   ).map(e => (e.kind === 'excluded' ? e.reason : 'review'))
 
 /** What the run's ledger holds after confirming each class on the operation. */
-const proved = (...classes: readonly (string | null)[]) => {
+const proved = (...classes: readonly string[]) => {
   const ledger = createConfirmedOperationLedger()
   for (const c of classes) ledger.observe(ORIGIN, 'GET', '/api/docs/7', undefined, c)
   return ledger.operations()
@@ -117,21 +116,6 @@ test('b. every oracle route is settled by the kernel class its own confirm repor
   assert.deepEqual(decide(['query_differential'], { proved: proved('sqli') }), ['already_proved'])
   assert.ok(!settlesReviewOf('bola', 'protocol_state'))
   assert.ok(!settlesReviewOf('sqli', 'compute_expr'))
-})
-
-test('c. a settled row that names no class excludes the whole operation', () => {
-  const oracles = ['bola', 'compute_expr', 'xss_stored']
-  const settled = proved(null)
-  assert.deepEqual(
-    decide(oracles, { proved: settled }),
-    oracles.map(() => 'already_proved'),
-  )
-  assert.deepEqual(
-    decide(oracles, { corroborated: settled }),
-    oracles.map(() => 'already_corroborated'),
-  )
-  // A classed confirm beside it opens nothing.
-  assert.deepEqual(decide(['xss_stored'], { proved: proved('bola', null) }), ['already_proved'])
 })
 
 test('the live run threads the class from the sink and the store into the review', async t => {
@@ -207,9 +191,15 @@ test('the live run threads the class from the sink and the store into the review
       vulnClass,
       oracle: vulnClass,
     })
-  // An earlier session's confirm superseded this lead: the lead's class is not the proved one.
+  // A row an older build superseded whatever its class: the finding proved access control there, never this lead's class.
   leadOn('/api/files/:id', 'compute_expr')
-  storage.supersedeVerificationLeadByOperation(runId, ORIGIN, 'GET /api/files/:id', ref.findingId)
+  storage.supersedeVerificationLeadByOperation(
+    runId,
+    ORIGIN,
+    'GET /api/files/:id',
+    ref.findingId,
+    () => true,
+  )
   // An earlier close corroborated this access-control lead (SYNTHETIC verdict).
   const teams = leadOn('/api/teams/:id', 'bola')
   storage.setVerificationLeadDisposition(runId, teams.id, 'dismissed')
@@ -283,12 +273,16 @@ test('the live run threads the class from the sink and the store into the review
       .listSourceEvidencedFindingsForRun(runId)
       .map(r => `${r.operationKey} ${r.vulnClass}`)
       .toSorted(),
-    ['GET /api/docs/:id compute_expr', 'GET /api/teams/:id compute_expr'],
+    [
+      'GET /api/docs/:id compute_expr',
+      'GET /api/files/:id xss_stored',
+      'GET /api/teams/:id compute_expr',
+    ],
   )
   const settled = storage.eventsAfter(runId, 0).find(e => e.kind === 'policy.tier2_judged.settled')
   assert.deepEqual((settled?.detail as { outcomes: unknown }).outcomes, {
-    source_evidenced: 2,
-    'source_excluded.already_proved': 2,
+    source_evidenced: 3,
+    'source_excluded.already_proved': 1,
     'source_excluded.already_corroborated': 1,
   })
 })

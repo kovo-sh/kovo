@@ -203,15 +203,23 @@ function taintEventsOf(taint: SealedAuthorityTaint): readonly string[] {
 }
 
 /**
- * The run's pollution of an `explore_unproved` capsule, over the reads it cites alone: the earlier writes it carries as
- * `claims.priorRunGrants` are what may have changed them, never reads of their own.
+ * The run's pollution of an `explore_unproved` capsule, over the reads its claim rests on alone: the served probe and the
+ * peer denials it credits (`wirePeerDenialsOf`, as for a sealed capsule). A cited refusal of another object, or of a
+ * principal that restricts nobody, proves nothing here, so what changed it taints nothing. The earlier writes carried as
+ * `claims.priorRunGrants` are what may have changed the reads, never reads of their own.
  */
 function explorePollutionOf(
   explore: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
   const prior = new Set(explore.claims.priorRunGrants)
-  const reads = { ...explore, facts: explore.facts.filter(f => !prior.has(f.exchangeId)) }
+  const probe = explore.facts.find(f => f.exchangeId === explore.claims.probe)
+  const credited = new Set(probe === undefined ? [] : [probe, ...wirePeerDenialsOf(explore, probe)])
+  // A capsule without its probe names no read to scope by: every cited one stands (fail closed).
+  const facts = explore.facts.filter(
+    f => !prior.has(f.exchangeId) && (probe === undefined || credited.has(f)),
+  )
+  const reads = { ...explore, facts }
   const taint = run.sealedTaints.find(t => authorityTaintReaches(t, reads))
   return taint === undefined
     ? flipPollutionOf(run, reads.facts)

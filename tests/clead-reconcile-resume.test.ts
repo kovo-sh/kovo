@@ -159,7 +159,7 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
     operations.map(o => [o.operationKey, o.vulnClass]),
     [
       [`POST /graphql#${opId}`, 'intra_tenant_rbac_bfla'],
-      ['GET /api/files/:id', null],
+      ['GET /api/files/:id', 'bola'],
     ],
     'a capsule no finding cites confirms nothing',
   )

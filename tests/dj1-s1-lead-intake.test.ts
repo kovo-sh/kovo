@@ -238,13 +238,15 @@ test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed 
   const acc = createWireLeadAccumulator()
   acc.add(liveRow('att', 'causal_write_unarmed', '/api/orgs/5/members'))
   assert.deepEqual(acc.attemptedOperations(), [
-    { origin: ORIGIN, operationKey: 'POST /api/orgs/:id/members' },
+    { origin: ORIGIN, operationKey: 'POST /api/orgs/:id/members', oracle: 'protocol_state' },
   ])
-  const attempted = [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members' }]
+  const attempted = [
+    { origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members', oracle: 'intra_tenant_rbac' },
+  ]
   const { leads, drops } = selectUnprovedExploreLeads({
     rows,
     attempted,
-    confirmed: [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys' }],
+    confirmed: [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys', vulnClass: 'bola' }],
   })
   assert.deepEqual(leads, [])
   assert.deepEqual(Object.fromEntries(drops), {

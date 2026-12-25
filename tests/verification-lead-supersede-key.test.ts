@@ -27,6 +27,8 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const CREATE = 'gql:mutation:createWidget'
 const DELETE = 'gql:mutation:deleteUser'
+/** The finding settles exactly the class every lead of `storeHarness` carries. */
+const isBola = (leadClass: string): boolean => leadClass === 'bola'
 
 async function storeHarness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-supersede-key-'))
@@ -83,7 +85,10 @@ test('cross-session supersede: a minted `{orgId}` finding key supersedes the `:i
   assert.equal(saved.operationKey, 'GET /orgs/:id/members/:id')
   const findingKey = mintOperationKey({ method: 'GET', endpoint: '/orgs/org-1/members/{memberId}' })
   assert.equal(findingKey, 'GET /orgs/org-1/members/{memberId}')
-  assert.equal(storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_1'), 1)
+  assert.equal(
+    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_1', isBola),
+    1,
+  )
   assert.equal(state(saved.id), 'f_1')
   assert.equal(state(other.id), null)
 
@@ -93,6 +98,7 @@ test('cross-session supersede: a minted `{orgId}` finding key supersedes the `:i
     origin,
     'GET /orgs/{orgId}/members',
     'f_2',
+    isBola,
   )
   assert.ok(n >= 1)
   assert.equal(state(templ.id), 'f_2')
@@ -104,14 +110,23 @@ test('multiplexed GraphQL isolation: confirming #createWidget supersedes ONLY th
   const del = lead('POST', '/graphql', DELETE)
   const bare = lead('POST', '/graphql')
   const findingKey = mintOperationKey({ method: 'POST', endpoint: '/graphql', opId: CREATE })
-  assert.equal(storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_c'), 1)
+  assert.equal(
+    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_c', isBola),
+    1,
+  )
   assert.equal(state(create.id), 'f_c')
   assert.equal(state(del.id), null)
   assert.equal(state(bare.id), null, 'an opId-less lead on the transport is never superseded')
   // A plain REST key still supersedes its own (suffix-free) row.
   const rest = lead('DELETE', '/users/{id}')
   assert.equal(
-    storage.supersedeVerificationLeadByOperation(run.id, origin, 'DELETE /users/:id', 'f_r'),
+    storage.supersedeVerificationLeadByOperation(
+      run.id,
+      origin,
+      'DELETE /users/:id',
+      'f_r',
+      isBola,
+    ),
     1,
   )
   assert.equal(state(rest.id), 'f_r')
@@ -135,14 +150,14 @@ function gqlRow(opId: string): SealedKisRow {
 
 test('in-session: the selector keeps the opId in the saved key and #A never suppresses #B', () => {
   const kept = createConfirmedOperationLedger()
-  kept.observe(ORIGIN, 'POST', ROTATE, DELETE, null)
-  kept.observe(ORIGIN, 'POST', ROTATE, undefined, null)
+  kept.observe(ORIGIN, 'POST', ROTATE, DELETE, 'bfla')
+  kept.observe(ORIGIN, 'POST', ROTATE, undefined, 'bfla')
   const res = selectWireLeads({ rows: [gqlRow(CREATE)], confirmed: kept.operations() })
   assert.equal(res.leads.length, 1, 'a different / missing opId does not suppress the lead')
   assert.equal(res.leads[0]!.operationKey, `POST ${ROTATE}#${CREATE}`)
 
   const same = createConfirmedOperationLedger()
-  same.observe(ORIGIN, 'POST', ROTATE, CREATE, null)
+  same.observe(ORIGIN, 'POST', ROTATE, CREATE, 'bfla')
   const res2 = selectWireLeads({
     rows: [gqlRow(CREATE)],
     confirmed: same.operations(),

@@ -5,9 +5,14 @@
  * runtime cycle). Every row is read as its decoded wire (`run-wire-rows.ts`).
  * Pure, synchronous, zero I/O over the run's recorded broker rows.
  */
-import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts'
+import {
+  mintVerificationLead,
+  type ExploreWitnessRef,
+  type UnprovedExploreLead,
+} from '../../../lead.ts'
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
-import type { LeadOperation } from './lead-admission.ts'
+import type { AttemptedLeadOperation, LeadOperation, LedgerOperation } from './lead-admission.ts'
+import { settlesReviewOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { mayNameSameObject } from '../policy-corroboration/wire-facts.ts'
 import {
   namesObjectOf,
@@ -27,6 +32,16 @@ export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
+/** The finding leaves nothing to argue for `oracle` on the operation: same operation, and its class settles the question. */
+export const confirmationCovers = (
+  c: LedgerOperation,
+  operation: LeadOperation,
+  oracle: string,
+): boolean => sameLeadOperation(c, operation) && settlesReviewOf(c.vulnClass, oracle)
+
+/** The class and oracle of every explore lead: no route names it, so it asks the access-control question of any actor. */
+const EXPLORE_UNPROVED = 'explore_unproved'
+
 /**
  * One recorded `broker_exchanges` row with its wire planes. `personaHandle` is the host-injected
  * persona (`null`: no host credential); `finalOrigin` the origin that answered. The recorded wire planes read as on a
@@ -41,8 +56,8 @@ export interface UnprovedExploreSelectionInput {
   /** Read once, in record order. */
   readonly rows: Iterable<ExploreExchangeRow | RunWireSummary>
   /** Operations a sealed prove attempt already settled (`WireLeadAccumulator.attemptedOperations`). */
-  readonly attempted: readonly LeadOperation[]
-  readonly confirmed: readonly LeadOperation[]
+  readonly attempted: readonly AttemptedLeadOperation[]
+  readonly confirmed: readonly LedgerOperation[]
 }
 /** Why a served explore operation did not become a lead (finite, secret-free). */
 export type ExploreLeadDrop =
@@ -212,10 +227,12 @@ function isRefusedOnSibling(
  * app enforces per-principal authorization there), and the served persona itself was refused on a sibling operation
  * another persona was served (it is a restricted principal). An anonymous refusal alone proves authentication, never
  * authorization (an auth-gated self route served to every persona is no lead). A refusal is a 401/403, a clean typed
- * `forbidden` envelope of the same document, or a login redirect of a session proven live (`WireReading`). Operations a judged attempt or a Tier 1
- * confirmation already covers drop (template-aware). One lead per operation, probing the first qualifying hit whose own
- * concrete object another persona was refused (the object the judged gate credits), else the first qualifying hit;
- * every qualifying operation persists.
+ * `forbidden` envelope of the same document, or a login redirect of a session proven live (`WireReading`). An operation an
+ * access-control attempt judged, or an access-control confirmation proved, drops (template-aware); an attempt or a
+ * finding of another contract (an injection, a redirect) settled nothing about who may run it. One lead per operation,
+ * probing the first qualifying hit whose own concrete object another persona was refused (the object the judged gate
+ * credits) and citing the refusals of that object alone, else the first qualifying hit beside every refusal. Each further
+ * hit on a refused object is an alternate witness; every qualifying operation persists.
  * Pure, zero I/O; never a finding (the lead carries no snapshot, so it stays Tier 3 Suspected).
  */
 export function selectUnprovedExploreLeads(
@@ -242,28 +259,41 @@ export function selectUnprovedExploreLeads(
         other === persona ? [] : hits.filter(refusal => refusesAskOf(refusal, hit)),
       )
       if (refusals.length === 0 || !isRefusedOnSibling(all, o, persona)) return []
-      const sameObject = refusals.some(r => namesObjectOf(r.target, hit.target))
-      return [{ probe: hit.id, denials: refusals.map(r => r.id), sameObject }]
+      const ofObject = refusals.filter(r => namesObjectOf(r.target, hit.target))
+      const sameObject = ofObject.length > 0
+      const denials = (sameObject ? ofObject : refusals).map(r => r.id)
+      return [{ probe: hit.id, denials, sameObject }]
     })
-    const witnessed = qualifying.find(q => q.sameObject) ?? qualifying[0]
+    const [credited, ...further] = qualifying.filter(q => q.sameObject)
+    const witnessed = credited ?? qualifying[0]
     if (witnessed === undefined) count('no_denial_witness')
-    else if (input.confirmed.some(c => sameLeadOperation(c, o)))
+    else if (input.confirmed.some(c => confirmationCovers(c, o, EXPLORE_UNPROVED)))
       count('operation_already_confirmed')
-    else if (input.attempted.some(a => sameLeadOperation(a, o))) count('operation_prove_attempted')
+    else if (
+      input.attempted.some(
+        a => sameLeadOperation(a, o) && settlesReviewOf(a.oracle, EXPLORE_UNPROVED),
+      )
+    )
+      count('operation_prove_attempted')
     else
       leads.push(
         mintVerificationLead({
-          admitClass: 'explore_unproved',
+          admitClass: EXPLORE_UNPROVED,
           origin: o.origin,
           operationKey: o.operationKey,
-          family: 'explore_unproved',
-          oracle: 'explore_unproved',
+          family: EXPLORE_UNPROVED,
+          oracle: EXPLORE_UNPROVED,
           reasonCode: null,
           probeExchangeId: witnessed.probe,
           witnesses: [
             { kind: 'explore_served_2xx', exchangeIds: [witnessed.probe, ...witnessed.denials] },
           ],
           kisSnapshotId: null,
+          alternateWitnesses: further.map(({ probe, denials }): ExploreWitnessRef => ({
+            kind: 'explore',
+            probeExchangeId: probe,
+            denialExchangeIds: denials,
+          })),
           missingFact: null,
         }),
       )

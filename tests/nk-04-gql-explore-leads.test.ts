@@ -128,12 +128,13 @@ describe('TP: distinct operations on one endpoint stay distinct', () => {
 
   test('only the settled operation is suppressed', () => {
     const at = (operationKey: string) => ({ origin: ORIGIN, operationKey })
-    const other = run(WITNESSED, { attempted: [at('POST /graphql#gql:query:me')] })
+    const tried = (operationKey: string) => ({ ...at(operationKey), oracle: 'tenancy_canary' })
+    const other = run(WITNESSED, { attempted: [tried('POST /graphql#gql:query:me')] })
     assert.equal(other.leads.length, 1)
-    const same = run(WITNESSED, { attempted: [at(LEAD_KEY)] })
+    const same = run(WITNESSED, { attempted: [tried(LEAD_KEY)] })
     assert.equal(same.drops.get('operation_prove_attempted'), 1)
     const confirmed = run(WITNESSED, {
-      confirmed: [at(LEAD_KEY)],
+      confirmed: [{ ...at(LEAD_KEY), vulnClass: 'bola' }],
     })
     assert.equal(confirmed.drops.get('operation_already_confirmed'), 1)
   })

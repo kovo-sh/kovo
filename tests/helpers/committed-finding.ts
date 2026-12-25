@@ -10,9 +10,9 @@ export function committedFinding(over: {
   readonly path: string
   readonly exchangeIds: readonly string[]
   readonly opId?: string
+  readonly vulnClass?: string
 }): ConfirmedOutcome {
-  const { path, exchangeIds, opId } = over
-  const vulnClass = 'intra_tenant_rbac_bfla'
+  const { path, exchangeIds, opId, vulnClass = 'intra_tenant_rbac_bfla' } = over
   const copy = {
     ...{ title: `Role bypass on POST ${path}`, category: 'access_control', cwe: 'CWE-285' },
     severity: 'high',

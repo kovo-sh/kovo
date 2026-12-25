@@ -27,14 +27,18 @@ import {
   type ReviewedQuestion,
 } from './verdict-facts-shared.ts'
 
-/** Every recorded witness a lead is argued from (an explore lead seals no capsule: its exchanges are). */
+/** Stands for the alternates of malformed evidence, so such a lead never shares the key of one that has none. */
+const UNREADABLE_ALTERNATES = 'unreadable_alternates'
+
+/** Every recorded witness a lead is argued from (an explore witness seals no capsule: its exchanges are). */
 function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
-  if (lead.kisSnapshotId === null) return lead.exchangeIds
-  const alternates = alternateWitnessRefsOf(lead) ?? []
-  return [
-    lead.kisSnapshotId,
-    ...alternates.flatMap(r => ('kisSnapshotId' in r ? r.kisSnapshotId : [])),
-  ]
+  const own = lead.kisSnapshotId === null ? lead.exchangeIds : [lead.kisSnapshotId]
+  const alternates = alternateWitnessRefsOf(lead)
+  if (alternates === null) return [...own, UNREADABLE_ALTERNATES]
+  const cited = alternates.flatMap(r =>
+    r.kind === 'sealed' ? [r.kisSnapshotId] : [r.probeExchangeId, ...r.denialExchangeIds],
+  )
+  return [...new Set([...own, ...cited])]
 }
 
 const keyOf = (

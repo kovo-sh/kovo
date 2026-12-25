@@ -341,21 +341,17 @@ function sourceFactsOf(
   return {
     boardLeads,
     proved: [
+      // A resumed run's earlier confirmations are in the ledger too (`priorConfirmedOperationsOf`), each under its class.
       ...session.confirmedOperations.operations(),
-      // A resumed run's earlier confirmations are on the leads they superseded. A confirm supersedes leads of every class,
-      // so the lead's own class is not the proved one: the row is classless and settles the whole operation.
-      ...everyLead
-        .filter(l => l.supersededByFindingId !== null)
-        .map(({ origin, operationKey }) => ({ origin, operationKey, vulnClass: null })),
     ],
-    // An assessment names its lead, whose class is the contract that was argued.
+    // An assessment names its lead, whose class is the contract that was argued. One whose lead was retracted names no
+    // class, so it settles nothing: it must never silence the operation's other contracts.
     corroborated: storage
       .listPolicyCorroboratedAssessmentsForRun(runId)
-      .map(({ origin, operationKey, leadId }) => ({
-        origin,
-        operationKey,
-        vulnClass: classOfLead.get(leadId) ?? null,
-      })),
+      .flatMap(({ origin, operationKey, leadId }) => {
+        const vulnClass = classOfLead.get(leadId)
+        return vulnClass === undefined ? [] : [{ origin, operationKey, vulnClass }]
+      }),
     reviewed: storage.listSourceEvidencedFindingsForRun(runId),
     // Only a board lead is ever excluded on a veto.
     wireVetoes: boardLeads.length === 0 ? [] : evidence.sealed().selection.wireVetoes,
