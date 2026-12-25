@@ -437,6 +437,7 @@ async function persistedEvent(
   const file = join(out, 'data', 'kovo.sqlite')
   const ended = new Promise<true>(done => t.after(() => done(true)))
   for (;;) {
+    if (!existsSync(file)) return null // the operator's store precedes the scan: only the lab's teardown removes it
     const db = new DatabaseSync(file, { readOnly: true, timeout: 1_000 })
     try {
       const rows = db.prepare('SELECT detail FROM events WHERE kind = ? ORDER BY id').all(kind)
@@ -539,15 +540,19 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const clock = steppableWallClock(join(lab.dir, 'wall-clock'))
       // Once it has read the lead round the Root only waits: nothing but the deadline ends Phase 1.
       const turns = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.2'))
-      const leadRead = Promise.withResolvers<void>()
-      t.after(() => leadRead.resolve())
+      const leadRead = Promise.withResolvers<boolean>()
+      t.after(() => leadRead.resolve(false))
       const root: Brain = v => {
-        if (v.results.length > 0) leadRead.resolve()
+        if (v.results.length > 0) leadRead.resolve(true)
         return turns(v)
       }
       // Phase 1 cannot unwind before the CLI's hard stop, so the review always starts on an already stopped run.
       lab.engine.holdSessionRemovals(
-        leadRead.promise.then(() => reachDeadline(t, out, clock)).then(() => delay(unwindMs)),
+        leadRead.promise.then(async read => {
+          if (!read) return
+          await reachDeadline(t, out, clock)
+          await delay(unwindMs)
+        }),
       )
       const s = await scan(t, { lab, out, root, review, nodeArgs: clock.nodeArgs })
 
