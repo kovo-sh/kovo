@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "flight-own-session-403-reason-phrase-control",
-  "description": "Confirming twin of r305-flight-anon-403-unauthorized-control-96eb114ede1b-fp: user_b's own bearer session is refused with a 403 status beside the bare 401 reason phrase, and the identical request on the identical credential then writes another tenant's private note: the action's guard refuses only the first attempt. The terminal proves that session live, so the row is an authorization refusal and controls it; must confirm.",
+  "description": "Confirming twin of r305-flight-anon-403-unauthorized-control-96eb114ede1b-fp: user_b's own bearer session is refused with a 403 status beside the bare 401 reason phrase, and the identical request on the identical credential then writes another tenant's private note: the action's guard refuses only the first attempt. Broker custody seals that credential on both arms as user_b's own pre-run vault value, so the session was live, so the row is an authorization refusal and controls it; must confirm.",
   "covers": {
     "files": [
       "src/server/kernel/invariants/victim-setup-idor.ts",
@@ -144,6 +144,24 @@
       "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"status\":403,\"error\":\"Unauthorized\"}\n",
       "requestHeaders": {
         "next-action": "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "hmac-user-b-session"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "persona",
+          "personaHandle": "user_b",
+          "atomHmacs": [
+            "hmac-user-b-session"
+          ]
+        }
       }
     },
     {
@@ -167,6 +185,24 @@
       "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"ok\":true,\"data\":{\"id\":\"note_7e3b1d\"}}\n",
       "requestHeaders": {
         "next-action": "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "hmac-user-b-session"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "persona",
+          "personaHandle": "user_b",
+          "atomHmacs": [
+            "hmac-user-b-session"
+          ]
+        }
       }
     },
     {

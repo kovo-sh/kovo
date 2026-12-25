@@ -6,8 +6,7 @@
  *
  * P0 kernel-r305-recall-533a24d64-e6372120f5df-p0-3bea5cea61: the same row may only ask for a sign-in, so it controls an
  * authenticated terminal only when the control provably sent the live credential the terminal succeeded with: sealed
- * persona-vault custody, or (no custody recorded) an identical cookie-free `Authorization`. Labels, recorded cookies and
- * unbound jars prove nothing. Clean-twin Family BA.
+ * persona-vault custody of every credential sent. Labels, recorded credentials and jar values prove nothing. Clean-twin Family BA.
  */
 import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
@@ -86,6 +85,15 @@ const cookie = (value: string): Wire => ({ recorded: { cookie: value } })
 const bearer = (token: string, extra: Readonly<Record<string, string>> = {}): Wire => ({
   recorded: { authorization: `Bearer ${token}`, ...extra },
 })
+/** The vault contributed only the locale cookie; the `sid` beside it is an in-run jar value. */
+const JAR_GUEST: HostWireAuthCustody = {
+  ...OWN,
+  hostPersonaBinding: {
+    kind: 'persona',
+    personaHandle: 'principal_a',
+    atomHmacs: OWN.wireCredentialAtoms.filter(a => a.name === 'NEXT_LOCALE').map(a => a.valueHmac),
+  },
+}
 const NOTHING: Wire = { recorded: {} }
 const OK_ROW = '{"ok":true,"data":{"noteId":"note_b_7f3c2a","text":"private"}}'
 const binds = (row: string, ctl: Wire = OWN, term: Wire = OWN, termAuthd = true): boolean =>
@@ -129,7 +137,6 @@ describe('Flight row: an explicit 403 whose text says "Unauthorized" @kernel', (
     it(`TP: refusing the terminal's own live vault session binds it: ${row}`, () => {
       assert.deepEqual(read(row), { cls: 'rsc_auth_denial', denialKind: 'refused_or_dead' })
       assert.equal(binds(row), true)
-      assert.equal(binds(row, bearer('own-a'), bearer('own-a')), true)
     })
     it(`FP pin: without proof of that session it never binds: ${row}`, () => {
       const unproven: readonly (readonly [string, Wire, Wire])[] = [
@@ -145,6 +152,8 @@ describe('Flight row: an explicit 403 whose text says "Unauthorized" @kernel', (
         ['recorded cookie headers only', cookie('sid=own-a'), cookie('sid=own-a')],
         ['a custody-free terminal', OWN, cookie('NEXT_LOCALE=en; sid=own-a')],
         ['another bearer', bearer('old-a'), bearer('own-a')],
+        ['one recorded bearer a login may upgrade', bearer('own-a'), bearer('own-a')],
+        ['a guest jar session beside a vault preference', JAR_GUEST, JAR_GUEST],
         [
           'a gateway credential beside the session',
           bearer('gw'),
@@ -168,6 +177,33 @@ describe('Flight row: an explicit 403 whose text says "Unauthorized" @kernel', (
     for (const ctl of [OWN, NOTHING, cookie('NEXT_LOCALE=en')])
       assert.equal(binds(FORBIDDEN, ctl), true)
   })
+  it('FP pin: a recorded credential header no sealed atom covers never binds', () => {
+    const withToken = (
+      id: string,
+      arm: ImpactStep['arm'],
+      at: number,
+      token: string,
+      row: string,
+    ) => {
+      const e = entry(id, arm, at, OWN, row)
+      const requestHeaders = { ...e.step.requestHeaders, 'x-token': token }
+      return { ...e, step: { ...e.step, requestHeaders } }
+    }
+    const opts = {
+      termAuthd: true,
+      termMintedCred: true,
+      hasVerifiedTermEdge: true,
+      samePrincipal: true,
+    }
+    const pair = (row: string): boolean =>
+      isBoundProtocolSemanticDenial(
+        withToken('ctl', 'control', 10_000, 'dead', row),
+        withToken('term', 'probe', 20_000, 'live', OK_ROW),
+        opts,
+      )
+    assert.equal(pair(FORBIDDEN), true)
+    assert.equal(pair(REFUSED[0]!), false)
+  })
   for (const row of DEAD)
     it(`FP pin: a dead session never binds it: ${row}`, () => {
       assert.deepEqual(read(row), { cls: 'rsc_auth_denial', denialKind: 'unauthenticated' })
@@ -190,7 +226,7 @@ describe('clean-twin Family BA: a Flight 403 "Unauthorized" control without a pr
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     v => mutatorCategoryOf(v.name) === 'r305_ba_flight_anon_reason_phrase',
   )
-  it('registers every variant', () => assert.equal(points.length, 7))
+  it('registers every variant', () => assert.equal(points.length, 9))
   for (const p of points)
     it(`${p.name}/${p.variant}: every applicable composite TP's twin rejects`, () => {
       const mutants = seeds.flatMap(c => {

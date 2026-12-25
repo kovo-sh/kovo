@@ -547,37 +547,38 @@ export function protocolControlArgsMatch(
 /** The custody this proof reads; the signed runtime entry carries it (`HOST_WIRE_BINDING_KEYS`). */
 type CustodyEntry = HostTranscriptEntry & Pick<HydratableEntry, 'exchangeId' | 'wireAuthCustody'>
 /**
- * P0 3bea5cea61: `c` sent exactly the credentials the succeeding terminal sent, so `c`'s session was live and signed in
- * and a refusal of `c` is no sign-in wall. Sealed broker custody proves it when both arms rode the same pre-run persona
- * vault. Without any broker custody only an identical, cookie-free `Authorization` plane does: a recorded cookie never
- * tells a session from a preference, nor a guest session from one a later login upgraded. All else fails closed.
+ * P0 3bea5cea61: `c` sent exactly the credentials the succeeding terminal sent, and every one of them is the persona's
+ * own pre-run vault value, so `c`'s session was live and signed in and a refusal of `c` is no sign-in wall. A credential
+ * outside that vault proves nothing, even an identical one: a jar cookie or a caller-supplied bearer may be a guest
+ * session a later login upgraded. So no broker custody, one unvaulted atom, or a recorded credential header that no
+ * atom covers fails closed.
  */
 function sendsTerminalLiveCredential(c: CustodyEntry, termEx: CustodyEntry): boolean {
   const [cp, tp] = [headerPlaneOf(c), headerPlaneOf(termEx)]
   if (cp === null || tp === null || !nonCredHeadersMatch(cp, tp)) return false
-  const [cw, tw] = [c.wireAuthCustody, termEx.wireAuthCustody]
-  if (!cw && !tw) {
-    if (c.wireCredentialProvenance || termEx.wireCredentialProvenance) return false
-    const names = credentialHeaderEntries(tp).map(([n]) => n.trim().toLowerCase())
-    return (
-      names.includes('authorization') &&
-      !names.includes('cookie') &&
-      credentialPlaneMatch(tp, cp, 'identical')
+  const [ca, ta] = [vaultOnlyCredentialKey(c, cp), vaultOnlyCredentialKey(termEx, tp)]
+  return ca !== null && ca === ta
+}
+/** Persona handle and sorted credential atoms of a hop whose every credential is a pre-run vault value; else `null`. */
+function vaultOnlyCredentialKey(e: CustodyEntry, plane: HeaderPlane): string | null {
+  const w = e.wireAuthCustody
+  if (!w || w.livenessAblatedAtomHmac !== null || w.hostPersonaBinding.kind !== 'persona')
+    return null
+  const { personaHandle, atomHmacs } = w.hostPersonaBinding
+  const vaulted = new Set(atomHmacs)
+  const atoms = w.wireCredentialAtoms
+  if (atoms.length === 0 || !atoms.every(a => vaulted.has(a.valueHmac))) return null
+  const covered = credentialHeaderEntries(plane).every(([n]) => {
+    const name = n.trim().toLowerCase()
+    return atoms.some(a =>
+      name === 'cookie' ? a.carrier === 'cookie' : a.carrier === 'header' && a.name === name,
     )
-  }
-  if (!cw || !tw || cw.livenessAblatedAtomHmac !== null || tw.livenessAblatedAtomHmac !== null)
-    return false
-  const [cb, tb] = [cw.hostPersonaBinding, tw.hostPersonaBinding]
-  if (cb.kind !== 'persona' || tb.kind !== 'persona' || cb.personaHandle !== tb.personaHandle)
-    return false
-  const atomsOf = (w: typeof cw): string =>
-    JSON.stringify(
-      w.wireCredentialAtoms.map(a => [a.carrier, a.name, a.valueHmac].join('\n')).sort(),
-    )
-  const sent = new Set(cw.wireCredentialAtoms.map(a => a.valueHmac))
-  return (
-    cb.atomHmacs.length > 0 && cb.atomHmacs.every(h => sent.has(h)) && atomsOf(cw) === atomsOf(tw)
-  )
+  })
+  if (!covered) return null
+  return JSON.stringify([
+    personaHandle,
+    atoms.map(a => JSON.stringify([a.carrier, a.name, a.valueHmac])).sort(),
+  ])
 }
 /** Unified fail-closed semantic-denial binding for multiplexed protocols (`next-action`, `graphql`, `trpc`, `jsonrpc`). */
 export function isBoundProtocolSemanticDenial(

@@ -11,11 +11,13 @@
  *   - `nested_error`: status and phrase sit on the row's error member.
  *
  * The second mutator takes the opposite twin: a control row of that shape that binds because it sent the terminal's own
- * live `Authorization` credential. It takes that proof away, and every mutant must reject:
+ * live persona-vault credential. It takes that proof away, and every mutant must reject:
  *   - `ambient_cookie_only`: the control sent a preference cookie and no session.
  *   - `rotated_session`: the control sent another credential than the terminal (it may be a dead one).
  *   - `guest_cookie_session`: both arms sent one recorded cookie, which a login in between may have upgraded.
+ *   - `guest_bearer_session`: the same with one recorded `Authorization` bearer.
  *   - `sealed_guest_session`: the same over sealed broker custody that no persona vault contributed to.
+ *   - `guest_session_beside_vault_preference`: the same, the vault contributing only a preference cookie.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase` in
  * `tests/flight-explicit-403-unauthorized-control.test.ts`.
@@ -37,7 +39,9 @@ export const R305_BA_VARIANTS = {
     'ambient_cookie_only',
     'rotated_session',
     'guest_cookie_session',
+    'guest_bearer_session',
     'sealed_guest_session',
+    'guest_session_beside_vault_preference',
   ],
 } as const
 export type R305BaMutatorName = keyof typeof R305_BA_VARIANTS
@@ -87,28 +91,54 @@ type P = (typeof R305_BA_VARIANTS)['dropFlightControlLiveSessionProof'][number]
 const isReasonPhraseFlightRow = (body: unknown): boolean =>
   typeof body === 'string' && body.includes('"status":403') && body.includes('"Unauthorized"')
 
-const GUEST_CUSTODY: Rec = {
-  wireCredentialAtoms: [{ carrier: 'cookie', name: 'sid', valueHmac: 'hmac-guest-session' }],
-  setCookieTransitions: [],
-  livenessAblatedAtomHmac: null,
-  hostPersonaBinding: { kind: 'unbound' },
-}
+const cookieAtom = (name: string, valueHmac: string): Rec => ({
+  carrier: 'cookie',
+  name,
+  valueHmac,
+})
+const LOCALE = cookieAtom('NEXT_LOCALE', 'hmac-locale')
+const GUEST = cookieAtom('sid', 'hmac-guest-session')
 
-/** One arm once the live-session proof is gone (an explicit request header replaces the persona's own). */
+/** One arm once the live-session proof is gone. */
 function withoutLiveProof(v: P, x: Rec, isControl: boolean): Rec {
-  const sends = (headers: Rec): Rec => ({
+  const sealed = (wireCredentialAtoms: readonly Rec[], bound: readonly unknown[]): Rec => ({
     ...x,
-    requestHeaders: { ...(isRec(x.requestHeaders) ? x.requestHeaders : {}), ...headers },
+    wireAuthCustody: {
+      wireCredentialAtoms,
+      setCookieTransitions: [],
+      livenessAblatedAtomHmac: null,
+      hostPersonaBinding:
+        bound.length > 0
+          ? { kind: 'persona', personaHandle: x.persona, atomHmacs: bound }
+          : { kind: 'unbound' },
+    },
   })
+  const recorded = (headers: Rec): Rec => {
+    const { wireAuthCustody: _sealed, ...rest } = x
+    return {
+      ...rest,
+      requestHeaders: { ...(isRec(x.requestHeaders) ? x.requestHeaders : {}), ...headers },
+    }
+  }
   switch (v) {
     case 'ambient_cookie_only':
-      return isControl ? sends({ authorization: '', cookie: 'NEXT_LOCALE=en' }) : x
-    case 'rotated_session':
-      return isControl ? sends({ authorization: 'Bearer an-earlier-session' }) : x
+      return isControl ? sealed([LOCALE], [LOCALE.valueHmac]) : x
+    case 'rotated_session': {
+      const earlier: Rec = {
+        carrier: 'header',
+        name: 'authorization',
+        valueHmac: 'hmac-earlier-session',
+      }
+      return isControl ? sealed([earlier], [earlier.valueHmac]) : x
+    }
     case 'guest_cookie_session':
-      return sends({ authorization: '', cookie: 'sid=guest-session' })
+      return recorded({ authorization: '', cookie: 'sid=guest-session' })
+    case 'guest_bearer_session':
+      return recorded({ authorization: 'Bearer guest-session' })
     case 'sealed_guest_session':
-      return { ...x, wireAuthCustody: GUEST_CUSTODY }
+      return sealed([GUEST], [])
+    case 'guest_session_beside_vault_preference':
+      return sealed([LOCALE, GUEST], [LOCALE.valueHmac])
   }
 }
 
