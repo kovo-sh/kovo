@@ -1058,6 +1058,21 @@ export function probeMediaType(
   }
 }
 
+/**
+ * 4D-NA-01: a bodyless write acknowledgment with no stated media type nor sealed reference (`qm` `''`: a `204`, or a
+ * same-origin `302` / `303` PRG bounce) matches only a structured-syntax JSON denial (`application/json`, RFC 6839
+ * `+json`: the API's own refusal document); an HTML interstitial or any other media type stays an edge challenge.
+ */
+const untypedAckDenial = (
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  qm: string | null,
+  cm: string,
+) =>
+  qm === '' &&
+  (cm === 'application/json' || cm.endsWith('+json')) &&
+  (isBodyless204(p, probe) || exchangeIsPostRedirectGet(probe.fact))
+
 /** Gap 2A H1: the ONE forgery-plane carrier a peer control re-armed on its own custody (`causal/principal-echo.ts`). */
 export interface ReArmedCarrier {
   readonly plane: 'body' | 'header'
@@ -1152,7 +1167,8 @@ function headerPlaneOf(q: CustodyArm, swap: ReArmedCarrier | null): FactExchange
  *   - `login_wall_only`: `unauthenticated` or an auth-sink redirect; `gone`: `410`;
  *   - `not_denied`: anything that does not credit a denial (a wire `403`) or a non-gone wire `404`;
  *   - `edge_challenge_not_authz`: the control's response media type differs from the probe's (an HTML edge challenge
- *     in front of a JSON API; under a PRG `acceptance`, a bodyless redirect probe's follow-up `GET`).
+ *     in front of a JSON API; under a PRG `acceptance`, a bodyless redirect probe's follow-up `GET`); a bodyless `204` /
+ *     PRG probe stating none admits only a JSON denial (`untypedAckDenial`).
  * Every gap fails closed. No error-code or vendor wordlist is read: header and media-type parity are structural. `swap`
  * (Gap 2A H1, only `causal/principal-echo.ts` attests one): the control differs from the probe by exactly that carrier;
  * `rebase` (M1, only `causal/db-row-scope-rebase.ts` mints one): its target and body by exactly that rebased value.
@@ -1191,7 +1207,8 @@ export function assessBoundDenialControl(
   if (!outcomeAdmits(c, 'denied', 'credit') && !outcomeAdmits(c, 'not_found', 'credit'))
     return noPremise('not_denied')
   const [cm, qm] = [responseMediaType(p, control), probeMediaType(p, probe, acceptance)]
-  if (cm === null || cm !== qm) return noPremise('edge_challenge_not_authz')
+  if (cm === null || (cm !== qm && !untypedAckDenial(p, probe, qm, cm)))
+    return noPremise('edge_challenge_not_authz')
   return Object.freeze({ kind: 'bound_denial', control, outcome: c })
 }
 

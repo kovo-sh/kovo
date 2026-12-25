@@ -1295,10 +1295,13 @@ describe('DJ-DBDIFF S7: the discharging control is the kernel canonical_op_denie
     assert.equal(higher.confirmed, true)
   })
 
-  test('clean twin: a bodyless 204 peer own-row run is no substantive capability witness', () => {
+  test('R4K1 (4D-NA-01): a conforming bodyless 204 peer own-row run is a capability witness; a 202 never is', () => {
     const del = wire(ACTOR, 'DELETE', TARGET, 204)
-    const r = settle({ probe: del, target: { s2: 'absent', s3: 'absent' }, planted: true })
-    assert.equal(miss(r).reason, 'db_row_diff_control_not_denied')
+    const gone = { probe: del, target: { s2: 'absent', s3: 'absent' }, planted: true } as const
+    assert.equal(settle(gone).confirmed, true)
+    // Clean twin: the peer's own-row run only queued (`202 Accepted`) never witnesses the capability.
+    const queued = settle({ ...gone, peerOwn: p => ({ ...peerOwnRun(p), status: 202 }) })
+    assert.equal(miss(queued).reason, 'db_row_diff_control_not_denied')
   })
 })
 
