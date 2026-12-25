@@ -9,7 +9,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { type BacklogItem, readBacklog } from '../scripts/lib/coord-backlog.mts'
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'coord-postland-hook.mts')
 const AT = '2026-12-20T00:00:00.000Z'
@@ -29,20 +28,24 @@ const landing = (stream: string, sha: string) =>
     mergedAt: AT,
   })
 
-const item = (id: string, state: Pick<BacklogItem, 'status' | 'landedSha'>): BacklogItem => ({
+type Row = { id: string; status: 'open' | 'claimed' | 'done'; landedSha?: string }
+
+const item = (id: string, state: Omit<Row, 'id'>): Row => ({
   id,
-  source: 'test',
-  track: 'infra',
-  priority: 'p2',
-  urgency: 'pull',
-  files: ['scripts/x.mts'],
-  summary: `item ${id}`,
-  createdAt: AT,
-  updatedAt: AT,
   ...state,
+  ...{
+    source: 'test',
+    track: 'infra',
+    priority: 'p2',
+    urgency: 'pull',
+    files: ['scripts/x.mts'],
+    summary: `item ${id}`,
+    createdAt: AT,
+    updatedAt: AT,
+  },
 })
 
-function fixture(t: TestContext, items: readonly BacklogItem[]) {
+function fixture(t: TestContext, items: readonly Row[]) {
   const dir = mkdtempSync(join(tmpdir(), 'postland-done-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const backlog = join(dir, 'backlog.jsonl')
@@ -78,7 +81,14 @@ function fixture(t: TestContext, items: readonly BacklogItem[]) {
       existsSync(cursorFile)
         ? (JSON.parse(readFileSync(cursorFile, 'utf8')) as { sha: string }).sha
         : null,
-    shas: () => Object.fromEntries(readBacklog(backlog).map(i => [i.id, i.landedSha])),
+    shas: () =>
+      Object.fromEntries(
+        readFileSync(backlog, 'utf8')
+          .trim()
+          .split('\n')
+          .map(line => JSON.parse(line) as Row)
+          .map(i => [i.id, i.landedSha]),
+      ),
   }
 }
 
