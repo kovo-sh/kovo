@@ -355,11 +355,7 @@ export function servesProbeAnonymously(
  * carries no host mint. An answer that shows one, or that the host cannot read whole, may hold the probed record (an
  * open list under another page size), and a REST query argument may be a mere filter: those keep the veto.
  */
-function servedAnotherObject(
-  snapshot: KernelInputSnapshotV1,
-  f: KisFact,
-  probe: KisFact,
-): boolean {
+function servedAnotherObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
   const [mine, theirs] = [probedObjectOf(snapshot, f), probedObjectOf(snapshot, probe)]
   if (mine.kind !== 'args' || theirs.kind !== 'args') return false
   if (argumentsMayCoincide(argumentValuesOf(mine.key), argumentValuesOf(theirs.key))) return false

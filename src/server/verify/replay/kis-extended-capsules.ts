@@ -591,7 +591,9 @@ type KisRawLedgerFact =
  * `path` + its decoded query of a recorded `path?query` request line: a single-value record, or the ordered pairs when a
  * name repeats (never a dropped or collapsed copy). `null` when the line is no absolute path.
  */
-export function splitPathAndQuery(raw: string): Pick<KisFact, 'path' | 'query' | 'queryPairs'> | null {
+export function splitPathAndQuery(
+  raw: string,
+): Pick<KisFact, 'path' | 'query' | 'queryPairs'> | null {
   const hash = raw.indexOf('#')
   const line = hash === -1 ? raw : raw.slice(0, hash)
   const at = line.indexOf('?')

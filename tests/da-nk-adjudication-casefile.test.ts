@@ -111,7 +111,10 @@ describe('the probe keeps its slot', () => {
 
   test('clean twin: a member probe leaves the anonymous exchange a control, and no label leaks', () => {
     const doc = docOf(
-      gapOf('tenancy_canary', [fact('probe', 'member_a'), fact('anon', 'anonymous', { status: 401 })]),
+      gapOf('tenancy_canary', [
+        fact('probe', 'member_a'),
+        fact('anon', 'anonymous', { status: 401 }),
+      ]),
     )
     const slots = doc.exchanges.map(r => `${r.slot} ${r.status}`).toSorted()
     assert.deepEqual(slots, ['control 401', 'probe 200'])
@@ -147,7 +150,10 @@ describe('a sibling refusal under a trailing slash', () => {
 
   test('clean twin: another object is never paired, nor taken for the probed one', () => {
     assert.deepEqual(denialsOf('/items/8/', '/items/7/'), [])
-    assert.equal(probeObjectSiblingDenied(denialsOf('/items/8/', '/items/8/'), snapshot, lead), false)
+    assert.equal(
+      probeObjectSiblingDenied(denialsOf('/items/8/', '/items/8/'), snapshot, lead),
+      false,
+    )
   })
 })
 
