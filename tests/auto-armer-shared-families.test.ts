@@ -160,18 +160,23 @@ const ENABLED = { kind: 'enabled', usedPlaintexts: new Set<string>() } as const
 describe('auto-armer sub-round runner', () => {
   test('a sub-round is seeded, shares host seq, and its hops join the parent once', async () => {
     const parent = roundState([CREATE, PROBE], 3)
-    const out = await withSubRound(parent, [PROBE], async sub => {
-      assert.notEqual(sub.exchanges, parent.exchanges)
-      assert.deepEqual(
-        sub.exchanges.map(e => e.exchangeId),
-        ['ex-probe'],
-      )
-      assert.equal(sub.canaries.length, 0)
-      assert.deepEqual(sub.bindings.cliArgs, { k: 'v' })
-      sub.seq += 1
-      sub.exchanges.push(exchange('ex-sub', sub.seq, 'attacker', 200))
-      return 'ok'
-    })
+    const out = await withSubRound(
+      parent,
+      [PROBE],
+      () => {},
+      async sub => {
+        assert.notEqual(sub.exchanges, parent.exchanges)
+        assert.deepEqual(
+          sub.exchanges.map(e => e.exchangeId),
+          ['ex-probe'],
+        )
+        assert.equal(sub.canaries.length, 0)
+        assert.deepEqual(sub.bindings.cliArgs, { k: 'v' })
+        sub.seq += 1
+        sub.exchanges.push(exchange('ex-sub', sub.seq, 'attacker', 200))
+        return 'ok'
+      },
+    )
     assert.equal(out, 'ok')
     assert.equal(parent.seq, 4)
     assert.deepEqual(
@@ -183,10 +188,15 @@ describe('auto-armer sub-round runner', () => {
   test('hops join the parent even when the sub-round throws', async () => {
     const parent = roundState([PROBE], 3)
     await assert.rejects(
-      withSubRound(parent, [], async sub => {
-        sub.exchanges.push(exchange('ex-late', 4, 'attacker', 500))
-        throw new Error('boom')
-      }),
+      withSubRound(
+        parent,
+        [],
+        () => {},
+        async sub => {
+          sub.exchanges.push(exchange('ex-late', 4, 'attacker', 500))
+          throw new Error('boom')
+        },
+      ),
       /boom/,
     )
     assert.deepEqual(

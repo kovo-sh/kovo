@@ -12,6 +12,7 @@
  * 2B-4: pins settle on the causal kernel; a grant / share read replay that passes every grant gate is refused by the
  * causal evaluator (`read_replay_unrevoked`, a recall gap), so every grant FP still rejects.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
@@ -601,6 +602,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
       onCounter: undefined,
     } as unknown as ProveHostCore
     const state = {
+      hostClock: newRoundOrderClock(),
       round: 1,
       exchanges,
       canaries: [],

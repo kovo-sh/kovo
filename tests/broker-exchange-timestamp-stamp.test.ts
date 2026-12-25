@@ -19,7 +19,10 @@ import type {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -201,6 +204,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
     onCounter: undefined,
   } as unknown as ProveHostCore
   const state = {
+    hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
     canaries: [],

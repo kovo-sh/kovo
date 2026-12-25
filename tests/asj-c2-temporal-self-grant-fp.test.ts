@@ -8,6 +8,7 @@
  *      "any jar" attribution would misplace, never confirms (`temporal_*` on the in-memory fact log + real kernel,
  *      `self_grant_*` on a REAL `CodingProveHost` over a 127.0.0.1 target).
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -123,6 +124,7 @@ function temporalRound(hops: readonly Hop[]) {
   })
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
+    hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),
   } as unknown as RoundState

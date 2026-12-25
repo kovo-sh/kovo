@@ -33,7 +33,10 @@ import {
   operationBindingSuffix,
 } from '../src/server/kernel/support/evidence-binding.ts'
 import { protocolArmWireOf } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
@@ -215,7 +218,7 @@ test('armOperation binds the control operation from its sealed raw request body'
 })
 
 test('protocolArmWireOf hands the kernel the wire request body and the round host stamps', () => {
-  const state = {} as RoundState
+  const state = { hostClock: newRoundOrderClock() } as RoundState
   recordHostOrder(state, 'x1', 3, 4)
   assert.deepEqual(protocolArmWireOf(state, { exchangeId: 'x1', requestBody: '{"a":1,"a":2}' }), {
     requestBody: '{"a":1,"a":2}',

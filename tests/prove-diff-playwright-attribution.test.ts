@@ -33,7 +33,10 @@ import {
 } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  roundHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-copy-identity.ts'
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
@@ -89,6 +92,7 @@ function roundOf(deleteIntent = false) {
     onCounter: (name: string) => void counters.push(name),
   } as unknown as ProveHostCore
   const state = {
+    hostClock: newRoundOrderClock(),
     round: 1,
     explore: false,
     session: 'r1:7',
