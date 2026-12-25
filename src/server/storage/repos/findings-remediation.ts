@@ -4,7 +4,7 @@
  * review, and operator triage.
  */
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import type {
   CallerCompatibility,
   CodeLocation,
@@ -275,8 +275,29 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
   }
 
   /**
+   * The status the patch checks decided, read from the latest `patch.saved` event: `savePatchProposal` writes it in
+   * the same transaction as the row, and operator reviews never write one. The row status is a review-mutable copy.
+   */
+  private checkedPatchStatus(patch: PatchProposal): unknown {
+    const saved = this.session.db
+      .select({ status: sql<unknown>`json_extract(${tables.events.detail}, '$.status')` })
+      .from(tables.events)
+      .where(
+        and(
+          eq(tables.events.runId, patch.runId),
+          eq(tables.events.kind, 'patch.saved'),
+          sql`json_extract(${tables.events.detail}, '$.patchId') = ${patch.id}`,
+        ),
+      )
+      .orderBy(desc(tables.events.id))
+      .get()
+    return saved?.status ?? patch.status
+  }
+
+  /**
    * Persist operator approval/rejection and review notes on a patch proposal.
-   * Maps `'pending'` to the domain `'draft'` status (a Gate-6 `'withheld'` patch stays `'withheld'`).
+   * Maps `'pending'` to the domain `'draft'` status (a Gate-6 `'withheld'` patch returns to `'withheld'`).
+   * An export-blocked patch stays `'export_blocked'` through every review: only a new `savePatchProposal` clears it.
    */
   updatePatchProposalReview(
     proposalId: string,
@@ -300,17 +321,20 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         this.session.requireRun(existing.runId)
 
         // An export-blocked diff holds credential placeholders, not the verified bytes: it can never be approved.
-        if (existing.status === 'export_blocked' && input.status === 'approved') {
+        const checkedStatus = this.checkedPatchStatus(existing)
+        const exportBlocked = checkedStatus === 'export_blocked'
+        if (exportBlocked && input.status === 'approved') {
           throw new Error(
             'Patch proposal is export-blocked: its verified diff contains credential material.',
           )
         }
         // BH1-11: a notes-only save (`pending`) never promotes a Gate-6 `withheld` patch to `draft`.
-        const nextStatus: PatchProposalStatus =
-          input.status !== 'pending'
+        const nextStatus: PatchProposalStatus = exportBlocked
+          ? 'export_blocked'
+          : input.status !== 'pending'
             ? input.status
-            : existing.status === 'withheld' || existing.status === 'export_blocked'
-              ? existing.status
+            : checkedStatus === 'withheld'
+              ? 'withheld'
               : 'draft'
         const nextNotes =
           input.reviewNotes !== undefined
@@ -337,6 +361,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
             patchId: updated.id,
             findingId: updated.findingId,
             status: updated.status,
+            reviewDecision: input.status,
             hasReviewNotes: updated.reviewNotes.length > 0,
           },
         )
