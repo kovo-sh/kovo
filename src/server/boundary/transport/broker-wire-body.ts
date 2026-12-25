@@ -148,7 +148,8 @@ export function factWireRequestHeaders(
     plane.headers,
     plane.routingHeaders,
   )
-  if (!hasParts(req) || wireMultipartBoundary(plane.headers) === null) return asRawCallerHeaders(out)
+  if (!hasParts(req) || wireMultipartBoundary(plane.headers) === null)
+    return asRawCallerHeaders(out)
   for (const k of Object.keys(out)) if (k.toLowerCase() === 'content-type') delete out[k]
   out['content-type'] = headerCI(plane.headers, 'content-type')
   return asRawCallerHeaders(out)
