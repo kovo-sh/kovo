@@ -7,9 +7,8 @@
  *       stamped `freshStateId = fork:<forkId>`; the vulnerable check-then-act twin confirms, the clean twin never does,
  *       and the live target sees no race hop;
  *   (3) `kovo.fork` chain ablation isolation over a real prove host core + run fact log + kernel composite: the decoy
- *       runs on a sibling fork that replays the probe fork's earlier hops, so a value-gated consumer confirms while a
- *       value-blind AND a state-gated value-blind clean twin never do (0 FP); a diverged replay refuses the chain; the
- *       decoy never reaches the probe universe; every fork is disposed;
+ *       runs on the probe fork right before its real hop, so a value-gated consumer confirms while a value-blind AND a
+ *       state-gated value-blind clean twin never do (0 FP); the round's one fork is disposed;
  *   (4) fail closed: a fork round runs its whole wire on one fork — no fork universe, a non-HTTP plane after fork use, and
  *       entry after a live exchange all reject, a nested or second `kovo.fork` reuses the fork; straddling chains refuse.
  */
@@ -345,10 +344,9 @@ const REJECTED: RoundExecutionResult = Object.freeze({
 /**
  * `/issue` mints a token in its universe; `/act?token=`: `gated` serves only a token its own universe issued
  * (value-causal), `blind` any token (value-blind clean twin), `state_gated` any token once its universe issued one
- * (state-gated value-blind clean twin: only a sibling that replayed `/issue` tells it apart). `flaky_issue`: `/issue`
- * answers 200 once per process, 409 after (a sibling replay diverges).
+ * (state-gated value-blind clean twin: only a decoy sent in the universe that served `/issue` tells it apart).
  */
-type ActMode = 'gated' | 'blind' | 'state_gated' | 'flaky_issue'
+type ActMode = 'gated' | 'blind' | 'state_gated'
 
 function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bound') {
   const clock = processHostOrderClock()
@@ -359,7 +357,6 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
     ['live', { issued: [], hits: [] }],
   ])
   const forks = { checkouts: [] as string[], disposed: [] as string[] }
-  let issues = 0
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
@@ -386,12 +383,9 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
     universe.hits.push(`${url.pathname}${token ? `:${token}` : ''}`)
     let [status, body] = [404, '{"error":"not_found"}']
     if (url.pathname === '/issue') {
-      if (act === 'flaky_issue' && issues++ > 0) [status, body] = [409, '{"error":"busy"}']
-      else {
-        const issued = randomBytes(16).toString('hex')
-        universe.issued.push(issued)
-        ;[status, body] = [200, JSON.stringify({ token: issued })]
-      }
+      const issued = randomBytes(16).toString('hex')
+      universe.issued.push(issued)
+      ;[status, body] = [200, JSON.stringify({ token: issued })]
     } else if (url.pathname === '/act') {
       const ok =
         act === 'blind' ||
@@ -484,29 +478,26 @@ async function forkedChain(h: ChainHarness) {
   await releaseRoundFork(h.state, h.core)
 }
 
-describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twins)', () => {
-  it('a value-gated consumer confirms; its decoy ran on a replayed sibling, never on the probe fork', async () => {
+describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () => {
+  it('a value-gated consumer confirms; its decoy ran on the probe fork, right before the real hop', async () => {
     const h = chainHarness('gated')
     await forkedChain(h)
     const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
     assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
-    const [probe, sibling] = h.forks.checkouts
-    assert.ok(probe && sibling && h.forks.checkouts.length === 2)
-    assert.deepEqual([...h.forks.disposed].sort(), [...h.forks.checkouts].sort())
-    const probeHits = h.universes.get(probe)!.hits
-    const siblingHits = h.universes.get(sibling)!.hits
-    assert.equal(probeHits.length, 2, `probe universe: real hops only (${probeHits.join(',')})`)
-    assert.equal(siblingHits[0], '/issue', 'the sibling replays the earlier probe-fork hop first')
-    assert.equal(siblingHits.length, 2)
+    const [probe] = h.forks.checkouts
+    assert.ok(probe && h.forks.checkouts.length === 1, 'the decoy checks no second fork out')
+    assert.deepEqual(h.forks.disposed, [probe])
+    const { hits, issued } = h.universes.get(probe)!
+    assert.equal(hits.length, 3, hits.join(','))
+    assert.equal(hits[0], '/issue')
+    assert.match(hits[1]!, /^\/act:/)
+    assert.notEqual(hits[1], `/act:${issued[0]}`, 'the decoy goes first, without the chain value')
+    assert.equal(hits[2], `/act:${issued[0]}`)
     assert.equal(h.universes.get('live')!.hits.length, 0, 'the live target saw no chain hop')
     const scopes = h.state.fork.scopes
     assert.deepEqual(
       scopes.map(s => [s.role, s.forkId]),
-      [
-        ['probe', probe],
-        ['ablation', sibling],
-        ['probe', probe],
-      ],
+      Array(3).fill(['probe', probe]),
     )
   })
 
@@ -519,17 +510,6 @@ describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twin
       assert.ok(h.counters.includes('coding_prove.chain_ablation_sent'))
     })
   }
-
-  it('a sibling replay that answers another status leaves the ablation unsent and refuses the chain', async () => {
-    const h = chainHarness('flaky_issue')
-    await forkedChain(h)
-    assert.ok(h.counters.includes('coding_prove.fork.replay_diverged'))
-    assert.ok(h.counters.includes('coding_prove.chain_ablation_not_sent.fork_replay_diverged'))
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
-    assert.equal(out.confirmed, false)
-    assert.match(`${out.reasonCode} ${out.hint ?? ''}`, /chain_ablation_unsent/)
-    assert.deepEqual([...h.forks.disposed].sort(), [...h.forks.checkouts].sort())
-  })
 
   it('a round that already touched the live target cannot enter a fork; a straddling chain refuses', async () => {
     const h = chainHarness('gated')
@@ -552,27 +532,19 @@ describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twin
       forkId,
       role: 'probe' as const,
     })
-    const ablation = (exchangeId: string, forkId: string) => ({
-      exchangeId,
-      forkId,
-      role: 'ablation' as const,
-    })
-    assert.equal(chainForkScopeRefusalOf([], ['a', 'b'], ['d']), null)
-    assert.equal(
-      chainForkScopeRefusalOf([probe('a'), probe('b'), ablation('d', 's1')], ['a', 'b'], ['d']),
-      null,
-    )
-    assert.match(
-      chainForkScopeRefusalOf([probe('b')], ['a', 'b'], []) ?? '',
-      /one kovo\.fork\(\) probe fork/,
-    )
-    assert.match(chainForkScopeRefusalOf([ablation('d', 's1')], ['a'], ['d']) ?? '', /live target/)
-    assert.match(
-      chainForkScopeRefusalOf([probe('a'), ablation('d', 'p1')], ['a'], ['d']) ?? '',
-      /own sibling fork/,
-    )
+    const ids = ['a', 'b']
+    assert.equal(chainForkScopeRefusalOf([], ids, ['d']), null)
+    assert.equal(chainForkScopeRefusalOf([probe('a'), probe('b'), probe('d')], ids, ['d']), null)
     const race = { exchangeId: 'a', forkId: 'r1', role: 'race_parallel' as const }
-    assert.match(chainForkScopeRefusalOf([race], ['a'], []) ?? '', /one kovo\.fork\(\) probe fork/)
+    for (const [split, hops, decoys] of [
+      [[probe('b')], ids, []],
+      [[probe('a'), probe('b', 'p2')], ids, []],
+      [[probe('d')], ['a'], ['d']],
+      [[probe('a')], ['a'], ['d']],
+      [[probe('a'), probe('d', 'p2')], ['a'], ['d']],
+      [[race], ['a'], []],
+    ] as const)
+      assert.match(chainForkScopeRefusalOf(split, hops, decoys) ?? '', /one probe fork/)
   })
 })
 

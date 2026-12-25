@@ -38,10 +38,9 @@ export interface PreparedExchange {
   /** Broker 401 re-auth retry off: after a recorded revocation event, or a host-brokered memberAlive read (H3). */
   readonly disableAutoReauth: boolean
   /**
-   * `chain_ablation_decoy`: a chain value ablation control (stamped `ablation_control`, never custody); `fork_replay`: a
-   * probe-fork hop replayed verbatim on a decoy's sibling fork (no custody stamp, never recorded on the round).
+   * `chain_ablation_decoy`: a chain value ablation control (stamped `ablation_control`, never custody).
    */
-  readonly wireArm: 'hop' | 'chain_ablation_decoy' | 'fork_replay'
+  readonly wireArm: 'hop' | 'chain_ablation_decoy'
   /** P5C: where the hop's socket dials (captured at prepare time: the live target, or a checked-out fork universe). */
   readonly dial: HopDial
   /** C100 M3: the hop's host plant provenance (its URL's planted twin keys), input of its isolation witness. */
