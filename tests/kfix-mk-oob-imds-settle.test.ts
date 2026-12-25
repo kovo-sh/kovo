@@ -24,7 +24,7 @@ import type {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   brokerCanaryOf,
   buildOobCustodyCausalRequest,

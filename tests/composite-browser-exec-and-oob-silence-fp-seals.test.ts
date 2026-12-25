@@ -10,7 +10,7 @@
  *     nonce, or an off-chain write that also committed it refuse before the kernel (0 FP);
  *   - the kernel rejects a browser hop citing a foreign-origin executing trace beside its same-origin one (0 FP).
  *
- * A2#3 OOB silence over dropped listener receipts (`canary-broker-listener-drops.ts`, `oob-direct-internal-control.ts`,
+ * A2#3 OOB silence over dropped listener receipts (`canary-broker-listener-drops.ts`, `oob/causal-assembly.ts`,
  * kernel `directInternalRefused`): a real loopback `CanaryBroker` stamps an IP-rate-limited (`429`) ingress and a hit
  * past the per-token hit ceiling as windowed drops; the host relays them as `listener_dropped` receipts; the kernel
  * refuses silence on any one (corpus `r305-o56-a2-composite-browser-exec-oob-silence-fp` pins).
@@ -31,9 +31,11 @@ import '../src/server/storage/oob-relay.ts'
 import {
   directInternalControlOf,
   type DirectInternalRoundCarrier,
-} from '../src/server/verify/coding-prove/support/oob-direct-internal-control.ts'
-import type { HostOobCarrierCustody } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import type {
+  HostOobCarrierCustody,
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   PAYLOAD,
   composites,

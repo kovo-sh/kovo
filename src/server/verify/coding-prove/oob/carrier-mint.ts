@@ -1,0 +1,431 @@
+/**
+ * OOB carrier minting (`layer: verify`): `kovo.mint('oobCanary', { carrier, reply })` on the run's canary broker.
+ *
+ *   - `live`: a routable broker callback URL (`<broker>/r/<token>`, with a per-token readback secret); `json`: the same
+ *     route served as JSON; `inert`: a non-routable `https://<token>.invalid/` twin recorded `inert` at mint; `imds` /
+ *     `internal*` / `redirect`: a live token riding a host-held internal sentinel (the kernel's boundary evidence).
+ *   - `reply`: a realm `new Response(body, init)` read as its construction-time snapshot. Only the round's `oobCanary`
+ *     handles interpolate into it, so the broker never serves a principal's secret plaintext to whoever fetches the
+ *     live URL. The reply is Stage-1 provenance only: a 2-stage proof still confirms from Stage-2 broker evidence.
+ *   - `planOobEscalation`: which carriers the host mints next for a probe the kernel called a blind webhook.
+ */
+import {
+  declaredReplyRejection,
+  type DeclaredReadbackReply,
+  SECRET_READBACK_REPLY,
+} from '../../../boundary/transport/canary-broker-readback-reply.ts'
+import { toReadbackJsonUrl } from '../../../boundary/transport/canary-broker-listeners.ts'
+import type { ReadbackReplyBody } from '../../../boundary/transport/canary-broker-types.ts'
+import type { OobAddressClassAttestation } from '../../../kernel/support/oob-custody-trigger.ts'
+import { assertNever } from '../../../run-status.ts'
+import { extractHandles, replaceHandlesRaw } from '../prove-handle-subst.ts'
+import type {
+  InternalSentinelPort,
+  ProveOobCarrier,
+  ProveOobCustodyPort,
+  ProveOobMint,
+} from '../prove-host-ports.ts'
+import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
+import { realmResponseSnapshotOf } from '../prove-sandbox-response.ts'
+import {
+  awaitBrokerCallbacks,
+  type HostOobBrokerView,
+  hostOobCollectorFromBroker,
+  type OobTargetScope,
+} from './custody-snapshot.ts'
+
+/** The live handle is already the whole URL; agents that prefix a made-up host send the canary nowhere. */
+export const OOB_VERBATIM_URL_HINT =
+  'kovo.mint("oobCanary") already returns a complete live http://... callback URL: pass it verbatim as the whole ' +
+  'URL value (never prepend http://oob.test/ or any other scheme / hostname / path).'
+
+export const OOB_MINT_USAGE =
+  "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' | 'imds' | 'internal' | 'https' | 'internal_https' | " +
+  "'internal_tcp' | 'redirect', reply?: Response }) -> handle string. " +
+  "live (default) substitutes to the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); " +
+  'json substitutes to the same kind of live callback served as JSON (<broker>/r/<token>.json -> ' +
+  '{"kovo_readback":"<secret>"}) for targets that only import JSON; ' +
+  "carrier: 'imds' substitutes to a live callback inside the run's internal cloud-metadata credentials URL " +
+  '(<imds>/i/<sentinel>/<token>/latest/meta-data/iam/...), so a blind server-side fetch that echoes nothing back ' +
+  "still proves the internal boundary; carrier: 'internal' substitutes to a live callback under a fresh internal " +
+  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path; it serves a secret the probe ' +
+  'response may echo) for fetchers that POST / append their own path; https / internal_https are live / internal over ' +
+  "TLS (self-signed: only for fetchers that skip certificate checks); carrier: 'internal_tcp' substitutes to " +
+  'tcp://<internal>:<port>/<sentinel>/<token>, a private raw-TCP port whose first line is a secret banner (a target ' +
+  'echoing it proves a readback; a connection that also sends the URL proves the blind internal boundary); ' +
+  "carrier: 'redirect' substitutes to a live callback the broker answers with a 3xx into a host-held private " +
+  'sentinel (a webhook that follows it proves the internal redirect boundary; one that does not stays blind; a ' +
+  "co-hosted broker also needs a refused direct twin: a carrier: 'internal' URL in the SAME slot / route, sent before the probe); " +
+  'inert substitutes to a non-routable twin ' +
+  'URL (https://<token>.invalid/, recorded inert at mint, it never calls back) — send it verbatim in ' +
+  'the SAME slot / route as the probe, as the kovo.diff control arm. When the target stores the fetched body and only ' +
+  'returns it on a later read, bind that read with kovo.bind({ afterRead: res }) (after the probe, and after the ' +
+  'control for its twin). ' +
+  OOB_VERBATIM_URL_HINT
+
+/** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
+export interface ProveOobBroker extends HostOobBrokerView {
+  issueReadbackToken(runId: string, label: string, origin?: string): ReadbackIssue
+  /** Swap a fresh live readback token to its declared reply (`CanaryBroker.declareReadbackReply`); false = refused. */
+  declareReadbackReply(token: string, runId: string, reply: DeclaredReadbackReply): boolean
+  /** Inert control twin recorded `inert` at mint (`CanaryBroker.issueInertToken`), as a `.invalid` URL. */
+  issueInertToken(runId: string, label: string, origin?: string): InertIssue
+  /** The socket-verified internal sentinel (`CanaryBroker.internalSentinelPort`; side-effect free). */
+  internalSentinelPort(): InternalSentinelPort
+  /** A fresh per-probe simulated IMDS sentinel (`CanaryBroker.issueImdsCarrierSentinel`), else null without a base. */
+  issueImdsCarrierSentinel(runId: string, label: string, origin?: string): ImdsIssue
+  /** A fresh any-method internal service sentinel (`CanaryBroker.issueInternalSentinel`), else null without a base. */
+  issueInternalSentinel(runId: string, label: string, origin?: string): SentinelIssue
+  /** Readback token on the external TLS listener (`CanaryBroker.issueHttpsReadbackToken`), else null. */
+  issueHttpsReadbackToken(runId: string, label: string, origin?: string): ReadbackIssue | null
+  /** `issueInternalSentinel` on the private internal TLS listener (`CanaryBroker.issueInternalHttpsSentinel`). */
+  issueInternalHttpsSentinel(runId: string, label: string, origin?: string): SentinelIssue
+  /** A live callback answered by a 3xx into a host-held sentinel (`CanaryBroker.issueRedirectCarrier`), else null. */
+  issueRedirectCarrier(runId: string, label: string, origin?: string): ReadbackIssue | null
+  /** A private raw-TCP sentinel port bound to live `carrier` (`CanaryBroker.issueInternalTcpSentinel`), else null. */
+  issueInternalTcpSentinel(
+    run: string,
+    label: string,
+    carrier: string,
+    origin?: string,
+  ): SentinelIssue
+}
+type ReadbackIssue = { readonly token: string; readonly httpUrl: string }
+type InertIssue = { readonly token: string; readonly url: string }
+type ImdsIssue = { readonly metadataBaseUrl: string; readonly credentialsUrl: string } | null
+type SentinelIssue = { readonly sentinelBaseUrl: string } | null
+
+/** Operator knob naming the broker's isolated internal metadata base (the `carrier: 'imds'` prerequisite). */
+const IMDS_BASE_ENV = 'KOVO_OOB_IMDS_BASE_URL'
+const INTERNAL_BASE_FIX = `(set ${IMDS_BASE_ENV} to a private/internal listener URL); use carrier: 'json' / readback`
+/** A carrier this run's broker cannot mint: API misuse naming the missing base and the fix. */
+const noMintBase = (carrier: ProveOobCarrier, base: string, fix: string): Error =>
+  new ProveSandboxApiMisuseError(
+    `kovo.mint("oobCanary", { carrier: '${carrier}' }): this run's canary broker has no ${base} ${fix} instead.`,
+    OOB_MINT_USAGE,
+  )
+
+/**
+ * A live readback token carried under a fresh IMDS sentinel (`/i/<sentinel>/<token>/latest/meta-data/...`): one per
+ * mint, so the replay round's probe never inherits round 1's `imds_hit` (the kernel voids any out-of-window hit).
+ */
+function mintImdsCarrier(
+  broker: ProveOobBroker,
+  runId: string,
+  targetOrigin: string | undefined,
+): ProveOobMint {
+  const t = broker.issueImdsCarrierSentinel(runId, 'coding-prove-oob-imds-sentinel', targetOrigin)
+  if (t === null || !t.credentialsUrl.startsWith(`${t.metadataBaseUrl}/`)) {
+    throw noMintBase('imds', 'isolated internal metadata base', INTERNAL_BASE_FIX)
+  }
+  const m = broker.issueReadbackToken(runId, 'coding-prove-oob-imds', targetOrigin)
+  const subpath = t.credentialsUrl.slice(t.metadataBaseUrl.length)
+  return { token: m.token, carrier: 'imds', value: `${t.metadataBaseUrl}/${m.token}${subpath}` }
+}
+
+/**
+ * A live readback token carried under a fresh internal service sentinel (`<internal>/s/<sentinel>/<token>`, over TLS
+ * for `internal_https`; `tcp://<internal>:<port>/<sentinel>/<token>` for `internal_tcp`, whose port is bound to the
+ * token, so the token is minted first): the sentinel's receipts are the kernel's Tier A / Tier B boundary evidence.
+ */
+function mintInternalCarrier(
+  broker: ProveOobBroker,
+  runId: string,
+  targetOrigin: string | undefined,
+  carrier: Extract<ProveOobCarrier, 'internal' | 'internal_https' | 'internal_tcp'>,
+): ProveOobMint {
+  const label = 'coding-prove-oob-internal-sentinel'
+  const tcpCarrier =
+    carrier === 'internal_tcp'
+      ? broker.issueReadbackToken(runId, 'coding-prove-oob-internal', targetOrigin)
+      : null
+  const t = tcpCarrier
+    ? broker.issueInternalTcpSentinel(runId, label, tcpCarrier.token, targetOrigin)
+    : carrier === 'internal_https'
+      ? broker.issueInternalHttpsSentinel(runId, label, targetOrigin)
+      : broker.issueInternalSentinel(runId, label, targetOrigin)
+  if (t === null) {
+    throw noMintBase(carrier, 'isolated internal base', INTERNAL_BASE_FIX)
+  }
+  const m =
+    tcpCarrier ?? broker.issueReadbackToken(runId, 'coding-prove-oob-internal', targetOrigin)
+  return { token: m.token, carrier, value: `${t.sentinelBaseUrl}/${m.token}` }
+}
+
+/**
+ * Bind the run's canary broker as the prove host's OOB custody port. `nowMs` is the clock that stamps the broker's
+ * receipts (`CanaryBroker` `now`): collector watches close on it, so the kernel's control-window comparison never
+ * mixes the receipt clock with another clock domain.
+ */
+export function bindBrokerOobCustody(
+  broker: ProveOobBroker,
+  runId: string,
+  targetOrigin: string | undefined,
+  targetScope: OobTargetScope,
+  nowMs: () => number = Date.now,
+): ProveOobCustodyPort {
+  return {
+    kind: 'bound',
+    targetScope,
+    internalSentinel: () => broker.internalSentinelPort(),
+    mintOobCallback: (carrier, reply) => {
+      if (reply.kind === 'declared' && !isReadbackReplyCarrier(carrier)) {
+        throw new ProveSandboxApiMisuseError(
+          `kovo.mint("oobCanary"): reply is served only by a readback carrier (${READBACK_REPLY_CARRIERS.join(', ')}), not '${carrier}'`,
+          OOB_MINT_USAGE,
+        )
+      }
+      const declare = (m: ProveOobMint): ProveOobMint => {
+        if (reply.kind === 'secret' || broker.declareReadbackReply(m.token, runId, reply)) return m
+        throw new ProveSandboxApiMisuseError(
+          'kovo.mint("oobCanary"): the canary broker refused the declared reply',
+          OOB_MINT_USAGE,
+        )
+      }
+      return declare(mintBrokerCarrier(carrier))
+    },
+    drainOobEvents: (tokens, bound) => awaitBrokerCallbacks(broker, runId, tokens, bound),
+    snapshot: (roundTokens, facts) =>
+      hostOobCollectorFromBroker(broker, runId, () => facts, targetScope, nowMs, roundTokens),
+  }
+
+  function mintBrokerCarrier(carrier: ProveOobCarrier): ProveOobMint {
+    switch (carrier) {
+      case 'live':
+      case 'json': {
+        const m = broker.issueReadbackToken(runId, 'coding-prove-oob', targetOrigin)
+        return {
+          token: m.token,
+          carrier,
+          value: carrier === 'json' ? toReadbackJsonUrl(m.httpUrl) : m.httpUrl,
+        }
+      }
+      case 'inert': {
+        const m = broker.issueInertToken(runId, 'coding-prove-oob-inert', targetOrigin)
+        return { token: m.token, carrier, value: m.url }
+      }
+      case 'https': {
+        const m = broker.issueHttpsReadbackToken(runId, 'coding-prove-oob-https', targetOrigin)
+        if (m === null) {
+          throw noMintBase(carrier, 'TLS listener', '(a public base fronts it); use live')
+        }
+        return { token: m.token, carrier, value: m.httpUrl }
+      }
+      case 'imds':
+        return mintImdsCarrier(broker, runId, targetOrigin)
+      case 'redirect': {
+        // Only the external callback URL reaches the script: the 3xx target sentinel stays host-held.
+        const m = broker.issueRedirectCarrier(runId, 'coding-prove-oob-redirect', targetOrigin)
+        if (m === null) throw noMintBase(carrier, 'isolated internal base', INTERNAL_BASE_FIX)
+        return { token: m.token, carrier, value: m.httpUrl }
+      }
+      case 'internal':
+      case 'internal_https':
+      case 'internal_tcp':
+        return mintInternalCarrier(broker, runId, targetOrigin, carrier)
+      default:
+        return assertNever(carrier, 'ProveOobCarrier')
+    }
+  }
+}
+
+/** Carriers whose live token is served by the broker's `/r/<token>` readback route (the only ones a reply rides). */
+const READBACK_REPLY_CARRIERS = ['live', 'json', 'https'] as const
+const isReadbackReplyCarrier = (
+  c: ProveOobCarrier,
+): c is (typeof READBACK_REPLY_CARRIERS)[number] =>
+  (READBACK_REPLY_CARRIERS as readonly string[]).includes(c)
+
+/** Every `kovo.mint('oobCanary')` carrier (exhaustive over `ProveOobCarrier`). */
+const OOB_CARRIERS: Readonly<Record<ProveOobCarrier, true>> = {
+  ...{ live: true, json: true, inert: true, imds: true, internal: true },
+  ...{ https: true, internal_https: true, internal_tcp: true, redirect: true },
+}
+const isOobCarrier = (v: unknown): v is ProveOobCarrier =>
+  typeof v === 'string' && Object.hasOwn(OOB_CARRIERS, v)
+
+/** The `carrier` option of `kovo.mint('oobCanary', opts?)` (unknown keys / values fail fast as API misuse). */
+export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined): ProveOobCarrier {
+  const extra = Object.keys(mintOpts ?? {}).filter(k => k !== 'carrier')
+  const carrier = mintOpts?.['carrier'] ?? 'live'
+  if (extra.length > 0 || !isOobCarrier(carrier)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("oobCanary"): unsupported options ${JSON.stringify(mintOpts)}`,
+      OOB_MINT_USAGE,
+    )
+  }
+  return carrier
+}
+
+/** Mint a real broker canary for a proof round, or `null` when no broker backs the host (legacy opaque handle). */
+export function mintRoundOobCanary(
+  port: ProveOobCustodyPort,
+  carrier: ProveOobCarrier,
+  reply: ReadbackReplyBody,
+): ProveOobMint | null {
+  switch (port.kind) {
+    case 'bound':
+      return port.mintOobCallback(carrier, reply)
+    case 'unavailable':
+      return null
+    default:
+      return assertNever(port, 'ProveOobCustodyPort')
+  }
+}
+
+const REPLY_USAGE =
+  "kovo.mint('oobCanary', { reply: new Response(body, { headers: { 'content-type': 'application/xml-dtd' } }) }): " +
+  'status 200, a content-type and no other header; the body may embed only oobCanary handles ' +
+  '(live or inert); the live URL then serves it verbatim. ' +
+  OOB_MINT_USAGE
+
+const refuse = (why: string): never => {
+  throw new ProveSandboxApiMisuseError(`kovo.mint("oobCanary"): reply ${why}`, REPLY_USAGE)
+}
+
+/** The round mint-ledger fields a declared reply reads: the mint kind gates interpolation, the plaintext fills it. */
+interface ReplyMintEntry {
+  readonly kind: string
+  readonly plaintext: string
+}
+
+/** The only mint kind a declared reply interpolates: a live callback URL or an inert twin (never a principal's secret). */
+const REPLY_INTERPOLATED_KIND = 'oobCanary'
+
+/**
+ * Split a keyed `oobCanary` option bag into its readback reply (`secret` when `reply` is absent) and the remaining
+ * carrier options. `mints` is the round's handle -> mint ledger: every handle in the body must be one of its
+ * `oobCanary` entries.
+ */
+export function oobReplyOptionOf(
+  mintOpts: Record<string, unknown> | undefined,
+  mints: ReadonlyMap<string, ReplyMintEntry>,
+): {
+  readonly reply: ReadbackReplyBody
+  readonly carrierOpts: Record<string, unknown> | undefined
+} {
+  if (mintOpts === undefined || !Object.hasOwn(mintOpts, 'reply')) {
+    return { reply: SECRET_READBACK_REPLY, carrierOpts: mintOpts }
+  }
+  const { reply: raw, ...carrierOpts } = mintOpts
+  return { reply: declaredReplyOf(raw, mints), carrierOpts }
+}
+
+function declaredReplyOf(
+  raw: unknown,
+  mints: ReadonlyMap<string, ReplyMintEntry>,
+): DeclaredReadbackReply {
+  const snap = realmResponseSnapshotOf(raw)
+  if (snap === undefined) return refuse('must be a `new Response(...)` built in this script')
+  if (snap.status !== 200) return refuse(`status must be 200 (got ${snap.status})`)
+  if (snap.otherHeaderNames.length > 0) {
+    return refuse(`must set only content-type (got ${snap.otherHeaderNames.join(', ')})`)
+  }
+  if (snap.contentType === null) return refuse('needs a content-type header')
+  // Byte-exact handle swap: latin1 maps each byte to one code unit, so non-handle bytes survive untouched.
+  const text = Buffer.from(snap.bodyBytes).toString('latin1')
+  const named = extractHandles(text)
+  const unknown = named.filter(h => !mints.has(h))
+  if (unknown.length > 0)
+    return refuse(`names handle(s) this round never minted: ${unknown.join(', ')}`)
+  const secret = named.filter(h => mints.get(h)?.kind !== REPLY_INTERPOLATED_KIND)
+  if (secret.length > 0) {
+    const kinds = [...new Set(secret.map(h => mints.get(h)!.kind))].join(', ')
+    return refuse(`may embed only oobCanary handles, got a ${kinds} handle`)
+  }
+  const latin1Mints = new Map(
+    [...mints]
+      .filter(([, m]) => m.kind === REPLY_INTERPOLATED_KIND)
+      .map(([h, m]) => [h, { plaintext: Buffer.from(m.plaintext).toString('latin1') }]),
+  )
+  const bodyBytes = new Uint8Array(Buffer.from(replaceHandlesRaw(text, latin1Mints), 'latin1'))
+  const declared: DeclaredReadbackReply = {
+    kind: 'declared',
+    bodyBytes,
+    contentType: snap.contentType,
+  }
+  const why = declaredReplyRejection(declared)
+  return why === null ? declared : refuse(why)
+}
+
+/** The fixed Tier-B ladder: a followed 3xx, the metadata sentinel, then the internal service sentinel. */
+const OOB_TIER_B_LADDER = [
+  'redirect',
+  'imds',
+  'internal',
+] as const satisfies readonly ProveOobCarrier[]
+type TierBStep = (typeof OOB_TIER_B_LADDER)[number]
+
+/** One escalation rung: the carrier minted on the run broker and replayed in the probe carrier's place. */
+export type OobEscalationStep = 'json' | TierBStep | 'internal_https'
+
+/** Why a blind-webhook round gets no host escalation. */
+export type OobEscalationDecline =
+  | 'carrier_not_escalatable'
+  | 'tls_sentinel_absent'
+  | 'internal_sentinel_unavailable'
+  | 'none_admitted'
+
+export type OobEscalationPlan =
+  | { readonly kind: 'ladder'; readonly steps: readonly OobEscalationStep[] }
+  | { readonly kind: 'declined'; readonly reason: OobEscalationDecline }
+
+const declined = (reason: OobEscalationDecline): OobEscalationPlan => ({ kind: 'declined', reason })
+const ladder = (steps: readonly OobEscalationStep[]): OobEscalationPlan => ({
+  kind: 'ladder',
+  steps,
+})
+
+const DISJOINT = 'disjoint_public_external_private_internal'
+
+/** Whether the broker's attested address class lets Tier-B `step` ever confirm. */
+function admitsTierB(step: TierBStep, att: OobAddressClassAttestation): boolean {
+  switch (step) {
+    case 'redirect':
+      // A followed 3xx needs only the internal sentinel base attested private.
+      return att === DISJOINT || att === 'cohosted_private_internal'
+    case 'imds':
+      return true
+    case 'internal':
+      return att === DISJOINT
+    default:
+      return assertNever(step, 'TierBStep')
+  }
+}
+
+/**
+ * The escalation rungs for a probe that carried `probeCarrier`: Tier A (`live -> json`) needs only the external
+ * broker readback; Tier B needs a `bound` internal sentinel; an `https` probe needs its TLS listener. A probe that
+ * already rode a Tier-B / inert carrier is left as is.
+ */
+export function planOobEscalation(
+  probeCarrier: ProveOobCarrier,
+  sentinel: InternalSentinelPort,
+  att: OobAddressClassAttestation,
+): OobEscalationPlan {
+  const tierB =
+    sentinel.kind === 'bound' ? OOB_TIER_B_LADDER.filter(step => admitsTierB(step, att)) : []
+  const tierBOnly = (): OobEscalationPlan =>
+    tierB.length > 0
+      ? ladder(tierB)
+      : declined(sentinel.kind === 'bound' ? 'none_admitted' : 'internal_sentinel_unavailable')
+  switch (probeCarrier) {
+    case 'live':
+      return ladder(['json', ...tierB])
+    case 'json':
+      return tierBOnly()
+    case 'https':
+      if (sentinel.kind === 'unavailable') return declined('internal_sentinel_unavailable')
+      if (!sentinel.tls) return declined('tls_sentinel_absent')
+      return att === DISJOINT ? ladder(['internal_https']) : declined('none_admitted')
+    case 'inert':
+    case 'imds':
+    case 'internal':
+    case 'internal_https':
+    case 'internal_tcp':
+    case 'redirect':
+      return declined('carrier_not_escalatable')
+    default:
+      return assertNever(probeCarrier, 'ProveOobCarrier')
+  }
+}

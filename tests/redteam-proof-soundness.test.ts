@@ -50,7 +50,7 @@ import type {
   OobCarrierArm,
   OobCollectorHit,
   OobCustodyInput,
-} from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   verifyReceipt,
   type ImpactStep,

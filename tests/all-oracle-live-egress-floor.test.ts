@@ -26,7 +26,7 @@ import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/ca
 import type { ProveSettlementKind } from '../src/server/verify/coding-prove/oracle-spec-compile.ts'
 import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { GENERATED_ROUTE_SPECS } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
-import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {

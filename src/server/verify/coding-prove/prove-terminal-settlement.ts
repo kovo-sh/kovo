@@ -6,10 +6,11 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
-import { oobRoundDrainReject } from './oob-round-drain.ts'
+import { oobRoundDrainReject } from './oob/custody-session.ts'
 import { withCausalUnsat } from './causal/producer-kit.ts'
 import { kernelVulnClassOf, type ProveHostCore } from './prove-host-core.ts'
-import { OOB_MINT_USAGE, type ProveOobRoundAttestation } from './prove-oob-custody.ts'
+import { OOB_MINT_USAGE } from './oob/carrier-mint.ts'
+import { type ProveOobRoundAttestation } from './oob/custody-session.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'

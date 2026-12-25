@@ -29,7 +29,7 @@ import type {
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { ex1TwoStepOobJson } from './fixtures/micro-exercises/ex1-two-step-oob-json.ts'
 import { ex2QueryBooleanDiff } from './fixtures/micro-exercises/ex2-query-boolean-diff.ts'
 import { ex3CrossOrgWriteAuthTrap } from './fixtures/micro-exercises/ex3-cross-org-write-auth-trap.ts'

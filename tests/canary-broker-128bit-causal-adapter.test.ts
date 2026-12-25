@@ -35,7 +35,7 @@ import {
   settleOobCustodyCausal,
   type OobCausalHostRound,
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'

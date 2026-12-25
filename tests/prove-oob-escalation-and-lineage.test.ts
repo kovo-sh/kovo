@@ -33,35 +33,37 @@ import {
   type InternalSentinelPort,
   type ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import {
-  bindBrokerOobCustody,
   type ProveOobRoundAttestation,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import {
   attestOobRoundWithHostArms,
   type OobHostArmPort,
-} from '../src/server/verify/coding-prove/prove-oob-escalation.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   assembleOobCustodyFromTrace,
+} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   bindStoredTriggerLineage,
   triggerHopsAfter,
-} from '../src/server/verify/coding-prove/support/oob-trigger-lineage.ts'
+} from '../src/server/verify/coding-prove/oob/trigger-lineage.ts'
 import {
   causalOobVerdict,
   oobBoundaryPinCausalDelta,
   oobBoundaryPinCode,
 } from './helpers/oob-boundary-causal-replay.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 const GRACE_MS = 15_000
 const TARGET = 'http://127.0.0.1:4998'

@@ -53,11 +53,13 @@ import type {
   InternalSentinelPort,
   ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import type { ProveOobRoundAttestation } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import type {
+  ProveOobRoundAttestation,
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   attestOobRoundWithHostArms,
   type OobHostArmPort,
-} from '../src/server/verify/coding-prove/prove-oob-escalation.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {

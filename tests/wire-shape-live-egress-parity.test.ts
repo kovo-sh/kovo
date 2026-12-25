@@ -71,7 +71,7 @@ import {
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { decodeRequestArgsMeta } from '../src/server/protocol/operation-args.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   brokerCanaryOf,
   buildOobCustodyCausalRequest,

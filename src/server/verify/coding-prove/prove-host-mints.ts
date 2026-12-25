@@ -21,8 +21,8 @@ import type {
 import { ALLOWED_BOOLEAN_STYLES, ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
 import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
-import { mintRoundOobCanary, oobMintCarrierOf } from './prove-oob-custody.ts'
-import { oobReplyOptionOf } from './prove-oob-declared-reply.ts'
+import { mintRoundOobCanary, oobMintCarrierOf } from './oob/carrier-mint.ts'
+import { oobReplyOptionOf } from './oob/carrier-mint.ts'
 import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   normalizeBooleanOperandsMintOpts,

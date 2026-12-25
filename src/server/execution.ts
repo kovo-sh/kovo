@@ -109,7 +109,8 @@ import {
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
 import type { RunActorDisposeOptions, SpawnTaskOptions, SupervisedTask, TerminalRunActorState } from './run-actor.ts'
-import type { OobDrainOptions, OobDrainResult } from './orchestration/assignments/oob-drain.ts'
+import type { OobDrainCoordinator } from './core/ports/oob-drain.ts'
+import type { OobDrainOptions, OobDrainResult } from './orchestration/assignments/report-finalizer.ts'
 import type { DerivedCapabilityVault } from './boundary/custody/derived.ts'
 import type { LabTargetHandle } from './lab-runner.ts'
 import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.ts'
@@ -253,7 +254,8 @@ export class Execution {
   readonly wallClock: RunWallClockBudgets
   readonly agenticLaneAssignmentIds = new Set<string>()
   /** Floor assignment IDs explicitly launched to overlap Phase A (`threat_model` -> `investigation`). */
-  readonly verificationDraining = this.runState.setView('verificationDraining')
+  /** Runs whose final report waits on late callbacks (`DeleteExecutionControl.oobDrain`); the store owns the instance. */
+  get oobDrain(): OobDrainCoordinator { return this.storage.oobDrain }
   /** Post-completion drain/throughput summaries (retained after disposeRun, cleared by forgetDeletedRun on run/project delete). */
   readonly lastOobDrain = new Map<string, RunOobDrainSummary>()
   /** assignmentId → per-worker composite persona session clones (v6 credential isolation); disposed per run (R7). */
@@ -414,6 +416,7 @@ export class Execution {
     return scheduleRunDisposal(this, runId, terminalState, reason)
   }
   disposeRun(runId: string, options: RunActorDisposeOptions = {}): Promise<RunDrainReport | null> {
+    this.oobDrain.cancel(runId)
     return disposeRun(this, runId, options)
   }
   /**
@@ -431,8 +434,8 @@ export class Execution {
   runMaxDurationMs(run?: { id: string; maxDurationMs?: number } | null): number { return this.wallClock.resolve(run) }
   /** Return (or lazily create) the single run-scoped Layer-1 DerivedCapabilityVault shared across all workers. */
   capabilityVaultFor(runId: string): DerivedCapabilityVault { return capabilityVaultFor(this, runId) }
-  drainPendingOob(runOrId: Pick<Run, 'id'> | string, options: OobDrainOptions = {}): Promise<OobDrainResult> {
-    return drainPendingOob(this, runOrId, options)
+  drainPendingOob(runOrId: Pick<Run, 'id'> | string, options: OobDrainOptions = {}, signal?: AbortSignal): Promise<OobDrainResult> {
+    return drainPendingOob(this, runOrId, options, signal)
   }
   scheduleFinalReport(run: Run): void { scheduleFinalReport(this, run) }
   driveVerification(run: Run): void { driveVerification(this, run) }

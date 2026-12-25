@@ -49,13 +49,13 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,
-  PROVE_OOB_DRAIN_MS,
   type ProveOobBroker,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_MS } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -304,37 +304,10 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         `,
       })
       assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-      // Every proof round drains once before settlement, re-reads the round tokens after the collector watch closes
-      // (`drainOobRound`), reads the probe + control tokens for the causal settle (PGT-E3), then re-reads the
-      // kernel-selected carrier token.
-      assert.equal(drained.length % 4, 0, JSON.stringify(drained))
-      for (let i = 0; i < drained.length; i += 4) {
-        assert.equal(
-          drained[i]!.length,
-          1,
-          'only the SENT live token is drained (an unsent mint never calls back)',
-        )
-        assert.deepEqual(
-          drained[i + 1],
-          drained[i],
-          'the post-watch re-read covers the same round tokens',
-        )
-        assert.equal(
-          drained[i + 2]!.length,
-          2,
-          'the causal read covers the probe and control tokens',
-        )
-        assert.equal(
-          drained[i + 2]![0],
-          drained[i]![0],
-          'the causal read leads with the probe token',
-        )
-        assert.deepEqual(
-          drained[i + 3],
-          drained[i],
-          'the fresh read targets the kernel-selected carrier token',
-        )
-      }
+      // Every attest awaits its own SENT live token once (an unsent mint never calls back); its verdict and its cited
+      // event both read the one atomic snapshot taken after that await.
+      assert.ok(drained.length >= 1)
+      for (const tokens of drained) assert.equal(tokens.length, 1, JSON.stringify(drained))
       const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
         string,
         unknown

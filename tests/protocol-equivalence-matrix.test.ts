@@ -37,9 +37,9 @@ import type { BrowserSinkCustody } from '../src/server/kernel/causal/adapters/br
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import '../src/server/storage/oob-relay.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { BINDING, browserBinding } from './helpers/brokered-visit-driver.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 import {

@@ -2,6 +2,7 @@
  * Canonical test factory for the `DeleteExecutionControl` / `DeleteLabControl` ports
  * (SEAM-ADT-AUDIT: every port member is required, so mocks override only what a test exercises).
  */
+import { OobDrainCoordinator } from '../../src/server/core/ports/oob-drain.ts'
 import type { DeleteExecutionControl, DeleteLabControl } from '../../src/server/store.ts'
 
 export function makeDeleteControls(
@@ -12,6 +13,7 @@ export function makeDeleteControls(
     getLabTargetHandle: () => undefined,
     disposeRun: async () => null,
     isRunTrackedActive: () => false,
+    oobDrain: new OobDrainCoordinator(),
     forgetDeletedRun: () => undefined,
     ...overrides.exec,
   }

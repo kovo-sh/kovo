@@ -23,10 +23,12 @@ import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact
 import { addressClassTier } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import {
   assembleOobCustodyFromTrace,
+} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,

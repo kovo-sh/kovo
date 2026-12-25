@@ -30,7 +30,7 @@ import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir
 import type {
   OobCarrierArm,
   OobCustodyInput,
-} from '../../../src/server/verify/coding-prove/support/oob-round-input.ts'
+} from '../../../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { nestedArmSeq } from '../query-diff-send-order.ts'
 import { judgeLegacyBrowserPin } from '../browser-exec-legacy-pin.ts'
 import { causalOobVerdict } from '../oob-boundary-causal-replay.ts'

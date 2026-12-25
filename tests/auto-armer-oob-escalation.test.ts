@@ -20,10 +20,8 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import '../src/server/storage/oob-relay.ts'
-import {
-  escalateOobArms,
-  planOobEscalation,
-} from '../src/server/verify/coding-prove/auto-armer/families/oob.ts'
+import { escalateOobArms } from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import { planOobEscalation } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
@@ -34,13 +32,13 @@ import {
   type ProveOobCarrier,
   type ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import {
-  bindBrokerOobCustody,
   PROVE_OOB_DRAIN_WINDOW,
   type ProveOobRoundAttestation,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 const DISJOINT = 'disjoint_public_external_private_internal'
 const COHOSTED = 'cohosted_private_internal'

@@ -35,7 +35,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { causalCode, causalLedger, causalRound } from './helpers/blind-exec-causal-round.ts'
 import {
   assertOobBoundaryPinCausal,

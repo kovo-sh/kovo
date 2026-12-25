@@ -19,7 +19,7 @@ import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/no-async-oracle-adapters.mts'
 import { evaluateProtocolStateOracle } from '../src/server/kernel/index.ts'
 import { GENERATED_ARM_PREPARATIONS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
-import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   balance,

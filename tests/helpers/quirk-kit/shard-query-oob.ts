@@ -12,7 +12,9 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
-import { PROVE_OOB_DRAIN_WINDOW } from '../../../src/server/verify/coding-prove/prove-oob-custody.ts'
+import {
+  PROVE_OOB_DRAIN_WINDOW,
+} from '../../../src/server/verify/coding-prove/oob/custody-session.ts'
 import { stackAxes, type MatrixDefect, type ShardSpec } from './matrix-runner.ts'
 import {
   bearerPersona,

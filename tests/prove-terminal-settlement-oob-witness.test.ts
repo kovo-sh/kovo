@@ -5,7 +5,9 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProveOobRoundAttestation } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import type {
+  ProveOobRoundAttestation,
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   type ContractSlotsView,
   rejectionFactsOf,

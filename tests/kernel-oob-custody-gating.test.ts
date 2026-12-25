@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,

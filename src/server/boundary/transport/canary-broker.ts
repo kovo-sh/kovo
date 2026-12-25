@@ -33,7 +33,6 @@ import { oobRelayModulePort, type CanaryRow } from '../../core/ports/storage-bou
 import { canaryImdsBaseUrl, canaryImdsListenerConfig, canaryListenerHosts } from '../../core/config/canary-host.ts'
 import { attempt, stageFault, stageOk } from '../../core/result/stage-result.ts'
 import type { StageFailure, StageResult } from '../../core/result/stage-result.ts'
-import { cancelOobDrainForRun } from '../../core/ports/oob-drain.ts'
 import { assertValidRunId } from '../../run-context.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
 import { detailToCanaryHit } from './canary-broker-callback.ts'
@@ -464,12 +463,11 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   }
 
   /**
-   * Unsubscribe and evict all OOB subscriptions, bindings, in-flight drains, and in-memory
+   * Unsubscribe and evict all OOB subscriptions, bindings, and in-memory
    * canary state owned by `runId` without affecting any other concurrent run.
    */
   unsubscribeRun(runId: string): OobUnsubscribeRunResult & { evictedCanaries: number } {
     const validRunId = assertValidRunId(runId, 'CanaryBroker.unsubscribeRun')
-    cancelOobDrainForRun(validRunId)
     const relayResult = this.oobRelayInstance.unsubscribeRun(validRunId)
     let evictedCanaries = 0
     for (const [token, meta] of [...this.minted.entries()]) {

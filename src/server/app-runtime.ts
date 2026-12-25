@@ -41,7 +41,6 @@ import {
   markStoreStartupRecovered,
   type ReclaimedLabContainerRef,
 } from './lifecycle.ts'
-import { cancelOobDrainForRun } from './orchestration/assignments/oob-drain.ts'
 import { OobRelay } from './storage/oob-relay.ts'
 import { assertValidRunId, InvalidRunIdError, RunContext } from './run-context.ts'
 import type { RunContextOptions, RunDrainReport } from './run-context.ts'
@@ -501,7 +500,6 @@ export class AppRuntime {
       },
     })
     ctx.registerResource('oob:unsubscribe', () => {
-      cancelOobDrainForRun(validRunId)
       if (this.canaryBrokerInstance) {
         this.canaryBrokerInstance.unsubscribeRun(validRunId)
       } else if (this.oobRelayInstance) {

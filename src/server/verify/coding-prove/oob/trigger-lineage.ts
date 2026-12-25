@@ -14,22 +14,28 @@
  *     every trigger hop (a create-time prefetcher draining late) or outlives the bound trigger's grace forwards
  *     nothing: the kernel input stays create-anchored (fail closed). A control without its own trigger is forwarded
  *     as such (`oob_control_trigger_missing`).
+ *   - Raw host facts for a rejected round's hint (`inertMintDiagnostic`, `noHitCallbackBaseDiagnostic`, ...), never a
+ *     verdict input.
  */
+import { isLoopbackLiteral } from '../../../core/ports/floor-and-load.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
-import type { OobCarrierArm, OobCustodyInput, OobProbeReadback } from './oob-round-input.ts'
 import type {
+  OobAddressClass,
   OobTriggerEvidence,
   OobTriggerHopFact,
 } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
-import type { ProveOobMint } from '../prove-host-ports.ts'
+import type { InternalSentinelPort, ProveOobMint } from '../prove-host-ports.ts'
 import {
-  factEndMs,
-  factStartMs,
-  OOB_CONFIRMING_PROTOCOLS,
+  type OobCarrierArm,
+  type OobCustodyInput,
   type OobInertControlEligibility,
+  type OobProbeReadback,
+  type OobReadbackBodies,
   requestText,
-} from './oob-custody-assembly.ts'
+  scrubRelayedHex,
+} from './causal-assembly.ts'
+import { factEndMs, factStartMs, OOB_CONFIRMING_PROTOCOLS } from './custody-snapshot.ts'
 
 /**
  * Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. An unrecorded header plane
@@ -80,6 +86,36 @@ export function oobProbeReadbackOf(
     endedAtMs,
     requestText: facts.map(requestText).join('\n'),
     responseText: body,
+  }
+}
+
+/**
+ * 2-step readback bodies in round order: every recorded `role: 'afterRead'` response starting after the probe pairs
+ * to the probe (`probeReadback`), even past a later inert control (`probe -> control -> afterRead` is the probe's read);
+ * only a read between a preceding inert control and the probe pairs to the control (`controlReadbackBody`). Fail
+ * closed: a 128-bit hex value the round requests carried, whole or split, is blanked (a relay proves no fetch).
+ */
+export function afterReadBodies(
+  facts: readonly Readonly<HostExchangeFact>[],
+  readbackRefs: readonly string[],
+  probeId: string,
+  controlId: string | undefined,
+): OobReadbackBodies {
+  const readbacks = new Set(readbackRefs)
+  const planes = facts.flatMap(requestPlanes)
+  const probe: Readonly<HostExchangeFact>[] = []
+  const control: Readonly<HostExchangeFact>[] = []
+  let arm: Readonly<HostExchangeFact>[] | null = null
+  for (const f of facts) {
+    if (f.exchangeId === probeId) arm = probe
+    else if (arm !== probe && controlId !== undefined && f.exchangeId === controlId) arm = control
+    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody) arm.push(f)
+  }
+  const bodies = (fs: readonly Readonly<HostExchangeFact>[]): string =>
+    fs.map(f => scrubRelayedHex(f.rawResponseBody ?? '', planes)).join('\n')
+  return {
+    probeReadback: oobProbeReadbackOf(probe, bodies(probe)),
+    controlReadbackBody: control.length > 0 ? bodies(control) : null,
   }
 }
 
@@ -304,4 +340,74 @@ export function pendingControlWatchMs(settled: {
       ? settled.lineage.waitMs
       : probe.startedAtMs + 2 * probeLatencyMs(probe) - probe.observedUntilMs
   return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : null
+}
+
+/** The per-round trigger-lineage counter (`stored_trigger_bound` only when the kernel input was re-anchored). */
+export function lineageCounter(lineage: OobTriggerLineage): string {
+  switch (lineage.kind) {
+    case 'first_order':
+      return 'coding_prove.oob.first_order'
+    case 'stored_trigger_bound':
+      return 'coding_prove.oob.stored_trigger_bound'
+    case 'control_silence_pending':
+      return 'coding_prove.oob.stored_trigger_unbound.control_silence_pending'
+    case 'unbound':
+      return `coding_prove.oob.stored_trigger_unbound.${lineage.reason}`
+    default:
+      return assertNever(lineage, 'OobTriggerLineage')
+  }
+}
+
+/**
+ * `oob_no_connection_hit` (0 broker callbacks): raw host facts about the round, never a verdict input.
+ *
+ *   - `probeRejectedHttpStatus=4xx, mintedCarrierScheme=<scheme>` when the kernel's probe exchange itself drew a 4xx.
+ *   - The live callback bases: the secret-free origin of each live mint's substituted URL (the broker's effective
+ *     callback base; token + path stripped), flagged when host-loopback, plus `loopbackFallback=true` when that loopback
+ *     base was handed to a probe whose own target origin is NOT loopback (a containerized / remote target cannot route
+ *     to it; a target on host loopback alongside the broker is the legitimate local case and gets no such fact).
+ *   - `internalSentinelAvailable`: whether this broker can mint the internal carriers.
+ */
+export function noHitCallbackBaseDiagnostic(
+  live: readonly ProveOobMint[],
+  sentinel: InternalSentinelPort,
+  probe: Readonly<HostExchangeFact> | undefined,
+): string {
+  // `protocol//host`, not `origin`: a non-special scheme (`tcp://`) has an opaque `'null'` origin.
+  const baseOf = (u: URL): string => `${u.protocol}//${u.host}`
+  const origins = [
+    ...new Set(live.flatMap(m => (URL.canParse(m.value) ? [baseOf(new URL(m.value))] : []))),
+  ]
+  const loopback = origins.filter(o => isLoopbackLiteral(new URL(o).hostname))
+  const probeHost = probe && URL.canParse(probe.origin) ? new URL(probe.origin).hostname : null
+  const fallback = loopback.length > 0 && probeHost !== null && !isLoopbackLiteral(probeHost)
+  const baseFact =
+    `Live callback base(s) the target was given: ${origins.join(', ') || 'none recorded'}` +
+    (loopback.length > 0 ? ` (host-loopback: ${loopback.join(', ')}).` : '.') +
+    (fallback ? ` loopbackFallback=true, probeTargetOrigin=${probe?.origin}.` : '')
+  return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)}`
+}
+
+export const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
+  `internalSentinelAvailable=${sentinel.kind === 'bound'}.`
+
+/** The host-verified address class the kernel read (`oob_internal_address_class_unattested`), as raw facts. */
+export const addressClassFact = (c: OobAddressClass | null | undefined): string =>
+  `externalIsPrivate=${c?.externalIsPrivate ?? null}, internalIsPrivate=${c?.internalIsPrivate ?? null}.`
+
+/** The 4xx probe-rejection fact (`''` unless the kernel's probe exchange drew a 4xx), naming the carried URL scheme. */
+function probeRejectionFact(
+  live: readonly ProveOobMint[],
+  probe: Readonly<HostExchangeFact> | undefined,
+): string {
+  if (!probe || probe.status === null || probe.status < 400 || probe.status > 499) return ''
+  const carried = carriedMints(live, probe)
+  const schemes = [
+    ...new Set(
+      (carried.length > 0 ? carried : live).flatMap(m =>
+        URL.canParse(m.value) ? [new URL(m.value).protocol.slice(0, -1)] : [],
+      ),
+    ),
+  ]
+  return `probeRejectedHttpStatus=${probe.status}, mintedCarrierScheme=${schemes.join('|') || 'unknown'}. `
 }

@@ -30,7 +30,7 @@ import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_PROJECTOR_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -39,10 +39,8 @@ import {
   bindRecordedEvidence,
   createProveHostFactLog,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  bindBrokerOobCustody,
-  PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'

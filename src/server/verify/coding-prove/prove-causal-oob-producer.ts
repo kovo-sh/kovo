@@ -26,7 +26,7 @@ import type {
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
-import type { OobBoundaryReceipt, OobCustodyInput } from './support/oob-round-input.ts'
+import { type OobBoundaryReceipt, type OobCustodyInput, writerPrivilegeOf } from './oob/causal-assembly.ts'
 import {
   attestOobAddressClass,
   type OobAddressClassAttestation,
@@ -35,11 +35,16 @@ import {
   attestOobExternalBase,
   type OobExternalBaseAttestation,
 } from '../../kernel/causal/adapters/oob-boundary-tier.ts'
-import { peerAttestationAdmits, type OobTargetScope } from './oob-round-drain.ts'
-import type { ProveOobCallback, ProveOobCustodyPort, ProveOobMint } from './prove-host-ports.ts'
-import { carriedMints, type OobTriggerLineage } from './support/oob-trigger-lineage.ts'
+import {
+  factEndMs,
+  factStartMs,
+  type OobCustodySnapshot,
+  type OobTargetScope,
+  peerAttestationAdmits,
+} from './oob/custody-snapshot.ts'
+import { carriedMints, type OobTriggerLineage } from './oob/trigger-lineage.ts'
+import type { ProveOobCallback, ProveOobMint } from './prove-host-ports.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
-import { factEndMs, factStartMs, writerPrivilegeOf } from './support/oob-custody-assembly.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
 import { attestedAuthHeadersOf } from './prove-prior-run-custody.ts'
 
@@ -283,13 +288,14 @@ export type OobRoundCausalSettlement =
 
 /**
  * P2-2B-5: the round's ONE authoritative OOB verdict. Maps the assembled round (its probe / inert control carriers,
- * trigger lineage and sealed boundary custody) onto the `oob_custody` causal request, drains the broker receipts on
- * both carrier tokens up to the watch close, and settles it through `kernel.evaluateCausalProof` (KIS-tapped). A
+ * trigger lineage and sealed boundary custody) onto the `oob_custody` causal request, with the broker receipts on both
+ * carrier tokens and the watch close read from the SAME snapshot the round was assembled from, and settles it through `kernel.evaluateCausalProof` (KIS-tapped). A
  * probe exchange that carries no single live mint, or any producer miss, is a named `unarmed` reason (never a verdict).
  */
-export async function settleRoundOobCausal(
+export function settleRoundOobCausal(
   round: {
-    readonly port: Extract<ProveOobCustodyPort, { readonly kind: 'bound' }>
+    /** The snapshot `settled` was assembled from. */
+    readonly custody: OobCustodySnapshot
     readonly runId: string
     readonly mints: readonly ProveOobMint[]
     readonly facts: readonly Readonly<HostExchangeFact>[]
@@ -300,12 +306,11 @@ export async function settleRoundOobCausal(
     readonly wireAuthCustody: OobCausalHostRound['wireAuthCustody']
   },
   opts: {
-    readonly reread: { readonly deadlineMs: number; readonly signal: AbortSignal }
     readonly onCounter: ((name: string, delta?: number) => void) | undefined
     readonly causalCore: CausalKisCore
   },
-): Promise<OobRoundCausalSettlement> {
-  const { port, facts, settled } = round
+): OobRoundCausalSettlement {
+  const { custody, facts, settled } = round
   const carrierOf = (exchangeId: string | undefined, inert: boolean) => {
     const fact = facts.find(f => f.exchangeId === exchangeId)
     const own = round.mints.filter(m => (m.carrier === 'inert') === inert)
@@ -322,10 +327,8 @@ export async function settleRoundOobCausal(
   const control = carrierOf(settled.input.inertControl?.exchangeId, true)
   const l = settled.lineage
   const tokens = [probe.token, ...(control ? [control.token] : [])]
-  const callbacks = await port.drainOobEvents(tokens, opts.reread)
-  // The watch closes on the broker's own receipt clock, after the drain (`unarmed: watch_untimed` without custody).
-  const collector = port.collector(() => facts)
-  const watchUntilMs = collector.custodyOf(probe.token)?.observedUntilMs ?? Number.NaN
+  // The watch closes at the snapshot's instant on the broker's receipt clock (`unarmed: watch_untimed` without custody).
+  const watchUntilMs = custody.custodyOf(probe.token)?.observedUntilMs ?? Number.NaN
   const arming = buildOobCustodyCausalRequest({
     ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
     wireAuthCustody: round.wireAuthCustody,
@@ -338,10 +341,10 @@ export async function settleRoundOobCausal(
             controlTrigger: l.controlTrigger.exchangeId,
           }
         : { kind: 'direct_trigger' },
-    callbacks,
-    addressClass: attestOobAddressClass(collector.addressClass()),
-    externalBase: attestOobExternalBase(collector.addressClass()),
-    targetScope: port.targetScope,
+    callbacks: custody.callbacksOn(tokens),
+    addressClass: attestOobAddressClass(custody.addressClass()),
+    externalBase: attestOobExternalBase(custody.addressClass()),
+    targetScope: custody.targetScope,
     boundary: oobBoundaryEvidenceOf(round, probe, control),
   })
   if (arming.kind === 'unarmed') {

@@ -26,15 +26,15 @@ import { dispatchExchange } from '../prove-host-dispatch.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
 import { internalSentinelOf } from '../prove-host-ports.ts'
+import { mintRoundOobCanary, OOB_MINT_USAGE } from '../oob/carrier-mint.ts'
 import {
+  attestOobRoundWithHostArms,
   attestRoundOobCustody,
   isOobReceiptClass,
-  mintRoundOobCanary,
   NO_OOB_ATTESTATION,
-  OOB_MINT_USAGE,
+  type OobHostArmPort,
   openOobDrainWindow,
-} from '../prove-oob-custody.ts'
-import { attestOobRoundWithHostArms, type OobHostArmPort } from '../prove-oob-escalation.ts'
+} from '../oob/custody-session.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
@@ -55,7 +55,7 @@ function oobHostArmPort(
     internalSentinel: () => internalSentinelOf(port),
     addressClass: () =>
       port.kind === 'bound'
-        ? port.collector(() => []).addressClass()
+        ? port.snapshot([], []).addressClass()
         : { externalIsPrivate: null, internalIsPrivate: null },
     exchanges: () => state.exchanges,
     mints: () => state.oobMints,
@@ -70,7 +70,7 @@ function oobHostArmPort(
       return m
     },
     dispatch: (persona, req) => dispatchExchange(core, state, persona, req),
-    attest: () =>
+    attest: rung =>
       attestRoundOobCustody({
         ...{
           port,
@@ -81,7 +81,7 @@ function oobHostArmPort(
         },
         ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
         readbackRefs: state.exchanges.filter(e => e.roleTag === 'afterRead').map(e => e.exchangeId),
-        drain,
+        ...{ drain, rung },
         causalCore: core,
         hostOrder: id => roundHostOrder(state, id),
         onCounter: core.onCounter,

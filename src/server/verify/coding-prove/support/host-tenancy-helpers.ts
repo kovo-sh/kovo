@@ -27,7 +27,7 @@ import { carriesBodyTruncatedMark } from '../prove-web-response.ts'
 export type { HostCanaryMintRecord, IntraTenantRolePremise }
 export { registerBaselineIdsFromExchange } from '../../inline/live-tenancy-baseline-helpers.ts'
 export { ownScopeOfRecorded } from './host-persona-directory.ts'
-export { liveExchangeWallClock } from './oob-custody-assembly.ts'
+export { liveExchangeWallClock } from '../oob/custody-snapshot.ts'
 
 /**
  * Create an empty run/session `HostFactLog` (verify-layer factory so engine modules avoid direct kernel value imports).

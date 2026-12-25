@@ -24,9 +24,9 @@ import {
 import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
-} from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { writerPrivilegeOf } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 
 const kernel = createKernel()

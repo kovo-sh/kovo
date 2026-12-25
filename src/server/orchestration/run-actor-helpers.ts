@@ -129,7 +129,7 @@ export function isExecutionRunTrackedActive(
     checks.coordinator.has(runId) ||
     checks.threatModeling.has(runId) ||
     checks.runAuthInFlight.has(runId) ||
-    checks.verificationDraining.has(runId)
+    checks.oobDrain.isFinalizing(runId)
   ) {
     return true
   }

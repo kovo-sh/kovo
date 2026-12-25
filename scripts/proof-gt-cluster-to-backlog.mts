@@ -144,7 +144,7 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     mechanism: 'protocol-state custody',
   },
   oob_external_blind_webhook_only: {
-    module: 'src/server/verify/coding-prove/prove-oob-custody.ts',
+    module: 'src/server/verify/coding-prove/oob/custody-session.ts',
     mechanism: 'out-of-band callback custody',
   },
   missing_host_victim_canary: {

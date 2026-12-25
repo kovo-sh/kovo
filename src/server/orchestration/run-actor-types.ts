@@ -6,6 +6,7 @@
  */
 import type { StateChangeApprovalLedger } from '../boundary/transport/approval-judge.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
+import type { OobDrainCoordinator } from '../core/ports/oob-drain.ts'
 import type { RunBoardPoster } from './run-board-posts.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -204,7 +205,7 @@ export interface TrackedActiveRunChecks {
   coordinator: Map<string, unknown>
   threatModeling: Map<string, unknown>
   runAuthInFlight: Map<string, unknown>
-  verificationDraining: Set<string>
+  oobDrain: Pick<OobDrainCoordinator, 'isFinalizing'>
   active: Map<string, { assignment: { runId: string } }>
 }
 

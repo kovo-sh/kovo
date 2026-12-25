@@ -16,9 +16,11 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
 import {
   assembleOobCustodyFromTrace,
+} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import {
   hostOobCollectorFromBroker,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const sha256 = (v: string): string => createHash('sha256').update(v).digest('hex')

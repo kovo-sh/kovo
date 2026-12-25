@@ -28,12 +28,12 @@ import type { CodingProveHostOptions } from './prove-host.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { MINT_CONTRACT } from './prove-mint-contract.ts'
-import type { OobTargetScope } from './oob-round-drain.ts'
 import type {
-  HostOobCollectorCustody,
   HostOobPeerAttestation,
   HostOobSecretEcho,
-} from './support/oob-custody-assembly.ts'
+  OobCustodySnapshot,
+  OobTargetScope,
+} from './oob/custody-snapshot.ts'
 
 /** Host machine code for a terminal round settled without a bound fact log (host wiring defect, glue class). */
 export const FACT_LOG_UNBOUND = 'fact_log_unbound'
@@ -251,7 +251,7 @@ export interface ProveOobCallback {
 
 /**
  * The prove host's OOB custody (SEAM-ADT-AUDIT). `bound`: the run's canary broker mints routable run-bound callback
- * canaries, drains their callbacks (bounded by `deadlineMs` / `signal`) and exposes run-scoped collector custody for the
+ * canaries, drains their callbacks (bounded by `deadlineMs` / `signal`) and snapshots their run-scoped custody for the
  * kernel's `oob_custody` oracle. `unavailable`: no broker backs this host; `kovo.mint('oobCanary')` keeps its opaque
  * handle and an OOB-rule round settles as the glue code `verify_backend_unavailable` (never a refutation).
  */
@@ -265,13 +265,16 @@ export type ProveOobCustodyPort =
       readonly internalSentinel: () => InternalSentinelPort
       /** `reply`: what the live readback serves (`secret`, or a `kovo.mint('oobCanary', { reply })` declared body). */
       readonly mintOobCallback: (carrier: ProveOobCarrier, reply: ReadbackReplyBody) => ProveOobMint
+      /** Await a callback on every token (bounded); the verdict is always read from a later `snapshot`. */
       readonly drainOobEvents: (
         tokens: readonly string[],
         bound: { readonly deadlineMs: number; readonly signal: AbortSignal },
       ) => Promise<readonly ProveOobCallback[]>
-      readonly collector: (
-        sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
-      ) => HostOobCollectorCustody
+      /** Every round token's broker custody, read atomically at one instant (`OobCustodySnapshot.capturedAtMs`). */
+      readonly snapshot: (
+        roundTokens: readonly string[],
+        facts: readonly Readonly<HostExchangeFact>[],
+      ) => OobCustodySnapshot
       /** The run's host-attested OOB target scope (lab containers + relay, or direct): routability and admission. */
       readonly targetScope: OobTargetScope
     }

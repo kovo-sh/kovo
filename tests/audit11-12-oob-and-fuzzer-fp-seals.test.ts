@@ -30,7 +30,7 @@ import {
   type EgressExfilInput,
 } from '../src/server/kernel/oracles/egress-exfil.ts'
 import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protocol-state.ts'
-import { oobEchoFields } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { oobEchoFields } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import '../src/server/storage/oob-relay.ts'
 import {
   ACTOR,

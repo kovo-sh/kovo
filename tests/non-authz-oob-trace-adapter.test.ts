@@ -12,8 +12,8 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 const RUN = 'run-oob-adapter-0001'
 const PROBE = 'kovo-canary-0123456789abcdef01234567'
 const CONTROL = 'kovo-canary-89abcdef0123456789abcdef'

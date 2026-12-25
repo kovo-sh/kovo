@@ -7,7 +7,7 @@ import { drizzle } from 'drizzle-orm/node-sqlite'
 import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
-import { cancelOobDrainForRun } from './core/ports/oob-drain.ts'
+import { OobDrainCoordinator } from './core/ports/oob-drain.ts'
 import { listStoredProjectPersonas } from './storage/store-facade-personas.ts'
 import { recordStoreStartupReclaimedContainers } from './core/ports/lifecycle.ts'
 import * as tables from './storage/schema.ts'
@@ -284,6 +284,8 @@ export class Store {
   readonly maxFullFtsDbBytes: number
   /** Migration execution summary for this open. */
   readonly migrationReport: MigrationRunReport
+  /** Final reports of this store's runs still waiting on late OOB callbacks (read and canceled by the delete paths). */
+  readonly oobDrain = new OobDrainCoordinator()
   /** Shared persistence session backing all domain repositories. */
   readonly session: DbSession
   readonly projectsRepo: ProjectsRepository
@@ -513,7 +515,7 @@ export class Store {
   runActivity(...args: Parameters<RunsRepository['runActivity']>) { return this.runsRepo.runActivity(...args) }
   isRunActive(...args: Parameters<RunsRepository['isRunActive']>) { return this.runsRepo.isRunActive(...args) }
   deleteRun(...args: Parameters<RunsRepository['deleteRun']>) {
-    cancelOobDrainForRun(args[0])
+    this.oobDrain.cancel(args[0])
     return this.runsRepo.deleteRun(...args)
   }
   runDetail(...args: Parameters<RunsRepository['runDetail']>) { return this.runsRepo.runDetail(...args) }

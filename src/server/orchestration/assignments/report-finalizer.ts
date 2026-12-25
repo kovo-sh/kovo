@@ -1,31 +1,21 @@
 /**
- * v6 bounded pre-report OOB drain.
+ * The one path that finalizes a verified run's report (`layer: orchestration`).
  *
- * A background worker can trigger an SSRF/XXE/webhook callback long after the HTTP response
- * (Fixture #2: 15–30 s). Finalizing the report as soon as verification workers settle dropped
- * exactly those callbacks. This waits up to `KOVO_OOB_DRAIN_MS` (default 45 s), promotes late
- * callbacks on every poll, and returns the recorded metrics. It never waits when nothing is
- * pending, so local-lab benchmark runs keep their zero-latency behavior.
+ * A run with no pending out-of-band subscription is finalized synchronously. One with pending subscriptions first waits
+ * a bounded grace for late callbacks, holding an `OobDrainCoordinator` lease so a stop or delete cancels the wait; a wait
+ * that ends with subscriptions still pending, or that hit a relay / storage fault, writes a PARTIAL report naming the gap.
  */
 import { eq } from 'drizzle-orm'
+import { pollUntil, SYSTEM_POLL_CLOCK, type PollClock } from '../../core/async/poll-until.ts'
+import { isDeletedRunRaceError, type OobDrainCoordinator } from '../../core/ports/oob-drain.ts'
+import { isSqliteBusyError } from '../../core/result/stage-result.ts'
 import { reports } from '../../storage/schema.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
-import { isDeletedRunRaceError, registerOobDrainRegistry } from '../../core/ports/oob-drain.ts'
-import { isSqliteBusyError } from '../../core/result/stage-result.ts'
 
-export { isDeletedRunRaceError } from '../../core/ports/oob-drain.ts'
-
-/** Bounded grace the report waits for late async OOB callbacks (Fixture #2: 15–30 s). */
-export const DEFAULT_OOB_DRAIN_MS = 45_000
+/** Bounded grace the report waits for late async callbacks (a background worker can call back 15-30 s later). */
+const OOB_DRAIN_GRACE_MS = 45_000
 /** How often the drain promotes pending subscriptions while it waits. */
-export const OOB_DRAIN_POLL_MS = 1_000
-
-/** Resolve the bounded pre-report OOB drain grace (`KOVO_OOB_DRAIN_MS`, default 45 s). */
-export function resolveOobDrainMs(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = Number(env.KOVO_OOB_DRAIN_MS)
-  if (!Number.isFinite(raw) || raw < 0) return DEFAULT_OOB_DRAIN_MS
-  return Math.min(10 * 60_000, Math.round(raw))
-}
+const OOB_DRAIN_POLL_MS = 1_000
 
 export interface OobDrainRelay {
   promoteLate(options: { runId: string; now: number }): unknown[]
@@ -66,7 +56,7 @@ export interface OobDrainMetrics {
   oobDrainMs: number
   promotedLate: number
   remaining: number
-  /** Structured diagnostics for relay/SQLite errors observed during drain (omitted when healthy). */
+  /** The first relay/SQLite error of each phase observed during the drain (omitted when healthy). */
   errors?: OobDrainError[]
   /** True when relay/SQLite failures prevented verifying or promoting pending OOB callbacks. */
   degraded?: boolean
@@ -77,18 +67,14 @@ export interface OobDrainMetrics {
 export interface OobDrainOptions {
   graceMs?: number
   pollMs?: number
-  /** Injected clock (fake-clock tests); defaults to `Date.now`. */
-  now?: () => number
-  sleep?: (ms: number) => Promise<void>
-  /** Optional abort signal to cancel waiting early (e.g. run stopped/deleted). */
-  signal?: AbortSignal
-  /** Optional observer invoked whenever a non-deletion relay/storage error occurs during drain. */
-  onError?: (error: unknown) => void
+  /** Injected clock (fake-clock tests); defaults to the system clock. */
+  clock?: PollClock
 }
 
-const MAX_RECORDED_DRAIN_ERRORS = 20
-
-function formatDrainError(phase: OobDrainError['phase'], error: unknown, at: number): OobDrainError {
+function formatDrainError(phase: OobDrainError['phase'],
+  error: unknown,
+  at: number,
+): OobDrainError {
   const err = error && typeof error === 'object' ? (error as { message?: unknown; code?: unknown }) : null
   const rawMessage = typeof err?.message === 'string' && err.message.trim()
     ? err.message.trim()
@@ -111,138 +97,73 @@ export function buildOobDrainCoverageGap(errors: readonly OobDrainError[]): stri
   return `OOB callback drain degraded (${errors.length} relay/storage error${errors.length === 1 ? '' : 's'} during ${phases}${codeSuffix})${detail}; late async OOB callbacks could not be verified before finalizing.`
 }
 
-const activeDrainControllers = new Map<string, Set<AbortController>>()
-const activeFinalizingRuns = new Set<string>()
-
-/** True while a run has an active OOB drain poll or async finalization in flight. */
-export function isOobDrainActive(runId: string): boolean {
-  return activeFinalizingRuns.has(runId) || (activeDrainControllers.get(runId)?.size ?? 0) > 0
-}
-
-/** Abort any in-flight OOB drain poll for `runId` (called when stopping/deleting a run). */
-export function cancelOobDrainForRun(runId: string): void {
-  const controllers = activeDrainControllers.get(runId)
-  if (!controllers) return
-  for (const controller of [...controllers]) {
-    try { controller.abort(new Error('Run deleted during OOB drain.')) } catch { /* ignore */ }
-  }
-}
-
-// Storage (`Store`, `oob-relay.ts`) reaches this registry through the `core` port without importing orchestration.
-registerOobDrainRegistry({ isActive: isOobDrainActive, cancel: cancelOobDrainForRun })
-
-function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
-  return new Promise<void>(resolve => {
-    const onAbort = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-/** Promote late callbacks within a bounded grace window and report the drained metrics. */
+/** Promote late callbacks within a bounded grace window (cut short by `signal`) and report the drained metrics. */
 export async function drainPendingOob(
   relay: OobDrainRelay,
   runId: string,
+  signal: AbortSignal,
   options: OobDrainOptions = {},
 ): Promise<OobDrainResult> {
-  const controller = new AbortController()
-  let set = activeDrainControllers.get(runId)
-  if (!set) {
-    set = new Set()
-    activeDrainControllers.set(runId, set)
-  }
-  set.add(controller)
-  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
-
-  const now = options.now ?? (() => Date.now())
-  const sleep = options.sleep ?? ((ms: number) => abortableSleep(ms, signal))
-  const graceMs = Math.max(0, options.graceMs ?? resolveOobDrainMs())
-  const pollMs = Math.max(1, options.pollMs ?? OOB_DRAIN_POLL_MS)
-  const started = now()
+  const clock = options.clock ?? SYSTEM_POLL_CLOCK
+  const started = clock.now()
+  const errors = new Map<OobDrainError['phase'], OobDrainError>()
   let promotedLate = 0
-  let lastKnownRemaining = 0
-  let lastPromoteOk = true
-  let lastPendingOk = true
-  const errors: OobDrainError[] = []
-
-  const recordError = (phase: OobDrainError['phase'], error: unknown): void => {
-    if (errors.length < MAX_RECORDED_DRAIN_ERRORS) {
-      errors.push(formatDrainError(phase, error, now()))
-    }
-    options.onError?.(error)
-  }
-
-  const promote = (): boolean => {
+  let remaining = 0
+  let promoteOk = true
+  let pendingOk = true
+  /** Runs one relay call: a deleted run rethrows, any other fault is recorded (first per phase). */
+  const attempt = (phase: OobDrainError['phase'], call: () => void): boolean => {
     try {
-      promotedLate += relay.promoteLate({ runId, now: now() }).length
-      lastPromoteOk = true
+      call()
       return true
     } catch (error) {
       if (isDeletedRunRaceError(error)) throw error
-      lastPromoteOk = false
-      recordError('promote_late', error)
+      if (!errors.has(phase)) {
+        errors.set(phase, formatDrainError(phase, error, clock.now()))
+        console.error('[kovo] OOB drain', phase, 'failed for run', runId, error)
+      }
       return false
     }
   }
-  const pendingCount = (): { count: number; ok: boolean } => {
-    try {
-      const count = relay.pending(runId).length
-      lastKnownRemaining = count
-      lastPendingOk = true
-      return { count, ok: true }
-    } catch (error) {
-      if (isDeletedRunRaceError(error)) throw error
-      lastPendingOk = false
-      recordError('pending_check', error)
-      return { count: lastKnownRemaining, ok: false }
-    }
+  await pollUntil({
+    read: () => {
+      promoteOk = attempt('promote_late', () => {
+        promotedLate += relay.promoteLate({ runId, now: clock.now() }).length
+      })
+      pendingOk = attempt('pending_check', () => {
+        remaining = relay.pending(runId).length
+      })
+    },
+    // An unreadable relay ends the wait: more polling cannot tell what is still pending.
+    done: () => !pendingOk || remaining === 0,
+    intervalMs: options.pollMs ?? OOB_DRAIN_POLL_MS,
+    deadlineMs: started + (options.graceMs ?? OOB_DRAIN_GRACE_MS),
+    signal,
+    clock,
+  })
+  const metrics = {
+    ...oobDrainOutcome(remaining),
+    oobDrainMs: Math.max(0, clock.now() - started),
+    promotedLate,
+    remaining,
   }
-
-  const buildResult = (oobDrainMs: number, remaining: number): OobDrainResult => {
-    const degraded = !lastPromoteOk || !lastPendingOk || (errors.length > 0 && remaining > 0)
-    if (errors.length === 0) {
-      return { oobDrainMs, promotedLate, remaining, ...oobDrainOutcome(remaining) }
-    }
-    return {
-      ...oobDrainOutcome(remaining),
-      oobDrainMs,
-      promotedLate,
-      remaining,
-      errors,
-      ...(degraded ? { degraded: true, coverageGap: buildOobDrainCoverageGap(errors) } : {}),
-    }
+  if (errors.size === 0) return metrics
+  const recorded = [...errors.values()]
+  const degraded = !promoteOk || !pendingOk || remaining > 0
+  return {
+    ...metrics,
+    errors: recorded,
+    ...(degraded ? { degraded, coverageGap: buildOobDrainCoverageGap(recorded) } : {}),
   }
+}
 
-  try {
-    if (signal.aborted) {
-      const check = pendingCount()
-      return buildResult(0, check.count)
-    }
-    promote()
-    let check = pendingCount()
-    let remaining = check.count
-    const maxPolls = Math.ceil(graceMs / pollMs) + 2
-    let polls = 0
-    while (!signal.aborted && check.ok && remaining > 0 && now() - started < graceMs && polls < maxPolls) {
-      polls += 1
-      const budget = graceMs - (now() - started)
-      await sleep(Math.max(1, Math.min(pollMs, budget)))
-      if (signal.aborted) break
-      promote()
-      check = pendingCount()
-      remaining = check.count
-    }
-    return buildResult(Math.max(0, now() - started), remaining)
-  } finally {
-    set.delete(controller)
-    if (set.size === 0) activeDrainControllers.delete(runId)
+/** A drain that could not run at all: `remaining` subscriptions unverified, recorded as an explicit coverage gap. */
+function failedDrain(phase: OobDrainError['phase'], error: unknown, remaining: number): OobDrainResult {
+  const errors = [formatDrainError(phase, error, Date.now())]
+  return {
+    ...oobDrainOutcome(remaining),
+    ...{ oobDrainMs: 0, promotedLate: 0, remaining, errors },
+    ...{ degraded: true, coverageGap: buildOobDrainCoverageGap(errors) },
   }
 }
 
@@ -261,20 +182,15 @@ export interface FinalizeStore {
 export interface FinalizeHost {
   storage: FinalizeStore
   relay: OobDrainRelay
-  /** runIds whose report is waiting on the bounded drain (single-flight). */
-  draining: Set<string>
+  /** Which runs are waiting on the bounded drain (single-flight), and how a stop / delete cancels one. */
+  coordinator: OobDrainCoordinator
   /** Last drain outcome per run, surfaced in report meta. */
   lastDrain: Map<string, OobDrainResult>
-  /** Optional drain entry point (tests/benchmarks can substitute a fake-clock drain). */
-  drain?: (runId: string, signal?: AbortSignal) => Promise<OobDrainResult>
-  /** Optional structured task spawner (e.g. `RunActor.spawn`) to avoid detached `void` async chains. */
-  spawn?: (label: string, fn: (signal: AbortSignal) => Promise<void>) => unknown
-  /** Optional callback returning explicit gap lines for failed/exhausted verification workers (`H-27`). */
-  collectFailureGaps?: (run: Run) => string[]
-  /** Optional callback fired after `commitFinalReport` completes (sync or async). */
-  onFinalized?: (runId: string) => void
-  /** Optional observer for unexpected non-deletion storage errors during async finalization. */
-  onError?: (error: unknown) => void
+  drain: (runId: string, signal: AbortSignal) => Promise<OobDrainResult>
+  /** Structured task spawner (`RunActor.spawn`): `started: false` when the run's actor takes no new work. */
+  spawn: (label: string, fn: (signal: AbortSignal) => Promise<void>) => { readonly started: boolean }
+  /** Fired after a committed final report (sync or async). */
+  onFinalized: (runId: string) => void
 }
 
 /** Build explicit report gap lines for failed verification workers in the current goal revision (`H-27`). */
@@ -297,9 +213,8 @@ export function collectVerificationFailureGaps(
  * the complete report exactly once. Never waits when nothing is pending.
  */
 export function scheduleFinalReport(host: FinalizeHost, run: Run): void {
-  if (host.draining.has(run.id)) return
-  let pending = 0
-  let preflightError: OobDrainError | null = null
+  if (host.coordinator.isFinalizing(run.id)) return
+  let pending: number
   try {
     pending = host.relay.pending(run.id).length
   } catch (error) {
@@ -307,19 +222,8 @@ export function scheduleFinalReport(host: FinalizeHost, run: Run): void {
       host.lastDrain.delete(run.id)
       return
     }
-    preflightError = formatDrainError('preflight_pending', error, Date.now())
-    host.onError?.(error)
-  }
-  if (preflightError) {
-    host.lastDrain.set(run.id, {
-      kind: 'drained',
-      oobDrainMs: 0,
-      promotedLate: 0,
-      remaining: 0,
-      degraded: true,
-      errors: [preflightError],
-      coverageGap: buildOobDrainCoverageGap([preflightError]),
-    })
+    reportFinalizeError(run, error)
+    host.lastDrain.set(run.id, failedDrain('preflight_pending', error, 0))
     settleFinalReport(host, run)
     return
   }
@@ -327,54 +231,24 @@ export function scheduleFinalReport(host: FinalizeHost, run: Run): void {
     settleFinalReport(host, run)
     return
   }
-  host.draining.add(run.id)
-  activeFinalizingRuns.add(run.id)
-  const drain = host.drain ?? ((runId: string, signal?: AbortSignal) => drainPendingOob(host.relay, runId, {
-    signal,
-    ...(host.onError ? { onError: host.onError } : {}),
-  }))
-  const runAsyncFinalize = async (signal?: AbortSignal) => {
+  const lease = host.coordinator.begin(run.id)
+  const task = host.spawn('oob-final-report', async taskSignal => {
+    using _held = lease
+    const signal = AbortSignal.any([taskSignal, lease.signal])
     try {
-      try {
-        const result = await drain(run.id, signal)
-        host.lastDrain.set(run.id, result)
-      } catch (error) {
-        if (isDeletedRunRaceError(error)) {
-          host.lastDrain.delete(run.id)
-          return
-        }
-        // Surface unexpected drain failures as an explicit coverage gap rather than silently finalizing clean.
-        const drainErr = formatDrainError('drain', error, Date.now())
-        host.lastDrain.set(run.id, {
-          ...oobDrainOutcome(pending),
-          oobDrainMs: 0,
-          promotedLate: 0,
-          remaining: pending,
-          degraded: true,
-          errors: [drainErr],
-          coverageGap: buildOobDrainCoverageGap([drainErr]),
-        })
-        host.onError?.(error)
-      }
-      if (signal?.aborted) return
-      settleFinalReport(host, run)
+      host.lastDrain.set(run.id, await host.drain(run.id, signal))
     } catch (error) {
-      // Only an observer fault in the drain branch reaches here; the detached task must never reject.
-      reportFinalizeError(host, run, error)
-    } finally {
-      host.draining.delete(run.id)
-      activeFinalizingRuns.delete(run.id)
+      if (isDeletedRunRaceError(error)) {
+        host.lastDrain.delete(run.id)
+        return
+      }
+      // Surface unexpected drain failures as an explicit coverage gap rather than silently finalizing clean.
+      host.lastDrain.set(run.id, failedDrain('drain', error, pending))
+      reportFinalizeError(run, error)
     }
-  }
-  if (host.spawn) {
-    const task = host.spawn('oob-final-report', signal => runAsyncFinalize(signal))
-    if (task && typeof task === 'object' && 'started' in task && (task as { started?: boolean }).started === false) {
-      host.draining.delete(run.id)
-      activeFinalizingRuns.delete(run.id)
-    }
-  } else {
-    void runAsyncFinalize()
-  }
+    if (!signal.aborted) settleFinalReport(host, run)
+  })
+  if (!task.started) lease[Symbol.dispose]()
 }
 
 /**
@@ -388,13 +262,13 @@ function settleFinalReport(host: FinalizeHost, run: Run): void {
   try {
     commitFinalReport(host, run)
     committed = true
-    host.onFinalized?.(run.id)
+    host.onFinalized(run.id)
   } catch (error) {
     if (isDeletedRunRaceError(error)) {
       host.lastDrain.delete(run.id)
       return
     }
-    reportFinalizeError(host, run, error)
+    reportFinalizeError(run, error)
     if (committed || isSqliteBusyError(error)) return
     recordFinalReportFailure(host, run)
   }
@@ -420,19 +294,11 @@ function recordFinalReportFailure(host: FinalizeHost, run: Run): void {
       return
     }
     // The run stays in verification; the next wake re-enters this settle path.
-    reportFinalizeError(host, run, new Error(`Could not record final report failure for run ${run.id}.`, { cause: error }))
+    reportFinalizeError(run, new Error(`Could not record final report failure for run ${run.id}.`, { cause: error }))
   }
 }
 
-function reportFinalizeError(host: FinalizeHost, run: Run, error: unknown): void {
-  try {
-    if (host.onError) {
-      host.onError(error)
-      return
-    }
-  } catch (observerError) {
-    console.error('[kovo] OOB report finalization observer failed for run', run.id, observerError)
-  }
+function reportFinalizeError(run: Run, error: unknown): void {
   console.error('[kovo] OOB report finalization failed for run', run.id, error)
 }
 
@@ -450,9 +316,10 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
         throw error
       }
       if (current.status !== 'running' || current.phase !== 'verification') return
-      const failureGaps = host.collectFailureGaps
-        ? host.collectFailureGaps(current)
-        : collectVerificationFailureGaps(host.storage.workerList(current.id), current.goalRevision)
+      const failureGaps = collectVerificationFailureGaps(
+        host.storage.workerList(current.id),
+        current.goalRevision,
+      )
       const drain = host.lastDrain.get(current.id)
       const drainGaps: string[] = []
       if (drain?.degraded) {

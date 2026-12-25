@@ -21,11 +21,11 @@ import {
   createProveHostFactLog,
   createProveHostKernel,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import { OOB_CONFIRMING_PROTOCOLS } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { OOB_CONFIRMING_PROTOCOLS } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 describe('OOB_CONFIRMING_PROTOCOLS: one canonical host set', () => {
   it('holds exactly the kernel confirming protocols (HTTP(S) relay + TCP carriers), never DNS', () => {

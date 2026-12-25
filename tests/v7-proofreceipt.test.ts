@@ -584,7 +584,7 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
     canaryId: xxe.id,
   }).accepted, true)
 
-  await execution.drainPendingOob(runId, { graceMs: 0, pollMs: 1, sleep: async () => {} })
+  await execution.drainPendingOob(runId, { graceMs: 0, pollMs: 1 })
 
   const rows = storage.db.select().from((await import('../src/server/storage/schema.ts')).findings).all()
     .filter(row => row.runId === runId)
@@ -638,7 +638,7 @@ test('M0: a promotion without a carrying exchange or for a non-probe canary neve
   })
   canaryBroker.recordCallback({ token: jku.token, callbackId: `cb-${randomUUID().slice(0, 8)}`, protocol: 'http', sourceIp: '127.0.0.1', method: 'GET', path: `/c/${jku.token}`, runId, assignmentId: worker.id, canaryId: jku.id })
 
-  await execution.drainPendingOob(runId, { graceMs: 0, pollMs: 1, sleep: async () => {} })
+  await execution.drainPendingOob(runId, { graceMs: 0, pollMs: 1 })
 
   const rows = storage.db.select().from((await import('../src/server/storage/schema.ts')).findings).all()
     .filter(row => row.runId === runId && row.finding.cwe === 'CWE-918')
