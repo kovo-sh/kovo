@@ -41,7 +41,7 @@ import { exchangeIsPostRedirectGet, statusAdmitsOk } from '../support/typed-outc
 import { boundarySideOf, onOwnerSide } from '../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { decodeComponentOrNull } from '../wire-leaves.ts'
-import { extractServerMintedLocationId, sealedRequestBody } from './tenancy-location-id.ts'
+import { sealedRequestBody } from './tenancy-location-id.ts'
 import { isShareOrGrantFact } from './tenancy-visibility.ts'
 import {
   addressesObjectForCredit,
@@ -62,23 +62,15 @@ import type {
 } from './tenancy-secondary-fk-admission.ts'
 
 /**
- * C54 M3: an empty / non-JSON `201 Created` probe whose single same-origin `Location` names a fresh server-minted child
- * (`extractServerMintedLocationId`: never reflected by the probe request, first appearance in the transcript). It only
- * stands in for a substantive probe body as the commit signal; the afterRead must still bind the attach.
- * DJ6-G12: a server-rendered redirect-after-POST create (`302` / `303`, never a login / IdP sink: `exchangeIsPostRedirectGet`)
- * whose `Location` names that fresh child stands in the same way (before the `2xx` gate).
+ * The probe / own write committed: a whole-request `2xx` (never a per-item `207` / `208`; a `204` / empty body counts),
+ * or a Post-Redirect-Get `302` / `303` (`exchangeIsPostRedirectGet`: never a login / IdP sink, cross-origin hop or
+ * canonical-path move), with no typed denial. FN-R3-20: the commit signal only; the persisted attach is proved solely
+ * by the before / after readback pair (`objectReadbackCarries` / `ownFkAttachCredited`).
  */
-const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
-  // c60-1dcbcc04cf: a whole-request `201` credit, never a per-item `207` / `208` (with exchangeNamesCreatedLocation:
-  // `201` / `302` / `303`).
-  (statusAdmitsOk(f.status, 'credit') || exchangeIsPostRedirectGet(f)) &&
-  (f.responseJson === undefined || f.responseJson === null) &&
-  extractServerMintedLocationId(f, prior) !== null
-/** The probe / own write committed: a substantive `2xx`, or a Location-named create ({@link isLocationNamedCreate}). */
-const committedWrite = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
+const committedWrite = (f: FactExchange): boolean =>
   f.semanticOutcome === 'ok' &&
   !f.hasTypedDenialError &&
-  (servesSubstantive(f, 'credit') || isLocationNamedCreate(f, prior))
+  (statusAdmitsOk(f.status, 'credit') || exchangeIsPostRedirectGet(f))
 
 /** Both sealed readback bodies match without folding empty-vs-null, dup/case keys, or unsafe 64-bit numerals. */
 function sameSealedReadbackBody(view: EvidenceView, a: FactExchange, b: FactExchange): boolean {
@@ -383,7 +375,7 @@ export function verifySecondaryFkReadback(
   }
   if (probeFact.isReadOperation)
     return fail('write_delete_probe_is_read_op', 'mutating probe required', ev)
-  if (!committedWrite(probeFact, graph.exchanges)) {
+  if (!committedWrite(probeFact)) {
     return fail('probe_not_ok_or_empty_data', `probe "${probeFact.semanticOutcome}"`, ev)
   }
   if (!requestContainsLiteral(probeFact, mutationCanary))
@@ -474,7 +466,7 @@ export function verifySecondaryFkReadback(
       priorReads: [before, after],
       rawCarries: rawResponseContainsCanary,
       sameCredentialPlane,
-      writeOk: f => !f.isReadOperation && committedWrite(f, graph.exchanges),
+      writeOk: f => !f.isReadOperation && committedWrite(f),
       isReadbackTwin: (ex, f) =>
         onReadbackSide(ex) &&
         normStr(ex.actorPersona) === normStr(after.actorPersona) &&
