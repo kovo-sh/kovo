@@ -12,6 +12,7 @@
     "body_format.T08-multipart-part-transcript+session_status.T25-post-probe-unrelated-write::r305-cprot-flight-forbidden-control-tp",
     "body_format.T08-multipart-part-transcript::r305-c60-publicness-ev-lossy-control-twin-tp",
     "body_format.T08-multipart-part-transcript::r305-cprot-jsonrpc-all-refusal-error-siblings-control-tp",
+    "body_format.T08-multipart-part-transcript::r305-flight-own-session-403-unauthorized-control-tp",
     "body_format.T09-jsonapi-envelope+session_status.T16-xhr-negotiated-denial::bh68-business-logic-peer-denial-same-object-tp",
     "body_format.T09-jsonapi-envelope::r305-qa-5f6f7f95e-n8-state-transition-serial-tp",
     "body_format.T10-id-stringify+redirect_headers.T22-ct-lie-image::r305-bh86-review4-balance-control-jsonrpc-listed-other-method-switch-twin-tp",
@@ -165,7 +166,6 @@
   "ok": [
     "body_format.T08-multipart-part-transcript+browser_frame.T14-locale-switcher-echo::abn-missing-auth-prg-formatted-email-mint-tp",
     "body_format.T08-multipart-part-transcript::composite-multihop-tp",
-    "body_format.T08-multipart-part-transcript::missing-auth-upload-persisted-tp",
     "body_format.T08-multipart-part-transcript::r305-r4k7-id-vocab-tp",
     "body_format.T09-jsonapi-envelope::cross-tenant-bola-tp",
     "body_format.T09-jsonapi-envelope::spu-cross-tenant-stale-token-read-tp",
