@@ -12,11 +12,15 @@
  * finding, never changes confirmed counts / exit codes, and nothing here is model-visible.
  */
 import type { VerificationLead } from '../../lead.ts'
+import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { Run } from '../store.ts'
 import type { VerificationLeadInput } from '../storage/repos/verification-leads.ts'
 import {
+  is2xx,
+  isDenied,
   selectUnprovedExploreLeads,
+  type ExploreExchangeRow,
   type UnprovedExploreSelection,
 } from '../verify/leads/explore-lead-admission.ts'
 import {
@@ -141,6 +145,43 @@ export const sealedWireVetoesOf = (
   accumulateSealedRows(storage, runId).accumulator.select(confirmed.operations()).wireVetoes
 
 /**
+ * The run's served / refused broker rows with their recorded wire planes, hydrated one at a time. A response body that
+ * fails its hash check rides under the broker cut mark (served, content unknown). An unreadable request body is counted
+ * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve.
+ */
+function* exploreRowsOf(
+  { storage, trace }: Pick<LiveRunGraph, 'storage' | 'trace'>,
+  runId: string,
+): Generator<ExploreExchangeRow> {
+  for (const r of storage.findingsRepo.listRunBrokerOriginRows(runId)) {
+    if (r.status === null || !(is2xx(r.status) || isDenied(r.status))) continue
+    const x = storage.getExchange(runId, r.id)
+    let requestBody: string | undefined
+    if (x.reqBodyArtifactId !== null) {
+      try {
+        requestBody = storage.readBlob(x.reqBodyArtifactId, runId)
+      } catch {
+        trace.count('seam.lead.explore_request_unreadable')
+      }
+    }
+    yield {
+      id: r.id,
+      origin: r.origin,
+      finalOrigin: r.finalOrigin ?? null,
+      method: r.method,
+      pathAndQuery: r.pathAndQuery,
+      personaHandle: r.personaHandle ?? null,
+      status: r.status,
+      requestHeaders: x.reqHeaders,
+      requestBody,
+      ...(x.sealedBody.kind === 'complete'
+        ? { responseHeaders: x.respHeaders, responseBody: x.sealedBody.text }
+        : { responseHeaders: { ...x.respHeaders, [BROKER_CUT_MARK_HEADER]: '1' } }),
+    }
+  }
+}
+
+/**
  * Pre-close settlement: select from sealed facts and upsert every selected lead into `verification_leads`. A
  * persistence failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or
  * an anonymous 2xx on an operation, so it fails the selection closed (zero leads, counted on the settled event).
@@ -163,15 +204,7 @@ export function settleRunSessionLeads(
     unreadable > 0
       ? { leads: [], drops: new Map() }
       : selectUnprovedExploreLeads({
-          rows: graph.storage.findingsRepo.listRunBrokerOriginRows(run.id).map(r => ({
-            id: r.id,
-            origin: r.origin,
-            finalOrigin: r.finalOrigin ?? null,
-            method: r.method,
-            pathAndQuery: r.pathAndQuery,
-            personaHandle: r.personaHandle ?? null,
-            status: r.status,
-          })),
+          rows: exploreRowsOf(graph, run.id),
           attempted: accumulator.attemptedOperations(),
           confirmed: confirmed.operations(),
         })
