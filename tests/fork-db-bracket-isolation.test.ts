@@ -161,7 +161,10 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
         })
       },
     },
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: live.file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file: live.file }],
+      gaps: [],
+    }),
   })
   const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
     forkUniverse:

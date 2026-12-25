@@ -189,8 +189,8 @@ function runDbSnapshotBinding(
   const exec = createLabDbExecutor(env, prewarmSignal)
   return bindLabDbSnapshotPort({
     exec,
-    // Snapshots cover the discovered DBs; a gap DB has no snapshot (no diff evidence), never a forked write path.
-    connections: async s => (await discoverKovoLabDbConnections(exec, scope, s)).conns,
+    // The gaps ride along: a gap DB has no snapshot, and every read claiming the whole lab refuses naming it.
+    connections: s => discoverKovoLabDbConnections(exec, scope, s),
     prewarmSignal,
   })
 }

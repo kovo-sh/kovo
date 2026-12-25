@@ -24,11 +24,8 @@ import {
   type DbPlant,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import {
-  locateDbCanaries,
-  type CanaryLocation,
-  type DbSnapshotPort,
-} from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
+import type { CanaryLocation, DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   filterCanariesInResponse,
@@ -89,20 +86,26 @@ const siblingDb = (extra = ''): string =>
 
 type Spied = { readonly plant: DbPlant; readonly calls: Map<string, number> }
 
-/** The production plant over `file`, every port method call counted by name. */
+/** The production plant over `file`, every port method call counted by name, those of its snapshot views included. */
 function spiedPlant(file: string): Spied {
   const inner = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, exec)
   const calls = new Map<string, number>()
-  const plant = new Proxy(inner, {
-    get(target, prop, receiver) {
-      const v: unknown = Reflect.get(target, prop, receiver)
-      if (typeof v !== 'function') return v
-      return (...args: unknown[]) => {
-        calls.set(String(prop), (calls.get(String(prop)) ?? 0) + 1)
-        return (v as (...a: unknown[]) => unknown).apply(target, args)
-      }
-    },
-  })
+  const spied = (port: DbPlant): DbPlant =>
+    new Proxy(port, {
+      get(target, prop, receiver) {
+        const v: unknown = Reflect.get(target, prop, receiver)
+        if (typeof v !== 'function') return v
+        return (...args: unknown[]) => {
+          calls.set(String(prop), (calls.get(String(prop)) ?? 0) + 1)
+          if (prop === 'readSnapshot') {
+            const [signal, body] = args as Parameters<DbPlant['readSnapshot']>
+            return target.readSnapshot(signal, view => body(spied(view)))
+          }
+          return (v as (...a: unknown[]) => unknown).apply(target, args)
+        }
+      },
+    })
+  const plant = spied(inner)
   return { plant, calls }
 }
 

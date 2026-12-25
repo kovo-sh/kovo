@@ -47,12 +47,12 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../kernel/support/typed-outcome.ts'
-import {
-  canaryTokenOf,
-  type DbRowRead,
-  type DbRowTarget,
-  type DbSnapshotOwnershipContext,
-  type DbSnapshotReadOutcome,
+import { canaryTokenOf } from '../../runtime/lab/db-row-canary-locate.ts'
+import type {
+  DbRowRead,
+  DbRowTarget,
+  DbSnapshotOwnershipContext,
+  DbSnapshotReadOutcome,
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'

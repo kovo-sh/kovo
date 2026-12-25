@@ -394,7 +394,10 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
               })
             },
           },
-          connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: fork.file }],
+          connections: async () => ({
+            conns: [{ engine: 'sqlite', container: 'lab-db', file: fork.file }],
+            gaps: [],
+          }),
         })
         return {
           kind: 'forked',

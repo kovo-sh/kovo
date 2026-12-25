@@ -145,7 +145,10 @@ function lab(t: TestContext, portOf: PortOf, isAlive: ProveForkUniverse['isAlive
               return row === undefined ? '' : String(Object.values(row)[0] ?? '')
             }),
         }
-        const connections = async () => [{ engine: 'sqlite' as const, container: 'fork-db', file }]
+        const connections = async () => ({
+          conns: [{ engine: 'sqlite' as const, container: 'fork-db', file }],
+          gaps: [],
+        })
         return {
           kind: 'forked',
           fork: {

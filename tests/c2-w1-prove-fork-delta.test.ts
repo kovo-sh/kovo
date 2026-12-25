@@ -138,7 +138,10 @@ function sqlitePortOf(file: string, onQuery: () => void) {
         })
       },
     },
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
 }
 

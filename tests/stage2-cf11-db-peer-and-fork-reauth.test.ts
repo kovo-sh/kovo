@@ -95,7 +95,10 @@ function sqliteExecutor(): DbPlantExecutor {
 function labPort(file: string) {
   const port = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   if (port.kind !== 'bound') throw new Error('the lab database did not bind')
   return port
