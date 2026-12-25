@@ -5,6 +5,7 @@
  * A standard `exclusive_prove` window (an RBAC round) still lets foreign reads straight through.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -92,7 +93,7 @@ async function openQuietWindow(
   oracle: string,
 ): Promise<void> {
   armQuietWindowAtRoundOpen(round.core, round.state, oracle)
-  await roundHopQuiesceOf(round.core, round.state, ORIGIN, round.state.signal, UNPLANTED_HOP)
+  await roundHopQuiesceOf(round.core, round.state, ORIGIN, round.state.signal, UNPLANTED_HOP, CANONICAL_DIAL)
 }
 
 describe('anti_abuse_parity exclusive burst quiet window', () => {
@@ -115,7 +116,7 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     const burst = roundOpenCore(barrier)
     armQuietWindowAtRoundOpen(burst.core, burst.state, 'anti_abuse_parity')
     assert.equal(burst.heldToken(), null, 'round open touches no barrier lease (lazy hop-1 hold)')
-    await roundHopQuiesceOf(burst.core, burst.state, ORIGIN, burst.state.signal, UNPLANTED_HOP)
+    await roundHopQuiesceOf(burst.core, burst.state, ORIGIN, burst.state.signal, UNPLANTED_HOP, CANONICAL_DIAL)
     const token = burst.heldToken()
     assert.notEqual(token, null)
     assert.equal(barrier.snapshotLease(token!).holdsExclusive, true)
@@ -253,7 +254,7 @@ describe('origin_subspan throttle yield', () => {
       claim: { kind: 'origin_bound' },
     })
     const { core, state } = round
-    const admission = await roundHopQuiesceOf(core, state, ORIGIN, state.signal, UNPLANTED_HOP)
+    const admission = await roundHopQuiesceOf(core, state, ORIGIN, state.signal, UNPLANTED_HOP, CANONICAL_DIAL)
     assert.equal(admission.kind, 'round_lease')
     const leaseToken = admission.kind === 'round_lease' ? admission.leaseToken : ''
     // A sibling hop of the same live round is still on the wire with a mutation under the round's hold.
@@ -263,7 +264,7 @@ describe('origin_subspan throttle yield', () => {
     })
     // Another worker's lease is open on the lane: its clean settlement must not fail closed.
     const elsewhere = barrier.openLease({ origin: ORIGIN, workerId: 'elsewhere' })
-    assert.equal(yieldRoundSubspanHold(core, state.session, ORIGIN, leaseToken), true)
+    assert.equal(yieldRoundSubspanHold(core, state.session, ORIGIN, leaseToken, CANONICAL_DIAL), true)
     assert.equal(round.heldToken(), null)
     assert.equal(barrier.snapshotLease(elsewhere).uncertainEpoch, false)
     // The sibling mutation is still a live, certain one: a foreign exclusive drain waits for it to land.

@@ -583,7 +583,10 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   const capture: { raw: RawUpstreamResponse | null } = { raw: null }
-  const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration })
+  const hop = openBrowserHopDispatch({
+    ...{ grant: site.grant, url, method, assetHydration },
+    forkDial: site.brokerScope.forkDial ?? null,
+  })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
     admission = await site.quiesceOf(url.origin)

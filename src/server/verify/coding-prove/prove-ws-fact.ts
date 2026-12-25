@@ -35,7 +35,7 @@ import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { redact, redactHeaders, type NamedSecret } from '../../redact.ts'
-import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import { dispatchPlaneOf, originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
 import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
 
@@ -160,7 +160,9 @@ export async function sendRecordedWsConversation(
   const { factLog } = custody
   const wire = custody.actor === null ? blankAnonymousCredentialFrames(custody, req) : req
   if (!factLog) return send(wire)
-  const dispatch = originDispatchLedgerOf(factLog).dispatch(req.origin, WS_EXCHANGE_METHOD)
+  // No conversation dials a fork: `kovo.ws` refuses a forked round (`assertCanonicalUniverse`).
+  const plane = dispatchPlaneOf(null)
+  const dispatch = originDispatchLedgerOf(factLog).dispatch(req.origin, WS_EXCHANGE_METHOD, plane)
   try {
     const sentAtMs = Date.now()
     let plane1: BrokerWsRawCapture | null = null

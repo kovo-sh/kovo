@@ -429,7 +429,10 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     return resolved
   }
 
-  /** C47: enter the run's origin quiesce barrier for one hop (explicit `leaseToken` on its own origin only). */
+  /**
+   * C47: enter the run's origin quiesce barrier for one hop (explicit `leaseToken` on its own origin only). A hop its
+   * fork dial serves enters the fork's own lane: it reaches none of the state a canonical-origin hold protects.
+   */
   protected enterOriginQuiesceHop(
     req: BrokerHttpRequest,
     grant: Grant,
@@ -438,8 +441,10 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     signal: AbortSignal,
   ): Promise<QuiesceHopGrant> {
     const origin = hop.url.origin
+    const { forkDial } = req
+    const lane = forkDial?.canonicalOrigin === origin ? forkDial.loopbackOrigin : origin
     return this.originQuiesce.enterHop({
-      ...{ runKey: this.resolveScopeRunKey(req, grant), origin, workerId: quiesceWorkerId(req) },
+      ...{ runKey: this.resolveScopeRunKey(req, grant), origin: lane, workerId: quiesceWorkerId(req) },
       leaseToken:
         req.leaseToken !== undefined && origin === hop.initialOrigin ? req.leaseToken : null,
       mutating: this.isMutatingMethod(method, req.body),

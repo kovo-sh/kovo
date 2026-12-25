@@ -48,6 +48,7 @@ import { replayExchange } from '../prove-control-replay.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
+import { originDispatchLedgerOf } from '../prove-origin-dispatch-ledger.ts'
 import { inferPathTemplate, type RoundState } from '../prove-round-state.ts'
 import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 
@@ -232,8 +233,16 @@ export async function prepareAntiAbuseParity(
   )
   const lo = Math.min(...views.map(v => at(v).startedAtMs))
   const hi = at(control).endedAtMs
+  // A hop attested to another fork (or the live target) than every arm shares no counter with them.
+  const dispatches = originDispatchLedgerOf(factLog)
+  const apart = dispatches.apartFrom([...armIds].map(exchangeId => ({ exchangeId })))
   const foreign = factLog.orderedExchanges().find(f => {
-    if (armIds.has(f.exchangeId) || f.origin !== control.origin) return false
+    if (
+      armIds.has(f.exchangeId) ||
+      f.origin !== control.origin ||
+      apart(dispatches.planeOf(f))
+    )
+      return false
     const w = factLog.getExchangeTiming(f.exchangeId)
     return w?.kind !== 'windowed' || (w.startedAtMs <= hi && w.endedAtMs >= lo)
   })

@@ -21,15 +21,55 @@
  * permanent) such a fact is `unstamped`: it may have been sent at any point before it landed, so every order consumer
  * reads it fail closed (a quiesce window counts it overlapping; `preRoundHostOrder` never orders it).
  *
+ * Each dispatch names the state plane its hop dialed ({@link DispatchPlane}), so a window reader leaves out a hop attested
+ * to another plane ({@link OriginDispatchLedger.apartFrom}): a sibling round's fork write never raced this round's state.
+ *
  * Keyed by the fact log object: the ledger lives and is collected exactly with the run's log (no run-id registry).
  *
  * c111 W0-A: abandoned spans are a registered physical ceiling (`ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES`). Past it the
  * oldest span is evicted into one conservative overflow span (earliest dispatch, latest settle); a window that span may
  * overlap reports `abandonedOverflowed` so its quiesce witness fails closed instead of losing an in-flight mutation.
  */
+import type { ForkIsolatedPlane } from '../../core/ids/state-plane.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
+import { forkIsolatedPlaneOf } from './prove-state-plane-domain.ts'
+
+/**
+ * Which state a dispatched hop could touch, as its sender's dial attests: the live target, one lab fork, or
+ * (`unattested`: the sender named no dial) any of them.
+ */
+export type DispatchPlane =
+  | { readonly kind: 'canonical_target' }
+  | ForkIsolatedPlane
+  | { readonly kind: 'unattested' }
+
+const CANONICAL_TARGET: DispatchPlane = Object.freeze({ kind: 'canonical_target' })
+const UNATTESTED_DISPATCH_PLANE: DispatchPlane = Object.freeze({ kind: 'unattested' })
+
+/** The plane of a hop sent on `forkDial` (`null`: dialed at the live target). */
+export function dispatchPlaneOf(forkDial: RuntimeForkDial | null): DispatchPlane {
+  if (forkDial === null) return CANONICAL_TARGET
+  const plane = forkIsolatedPlaneOf(forkDial)
+  switch (plane.kind) {
+    case 'fork_isolated_plane':
+      return plane
+    case 'unattested_shared_plane':
+      return UNATTESTED_DISPATCH_PLANE
+    default:
+      return assertNever(plane, 'HostStatePlaneBinding')
+  }
+}
+
+/** Whether two hops provably touched separate state (an unattested one never does: fail closed). */
+function planesApart(a: DispatchPlane, b: DispatchPlane): boolean {
+  if (a.kind === 'unattested' || b.kind === 'unattested') return false
+  if (a.kind === 'fork_isolated_plane' && b.kind === 'fork_isolated_plane')
+    return a.forkId !== b.forkId
+  return a.kind !== b.kind
+}
 
 type RecordedStamp = Pick<HostExchangeFact, 'exchangeId' | 'seq'>
 
@@ -79,6 +119,7 @@ export const UNSTAMPED_DISPATCH_AFTER_SEQ = -1
 export interface UnrecordedDispatch {
   readonly origin: string
   readonly method: string
+  readonly plane: DispatchPlane
   readonly dispatchedAfterSeq: number
   readonly settledAfterSeq: number | null
 }
@@ -99,7 +140,7 @@ export interface UnrecordedWindowSpans {
 }
 
 /** Sent before the window's readback landed and not settled before its anchor landed (in flight = still open). */
-const overlapsWindow = (d: UnrecordedDispatch, w: DispatchWindow): boolean =>
+const overlapsWindow = (d: Omit<UnrecordedDispatch, 'plane'>, w: DispatchWindow): boolean =>
   d.dispatchedAfterSeq < w.endSeq && (d.settledAfterSeq ?? w.endSeq) >= w.anchorSeq
 
 const UNSTAMPED_DISPATCH: DispatchStamp = Object.freeze({ kind: 'unstamped' })
@@ -107,6 +148,7 @@ const UNSTAMPED_DISPATCH: DispatchStamp = Object.freeze({ kind: 'unstamped' })
 interface OpenEntry {
   readonly origin: string
   readonly method: string
+  readonly plane: DispatchPlane
   /** Fact-log high-water when the request left the egress (the fail-closed mark of an unadmitted record). */
   readonly sentAfterSeq: number
   /** High-water at barrier admission; `null` while `queued` (parked before the barrier, nothing on the wire). */
@@ -123,6 +165,7 @@ export class OriginDispatchLedger {
     readonly settledAfterSeq: number
   } | null = null
   private readonly dispatchedAfter = new Map<string, number>()
+  private readonly planes = new Map<string, DispatchPlane>()
   private observedMode: OriginDispatchMode = 'serial_retest'
 
   /** The run's observed dispatch mode ({@link OriginDispatchMode}); monotone: `concurrent_live` never reverts. */
@@ -130,11 +173,19 @@ export class OriginDispatchLedger {
     return this.observedMode
   }
 
-  /** A request is leaving the egress now, `queued` until its barrier admission (call immediately before the send). */
-  dispatch(origin: string, method: string): OriginDispatch {
+  /**
+   * A request is leaving the egress now, `queued` until its barrier admission (call immediately before the send). A
+   * sender that names no `plane` is `unattested`: it counts in every window on its origin.
+   */
+  dispatch(
+    origin: string,
+    method: string,
+    plane: DispatchPlane = UNATTESTED_DISPATCH_PLANE,
+  ): OriginDispatch {
     const entry: OpenEntry = {
       origin,
       method: method.toUpperCase(),
+      plane,
       sentAfterSeq: this.highWater,
       admittedAfterSeq: null,
     }
@@ -149,6 +200,7 @@ export class OriginDispatchLedger {
       recorded: fact => {
         if (!this.open.delete(entry)) return 'not_open'
         this.dispatchedAfter.set(fact.exchangeId, entry.admittedAfterSeq ?? entry.sentAfterSeq)
+        this.planes.set(fact.exchangeId, plane)
         this.observe(fact)
         return entry.admittedAfterSeq === null ? 'recorded_unadmitted' : 'recorded'
       },
@@ -159,6 +211,7 @@ export class OriginDispatchLedger {
         this.retainAbandoned({
           origin: o,
           method: m,
+          plane,
           dispatchedAfterSeq: admittedAfterSeq,
           settledAfterSeq: this.highWater,
         })
@@ -179,6 +232,20 @@ export class OriginDispatchLedger {
       ),
       settledAfterSeq: Math.max(this.evicted?.settledAfterSeq ?? -Infinity, settled),
     }
+  }
+
+  /** The plane `fact`'s own dispatch named (`unattested` when no dispatch covered it). */
+  planeOf(fact: Pick<RecordedStamp, 'exchangeId'>): DispatchPlane {
+    return this.planes.get(fact.exchangeId) ?? UNATTESTED_DISPATCH_PLANE
+  }
+
+  /**
+   * Whether a hop on some plane is attested apart from every one of the `own` exchanges, so it raced none of their state.
+   * Fail closed: no own exchange, or one unattested hop on either side, and nothing is apart.
+   */
+  apartFrom(own: Iterable<Pick<RecordedStamp, 'exchangeId'>>): (plane: DispatchPlane) => boolean {
+    const planes = [...own].map(e => this.planeOf(e))
+    return plane => planes.length > 0 && planes.every(p => planesApart(p, plane))
   }
 
   /** A fact recorded into the run log without a dispatch of its own (it still advances the seq high-water). */
@@ -214,6 +281,7 @@ export class OriginDispatchLedger {
       inFlight.push({
         origin: e.origin,
         method: e.method,
+        plane: e.plane,
         dispatchedAfterSeq: e.admittedAfterSeq,
         settledAfterSeq: null,
       })

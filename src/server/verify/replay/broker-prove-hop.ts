@@ -46,7 +46,7 @@ import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.
 import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
-import { originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
+import { dispatchPlaneOf, originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import { attestBinaryUpload } from '../coding-prove/support/binary-upload-attestation.ts'
 import {
@@ -117,6 +117,7 @@ export async function sendBrokerProveHop(hop: {
   const dispatch = originDispatchLedgerOf(hop.factLog).dispatch(
     brokerRequest.origin,
     brokerRequest.method,
+    dispatchPlaneOf(brokerRequest.forkDial ?? null),
   )
   try {
     const startedAt = Date.now()

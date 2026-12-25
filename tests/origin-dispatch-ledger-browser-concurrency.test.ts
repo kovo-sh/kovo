@@ -132,6 +132,7 @@ function browserRun() {
       url: new URL(`${ORIGIN}/api/reset`),
       method: 'POST',
       assetHydration: false,
+      forkDial: null,
     })
   return { log, recorder, counters, openHop }
 }
@@ -186,6 +187,7 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
       url: new URL(`${ORIGIN}/main.js`),
       method: 'GET',
       assetHydration: true,
+      forkDial: null,
     })
     asset.onQuiesceAdmitted()
     asset.settle()

@@ -6,13 +6,14 @@ import type {
   OriginQuiesceLeaseSnapshot,
   QuiesceHoldKind,
 } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore, RoundQuiesceHold } from './prove-host-core.ts'
 import type { QuiesceLeaseEnd } from './prove-host-port-seams.ts'
 import { FS_SENTINEL_LOCK_KEY } from './prove-host-ports.ts'
 import type { QueueWaitCredit } from './prove-realm-microtasks.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { SettlementHoldRead } from './prove-settlement-clock.ts'
-import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
+import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
 
 /**
  * The proof round session's exclusive lease on `origin`, acquired on its first hop there (`null` when the port is
@@ -26,14 +27,24 @@ export function roundQuiesceLeaseOf(
   round: Pick<RoundState, 'session' | 'clock' | 'caller'>,
   origin: string,
   signal: AbortSignal,
+  dial: HopDial,
 ): Promise<string | null> {
-  return roundQuiesceHoldOf(core, round, origin, signal, 'exclusive_prove')
+  return roundQuiesceHoldOf(core, round, origin, signal, 'exclusive_prove', dial)
 }
+
+/** The hold the round session has (granted or pending) on the lane of a hop to `origin` on `dial`. */
+export const roundHoldOn = (
+  core: Pick<ProveHostCore, 'roundLeases' | 'evidence' | 'allowedOrigins'>,
+  session: string,
+  origin: string,
+  dial: HopDial,
+): RoundQuiesceHold | undefined =>
+  core.roundLeases.get(session)?.get(roundPlaneLanesOf(core, origin, dial).lane)
 
 /**
  * {@link roundQuiesceLeaseOf} with the explicit `hold` the session acquires when it holds no lease there yet (an already
- * held lease is re-entered as is). W0-M2b: the lease key is the origin's {@link roundPlaneOriginsOf} plane domain (every
- * in-scope origin under the unattested shared plane, the window mint's own key): the session acquires every domain
+ * held lease is re-entered as is). W0-M2b: the lease key is the hop's {@link roundPlaneLanesOf} plane domain (a forked
+ * hop: its fork's own lane; else every in-scope origin under the unattested shared plane, the window mint's own key): the session acquires every domain
  * origin it does not hold yet, one after another in sorted order (one global order across rounds, so no two rounds
  * deadlock), and the hop proceeds only once the whole domain is held, so no foreign mutation lands on a sibling origin
  * of the same store inside the round's window. A refused acquisition refuses every later one of the chain.
@@ -44,6 +55,7 @@ export async function roundQuiesceHoldOf(
   origin: string,
   signal: AbortSignal,
   hold: QuiesceHoldKind,
+  dial: HopDial,
 ): Promise<string | null> {
   const { session } = round
   await awaitRoundFsSentinelHold(core, session, signal)
@@ -54,7 +66,8 @@ export async function roundQuiesceHoldOf(
   }
   let origins = core.roundLeases.get(session)
   if (!origins) core.roundLeases.set(session, (origins = new Map()))
-  const domain = [...new Set([...roundPlaneOriginsOf(core, origin), origin])].sort()
+  const lanes = roundPlaneLanesOf(core, origin, dial)
+  const domain = [...new Set([...lanes.domain, lanes.lane])].sort()
   const missing = domain.filter(o => !origins.has(o))
   if (missing.length > 0) {
     core.onCounter?.('coding_prove.quiesce.lease_requested')
@@ -78,7 +91,7 @@ export async function roundQuiesceHoldOf(
   }
   const entries = domain.map(o => origins.get(o)!)
   await Promise.all(entries.map(e => e.pending))
-  return entries[domain.indexOf(origin)]!.pending
+  return entries[domain.indexOf(lanes.lane)]!.pending
 }
 
 /**

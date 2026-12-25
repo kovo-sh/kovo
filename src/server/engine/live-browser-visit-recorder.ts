@@ -24,6 +24,7 @@ import type { SeamCounter } from '../core/ports/run-graph.ts'
 import type { ExchangeOriginKind } from '../evidence-provenance.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
+  dispatchPlaneOf,
   originDispatchLedgerOf,
   type OriginDispatch,
 } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
@@ -74,8 +75,8 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
   // The ledger dispatch behind each span the wire tap opened (it holds the span; only this recorder closes it).
   const opened = new WeakMap<BrowserDispatchSpan, OriginDispatch>()
   if (grant.scopePolicy)
-    bindBrowserDispatchOpener(grant.scopePolicy, (origin, method) => {
-      const dispatch = ledger.dispatch(origin, method)
+    bindBrowserDispatchOpener(grant.scopePolicy, (origin, method, forkDial) => {
+      const dispatch = ledger.dispatch(origin, method, dispatchPlaneOf(forkDial))
       opened.set(dispatch, dispatch)
       deps.count(BROWSER_DISPATCH_OPENED_COUNTER)
       return dispatch

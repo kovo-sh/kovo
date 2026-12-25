@@ -20,6 +20,7 @@ import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import { CANONICAL_DIAL } from './prove-fork-round-ledger.ts'
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import {
@@ -303,7 +304,7 @@ async function wsQuiesceOf(
   if (signal.aborted) {
     throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
   }
-  return roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP)
+  return roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP, CANONICAL_DIAL)
 }
 
 /** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */

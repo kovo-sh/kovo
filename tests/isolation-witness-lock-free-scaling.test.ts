@@ -11,6 +11,7 @@
  *  - no ms / retry-count cap is introduced: every wait is the broker's own throttle hint or the test's own gate.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { BrokerThrottled } from '../src/server/boundary/transport/broker-types.ts'
@@ -221,7 +222,7 @@ describe('F0-B: 8 lock-free workers on one origin run in parallel', () => {
       workers.map(async ([oracle, plant], i) => {
         const { core, state } = rounds[i]!
         armQuietWindowAtRoundOpen(core, state, oracle)
-        const admission = await roundHopQuiesceOf(core, state, ORIGIN, state.signal, plant)
+        const admission = await roundHopQuiesceOf(core, state, ORIGIN, state.signal, plant, CANONICAL_DIAL)
         assert.equal(admission.kind, 'hop_lease', oracle)
         const release = await enterMutatingHop(barrier, `w${i}`)
         maxInFlight = Math.max(maxInFlight, (inFlight += 1))
@@ -265,6 +266,7 @@ describe('F0-B: 8 lock-free workers on one origin run in parallel', () => {
       ORIGIN,
       first.state.signal,
       UNPLANTED_HOP,
+      CANONICAL_DIAL,
     )
     assert.equal(a.kind, 'round_lease')
     if (a.kind !== 'round_lease') return
@@ -283,6 +285,7 @@ describe('F0-B: 8 lock-free workers on one origin run in parallel', () => {
       ORIGIN,
       second.state.signal,
       UNPLANTED_HOP,
+      CANONICAL_DIAL,
     )
     assert.equal(await settledWithin(b, 50), 'pending', 'the second origin_subspan round waits')
     barrier.releaseLease(a.leaseToken)

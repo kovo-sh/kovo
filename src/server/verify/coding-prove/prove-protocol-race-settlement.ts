@@ -190,18 +190,21 @@ function raceTranscriptOf(
     (a, { record }) => (a && a.seq <= record.seq ? a : record),
     null,
   )
-  const unrecorded = originDispatchLedgerOf(factLog).unrecordedInWindow({
+  const dispatches = originDispatchLedgerOf(factLog)
+  // A hop attested to another fork (or the live target) than every exchange of this round raced none of its state.
+  const apart = dispatches.apartFrom(exchanges)
+  const unrecorded = dispatches.unrecordedInWindow({
     anchorSeq: first?.seq ?? 0,
     endSeq: Number.POSITIVE_INFINITY,
   })
   if (
     unrecorded.abandonedOverflowed ||
-    unrecorded.spans.some(d => !isReplaySafeReadMethod(d.method))
+    unrecorded.spans.some(d => !isReplaySafeReadMethod(d.method) && !apart(d.plane))
   )
     return { kind: 'witness_unbound', gap: UNRECORDED_WRITE_GAP }
   const foreign = factLog
     .orderedExchanges()
-    .filter(f => !roundIds.has(f.exchangeId))
+    .filter(f => !roundIds.has(f.exchangeId) && !apart(dispatches.planeOf(f)))
     .filter(f => !first || !precedesRound(f, first.seq, first.startedAt))
     .map(foreignEntryOf)
   const entries = [...round, ...foreign].sort((a, b) => a.record.seq - b.record.seq)

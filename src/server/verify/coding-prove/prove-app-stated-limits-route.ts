@@ -15,6 +15,7 @@ import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
+import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,
@@ -92,8 +93,11 @@ export function settleAppStatedLimitsRound(
   const origin = factLog.getExchange(baselineDeniedId)!.origin
   // Round exchanges reach the kernel transcript (its own host-order window check); this guard covers the rest.
   const roundIds = new Set(state.exchanges.map(e => e.exchangeId))
+  const dispatches = originDispatchLedgerOf(factLog)
+  const apart = dispatches.apartFrom(armIds.map(exchangeId => ({ exchangeId })))
   const foreign = factLog.orderedExchanges().find(f => {
-    if (roundIds.has(f.exchangeId) || f.origin !== origin) return false
+    if (roundIds.has(f.exchangeId) || f.origin !== origin || apart(dispatches.planeOf(f)))
+      return false
     const w = factLog.getExchangeTiming(f.exchangeId)
     return w?.kind !== 'windowed' || (w.startedAtMs <= last && w.endedAtMs >= first)
   })

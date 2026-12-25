@@ -12,6 +12,7 @@
  * nothing: it is never a host fact. A hop with no bound opener (no run fact log) opens nothing either, as an unlogged
  * egress hop does; its fact then reads `unstamped` on a concurrent run (fail closed), never a fabricated mark.
  */
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { BrokerExchangeResult, Grant } from '../transport/broker.ts'
 
@@ -23,8 +24,12 @@ export interface BrowserDispatchSpan {
   readonly settle: () => void
 }
 
-/** Opens one hop's span on the run ledger immediately before the broker send. */
-export type BrowserDispatchOpener = (origin: string, method: string) => BrowserDispatchSpan
+/** Opens one hop's span on the run ledger immediately before the broker send (`forkDial` `null`: the live target). */
+export type BrowserDispatchOpener = (
+  origin: string,
+  method: string,
+  forkDial: RuntimeForkDial | null,
+) => BrowserDispatchSpan
 
 const openersByRunScope = new WeakMap<ScopePolicy, BrowserDispatchOpener>()
 
@@ -60,11 +65,12 @@ export function openBrowserHopDispatch(hop: {
   readonly url: URL
   readonly method: string
   readonly assetHydration: boolean
+  readonly forkDial: RuntimeForkDial | null
 }): BrowserHopDispatch {
   const scope = hop.grant.scopePolicy
   const opener = hop.assetHydration || !scope ? undefined : openersByRunScope.get(scope)
   if (!opener) return NO_SPAN
-  const span = opener(hop.url.origin, hop.method)
+  const span = opener(hop.url.origin, hop.method, hop.forkDial)
   return {
     onQuiesceAdmitted: span.admitted,
     bind: exchange => {

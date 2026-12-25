@@ -16,6 +16,7 @@ import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
 import type { NamedSecret } from '../redact.ts'
 import {
   DISPATCH_RECORDED_UNADMITTED_EVENT,
+  dispatchPlaneOf,
   originDispatchLedgerOf,
   type OriginDispatch,
 } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
@@ -49,9 +50,13 @@ export function sendEgressDispatch(
 function surfacedDispatch(
   e: EgressDispatchScope,
   factLog: HostFactLog,
-  { origin, method }: BrokerHttpRequest,
+  { origin, method, forkDial }: BrokerHttpRequest,
 ): OriginDispatch {
-  const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, method)
+  const dispatch = originDispatchLedgerOf(factLog).dispatch(
+    origin,
+    method,
+    dispatchPlaneOf(forkDial ?? null),
+  )
   return {
     admitted: dispatch.admitted,
     settle: dispatch.settle,

@@ -512,7 +512,9 @@ const isSeq = (n: number): boolean => Number.isSafeInteger(n) && n >= 0
  * a mutating hop landed before `startSeq` advances `epochStart`; a round hop in the span is the round's own; any other
  * mutating hop landed at or after `startSeq` and dispatched before `endSeq` (or unrecorded and overlapping the span)
  * is a foreign mutation in the window. A malformed span (`startSeq > endSeq`, a non-integer) or a cursor hold yielded
- * inside the span is `unquiesced`; an abandoned-span overflow or an uncertain lease epoch mints `uncertainEpoch`.
+ * inside the span is `unquiesced`. A hop the dispatch ledger attests to another state plane than every own exchange of the
+ * span (a sibling round's fork, or the live target for a forked round) reached none of the window's state and never
+ * counts; an unattested one always does. An abandoned-span overflow or an uncertain lease epoch mints `uncertainEpoch`.
  */
 export function proveOriginQuiesceBySeqSpan(
   evidence: ProveEvidenceBinding,
@@ -526,28 +528,38 @@ export function proveOriginQuiesceBySeqSpan(
   if (!isSeq(startSeq) || !isSeq(endSeq) || startSeq > endSeq)
     return unquiesced('quiesce_seq_span_malformed')
   const domainOrigins = planeDomainOriginsOf(evidence, scope, span.anchorOrigin)
-  const lease = scope.leaseWindowOf(domainOrigins)
+  const dispatches = originDispatchLedgerOf(evidence.factLog)
+  const own = new Set(round.map(e => e.exchangeId))
+  const ownInSpan = evidence.factLog
+    .orderedExchanges()
+    .filter(f => own.has(f.exchangeId) && f.seq >= startSeq && f.seq <= endSeq)
+  const apart = dispatches.apartFrom(ownInSpan)
+  // A forked round holds its fork's own lane, never the target origin's.
+  const forkLanes = ownInSpan.flatMap(f => {
+    const plane = dispatches.planeOf(f)
+    return plane.kind === 'fork_isolated_plane' ? [plane.laneOrigin] : []
+  })
+  const lease = scope.leaseWindowOf([...new Set([...domainOrigins, ...forkLanes])])
   if (spanHoldYielded(span.opening, lease)) return unquiesced('round_lease_yielded_in_span')
   const domain = new Set(domainOrigins)
   // A dispatch / fact origin that does not parse may be any domain origin (fail closed: it is in the domain).
   const inDomain = (o: string): boolean => !URL.canParse(o) || domain.has(planeOriginKey(o))
-  const dispatches = originDispatchLedgerOf(evidence.factLog)
   const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: startSeq, endSeq })
   // An abandoned span evicted past the registered ceiling may sit in this window, or the round's lease retired an
   // in-flight hop: the counters may miss a mutation, so the epoch is uncertain (fail closed in the kernel).
   const uncertainEpoch = unrecorded.abandonedOverflowed || leaseEpochUncertain(lease)
-  const own = new Set(round.map(e => e.exchangeId))
   let epochStart = 0
   let ownMutatingExchanges = 0
   let foreignMutationsInWindow = 0
   for (const f of evidence.factLog.orderedExchanges()) {
-    if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
+    if (!inDomain(f.origin) || apart(dispatches.planeOf(f)) || isNonMutatingHop(f)) continue
     if (f.seq < startSeq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
     else if (dispatches.dispatchedAfterSeq(f) < endSeq) foreignMutationsInWindow += 1
   }
   for (const d of unrecorded.spans)
-    if (!isReplaySafeReadMethod(d.method) && inDomain(d.origin)) foreignMutationsInWindow += 1
+    if (!isReplaySafeReadMethod(d.method) && inDomain(d.origin) && !apart(d.plane))
+      foreignMutationsInWindow += 1
   return {
     kind: 'run_window',
     proof: {

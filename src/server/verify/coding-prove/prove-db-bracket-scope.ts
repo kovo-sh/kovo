@@ -73,6 +73,8 @@ import {
   roundQuiesceScopeOf,
 } from './prove-prior-run-grants.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
+import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DbBracketScope, RoundState } from './prove-round-state.ts'
@@ -548,7 +550,7 @@ export type DbBracketQuiesceCursor =
 const factLogHighWater = (log: NonNullable<ReturnType<typeof evidenceFactLog>>): number =>
   log.orderedExchanges().reduce((max, f) => Math.max(max, f.seq), 0)
 
-/** Acquire the round's lease on `origin` and open the bracket's seq cursor (see {@link DbBracketQuiesceCursor}). */
+/** Acquire the round's lease on `origin` (over the round's current dial: a forked round's own lane) and open the bracket's seq cursor (see {@link DbBracketQuiesceCursor}). */
 export async function openDbBracketCursor(
   core: ProveHostCore,
   state: RoundState,
@@ -556,10 +558,11 @@ export async function openDbBracketCursor(
   signal: AbortSignal,
   plant: HopPlantProvenance,
 ): Promise<DbBracketQuiesceCursor> {
-  await roundHopQuiesceOf(core, state, origin, signal, plant)
+  const dial = activeDialOf(state.fork)
+  await roundHopQuiesceOf(core, state, origin, signal, plant, dial)
   const log = evidenceFactLog(core.evidence)
   if (log === undefined) return { kind: 'unbound' }
-  const held = core.roundLeases.get(state.session)?.get(origin)?.settled
+  const held = roundHoldOn(core, state.session, origin, dial)?.settled
   core.onCounter?.('coding_prove.db_row_read.quiesce_cursor_anchored')
   return {
     kind: 'cursor',

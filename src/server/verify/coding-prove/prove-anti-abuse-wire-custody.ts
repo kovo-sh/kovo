@@ -23,6 +23,7 @@ import type {
   AntiAbuseArmWireCustody,
   AntiAbuseWireParityFacts,
 } from '../../kernel/support/anti-abuse-wire-parity.ts'
+import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 
 /** One host-driven parity arm: its recorded exchange id and the host drive jar label it rode. */
 export interface AntiAbuseDriveArm {
@@ -119,7 +120,7 @@ function advanceJar(
     else minted.delete(t.name)
 }
 
-/** No other exchange of the run on the target origin overlaps the pre-control send .. post-control landing window. */
+/** No other exchange of the run on the target origin (and not attested to another state plane) overlaps the pre-control send .. post-control landing window. */
 function intervalExclusive(params: ProjectAntiAbuseWireParityInput): boolean {
   const { factLog, preControl, postControl } = params
   const own = new Set([
@@ -134,8 +135,10 @@ function intervalExclusive(params: ProjectAntiAbuseWireParityInput): boolean {
   const hi = factLog.getExchangeTiming(postControl.id)
   const origin = factLog.getExchange(postControl.id)?.origin
   if (lo?.kind !== 'windowed' || hi?.kind !== 'windowed' || origin === undefined) return false
+  const dispatches = originDispatchLedgerOf(factLog)
+  const apart = dispatches.apartFrom([...own].map(exchangeId => ({ exchangeId })))
   return !factLog.orderedExchanges().some(f => {
-    if (own.has(f.exchangeId) || f.origin !== origin) return false
+    if (own.has(f.exchangeId) || f.origin !== origin || apart(dispatches.planeOf(f))) return false
     const w = factLog.getExchangeTiming(f.exchangeId)
     return (
       w?.kind !== 'windowed' || (w.startedAtMs <= hi.endedAtMs && w.endedAtMs >= lo.startedAtMs)
