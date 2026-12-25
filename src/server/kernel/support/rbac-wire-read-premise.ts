@@ -60,6 +60,7 @@ import {
 } from '../support/rbac-wire-premise-kit.ts'
 import { principalCredIdentity } from '../support/request-credentials.ts'
 import { ownerMintedCustody, readBflaParityArm, requestTokens } from './rbac-wire-readback.ts'
+import { hasRedirHdr } from './rbac-wire-visibility-calibration.ts'
 import type { DynamicCheckResult, DynamicEffectRank } from '../support/rbac-wire-premise-kit.ts'
 import type {
   DynamicPremiseContext,
@@ -184,12 +185,8 @@ function isSealedReadPremiseDenial(view: EvidenceView | null, f: FactExchange): 
   const sealedForbidden = sealed.kind === 'denied' && sealed.outcome.kind === 'forbidden'
   return op.ok && sealedForbidden && isTypedEnvelopeForbidden(f.status, body, op.value)
 }
-const hasRedirectHeader = (f: FactExchange): boolean =>
-  ['location', 'x-nextjs-redirect', 'x-action-redirect'].some(h =>
-    Boolean((f.responseHeaders[h] ?? '').trim()),
-  )
 const servedOk = (f: FactExchange): boolean =>
-  isHttp2xx(f.status) && isSubstantiveSuccess(f) && !hasRedirectHeader(f)
+  isHttp2xx(f.status) && isSubstantiveSuccess(f) && !hasRedirHdr(f)
 
 /** Query pairs (decoded); `null` when a key repeats or the query does not decode (fail closed). */
 function queryPairs(pq: string): Map<string, string> | null {
@@ -747,7 +744,7 @@ export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, 
     o.hasTypedDenialError ||
     o.isMasked ||
     o.isJobStub ||
-    hasRedirectHeader(o)
+    hasRedirHdr(o)
       ? null
       : sealGraph(graph)
   const sent = requestTokens(o)
@@ -788,8 +785,7 @@ export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, 
   const after = reads.filter(g => precedes(view, o, g) && precedes(view, g, pf))
   const changed = (b: FactExchange, g: FactExchange): boolean => {
     if (!exactRequest(b, g)) return false
-    if (!g.isMasked && !hasRedirectHeader(g) && foldStatus(g.status).kind === 'not_found')
-      return true
+    if (!g.isMasked && !hasRedirHdr(g) && foldStatus(g.status).kind === 'not_found') return true
     const bj = sealedJson(b),
       gj = sealedJson(g)
     return servedOk(g) && bj !== undefined && gj !== undefined && jsonStatesDiffer(bj, gj, sent)
