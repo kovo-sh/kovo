@@ -24,6 +24,7 @@ import type { CrossSitePostMessage } from '../../boundary/browser/cross-site-cdp
 import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type {
   CrossSiteRecordedHeaders,
+  CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type { FrameBoundAttestedCallback } from '../../boundary/browser/scoped-browser-types.ts'
@@ -125,9 +126,27 @@ function rowOf(
 }
 
 /**
- * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request). A
- * lossy request to neither of `own` (the target and the page's own origin) is left out: it is no request of the target,
- * and the usual one is a framed page's third-party asset the session proxy refused before Chromium sent any header.
+ * A request the session proxy refused before Chromium sent any header (a framed page's third-party asset): the load
+ * failed with no request header, response header or status witnessed, and no plane CDP did report is truncated. Any
+ * trace of a send or an answer, a load still open, or a redirect follow-up (its unpaired headers may belong to any hop
+ * of the chain) is not a refusal.
+ */
+function refusedBeforeSend({ exchange: ex, redirectFollowUp }: CrossSiteRecordedWireExchange) {
+  return (
+    !redirectFollowUp &&
+    !ex.sealed &&
+    ex.status === 0 &&
+    ex.requestHeaders.kind === 'truncated' &&
+    ex.responseHeaders.kind === 'truncated' &&
+    ex.requestEntity.kind === 'lossless' &&
+    Number.isFinite(ex.hostSpan.done)
+  )
+}
+
+/**
+ * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request). Only
+ * a request that never left the browser ({@link refusedBeforeSend}), to neither of `own` (the target and the page's own
+ * origin), is left out: a lossy request to any origin the proxy does serve could carry the nonce.
  */
 function pageFactsOf(
   session: CrossSiteOriginPageSession,
@@ -139,7 +158,7 @@ function pageFactsOf(
     const row = rowOf(entry.exchange, `xs:${session.browserContextId}:${tag}:${i}`)
     if (row === null) {
       const origin = URL.parse(entry.exchange.url)?.origin
-      if (origin !== undefined && !own.includes(origin)) continue
+      if (origin !== undefined && !own.includes(origin) && refusedBeforeSend(entry)) continue
       return null
     }
     rows.push(row)
