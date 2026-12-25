@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gateCmdTypechecks } from '../scripts/lib/gate-shard-balance.mts'
+import { laneExecCmd } from '../scripts/lib/gate-priority-lane.mts'
 import { sharedSshMux, sshMuxOpts, wrapSshMux } from '../scripts/lib/gate-ssh-mux.mts'
 import { resolveGateBaseEnv } from '../scripts/lib/dispatch-gate-base.mts'
 import {
@@ -62,6 +63,19 @@ test('gateCmdTypechecks: --shard-role tests shards ship no tsc seeds', () => {
     true,
     'role must be exactly tests',
   )
+})
+
+test('gateCmdTypechecks: a pre-enqueue test-only shard ships no tsc seeds, its typechecking halves do', () => {
+  const tree = 'node scripts/lib/pre-enqueue-check.mts tree --main a1 --tip b2'
+  const files = `--files '["tests/a.test.ts"]'`
+  assert.equal(gateCmdTypechecks(`${tree} ${files} --test-only`), false)
+  assert.equal(gateCmdTypechecks(`${tree} ${files} --test-only --files-stream /tmp/s`), false)
+  assert.equal(gateCmdTypechecks(laneExecCmd('advisory', `${tree} ${files} --test-only`)), false)
+  assert.equal(gateCmdTypechecks(`${tree} --checks-only`), true)
+  assert.equal(gateCmdTypechecks(tree), true, 'the whole tree typechecks')
+  const plan = 'node scripts/lib/pre-enqueue-remote-plan.mts --main a1 --tip b2 --checks'
+  assert.equal(gateCmdTypechecks(plan), true, 'the plan node runs the checks')
+  assert.equal(gateCmdTypechecks(`${tree} ${files} --test-only-x`), true, 'the flag must be exact')
 })
 
 test('sharedSshMux: a private 0700 socket dir under $HOME, tightened, never a symlink', t => {
