@@ -1,6 +1,8 @@
 /**
  * R5C-03 (<5s, Rung 1): the lab-wide grant scan reads a table declaring no primary key by its whole cell tuple, so one
- * such table neither hides a grant nor leaves the scan uncovered. A real SQLite file through the production
+ * such table neither hides a grant nor leaves the scan uncovered. pmr-baf70646dfab: a keyless row is never a hop the walk
+ * can take (no cell carries its tuple key), so a keyless table joining another row by a value that keys no keyed row is
+ * named uncovered (`no_primary_key`) instead of claimed whole. A real SQLite file through the production
  * `bindLabDbSnapshotPort` (`node:sqlite` stands in for `docker exec <db> sqlite3`) and the host's own grant closure.
  * The full proof (confirm / `actor_linked`) over such a table: `crp-track-d3-db-bracket-preseeded.test.ts`.
  */
@@ -36,9 +38,11 @@ const executor: DbPlantExecutor = {
 }
 
 let seq = 0
+/** An unrelated keyless table's rows (first database only: a value two databases share is a join too). */
+const TAGS = `INSERT INTO posts_tags VALUES ('post-1', 'tag-1'), ('post-1', 'tag-1'), ('post-2', NULL);`
 /** The bound port over one database per seed, each with the same schema. */
 function labOf(...seeds: readonly string[]) {
-  const files = seeds.map(seed => {
+  const files = seeds.map((seed, i) => {
     const file = join(dir, `lab-${++seq}.sqlite`)
     const db = new DatabaseSync(file)
     db.exec(`
@@ -46,7 +50,7 @@ function labOf(...seeds: readonly string[]) {
       CREATE TABLE invoices (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id));
       CREATE TABLE posts_tags (post_id TEXT, tag_id TEXT);
       CREATE TABLE invoice_shares (invoice_id TEXT, user_id TEXT);
-      INSERT INTO posts_tags VALUES ('post-1', 'tag-1'), ('post-1', 'tag-1'), ('post-1', NULL);
+      ${i === 0 ? TAGS : ''}
       ${seed}
     `)
     db.close()
@@ -88,7 +92,7 @@ describe('R5C-03: the grant scan over tables with no primary key', () => {
       tags.map(r => r.pk).sort(),
       [
         '[["post_id","post-1"],["tag_id","tag-1"]]',
-        '[["post_id","post-1"],["tag_id",null]]',
+        '[["post_id","post-2"],["tag_id",null]]',
       ].sort(),
     )
     // The invoice reaches its owner's row alone: nothing names the actor.
@@ -127,5 +131,51 @@ describe('R5C-03: the grant scan over tables with no primary key', () => {
       { table: 'posts_tags', reason: 'no_primary_key' },
     ])
     assert.ok(capture.rows.every(r => r.table === 'users' || r.table === 'invoices'))
+  })
+
+  /** A team grant: the share names the invoice and a team, the membership names the team and the actor. */
+  const TEAM = (teams: string): string => `
+    CREATE TABLE shares_by_team (invoice_id TEXT, team_id TEXT);
+    ${teams};
+    CREATE TABLE memberships (team_id TEXT, user_id TEXT);
+    INSERT INTO shares_by_team VALUES ('${INVOICE}', 'team-1');
+    INSERT INTO teams VALUES ('team-1', 'Ops');
+    INSERT INTO memberships VALUES ('team-1', '${ACTOR}');`
+
+  it('P0 pmr-baf70646dfab: a grant through a keyless team the walk cannot hop through refuses coverage', async () => {
+    const port = labOf(ROWS + TEAM('CREATE TABLE teams (id TEXT, label TEXT)'))
+    const scan = await port.scanGrantRows(0, signal)
+    assert.ok(scan.kind === 'complete', JSON.stringify(scan))
+    assert.deepEqual(
+      scan.omittedTables.map(o => [o.table, o.reason]),
+      [
+        ['memberships', 'no_primary_key'],
+        ['shares_by_team', 'no_primary_key'],
+        ['teams', 'no_primary_key'],
+      ],
+    )
+    assert.ok(scan.rows.every(r => !['memberships', 'shares_by_team', 'teams'].includes(r.table)))
+  })
+
+  it('P0 pmr-baf70646dfab: a keyless membership joined to a keyed row by a non-key value refuses coverage', async () => {
+    const port = labOf(`${ROWS}
+      CREATE TABLE invoice_teams (invoice_id TEXT PRIMARY KEY, team_id TEXT NOT NULL);
+      CREATE TABLE crew (team_id TEXT, user_id TEXT);
+      INSERT INTO invoice_teams VALUES ('${INVOICE}', 'Team_7');
+      INSERT INTO crew VALUES ('team-7', '${ACTOR}');`)
+    const scan = await port.scanGrantRows(0, signal)
+    assert.ok(scan.kind === 'complete', JSON.stringify(scan))
+    assert.deepEqual(scan.omittedTables, [{ table: 'crew', reason: 'no_primary_key' }])
+  })
+
+  it('TP twin: the same team grant through a keyed team is walked to the actor', async () => {
+    const { reached } = await closureOf(
+      ROWS + TEAM('CREATE TABLE teams (id TEXT PRIMARY KEY, label TEXT)'),
+    )
+    assert.ok(
+      reached.some(r => r.table === 'memberships'),
+      JSON.stringify(reached),
+    )
+    assert.ok(reached.some(r => r.table === 'users' && r.pk === ACTOR))
   })
 })
