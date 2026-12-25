@@ -218,7 +218,8 @@ describe('DbPlant Postgres catalog (pg_constraint by table OID)', () => {
         'no constraint-name join over information_schema',
       )
     }
-    assert.ok(fkSql.includes("rns.nspname || '.' || rcl.relname"), 'foreign-schema parents qualify')
+    const qualified = "quote_ident(rns.nspname) || '.' || quote_ident(rcl.relname)"
+    assert.ok(fkSql.includes(qualified), 'foreign-schema parents qualify')
     assert.ok(fkSql.includes('pc.conrelid = con.conrelid'), 'partition FK clones are skipped')
   })
 })

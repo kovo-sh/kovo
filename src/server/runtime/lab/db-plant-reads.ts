@@ -19,6 +19,7 @@ import type {
   DbRowSelectOutcome,
   DbSchemaGraph,
   DbTableScan,
+  DbTableSchema,
 } from './db-plant.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -101,6 +102,7 @@ export type QueryRows = (sql: string, what: string, signal: AbortSignal) => Prom
  */
 export async function readSelectMany(
   d: Dialect,
+  graph: DbSchemaGraph,
   specs: readonly SelectSpec[],
   query: QueryRows,
   signal: AbortSignal,
@@ -111,16 +113,17 @@ export async function readSelectMany(
     const matches = matcherOf(d, s.match)
     const values = cells.map((alias, i) => {
       const column = s.columns[i]
-      return `${d.asText(column === undefined ? 'NULL' : d.ident(column))} AS ${alias}`
+      return `${d.asText(column === undefined ? 'NULL' : columnSql(d, graph, s.table, column))} AS ${alias}`
     })
+    const keyCells = s.keyColumns.map(k => columnSql(d, graph, s.table, k))
     const [only, ...more] = s.keys
     // A multi-key exact match is one binary `IN (...)` per key column (same semantics as `equals` OR-ed per key).
     const where = (
       s.match === 'exact' && more.length > 0
-        ? s.keyColumns.map(k => d.inValues(d.ident(k), [only, ...more]))
-        : s.keyColumns.flatMap(k => s.keys.map(key => matches(d.ident(k), key)))
+        ? keyCells.map(k => d.inValues(k, [only, ...more]))
+        : keyCells.flatMap(k => s.keys.map(key => matches(k, key)))
     ).join(' OR ')
-    return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${d.ident(s.table)} WHERE ${where}`
+    return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${tableSql(d, graph, s.table)} WHERE ${where}`
   }
   const { cells, wrap } = selectShape(d, width)
   const fits = (s: SelectSpec): boolean =>
@@ -307,6 +310,32 @@ class SpecBatch {
 export const singlePkOf = (graph: DbSchemaGraph, table: string): string | null => {
   const pk = graph.tables.get(table)?.primaryKey ?? []
   return pk.length === 1 ? pk[0]! : null
+}
+
+function tableSchemaOf(graph: DbSchemaGraph, table: string): DbTableSchema {
+  const schema = graph.tables.get(table)
+  if (schema === undefined)
+    throw new Error(`lab db plant: ${JSON.stringify(table)} is no table of the schema graph`)
+  return schema
+}
+
+/** The quoted SQL name of the graph's table `table`: schema and name are quoted apart, so a `.` in either stays literal. */
+export function tableSql(d: Dialect, graph: DbSchemaGraph, table: string): string {
+  const { schema, name } = tableSchemaOf(graph, table).relation
+  return schema === null ? d.ident(name) : `${d.ident(schema)}.${d.ident(name)}`
+}
+
+/** `column` of `table` as the operand the dialect's text forms and comparisons take (binary types as hex). */
+export function columnSql(
+  d: Dialect,
+  graph: DbSchemaGraph,
+  table: string,
+  column: string,
+): string {
+  const schema = tableSchemaOf(graph, table).columns.get(column)
+  if (schema === undefined)
+    throw new Error(`lab db plant: ${JSON.stringify([table, column])} is no column of the graph`)
+  return d.operand(d.ident(column), schema.declaredType)
 }
 
 export const rowKey = (row: DbRowRef): string => JSON.stringify([row.table, row.pk])

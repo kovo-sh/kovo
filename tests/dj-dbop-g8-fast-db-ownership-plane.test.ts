@@ -197,7 +197,7 @@ describe('G8: resolveExact reads one key lookup per table over every value', () 
     const lite = dialectOf('sqlite').inValues('"email"', vs)
     assert.match(
       lite,
-      /^CAST\("email" AS TEXT\) COLLATE BINARY IN \(CAST\(X'[0-9a-f]+' AS TEXT\), /,
+      /^\(CASE .* ELSE CAST\("email" AS TEXT\) END\) COLLATE BINARY IN \(CAST\(X'[0-9a-f]+' AS TEXT\), /,
     )
     for (const sql of [pg, my, lite]) assert.ok(!sql.includes("o'b"), sql)
     // A NOCASE column still matches binary-exactly (the left operand's collation is overridden).

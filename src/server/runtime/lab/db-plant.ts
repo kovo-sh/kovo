@@ -39,9 +39,11 @@ import {
   mintFormattedCanary,
 } from './db-plant-insert.ts'
 import {
+  columnSql,
   DbPlantProtocolError,
   existingRoots,
   type JsonRow,
+  num,
   type ReadMany,
   readSelectMany,
   rowKey,
@@ -50,6 +52,7 @@ import {
   type SelectSpec,
   singlePkOf as singlePk,
   tableScanSpec,
+  tableSql,
   walkClosures,
 } from './db-plant-reads.ts'
 import { buildSchemaGraph } from './db-plant-schema-graph.ts'
@@ -91,7 +94,14 @@ export interface DbForeignKey {
   readonly refColumn: string
 }
 
+/** How SQL addresses a table: its catalog name, under its schema when the engine has them (each quoted on its own). */
+export interface DbRelation {
+  readonly schema: string | null
+  readonly name: string
+}
+
 export interface DbTableSchema {
+  readonly relation: DbRelation
   readonly columns: ReadonlyMap<string, DbColumnSchema>
   /** Primary-key columns in key order (empty: no declared primary key). */
   readonly primaryKey: readonly string[]
@@ -136,6 +146,7 @@ export type DbColumnFill = 'required' | 'nullable' | 'engine_filled'
 
 export interface DbSchemaGraph {
   readonly engine: DbEngine
+  /** By graph key: the table's name, or `schema.table` outside the Postgres session's own schema. */
   readonly tables: ReadonlyMap<string, DbTableSchema>
 }
 
@@ -318,10 +329,21 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     rowsOf(await runSql(sql, 'read', signal), what)
 
   /** Every read of the port: any number of `SelectSpec`s in as few engine execs as the ceilings allow. */
-  const read: ReadMany = (specs, signal) => readSelectMany(d, specs, query, signal)
+  const read: ReadMany = async (specs, signal) =>
+    readSelectMany(d, state.schema ?? (await introspect(signal)), specs, query, signal)
+
+  /** The catalog reads this engine release runs. */
+  const catalogReads = async (signal: AbortSignal): Promise<typeof d.introspection> => {
+    if (d.olderCatalog === null) return d.introspection
+    const [row] = await query(d.olderCatalog.probe, 'catalog_version', signal)
+    if (row === undefined) throw new DbPlantProtocolError('catalog_version: expected one row')
+    return num(row, 'current', 'catalog_version') === 1
+      ? d.introspection
+      : d.olderCatalog.introspection
+  }
 
   const introspect = async (signal: AbortSignal): Promise<DbSchemaGraph> => {
-    const q = d.introspection
+    const q = await catalogReads(signal)
     // Four independent read-only catalog queries: issued together, joined in a fixed order.
     const [columns, primaryKeys, foreignKeys, uniqueKeys] = await Promise.all([
       query(q.columns, 'columns', signal),
@@ -399,8 +421,8 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     const pk = singlePk(graph, cell.table)!
     await write(
       [
-        `UPDATE ${d.ident(cell.table)} SET ${d.ident(cell.column)} = ${canaryCellSql(d, format, plaintext)} ` +
-          `WHERE ${d.equals(d.ident(pk), cell.pk)}`,
+        `UPDATE ${tableSql(d, graph, cell.table)} SET ${d.ident(cell.column)} = ${canaryCellSql(d, format, plaintext)} ` +
+          `WHERE ${d.equals(columnSql(d, graph, cell.table, pk), cell.pk)}`,
       ],
       signal,
     )
@@ -511,8 +533,9 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       })
       await write(
         rows.map((r, at) => {
-          const where = `${d.equals(d.ident(specs[at]!.keyColumns[0]!), r.pk)} AND ${d.equals(d.ident(r.column), r.plaintext)}`
-          return `DELETE FROM ${d.ident(r.table)} WHERE ${where}`
+          const cell = (column: string): string => columnSql(d, graph, r.table, column)
+          const where = `${d.equals(cell(specs[at]!.keyColumns[0]!), r.pk)} AND ${d.equals(cell(r.column), r.plaintext)}`
+          return `DELETE FROM ${tableSql(d, graph, r.table)} WHERE ${where}`
         }),
         signal,
       )

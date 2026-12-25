@@ -11,6 +11,11 @@ import type { DbEngine } from './db-plant.ts'
 
 interface Dialect {
   readonly ident: (name: string) => string
+  /**
+   * The operand every text form / comparison below takes for a column of catalog type `declaredType`: a binary-typed
+   * column as its lowercase hex (its raw bytes are no valid text), any other column as is.
+   */
+  readonly operand: (column: string, declaredType: string) => string
   /** Text literal of `value`, hex-encoded so no byte of it is SQL syntax. */
   readonly text: (value: string) => string
   /** `column` rendered as text (the form `DbRowRef.pk` and readbacks carry). */
@@ -26,9 +31,21 @@ interface Dialect {
   /** `value` as the engine's own `uuid` / `json` type (the form a column of that value class assigns from). */
   readonly typed: (type: 'UUID' | 'JSON', value: string) => string
   readonly introspection: Introspection
+  /** The catalog of an engine release `introspection` cannot run on, and the read telling them apart (null: none). */
+  readonly olderCatalog: OlderCatalog | null
+}
+
+interface OlderCatalog {
+  /** One row whose `current` is 1 when the engine runs `introspection`, 0 when it needs the older one. */
+  readonly probe: string
+  readonly introspection: Introspection
 }
 
 interface Introspection {
+  /**
+   * One row per table column. `t` is the table's graph key; an engine with schemas also renders the `(ns, rel)` pair
+   * that addresses it.
+   */
   readonly columns: string
   readonly primaryKeys: string
   readonly foreignKeys: string
@@ -80,8 +97,23 @@ const SQLITE_FILL =
   "CASE WHEN p.dflt_value IS NOT NULL OR (p.pk > 0 AND upper(p.type) = 'INTEGER') THEN 'engine_filled' " +
   "WHEN p.\"notnull\" = 1 OR p.pk > 0 THEN 'required' ELSE 'nullable' END"
 
-const PG_BASE_TABLES =
-  "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'"
+/**
+ * The relations of the graph (`cl` a `pg_class` row, `ns` its namespace): every ordinary or partitioned table of every
+ * non-system schema the session may use. A partition is storage of its partitioned parent, which already reads each of
+ * its rows, so it is never a table of its own.
+ */
+const PG_TABLES =
+  "cl.relkind IN ('r', 'p') AND NOT cl.relispartition " +
+  "AND ns.nspname NOT IN ('pg_catalog', 'information_schema') AND ns.nspname NOT LIKE 'pg\\_%' " +
+  "AND has_schema_privilege(ns.oid, 'USAGE')"
+
+/**
+ * A table's graph key: its bare name in the session's own schema, else the quoted `schema.table`. A bare name holding a
+ * `.` is qualified too, so two relations never share a key.
+ */
+const pgTableKey = (cl: string, ns: string): string =>
+  `CASE WHEN ${ns}.nspname = current_schema() AND strpos(CAST(${cl}.relname AS text), '.') = 0 ` +
+  `THEN CAST(${cl}.relname AS text) ELSE quote_ident(${ns}.nspname) || '.' || quote_ident(${cl}.relname) END`
 
 /**
  * The column's value class from its type's own catalog row (never its name): the engine's integer / `uuid` / `json`
@@ -104,22 +136,19 @@ const PG_FILL =
   "CASE WHEN c.column_default IS NOT NULL OR c.is_identity = 'YES' OR c.is_generated <> 'NEVER' " +
   "THEN 'engine_filled' WHEN c.is_nullable = 'NO' THEN 'required' ELSE 'nullable' END"
 
-/** The OID of the session's current schema (every catalog row below is scoped to it, like the column query). */
-const PG_CURRENT_NAMESPACE =
-  '(SELECT n.oid FROM pg_catalog.pg_namespace AS n WHERE n.nspname = current_schema())'
-
 /**
  * Key columns of every `contype` constraint, read from `pg_constraint` by table OID (`conrelid`) and key position
  * (`conkey` / `confkey` ordinality): constraint NAMES are only unique per table in Postgres, so a name join over
  * `information_schema` multiplies same-named constraints of two tables into phantom composite keys, and drops a foreign
- * key whose referenced unique index carries no constraint. A referenced table outside the current schema renders
- * schema-qualified, so it can never alias a same-named table of the graph (the walk refuses it: no primary key).
+ * key whose referenced unique index carries no constraint. Both ends render as graph keys (`pgTableKey`), so a foreign
+ * key resolves within and across schemas and never aliases a same-named table of another one.
  * A foreign key to a partitioned table also stores one clone row per referenced partition under the SAME `conrelid`
  * (`conparentid` = the referencing table's own constraint): those clones are skipped, the parent row carries the key.
  */
 const pgConstraintColumns = (contype: 'p' | 'f', object: string): string =>
   `SELECT COALESCE(json_agg(json_build_object(${object})), '[]'::json) ` +
   'FROM pg_catalog.pg_constraint AS con JOIN pg_catalog.pg_class AS cl ON cl.oid = con.conrelid ' +
+  'JOIN pg_catalog.pg_namespace AS ns ON ns.oid = cl.relnamespace ' +
   (contype === 'f'
     ? 'JOIN pg_catalog.pg_class AS rcl ON rcl.oid = con.confrelid ' +
       'JOIN pg_catalog.pg_namespace AS rns ON rns.oid = rcl.relnamespace ' +
@@ -127,7 +156,7 @@ const pgConstraintColumns = (contype: 'p' | 'f', object: string): string =>
       'JOIN pg_catalog.pg_attribute AS ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refattnum '
     : 'CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, seq) ') +
   'JOIN pg_catalog.pg_attribute AS a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ' +
-  `WHERE con.contype = '${contype}' AND cl.relnamespace = ${PG_CURRENT_NAMESPACE}` +
+  `WHERE con.contype = '${contype}' AND ${PG_TABLES}` +
   (contype === 'f'
     ? ' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint AS pc ' +
       'WHERE pc.oid = con.conparentid AND pc.conrelid = con.conrelid)'
@@ -163,6 +192,7 @@ function pgJsonObject(pairs: readonly (readonly [string, string])[]): string {
 
 const POSTGRES: Dialect = {
   ident: doubleQuoted,
+  operand: (c, declaredType) => (declaredType === 'bytea' ? `encode(${c}, 'hex')` : c),
   text: v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
   asText: c => `CAST(${c} AS text)`,
   equals: (c, v) => `${pgBinaryText(c)} = convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
@@ -175,27 +205,36 @@ const POSTGRES: Dialect = {
   typed: (type, v) => `CAST(convert_from(decode('${hex(v)}', 'hex'), 'UTF8') AS ${type})`,
   introspection: {
     columns:
-      "SELECT COALESCE(json_agg(json_build_object('t', c.table_name, 'c', c.column_name, 'ty', c.data_type, " +
+      "SELECT COALESCE(json_agg(json_build_object(" +
+      `'t', ${pgTableKey('cl', 'ns')}, 'ns', ns.nspname, 'rel', cl.relname, ` +
+      "'c', c.column_name, 'ty', c.data_type, " +
       `'len', c.character_maximum_length, 'fill', ${PG_FILL}, 'cls', ${PG_VALUE_CLASS})), '[]'::json) ` +
       'FROM information_schema.columns AS c ' +
-      `WHERE c.table_schema = current_schema() AND c.table_name IN (${PG_BASE_TABLES})`,
-    primaryKeys: pgConstraintColumns('p', "'t', cl.relname, 'c', a.attname, 'seq', k.seq"),
+      'JOIN pg_catalog.pg_namespace AS ns ON ns.nspname = c.table_schema ' +
+      'JOIN pg_catalog.pg_class AS cl ON cl.relnamespace = ns.oid AND cl.relname = c.table_name ' +
+      `WHERE ${PG_TABLES}`,
+    primaryKeys: pgConstraintColumns(
+      'p',
+      `'t', ${pgTableKey('cl', 'ns')}, 'c', a.attname, 'seq', k.seq`,
+    ),
     foreignKeys: pgConstraintColumns(
       'f',
-      "'t', cl.relname, 'k', con.conname, 'seq', k.seq, 'c', a.attname, " +
-        "'rt', CASE WHEN rcl.relnamespace = cl.relnamespace THEN rcl.relname::text " +
-        "ELSE rns.nspname || '.' || rcl.relname END, 'rc', ra.attname",
+      `'t', ${pgTableKey('cl', 'ns')}, 'k', con.conname, 'seq', k.seq, 'c', a.attname, ` +
+        `'rt', ${pgTableKey('rcl', 'rns')}, 'rc', ra.attname`,
     ),
     uniqueKeys:
-      "SELECT COALESCE(json_agg(json_build_object('t', cl.relname, 'k', ic.relname, 'seq', k.seq, " +
+      "SELECT COALESCE(json_agg(json_build_object(" +
+      `'t', ${pgTableKey('cl', 'ns')}, 'k', ic.relname, 'seq', k.seq, ` +
       "'c', a.attname)), '[]'::json) FROM pg_catalog.pg_index AS i " +
       'JOIN pg_catalog.pg_class AS cl ON cl.oid = i.indrelid JOIN pg_catalog.pg_class AS ic ON ic.oid = i.indexrelid ' +
+      'JOIN pg_catalog.pg_namespace AS ns ON ns.oid = cl.relnamespace ' +
       'CROSS JOIN LATERAL unnest(CAST(i.indkey AS int2[])) WITH ORDINALITY AS k(attnum, seq) ' +
       'JOIN pg_catalog.pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = k.attnum ' +
       'WHERE i.indisunique AND NOT i.indisprimary AND i.indexprs IS NULL AND i.indpred IS NULL ' +
       'AND k.seq <= i.indnkeyatts ' +
-      `AND cl.relnamespace = ${PG_CURRENT_NAMESPACE}`,
+      `AND ${PG_TABLES}`,
   },
+  olderCatalog: null,
 }
 
 const MYSQL_BASE_COLUMNS =
@@ -226,8 +265,19 @@ const MYSQL_FILL =
   "WHEN c.IS_NULLABLE = 'YES' AND (c.COLUMN_DEFAULT IS NULL OR c.COLUMN_DEFAULT = 'NULL') THEN 'nullable' " +
   "WHEN c.COLUMN_DEFAULT IS NULL THEN 'required' ELSE 'engine_filled' END"
 
+/** The catalog `DATA_TYPE`s holding raw bytes: `CAST(... AS CHAR)` of one errors, yields NULL or loses bytes to `?`. */
+const MYSQL_BINARY_TYPES: ReadonlySet<string> = new Set([
+  'binary',
+  'varbinary',
+  'tinyblob',
+  'blob',
+  'mediumblob',
+  'longblob',
+])
+
 const MYSQL: Dialect = {
   ident: name => `\`${name.replaceAll('`', '``')}\``,
+  operand: (c, declaredType) => (MYSQL_BINARY_TYPES.has(declaredType) ? `LOWER(HEX(${c}))` : c),
   text: v => `CONVERT(X'${hex(v)}' USING utf8mb4)`,
   asText: c => `CAST(${c} AS CHAR)`,
   equals: (c, v) => `CAST(CAST(${c} AS CHAR) AS BINARY) = CAST(X'${hex(v)}' AS BINARY)`,
@@ -258,44 +308,78 @@ const MYSQL: Dialect = {
       'AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS AS x WHERE x.TABLE_SCHEMA = s.TABLE_SCHEMA ' +
       'AND x.TABLE_NAME = s.TABLE_NAME AND x.INDEX_NAME = s.INDEX_NAME AND x.COLUMN_NAME IS NULL)',
   },
+  olderCatalog: null,
 }
 
-/** Every user table joined to one of its pragma table-valued functions (`pragma_table_info` / `_foreign_key_list`). */
-const sqliteCatalog = (pragma: string, alias: string): string =>
-  `sqlite_master AS m JOIN ${pragma}(m.name) AS ${alias} ` +
-  "WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
+/**
+ * The app's own tables of the main database as `m`, from the engine's table list: a virtual table (an FTS index) and
+ * the shadow tables backing it are index storage the engine types itself, never read as rows of their own.
+ */
+const SQLITE_TABLES = {
+  from: 'pragma_table_list AS m',
+  where: "m.schema = 'main' AND m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+}
 
-const SQLITE: Dialect = {
-  ident: doubleQuoted,
-  text: v => `CAST(X'${hex(v)}' AS TEXT)`,
-  asText: c => `CAST(${c} AS TEXT)`,
-  equals: (c, v) => `CAST(${c} AS TEXT) = CAST(X'${hex(v)}' AS TEXT) COLLATE BINARY`,
-  // The left operand's collation governs `IN`: `COLLATE BINARY` there overrides a `NOCASE` column (as `equals` does).
-  inValues: (c, vs) =>
-    `CAST(${c} AS TEXT) COLLATE BINARY IN (${vs.map(v => `CAST(X'${hex(v)}' AS TEXT)`).join(', ')})`,
-  contains: (c, v) => `instr(CAST(${c} AS TEXT), CAST(X'${hex(v)}' AS TEXT)) > 0`,
-  jsonRows: (pairs, from) =>
-    `SELECT json_group_array(json_object(${pairList(pairs)})) FROM ${from}`,
-  // No uuid / json storage class: a `CAST(... AS UUID | JSON)` would apply NUMERIC affinity (`'550e...'` -> 550).
-  typed: (_type, v) => `CAST(X'${hex(v)}' AS TEXT)`,
-  introspection: {
+/** SQLite before 3.37 has no `pragma_table_list`: `sqlite_master` tells a virtual table (no b-tree) but no shadow one. */
+const SQLITE_TABLES_PRE_3_37 = {
+  from: 'sqlite_master AS m',
+  where: "m.type = 'table' AND m.rootpage > 0 AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+}
+
+/**
+ * The catalog reads over `tables`. `CROSS JOIN` pins the join order: a table is filtered before its pragma runs, since
+ * `pragma_table_info` of a virtual table whose module the client lacks fails the whole read.
+ */
+function sqliteIntrospection(tables: { readonly from: string; readonly where: string }) {
+  const catalog = (pragma: string, alias: string): string =>
+    `${tables.from} CROSS JOIN ${pragma}(m.name) AS ${alias} WHERE ${tables.where}`
+  return {
     columns:
       "SELECT json_group_array(json_object('t', m.name, 'c', p.name, 'ty', p.type, " +
       `'len', ${SQLITE_TEXT_LENGTH}, ` +
       `'cls', ${SQLITE_VALUE_CLASS}, 'fill', ${SQLITE_FILL})) ` +
-      `FROM ${sqliteCatalog('pragma_table_info', 'p')}`,
+      `FROM ${catalog('pragma_table_info', 'p')}`,
     primaryKeys:
       "SELECT json_group_array(json_object('t', m.name, 'c', p.name, 'seq', p.pk)) " +
-      `FROM ${sqliteCatalog('pragma_table_info', 'p')} AND p.pk > 0`,
+      `FROM ${catalog('pragma_table_info', 'p')} AND p.pk > 0`,
     foreignKeys:
       "SELECT json_group_array(json_object('t', m.name, 'k', CAST(f.id AS TEXT), 'seq', f.seq, 'c', f.\"from\", " +
-      `'rt', f."table", 'rc', f."to")) FROM ${sqliteCatalog('pragma_foreign_key_list', 'f')}`,
+      `'rt', f."table", 'rc', f."to")) FROM ${catalog('pragma_foreign_key_list', 'f')}`,
     uniqueKeys:
       "SELECT json_group_array(json_object('t', m.name, 'k', il.name, 'seq', ii.seqno + 1, 'c', ii.name)) " +
-      'FROM sqlite_master AS m JOIN pragma_index_list(m.name) AS il JOIN pragma_index_info(il.name) AS ii ' +
-      "WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND il.\"unique\" = 1 " +
-      "AND il.partial = 0 AND il.origin <> 'pk' " +
+      `FROM ${tables.from} CROSS JOIN pragma_index_list(m.name) AS il CROSS JOIN pragma_index_info(il.name) AS ii ` +
+      `WHERE ${tables.where} AND il."unique" = 1 AND il.partial = 0 AND il.origin <> 'pk' ` +
       'AND NOT EXISTS (SELECT 1 FROM pragma_index_info(il.name) AS x WHERE x.name IS NULL)',
+  } satisfies Introspection
+}
+
+/**
+ * A cell's text form by its own storage class (a column of any declared type stores a BLOB): a BLOB is its lowercase
+ * hex, since `CAST(... AS TEXT)` of raw bytes is cut at a NUL and is no valid UTF-8.
+ */
+const sqliteText = (c: string): string =>
+  `CASE WHEN typeof(${c}) = 'blob' THEN lower(hex(${c})) ELSE CAST(${c} AS TEXT) END`
+
+const SQLITE: Dialect = {
+  ident: doubleQuoted,
+  operand: c => c,
+  text: v => `CAST(X'${hex(v)}' AS TEXT)`,
+  asText: sqliteText,
+  equals: (c, v) => `${sqliteText(c)} = CAST(X'${hex(v)}' AS TEXT) COLLATE BINARY`,
+  // The left operand's collation governs `IN`: `COLLATE BINARY` there overrides a `NOCASE` column (as `equals` does).
+  inValues: (c, vs) =>
+    `(${sqliteText(c)}) COLLATE BINARY IN (${vs.map(v => `CAST(X'${hex(v)}' AS TEXT)`).join(', ')})`,
+  contains: (c, v) => `instr(${sqliteText(c)}, CAST(X'${hex(v)}' AS TEXT)) > 0`,
+  jsonRows: (pairs, from) =>
+    `SELECT json_group_array(json_object(${pairList(pairs)})) FROM ${from}`,
+  // No uuid / json storage class: a `CAST(... AS UUID | JSON)` would apply NUMERIC affinity (`'550e...'` -> 550).
+  typed: (_type, v) => `CAST(X'${hex(v)}' AS TEXT)`,
+  introspection: sqliteIntrospection(SQLITE_TABLES),
+  olderCatalog: {
+    // `3.34.1` past its `3.` casts to 34.
+    probe:
+      "SELECT json_group_array(json_object('current', CAST(substr(sqlite_version(), 3) AS INTEGER) >= 37))",
+    introspection: sqliteIntrospection(SQLITE_TABLES_PRE_3_37),
   },
 }
 

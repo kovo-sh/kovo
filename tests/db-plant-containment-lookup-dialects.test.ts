@@ -18,7 +18,9 @@ describe('containment lookup dialects', () => {
     const expected = {
       postgres: `strpos(CAST(col AS text) COLLATE "C", convert_from(decode('${HEX}', 'hex'), 'UTF8')) > 0`,
       mysql: `LOCATE(CAST(X'${HEX}' AS BINARY), CAST(CAST(col AS CHAR) AS BINARY)) > 0`,
-      sqlite: `instr(CAST(col AS TEXT), CAST(X'${HEX}' AS TEXT)) > 0`,
+      sqlite:
+        "instr(CASE WHEN typeof(col) = 'blob' THEN lower(hex(col)) ELSE CAST(col AS TEXT) END, " +
+        `CAST(X'${HEX}' AS TEXT)) > 0`,
     } as const
     for (const [engine, sql] of Object.entries(expected)) {
       const rendered = dialectOf(engine as keyof typeof expected).contains('col', MARKER)
