@@ -17,7 +17,10 @@ import {
 } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { type ExploreExchangeRow, selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import {
+  type ExploreExchangeRow,
+  selectUnprovedExploreLeads,
+} from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -194,7 +197,11 @@ test('the fact store round-trips, scopes by run and probe, and refuses conflicts
 
 test('explore intake: the denied-peer hit admits, its public and self-route twins never do', () => {
   let n = 0
-  const ex = (persona: string | null, status: number, pathAndQuery: string): ExploreExchangeRow => ({
+  const ex = (
+    persona: string | null,
+    status: number,
+    pathAndQuery: string,
+  ): ExploreExchangeRow => ({
     id: `bx-${++n}`,
     origin: ORIGIN,
     finalOrigin: ORIGIN,

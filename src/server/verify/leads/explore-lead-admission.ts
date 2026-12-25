@@ -9,12 +9,7 @@ import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
 import { mayNameSameObject } from '../policy-corroboration/wire-facts.ts'
-import {
-  readWireOf,
-  type RunWireSummary,
-  type WireRow,
-  type WireTarget,
-} from './run-wire-rows.ts'
+import { readWireOf, type RunWireSummary, type WireRow, type WireTarget } from './run-wire-rows.ts'
 
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
