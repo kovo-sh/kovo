@@ -41,15 +41,21 @@ export type OobDrainResult = OobDrainMetrics & OobDrainOutcome
 
 /** Classify a drain by the pending subscriptions left when it stopped. */
 export function oobDrainOutcome(remaining: number): OobDrainOutcome {
-  return remaining > 0 ? { kind: 'timed_out', remainingSubscriptions: remaining } : { kind: 'drained' }
+  return remaining > 0
+    ? { kind: 'timed_out', remainingSubscriptions: remaining }
+    : { kind: 'drained' }
 }
 
 /** Explicit report coverage gap for a drain that stopped with subscriptions still pending. */
-export function buildOobDrainTimeoutGap(result: OobDrainMetrics & { remainingSubscriptions: number }): string {
+export function buildOobDrainTimeoutGap(
+  result: OobDrainMetrics & { remainingSubscriptions: number },
+): string {
   const n = result.remainingSubscriptions
   const subs = `${n} subscription${n === 1 ? '' : 's'}`
-  return `OOB callback drain stopped after ${result.oobDrainMs} ms with ${subs} still pending; ` +
+  return (
+    `OOB callback drain stopped after ${result.oobDrainMs} ms with ${subs} still pending; ` +
     'async OOB callbacks arriving after finalization are not covered by this report.'
+  )
 }
 
 export interface OobDrainMetrics {
@@ -71,14 +77,19 @@ export interface OobDrainOptions {
   clock?: PollClock
 }
 
-function formatDrainError(phase: OobDrainError['phase'],
+function formatDrainError(
+  phase: OobDrainError['phase'],
   error: unknown,
   at: number,
 ): OobDrainError {
-  const err = error && typeof error === 'object' ? (error as { message?: unknown; code?: unknown }) : null
-  const rawMessage = typeof err?.message === 'string' && err.message.trim()
-    ? err.message.trim()
-    : (typeof error === 'string' && error.trim() ? error.trim() : String(error))
+  const err =
+    error && typeof error === 'object' ? (error as { message?: unknown; code?: unknown }) : null
+  const rawMessage =
+    typeof err?.message === 'string' && err.message.trim()
+      ? err.message.trim()
+      : typeof error === 'string' && error.trim()
+        ? error.trim()
+        : String(error)
   const code = typeof err?.code === 'string' && err.code.trim() ? err.code.trim() : undefined
   return {
     phase,
@@ -95,8 +106,10 @@ export function buildOobDrainCoverageGap(errors: readonly OobDrainError[]): stri
   const codeSuffix = first?.code ? ` [${first.code}]` : ''
   const detail = first?.message ? `: ${first.message}` : ''
   const count = `${errors.length} relay/storage error${errors.length === 1 ? '' : 's'}`
-  return `OOB callback drain degraded (${count} during ${phases}${codeSuffix})${detail}; ` +
+  return (
+    `OOB callback drain degraded (${count} during ${phases}${codeSuffix})${detail}; ` +
     'late async OOB callbacks could not be verified before finalizing.'
+  )
 }
 
 /** Promote late callbacks within a bounded grace window (cut short by `signal`) and report the drained metrics. */
@@ -160,7 +173,11 @@ export async function drainPendingOob(
 }
 
 /** A drain that could not run at all: `remaining` subscriptions unverified, recorded as an explicit coverage gap. */
-function failedDrain(phase: OobDrainError['phase'], error: unknown, remaining: number): OobDrainResult {
+function failedDrain(
+  phase: OobDrainError['phase'],
+  error: unknown,
+  remaining: number,
+): OobDrainResult {
   const errors = [formatDrainError(phase, error, Date.now())]
   return {
     ...oobDrainOutcome(remaining),
@@ -190,7 +207,10 @@ export interface FinalizeHost {
   lastDrain: Map<string, OobDrainResult>
   drain: (runId: string, signal: AbortSignal) => Promise<OobDrainResult>
   /** Structured task spawner (`RunActor.spawn`): `started: false` when the run's actor takes no new work. */
-  spawn: (label: string, fn: (signal: AbortSignal) => Promise<void>) => { readonly started: boolean }
+  spawn: (
+    label: string,
+    fn: (signal: AbortSignal) => Promise<void>,
+  ) => { readonly started: boolean }
   /** Fired after a committed final report (sync or async). */
   onFinalized: (runId: string) => void
 }
@@ -202,7 +222,8 @@ export function collectVerificationFailureGaps(
 ): string[] {
   const gaps: string[] = []
   for (const w of workers) {
-    if (w.phase !== 'verification' || w.goalRevision !== goalRevision || w.status !== 'failed') continue
+    if (w.phase !== 'verification' || w.goalRevision !== goalRevision || w.status !== 'failed')
+      continue
     const attempts = w.attempt > 0 ? ` after ${w.attempt} attempt${w.attempt === 1 ? '' : 's'}` : ''
     const detail = (w.outcome ?? '').trim() || 'verification worker failed before completion'
     gaps.push(`Verification worker failed${attempts} (${w.title}): ${detail}`)
@@ -279,24 +300,30 @@ function settleFinalReport(host: FinalizeHost, run: Run): void {
 /** Settle a run whose final report could not be written as `failed`, with a coordinator message saying so. */
 function recordFinalReportFailure(host: FinalizeHost, run: Run): void {
   try {
-    host.storage.transaction(() => {
-      const current = host.storage.run(run.id)
-      if (current.status !== 'running' || current.phase !== 'verification') return
-      host.storage.updateRun(current.id, { status: 'failed' })
-      host.storage.message(
-        current.id,
-        current.coordinatorId,
-        'kovo',
-        'Verification finished, but the final report could not be written. The run was marked failed.',
-      )
-    }, { behavior: 'immediate' })
+    host.storage.transaction(
+      () => {
+        const current = host.storage.run(run.id)
+        if (current.status !== 'running' || current.phase !== 'verification') return
+        host.storage.updateRun(current.id, { status: 'failed' })
+        host.storage.message(
+          current.id,
+          current.coordinatorId,
+          'kovo',
+          'Verification finished, but the final report could not be written. The run was marked failed.',
+        )
+      },
+      { behavior: 'immediate' },
+    )
   } catch (error) {
     if (isDeletedRunRaceError(error)) {
       host.lastDrain.delete(run.id)
       return
     }
     // The run stays in verification; the next wake re-enters this settle path.
-    reportFinalizeError(run, new Error(`Could not record final report failure for run ${run.id}.`, { cause: error }))
+    reportFinalizeError(
+      run,
+      new Error(`Could not record final report failure for run ${run.id}.`, { cause: error }),
+    )
   }
 }
 
@@ -306,66 +333,84 @@ function reportFinalizeError(run: Run, error: unknown): void {
 
 export function commitFinalReport(host: FinalizeHost, run: Run): void {
   try {
-    host.storage.transaction(() => {
-      let current: Run
-      try {
-        current = host.storage.run(run.id)
-      } catch (error) {
-        if (isDeletedRunRaceError(error)) {
-          host.lastDrain.delete(run.id)
-          return
-        }
-        throw error
-      }
-      if (current.status !== 'running' || current.phase !== 'verification') return
-      const failureGaps = collectVerificationFailureGaps(
-        host.storage.workerList(current.id),
-        current.goalRevision,
-      )
-      const drain = host.lastDrain.get(current.id)
-      const drainGaps: string[] = []
-      if (drain?.degraded) {
-        drainGaps.push(drain.coverageGap ?? buildOobDrainCoverageGap(drain.errors ?? [{
-          phase: 'drain',
-          message: 'OOB relay drain reported degraded state',
-          at: Date.now(),
-        }]))
-      }
-      if (drain?.kind === 'timed_out') drainGaps.push(buildOobDrainTimeoutGap(drain))
-      const allGaps = [...failureGaps, ...drainGaps]
-      const partial = allGaps.length > 0
-      const complete = host.storage.updateRun(current.id, { phase: 'complete', status: 'complete' })
-      const reportId = host.storage.writeReport(complete, partial)
-      if (partial) {
+    host.storage.transaction(
+      () => {
+        let current: Run
         try {
-          const row = host.storage.db.select().from(reports).where(eq(reports.id, reportId)).get()
-          if (row && row.body) {
-            const existing = Array.isArray(row.body.gaps) ? row.body.gaps : []
-            const mergedGaps = [...existing]
-            for (const line of allGaps) {
-              if (!mergedGaps.includes(line)) mergedGaps.push(line)
-            }
-            host.storage.db.update(reports)
-              .set({ body: { ...row.body, gaps: mergedGaps } })
-              .where(eq(reports.id, reportId))
-              .run()
+          current = host.storage.run(run.id)
+        } catch (error) {
+          if (isDeletedRunRaceError(error)) {
+            host.lastDrain.delete(run.id)
+            return
           }
-        } catch { /* best-effort gap merge */ }
-      }
-      const drainNote = drain && drain.promotedLate > 0
-        ? ` ${drain.promotedLate} late async callback(s) were promoted before finalizing.`
-        : ''
-      const degradedNote = drainGaps.length > 0
-        ? ' OOB callback drain was degraded or stopped with pending callbacks; recorded an explicit coverage gap.'
-        : ''
-      const summary = partial
-        ? (failureGaps.length > 0
+          throw error
+        }
+        if (current.status !== 'running' || current.phase !== 'verification') return
+        const failureGaps = collectVerificationFailureGaps(
+          host.storage.workerList(current.id),
+          current.goalRevision,
+        )
+        const drain = host.lastDrain.get(current.id)
+        const drainGaps: string[] = []
+        if (drain?.degraded) {
+          drainGaps.push(
+            drain.coverageGap ??
+              buildOobDrainCoverageGap(
+                drain.errors ?? [
+                  {
+                    phase: 'drain',
+                    message: 'OOB relay drain reported degraded state',
+                    at: Date.now(),
+                  },
+                ],
+              ),
+          )
+        }
+        if (drain?.kind === 'timed_out') drainGaps.push(buildOobDrainTimeoutGap(drain))
+        const allGaps = [...failureGaps, ...drainGaps]
+        const partial = allGaps.length > 0
+        const complete = host.storage.updateRun(current.id, {
+          phase: 'complete',
+          status: 'complete',
+        })
+        const reportId = host.storage.writeReport(complete, partial)
+        if (partial) {
+          try {
+            const row = host.storage.db.select().from(reports).where(eq(reports.id, reportId)).get()
+            if (row && row.body) {
+              const existing = Array.isArray(row.body.gaps) ? row.body.gaps : []
+              const mergedGaps = [...existing]
+              for (const line of allGaps) {
+                if (!mergedGaps.includes(line)) mergedGaps.push(line)
+              }
+              host.storage.db
+                .update(reports)
+                .set({ body: { ...row.body, gaps: mergedGaps } })
+                .where(eq(reports.id, reportId))
+                .run()
+            }
+          } catch {
+            /* best-effort gap merge */
+          }
+        }
+        const drainNote =
+          drain && drain.promotedLate > 0
+            ? ` ${drain.promotedLate} late async callback(s) were promoted before finalizing.`
+            : ''
+        const degradedNote =
+          drainGaps.length > 0
+            ? ' OOB callback drain was degraded or stopped with pending callbacks; recorded an explicit coverage gap.'
+            : ''
+        const summary = partial
+          ? failureGaps.length > 0
             ? `Verification finished with ${failureGaps.length} failed verification worker` +
               `${failureGaps.length === 1 ? '' : 's'}. A partial report is ready.${drainNote}${degradedNote}`
-            : `Verification finished with an OOB drain coverage gap. A partial report is ready.${drainNote}${degradedNote}`)
-        : `Verification finished. The complete report is ready.${drainNote}`
-      host.storage.message(current.id, current.coordinatorId, 'kovo', summary)
-    }, { behavior: 'immediate' })
+            : `Verification finished with an OOB drain coverage gap. A partial report is ready.${drainNote}${degradedNote}`
+          : `Verification finished. The complete report is ready.${drainNote}`
+        host.storage.message(current.id, current.coordinatorId, 'kovo', summary)
+      },
+      { behavior: 'immediate' },
+    )
   } catch (error) {
     if (isDeletedRunRaceError(error)) {
       host.lastDrain.delete(run.id)
