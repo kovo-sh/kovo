@@ -14,9 +14,11 @@
  *    the redirect's own `Location` follow (the PRG `G` belongs to the switch).
  *
  * The round jar already carries the switched cookie onto that read (one broker session per persona); this module only
- * picks the exchange id. A call marking its own readbacks (`before` / `after` / `observe`) claims the write itself, so
- * `kovo.prove` never resolves it here. The untouched kernel judges the read exactly as if the script had named it. Several candidate
- * reads stay ambiguous: the probe keeps the switch (the kernel judges it) and the outcome is counted.
+ * picks the exchange id. A call marking `after` / `observe` claims the write itself, so `kovo.prove` never resolves it
+ * here. A lone recorded `before` narrows the candidate reads to the ones it is the baseline of: the same request target
+ * read by another persona (the owner's own read of the object). Any other `before` leaves no candidate, so the probe
+ * stays the write. The untouched kernel judges the read exactly as if the script had named it. Several candidate reads
+ * stay ambiguous: the probe keeps the switch (the kernel judges it) and the outcome is counted.
  */
 import { isBodilessReadMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { headerCI } from '../../core/http/header-read.ts'
@@ -54,12 +56,21 @@ function prgCookieSwitchTarget(
   return created === null ? null : `${created.target.pathname}${created.target.search}`
 }
 
+/** Whether `before` is another persona's read of exactly what `read` requested (module doc). */
+const isReadBaseline = (before: RecordedProveExchange, read: RecordedProveExchange): boolean =>
+  before.actorPersona !== read.actorPersona &&
+  before.method.toUpperCase() === read.method.toUpperCase() &&
+  before.origin === read.origin &&
+  before.pathAndQuery === read.pathAndQuery
+
 /** Resolve a recorded probe over the round's exchanges in host order (module doc). */
 export function resolvePrgSwitchProbe(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
   /** Plaintexts of the round's host-minted canaries. */
   canaries: readonly string[],
+  /** The recorded `before` the call marked (`null`: none). */
+  before: RecordedProveExchange | null,
 ): PrgSwitchProbe {
   const follow = prgCookieSwitchTarget(probe, canaries)
   if (follow === null) return { kind: 'not_a_switch', probe }
@@ -70,7 +81,8 @@ export function resolvePrgSwitchProbe(
       e.origin === probe.origin &&
       isBodilessReadMethod(e.method.toUpperCase()) &&
       e.pathAndQuery !== follow &&
-      isHttp2xx(e.status),
+      isHttp2xx(e.status) &&
+      (before === null || isReadBaseline(before, e)),
   )
   const [only] = reads
   if (only === undefined) return { kind: 'no_read', probe }
