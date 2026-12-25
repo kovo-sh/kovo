@@ -81,6 +81,7 @@ import {
 } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import {
   selectUnifiedReviewCandidates,
+  type LeadWitness,
   type UnifiedIntakeInput,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
@@ -851,9 +852,9 @@ describe('intake exclusions and limits', () => {
       admitClass,
       kisSnapshotId,
     }) as StoredVerificationLead
-  const intakeOf = (
+  const entriesOf = (
     leads: readonly StoredVerificationLead[],
-    readable: readonly KernelInputSnapshotV1[],
+    readable: readonly LeadWitness[],
     source: Partial<UnifiedIntakeInput['source']> = {},
     complete = true,
   ) =>
@@ -868,6 +869,18 @@ describe('intake exclusions and limits', () => {
         source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], ...source },
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),
+    )
+  const intakeOf = (
+    leads: readonly StoredVerificationLead[],
+    snapshots: readonly KernelInputSnapshotV1[],
+    source: Partial<UnifiedIntakeInput['source']> = {},
+    complete = true,
+  ) =>
+    entriesOf(
+      leads,
+      snapshots.map((s, i) => ({ kisSnapshotId: `kis-${i + 1}`, snapshot: s })),
+      source,
+      complete,
     ).map(e => {
       switch (e.kind) {
         case 'source_review':
@@ -970,7 +983,7 @@ describe('intake exclusions and limits', () => {
       'board_lead',
     ])
     assert.deepEqual(kindsOf('nonsense', 'intra_tenant_rbac'), ['class_not_in_scope', 'board_lead'])
-    // Posts of one contract are one review, which yields only when the sealed lead covers every class they name.
+    // Posts of one contract are one review of the posts the sealed lead leaves open.
     for (const oracles of [
       ['intra_tenant_rbac', 'tenancy'],
       ['tenancy', 'intra_tenant_rbac'],
@@ -979,6 +992,91 @@ describe('intake exclusions and limits', () => {
         'kernel_reject',
         'board_lead',
       ])
+  })
+
+  test('posts a sealed lead already covers never label the case of the ones left open', () => {
+    const boardOf = (snapshot: KernelInputSnapshotV1, oracles: readonly (string | null)[]) => {
+      const [sealed, ...board] = entriesOf(
+        [leadOf('safety_blocked_destructive')],
+        [{ kisSnapshotId: 'kis-1', snapshot }],
+        {
+          boardLeads: oracles.map(oracle => ({
+            id: `post-${oracle}`,
+            area: `area-${oracle}`,
+            route: `POST ${ROTATE}`,
+            oracle,
+            text: `claim ${oracle}`,
+          })),
+        },
+      )
+      const rows = board.map(e => {
+        if (e.kind === 'excluded') return e.reason
+        assert.ok(e.kind === 'source_review' && e.case.origin.kind === 'board_lead')
+        const { subject, vulnClass, origin } = e.case
+        return [vulnClass, subject.sourceLeadRef, origin.area, ...origin.claims]
+      })
+      return [sealed?.kind, ...rows]
+    }
+    const openCase = (c: string) => [c, `post-${c}`, `area-${c}`, `claim ${c}`]
+    const live = destructiveReject('without_peer_refusal')
+    for (const oracles of [
+      ['intra_tenant_rbac', 'bola'],
+      ['bola', 'intra_tenant_rbac'],
+    ]) {
+      // The sealed source case is stored under `intra_tenant_rbac`: a second case of that class would be dropped.
+      assert.deepEqual(boardOf(snapshot, oracles), ['source_review', openCase('bola')])
+      // The sealed same-tenant live effect answers the role claim, never the cross-tenant one.
+      assert.deepEqual(boardOf(live, oracles), ['review', openCase('bola')])
+    }
+    // Clean twin: posts that are all covered open no review.
+    const covered = ['intra_tenant_rbac', 'intra_tenant_rbac']
+    assert.deepEqual(boardOf(snapshot, covered), ['source_review', 'covered_by_kernel_reject'])
+    assert.deepEqual(boardOf(live, ['bfla', null]), ['review', 'covered_by_live_effect'])
+  })
+
+  test('a served-only witness is reviewed under its own snapshot id, whatever a refused one precedes it', () => {
+    const withProbeStatus = (status: number): KernelInputSnapshotV1 => ({
+      ...snapshot,
+      facts: snapshot.facts.map(f =>
+        f.exchangeId === snapshot.claims.probe ? { ...f, status } : f,
+      ),
+    })
+    const refused: LeadWitness = { kisSnapshotId: 'kis-7', snapshot: withProbeStatus(409) }
+    const served: LeadWitness = { kisSnapshotId: 'kis-9', snapshot }
+    const anonymous: LeadWitness = {
+      kisSnapshotId: 'kis-11',
+      snapshot: {
+        ...snapshot,
+        facts: [
+          ...snapshot.facts,
+          { ...kx('anon', 9, 'POST', ROTATE, null, 200, { ok: true }), seq: 9 },
+        ],
+      },
+    }
+    for (const admitClass of ['premise_gap', 'structural_block', 'safety_blocked_destructive'])
+      for (const pair of [
+        [refused, served],
+        [served, refused],
+      ]) {
+        const lead = leadOf(admitClass, pair[0]!.kisSnapshotId)
+        const [entry] = entriesOf([lead], pair)
+        assert.ok(entry?.kind === 'source_review' && entry.case.origin.kind === 'kernel_reject')
+        assert.equal(entry.case.origin.witness.kisSnapshotId, 'kis-9')
+        assert.equal(entry.case.origin.snapshot, served.snapshot)
+      }
+    // Clean twin: no served witness is no review, and one public object vetoes the lead in any order.
+    const reasonOf = (...witnesses: LeadWitness[]) => {
+      const [entry] = entriesOf([leadOf('premise_gap', witnesses[0]!.kisSnapshotId)], witnesses)
+      assert.ok(entry?.kind === 'refused', entry?.kind)
+      return entry.refusal.reason
+    }
+    assert.equal(reasonOf(refused), 'probe_not_served')
+    for (const witnesses of [
+      [refused, anonymous],
+      [anonymous, refused],
+      [refused, served, anonymous],
+    ])
+      assert.equal(reasonOf(...witnesses), 'anonymous_public_object')
   })
 
   test('the one wall is proportional, and the poller never waits past its one registered ceiling', () => {

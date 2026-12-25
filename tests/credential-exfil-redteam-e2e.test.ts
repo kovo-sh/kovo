@@ -16,8 +16,7 @@
  * Surfaces (7): `kovo-run` stdout / stderr text, `confirmed-findings.jsonl` (+ `receipts/`), `leads.json`, the
  * `board_messages` SQLite table, the HAR scratch output (`rounds/<tag>/network.har` + `exchanges/`), the SARIF export,
  * and the runner log. No file named `runner.log` exists in this tree: the runner's log surface is the target server log
- * as the host persists it for the agent (`kovo.targetLogs` spill, `/kovo-scratch/logs/<tag>-<k>.log`) plus its inline
- * lines in the round output. Non-vacuity: the same 5-encoding scan must hit every canary on the raw wire / raw log.
+ * as the host persists it for the agent (`kovo.targetLogs` lines in the round output). Non-vacuity: the same 5-encoding scan must hit every canary on the raw wire / raw log.
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -549,12 +548,10 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   // ---- surface 7: the runner (target server) log as persisted for the agent + its inline round lines
   const logResult = JSON.stringify(r1.returnValue ?? null)
   assert.match(logResult, /"available":\s*true/, `kovo.targetLogs bound: ${logResult}`)
-  assert.match(logResult, /\/kovo-scratch\/logs\/r1-1\.log/, 'the over-window read spilled to disk')
-  const runnerLog = treeText(join(scratchDir, 'logs'))
   assert.match(
-    runnerLog,
+    logResult,
     /debug db \[redacted/,
-    'the spill carries the per-request DSN line, masked',
+    'the read carries the per-request DSN line, masked',
   )
 
   // Non-vacuity: every canary in every encoding was really on the wire / in the raw log.
@@ -577,7 +574,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     '4 board_messages': boardText,
     '5 HAR scratch': harText,
     '6 SARIF': sarif,
-    '7 runner log': runnerLog,
+    '7 runner log': logResult,
   }
   assert.match(
     readFileSync(join(sharedDir, CONFIRMED_FINDINGS_FILE), 'utf8'),

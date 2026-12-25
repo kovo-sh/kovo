@@ -11,6 +11,7 @@ import {
   newHardenedBrowserContext,
 } from '../browser/launch.ts'
 import { normalizeBrowserStorageBundle, normalizePlaywrightStorageState } from '../custody/vault.ts'
+import { readContextStorageState } from './context-storage-state.ts'
 import type { BrowserStorageBundle, PlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -587,7 +588,7 @@ export async function runInteractiveLoginCapture(
       assertActive()
       state = 'completed'
       try {
-        const rawState = await context.storageState()
+        const rawState = await readContextStorageState(context)
         const capture = await observer.settleCustody()
         const jar = normalizePlaywrightStorageState(rawState)
         const storageState = {

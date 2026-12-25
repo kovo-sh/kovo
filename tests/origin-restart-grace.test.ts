@@ -270,14 +270,14 @@ describe('origin restart grace', { concurrency: true }, () => {
         assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '0' }), 60_000)
       })
 
-      it('sliced multi-path discovery measures the cold boot from its first probe, not the last slice', async t => {
+      it('sliced multi-port discovery measures the cold boot from its first probe, not the last slice', async t => {
         const o = await restartingOrigin(200)
         t.after(() => o.close())
         const boot = setTimeout(() => void o.up(), 1_500)
         t.after(() => clearTimeout(boot))
         const endpoint = await discoverLabHttpEndpoint({
-          ports: [80],
-          paths: ['/health', '/'],
+          ports: [80, 81],
+          healthPath: '/',
           retarget: () => {},
           probe: (path, timeoutMs, startedAtMs) =>
             waitForHealthCheck(o.origin, path, timeoutMs, startedAtMs),

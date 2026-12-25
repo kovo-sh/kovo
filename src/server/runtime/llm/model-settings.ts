@@ -287,7 +287,7 @@ export function recordProfileFailure(
   now: () => number = liveHostRuntime.wallNow,
 ): void {
   const rawMessage = err instanceof Error ? err.message : String(err)
-  const safeError = redact(rawMessage).slice(0, 300)
+  const safeError = redact(rawMessage)
   const nowMs = now()
   const errKind = typeof err === 'object' && err !== null && 'kind' in err
     ? (err as { kind?: unknown; status?: unknown; retryAfterMs?: unknown })
@@ -493,7 +493,7 @@ export async function saveModelProfile(
   }
   if (typeof normalizedInput.contextWindow !== 'number') {
     // Unset window (and no same-model stored window): persist the real one. The live `/models` probe runs only when
-    // the caller allows network egress (`skipConnectionCheck` callers get the offline catalog + default tiers).
+    // the caller allows network egress (`skipConnectionCheck` callers get the schema default).
     const discovered = await discoverContextWindow({
       endpoint: settings.endpoint,
       model: settings.model,

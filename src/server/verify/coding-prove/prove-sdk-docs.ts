@@ -383,7 +383,7 @@ const harAndArtifacts = (): string =>
     '',
     "An opaque 5xx / empty 422? Read the target's redacted logs from that send (explore rounds only):",
     "`const log = await kovo.targetLogs({ since: res, grep: 'error' })`; `source: 'sql'` shows its query log",
-    '(literals masked, e.g. a missing tenant predicate). A long read spills to `log.path` (`/kovo-scratch/logs/`).',
+    '(literals masked, e.g. a missing tenant predicate).',
     '',
     'Run-wide files (personas, route ledger, observed surface) are listed in `/kovo-shared/README.md`.',
   )

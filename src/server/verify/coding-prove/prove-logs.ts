@@ -7,12 +7,9 @@
  *   - an explore round resolves `since` on the host clock: `'round'` (default) is the round's open, a response /
  *     exchangeId of this round is its `kovo.http` send minus `TARGET_LOG_EXCHANGE_LEAD_MS` (the read waits out
  *     `TARGET_LOG_EXCHANGE_FLUSH_GRACE_MS` past the response so the request's own lines are flushed), and any other
- *     string is a cursor a prior read returned (the reader fails a foreign string closed as `read_error`);
- *   - a read whose inline window dropped lines spills every sanitized line to `/kovo-scratch/logs/<runTag>-<k>.log`
- *     when the round has a scratch dir.
+ *     string is a cursor a prior read returned (the reader fails a foreign string closed as `read_error`).
  * No port, no target or no sanitizer is the reader's typed `available: false`, never raw text or an empty success.
  */
-import { join, posix } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   crossSiteHostNow,
@@ -25,11 +22,6 @@ import type {
   TargetLogSource,
   TargetLogUnavailableReason,
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
-import {
-  mkdirShared,
-  SHARED_FILE_MODE,
-  writeFileAtomic,
-} from '../../core/scratch/shared-plane-files.ts'
 import { assertNever } from '../../run-status.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
@@ -50,40 +42,11 @@ const TARGET_LOG_EXCHANGE_LEAD_MS = 100
 /** Wait past an exchange's response before reading, so the target's lines for that request are flushed. */
 const TARGET_LOG_EXCHANGE_FLUSH_GRACE_MS = 500
 
-/** An explore round's spill target: `<hostDir>/<runTag>-<k>.log`, cited as `<containerDir>/<runTag>-<k>.log`. */
-export interface ProveLogScratch {
-  readonly hostDir: string
-  readonly containerDir: string
-  readonly runTag: string
-}
-
-/**
- * The explore io's spill dir beside the round's `exchanges/` archive (`<scratchDir>/logs`, cited under the archive's
- * container root); a round without a worker script id (`runTag`) or scratch dir spills nothing.
- */
-export function exploreLogScratchOf(
-  archive:
-    | { readonly scratchDir: string; readonly containerDir?: string; readonly runTag?: string }
-    | undefined,
-  defaultContainerDir: string,
-): { readonly logScratch?: ProveLogScratch } {
-  if (archive?.runTag === undefined) return {}
-  const containerRoot = posix.dirname(archive.containerDir ?? defaultContainerDir)
-  return {
-    logScratch: {
-      hostDir: join(archive.scratchDir, 'logs'),
-      containerDir: posix.join(containerRoot, 'logs'),
-      runTag: archive.runTag,
-    },
-  }
-}
-
 export type ProveLogsRoundPhase =
   | {
       readonly kind: 'explore'
       /** Host clock (epoch ms) at the round's open: `since: 'round'`. */
       readonly startedAtMs: number
-      readonly scratch: ProveLogScratch | null
     }
   | { readonly kind: 'proof' }
 
@@ -97,7 +60,7 @@ export interface ProveLogsRoundContext {
   readonly port: ProveLogsPort
   readonly phase: ProveLogsRoundPhase
   readonly exchangeSpanOf: (exchangeId: string) => ProveLogsExchangeSpan
-  /** The round's minted-value scrub (runs on every line and the spill). */
+  /** The round's minted-value scrub (runs on every line). */
   readonly scrub: (text: string) => string
   readonly signal: AbortSignal
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
@@ -110,7 +73,6 @@ export type KovoTargetLogsResult =
       readonly lines: readonly string[]
       readonly cursor: string
       readonly truncated: boolean
-      readonly path?: string
       readonly sqlStatus?: 'live' | 'armed_now' | 'unavailable'
       readonly sqlUnavailableReason?: string
     }
@@ -130,10 +92,6 @@ const OPTION_TABLE: Readonly<Record<'source' | 'since' | 'tail' | 'grep', true>>
   tail: true,
   grep: true,
 }
-
-/** A run tag is one plain path segment (`r<N>`): never a separator, a dot-leading or an empty name. */
-const isPlainSegment = (tag: string): boolean =>
-  tag.length > 0 && !tag.startsWith('.') && posix.basename(tag) === tag && !tag.includes('\\')
 
 type SinceArg =
   | { readonly kind: 'round' }
@@ -235,36 +193,20 @@ function sinceWindow(
 export function createProveLogsApi(
   ctx: ProveLogsRoundContext,
 ): (opts?: unknown) => Promise<KovoTargetLogsResult> {
-  let spills = 0
   const count = (name: string) => ctx.onCounter?.(`coding_prove.target_logs.${name}`)
   const unavailable = (source: TargetLogSource, reason: TargetLogUnavailableReason) => {
     count(`unavailable.${reason}`)
     return Object.freeze({ available: false as const, source, reason })
   }
-  const spill = (scratch: ProveLogScratch | null, text: string): string | null => {
-    if (scratch === null) {
-      count('spill_unbound')
-      return null
-    }
-    if (!isPlainSegment(scratch.runTag)) throw new TypeError('invalid explore log run tag')
-    spills += 1
-    const file = `${scratch.runTag}-${spills}.log`
-    mkdirShared(scratch.hostDir)
-    writeFileAtomic(join(scratch.hostDir, file), `${ctx.scrub(text)}\n`, SHARED_FILE_MODE)
-    count('spilled')
-    return posix.join(scratch.containerDir, file)
-  }
-  const project = (read: TargetLogReadResult, scratch: ProveLogScratch | null) => {
+  const project = (read: TargetLogReadResult) => {
     if (!read.available) return unavailable(read.source, read.reason)
     count('read')
-    const path = read.spillBytes === undefined ? null : spill(scratch, read.spillBytes)
     return Object.freeze({
       available: true as const,
       source: read.source,
       lines: Object.freeze(read.lines.map(ctx.scrub)),
       cursor: read.cursor,
       truncated: read.truncated,
-      ...(path === null ? {} : { path }),
       ...(read.sqlStatus === undefined ? {} : { sqlStatus: read.sqlStatus }),
       ...(read.sqlUnavailableReason === undefined
         ? {}
@@ -297,6 +239,6 @@ export function createProveLogsApi(
       ...(opts.tail === undefined ? {} : { tail: opts.tail }),
       ...(opts.grep === undefined ? {} : { grep: opts.grep }),
     }
-    return project(await port.reader.read(query, ctx.signal), phase.scratch)
+    return project(await port.reader.read(query, ctx.signal))
   }
 }

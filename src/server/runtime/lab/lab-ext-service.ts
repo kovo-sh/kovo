@@ -22,6 +22,7 @@ import { z } from 'zod'
 import { startLabExtFront } from '../../../../packages/cli/assets/lab-ext/front.mjs'
 import type { FrontConfig } from '../../../../packages/cli/assets/lab-ext/front.mjs'
 import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
+import { LAB_IDP_TOKEN_LIFETIME_SEC } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
@@ -39,8 +40,6 @@ export const labExtTlsSchema = z.strictObject({
   cert: z.string().min(1),
   key: z.string().min(1),
 })
-
-const TOKEN_LIFETIME_SEC = 3600
 
 export interface LabExtServiceInput {
   readonly dir: string
@@ -76,7 +75,7 @@ export async function startLabExtService(input: LabExtServiceInput): Promise<Lab
     : await LabExternalServicesHost.create(
         {
           issuer: LAB_OIDC_ISSUER,
-          tokenLifetimeSec: TOKEN_LIFETIME_SEC,
+          tokenLifetimeSec: LAB_IDP_TOKEN_LIFETIME_SEC,
           captureBudgetBytes: CAPTURED_WIRE_VAULT_MAX_BYTES,
         },
         runtime,

@@ -1,6 +1,6 @@
 /**
  * Context-window discovery: live `<endpoint>/models` probe over a 127.0.0.1 HTTP server (Vercel-style
- * `context_window`, OpenRouter-style `context_length`), pi-ai catalog fallback, the 200K unknown-model default, and
+ * `context_window`, OpenRouter-style `context_length`), the 200K unknown-model default, and
  * persistence of the discovered window on profile save.
  */
 import assert from 'node:assert/strict'
@@ -10,7 +10,6 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW } from '../src/domain.ts'
 import { resolveProfileContextWindow } from '../src/server/provider-runtime-policy.ts'
 import { discoverContextWindow } from '../src/server/runtime/llm/discover-context-window.ts'
@@ -19,12 +18,6 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const KEY = 'sk-fixture-models-probe-1234'
-
-function catalogWindow(provider: 'openai', id: string): number {
-  const entry = getBuiltinModels(provider).find(model => model.id === id)
-  assert.ok(entry, `pi-ai catalog lists ${provider}/${id}`)
-  return entry.contextWindow
-}
 
 describe('discoverContextWindow', () => {
   let server: Server
@@ -69,7 +62,7 @@ describe('discoverContextWindow', () => {
     allowNetwork: true,
   })
 
-  test('tier 1 reads the Vercel `context_window` shape (vendor-prefix-insensitive id match)', async () => {
+  test('reads the Vercel `context_window` shape of the exact id', async () => {
     using _env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
     const exact = await discoverContextWindow(live('vercel', 'amazon/ergo-1.0'))
     assert.deepEqual(exact, {
@@ -77,12 +70,12 @@ describe('discoverContextWindow', () => {
       source: 'live_models_endpoint',
       liveProbeError: null,
     })
-    const suffix = await discoverContextWindow(live('vercel', 'ergo-1.0'))
-    assert.equal(suffix.contextWindow, 1_048_576)
+    const otherId = await discoverContextWindow(live('vercel', 'ergo-1.0'))
+    assert.equal(otherId.source, 'profile_default', 'only the exact id is the model')
     assert.equal(seenHeaders.at(-1)?.authorization, `Bearer ${KEY}`)
   })
 
-  test('tier 1 reads the OpenRouter `context_length` shape', async () => {
+  test('reads the OpenRouter `context_length` shape', async () => {
     using _env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
     const found = await discoverContextWindow(live('openrouter', 'qwen/qwen3-coder'))
     assert.deepEqual(found, {
@@ -92,33 +85,11 @@ describe('discoverContextWindow', () => {
     })
   })
 
-  test('tier 2 resolves from the pi-ai catalog when /models lists the model without a window', async () => {
-    using _env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
-    const found = await discoverContextWindow(live('bare', 'gpt-4.1'))
-    assert.deepEqual(found, {
-      contextWindow: catalogWindow('openai', 'gpt-4.1'),
-      source: 'pi_ai_catalog',
-      liveProbeError: null,
-    })
-  })
-
-  test('tier 2 prefers catalog entries served from the endpoint origin', async () => {
-    const found = await discoverContextWindow({
-      endpoint: 'https://api.openai.com/v1',
-      model: 'gpt-5',
-      protocol: 'responses',
-      key: KEY,
-      allowNetwork: false,
-    })
-    assert.equal(found.source, 'pi_ai_catalog')
-    assert.equal(found.contextWindow, catalogWindow('openai', 'gpt-5'))
-  })
-
-  test('tier 3 falls back to 200_000 (never 32_768) when /models is unreachable and the model is unknown', async () => {
+  test('falls back to 200_000 (never 32_768) when /models is unreachable and the model is unknown', async () => {
     using _env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
     const missing = await discoverContextWindow(live('missing', 'brand-new/model-x'))
     assert.equal(missing.contextWindow, 200_000)
-    assert.equal(missing.source, 'default_200k')
+    assert.equal(missing.source, 'profile_default')
     assert.match(missing.liveProbeError ?? '', /HTTP 404/)
 
     const refused = await discoverContextWindow({
@@ -126,14 +97,14 @@ describe('discoverContextWindow', () => {
       endpoint: 'http://127.0.0.1:9/v1',
     })
     assert.equal(refused.contextWindow, 200_000)
-    assert.equal(refused.source, 'default_200k')
+    assert.equal(refused.source, 'profile_default')
     assert.ok(refused.liveProbeError, 'connection failure is surfaced, not swallowed')
     assert.ok(!refused.liveProbeError.includes(KEY))
 
     const listedNoWindow = await discoverContextWindow(live('bare', 'brand-new/model-x'))
     assert.deepEqual(listedNoWindow, {
       contextWindow: 200_000,
-      source: 'default_200k',
+      source: 'profile_default',
       liveProbeError: null,
     })
   })
@@ -150,7 +121,7 @@ describe('discoverContextWindow', () => {
 })
 
 describe('saveModelProfile persists the discovered window', () => {
-  test('unset contextWindow stores the catalog window or the 200K default; explicit windows are untouched', async t => {
+  test('unset contextWindow stores the 200K default offline; explicit windows are untouched', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-ctx-discovery-'))
     const storage = new Store(dir, { autoRecover: false })
     t.after(() => {
@@ -158,8 +129,8 @@ describe('saveModelProfile persists the discovered window', () => {
       rmSync(dir, { recursive: true, force: true })
     })
     const base = { endpoint: 'https://api.openai.com/v1', protocol: 'responses' as const, key: KEY }
-    const catalog = await saveModelProfile(
-      { ...base, name: 'Catalog', model: 'gpt-4.1' },
+    const offline = await saveModelProfile(
+      { ...base, name: 'Offline', model: 'gpt-4.1' },
       storage,
       {
         skipConnectionCheck: true,
@@ -178,7 +149,7 @@ describe('saveModelProfile persists the discovered window', () => {
       { skipConnectionCheck: true },
     )
     const windows = new Map(listModelProfiles(storage).map(p => [p.id, p.contextWindow]))
-    assert.equal(windows.get(catalog.id), catalogWindow('openai', 'gpt-4.1'))
+    assert.equal(windows.get(offline.id), 200_000)
     assert.equal(windows.get(unknown.id), 200_000)
     assert.equal(windows.get(explicit.id), 64_000)
   })

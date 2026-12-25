@@ -97,7 +97,7 @@ import {
 } from './prove-explore-foreign-canary.ts'
 import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
 import { refusedExploreOutcome } from './prove-explore-refused.ts'
-import { exploreLogScratchOf, type ProveLogsPort, type ProveLogScratch } from './prove-logs.ts'
+import type { ProveLogsPort } from './prove-logs.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
 export const PROVE_SCRIPT_LINE_OFFSET = 1
@@ -507,8 +507,6 @@ export interface ExploreRoundIo {
   readonly bundleArchive?: PageBundleArchive
   /** Every same-origin exchange a `kovo.browser` visit captured (tallied into the outcome's `browserExchanges`). */
   readonly onBrowserExchange: (persona: string, exchange: RuntimeBrowserExchange) => void
-  /** `kovo.targetLogs` spill dir (`/kovo-scratch/logs`); absent => inline lines only. */
-  readonly logScratch?: ProveLogScratch
   /** The opener reports the round's `kovo.targetLogs` port kind (the outcome's `targetLogs` fact). */
   readonly onTargetLogs: (kind: ProveLogsPort['kind']) => void
 }
@@ -581,7 +579,6 @@ export async function runExploreRound(
     ...(state ? { state } : {}),
     ...(browserScratch ? { browserScratch } : {}),
     ...(bundleArchive ? { bundleArchive } : {}),
-    ...exploreLogScratchOf(archive, `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
     onBrowserExchange: () => {
       browserExchanges += 1
       onCounter?.('coding_prove.explore.browser_exchanges')

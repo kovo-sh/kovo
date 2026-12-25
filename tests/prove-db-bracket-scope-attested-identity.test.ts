@@ -78,8 +78,8 @@ describe('roundLabPersonasOf host-attested identities', () => {
     assert.deepEqual(
       personas.map(p => [p.handle, [...p.identities].sort()]),
       [
-        ['alice', ['alice', 'alice@org-a.test']],
-        ['bob', ['bob', 'bob@org-b.test']],
+        ['alice', ['alice@org-a.test']],
+        ['bob', ['bob@org-b.test']],
       ],
     )
     const res = await resolveLiveRowOwnership(plant(), personas, new AbortController().signal)
@@ -90,11 +90,11 @@ describe('roundLabPersonasOf host-attested identities', () => {
     )
   })
 
-  it('an unbound fact log contributes no identity: the handle alone stays unresolved (fail closed)', async () => {
+  it('an unbound fact log contributes no identity: the parties stay unresolved (fail closed)', async () => {
     const personas = roundLabPersonasOf(coreOf({ kind: 'unbound', reason: 'test' }))
     assert.deepEqual(
       personas.map(p => p.identities),
-      [['alice'], ['bob']],
+      [[], []],
     )
     const res = await resolveLiveRowOwnership(plant(), personas, new AbortController().signal)
     assert.deepEqual([...res.unresolvedParties].sort(), ['alice', 'bob'])

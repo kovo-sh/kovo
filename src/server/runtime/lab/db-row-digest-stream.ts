@@ -3,9 +3,8 @@
  * fork's DB read-back (`prove-explore-fork-warm.ts`). It answers ONE question, "is every row of every verified lab
  * database as it was?", so it keeps no row: each table's rows fold straight into one incremental SHA-256 and are
  * dropped, no `DbRowObservation` is built, and nothing it reads is ever sealed into a host fact or a KIS capsule.
- * So neither sealed-capture bound applies: no `DB_ROW_SNAPSHOT_MAX_ROWS` row ceiling (that bounds a signed capsule)
- * and no ONE-database rule (that names the database a sealed row claim cites): EVERY tabled verified database is read,
- * each in its own `REPEATABLE READ READ ONLY` transaction (`DbPlant.readSnapshot`), and digested in plant order.
+ * So the sealed capture's ONE-database rule does not apply (that names the database a sealed row claim cites): EVERY
+ * tabled verified database is read, each in its own `REPEATABLE READ READ ONLY` transaction (`DbPlant.readSnapshot`), and digested in plant order.
  *
  * Every catalog table is in scope, keyed or not: each table's rows are digested as the sorted multiset of their
  * engine text forms (`DbPlant.scanRows`), so a keyless table, a repeated row or an engine's unordered scan never

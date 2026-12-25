@@ -9,6 +9,7 @@
  *   11 a final reply served after the stop reaches the report, the transcript and the durable leads;
  *   12 a message to a finishing child is read, else listed undelivered in its report;
  *   13 `wait_for_workers` never wakes on what the Root already read.
+ * R4C-02: a child whose opening prompt overflows retires alone; a real provider fault still fails the run.
  */
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -55,6 +56,7 @@ import {
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { WorkerSettlementGrace } from '../src/server/engine/coding-swarm/worker-settlement-grace.ts'
+import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { chaosRuntime, type ChaosRuntimeOptions } from './helpers/engine-chaos-harness.ts'
 
 const TARGET = 'http://app.test'
@@ -106,6 +108,8 @@ const lastOf = (req: SwarmLlmRequest): string => req.messages.at(-1)?.content ??
 function poolOf(o: {
   readonly complete: (req: SwarmLlmRequest) => SwarmLlmResponse | Promise<SwarmLlmResponse>
   readonly kernel?: ChaosRuntimeOptions['kernel']
+  /** Observes a fatal child failure; the run is then aborted like the engine does (default: the test fails). */
+  readonly onRunFailed?: (err: unknown) => void
 }) {
   const llm = scriptedLlm(o.complete)
   const { rt, c, counters } = chaosRuntime({
@@ -138,7 +142,11 @@ function poolOf(o: {
     toolOutputMaxBytes: 64_000,
     scratchRoot: tempDir(),
     counter: (n, d = 1) => rt.telemetry.recordCounter(`coding_swarm.${n}`, d),
-    failRun: err => assert.fail(String(err)),
+    failRun: err => {
+      if (o.onRunFailed === undefined) assert.fail(String(err))
+      o.onRunFailed(err)
+      run.abort(err)
+    },
   })
   const launch = (workerId: string, lead: LeadAnchor = UNANCHORED_LEAD, group?: string): void => {
     const area = group ?? workerId
@@ -520,4 +528,59 @@ describe('A10-13: wait_for_workers wakes only on what the Root has not read', ()
     assert.equal(exit.reports.length, 1)
     await f.close()
   })
+})
+
+describe("R4C-02: a context overflow is the failing child's own, never the shared provider's", () => {
+  const overflow = () =>
+    new ProviderFailureError('prompt too long', { kind: 'context_overflow', status: 400 })
+  const unauthorized = () => new ProviderFailureError('bad key', { kind: 'auth', status: 401 })
+
+  /** `w1` throws `failure` on its first turn while `w2`'s first turn is in flight; `w2` answers after `w1` settled. */
+  async function failFirstTurn(failure: Error) {
+    const failed: unknown[] = []
+    const siblingInFlight = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<void>()
+    const f = poolOf({
+      complete: async req => {
+        if (workerOf(req) === 'w1') {
+          await siblingInFlight.promise
+          throw failure
+        }
+        siblingInFlight.resolve()
+        await Promise.race([answer.promise, parked(req)])
+        return served('w2 finished its check')
+      },
+      onRunFailed: err => void failed.push(err),
+    })
+    f.launch('w1')
+    f.launch('w2')
+    const first = await f.pool.wait(f.run.signal)
+    answer.resolve()
+    await f.pool.drain()
+    const rest = await f.pool.wait(f.run.signal)
+    const reports = new Map([...first.reports, ...rest.reports].map(r => [r.workerId, r]))
+    await f.close()
+    return { failed, w1: reports.get('w1'), w2: reports.get('w2'), c: f.c }
+  }
+
+  it('retires the overflowing child alone; its sibling finishes', async () => {
+    const r = await failFirstTurn(overflow())
+    assert.deepEqual(r.failed, [])
+    assert.equal(r.w1?.status, 'failed_isolated')
+    assert.match(r.w1?.summary ?? '', /prompt too long/)
+    assert.equal(r.c('worker.failed_isolated.unexpected'), 1)
+    assert.equal(r.w2?.status, 'finished')
+    assert.equal(r.w2?.summary, 'w2 finished its check')
+  })
+
+  for (const [name, failure] of [
+    ['an overflow bundled with a 401', new AggregateError([overflow(), unauthorized()])],
+    ['a 401 alone', unauthorized()],
+  ] as const)
+    it(`still fails the run on ${name}`, async () => {
+      const r = await failFirstTurn(failure)
+      assert.deepEqual(r.failed, [failure], 'failRun fired exactly once')
+      assert.equal(r.w1?.status, 'failed')
+      assert.equal(r.w2?.status, 'aborted')
+    })
 })

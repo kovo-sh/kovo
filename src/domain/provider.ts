@@ -26,7 +26,7 @@ export const DEFAULT_PROVIDER = {
 
 /**
  * Last-resort context window for a profile whose real window was not discovered (`discoverContextWindow` live
- * `/models` probe + pi-ai catalog). Never a 32K micro-window: under-sizing forces continuous full-context compaction.
+ * `/models` probe). Never a 32K micro-window: under-sizing forces continuous full-context compaction.
  */
 export const CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW = 200_000
 /** Smallest explicit profile context window accepted (small local models). */

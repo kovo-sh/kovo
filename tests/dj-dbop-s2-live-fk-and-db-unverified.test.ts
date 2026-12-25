@@ -5,7 +5,7 @@
  *     identity row moves, and a persona with no identity row named in `unresolvedParties`;
  *   - `classifyRowWithFrontier`: owner custody through the live FK walk, the grant frontier (a share row to an
  *     outsider, the owner FK ancestor), a site-wide row with no owner FK, an absent row, and a frontier wider than
- *     `DB_ROW_SNAPSHOT_MAX_ROWS` rows (read whole: a row count never truncates a keyed capture);
+ *     600 rows (read whole: a row count never truncates a keyed capture);
  *   - `classifyFrontierSiblings` (G4): same-table frontier siblings carry live `custodyOf` custody (owned / foreign /
  *     unproven, never assumed), and a multi-target capture never erases it with another target's unclassified copy;
  *   - the bound port: an unreadable sibling database refuses a capture no verified database answers as
@@ -21,7 +21,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import {
   createDbPlant,
   type DbConnection,
@@ -247,11 +246,8 @@ describe('classifyRowWithFrontier', () => {
       assert.deepEqual(of(ownerless, pk)?.row.owner, { kind: 'owner_fk_unproven', reason: 'U6' })
   })
 
-  it('reads a frontier wider than the whole-scope row ceiling complete, every share row in it', async () => {
-    const rows = Array.from(
-      { length: DB_ROW_SNAPSHOT_MAX_ROWS + 1 },
-      (_, i) => `(${1000 + i}, 1, 103)`,
-    )
+  it('reads a frontier hundreds of rows wide complete, every share row in it', async () => {
+    const rows = Array.from({ length: 600 }, (_, i) => `(${1000 + i}, 1, 103)`)
     const plant = plantOf(
       seedDb(`INSERT INTO share_links (id, note_id, grantee_id) VALUES ${rows.join(', ')};`),
     )
@@ -266,7 +262,7 @@ describe('classifyRowWithFrontier', () => {
     if (c.kind !== 'classified') return
     assert.equal(c.custody.kind, 'owned')
     const shares = new Set(c.links.filter(r => r.table === 'share_links').map(r => r.pk))
-    for (let i = 0; i <= DB_ROW_SNAPSHOT_MAX_ROWS; i++) assert.ok(shares.has(String(1000 + i)))
+    for (let i = 0; i < 600; i++) assert.ok(shares.has(String(1000 + i)))
   })
 })
 

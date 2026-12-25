@@ -1,0 +1,165 @@
+/**
+ * Phase-0 hand-off soundness: a request-ceiling or circuit stop is no verdict about an origin, so every configured
+ * origin without a proven negative (`transport_dead`, `broker_denied`) reaches `activeDiscovery.liveOrigins`, and the
+ * `GET /` redirect evidence seen before the stop is kept. Real `Store` + `RequestBroker`; only the wire is scripted.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it, type TestContext } from 'node:test'
+import { newProject, newRun, type CapabilityTier } from '../src/domain.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
+import { PHASE0_ROOT_PROBE_BUDGETS } from '../src/server/run-safety-budgets.ts'
+import { Store } from '../src/server/store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+
+// One lane: origins are probed in input order, so the shared ceiling is spent deterministically.
+process.env.KOVO_PHASE0_ORIGIN_CONCURRENCY = '1'
+
+const WWW = 'https://www.app-a.example'
+const API = 'https://api.app-a.example'
+const ADMIN = 'https://admin.app-a.example'
+const SAMPLES = PHASE0_ROOT_PROBE_BUDGETS.samplePaths
+const REDIRECT = [{ kind: 'root_redirect', path: '/v2/login' }]
+
+type Answer = { status: number; headers: Record<string, string>; body: string }
+type Site = (path: string) => Answer
+const answer = (status: number, headers: Record<string, string> = {}): Answer => ({
+  status,
+  headers: { 'content-type': 'text/plain', ...headers },
+  body: `status ${status}`,
+})
+const walled: Site = () => answer(401)
+const healthy: Site = () => answer(200)
+/** `GET /` -> `/v2/login` (401, so calibration paths follow); every other path answers `rest`. */
+const loginRedirect =
+  (rest: number): Site =>
+  path =>
+    path === '/'
+      ? answer(302, { location: '/v2/login' })
+      : answer(path === '/v2/login' ? 401 : rest)
+const refused: Site = () => {
+  throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+}
+
+interface Scenario {
+  readonly sites: Readonly<Record<string, Site>>
+  readonly denied?: readonly string[]
+  /** Pre-pass request ceiling; `0` = unlimited. */
+  readonly ceiling?: number
+  readonly tier?: CapabilityTier
+  /** Broker breaker threshold; omitted = the production default. */
+  readonly circuit5xxThreshold?: number
+}
+
+async function recon(t: TestContext, scenario: Scenario) {
+  const { sites, denied = [], ceiling = 0, tier = 1, circuit5xxThreshold } = scenario
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-r4c-phase0-'))
+  const storage = new Store(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const origins = Object.keys(sites)
+  const project = storage.createProject(
+    newProject.parse({ requestId: randomUUID(), name: 'app-a', seeds: origins }),
+  )
+  const { id: runId } = storage.createRun(
+    newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Phase-0 hand-off' }),
+  )
+  const run = storage.run(runId)
+  const dialed: string[] = []
+  const broker = new SealedRunBroker({
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async ({ origin, pathname }) => {
+      dialed.push(origin)
+      return sites[origin]!(pathname)
+    },
+    ...(circuit5xxThreshold === undefined ? {} : { circuit5xxThreshold }),
+  })
+  const grant: Grant = {
+    tier,
+    canRead: o => origins.includes(o) && !denied.includes(o),
+    audit: () => undefined,
+    maxRpsPerOrigin: 500,
+  }
+  const result = await runPhase0Recon({
+    storage,
+    runId: run.id,
+    scopeRevision: run.scopeRevision,
+    tier,
+    origins,
+    budgetRequests: ceiling * 2,
+    reposDir: undefined,
+    personas: [],
+    broker,
+    browser: null,
+    grant,
+    signal: AbortSignal.timeout(4_000),
+    assignmentId: 'asg-phase0',
+    onExchange: () => randomUUID(),
+  })
+  const discovery = storage.eventsAfter(run.id, 0).find(e => e.kind === 'phase0.discovery')
+  const stops = (discovery?.detail as { stops: { origin: string; reason: string }[] }).stops
+  return { ...result, stops, dialed }
+}
+
+describe('Phase-0 active-discovery hand-off', () => {
+  it('a request-ceiling stop keeps half-probed and unprobed origins plus the root redirect', async t => {
+    const { activeDiscovery, stops, dialed, skippedDeadHosts } = await recon(t, {
+      sites: { [WWW]: walled, [API]: loginRedirect(404), [ADMIN]: healthy },
+      ceiling: SAMPLES + 1, // the whole WWW sample set, then only the API root
+    })
+    assert.deepEqual(stops, [
+      { origin: API, reason: 'request_ceiling' },
+      { origin: ADMIN, reason: 'request_ceiling' },
+    ])
+    assert.ok(!dialed.includes(ADMIN), 'the last origin was never probed')
+    assert.deepEqual(activeDiscovery.liveOrigins, [WWW, API, ADMIN])
+    assert.deepEqual(activeDiscovery.observedPathsByOrigin[API], REDIRECT)
+    assert.equal(activeDiscovery.prepassRequestsUsed, SAMPLES + 1)
+    assert.deepEqual(skippedDeadHosts, [])
+  })
+
+  it('a circuit opening on a calibration path keeps the origin and its root redirect', async t => {
+    const { activeDiscovery, stops } = await recon(t, {
+      sites: { [WWW]: walled, [API]: loginRedirect(503) },
+      circuit5xxThreshold: 1,
+    })
+    assert.deepEqual(stops, [{ origin: API, reason: 'circuit_open' }])
+    assert.deepEqual(activeDiscovery.liveOrigins, [WWW, API])
+    assert.deepEqual(activeDiscovery.observedPathsByOrigin[API], REDIRECT)
+  })
+
+  it('transport_dead and broker_denied origins are excluded', async t => {
+    const { activeDiscovery, stops, skippedDeadHosts, dialed } = await recon(t, {
+      sites: { [WWW]: healthy, [API]: refused, [ADMIN]: healthy },
+      denied: [ADMIN],
+    })
+    assert.deepEqual(stops, [{ origin: ADMIN, reason: 'broker_denied' }])
+    assert.ok(!dialed.includes(ADMIN), 'a denied origin is refused before the wire')
+    assert.deepEqual(
+      skippedDeadHosts.map(h => [h.origin, h.requestsUsed]),
+      [[API, SAMPLES]],
+    )
+    assert.deepEqual(activeDiscovery.liveOrigins, [WWW])
+  })
+
+  it('clean twin: fully probed origins are all live, with no stop', async t => {
+    const { activeDiscovery, stops } = await recon(t, {
+      sites: { [WWW]: healthy, [API]: loginRedirect(404) },
+    })
+    assert.deepEqual(stops, [])
+    assert.deepEqual(activeDiscovery.liveOrigins, [WWW, API])
+    assert.deepEqual(activeDiscovery.observedPathsByOrigin, { [WWW]: [], [API]: REDIRECT })
+  })
+
+  it('Tier 0 dials nothing and hands off no origin', async t => {
+    const { activeDiscovery, dialed } = await recon(t, { sites: { [WWW]: healthy }, tier: 0 })
+    assert.deepEqual(dialed, [])
+    assert.deepEqual(activeDiscovery.liveOrigins, [])
+  })
+})

@@ -2,10 +2,7 @@
  * Persona identity rows of the lab-startup DB plant (`layer: runtime`, `lab-db-plant-startup.ts` sibling), resolved
  * for every persona at once so a large schema costs a few batched engine reads instead of one per (value, table):
  *   - a persona's identity row is the ONE row of an FK-referenced table whose text cell (or primary key) exactly equals
- *     one of its own attested values; an ambiguous value is discarded, disagreeing values refuse the persona; when
- *     every matching value is ambiguous, the ONE row all of them name (disjoint principal tables per persona class: the
- *     same login value in an admin and a customer table, told apart by the persona's other attested value) resolves it,
- *     any other intersection refuses it;
+ *     one of its own attested values; an ambiguous value is discarded, disagreeing values refuse the persona;
  *   - disagreeing values whose rows sit in >= 2 tables settle as ONE identity with facets when every other row
  *     references one row through a declared FK column that is alone its table's UNIQUE key or primary key (a 1:1
  *     companion row, read from its own cell), and no other persona's value names any of them; the referenced row is
@@ -14,27 +11,24 @@
  *     persona's value names, settles to the declared FK parent every other named row reaches through 1:1 FK edges
  *     (a NOT NULL single-column UNIQUE or sole-primary-key FK column, so a parent holds at most one such child) among
  *     those rows' own cells, the other named rows becoming its `facets`; a non-UNIQUE (shared, multi-row) FK is never
- *     a dominance edge. Else it settles to the one named row matched on its table's single-column primary key /
- *     UNIQUE text column (`disambiguate`, no facets); any other shape stays ambiguous;
+ *     a dominance edge; any other shape stays ambiguous;
  *   - a persona's wire-accepted credential principal (`CredentialPrincipal`: RFC 7617 `Basic` user-id / RFC 7519 JWT
  *     `sub`) is matched exactly, and ONLY on a principal table's single-column text / uuid primary key or a
  *     single-column UNIQUE text column (never other text cells, integer keys, or containment); its one
  *     row decides the persona unless an exact value named a different row (`identity_ambiguous`), rows of >= 2 tables
  *     settle only by declared FK-parent dominance, and a row it names that a persona of another (or no) tenant also
  *     resolves to refuses every such holder `identity_shared`;
- *   - a persona's operator-chosen handle never names a row (no handle-text form is ever matched);
- *   - only when neither stage decided a persona (an ORM-associated schema whose identity table no declared FK
- *     references), its attested values (never its operator-chosen handle) may name the ONE row of any other
- *     single-primary-key table under the same exact-value rules; a row two such personas both name refuses each
- *     `identity_ambiguous`. No key-shape or column-name soft FK is ever inferred.
+ *   - a persona's operator-chosen handle never names a row: its producers hand over attested values only
+ *     (`LabPlantPersona.identities`), so a login that happens to spell the handle still counts as attested;
+ *   - an identity table no declared FK references is never searched, and no key-shape or column-name soft FK is ever
+ *     inferred.
  * Every resolved identity row (whichever stage decided it) also gains its genuine 1:1 companions as facets: the one row of
  * each table whose NOT NULL UNIQUE (or sole-primary-key) declared FK column holds the identity row's key
  * (`withOneToOneFacets`); a shared (non-UNIQUE) FK child is never a facet.
  * Every resolved identity row then gets its proven exclusive tenant-root rows (`lab-db-plant-tenant-root.ts`); an
  * identity row holding several rows of a proven tenant-root table refuses the persona as `identity_shared`
- * (`multi_tenant_root_shared`, naming that root table), unless one of them is its tenant's exclusive row and the
- * others free-standing role rows personas of other tenants share (ignored, never planted under). A catalog
- * declaring no FK at all refuses every persona `no_declared_fk_graph` before any read.
+ * (`multi_tenant_root_shared`, naming that root table). A catalog declaring no FK at all refuses every persona
+ * `no_declared_fk_graph` before any read.
  */
 import type {
   DbForeignKey,
@@ -286,14 +280,14 @@ async function resolveExact(
   const staged = personas.map((_, persona) => {
     const resolved = new Map<string, DbRowRef>()
     const companions = new Map<string, DbRowRef[]>()
-    const unsettled: (readonly DbRowRef[])[] = []
+    let unsettled = false
     for (const [value, hits] of hitsOf[persona]!) {
       const only: Settled | null | undefined =
         hits.length === 1
           ? { row: hits[0]!, facets: [] }
           : settledOf.get(JSON.stringify([persona, value]))
       if (only === undefined || only === null) {
-        if (hits.length > 1) unsettled.push(hits)
+        if (hits.length > 1) unsettled = true
         continue
       }
       resolved.set(rowId(only.row), only.row)
@@ -339,14 +333,7 @@ async function resolveExact(
       const facets = rows.flatMap(r => [...(rowId(r) === rowId(root) ? [] : [r]), ...facetsOf(r)])
       return resolvedTo(root, [...new Map(facets.map(f => [rowId(f), f])).values()])
     }
-    const [first, ...rest] = unsettled
-    if (first === undefined) return { outcome: null, hits: all }
-    // Every value ambiguous: only the ONE row all of them name (role-scoped principal tables) resolves the persona.
-    const common = rest.reduce(
-      (acc, hits) => acc.filter(r => hits.some(h => rowId(h) === rowId(r))),
-      [...first],
-    )
-    return rest.length > 0 && common.length === 1 ? resolvedTo(common[0]!) : ambiguous
+    return unsettled ? ambiguous : { outcome: null, hits: all }
   })
 }
 
@@ -423,7 +410,7 @@ function cellsOf(
   return new Map(req.columns.map((c, k) => [c, only[k] ?? null] as const))
 }
 
-/** A disputed set's settled identity row and its 1:1 companions (empty: settled by catalog-key narrowing). */
+/** A disputed set's settled identity row and its 1:1 companions. */
 interface Settled {
   readonly row: DbRowRef
   readonly facets: readonly DbRowRef[]
@@ -432,14 +419,11 @@ interface Settled {
 /**
  * The ONE row each disputed hit set settles to (aligned with `disputed`; `null`: still ambiguous), from catalog
  * declarations and the rows' own cells only (never a table or column name):
- *   1. declared 1:1 FK-parent dominance: the unique row every other row of the set reaches through 1:1 FK edges
- *      (`oneToOneFks`: a NOT NULL single-column UNIQUE or sole-primary-key FK column) among the set's own rows (a
- *      child's FK cell equal to the parent's primary key, one batched select); every other row is then a 1:1 companion
- *      of the root and settles as its facet. A non-UNIQUE FK (a parent shared by many children) is never an edge, so
- *      a shared parent row never becomes one persona's identity;
- *   2. else catalog-key narrowing: the unique row of the set whose table holds the value in its single-column primary
- *      key or a single-column UNIQUE text column (one batched lookup; the other rows are copies, never facets).
- * A row the select no longer finds exactly once leaves its set ambiguous (fail closed, neither rule applies).
+ * declared 1:1 FK-parent dominance, the unique row every other row of the set reaches through 1:1 FK edges
+ * (`oneToOneFks`: a NOT NULL single-column UNIQUE or sole-primary-key FK column) among the set's own rows (a child's FK
+ * cell equal to the parent's primary key, one batched select); every other row is then a 1:1 companion of the root and
+ * settles as its facet. A non-UNIQUE FK (a parent shared by many children) is never an edge, so a shared parent row
+ * never becomes one persona's identity. A row the select no longer finds exactly once reaches nothing (fail closed).
  */
 async function disambiguate(
   plant: DbPlant,
@@ -480,13 +464,10 @@ async function disambiguate(
   const cells = new Map<string, Map<string, string | null> | null>()
   for (const [i, s] of selects.entries())
     cells.set(JSON.stringify([s.at, rowId(s.row)]), cellsOf(selected[i], s.req))
-  const vanished = new Set(
-    selects.flatMap(s => (cells.get(JSON.stringify([s.at, rowId(s.row)])) === null ? [s.at] : [])),
-  )
-  const dominant = disputed.map((d, at): DbRowRef | null => {
+  return disputed.map((d, at): Settled | null => {
     const cellOf = (row: DbRowRef, column: string): string | null =>
       cells.get(JSON.stringify([at, rowId(row)]))?.get(column) ?? null
-    return fkDominantRoot(d.hits, child =>
+    const root = fkDominantRoot(d.hits, child =>
       d.hits.filter(parent =>
         fksAmong(child, d.hits).some(fk => {
           if (fk.refTable !== parent.table) return false
@@ -495,39 +476,9 @@ async function disambiguate(
         }),
       ),
     )
-  })
-  const keyed: { at: number; row: DbRowRef; req: DbKeyLookup }[] = []
-  for (const [at, d] of disputed.entries()) {
-    if (dominant[at] !== null || vanished.has(at)) continue
-    for (const row of d.hits) {
-      const t = graph.tables.get(row.table)!
-      const pk = singlePkOf(graph, row.table)!
-      const unique = t.uniqueKeys.flatMap(k =>
-        k.length === 1 && k[0] !== pk && t.columns.get(k[0]!)?.valueClass === 'text' ? [k[0]!] : [],
-      )
-      keyed.push({
-        at,
-        row,
-        req: { table: row.table, columns: [pk, ...unique], values: [d.value] },
-      })
-    }
-  }
-  const keyHits =
-    keyed.length === 0
-      ? []
-      : await plant.lookupKeys(
-          keyed.map(k => k.req),
-          signal,
-        )
-  return disputed.map((d, at): Settled | null => {
-    if (vanished.has(at)) return null
-    const root = dominant[at]
-    if (root !== null && root !== undefined)
-      return { row: root, facets: d.hits.filter(h => rowId(h) !== rowId(root)) }
-    const onKey = keyed.flatMap((k, i) =>
-      k.at === at && keysOf(keyHits[i], k.req, 'key narrowing').includes(k.row.pk) ? [k.row] : [],
-    )
-    return onKey.length === 1 ? { row: onKey[0]!, facets: [] } : null
+    return root === null
+      ? null
+      : { row: root, facets: d.hits.filter(h => rowId(h) !== rowId(root)) }
   })
 }
 
@@ -569,7 +520,6 @@ async function resolveCredentials(
       ? [{ persona, value: values[persona]![0]!, hits }]
       : []
   })
-  // Every hit is already a catalog-key hit, so `disambiguate` settles a set only by declared 1:1 FK-parent dominance.
   const settled = await disambiguate(plant, graph, disputed, signal)
   const settledOf = new Map(disputed.map((d, i) => [d.persona, settled[i] ?? null]))
   return personas.map((_, persona): StagedOutcome | null => {
@@ -629,39 +579,9 @@ function vetoSharedCredentialRows(
 }
 
 /**
- * Attested-value stage over every single-primary-key table no declared FK references (module doc), deciding only the
- * personas no principal stage decided. Every persona's attested values are looked up (one read), so a row ANY other
- * persona's value also names (even ambiguously, even a persona resolved elsewhere) is never one persona's identity.
- */
-async function resolveUnreferenced(
-  plant: DbPlant,
-  graph: DbSchemaGraph,
-  principals: readonly string[],
-  personas: readonly LabPlantPersona[],
-  outcomes: (StagedOutcome | null)[],
-  signal: AbortSignal,
-): Promise<void> {
-  const pending = outcomes.flatMap((o, persona) => (o === null ? [persona] : []))
-  if (pending.length === 0) return
-  const referenced = new Set(principals)
-  const tables = [...graph.tables.keys()].filter(t => !referenced.has(t)).sort()
-  // The operator's own handle is a chosen name, never an attested value: it never names a row outside the principals.
-  const attested = (p: LabPlantPersona) => valuesOf(p).filter(v => v !== p.handle.trim())
-  const all = personas.map((_, persona) => persona)
-  const found = await resolveExact(plant, graph, tables, personas, all, attested, signal)
-  for (const persona of pending) {
-    const { outcome } = found[persona]!
-    const shared =
-      outcome?.kind === 'row' &&
-      found.some((f, other) => other !== persona && f.hits.has(rowId(outcome.row)))
-    outcomes[persona] = shared ? { kind: 'refused', reason: 'identity_ambiguous' } : outcome
-  }
-}
-
-/**
- * Every resolved identity row joined with its genuine 1:1 companions, whichever stage resolved it (a single value, the
- * all-ambiguous intersection, a credential principal): for each table declaring a `oneToOneFks` edge to the identity
- * row's table (a NOT NULL single-column UNIQUE or sole-primary-key FK column, so the identity row holds at most one such
+ * Every resolved identity row joined with its genuine 1:1 companions, whichever stage resolved it (a single value or a
+ * credential principal): for each table declaring a `oneToOneFks` edge to the identity row's
+ * table (a NOT NULL single-column UNIQUE or sole-primary-key FK column, so the identity row holds at most one such
  * child), the row whose own FK cell equals the identity row's key, all in ONE batched lookup. An edge naming >= 2 rows
  * (the catalog's UNIQUE promise broken) adds nothing, a non-UNIQUE (shared) FK is never an edge, and a companion row
  * another persona's identity row or facet names is never added (fail closed toward no facet).
@@ -706,7 +626,7 @@ async function withOneToOneFacets(
 
 /**
  * Every persona's identity row (aligned with `personas`): exact values in two reads, credential principals in ONE more
- * (+ <= 2 FK-dominance reads), the unreferenced-table exact stage in <= 1 more, the 1:1 facet lookup in <= 1 more, the
+ * (+ <= 2 FK-dominance reads), the 1:1 facet lookup in <= 1 more, the
  * tenant-root walk in 3 more.
  */
 export async function resolveIdentities(
@@ -728,7 +648,6 @@ export async function resolveIdentities(
   const principal = await resolveExact(plant, graph, principals, personas, all, valuesOf, signal)
   const credential = await resolveCredentials(plant, graph, principals, personas, signal)
   const outcomes = principal.map((p, at) => joinCredential(p.outcome, credential[at]!))
-  await resolveUnreferenced(plant, graph, principals, personas, outcomes, signal)
   vetoSharedCredentialRows(personas, outcomes, credential)
   const staged = await withOneToOneFacets(
     plant,

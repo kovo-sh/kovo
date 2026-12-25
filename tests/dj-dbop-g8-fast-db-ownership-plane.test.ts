@@ -152,7 +152,7 @@ const IDENTITY_PERSONAS = Array.from({ length: 12 }, (_, i) => ({
 }))
 
 describe('G8: resolveExact reads one key lookup per table over every value', () => {
-  it('12 personas x 2 identities over 15 principal tables: unchanged outcomes, table-batched lookups', async () => {
+  it('12 personas x 2 identities over 15 principal tables: table-batched lookups', async () => {
     const s = spiedPlant(identityDb())
     const graph = await s.plant.introspect(signal())
     const out = await resolveIdentities(s.plant, graph, IDENTITY_PERSONAS, signal())
@@ -166,14 +166,14 @@ describe('G8: resolveExact reads one key lookup per table over every value', () 
     assert.deepEqual(out, [
       row('org_00'),
       row('org_01', [{ table: 'badges', pk: '1' }]), // 1:1 facet
-      row('org_02'), // every value ambiguous: the ONE row both name
+      ambiguous, // every value ambiguous: never settled by their intersection
       ambiguous, // a value another persona also lists
       ambiguous,
       ...ORGS.slice(5, 12).map(t => row(t)),
     ])
     // Each exact stage is ONE call with one request per table, every request carrying every distinct value.
     const exact = s.lookups.filter(batch => batch.some(r => r.values.length > 1))
-    assert.ok(exact.length >= 1 && exact.length <= 2, JSON.stringify(exact.map(b => b.length)))
+    assert.equal(exact.length, 1, JSON.stringify(exact.map(b => b.length)))
     const principal = exact[0]!
     assert.equal(principal.length, 15)
     assert.equal(new Set(principal.map(r => r.table)).size, 15)

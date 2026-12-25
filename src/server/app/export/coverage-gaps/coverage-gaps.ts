@@ -3,7 +3,7 @@
  *
  * Classifies real operational coverage gaps strictly from persisted run telemetry
  * (exchanges, events, endpoints, facts, coverage entries, open proof gaps, OOB subscriptions).
- * Gaps are NEVER fabricated or hidden: if authentication failed, a WAF blocked requests,
+ * Gaps are NEVER fabricated or hidden: if authentication failed, the broker throttled or opened a circuit,
  * prod_readonly refused mutations, OOB was unreachable, preconditions emptied a class queue,
  * hosts were skipped/quarantined, or discovered `(method, route, class)`
  * tuples went untested, the report states it plainly with exchange/event counts.
@@ -44,7 +44,6 @@ export interface CoverageGapEntry {
   summary: string
   exchangeIds: string[]
   eventIds: number[]
-  sampleStatuses?: number[]
 }
 
 export interface CoverageGapReport {
@@ -107,16 +106,6 @@ function detailText(detail: Record<string, unknown> | null | undefined, key: str
 }
 
 /**
- * Status / structured block classification (no vendor body or header vocabulary): `429 Too Many Requests` always, and
- * a `403` / `406` / `503` refusal that carries the standard `Retry-After` back-off header (RFC 9110 section 10.2.3).
- */
-function isWafBlockedExchange(status: number, respHeaders: Record<string, string>): boolean {
-  if (status === 429) return true
-  if (status !== 403 && status !== 406 && status !== 503) return false
-  return Object.keys(respHeaders).some(name => name.toLowerCase() === 'retry-after')
-}
-
-/**
  * Derive an honest, structured `CoverageGapReport` from real persisted run telemetry.
  * Every reported gap cites actual exchange IDs, event IDs, or discovered endpoint records.
  */
@@ -152,16 +141,11 @@ export function buildCoverageGapReport(
     return inScope(origin === 'run' ? null : origin) ? origin : null
   }
 
-  // 1-4. Per-origin operational gaps, classified from exchange statuses and structured event kinds only.
+  // 1-4. Per-origin operational gaps, classified from host-emitted structured event kinds only.
   const auth = createGapBuckets(secrets, zdr)
   const waf = createGapBuckets(secrets, zdr)
   const readonly = createGapBuckets(secrets, zdr)
   const oob = createGapBuckets(secrets, zdr)
-  for (const ex of runExchanges) {
-    const cite = { count: 1, exchangeId: ex.id, status: ex.status }
-    if (isWafBlockedExchange(ex.status, ex.respHeaders)) waf.note(ex.origin, { origin: ex.origin }, cite)
-    else if (ex.personaHandle && (ex.status === 401 || ex.status === 403)) auth.note(ex.origin, { origin: ex.origin }, cite)
-  }
   for (const ev of runEvents) {
     const bucket = gapEventBucketOf(ev.kind)
     const target = bucket === 'auth' ? auth
@@ -180,10 +164,9 @@ export function buildCoverageGapReport(
     oob.note(origin, { origin }, { count: 1, reason: row.finding.runtimeProofGap ?? undefined })
   }
   gaps.push(...auth.emit('auth_failed', (b, extra) =>
-    `Authentication failed or persona session rejected (${b.exchangeIds.length} exchange(s), `
-    + `${b.eventIds.length} event(s))${extra}.`))
+    `Authentication failed or persona session rejected (${b.eventIds.length} event(s))${extra}.`))
   gaps.push(...waf.emit('waf_blocked', b =>
-    `WAF or rate limiting blocked ${b.exchangeIds.length} exchange(s) (${b.eventIds.length} circuit/throttle event(s)); `
+    `WAF or rate limiting interrupted probing (${b.eventIds.length} circuit/throttle event(s)); `
     + 'affected routes could not be fully probed.'))
   gaps.push(...readonly.emit('prod_readonly_skipped', (b, extra) =>
     `State-changing probes skipped due to read-only environment policy (${b.count} refusal/skip record(s))${extra}.`))
@@ -222,23 +205,16 @@ export function buildCoverageGapReport(
   gaps.push(...precond.emit('precondition_unmet', (b, extra) =>
     `Precondition unmet (${b.scope.precondition}) skipped ${b.scope.vulnClass} on ${b.scope.route} (${b.count} item(s))${extra}.`))
 
-  // 6. host_skipped: structured host skip / origin quarantine events keyed per (origin, method, route, class).
+  // 6. host_skipped: broker tarpit quarantines, keyed per origin (a quarantine refuses every route and class).
   const hostSkipped = createGapBuckets(secrets, zdr)
   for (const ev of runEvents) {
-    if (ev.kind !== 'coverage.host_skipped' && ev.kind !== 'planner.origin_quarantined' && !ev.kind.endsWith('.host_skipped')) continue
+    if (ev.kind !== 'broker.origin_quarantined') continue
     const origin = eventOrigin(ev)
     if (!origin) continue
-    const norm = normalizeMethodAndRoute(ev.detail?.method, ev.detail?.route)
-    const vulnClass = detailText(ev.detail, 'vulnClass') ?? detailText(ev.detail, 'class') ?? 'all'
-    const why = detailText(ev.detail, 'reason')
-    hostSkipped.note(
-      `${origin}\0${norm.method}\0${norm.normalizedPath}\0${vulnClass}`,
-      { origin, method: norm.method, route: formatRouteLabel(norm.method, norm.route), vulnClass },
-      { count: 1, eventId: ev.id, reason: why ? `${why}: ${ev.message}` : ev.message },
-    )
+    hostSkipped.note(origin, { origin, route: '*', vulnClass: 'all' }, { count: 1, eventId: ev.id, reason: ev.message })
   }
   gaps.push(...hostSkipped.emit('host_skipped', (b, extra) =>
-    `Host skipped/quarantined for ${b.scope.vulnClass} on ${b.scope.route} (${b.count} event(s))${extra}.`))
+    `Host quarantined (${b.count} event(s))${extra}.`))
 
   // 7. uncovered_routes: keyed per (origin, method, route, class) — never marks a route covered
   //    across HTTP methods or untested sink classes after a single unrelated exchange.

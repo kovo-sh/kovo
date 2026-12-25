@@ -36,7 +36,7 @@ function extractHostnameServer(origin: string): string {
   try {
     return new URL(origin).hostname.toLowerCase().replace(/\.$/, '')
   } catch {
-    return origin.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '').toLowerCase().replace(/\.$/, '')
+    return ''
   }
 }
 
@@ -118,9 +118,7 @@ export function computeServerScopeRanking(
   },
   includeSubdomainOrigins: readonly string[],
   deps: ScopeRankingDeps,
-  maxAutoSelect = 30,
 ): ServerScopeRanking {
-  const cap = Math.max(1, Math.min(Math.floor(maxAutoSelect), 30))
   const isBulkDnsImport = (c: { source?: string; dnsSource?: unknown }): boolean =>
     Boolean(c.dnsSource) && !isDiscoveredSubdomainSource(c.source)
 
@@ -215,16 +213,6 @@ export function computeServerScopeRanking(
       return false
     }
 
-    const pickRanked = (
-      list: typeof effectiveRun.candidates,
-      limit: number,
-    ): string[] => {
-      if (limit <= 0) return []
-      if (list.length <= limit) return list.map(c => c.id)
-      const chosen = new Set(deps.rankScopeAssets(list, seedOriginsForRank, { maxAssets: limit }).map(r => r.asset.id))
-      return list.filter(c => chosen.has(c.id)).map(c => c.id)
-    }
-
     const pinnedSet = new Set(pinnedIds)
     if (projectDefaultScope.length > 0) {
       const savedIds = withPinned([])
@@ -233,8 +221,7 @@ export function computeServerScopeRanking(
       const extraSubs = effectiveRun.candidates.filter(
         a => !savedSet.has(a.id) && !a.thirdParty && isDiscoveredSubdomainSource(a.source) && matchesAnchoredParent(a.origin),
       )
-      const remaining = Math.max(0, cap - savedIds.length)
-      return { ranked: rankedAll, selectedIds: withPinned(pickRanked(extraSubs, remaining)) }
+      return { ranked: rankedAll, selectedIds: withPinned(extraSubs.map(c => c.id)) }
     }
 
     const eligible = effectiveRun.candidates.filter(a => {
@@ -247,7 +234,7 @@ export function computeServerScopeRanking(
       }
       return true
     })
-    return { ranked: rankedAll, selectedIds: withPinned(pickRanked(eligible, cap - pinnedIds.length)) }
+    return { ranked: rankedAll, selectedIds: withPinned(eligible.map(c => c.id)) }
   }
 
   const recommended = computeFor(run, project.defaultScope, includeSubdomainOrigins)

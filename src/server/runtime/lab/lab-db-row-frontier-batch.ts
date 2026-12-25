@@ -39,16 +39,14 @@ export interface Located {
 }
 
 /** Each present located row's live custody, the union of their grant frontiers, and each owned row's proof. */
-export type Classified =
-  | {
-      readonly kind: 'classified'
-      readonly custody: readonly (RowOwnerCustody | null)[]
-      readonly links: readonly DbRowObservation[]
-      readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
-      /** Every walk's uncovered tables (`FrontierClassification.omitted`), deduplicated and sorted. */
-      readonly omitted: readonly DbOmittedTable[]
-    }
-  | { readonly kind: 'truncated'; readonly cause: 'cell_ceiling' }
+export type Classified = {
+  readonly kind: 'classified'
+  readonly custody: readonly (RowOwnerCustody | null)[]
+  readonly links: readonly DbRowObservation[]
+  readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
+  /** Every walk's uncovered tables (`FrontierClassification.omitted`), deduplicated and sorted. */
+  readonly omitted: readonly DbOmittedTable[]
+}
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const selectKey = (r: DbRowSelect): string =>
@@ -203,7 +201,6 @@ export async function classifyLocated(
     if (s.status === 'rejected') throw s.reason
     const c = s.value
     if (c === null) continue
-    if (c.kind === 'truncated') return c
     custody[at] = c.custody.owner
     omitted.push(...c.omitted)
     if (c.custody.kind === 'owned') ownerProofs.set(rowKey(located[at]!.target), c.custody.proof)

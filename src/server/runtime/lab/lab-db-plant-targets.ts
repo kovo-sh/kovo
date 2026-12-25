@@ -8,19 +8,17 @@
  *     closure check (never a pre-existing row). Each table is planted at most once per anchor, so the waves end when
  *     the anchor's declared FK descendants are exhausted; a refused row seeds nothing.
  * Root anchors never plant into (nor below) a table holding an FK to, or being, a holder's identity table: those rows
- * belong to one persona, not to the whole tenant. No anchor ever plants into a persona-attested identity table
- * (`attestedIdentityTables`: a table whose own rows hold a persona's attested login value, e.g. a per-account address
- * table): a blind row there is a second login facet the app's own auth path reads and may fail to parse.
+ * belong to one persona, not to the whole tenant.
  */
 import type {
   DbInsertRequest,
-  DbKeyLookup,
   DbPlant,
   DbPlantOutcome,
   DbRowRef,
   DbSchemaGraph,
   DbTableSchema,
 } from './db-plant.ts'
+import { columnRefusal } from './db-plant-insert.ts'
 import type { PlantedFkEdge } from '../../../domain/persona.ts'
 import type { IdentityOutcome } from './lab-db-plant-identity.ts'
 import type {
@@ -36,8 +34,6 @@ type PlantedRowBase = Omit<Extract<PlantedRowSummary, { status: 'planted' }>, 's
 interface TargetAnchor {
   readonly row: DbRowRef
   readonly skip: ReadonlySet<string>
-  /** Persona-attested identity tables: never a target of any wave (their FK children still are). */
-  readonly attested: ReadonlySet<string>
   /** Tables already targeted under this anchor (any wave): each is planted at most once. */
   readonly visited: Set<string>
 }
@@ -64,14 +60,11 @@ export interface OwnedAttempt {
 const singlePk = (t: DbTableSchema | undefined): string | null =>
   t !== undefined && t.primaryKey.length === 1 ? t.primaryKey[0]! : null
 
-/** Plantable cell of `t`: a text, non-key column; unbounded first, then the longest declared length. */
-function plantColumn(t: DbTableSchema): string | null {
-  const keys = new Set([...t.primaryKey, ...t.foreignKeys.map(f => f.column)])
-  const cols = [...t.columns].filter(([name, c]) => c.valueClass === 'text' && !keys.has(name))
-  const rank = (len: number | null): number => (len === null ? Number.POSITIVE_INFINITY : len)
-  cols.sort(([, a], [, b]) => rank(b.maxLength) - rank(a.maxLength))
-  return cols[0]?.[0] ?? null
-}
+/** Plantable cell of `t`: its first declared text column the insert admits (non-key, wide enough for a canary). */
+const plantColumn = (graph: DbSchemaGraph, table: string, t: DbTableSchema): string | null =>
+  [...t.columns].find(
+    ([name, c]) => c.valueClass === 'text' && columnRefusal(graph, table, name) === null,
+  )?.[0] ?? null
 
 /**
  * The FK edges of `t` to `owner`'s table: `insertOwned` copies the owner row's referenced value into every one of
@@ -101,9 +94,8 @@ function childTargets(
   const targets: OwnedTarget[] = []
   for (const [table, t] of [...graph.tables].sort(([a], [b]) => a.localeCompare(b))) {
     const pkCol = singlePk(t)
-    const col = plantColumn(t)
+    const col = plantColumn(graph, table, t)
     if (table === anchor.row.table || anchor.visited.has(table) || anchor.skip.has(table)) continue
-    if (anchor.attested.has(table)) continue
     if (pkCol === null || col === null) continue
     if (!t.foreignKeys.some(f => f.refTable === owner.table)) continue
     if (t.foreignKeys.some(f => anchor.skip.has(f.refTable))) continue
@@ -133,7 +125,6 @@ export function anchorTargets(
   graph: DbSchemaGraph,
   identities: ReadonlyMap<LabPlantPersona, Extract<IdentityOutcome, { kind: 'row' }>>,
   identityRefusals: LabPlantIdentityRefusal[],
-  attested: ReadonlySet<string>,
 ): OwnedTarget[] {
   const holders = new Map<string, { identity: DbRowRef; personas: LabPlantPersona[] }>()
   for (const [persona, { row: identity }] of identities) {
@@ -152,7 +143,7 @@ export function anchorTargets(
         identityRefusals.push({ persona: p.handle, reason: 'identity_shared', shared })
       continue
     }
-    const anchor = { row: identity, skip: new Set<string>(), attested, visited: new Set<string>() }
+    const anchor = { row: identity, skip: new Set<string>(), visited: new Set<string>() }
     targets.push(...childTargets(graph, group, anchor, identity, 1))
     for (const p of group)
       for (const root of identities.get(p)!.tenantRoots) {
@@ -164,7 +155,7 @@ export function anchorTargets(
   }
   for (const { root, personas: group } of rooted.values()) {
     const skip = new Set(group.map(p => identities.get(p)!.row.table))
-    const anchor = { row: root, skip, attested, visited: new Set<string>() }
+    const anchor = { row: root, skip, visited: new Set<string>() }
     targets.push(...childTargets(graph, group, anchor, root, 1))
   }
   return targets
@@ -200,77 +191,4 @@ export async function plantOwnedWaves(
     wave = next
   }
   return attempts
-}
-
-/**
- * Every table a target wave under an anchor in `anchorTables` could ever enter: a single-primary-key table with a
- * plantable cell and a declared FK to an anchor's table or to another such table (FK-reachable). A superset of every
- * `childTargets` pick (skip / visited / attested pruning only removes tables), from the declared schema alone.
- */
-export function plantableTables(
-  graph: DbSchemaGraph,
-  anchorTables: ReadonlySet<string>,
-): Set<string> {
-  const plantable = [...graph.tables].filter(
-    ([, t]) => singlePk(t) !== null && plantColumn(t) !== null && t.foreignKeys.length > 0,
-  )
-  const reached = new Set<string>()
-  const owners = new Set(anchorTables)
-  for (let grew = true; grew;) {
-    grew = false
-    for (const [table, t] of plantable)
-      if (!reached.has(table) && t.foreignKeys.some(f => owners.has(f.refTable))) {
-        reached.add(table)
-        owners.add(table)
-        grew = true
-      }
-  }
-  return reached
-}
-
-/**
- * Persona-attested identity tables among `candidates` (`plantableTables`: tables outside it are never a target, so
- * their attestation cannot change a plant): every candidate one of whose rows holds a persona's attested identity value
- * (login email, verified principal id; never the operator-chosen handle) as the whole, binary-exact value of a text
- * cell. ONE lookup per candidate table carries every value (one table scan each), all in ONE batched read. Schema- and
- * sample-only (never a table or column name): such a row is the persona's own login / auth state, so a blind plant row
- * beside it is a facet the app's auth path may choke on.
- */
-export async function attestedIdentityTables(
-  plant: DbPlant,
-  graph: DbSchemaGraph,
-  personas: readonly LabPlantPersona[],
-  candidates: ReadonlySet<string>,
-  signal: AbortSignal,
-): Promise<Set<string>> {
-  const [first, ...rest] = new Set(
-    personas.flatMap(p =>
-      p.identities.flatMap(v =>
-        typeof v === 'string' && v.trim().length > 0 && v.trim() !== p.handle.trim()
-          ? [v.trim()]
-          : [],
-      ),
-    ),
-  )
-  if (first === undefined) return new Set()
-  const values: DbKeyLookup['values'] = [first, ...rest]
-  const reqs: DbKeyLookup[] = []
-  for (const table of [...candidates].sort()) {
-    const t = graph.tables.get(table)
-    const pk = singlePk(t)
-    if (t === undefined || pk === null) continue
-    const columns = [...t.columns]
-      .filter(([n, c]) => n !== pk && c.valueClass === 'text')
-      .map(([n]) => n)
-    if (columns.length > 0) reqs.push({ table, columns, values })
-  }
-  const found = reqs.length === 0 ? [] : await plant.lookupKeys(reqs, signal)
-  const tables = new Set<string>()
-  for (const [at, req] of reqs.entries()) {
-    const outcome = found[at]
-    if (outcome === undefined || outcome.kind === 'refused')
-      throw new Error(`lab db plant: ${req.table} attested-identity lookup refused`)
-    if (outcome.keys.length > 0) tables.add(req.table)
-  }
-  return tables
 }

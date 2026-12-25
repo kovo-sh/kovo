@@ -223,10 +223,10 @@ export const plantedPersonasOf = (core: ProveHostCore) =>
   )
 
 /**
- * Every authenticated round persona as a lab persona. Its identities are its handle plus the exact values the host
+ * Every authenticated round persona as a lab persona. Its identities are the exact values the host
  * attested for it on the run fact log's prober identity port (vault login identifier, credential `sub`;
  * `fact-log-prober-identity.ts`), so a DB that keys principals by email or subject resolves the party live instead of
- * leaving it `unresolvedParties` (no attested value: the handle alone, fail closed downstream).
+ * leaving it `unresolvedParties` (no attested value: no identity, fail closed downstream; the operator's handle never names a row).
  */
 export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
   const port = proberIdentityPortOf(evidenceFactLog(core.evidence))
@@ -243,7 +243,7 @@ export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
           {
             handle: p.id,
             tenant: p.tenant,
-            identities: [...new Set([p.id, ...attested(p.id)])],
+            identities: [...new Set(attested(p.id))],
           },
         ]
       : [],

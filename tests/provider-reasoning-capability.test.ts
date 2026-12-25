@@ -10,7 +10,6 @@ import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-setti
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
 import {
   isReasoningUnsupported,
-  isUnsupportedReasoningParam400,
   reasoningUnsupportedRetryBody,
   stripReasoningParams,
   withReasoningCapability,
@@ -147,14 +146,7 @@ test('chat-completions: unsupported reasoning_effort is stripped and retried onc
   assert.equal(isReasoningUnsupported(profile), true)
 })
 
-test('pure helpers: detector, stripper, and protocol scoping', () => {
-  assert.equal(isUnsupportedReasoningParam400(AZURE_400), true)
-  assert.equal(isUnsupportedReasoningParam400(CHAT_400), true)
-  assert.equal(isUnsupportedReasoningParam400('{"error":{"message":"Unrecognized request argument supplied: reasoning"}}'), true)
-  assert.equal(isUnsupportedReasoningParam400('{"error":{"message":"Invalid value for reasoning.effort: expected one of low, medium, high"}}'), false)
-  assert.equal(isUnsupportedReasoningParam400('{"error":{"message":"context_length_exceeded"}}'), false)
-  assert.equal(isUnsupportedReasoningParam400(''), false)
-
+test('pure helpers: stripper, and protocol scoping', () => {
   const body = JSON.stringify({ model: 'm', input: [{ role: 'user', content: 'reasoning is great' }], reasoning: { effort: 'medium', summary: 'auto' }, include: ['reasoning.encrypted_content'], stream: true })
   const stripped = JSON.parse(stripReasoningParams(body)!) as Record<string, unknown>
   assert.deepEqual(stripped, { model: 'm', input: [{ role: 'user', content: 'reasoning is great' }], stream: true })
@@ -169,6 +161,14 @@ test('pure helpers: detector, stripper, and protocol scoping', () => {
   const responsesSettings = { endpoint: 'https://helper.example.invalid/v1/', model: 'm', protocol: 'responses' as const }
   assert.equal(reasoningUnsupportedRetryBody(responsesSettings, body, 500, AZURE_400), null, 'only HTTP 400 qualifies')
   assert.equal(withReasoningCapability(responsesSettings, body), body, 'unknown pair is untouched')
+  for (const prose of [
+    '{"error":{"message":"Unrecognized request argument supplied: reasoning"}}',
+    '{"error":{"message":"Invalid value for reasoning.effort: expected one of low, medium, high"}}',
+    '{"error":{"message":"context_length_exceeded"}}',
+    'reasoning is not supported',
+    '',
+  ])
+    assert.equal(reasoningUnsupportedRetryBody(responsesSettings, body, 400, prose), null, `prose never strips: ${prose}`)
   assert.notEqual(reasoningUnsupportedRetryBody(responsesSettings, body, 400, AZURE_400), null)
   assert.equal(isReasoningUnsupported({ ...responsesSettings, endpoint: 'https://HELPER.example.invalid/v1' }), true, 'endpoint key is normalized')
   assert.equal(JSON.parse(withReasoningCapability(responsesSettings, body)).reasoning, undefined)

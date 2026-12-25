@@ -301,6 +301,69 @@ test('a request never matches its own response, and a later response does not mi
   assert.deepEqual(links, [])
 })
 
+/** A sign-in answering `setCookie`, then one app request sending `cookie`. */
+const cookieSignIn = (
+  setCookie: string | readonly string[],
+  cookie: string,
+): CapturedExchange[] => [
+  {
+    method: 'POST',
+    url: `${APP}/api/session`,
+    requestHeaders: {},
+    status: 200,
+    responseHeaders: { 'set-cookie': setCookie },
+  },
+  {
+    method: 'GET',
+    url: `${APP}/api/me`,
+    requestHeaders: { cookie },
+    status: 200,
+    responseHeaders: {},
+  },
+]
+const PREF_COOKIE = 'pref=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/'
+const SID_COOKIE = `sid=${SESSION_ID}; Expires=Thu, 22 Oct 2026 07:28:00 GMT; HttpOnly; Path=/`
+
+test('a comma-folded Set-Cookie with Expires dates mints every cookie, as the unfolded lines do', () => {
+  const sent = `pref=1; sid=${SESSION_ID}`
+  for (const setCookie of [
+    `${PREF_COOKIE}, ${SID_COOKIE}`,
+    `${PREF_COOKIE}\n${SID_COOKIE}`,
+    [PREF_COOKIE, SID_COOKIE],
+    [`${PREF_COOKIE}, ${SID_COOKIE}`],
+  ]) {
+    const exchanges = cookieSignIn(setCookie, sent)
+    const { links } = traceCredentialProvenance(exchanges)
+    assert.deepEqual(
+      links.map(({ sink, source, value }) => ({ sink, source, value })),
+      [
+        {
+          sink: { kind: 'cookie', cookieName: 'sid' },
+          source: { kind: 'set_cookie', cookieName: 'sid' },
+          value: SESSION_ID,
+        },
+      ],
+    )
+    const manifest = captureCustodyManifest({ exchanges, nowMs, onEvent: () => {} })
+    assert.deepEqual(manifest.refreshTuples, [
+      { origin: APP, method: 'POST', path: '/api/session' },
+    ])
+  }
+})
+
+test('clean twin: folded Set-Cookie text never mints a credential the response did not set as a cookie', () => {
+  // The app request carries a value this response only shows inside an attribute, or never issued at all.
+  for (const setCookie of [
+    `${PREF_COOKIE}, theme=dark; Path=/${SESSION_ID}`,
+    `${PREF_COOKIE}, sid=${SESSION_ID}x; HttpOnly`,
+  ]) {
+    const exchanges = cookieSignIn(setCookie, `pref=1; sid=${SESSION_ID}`)
+    assert.deepEqual(traceCredentialProvenance(exchanges).links, [])
+    const manifest = captureCustodyManifest({ exchanges, nowMs, onEvent: () => {} })
+    assert.deepEqual(manifest.refreshTuples, [])
+  }
+})
+
 // ---------------------------------------------------------------------------
 // 3. JWT `exp` refresh scheduling
 // ---------------------------------------------------------------------------

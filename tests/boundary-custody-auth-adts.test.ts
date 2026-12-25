@@ -9,7 +9,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { credentialOriginHeaders } from '../src/server/boundary/auth/auth-credential-codec.ts'
+import {
+  cookieCodec,
+  credentialOriginHeaders,
+  promoteFlatSessionBundle,
+} from '../src/server/boundary/auth/auth-credential-codec.ts'
 import { selectWireTruthCredential } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   normalizePersonaRoutingHeaders,
@@ -19,6 +23,7 @@ import {
 import {
   custodyHeaderMap,
   frameForSessionOrigin,
+  normalizePersonaBundle,
   originMatchesAttachment,
   sanitizeHeaders,
   type CustodyHeaderMap,
@@ -215,4 +220,48 @@ test('wire-truth credential picks carry the token only, never a copy of the obse
     kind: 'access',
   })
   for (const pick of picks.values()) assert.equal('headers' in pick, false)
+})
+
+test('a flat Cookie header keeps long values and bracketed names whole through to the frame', () => {
+  const token = 'tok-'.padEnd(5_000, 'x')
+  const value = `app[session]=${token}; theme=dark`
+  const bundle = promoteFlatSessionBundle(
+    { headerType: 'cookie', value, adapterUsed: 'imported' },
+    [APP],
+  )!
+  assert.deepEqual(
+    normalizePersonaBundle(bundle)?.cookies?.map(c => [c.name, c.value]),
+    [
+      ['app[session]', token],
+      ['theme', 'dark'],
+    ],
+  )
+  const session: MintedPersonaSession = { headerType: 'cookie', value, adapterUsed: 'test', bundle }
+  assert.equal(frameForSessionOrigin(session, [APP], APP)?.headers.Cookie, value)
+})
+
+test('off-grammar cookies are refused and an oversized value is dropped by name, never cut', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const header = 'bad name=1; b\u0001d=1; ok=1; split=a\r\nb; nul=a\0b'
+  assert.deepEqual(
+    cookieCodec.parseCookieHeader(header, APP).map(c => c.name),
+    ['ok'],
+  )
+  const cookie = (name: string, value: string) => ({
+    name,
+    value,
+    domain: 'app.custody.example',
+    path: '/',
+  })
+  const refused = [cookie('a;b', '1'), cookie('a=b', '1'), cookie('', '1'), cookie('v', '1; x=2')]
+  assert.equal(normalizePersonaBundle({ cookies: refused }), undefined)
+  assert.equal(warn.mock.callCount(), 0)
+  const big = 's'.repeat(8_193)
+  assert.deepEqual(
+    cookieCodec.parseCookieHeader(`sid=${big}; ok=1`, APP).map(c => c.name),
+    ['ok'],
+  )
+  const message = String(warn.mock.calls[0]?.arguments[0])
+  assert.match(message, /custody\.cookie\.oversized.*"sid"/)
+  assert.ok(!message.includes('sss'), 'the warning never carries the value')
 })

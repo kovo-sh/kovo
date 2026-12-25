@@ -17,6 +17,7 @@ import {
   isAuthCarrierNamespace,
   matchAuthWireSink,
   type AuthCustodyRoute,
+  type AuthWireRequest,
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
@@ -322,9 +323,16 @@ function firstHeaderValue(
   return typeof value === 'string' ? value : value?.[0]
 }
 
+/** The captured request as wire-grammar input; a body the recorder did not keep stays `null` (no form grammar). */
+function authWireRequestOf(exchange: CapturedExchange): AuthWireRequest {
+  const { method, url, requestHeaders, requestBody: text } = exchange
+  const contentType = headerCI(requestHeaders, 'content-type')
+  return { method, url, body: text === undefined ? null : { contentType, text } }
+}
+
 /** The request went to an IdP: an RFC 6749 authorization request or a SAML `SAMLRequest` (not the SP-bound reply). */
-function isIdpBoundRequest(method: string, url: string): boolean {
-  const sink = matchAuthWireSink({ method, url, body: null })
+function isIdpBoundRequest(request: AuthWireRequest): boolean {
+  const sink = matchAuthWireSink(request)
   return (
     sink?.kind === 'oauth2_authorization_request' ||
     (sink?.kind === 'saml2_message' && sink.message === 'request')
@@ -371,12 +379,13 @@ export function deriveObservedAuthCustodyFacts(params: {
     if (!URL.canParse(exchange.url)) continue
     const url = new URL(exchange.url)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') continue
-    if (isIdpBoundRequest(exchange.method, exchange.url)) idpOrigins.add(url.origin)
+    if (isIdpBoundRequest(authWireRequestOf(exchange))) idpOrigins.add(url.origin)
     const status = exchange.status ?? 0
     const location = firstHeaderValue(exchange.responseHeaders, 'location')
     if (status >= 300 && status < 400 && location && URL.canParse(location, url)) {
       const target = new URL(location, url)
-      if (isIdpBoundRequest('GET', target.href)) idpOrigins.add(target.origin)
+      if (isIdpBoundRequest({ method: 'GET', url: target.href, body: null }))
+        idpOrigins.add(target.origin)
     }
     const credentialed = Object.keys(exchange.requestHeaders).some(name =>
       isCarrierHeader(name.toLowerCase()),

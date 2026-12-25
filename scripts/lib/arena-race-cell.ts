@@ -303,8 +303,6 @@ export interface ArenaRunCellInput {
   readonly secrets: readonly NamedSecret[]
   readonly seedTemplates: readonly RuntimeWireTemplate[]
   readonly repoDir: string | null
-  /** The cell's `ghsa-variant-leads.json` (`--variant-leads`); null = unassisted (any ambient path is cleared). */
-  readonly variantLeadsPath: string | null
   /** The cell's Store data dir (holds `agent-sessions/`); removed after the cell unless persisted. */
   readonly cellDir: { readonly dir: string; readonly persisted: boolean }
   /** Live / record cells copy this data dir's enabled model profiles; `null` binds no live LLM. */
@@ -442,13 +440,11 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
       const iso = prepareIsolatedDataDir({ sourceDataDir: llmSource, targetDir: input.cellDir.dir })
       teardown.unshift(['credentials env', acquireCredentialsDirEnv(iso.credentialsDir)])
     }
-    // Arena targets are warm-farm labs (`--target-urls`): the cell's broker admits them as `local-lab`. The cell's
-    // `/surface/` projection reads its own leads file; an unassisted cell clears any ambient leads path.
+    // Arena targets are warm-farm labs (`--target-urls`): the cell's broker admits them as `local-lab`.
     teardown.unshift([
       'cell env',
       scopedEnv({
         KOVO_ALLOW_LOCAL_LAB: '1',
-        KOVO_VARIANT_LEADS_PATH: input.variantLeadsPath ?? undefined,
       }),
     ])
     const storage = new Store(input.cellDir.dir)
@@ -538,7 +534,6 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
         ? {
             templates: runResult.surface.projection.templatesProjected,
             roleDenialPairs: runResult.surface.projection.roleDenialPairs,
-            variantLeads: runResult.surface.projection.variantLeads, // null = unassisted cell
           }
         : null
     const head = `${cellId}: llm=${llmModel} personas=${input.personas.length}`
