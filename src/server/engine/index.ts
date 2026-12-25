@@ -12,6 +12,7 @@ import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/k
 import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
+import type { Phase0ServedDocument } from './coding-swarm/phase0-served-spec-rows.ts'
 import type { PersistHostConfirmedReceipt } from './coding-swarm/seam-host-receipt.ts'
 import type { SeedManifest } from './coding-swarm/shared-plane-surface.ts'
 import type { OpenapiRouteRow } from './coding-swarm/seam-surface.ts'
@@ -130,8 +131,8 @@ export interface V9Option7ExecutionSeam {
     readonly seedManifest?: SeedManifest | null
     /** The project's stored OpenAPI references (`projectSpecOpenapiRowsOf`) + Phase-0 served specs; absent => none. */
     readonly runtimeSpecRows?: readonly OpenapiRouteRow[]
-    /** Body digests of the Phase-0 served specs of the target among those rows; absent => none. */
-    readonly phase0SpecDigests?: readonly string[]
+    /** The target's Phase-0 served specs among those rows (body digest, mount); absent => none. */
+    readonly phase0SpecDocuments?: readonly Phase0ServedDocument[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>

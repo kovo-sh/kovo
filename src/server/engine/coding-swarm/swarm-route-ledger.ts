@@ -42,6 +42,8 @@ import { liveExemplarOf, liveRoutesOf } from './route-live.ts'
 import { admitRoute, declaredOpOf } from './route-provenance.ts'
 import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
+import { joinOpenApiBasePrefix } from '../../discovery/graph/world-graph-openapi.ts'
+import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { hopTemplateOf, transportOf } from './route-ledger-operation.ts'
@@ -104,6 +106,7 @@ export class SwarmRouteLedger {
       target: o.target,
       wireOrigins,
       digests: new Set(),
+      mounts: new Set(),
       counter: o.counter,
     }
     this.counter = o.counter
@@ -131,10 +134,23 @@ export class SwarmRouteLedger {
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
-  /** Seed `discovered` with routes a worker read in the source (raw telemetry only, spelled as the source spells them). */
+  /** Seed `discovered` with routes a worker read in the source (raw telemetry only), under the served mount (`sourceOpOf`). */
   declareSource(rows: readonly NamedRoute[]): void {
-    for (const r of rows) admitRoute(this.discovered, declaredOpOf(r), 'source_attested')
+    for (const r of rows) admitRoute(this.discovered, this.sourceOpOf(r), 'source_attested')
     this.counter('route_ledger.source_routes_registered', rows.length)
+  }
+
+  /**
+   * A source route under the one base path the target's served specs declare (`servers[0].url` / `basePath`). It stays as
+   * the source spells it with no served spec, with specs naming different mounts, or when that spelling is already
+   * discovered or answered live.
+   */
+  private sourceOpOf(r: NamedRoute): string {
+    const op = declaredOpOf(r)
+    const [mount, ...others] = this.servedSpecs.mounts
+    if (mount === undefined || others.length > 0 || this.discovered.has(op)) return op
+    if (liveRoutesOf(this.routes).some(l => l.op === op)) return op
+    return declaredOpOf({ ...r, pathTemplate: joinOpenApiBasePrefix(mount, r.pathTemplate) })
   }
 
   /**
@@ -147,9 +163,12 @@ export class SwarmRouteLedger {
     this.admitServedOps(servedSpecOpsOf(f, this.servedSpecs), f.plane)
   }
 
-  /** Mark the bodies Phase-0 already published as folded: a worker re-reading one adds no rows. */
-  seedServedSpecDigests(phase0Digests: readonly string[]): void {
-    for (const digest of phase0Digests) this.servedSpecs.digests.add(digest)
+  /** Mark the documents Phase-0 already published as folded (a worker re-reading one adds no rows) and keep their mounts. */
+  seedServedSpecDocuments(documents: readonly Phase0ServedDocument[]): void {
+    for (const { bodyDigest, mount } of documents) {
+      this.servedSpecs.digests.add(bodyDigest)
+      if (mount !== null) this.servedSpecs.mounts.add(mount)
+    }
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */

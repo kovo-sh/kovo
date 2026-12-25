@@ -13,6 +13,7 @@ import {
 import { isAttachableOrigin } from '../../runtime/lab/target-log-reader.ts'
 import { readHostAvailMemBytes } from '../../runtime/sandbox/worker-backend-docker.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 
 export interface SwarmHostFacts {
   /**
@@ -22,15 +23,15 @@ export interface SwarmHostFacts {
   vaultSecrets(): readonly NamedSecret[]
   /** The host's `MemAvailable` right now and what the run's warm lab standbys are about to take of it. */
   hostMemory(): HostMemoryHeadroom
-  /** Body digests of the target's served specs Phase-0 already published (`phase0ServedSpecsOf`; `[]`: none). */
-  readonly phase0SpecDigests: readonly string[]
+  /** The target's served specs (body digest, mount) Phase-0 already published (`phase0ServedSpecsOf`; `[]`: none). */
+  readonly phase0SpecDocuments: readonly Phase0ServedDocument[]
 }
 
 /** The seam members the host facts read. */
 type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse'> & {
   readonly swarmRuntime?: Pick<
     NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
-    'personas' | 'phase0SpecDigests'
+    'personas' | 'phase0SpecDocuments'
   >
 }
 
@@ -58,6 +59,6 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
       }),
     ],
     hostMemory: () => ({ memAvailableBytes: readHostAvailMemBytes(), standbyReserveBytes }),
-    phase0SpecDigests: seam.swarmRuntime?.phase0SpecDigests ?? [],
+    phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
   }
 }

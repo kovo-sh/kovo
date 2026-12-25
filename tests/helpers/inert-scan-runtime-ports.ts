@@ -38,7 +38,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'transcript'
   | 'vaultSecrets'
   | 'hostMemory'
-  | 'phase0SpecDigests'
+  | 'phase0SpecDocuments'
 > {
   const unused = (op: string): never => {
     throw new Error(`inert test coverage ledger: ${op} is not supported`)
@@ -54,7 +54,7 @@ export function inertScanRuntimePorts(): Pick<
     hopTap: { subscribe: () => () => {} },
     vaultSecrets: () => [],
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
-    phase0SpecDigests: [],
+    phase0SpecDocuments: [],
     transcript: { recordTurn: () => {}, flush: async () => {} },
   }
 }

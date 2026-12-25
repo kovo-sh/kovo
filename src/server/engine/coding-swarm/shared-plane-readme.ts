@@ -151,7 +151,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S('route-coverage.json'),
     writer:
       'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate). ' +
-      'discoveredRoutes keep the spelling of their spec or source; liveRoutes shows the paths the deployment answers on',
+      'discoveredRoutes keep the spelling of their spec or source (a source route registered once a served spec names ' +
+      'one base path is listed under it); liveRoutes shows the paths the deployment answers on',
     schema:
       '{liveRoutes: [{op, statuses, liveExemplar}], sentRoutes: [{op, sightings: [{persona, status, ' +
       "locationTemplate}]}], discoveredRoutes: [{op, origin: 'declared_spec'|'served_spec'|'wire_index'|" +
