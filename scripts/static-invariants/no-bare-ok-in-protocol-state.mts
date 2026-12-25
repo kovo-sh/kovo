@@ -86,7 +86,7 @@ const [RANGE_LOW, RANGE_HIGH] = [199, 300] as const
 /** Lateral tier: the exact 2xx range bounds (a `length >= 256` walk cap is no status read). */
 const STATUS_BOUNDS: ReadonlySet<number> = new Set([RANGE_LOW, 200, 299, RANGE_HIGH])
 /** The typed whole-request credit readers that opt a file in; their declaration home (the `207` / `208` set) is exempt. */
-const WHOLE_OK_HOME = 'src/server/kernel/support/typed-outcome.ts'
+const WHOLE_OK_HOME = 'src/server/protocol/wire-outcome.ts'
 const WHOLE_OK_READERS: ReadonlySet<string> = new Set(['isWholeOkStatus', 'outcomeIsWholeOk'])
 
 const inScope = (rel: string): boolean =>

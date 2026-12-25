@@ -38,11 +38,9 @@ const TRANSPORT_SERVED_READERS: ReadonlySet<string> = new Set([
 /** Modules declaring a per-transport served reader (their own definitions and internal calls are no copy). */
 const DEFINITIONS: ReadonlySet<string> = new Set([`${KERNEL}/support/principal-planes.ts`])
 /**
- * Legacy callers (shrink-only): the typed fold's REST `servedRefusal` reading and two served-data credit reads that
- * predate the primitive. Never add an entry; delete one once its file asks `servedBesideRefusal`.
+ * Legacy callers (shrink-only): two served-data credit reads that predate the primitive. Never add an entry; delete one once its file asks `servedBesideRefusal`.
  */
 const LEGACY_CALLERS: ReadonlySet<string> = new Set([
-  `${KERNEL}/support/typed-outcome.ts`,
   `${KERNEL}/support/clean-wire-refusal.ts`,
   `${KERNEL}/support/tenancy-visibility-defaults.ts`,
 ])
