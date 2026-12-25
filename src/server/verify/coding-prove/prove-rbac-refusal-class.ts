@@ -119,12 +119,14 @@ const sessionLiveAfter = (
  * Whether the decisive probe's answer shows the target deciding this actor's access, for a kernel that rejects every
  * non-ok probe under one code (tenancy). A `403`, a hidden object (`404` / `410`, writes included: another tenant's
  * object is hidden from both), and a `401` whose credential is served a later read are decisions; any other `4xx` /
- * `5xx` is none. A `2xx` / `3xx` answer is left to the kernel's own reading of it.
+ * `5xx` is none, and neither is a login bounce (the session is gone). Any other `2xx` / `3xx` answer is left to the
+ * kernel's own reading of it.
  */
 export function accessDecisionOf(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
 ): ProofDecisiveProbe['accessDecision'] {
+  if (isLoginBounce(probe)) return 'unobserved'
   const { status } = probe
   const observed =
     (status >= 200 && status < 400) ||
