@@ -1,0 +1,62 @@
+// The record of a booted lab (`<kovoHome>/labs/<project>.json`): the Kovo project it registered, its origin, how to
+// restart it and the ports forwarded to it.
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeFileDurable } from './durable-write.mjs'
+import { isProjectId } from './lab-register.mjs'
+
+/**
+ * @typedef {{ args: string[], override: string, service: string, network: string, alias: string, root: string,
+ *   composeFile: string }} LabRestoreSpec how to bring the booted lab back with `compose up -d` (engine-view compose
+ *   args + the alias override); `root`: the repo as the engine sees it and `composeFile`: the lab file's repo-relative
+ *   POSIX path, so a restore re-runs the boot policy on the current lab file (records without them restore nothing)
+ * @typedef {{ projectId: string, origin: string, restore: LabRestoreSpec | null, hostPorts: number[] }} LabRecord
+ *   `hostPorts`: the lab ports forwarded from host 127.0.0.1 on the Kovo VM (`recordLabHostPorts`); a fresh boot
+ *   clears them until its ports are published again
+ */
+
+const labsDir = home => join(home, 'labs')
+/** The record file of a lab. @param {string} home @param {string} project */
+export const recordPath = (home, project) => join(labsDir(home), `${project}.json`)
+
+const isStringArray = v => Array.isArray(v) && v.every(x => typeof x === 'string')
+
+/** @returns {LabRestoreSpec | null} */
+function parseRestore(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const { args, override, service, network, alias, root, composeFile } = raw
+  const strings = [override, service, network, alias, root, composeFile].every(v => typeof v === 'string' && v !== '')
+  return strings && isStringArray(args) ? { args, override, service, network, alias, root, composeFile } : null
+}
+
+/**
+ * The lab a previous boot registered (`<kovoHome>/labs/<project>.json`); `restore` is null for records written
+ * before Kovo recorded how to restart the lab.
+ * @param {string} home @param {string} project @returns {LabRecord | null}
+ */
+export function readLabRecord(home, project) {
+  const file = recordPath(home, project)
+  if (!existsSync(file)) return null
+  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  if (!isProjectId(parsed?.projectId)) return null
+  // An older record may spell a default port (`http://app:80`), which no browser origin does.
+  const origin = typeof parsed.origin === 'string' && URL.canParse(parsed.origin) ? new URL(parsed.origin).origin : ''
+  const ports = Array.isArray(parsed.hostPorts) ? parsed.hostPorts : []
+  const hostPorts = ports.filter(p => Number.isInteger(p) && p > 0 && p < 65536)
+  return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts }
+}
+
+/**
+ * Record the lab ports now forwarded from host 127.0.0.1, so a later liveness check reads a missing forward (e.g.
+ * after a reboot restarted the Kovo VM) as a down lab. No-op when the lab has no record.
+ * @param {string} home @param {string} project @param {number[]} hostPorts
+ */
+export function recordLabHostPorts(home, project, hostPorts) {
+  const record = readLabRecord(home, project)
+  if (record !== null) writeLabRecord(home, project, { ...record, hostPorts })
+}
+
+/** @param {string} home @param {string} project @param {LabRecord} record */
+export function writeLabRecord(home, project, record) {
+  writeFileDurable(recordPath(home, project), `${JSON.stringify(record, null, 2)}\n`, 0o600)
+}
