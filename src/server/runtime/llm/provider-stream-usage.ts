@@ -2,40 +2,6 @@ import type { ProviderSettings } from '../../../domain.ts'
 import { decodeSseDeltas } from './provider-stream-inbound.ts'
 import { fields } from './provider-stream-scrub.ts'
 
-export interface ChatCompletionsToolCallDelta {
-  index?: number
-  callId?: string
-  name?: string
-  argumentsDelta?: string
-}
-
-export function extractChatCompletionsToolCallDeltas(data: Record<string, unknown>): {
-  truncatedByLength: boolean
-  toolCalls: ChatCompletionsToolCallDelta[]
-} {
-  if (!Array.isArray(data.choices) || data.choices.length === 0) {
-    return { truncatedByLength: false, toolCalls: [] }
-  }
-  const choice = fields(data.choices[0])
-  if (!choice) return { truncatedByLength: false, toolCalls: [] }
-  const truncatedByLength = choice.finish_reason === 'length'
-  const delta = fields(choice.delta)
-  const toolCalls: ChatCompletionsToolCallDelta[] = []
-  if (delta && Array.isArray(delta.tool_calls)) {
-    for (const rawTc of delta.tool_calls) {
-      const tc = fields(rawTc)
-      if (!tc) continue
-      const fn = fields(tc.function)
-      const index = typeof tc.index === 'number' ? tc.index : undefined
-      const callId = typeof tc.id === 'string' && tc.id ? tc.id : undefined
-      const name = typeof fn?.name === 'string' && fn.name ? fn.name : undefined
-      const argumentsDelta = typeof fn?.arguments === 'string' ? fn.arguments : undefined
-      toolCalls.push({ index, callId, name, argumentsDelta })
-    }
-  }
-  return { truncatedByLength, toolCalls }
-}
-
 function readFiniteNonNegativeNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
   if (typeof value === 'string' && value.trim()) {

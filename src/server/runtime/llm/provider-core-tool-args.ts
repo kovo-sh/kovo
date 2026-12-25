@@ -3,7 +3,7 @@
  * malformed arguments with `argumentsError` instead of silently erasing them to `{}`.
  */
 import type { ProviderStreams } from '@earendil-works/pi-ai'
-import { extractChatCompletionsToolCallDeltas } from './provider-stream.ts'
+import { fields, type Fields } from './provider-stream-scrub.ts'
 
 /** Factual prefix of every `toolCall.argumentsError` this module stamps (instead of silently erasing args to `{}`). */
 export const TOOL_CALL_ARGS_ERROR_PREFIX = 'Tool call arguments are not a valid JSON object'
@@ -30,6 +30,11 @@ interface TrackedToolCallSlot {
   itemDoneText?: string
 }
 
+const nonEmptyText = (value: unknown): string | undefined =>
+  typeof value === 'string' && value ? value : undefined
+const numeric = (value: unknown): number | undefined =>
+  typeof value === 'number' ? value : undefined
+
 function sanitizeJsonParseErrorMessage(rawMessage: string): string {
   // Strip any quoted token echo from V8 SyntaxError messages (e.g. `"..." is not valid JSON`)
   // so truncated tool-call bodies containing secrets are never echoed into diagnostics.
@@ -53,12 +58,24 @@ export class SseToolCallArgTracker {
   private readonly slotsByKey = new Map<string, TrackedToolCallSlot>()
   private readonly orderedSlots: TrackedToolCallSlot[] = []
   private truncatedByMaxTokens = false
+  /** The call the model was still writing: only this one can be cut off before its first argument byte. */
+  private openCall: TrackedToolCallSlot | undefined
 
   reset(): void {
     this.slotsByIndex.clear()
     this.slotsByKey.clear()
     this.orderedSlots.length = 0
     this.truncatedByMaxTokens = false
+    this.openCall = undefined
+  }
+
+  /** The slot of the call a frame extends, which becomes the open call. */
+  private touchSlot(
+    index: number | undefined,
+    keys: readonly (string | undefined)[],
+  ): TrackedToolCallSlot {
+    this.openCall = this.getOrCreateSlot(index, keys)
+    return this.openCall
   }
 
   private getOrCreateSlot(
@@ -104,138 +121,103 @@ export class SseToolCallArgTracker {
     }
   }
 
-  private recordFunctionCallItem(
-    index: number | undefined,
-    item: Record<string, unknown>,
-    isDone: boolean,
-  ): void {
-    const callId = typeof item.call_id === 'string' && item.call_id ? item.call_id : undefined
-    const itemId = typeof item.id === 'string' && item.id ? item.id : undefined
-    const name = typeof item.name === 'string' && item.name ? item.name : undefined
-    const slot = this.getOrCreateSlot(index, [callId, itemId])
+  /** A Responses output item: a function call, or other output that proves the previous call was complete. */
+  private recordOutputItem(index: number | undefined, item: Fields | undefined, isDone: boolean) {
+    if (item?.type !== 'function_call') {
+      this.openCall = undefined
+      return
+    }
+    const callId = nonEmptyText(item.call_id)
+    const itemId = nonEmptyText(item.id)
+    const slot = this.touchSlot(index, [callId, itemId])
     if (callId) slot.callId = callId
     if (itemId) slot.itemId = itemId
-    if (name) slot.name = name
+    slot.name = nonEmptyText(item.name) ?? slot.name
     this.registerKeys(slot, [callId, itemId])
-    if (typeof item.arguments === 'string' && item.arguments.length > 0) {
-      if (isDone) slot.itemDoneText = item.arguments
-      else if (!slot.deltaText) slot.deltaText += item.arguments
+    const args = nonEmptyText(item.arguments)
+    if (args && isDone) slot.itemDoneText = args
+    else if (args && !slot.deltaText) slot.deltaText = args
+    if (isDone && item.status === 'completed') this.openCall = undefined
+  }
+
+  private recordChatChoice(choice: Fields | undefined): void {
+    if (choice?.finish_reason === 'length') this.truncatedByMaxTokens = true
+    const toolCalls = fields(choice?.delta)?.tool_calls
+    if (!Array.isArray(toolCalls)) return
+    for (const raw of toolCalls) {
+      const call = fields(raw)
+      if (!call) continue
+      const fn = fields(call.function)
+      const callId = nonEmptyText(call.id)
+      const slot = this.touchSlot(numeric(call.index), [callId])
+      if (callId) slot.callId = callId
+      slot.name = nonEmptyText(fn?.name) ?? slot.name
+      slot.deltaText += nonEmptyText(fn?.arguments) ?? ''
     }
   }
 
-  feedData(data: Record<string, unknown> | '[DONE]' | undefined): void {
+  feedData(data: Fields | '[DONE]' | undefined): void {
     if (!data || data === '[DONE]') return
     if (Array.isArray(data.choices)) {
-      const cc = extractChatCompletionsToolCallDeltas(data)
-      if (cc.truncatedByLength) this.truncatedByMaxTokens = true
-      for (const tc of cc.toolCalls) {
-        const slot = this.getOrCreateSlot(tc.index, [tc.callId])
-        if (tc.callId) slot.callId = tc.callId
-        if (tc.name) slot.name = tc.name
-        if (tc.argumentsDelta) slot.deltaText += tc.argumentsDelta
+      this.recordChatChoice(fields(data.choices[0]))
+      return
+    }
+    switch (data.type) {
+      // OpenAI Responses API events
+      case 'response.output_item.added':
+      case 'response.output_item.done': {
+        const isDone = data.type === 'response.output_item.done'
+        this.recordOutputItem(numeric(data.output_index), fields(data.item), isDone)
+        return
       }
-      return
-    }
-    const type = typeof data.type === 'string' ? data.type : ''
-
-    // OpenAI Responses API events
-    if (type === 'response.output_item.added' || type === 'response.output_item.done') {
-      const item =
-        data.item && typeof data.item === 'object' && !Array.isArray(data.item)
-          ? (data.item as Record<string, unknown>)
-          : undefined
-      if (item?.type === 'function_call') {
-        const index = typeof data.output_index === 'number' ? data.output_index : undefined
-        this.recordFunctionCallItem(index, item, type === 'response.output_item.done')
+      case 'response.function_call_arguments.delta':
+      case 'response.function_call_arguments.done': {
+        const itemId = nonEmptyText(data.item_id)
+        const slot = this.touchSlot(numeric(data.output_index), [itemId])
+        if (itemId) slot.itemId = itemId
+        slot.name = nonEmptyText(data.name) ?? slot.name
+        if (typeof data.delta === 'string') slot.deltaText += data.delta
+        if (typeof data.arguments === 'string') slot.doneText = data.arguments
+        return
       }
-      return
-    }
-    if (type === 'response.function_call_arguments.delta') {
-      const index = typeof data.output_index === 'number' ? data.output_index : undefined
-      const itemId = typeof data.item_id === 'string' && data.item_id ? data.item_id : undefined
-      const slot = this.getOrCreateSlot(index, [itemId])
-      if (itemId) slot.itemId = itemId
-      if (typeof data.delta === 'string') slot.deltaText += data.delta
-      return
-    }
-    if (type === 'response.function_call_arguments.done') {
-      const index = typeof data.output_index === 'number' ? data.output_index : undefined
-      const itemId = typeof data.item_id === 'string' && data.item_id ? data.item_id : undefined
-      const name = typeof data.name === 'string' && data.name ? data.name : undefined
-      const slot = this.getOrCreateSlot(index, [itemId])
-      if (itemId) slot.itemId = itemId
-      if (name) slot.name = name
-      if (typeof data.arguments === 'string') slot.doneText = data.arguments
-      return
-    }
-    if (type === 'response.completed' || type === 'response.incomplete') {
-      const response =
-        data.response && typeof data.response === 'object' && !Array.isArray(data.response)
-          ? (data.response as Record<string, unknown>)
-          : undefined
-      const incompleteDetails =
-        response?.incomplete_details && typeof response.incomplete_details === 'object'
-          ? (response.incomplete_details as Record<string, unknown>)
-          : undefined
-      if (
-        type === 'response.incomplete' ||
-        response?.status === 'incomplete' ||
-        incompleteDetails?.reason === 'max_output_tokens'
-      ) {
-        this.truncatedByMaxTokens = true
+      case 'response.completed':
+      case 'response.incomplete': {
+        const response = fields(data.response)
+        if (
+          data.type === 'response.incomplete' ||
+          response?.status === 'incomplete' ||
+          fields(response?.incomplete_details)?.reason === 'max_output_tokens'
+        )
+          this.truncatedByMaxTokens = true
+        if (!Array.isArray(response?.output)) return
+        for (const [i, item] of response.output.entries())
+          this.recordOutputItem(i, fields(item), true)
+        return
       }
-      if (Array.isArray(response?.output)) {
-        for (let i = 0; i < response.output.length; i++) {
-          const entry = response.output[i]
-          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-            const rec = entry as Record<string, unknown>
-            if (rec.type === 'function_call') {
-              this.recordFunctionCallItem(i, rec, true)
-            }
-          }
+      // Anthropic Messages API events
+      case 'content_block_start': {
+        const block = fields(data.content_block)
+        if (block?.type !== 'tool_use') {
+          this.openCall = undefined
+          return
         }
-      }
-      return
-    }
-
-    // Anthropic Messages API events
-    if (type === 'content_block_start') {
-      const block =
-        data.content_block &&
-        typeof data.content_block === 'object' &&
-        !Array.isArray(data.content_block)
-          ? (data.content_block as Record<string, unknown>)
-          : undefined
-      if (block?.type === 'tool_use') {
-        const index = typeof data.index === 'number' ? data.index : undefined
-        const callId = typeof block.id === 'string' && block.id ? block.id : undefined
-        const name = typeof block.name === 'string' && block.name ? block.name : undefined
-        const slot = this.getOrCreateSlot(index, [callId])
+        const callId = nonEmptyText(block.id)
+        const slot = this.touchSlot(numeric(data.index), [callId])
         if (callId) slot.callId = callId
-        if (name) slot.name = name
+        slot.name = nonEmptyText(block.name) ?? slot.name
+        return
       }
-      return
-    }
-    if (type === 'content_block_delta') {
-      const delta =
-        data.delta && typeof data.delta === 'object' && !Array.isArray(data.delta)
-          ? (data.delta as Record<string, unknown>)
-          : undefined
-      if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
-        const index = typeof data.index === 'number' ? data.index : undefined
-        const slot = this.getOrCreateSlot(index, [])
-        slot.deltaText += delta.partial_json
+      case 'content_block_delta': {
+        const delta = fields(data.delta)
+        if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string')
+          this.touchSlot(numeric(data.index), []).deltaText += delta.partial_json
+        return
       }
-      return
-    }
-    if (type === 'message_delta') {
-      const delta =
-        data.delta && typeof data.delta === 'object' && !Array.isArray(data.delta)
-          ? (data.delta as Record<string, unknown>)
-          : undefined
-      if (delta?.stop_reason === 'max_tokens') {
-        this.truncatedByMaxTokens = true
-      }
+      case 'message_delta':
+        if (fields(data.delta)?.stop_reason === 'max_tokens') this.truncatedByMaxTokens = true
+        return
+      default:
+        return
     }
   }
 
@@ -285,7 +267,8 @@ export class SseToolCallArgTracker {
     } else {
       raw = slot.deltaText
     }
-    if (!raw.trim()) return undefined
+    // No argument bytes is a genuine no-argument call, unless the token limit cut the call off before its first byte.
+    if (!raw.trim() && !(this.truncatedByMaxTokens && slot === this.openCall)) return undefined
 
     let parseFailure: string | undefined
     try {

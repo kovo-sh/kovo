@@ -1,7 +1,7 @@
 /**
  * Producer/consumer parity for streamed provider error frames.
  *
- * `isSubstantiveStreamFrame` (stream-substance.ts) already treats a Chat Completions chunk carrying a top-level
+ * `sseFrameProgress` (provider-stream-inbound.ts) treats a Chat Completions chunk carrying a top-level
  * `error` object (no `type` field, the OpenRouter / vLLM in-stream error shape) as a terminal error frame. The
  * `makeFetch` `onFrame` error branch must type that same frame through `structuredFrameFailure` exactly as it does
  * the Responses-protocol `type: 'error'` twin: the attempt records a typed `rate_limited` (429) failure, and
@@ -17,7 +17,7 @@ import { describe, test } from 'node:test'
 
 import { provider } from '../src/server/runtime/llm/provider.ts'
 import type { ProviderStreamTelemetry } from '../src/server/runtime/llm/provider-stream.ts'
-import { isSubstantiveStreamFrame } from '../src/server/runtime/llm/stream-substance.ts'
+import { sseFrameProgress } from '../src/server/runtime/llm/provider-stream-inbound.ts'
 
 type Protocol = 'chat-completions' | 'responses'
 
@@ -99,8 +99,8 @@ async function runErrorStream(protocol: Protocol, body: string, loopbackEndpoint
 
 describe('streamed provider error frame parity (chat-completions vs responses)', () => {
   test('decoder treats the chat-completions top-level error chunk as a terminal frame', () => {
-    assert.equal(isSubstantiveStreamFrame(chatErrorFrame), true)
-    assert.equal(isSubstantiveStreamFrame(responsesErrorFrame), true)
+    assert.equal(sseFrameProgress(chatErrorFrame), 'error')
+    assert.equal(sseFrameProgress(responsesErrorFrame), 'error')
   })
 
   test('clean twin: responses `type: error` rate_limit_exceeded frame records a typed rate_limited failure', async () => {
