@@ -47,6 +47,11 @@ import {
   type GraphqlSelection,
   type GraphqlValue,
 } from '../../core/graphql/lexer.ts'
+import {
+  decodeMultipartEnvelope,
+  type MultipartEnvelope,
+  type MultipartPart,
+} from '../../protocol/codecs/multipart-envelope.ts'
 import { parseQueryFilterTerm } from '../../protocol/query-filter-term.ts'
 import { sealedBodyText } from './body-presence.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
@@ -519,70 +524,132 @@ function bodyPlane(
     : OK
 }
 
-/** The `;`-separated parameters of a header value after its first item, names lower-cased, quotes dropped. */
-function headerParams(value: string): readonly (readonly [string, string])[] | null {
-  const out: [string, string][] = []
-  for (const raw of value.split(';').slice(1)) {
-    const eq = raw.indexOf('=')
+const isLws = (c: string | undefined): boolean => c === ' ' || c === '\t'
+function trimLws(s: string): string {
+  let a = 0
+  let b = s.length
+  while (a < b && isLws(s[a])) a++
+  while (b > a && isLws(s[b - 1])) b--
+  return s.slice(a, b)
+}
+
+/** The strict `;`-separated `name=value` parameters of `text` (quoted without escapes, or token values), or `null`. */
+function strictParams(text: string): ReadonlyMap<string, string> | null {
+  const out = new Map<string, string>()
+  const n = text.length
+  let i = 0
+  while (i < n) {
+    while (isLws(text[i])) i++
+    if (i >= n) break
+    if (text[i] !== ';') return null
+    const eq = text.indexOf('=', i)
     if (eq < 0) return null
-    const name = raw.slice(0, eq).trim().toLowerCase()
-    let v = raw.slice(eq + 1).trim()
-    if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1)
-    // A quoted `;`, `"` or `\` would need a full RFC 9110 quoted-string reader: never guessed (fail closed).
-    if (name === '' || v === '' || v.includes('"') || v.includes('\\')) return null
-    out.push([name, v])
+    const name = trimLws(text.slice(i + 1, eq)).toLowerCase()
+    if (name === '' || name.includes(';') || name.includes('"') || out.has(name)) return null
+    i = eq + 1
+    let value: string
+    if (text[i] === '"') {
+      const close = text.indexOf('"', i + 1)
+      if (close < 0) return null
+      value = text.slice(i + 1, close)
+      if (value.includes('\\')) return null
+      i = close + 1
+    } else {
+      const semi = text.indexOf(';', i)
+      const end = semi < 0 ? n : semi
+      value = trimLws(text.slice(i, end))
+      if (value.includes('"')) return null
+      i = end
+    }
+    out.set(name, value)
   }
   return out
 }
 
+/**
+ * One header value as its lower-cased first `item` and its parameters (names lower-cased, quotes dropped); `params` is
+ * `null` on any parameter servers may read apart: repeated, empty, valueless, escaped or unterminated.
+ */
+export function strictHeaderValue(value: string): {
+  readonly item: string
+  readonly params: ReadonlyMap<string, string> | null
+} {
+  const semi = value.indexOf(';')
+  const end = semi < 0 ? value.length : semi
+  return {
+    item: trimLws(value.slice(0, end)).toLowerCase(),
+    params: strictParams(value.slice(end)),
+  }
+}
+
+/**
+ * The one kernel admissibility check over the shared `multipart/*` decoder (`decodeMultipartEnvelope`) for a body sent
+ * under the declared `boundary`: `null` unless the body is spelled exactly as its decoded parts with CRLF framing. The
+ * decoder also reads a bare LF, padding after a delimiter and a boundary inferred from the body, and takes a line that
+ * only starts with the delimiter as text; servers disagree on each, so none is a reading here.
+ */
+export function strictMultipartEnvelope(boundary: string, body: string): MultipartEnvelope | null {
+  const env = decodeMultipartEnvelope(`multipart/form-data; boundary="${boundary}"`, body)
+  if (env === null || env.boundarySource !== 'header' || env.boundary !== boundary) return null
+  if (env.preamble !== '' && !env.preamble.endsWith('\r\n')) return null
+  const delimiter = `\r\n--${boundary}`
+  const parts = env.parts.map(p => `\r\n${p.rawHeaders}\r\n\r\n${p.rawBody}`)
+  if (parts.some(p => p.includes(delimiter))) return null
+  const spelled = parts.map(p => p + delimiter).join('')
+  return `${env.preamble}--${boundary}${spelled}--${env.epilogue}` === body ? env : null
+}
+
+/** {@link strictHeaderValue} parameters whose values are all plain: an empty value, `;` or `\` is never guessed. */
+function plainParams(
+  params: ReadonlyMap<string, string> | null,
+): ReadonlyMap<string, string> | null {
+  const plain = (v: string): boolean => v !== '' && !v.includes(';') && !v.includes('\\')
+  return params !== null && [...params.values()].every(plain) ? params : null
+}
+
 /** One multipart part's field name, or null when the part is not ONE plain text field (see {@link multipartPlane}). */
-function multipartFieldName(head: string): string | null {
+function multipartFieldName(part: MultipartPart): string | null {
   let name: string | null = null
   let typed = false
-  for (const line of head.split('\r\n')) {
+  for (const line of part.rawHeaders.split('\r\n')) {
     const colon = line.indexOf(':')
     if (colon <= 0) return null
     const header = line.slice(0, colon).trim().toLowerCase()
-    const value = line.slice(colon + 1).trim()
-    const item = value.split(';')[0]!.trim().toLowerCase()
-    const params = headerParams(value)
+    const value = strictHeaderValue(line.slice(colon + 1))
+    const params = plainParams(value.params)
     if (params === null) return null
     if (header === 'content-type') {
-      if (typed || item !== 'text/plain' || params.some(([k]) => k !== 'charset')) return null
+      const charsetOnly = [...params.keys()].every(k => k === 'charset')
+      if (typed || value.item !== 'text/plain' || !charsetOnly) return null
       typed = true
     } else if (header === 'content-disposition') {
-      if (name !== null || item !== 'form-data' || params.length !== 1) return null
-      const [k, v] = params[0]!
-      if (k !== 'name') return null
-      name = v
+      if (name !== null || value.item !== 'form-data' || params.size !== 1) return null
+      name = params.get('name') ?? null
+      if (name === null) return null
     } else return null
   }
-  return name
+  // The shared decoder must read the same name: a spelling the two grammars read apart is ambiguous.
+  return name === part.name ? name : null
 }
 
 /**
  * DJ6-S1: a `multipart/form-data` body (RFC 7578) as the `form` plane: one slot per part, keyed by its folded field
  * name, valued by its verbatim text. `unmodeled_envelope` on any part this grammar does not read exactly: a `filename`
  * (a file upload), a non-`text/plain` or nested multipart part, any other part header or parameter, a repeated field
- * name, an ambiguous or missing `boundary`, a preamble, transport padding, or a missing close delimiter.
+ * name, an ambiguous or missing `boundary`, a preamble, an epilogue, or framing {@link strictMultipartEnvelope} refuses.
  */
 function multipartPlane(body: string, declared: string, sink: Sink): PlaneResult {
-  const params = headerParams(declared)
-  const boundaries = params?.filter(([k]) => k === 'boundary') ?? []
-  if (params === null || boundaries.length !== 1) return gapOf('unmodeled_envelope')
-  const parts = `\r\n${body}`.split(`\r\n--${boundaries[0]![1]}`)
-  const close = parts.pop()
-  if (parts.length < 2 || parts[0] !== '' || (close !== '--' && close !== '--\r\n'))
+  const boundary = plainParams(strictHeaderValue(declared).params)?.get('boundary')
+  const env = boundary === undefined ? null : strictMultipartEnvelope(boundary, body)
+  if (env === null || env.parts.length === 0 || env.preamble !== '')
     return gapOf('unmodeled_envelope')
+  if (env.epilogue !== '' && env.epilogue !== '\r\n') return gapOf('unmodeled_envelope')
   const seen = new Set<string>()
-  for (const part of parts.slice(1)) {
-    const split = part.indexOf('\r\n\r\n')
-    const name =
-      part.startsWith('\r\n') && split > 2 ? multipartFieldName(part.slice(2, split)) : null
-    const foldedKey = name?.toLowerCase()
+  for (const part of env.parts) {
+    const foldedKey = multipartFieldName(part)?.toLowerCase()
     if (foldedKey === undefined || seen.has(foldedKey)) return gapOf('unmodeled_envelope')
     seen.add(foldedKey)
-    sink.slots.push(slotOf({ plane: 'form', foldedKey }, part.slice(split + 4)))
+    sink.slots.push(slotOf({ plane: 'form', foldedKey }, part.rawBody))
     sink.incidental.push(foldedKey)
   }
   return OK
