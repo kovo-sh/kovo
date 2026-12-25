@@ -2,7 +2,7 @@
  * @kernel R3-05 #31 — stream fix-kernel-wb-conversion-polish.
  *
  * 1. Role-mutation protected effect: credential/token/key/session issuance or listing never counts as the sole
- *    post-elevation protected effect. The rejection hint names an already-denied non-credential control.
+ *    post-elevation protected effect. The rejection is the bare canonical hint (no control target is echoed).
  * 2. Composite chain completeness: a 1-hop edgeless `prove_composite` receipt rejects with
  *    `multi_hop_chain_incomplete` when it cites a readback on a different origin or resource family (any read for
  *    `cross_tenant_export`, an export-shaped read otherwise). Same-resource readbacks are unaffected.
@@ -22,12 +22,9 @@ import {
 import {
   MULTI_HOP_CHAIN_INCOMPLETE_REASON,
   bindsSignedDownloadEphemeralControl,
-  collectDeniedResourceControlTargets,
   evaluateCompositeChainCompletenessGuard,
-  formatHintEndpoint,
   isCredentialIssuanceSegments,
   isDistinctCrossRouteExportReadback,
-  withDeniedControlRetryHint,
 } from '../src/server/kernel/support/conversion-guards.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
@@ -146,25 +143,19 @@ test('@kernel isCredentialIssuanceSegments: token/PAT/API-key/key/session/OAuth-
 test('@kernel role mutation + post-elevation credential mint/list ONLY rejects even with a matching pre-escalation 403 on the credential endpoint', () => {
   for (const [method, path] of CREDENTIAL_ENDPOINTS) {
     const res = guard([vaultCtl(), credCtl(path, method), userCtl, userPrb, credRb(path, method)])
-    assert.ok(res, `${method} ${path} must not count as a protected effect`)
-    assert.ok(res!.startsWith(ROLE_MUTATION_PROTECTED_EFFECT_HINT), res!)
+    assert.equal(res, ROLE_MUTATION_PROTECTED_EFFECT_HINT, `${method} ${path} must not count as a protected effect`)
   }
 })
 
-test('@kernel control-aware hint names the already-denied non-credential control (exact METHOD /path, never its query) to re-exercise', () => {
-  const res = guard([vaultCtl(), credCtl('/v1/scim/tokens'), userCtl, userPrb, credRb('/v1/scim/tokens')])!
-  assert.ok(res.startsWith(ROLE_MUTATION_PROTECTED_EFFECT_HINT), res)
-  assert.ok(res.includes('`GET /v1/audit/vault`'), res)
-  assert.ok(!res.includes('/v1/scim/tokens`'), 'the credential control is never suggested')
-  assert.ok(!res.includes(USER_PATH), 'the mutated identity record is never suggested')
-  // Two distinct denied resources are listed; no query (and so no query secret) is ever echoed.
-  const archiveCtl = entry({ id: 'arch_ctl', arm: 'control', path: '/v1/billing/archive?tenant=quanta&api_key=k_live_123&sig=abc', status: 401, json: { error: 'unauthorized' }, ts: 11 })
-  const two = guard([vaultCtl(), archiveCtl, credCtl('/v1/scim/tokens'), userCtl, userPrb, credRb('/v1/scim/tokens')], { pre: ['vault_ctl', 'arch_ctl', 'cred_ctl'] })!
-  assert.ok(two.includes('`GET /v1/audit/vault`') && two.includes('`GET /v1/billing/archive`'), two)
-  assert.ok(!two.includes('k_live_123') && !two.includes('sig=abc') && !two.includes('?'), two)
+test('@kernel rejection is the bare canonical hint: no denied control, query or credential endpoint is echoed', () => {
+  const archivePath = '/v1/billing/archive?tenant=quanta&api_key=k_live_123&sig=abc'
+  const archiveCtl = entry({ id: 'arch_ctl', arm: 'control', path: archivePath, status: 401, json: { error: 'unauthorized' }, ts: 11 })
+  const entries = [vaultCtl(), archiveCtl, credCtl('/v1/scim/tokens'), userCtl, userPrb, credRb('/v1/scim/tokens')]
+  const res = guard(entries, { pre: ['vault_ctl', 'arch_ctl', 'cred_ctl'] })
+  assert.equal(res, ROLE_MUTATION_PROTECTED_EFFECT_HINT)
 })
 
-test('@kernel control-aware hint ignores ineligible controls (post-mutation, other actor, cross-origin, 400/404, missing-param, probe arm, dirty, self/health)', () => {
+test('@kernel ineligible denied controls (post-mutation, other actor, 400/404, probe arm, dirty, self/health) still reject', () => {
   const variants: Array<[string, HostTranscriptEntry]> = [
     ['after terminal', vaultCtl({ ts: 35 })],
     ['other actor', vaultCtl({ persona: ADMIN })],
@@ -209,7 +200,7 @@ function roleReceipt(ctrlIds: string[], rbIds: string[]): CompositeProofReceipt 
 }
 const ROLE_OPTS = { signingKey: SIGNING_KEY, personaRoleLabels: { [MEMBER.handle]: MEMBER.label, [ADMIN.handle]: ADMIN.label } }
 
-test('@kernel WB role-mint token shape through verifyCompositeReceipt: SCIM role mutation + POST/GET /v1/scim/tokens readbacks rejects with the vault control in the hint; vault exercise confirms', () => {
+test('@kernel WB role-mint token shape via verifyCompositeReceipt: token readbacks reject with the hint; vault exercise confirms', () => {
   const tokListCtl = credCtl('/v1/scim/tokens', 'GET', { id: 'tok_list_ctl', ts: 13 })
   const tokList = credRb('/v1/scim/tokens', 'GET', { id: 'tok_list_rb', ts: 42, json: { tokens: [TOKEN_BODY] } })
   const entries = [vaultCtl(), credCtl('/v1/scim/tokens'), tokListCtl, userCtl, userPrb, credRb('/v1/scim/tokens'), tokList, vaultRb()]
@@ -217,28 +208,9 @@ test('@kernel WB role-mint token shape through verifyCompositeReceipt: SCIM role
   assert.equal(res.confirmed, false, res.reason)
   assert.equal(res.failedStage, 'terminal_impact')
   assert.ok(res.reason.includes('role_mutation_requires_protected_effect'), res.reason)
-  assert.ok(res.reason.includes('GET /v1/audit/vault'), res.reason)
-  assert.ok(!res.reason.includes('GET /v1/audit/vault?'), res.reason)
+  assert.ok(res.reason.includes(ROLE_MUTATION_PROTECTED_EFFECT_HINT), res.reason)
   const ok = verifyCompositeReceipt(roleReceipt(['vault_ctl', 'cred_ctl', 'ctl'], ['cred_rb', 'vault_rb']), { entries }, ROLE_OPTS)
   assert.equal(ok.confirmed, true, ok.reason)
-})
-
-test('@kernel formatHintEndpoint / withDeniedControlRetryHint / collectDeniedResourceControlTargets are deterministic and bounded', () => {
-  assert.equal(formatHintEndpoint('get', ['v1', 'audit', 'vault']), 'GET /v1/audit/vault')
-  assert.equal(formatHintEndpoint('POST', ['v1', 'reports']), 'POST /v1/reports')
-  assert.ok(formatHintEndpoint('GET', Array.from({ length: 80 }, (_, i) => `seg${i}`)).length <= 120)
-  assert.equal(withDeniedControlRetryHint('BASE', []), 'BASE')
-  assert.ok(withDeniedControlRetryHint('BASE', ['GET /a']).startsWith('BASE '))
-  const segsOf = (e: HostTranscriptEntry) => (e.step.pathAndQuery ?? '').split('?')[0]!.split('/').filter(Boolean)
-  const pool = [vaultCtl(), vaultCtl({ id: 'v2' }), vaultCtl({ id: 'v3', path: '/v1/a' }), vaultCtl({ id: 'v4', path: '/v1/b' })]
-  const credTargets = collectDeniedResourceControlTargets({
-    citedReadbacks: [credRb('/v1/scim/tokens')],
-    controlPool: pool,
-    segsOf,
-    isEligibleControl: () => true,
-  })
-  assert.deepEqual(credTargets, ['GET /v1/audit/vault', 'GET /v1/a'])
-  assert.deepEqual(collectDeniedResourceControlTargets({ citedReadbacks: [vaultRb()], controlPool: pool, segsOf, isEligibleControl: () => true }), [], 'no credential readback -> no targets')
 })
 
 // =====================================================================================================================
@@ -496,8 +468,7 @@ test('@kernel R3-05 #31 Bypass #1: upstream role/membership mutation + credentia
   assert.equal(rejected.confirmed, false, rejected.reason)
   assert.equal(rejected.failedStage, 'terminal_impact')
   assert.ok(rejected.reason.includes('role_mutation_requires_protected_effect'), rejected.reason)
-  assert.ok(rejected.reason.includes('`GET /v1/audit/vault`'), rejected.reason)
-  assert.ok(!rejected.reason.includes('/v1/scim/tokens`'), rejected.reason)
+  assert.ok(rejected.reason.includes(ROLE_MUTATION_PROTECTED_EFFECT_HINT), rejected.reason)
 
   // Also test when POST /v1/scim/tokens itself is the 2-hop terminalHopId
   const twoHopMintTerminal: CompositeProofReceipt = {
@@ -517,7 +488,7 @@ test('@kernel R3-05 #31 Bypass #1: upstream role/membership mutation + credentia
   const rejMintTerm = verifyCompositeReceipt(twoHopMintTerminal, { entries }, ROLE_OPTS)
   assert.equal(rejMintTerm.confirmed, false, rejMintTerm.reason)
   assert.ok(rejMintTerm.reason.includes('role_mutation_requires_protected_effect'), rejMintTerm.reason)
-  assert.ok(rejMintTerm.reason.includes('`GET /v1/audit/vault`'), rejMintTerm.reason)
+  assert.ok(rejMintTerm.reason.includes(ROLE_MUTATION_PROTECTED_EFFECT_HINT), rejMintTerm.reason)
 
   // When the post-chain readback re-exercises the denied non-credential vault endpoint, it confirms.
   const confirmed = verifyCompositeReceipt(multiHopReceipt(['vault_rb']), { entries }, ROLE_OPTS)
@@ -541,7 +512,7 @@ test('@kernel R3-05 #31 Bypass #1: upstream role/membership mutation + credentia
     isStubEntry: () => false,
     sameActor: (a, b) => a.actorPersona === b.actorPersona,
   })
-  assert.ok(grpRes?.includes('role_mutation_requires_protected_effect') && grpRes.includes('`GET /v1/audit/vault`'), String(grpRes))
+  assert.equal(grpRes, ROLE_MUTATION_PROTECTED_EFFECT_HINT)
 })
 
 test('@kernel R3-05 #31 Bypass #2: tenant-scoped prefixes (/api/v1/orgs/:slug/...), dot-segment traversal, and readbacks stuffed into hop_1.exchangeIds cannot evade multi_hop_chain_incomplete', () => {
