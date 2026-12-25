@@ -116,13 +116,7 @@ describe('live source modules: seeded at bind time, idempotent with the projecti
       bump: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
     })
     after(() => binding.dispose())
-    const mod = (rel: string) => ({
-      rel,
-      ext: '.ts',
-      score: 1,
-      routeRegistrations: 0,
-      pathLiteralCalls: 1,
-    })
+    const mod = (rel: string) => ({ rel, ext: '.ts' })
     const modules = [mod('src/routes/items.ts'), mod('src/lib/db.ts')]
     binding.seedSourceModules(modules)
     binding.seedSourceModules(modules)
@@ -239,13 +233,7 @@ async function runToTurn0(o: {
     bump: () => {},
   })
   after(() => coverage.dispose())
-  const mod = (rel: string) => ({
-    rel,
-    ext: '.ts',
-    score: 1,
-    routeRegistrations: 1,
-    pathLiteralCalls: 0,
-  })
+  const mod = (rel: string) => ({ rel, ext: '.ts' })
   coverage.seedSourceModules([mod('src/routes/items.ts'), mod('src/lib/db.ts')])
   const ctl = new AbortController()
   const counters = new Map<string, number>()

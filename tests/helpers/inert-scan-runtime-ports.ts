@@ -26,7 +26,6 @@ const EMPTY_SUMMARY: RuntimeCoverageSummary = {
   obligations: 0,
   byOutcome: zeroOutcomes(),
   byTier: { 0: zeroOutcomes(), 1: zeroOutcomes(), 2: zeroOutcomes() },
-  yieldDecision: 'coverage_converged',
   frontier: EMPTY_FRONTIER,
 }
 
@@ -50,7 +49,6 @@ export function inertScanRuntimePorts(): Pick<
       register: () => unused('register'),
       settle: () => unused('settle'),
       frontier: () => EMPTY_FRONTIER,
-      yieldDecision: () => 'coverage_converged',
     },
     getCoverageSummary: () => EMPTY_SUMMARY,
     hopTap: { subscribe: () => () => {} },

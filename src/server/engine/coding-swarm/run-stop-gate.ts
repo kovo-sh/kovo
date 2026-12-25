@@ -8,8 +8,8 @@
  * Admission and cancellation are separate: an operator spend trip (`usd_budget` / `turn_budget`) only closes admission
  * (`open()` refuses every later turn), so a round already on the wire, which costs no LLM spend, still settles and
  * persists. The deadline timer stays armed behind it. The deadline closes admission of turns AND script rounds; when
- * proof rounds (`observe()`) are in flight, the abort waits for them to settle, at most `runSettleGraceMs` past the
- * deadline itself: the deadline sits one reserve inside the outer hard stop and the grace is half of it, so a trip that
+ * script rounds (`observe()`: proof and explore) are in flight, the abort waits for them to settle, at most
+ * `runSettleGraceMs` past the deadline itself: the deadline sits one reserve inside the outer hard stop and the grace is half of it, so a trip that
  * fires late (a blocked event loop) spends its grace instead of moving the settle past the hard stop. Every other
  * trip (operator cancel, failure) aborts the controller at once, also inside that grace.
  *
@@ -24,11 +24,7 @@ import type {
   KovoScanRuntime,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  renderPersonaAuth401Counts,
-  seededSessionLiveness,
-  type PersonaSendTally,
-} from './persona-auth-401-rate.ts'
+import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import { assertNever, type RunTimeHorizon } from './seam-contracts.ts'
 import {
   STOP_GATE_TRIPPED_COUNTER_PREFIX,
@@ -62,7 +58,7 @@ export function engineHorizonKind(cfg: KovoEngineConfig): RunTimeHorizon['kind']
 
 /**
  * What a trip does to work already running: `drain` lets it settle (no new turn is admitted), `settle` waits only for
- * the proof rounds in flight, inside a bounded grace, then cancels; `abort` cancels it at once.
+ * the script rounds in flight, inside a bounded grace, then cancels; `abort` cancels it at once.
  */
 function tripEffect(trip: RunStopTrip): 'drain' | 'settle' | 'abort' {
   switch (trip) {
@@ -94,7 +90,7 @@ export class RunStopGate {
   /** The deadline timer; once the deadline tripped, the settle-grace timer. */
   private timer: HostTimer | null = null
   private deadlinePassed = false
-  private activeProofs = 0
+  private activeRounds = 0
   private readonly settleGraceMs: number
 
   constructor(rt: KovoScanRuntime, cfg: KovoEngineConfig) {
@@ -124,7 +120,7 @@ export class RunStopGate {
       case 'drain':
         break
       case 'settle':
-        this.settleProofs()
+        this.settleRounds()
         break
       case 'abort':
         this.abort(reason)
@@ -134,43 +130,44 @@ export class RunStopGate {
     }
     return false
   }
-  /** `rt` whose real proof rounds the deadline waits for, and whose script rounds it no longer admits once passed. */
+  /** `rt` whose real proof and explore rounds the deadline waits for, and which it no longer admits once passed. */
   observe<R extends KovoScanRuntime>(rt: R): R {
     const { kernel: k } = rt
     const kernel: KovoScanRuntime['kernel'] = {
       ...k,
-      runExploreScript: async input => {
-        this.assertRoundAdmitted()
-        return k.runExploreScript(input)
-      },
+      runExploreScript: input => this.trackRound(() => k.runExploreScript(input)),
       runProofScript: async input => {
         if (input.dryRun === true) return k.runProofScript(input) // static preflight, not a round
-        this.assertRoundAdmitted()
-        this.activeProofs += 1
-        try {
-          return await k.runProofScript(input)
-        } finally {
-          this.activeProofs -= 1
-          // Next timer turn: the caller books the outcome (board, ledger) before the abort reaches it.
-          if (this.deadlinePassed && this.activeProofs === 0 && !this.signal.aborted)
-            this.abortAfter(0, 'proofs_settled')
-        }
+        return this.trackRound(() => k.runProofScript(input))
       },
     }
     return { ...rt, kernel }
+  }
+  /** Run one admitted script round, counted in flight until it settles (an explore round's auto-matrix may still confirm). */
+  private async trackRound<T>(round: () => Promise<T>): Promise<T> {
+    this.assertRoundAdmitted()
+    this.activeRounds += 1
+    try {
+      return await round()
+    } finally {
+      this.activeRounds -= 1
+      // Next timer turn: the caller books the outcome (board, ledger) before the abort reaches it.
+      if (this.deadlinePassed && this.activeRounds === 0 && !this.signal.aborted)
+        this.abortAfter(0, 'proofs_settled')
+    }
   }
   private assertRoundAdmitted(): void {
     if (!this.deadlinePassed) return
     this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.round_refused')
     throw new Error('the run deadline passed: no new round may start')
   }
-  /** The deadline passed: abort now, or once the proof rounds in flight settled (at most the grace past the deadline). */
-  private settleProofs(): void {
+  /** The deadline passed: abort now, or once the rounds in flight settled (at most the grace past the deadline). */
+  private settleRounds(): void {
     if (this.deadlinePassed || this.signal.aborted) return
     this.deadlinePassed = true
     const graceMs = this.settleGraceLeftMs()
-    if (this.activeProofs === 0 || graceMs === 0) return this.abort('deadline')
-    this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.deferred', this.activeProofs)
+    if (this.activeRounds === 0 || graceMs === 0) return this.abort('deadline')
+    this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.deferred', this.activeRounds)
     this.abortAfter(graceMs, 'grace_expired')
   }
   /** What is left of the grace now: it ends `settleGraceMs` past the live deadline, however late the trip fired. */
@@ -308,32 +305,28 @@ export function runStopReason(
 }
 
 /**
- * The `$0` seeded-session preflight verdict, read after the floor and before the Root's Turn 0:
- *   - `custody_degraded` (primary): the broker's persona custody reports EVERY host-attested authenticated persona
- *     `degraded` (its known-good liveness endpoint rejects the credential and nothing healed it);
- *   - `floor_401`: Residual Heuristic (Debt) — every authenticated persona that sent during the floor was answered 401
- *     on every send (`seededSessionLiveness`). Deletion condition: migrate the tampered-cookie fixture and personas to
- *     broker custody `degraded`, then delete `seededSessionLiveness`.
+ * The `$0` seeded-session preflight verdict, read after the floor and before the Root's Turn 0. `custody_degraded`: the
+ * broker's persona custody reports EVERY host-attested authenticated persona `degraded` (its known-good liveness
+ * endpoint rejects the credential and nothing healed it). Floor 401s alone never fail a run: a target may answer 401
+ * to a live session on every floor route, so they stay a raw host fact (`persona_401`).
  */
 export type PersonaAuthPreflight =
   | { readonly kind: 'healthy' }
   | { readonly kind: 'custody_degraded'; readonly personas: readonly string[] }
-  | { readonly kind: 'floor_401'; readonly seeded: readonly PersonaSendTally[] }
 
 export interface PersonaAuthPreflightInput {
   /** Host-attested authenticated persona ids (roster order). */
   readonly authenticated: readonly string[]
   /** Each persona's latest custody health (the broker's run-keyed feed). */
   readonly health: ReadonlyMap<string, PersonaAuthHealthEvent['kind']>
-  /** The floor's authenticated-persona send tallies. */
-  readonly seeded: readonly PersonaSendTally[]
+  /** The floor's authenticated-persona send tallies: accepted from the coordinator, never part of the verdict. */
+  readonly seeded?: readonly PersonaSendTally[]
 }
 
 export function personaAuthPreflight(i: PersonaAuthPreflightInput): PersonaAuthPreflight {
   const { authenticated, health } = i
   if (authenticated.length > 0 && authenticated.every(p => health.get(p) === 'degraded'))
     return { kind: 'custody_degraded', personas: authenticated }
-  if (seededSessionLiveness(i.seeded) === 'dead') return { kind: 'floor_401', seeded: i.seeded }
   return { kind: 'healthy' }
 }
 
@@ -346,8 +339,6 @@ export function personaAuthPreflightError(p: PersonaAuthPreflight): Error | null
       return null
     case 'custody_degraded':
       return new Error(`${PERSONA_PREFLIGHT}: custody_degraded=${p.personas.join(',')} ($0.00 LLM)`)
-    case 'floor_401':
-      return new Error(`${PERSONA_PREFLIGHT}:${renderPersonaAuth401Counts(p.seeded)} ($0.00 LLM)`)
     default:
       return assertNever(p, 'PersonaAuthPreflight')
   }
