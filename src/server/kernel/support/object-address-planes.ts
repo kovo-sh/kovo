@@ -506,7 +506,7 @@ function bodyPlane(
   if (sealedBodyText(body) === null) return gapOf('unreadable_plane')
   const declared = headers.get('content-type')
   if (declared === undefined) return undeclaredBodyPlane(body, sink)
-  const media = declared.split(';')[0]!.trim().toLowerCase()
+  const media = trimLws(declared.split(';')[0]!).toLowerCase()
   if (media === 'application/json' || media.endsWith('+json')) return jsonBodyPlane(body, sink)
   const form =
     media === 'multipart/form-data'
@@ -576,9 +576,23 @@ function strictParams(text: string): ReadonlyMap<string, string> | null {
 }
 
 /**
+ * Whether `params` declare at most ONE `boundary` to every server. Beside it only a plain `charset` may stand: an extended
+ * spelling (`boundary*`, `boundary*0`) overrides it where RFC 2231 is decoded, and a substring search finds it in any other
+ * name or value. A `,` / `=` or outer space in the boundary itself ends it early on some servers.
+ */
+function soleBoundary(params: ReadonlyMap<string, string>): boolean {
+  if (!params.has('boundary')) return true
+  return [...params].every(([name, value]) => {
+    if (name !== 'boundary' && name !== 'charset') return false
+    const inner = [...value].every(c => c >= ' ' && c <= '~' && c !== ',' && c !== '=')
+    return inner && trimLws(value) === value
+  })
+}
+
+/**
  * One header value as its lower-cased first `item` and its parameters (names lower-cased, quotes dropped); `params` is
- * `null` on any parameter servers may read apart: repeated, valueless, escaped, unterminated, or padded with anything
- * but space / tab.
+ * `null` on any parameter servers may read apart: repeated, valueless, escaped, unterminated, padded with anything but
+ * space / tab, or able to name a second `boundary` ({@link soleBoundary}).
  */
 export function strictHeaderValue(value: string): {
   readonly item: string
@@ -586,9 +600,10 @@ export function strictHeaderValue(value: string): {
 } {
   const semi = value.indexOf(';')
   const end = semi < 0 ? value.length : semi
+  const params = strictParams(value.slice(end))
   return {
     item: trimLws(value.slice(0, end)).toLowerCase(),
-    params: strictParams(value.slice(end)),
+    params: params !== null && soleBoundary(params) ? params : null,
   }
 }
 
@@ -771,7 +786,7 @@ export function decodeKeyAddressSlots(req: AddressRequest): DecodedKeyAddressPla
   if (raw === null || raw.trim() === '') return decodeKeyCarriers(query, { kind: 'none' })
   if (sealedBodyText(raw) === null) return gap('unreadable_plane')
   const declared = req.headers.entries.get('content-type')
-  const media = declared?.split(';')[0]!.trim().toLowerCase()
+  const media = declared === undefined ? undefined : trimLws(declared.split(';')[0]!).toLowerCase()
   const wire = media === undefined ? parseWireJsonText(raw) : null
   const body: KeyCarrierBody | null =
     media === 'application/json' || media?.endsWith('+json') === true

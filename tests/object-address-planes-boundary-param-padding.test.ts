@@ -84,3 +84,29 @@ test('@kernel header parameters: visible ASCII outside quotes, quoted text verba
   ])
     assert.equal(params(text), null, JSON.stringify(text))
 })
+
+test('@kernel FP: any parameter or spelling that can name a second boundary leaves the body unread', () => {
+  const reframed = (contentType: string, boundary: string): TenancyCanaryInput => {
+    const input = pinnedInput(contentType)
+    const respell = <T extends { readonly requestBody?: unknown }>(ex: T): T =>
+      typeof ex.requestBody === 'string'
+        ? { ...ex, requestBody: ex.requestBody.replaceAll('--Outer', `--${boundary}`) }
+        : ex
+    return JSON.parse(JSON.stringify(input), (_k, v) =>
+      v !== null && typeof v === 'object' && !Array.isArray(v) ? respell(v) : v,
+    ) as TenancyCanaryInput
+  }
+  const form = 'multipart/form-data'
+  assert.equal(verdict(reframed(`${form}; boundary=Other`, 'Other')), 'confirmed')
+  for (const [ct, boundary] of [
+    [`${form}; boundary=Outer; boundary*=utf-8''Inner`, 'Outer'],
+    [`${form}; boundary=Outer; boundary*0=Inner`, 'Outer'],
+    [`${form}; xboundary=Inner; boundary=Outer`, 'Outer'],
+    [`${form}; charset="boundary=Inner"; boundary=Outer`, 'Outer'],
+    [`${form}; boundary=Inner,Outer`, 'Inner,Outer'],
+    [`${form}; boundary="Inner "`, 'Inner '],
+    [`${form}; boundary="Inner\u00a0"`, 'Inner\u00a0'],
+    [`${form}\u00a0; boundary=Outer`, 'Outer'],
+  ] as const)
+    assert.equal(verdict(reframed(ct, boundary)), 'victim_object_binding_missing', ct)
+})
