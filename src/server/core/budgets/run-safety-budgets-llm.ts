@@ -325,17 +325,6 @@ export const LLM_POOL_COOLDOWN_WAIT_BOUNDS = Object.freeze({
 } as const)
 
 /**
- * C27 W0B / C64 dual-role: Code Auditor `reasoning` pool ceiling (`bindLiveTurnDriver` -> `ReasoningPoolGovernor`).
- * Only `reasoning` conversations (a turn request with `role: 'reasoning'`) ever route to a distinct reasoning profile. The
- * ceiling is run-constant per conversation: a conversation whose first turn arrives after the run's reasoning spend
- * (an upper bound: all run spend observed while any reasoning turn was in flight) reached this fraction of the run USD
- * budget rides the tactical pool for its whole life; an admitted conversation's turns past the ceiling are refused
- * (the worker stops `budget`), never demoted mid-conversation. Never silent: each denial / refusal (once per
- * conversation) emits `swarm.code_auditor.reasoning_pool_truncated`.
- */
-export const CODE_AUDITOR_REASONING_USD_FRACTION = 0.2
-
-/**
  * Swarm session physical ceilings (every coding-swarm session: the Root conversation and each sub-worker). These are
  * window-scaled OOM ceilings, never run budgets: the operator's USD / wall-clock budget (`OperatorBudget`,
  * `coding-swarm/types.ts`) is enforced by the run stop gate alone.

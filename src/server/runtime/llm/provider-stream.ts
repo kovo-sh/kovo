@@ -42,11 +42,7 @@ export { verifyOutboundProviderRequestIntegrity } from './provider-stream-integr
 export { redactExactSecrets, redactProviderText, resolveSecretSource } from './provider-stream-scrub.ts'
 export type { SecretSource } from './provider-stream-scrub.ts'
 export { SseUsageAccumulator, extractChatCompletionsToolCallDeltas } from './provider-stream-usage.ts'
-export {
-  applySessionAffinityHeaders,
-  consumeProfileCooldownHandoff,
-  noteProfileCooldownHandoff,
-} from './provider-stream-session.ts'
+export { applySessionAffinityHeaders } from './provider-stream-session.ts'
 
 export const defaultStreamResponseLimit = 16 * 1024 * 1024
 const maxStreamResponseLimit = 32 * 1024 * 1024

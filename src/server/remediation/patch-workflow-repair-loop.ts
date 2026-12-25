@@ -137,10 +137,6 @@ export async function generateAndReviewPatch(
     dynamicRetestSummary: st.dynamicRetestSummary
       ? redact(st.dynamicRetestSummary, params.secrets)
       : undefined,
-    ...(st.patchBrokeHopId !== undefined ? { patchBrokeHopId: st.patchBrokeHopId } : {}),
-    ...(st.compositeVerdict !== undefined ? { compositeVerdict: st.compositeVerdict } : {}),
-    ...(st.compositeRetestProof ? { compositeRetestProof: st.compositeRetestProof } : {}),
-    ...(st.labRevision ? { labRevision: st.labRevision } : {}),
     createdAt: now,
     updatedAt: Date.now(),
   }

@@ -3,9 +3,7 @@
  * `seam-runtime-bridge.ts`: jailed `readSlice` (`loadJailedSourceLines`) and `listFiles`. Code search runs in the
  * worker's own workspace (`rg` over the `:ro` filtered `/repos` mount), never through a host-side port.
  */
-import { realpathSync } from 'node:fs'
-import { relative } from 'node:path'
-import { walkRepoFiles } from '../../discovery/providers/phase0/repo-files.ts'
+import { buildRepoTopologyDigest } from '../../discovery/repo-topology.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import type { SeamCodingSwarmRuntime } from './seam-runtime-bridge.ts'
 
@@ -34,8 +32,7 @@ export function createSeamRepoPort(
       return loaded.lines.slice(startLine - 1, endLine).join('\n')
     },
     async listFiles(prefix) {
-      const root = realpathSync(rootDir)
-      const rel = walkRepoFiles(root).map(abs => relative(root, abs).split('\\').join('/'))
+      const rel = buildRepoTopologyDigest(rootDir).repoFiles.split('\n').filter(Boolean)
       return (prefix ? rel.filter(p => p.startsWith(prefix)) : rel).sort()
     },
   }

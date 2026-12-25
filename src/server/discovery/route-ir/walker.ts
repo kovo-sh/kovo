@@ -87,7 +87,7 @@ const isExcludedDir = (name: string): boolean =>
 const inExcludedDir = (path: string): boolean => path.split('/').some(isExcludedDir)
 
 function isRouteIRPath(path: string): boolean {
-  return !path.includes('.min.') && !inExcludedDir(path) && isDeclaredSpecPath(path)
+  return !inExcludedDir(path) && isDeclaredSpecPath(path)
 }
 
 /** A route-IR record anchored in a declared API document (JSON / YAML spec) rather than in code. */

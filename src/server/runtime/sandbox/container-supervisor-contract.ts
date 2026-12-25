@@ -10,12 +10,6 @@ export const LAB_OWNER_PID_LABEL = 'dev.kovo.owner-pid'
 export const LAB_OWNER_PID_NS_LABEL = 'dev.kovo.owner-pid-ns'
 export const LAB_OWNER_START_TIME_LABEL = 'dev.kovo.owner-start-time'
 export const LAB_OWNER_SESSION_LABEL = 'dev.kovo.owner-session'
-/**
- * Marks a shared build-cache image (GC'd separately under `LAB_CACHE_MAX_BYTES`). Run teardown and
- * crash recovery drain every ephemeral `dev.kovo.run` image but never remove one carrying `=1`.
- */
-export const LAB_CACHE_LABEL = 'dev.kovo.cache'
-
 export type LabContainerStatus = 'running' | 'orphaned' | 'reclaimed'
 
 /**
@@ -51,12 +45,6 @@ export interface PersistedLabContainerRef {
   containerName: string
 }
 
-export interface LabReclaimResult {
-  removed: number
-  skipped: number
-  mismatched: number
-}
-
 export interface LabRunRecord {
   version: 1
   runId: string
@@ -66,7 +54,7 @@ export interface LabRunRecord {
   proxyContainerName?: string
   volumes: string[]
   /**
-   * Ephemeral images built for the run (never `dev.kovo.cache=1`). Absent in records written before
+   * Ephemeral images built for the run. Absent in records written before
    * c58 M4; readers default it to `[]` so older records stay loadable (no version bump).
    */
   images?: string[]

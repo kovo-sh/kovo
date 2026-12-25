@@ -181,7 +181,7 @@ export interface V9EgressCtx {
   readonly wireCatalog?: WireTemplateCatalog
   readonly hostMintLedger?: HostCanaryMintRecord[]
   readonly nonProbeArms?: Map<string, NonProbeArm>
-  /** Same-tenant live role-denial store + its closed-world page exclusivity: fed every fact-logged exchange. */
+  /** Same-tenant live role-denial store: fed every fact-logged exchange. */
   readonly liveRoleDenial?: LiveRoleDenialSink
   readonly disposableObjects: RunDisposableObjectPort // P24-BS1b: run-created object custody
 }

@@ -232,7 +232,6 @@ describe('ProveRejectionDiff v1: witness, contract gaps and no category cage', (
       },
       input: { oracle: 'tenancy_canary', script: '' },
       result: unsatResult,
-      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: [],

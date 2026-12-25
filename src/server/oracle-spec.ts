@@ -1570,37 +1570,3 @@ export function buildImpactClassCwes(): Record<string, number[]> {
     ),
   )
 }
-
-// Registered claim-evaluator dispatch table (read by `terminal-oracle-registry.ts`; the claim-engine registrar and
-// dispatcher were deleted with `evaluateClaims`, so no evaluator binds here today).
-
-type OracleClaimEvaluator<
-  TStore = unknown,
-  TClaim = unknown,
-  TContext = unknown,
-  TResult = unknown,
-> = (store: TStore, claim: TClaim, context: TContext, spec: OracleSpec) => TResult
-
-interface RegisteredClaimDispatchEntry {
-  readonly specIds: readonly string[]
-  readonly evaluator: OracleClaimEvaluator
-}
-
-class ClaimEvaluatorRegistryStore {
-  readonly #entries = new Map<OracleClaimKind, RegisteredClaimDispatchEntry>()
-  get(kind: OracleClaimKind): RegisteredClaimDispatchEntry | undefined {
-    return this.#entries.get(kind)
-  }
-  keys(): IterableIterator<OracleClaimKind> {
-    return this.#entries.keys()
-  }
-}
-const claimEvaluatorRegistry: Readonly<ClaimEvaluatorRegistryStore> = Object.freeze(
-  new ClaimEvaluatorRegistryStore(),
-)
-
-export const listRegisteredClaimEvaluatorKinds = (): readonly OracleClaimKind[] => [
-  ...claimEvaluatorRegistry.keys(),
-]
-export const getRegisteredClaimEvaluatorSpecs = (claimKind: OracleClaimKind): readonly string[] =>
-  claimEvaluatorRegistry.get(claimKind)?.specIds ?? []

@@ -1,12 +1,11 @@
 /**
  * Worker container bind-mount argument builders, split from the `worker-backend.ts` host-policy facade: the
- * read-only `/repos` mount, the per-session verification RPC mount at `/kovo-rpc`, the sticky private
+ * read-only `/repos` mount, the sticky private
  * `/kovo-scratch` (RW) mount, the run-shared host-written `/kovo-shared` (RO) plane with its generated SDK also at
  * `/kovo-sdk` (RO), and their DooD scratch translation. Callers pass the resolved
  * host env explicitly; the facade remains the single `process.env` root.
  */
 import { randomUUID } from 'node:crypto'
-import { channel } from 'node:diagnostics_channel'
 import {
   chmodSync,
   chownSync,
@@ -26,15 +25,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import {
-  VERIFY_RPC_CONTAINER_DIR,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_ENV,
-  VERIFY_RPC_TOKEN_NAME,
-} from '../../core/ports/runtime-and-boundary.ts'
 import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
 import { mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import {
@@ -52,7 +42,6 @@ import {
 import { resolveStageLimits } from './worker-backend-helpers.ts'
 import type { PreparedReposMount, StageReposLimits, WorkerHost } from './worker-backend-types.ts'
 
-const scratchMounted = channel('sandbox.dood_scratch_mounted')
 /** Container path of a worker's private read/write scratch (`KOVO_SCRATCH`). */
 export const WORKER_SCRATCH_MOUNT_TARGET = MOUNTS.scratch.target
 /** Container path of the run-shared, host-written plane (`KOVO_SHARED`): wire index + archived page bundles. */
@@ -71,7 +60,7 @@ export interface WorkerScratchMountOptions {
   sharedDir?: string
 }
 
-export function hasWorkerScratchMount(options?: WorkerScratchMountOptions): boolean {
+function hasWorkerScratchMount(options?: WorkerScratchMountOptions): boolean {
   return options?.scratchDir !== undefined || options?.sharedDir !== undefined
 }
 
@@ -144,7 +133,7 @@ function liveScratchRoot(root: string, persistent: boolean) {
 }
 
 /**
- * Own the backing tree separately from the RPC directory, which the worker can only see read-only. With a mountable
+ * Own a workspace's private read/write backing tree. With a mountable
  * `runScratchDir` the tree is a fresh `<runScratchDir>/ws-*` that `cleanup()` only unregisters (`persistent: true`):
  * it outlives the lane for the run-file viewer and the orphan sweep owns its retention. Otherwise it is an ephemeral
  * session / temp dir that `cleanup()` removes.
@@ -312,7 +301,7 @@ export function resolveScratchMountArgs(
   sharedGid: number | null,
 ): string[] {
   if (!options || !hasWorkerScratchMount(options)) return []
-  const dood = workerScratchConfig(env)
+  workerScratchConfig(env) // fail closed: a TCP daemon cannot see an untranslated host scratch path
   const { scratchDir, sharedDir } = options
   const scratch =
     scratchDir === undefined ? undefined : resolvePrivateWorkerDir(scratchDir, false, sharedGid)
@@ -321,7 +310,7 @@ export function resolveScratchMountArgs(
   if (scratch && shared && (isWithinDir(scratch, shared) || isWithinDir(shared, scratch))) {
     throw new Error('Worker scratch and read-only shared mount directories must not overlap.')
   }
-  const args = [
+  return [
     ...(scratch
       ? [
           ...toMountArg(MOUNTS.scratch, scratch, env),
@@ -338,8 +327,6 @@ export function resolveScratchMountArgs(
       : []),
     ...(shared ? resolveSdkMountArgs(shared, env) : []),
   ]
-  if (scratch && dood) scratchMounted.publish(1)
-  return args
 }
 
 /**
@@ -394,7 +381,7 @@ export function prepareReposMount(
       env: NodeJS.ProcessEnv
       onTargetResolved: (mountDir: string) => void
     },
-  ) => { mountDir: string; excludedCount: number },
+  ) => { mountDir: string },
 ): PreparedReposMount | null {
   const resolved = resolveExistingReposDir(reposDir)
   if (!resolved) return null
@@ -406,14 +393,12 @@ export function prepareReposMount(
     : undefined
   let trackedMountDir: string | undefined
   let mountDir: string
-  let excludedCount: number
   try {
-    ;({ mountDir, excludedCount } = stage(resolved, stageTarget, {
+    ;({ mountDir } = stage(resolved, stageTarget, {
       env,
       maxBytes: stageLimits.maxBytes,
       maxFiles: stageLimits.maxFiles,
       maxInodes: stageLimits.maxInodes,
-      maxDepth: stageLimits.maxDepth,
       onTargetResolved: dir => {
         trackedMountDir = dir
         host.trackLiveStagedRepoDir(dir)
@@ -427,7 +412,6 @@ export function prepareReposMount(
   return {
     mountDir,
     staged: true,
-    excludedCount,
     cleanup() {
       if (cleaned) return
       cleaned = true
@@ -443,22 +427,4 @@ export function resolveReposMountArgs(
 ): string[] {
   const resolved = resolveExistingReposDir(reposDir)
   return resolved ? toMountArg(MOUNTS.repos, resolved, env) : []
-}
-
-/**
- * Mount the per-session verification RPC directory read-only at `/kovo-rpc`. The socket is
- * the only egress a `--network none` verification script needs; the rest of the container stays
- * read-only and the script never receives a persona credential (Layer 1 injects it). `resolved` is
- * the realpath the facade's `ensureRpcMountReadable` returned after hardening the mount for UID `10001`.
- */
-export function resolveRpcMountArgs(resolved: string, env: NodeJS.ProcessEnv): string[] {
-  return [
-    ...toMountArg(MOUNTS.rpc, resolved, env),
-    '--env',
-    `${VERIFY_RPC_SOCKET_ENV}=${VERIFY_RPC_CONTAINER_DIR}/${VERIFY_RPC_SOCKET_NAME}`,
-    '--env',
-    `${VERIFY_RPC_TOKEN_ENV}=${VERIFY_RPC_CONTAINER_DIR}/${VERIFY_RPC_TOKEN_NAME}`,
-    '--env',
-    `${VERIFY_RPC_CONTEXT_ENV}=${VERIFY_RPC_CONTAINER_DIR}/${VERIFY_RPC_CONTEXT_NAME}`,
-  ]
 }

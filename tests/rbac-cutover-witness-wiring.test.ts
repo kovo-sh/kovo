@@ -7,7 +7,7 @@
  *     `memberAlive` read of the ledger's alive target (no redirects, no auto re-auth, `EXCLUSIVE_PROVE`), which joins
  *     the round, re-resolves the live premise and settles through the kernel; an unbound seam sends nothing;
  *   - an unsequenced live witness fails the live premise closed (`live_witness_transcript=unsequenced`);
- *   - HTML / DOM write-readback marker field; read-probe peer pivot; the ONE mid-tier peer witness line (roster hint, diff relayed); `ownerPersona`
+ *   - HTML / DOM write-readback marker field; read-probe peer pivot; `ownerPersona`
  *     readback selection.
  */
 import assert from 'node:assert/strict'
@@ -29,10 +29,7 @@ import {
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import { peerWritePivotOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
-import {
-  type RecordedProveExchange,
-  withTenantPersonaHint,
-} from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { type RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
   NO_ARM_IDENTITY,
@@ -441,42 +438,6 @@ describe('C62-W3 settlement notes and selections', () => {
     )
     const write = { method: 'PUT', actorPersona: 'ana', isReadOperation: false }
     assert.equal(peerWritePivotOf(write, ['ben'], 'tenant-a', of)?.mode, 'write')
-  })
-
-  it('mid-tier peer witness coaching has one owner (roster hint) and keeps the relayed obligation diff', () => {
-    const personas = [
-      { id: 'ed1', tenant: 'tenant-a', role: 'editor', authenticated: true },
-      { id: 'ed2', tenant: 'tenant-a', role: 'editor', authenticated: true },
-    ]
-    const probe = {
-      roleTag: 'probe',
-      actorPersona: 'ed2',
-      actorTenant: 'tenant-a',
-      actorRole: 'editor',
-      credentialFingerprint: 'fp-ed2',
-    }
-    const unsat = Object.freeze({ code: 'before_unmet' })
-    const rejected = (reasonCode: string) => ({
-      confirmed: false,
-      reasonCode,
-      hint: 'kernel reason',
-      obligationUnsat: unsat,
-    })
-    const r = withTenantPersonaHint(
-      rejected('missing_peer_isolation_denial_witness'),
-      [probe],
-      personas,
-    )
-    assert.equal(r.hint.split('missing_peer_isolation_denial_witness): before the probe').length, 2)
-    assert.match(r.hint, /strictly weaker effect \(GET before a write/)
-    assert.equal(r.obligationUnsat, unsat)
-    const other = withTenantPersonaHint(
-      rejected('missing_attacker_baseline_control'),
-      [probe],
-      personas,
-    )
-    assert.equal(other.hint.includes('peer witness'), false)
-    assert.equal(other.obligationUnsat, unsat)
   })
 
   it('ownerPersona pins the readbacks to the bound victim owner, never a same-tenant peer read', () => {

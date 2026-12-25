@@ -98,7 +98,6 @@ describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
           reasonCode: 'missing_fk_leaf_path',
           failedStage: 'host',
         } as unknown as RejectedRoundResult,
-        evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
         notes: new Map(),
         onCounter: undefined,
         detail: [],

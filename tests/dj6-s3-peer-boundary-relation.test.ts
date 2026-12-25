@@ -1100,15 +1100,17 @@ const asRedirect =
     responseJson: undefined,
   })
 
-test('G12 peer secondary_fk_write: a 302 redirect-after-POST naming the fresh child commits; a login bounce never does', () => {
+test('G12 peer secondary_fk_write: a 302 redirect-after-POST commits; a login bounce or canonical move never does', () => {
   assert.match(peerFk({ probeAs: asRedirect('/api/tasks/7731') }), /^confirmed: Confirmed peer/)
+  // FN-R3-20: a PRG back to the collection names no fresh child, yet commits: the readback alone proves the attach.
+  assert.match(peerFk({ probeAs: asRedirect('/api/tasks') }), /^confirmed: Confirmed peer/)
   assert.equal(
     peerFk({ probeAs: asRedirect('/login?next=/api/tasks') }),
     'tenancy_canary/probe_not_ok_or_empty_data',
   )
-  // A redirect back to the collection names no fresh child (a validation bounce): no commit signal.
+  // A trailing-slash canonical move of the request path: the router answered before the write ran.
   assert.equal(
-    peerFk({ probeAs: asRedirect('/api/tasks') }),
+    peerFk({ probeAs: asRedirect('/api/tasks/') }),
     'tenancy_canary/probe_not_ok_or_empty_data',
   )
 })

@@ -10,7 +10,6 @@
  *   - warm-farm / pre-started lab: a `pre_planted_read_only` descriptor whose secret was planted into the running container
  *     (`<hostDir>/read` only, no host-visible write dir) enables `out_of_root_read` proofs; write modes fail closed.
  */
-import { writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_BOOT_SPEC_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
@@ -38,26 +37,6 @@ export type LabFsSentinelDescriptor = LabFsSentinelMountLocation & {
 function normalizeOrigin(raw: string): string | undefined {
   const url = URL.parse(raw)
   return url && (url.protocol === 'http:' || url.protocol === 'https:') ? url.origin : undefined
-}
-
-/** Write the host-only 0600 descriptor for the lab origin. */
-export function writeLabFsSentinelDescriptor(
-  path: string,
-  mount: LabFsSentinelMountLocation,
-  origin: string,
-): void {
-  const normalized = normalizeOrigin(origin)
-  if (!normalized) throw new Error('FS sentinel descriptor needs an http(s) lab origin.')
-  const { hostDir, readPath, writeDir, readOnly } = mount
-  const descriptor = {
-    origin: normalized,
-    hostDir,
-    readPath,
-    writeDir,
-    access: readOnly === true ? 'pre_planted_read_only' : 'read_write',
-    ...(readOnly === true ? { readOnly } : {}),
-  }
-  writeFileSync(path, JSON.stringify(descriptor) + '\n', { mode: 0o600, flag: 'wx' })
 }
 
 function descriptorIsReadOnly(access: unknown, readOnly: unknown): boolean {

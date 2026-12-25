@@ -985,7 +985,6 @@ http.createServer((req, res) => {
   say "opening a real kovo worker session via LinuxWorkerBackend through the EXEC=0 docker-proxy (${SPILL_BYTES}-byte /kovo-ipc spill)..."
   if ! session_out="$(timeout 120 docker exec -w /app "$CONTAINER" node "${NODE_HARDENING_FLAGS[@]}" --input-type=module -e "$PROBE_PRELUDE"'
     const [assignmentId, expectedImage, scratchVolume, spillBytesRaw] = process.argv.slice(1)
-    process.env.KOVO_WARM_WORKERS = "0"
     const spillBytes = Number(spillBytesRaw)
     if (!(spillBytes > 64 * 1024)) fail("spill payload must exceed 64 KiB")
     const byLabel = flag => docker(["ps", flag, "--no-trunc", "--filter", `label=dev.kovo.assignment=${assignmentId}`]).split("\n").filter(Boolean)

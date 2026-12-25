@@ -174,7 +174,6 @@ import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prov
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { PROVE_WITNESS_KINDS } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
-import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -1673,16 +1672,6 @@ test('Check 8: All terminalVulnClass/vulnClass examples in agent-prompts resolve
   // still swept so any future terminalVulnClass example must resolve.
 })
 
-test('Check 9: armOnlyPrincipalIdsOf partitions arm-only principals', () => {
-  const principals = [
-    { id: 'anon', tenantId: 'public', role: 'unauthenticated', privilegeTier: 'anon' as const, authState: 'active' as const, multiTenant: false },
-    { id: 'org_a_owner', tenantId: 'org-a', role: 'owner', privilegeTier: 'high' as const, authState: 'active' as const, multiTenant: false },
-    { id: 'org_b_owner', tenantId: 'org-b', role: 'owner', privilegeTier: 'high' as const, authState: 'active' as const, multiTenant: false },
-  ]
-  const allowedPrincipalIds = ['anon', 'anonymous', 'org_b_owner']
-  assert.deepEqual(armOnlyPrincipalIdsOf(principals, allowedPrincipalIds), ['org_a_owner'])
-})
-
 test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS, verbatim per turn', () => {
   const declared = OPTION7_PI_TOOLS.map(t => t.name)
   const contract = [...CODING_SWARM_TOOLS.map(t => t.function.name), ...COORDINATOR_SWARM_TOOLS.map(t => t.name)]
@@ -1925,7 +1914,7 @@ test('Check 21: the browser_exec recipe names the executing attestation call; a 
   assert.ok(!out.hint?.includes(call), String(out.hint))
 })
 
-test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint and names the slug-source / id next step', () => {
+test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint with a bare custody fact', () => {
   const plaintext = 'kovomint7f3a9c'
   const state: RoundState = {
     round: 1, explore: false, oracle: new HostMintedOracle(), mints: new Map(), canaries: [], mathChallenges: [],
@@ -1956,9 +1945,8 @@ test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint and n
   assert.throws(
     () => adopt('/slug'),
     (e: Error) =>
-      e.message.includes(
-        'server-derived value embeds a minted handle; keep mints out of slug-source fields (title/name) or bind /id',
-      ) && !e.message.includes(plaintext),
+      e.message.includes('/slug of create reflects a host-minted value (carriesMintedSecret=true)') &&
+      !e.message.includes(plaintext),
   )
   assert.equal(state.bindings.adopted.length, 0, 'custody refusal adopts nothing')
   assert.equal(adopt('/id'), 'd4k2m9')

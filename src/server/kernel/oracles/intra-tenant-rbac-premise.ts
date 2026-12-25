@@ -5,18 +5,14 @@
  * `rejected | read_probe | write_probe`. `inWindowGrant` is the premise's in-window share / grant veto (Stage 3).
  */
 import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
-import { isHttp2xx, isHttpAuthDenied, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
+import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { isPlatformScopeToken } from '../../core/auth/declared-role-rank.ts'
-import { findInterveningMutationId, HOST_MARKER_RE } from '../support/rbac-probe-marker.ts'
+import { HOST_MARKER_RE } from '../support/rbac-probe-marker.ts'
 import type { CapabilityLattice } from '../support/capability-lattice.ts'
-import { principalCredParity } from '../support/request-credentials.ts'
 import {
   containsToken,
   type DynamicCheckResult,
-  resourceLeafSegment,
-  resourcePathSegments,
   sameResourceRouter,
 } from '../support/rbac-wire-premise-kit.ts'
 import { isBenignFieldOnlyPatch, isNonSelfLatticeSubject } from '../support/rbac-wire-readback.ts'
@@ -34,22 +30,16 @@ import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { isReadbackFieldReset } from '../support/rbac-priv-control.ts'
 import { citationOf, preControlGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import type { PrincipalRelation } from '../support/rbac-markup-readback.ts'
-import { isAnonExchange, isEffectiveGrant, normStr, oracleFactId } from './tenancy-visibility.ts'
+import { isEffectiveGrant, normStr, oracleFactId } from './tenancy-visibility.ts'
 import {
-  type CalibratedCapabilityPremise,
-  type CapabilityGuardBinding,
   type Ex,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
-  isOk2xx,
   LATTICE,
-  ordered,
   orderedIds,
   type RbacFail,
   type RbacStageRejected,
   type RoleDefiningEffectKind,
-  sameSealedBody,
-  sameSymmetricTarget,
   stageExit,
   type TypedReject,
   type View,
@@ -85,128 +75,11 @@ export interface ActorRoleOrder {
 }
 
 const no = (code: string, reason: string) => ({ ok: false as const, code, reason })
-const routeOf = (f: FactExchange): string => `${f.method.toUpperCase()} ${f.pathTemplate}`
-const guardBound = (g: CapabilityGuardBinding, token: string): boolean =>
-  !!g &&
-  typeof g === 'object' &&
-  g.kind === 'single_deny_exit_capability' &&
-  !!g.route &&
-  !!g.guard?.trim() &&
-  !!g.file?.trim() &&
-  Number.isInteger(g.line) &&
-  g.line > 0 &&
-  g.token === token
-/**
- * C68-W2-K3 (h1): the opaque token `T` separates the two principals on Route A and guards Route B. Both guard facts
- * apply ONE guard callee over byte-equal `T` (never a role-name substring match), on distinct routes, Route B on the
- * probe. Route A calibrates `T`: the `requiredRole` principal served 2xx, the probe principal (same credential) denied
- * on the same target, then alive. The stricter `whitebox_opaque_guard_parity` custody carries over: a same-principal,
- * same-credential, pre-probe Route A denial binding Route B's resource, whose exact target the owner was served. A
- * session-scoped capability calibrated on another resource never binds the probed one. No commit-capable write may
- * land between the first denial and the probe.
- */
-function calibratedCapabilityFailure(
-  p: CalibratedCapabilityPremise,
-  reqRole: string,
-  c: DynamicPremiseContext,
-  view: View,
-): { code: string; reason: string } | null {
-  const t = p.capabilityToken,
-    { pf, probe, graph } = c,
-    bad = (code: string, reason: string) => ({ code, reason })
-  if (
-    typeof t !== 'string' ||
-    !t ||
-    !guardBound(p.probeGuard, t) ||
-    !guardBound(p.calibrationGuard, t) ||
-    p.probeGuard.guard !== p.calibrationGuard.guard ||
-    p.probeGuard.route === p.calibrationGuard.route ||
-    p.probeGuard.route !== routeOf(pf)
-  )
-    return bad(
-      'invalid_calibrated_capability_premise',
-      'one verified guard over T on Routes A and B',
-    )
-  const pair = (id: string) => {
-    const x = c.transcript.find(e => e.exchangeId === id)
-    const f = x && graph.exchangesById.get(oracleFactId(x))
-    return x && f ? ([x, f] as const) : null
-  }
-  const [o, d, a, w] = [p.ownerGrantedId, p.memberDeniedId, p.memberAliveId, p.deniedWitnessId].map(
-    pair,
-  )
-  const member = (x: Ex, f: FactExchange): boolean =>
-    normStr(x.actorPersona) === normStr(probe.actorPersona) &&
-    normStr(x.actorTenant) === c.tenant &&
-    principalCredParity(f, pf) === 'same' &&
-    ordered(view, x, probe)
-  const denied = (f: FactExchange): boolean => isHttpAuthDenied(f.status) && !f.isSubstantive
-  // QA 4c9322568: Route A's owner/denial pair binds one decoded query & body reading symmetrically; dup/case/numeral folds never pass.
-  const onTarget = (x: FactExchange, y: FactExchange): boolean =>
-    bindEvidence([operationRequirement(x, y)]).bound &&
-    sameSymmetricTarget(view, x, y) &&
-    sameSealedBody(view, x, y)
-  const owner = (x: Ex, f: FactExchange): boolean =>
-    !isAnonExchange(x) &&
-    normStr(x.actorTenant) === c.tenant &&
-    normStr(x.actorPersona) !== normStr(probe.actorPersona) &&
-    normStr(x.actorRole) === reqRole &&
-    principalCredParity(f, pf) === 'distinct' &&
-    isOk2xx(f) &&
-    isSubstantiveSuccess(f) &&
-    ordered(view, x, probe)
-  if (!o || !d || !owner(...o) || routeOf(o[1]) !== p.calibrationGuard.route)
-    return bad('calibration_pair_unbound', 'Route A owner 2xx under T required')
-  if (!member(...d) || !denied(d[1]) || !onTarget(o[1], d[1]))
-    return bad('calibration_pair_unbound', 'Route A probe-principal denial on the owner target')
-  if (!a || !member(...a) || !a[1].isReadOperation || !isOk2xx(a[1]) || !ordered(view, d[0], a[0]))
-    return bad('calibration_session_unproven', 'post-denial alive read required')
-  const r = normStr(p.resourceId)
-  const ownerOn = (f: FactExchange) =>
-    c.transcript.some(x => {
-      const g = graph.exchangesById.get(oracleFactId(x))
-      return (
-        !!g &&
-        normStr(x.actorPersona) === normStr(o[0].actorPersona) &&
-        owner(x, g) &&
-        onTarget(g, f)
-      )
-    })
-  const sameResourcePath = (x: FactExchange, y: FactExchange, id: string): boolean => {
-    if (x.transport !== 'rest' || y.transport !== 'rest') return false
-    const px = resourcePathSegments(x),
-      py = resourcePathSegments(y)
-    return (
-      !!px &&
-      !!py &&
-      px.length === py.length &&
-      px.every((s, i) => s === py[i]) &&
-      resourceLeafSegment(x) === id
-    )
-  }
-  if (
-    !w ||
-    !r ||
-    !member(...w) ||
-    !denied(w[1]) ||
-    routeOf(w[1]) !== p.calibrationGuard.route ||
-    !sameResourcePath(pf, w[1], r) ||
-    !ownerOn(w[1])
-  )
-    return bad('calibrated_witness_not_resource_bound', 'Route-B resource-bound denial required')
-  if (!ordered(view, w[0], a[0]))
-    return bad('calibration_session_unproven', 'post-denial alive read required')
-  const cited = new Set([d, a, w].map(e => oracleFactId(e![0])))
-  return findInterveningMutationId(view, graph, c.transcript, [d[0], w[0]], probe, cited)
-    ? bad('calibration_window_mutated', 'write between the Route A denial and the probe')
-    : null
-}
 function validatePremise(
   premise: IntraTenantRolePremise | null | undefined,
   roleOrder: (role: string) => RoleOrder,
   pf: FactExchange,
   dynCtx: (reqRole: string) => DynamicPremiseContext,
-  view: View,
 ): { ok: true; requiredRole: string } | Extract<DynamicCheckResult, { ok: false }> {
   if (!premise || typeof premise !== 'object')
     return no('missing_role_restriction_premise', 'explicit role premise required')
@@ -270,9 +143,6 @@ function validatePremise(
     ) {
       return no('invalid_role_defining_mutation_premise', 'effectKind/changedField mismatch')
     }
-  } else if (premise.kind === 'calibrated_capability') {
-    const r = calibratedCapabilityFailure(premise, reqRole, dynCtx(reqRole), view)
-    if (r) return no(r.code, r.reason)
   } else if (isDynamicRolePremise(premise)) {
     const r = validateDynamicPremise(premise, dynCtx(reqRole))
     if (!r.ok) return r
@@ -300,7 +170,7 @@ export function inWindowGrant(
     br = input.beforeReadExchange,
     ids = proberIdentityValues(graph, pf, tenant),
     p = input.premise,
-    staticPremise = !p || (p.kind !== 'calibrated_capability' && !isDynamicRolePremise(p))
+    staticPremise = !p || !isDynamicRolePremise(p)
   const reset = (f: FactExchange): boolean =>
     ids !== null &&
     br !== undefined &&
@@ -439,7 +309,7 @@ export function admitRbacClaim(custody: TranscriptCustody): AdmittedRbacClaim {
     readbackMarker: HOST_MARKER_RE.test(input.readbackMarker ?? '') ? input.readbackMarker! : null,
     principals,
   })
-  const prem = validatePremise(input.premise, roles.roleOrder, probeFact, dynCtx, view)
+  const prem = validatePremise(input.premise, roles.roleOrder, probeFact, dynCtx)
   if (!prem.ok) {
     // W0C: an absent premise is the missing role-denial witness of the probe persona plus its member-alive read; a
     // cross-tenant denial in the controls never relabels it (tenancy isolation is not a role premise).

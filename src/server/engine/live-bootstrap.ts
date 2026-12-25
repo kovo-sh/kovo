@@ -1,5 +1,5 @@
 /**
- * C17 Live Bootstrap Helpers — Phase-0 route/catalog/SDL merging, principal scope projection,
+ * C17 Live Bootstrap Helpers — Phase-0 route bootstrap, principal projection,
  * and shared `LiveRunGraph` / `LiveRunSession` contracts (split from `live-adapters.ts` to keep every module <= 500L).
  */
 import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
@@ -40,7 +40,7 @@ import type { OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import type { IntraTenantRolePremise } from '../kernel/oracles/intra-tenant-rbac.ts'
 import type { ConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
-import type { AssetFrontierStoreOptions, CrownJewelAsset } from './engine-types.ts'
+import type { AssetFrontierStoreOptions } from './engine-types.ts'
 import type { OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import {
   v9PersonaOriginScope,
@@ -50,10 +50,6 @@ import {
 } from './live-seam-helpers.ts'
 import type { V9TurnTimeoutOverrides } from './live-turn-driver.ts'
 import type { RunHardStop } from './provider-stall-credit.ts'
-import { resolveMatrixSweepActors } from './principal-topology.ts'
-import type { ArmScopedPrincipalPolicy } from './engine-contracts.ts'
-import type { RuntimeServerAction } from './probing-helpers.ts'
-import { armOnlyPrincipalIdsOf } from './prompt-views.ts'
 import {
   endpointSourceProvenance,
   type GridPersonaPrincipal,
@@ -138,7 +134,6 @@ export interface LiveRunSessionClose {
   readonly partialReport: boolean
   readonly runStatus: 'complete' | 'failed' | 'budget_paused' | null
   readonly threatModel: {
-    readonly assets: readonly CrownJewelAsset[]
     readonly confirmedOrigins: ReadonlySet<string>
   } | null
   readonly sweep: {
@@ -158,7 +153,6 @@ export interface LiveRunSession {
   readonly maxDurationMs: number
   readonly personas: ReadonlyMap<string, ResolvedPersona>
   readonly principals: GridPrincipal[]
-  readonly scopePolicy: ArmScopedPrincipalPolicy
   readonly secrets: NamedSecret[]
   readonly grant: Grant
   /** P24-BS1b: the run's host-attested disposable-object custody (fed by live egress, read by the local-lab grant). */
@@ -171,7 +165,6 @@ export interface LiveRunSession {
   readonly primaryOrigin: string
   readonly routes: GridRoute[]
   readonly repoDir: string | null
-  readonly runtimeServerActions: readonly RuntimeServerAction[]
   readonly sdlOperations: readonly GraphqlSdlOperation[]
   readonly policyLeads: readonly [] // retired static extractor (`SessionStaticSurface.policyLeads`)
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
@@ -195,43 +188,11 @@ export interface LiveRunSession {
   close(input: LiveRunSessionClose): void
 }
 
-export interface Phase0RuntimeOpenApiOp {
-  readonly method: string
-  readonly path: string
-  readonly serviceOrigin?: string
-  readonly operationId?: string
-}
-export interface Phase0RuntimeApiDep {
-  readonly producer: string
-  readonly consumer: string
-  readonly resourceKey: string
-  readonly producerOrigin?: string
-  readonly consumerOrigin?: string
-}
-export interface Phase0RuntimeCatalogs {
-  readonly sdlOperations: readonly GraphqlSdlOperation[]
-  readonly openApiOperations: readonly Phase0RuntimeOpenApiOp[]
-  readonly apiDependencies: readonly Phase0RuntimeApiDep[]
-  readonly graphqlEndpoints: ReadonlyArray<{ readonly origin: string; readonly endpoint: string }>
-  /** API calls the Phase-0 SPA crawl observed per page (`runtime_spa_routes` facts), as live route candidates. */
-  readonly spaApiCalls?: ReadonlyArray<{
-    readonly origin: string
-    readonly method: string
-    readonly path: string
-  }>
-}
-
 const isHttpMethod = (method: string): method is HttpMethod =>
   (httpMethods as readonly string[]).includes(method)
-const GQL_KIND_TO_SDL_TYPE: Readonly<Record<string, GraphqlSdlOperation['type']>> = {
-  query: 'Query',
-  mutation: 'Mutation',
-  subscription: 'Subscription',
-}
 const V9_ROUTE_PAGE = 500
 const MAX_V9_BOOTSTRAP_ENDPOINTS = 5000
 
-const strTrim = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 export const tryJson = (raw?: string): unknown => {
   const t = raw?.trim()
   if (!t || (t[0] !== '{' && t[0] !== '[')) return undefined
@@ -307,206 +268,6 @@ function extractOpenApiSpecRoutes(
   return out
 }
 
-export function mergeGraphqlSdlOperations(
-  primary: readonly GraphqlSdlOperation[],
-  secondary: readonly GraphqlSdlOperation[],
-): GraphqlSdlOperation[] {
-  const out: GraphqlSdlOperation[] = [],
-    seen = new Set<string>()
-  for (const op of [...primary, ...secondary]) {
-    const field = op.field.trim(),
-      key = `${op.type}:${field}`
-    if (!field || seen.has(key)) continue
-    seen.add(key)
-    out.push(field === op.field ? op : { ...op, field })
-  }
-  return out
-}
-
-export function loadPhase0RuntimeCatalogsFromStorage(
-  storage: {
-    listFacts?: (
-      runId: string,
-      filter?: { includeTainted?: boolean; kind?: string; limit?: number },
-    ) => ReadonlyArray<{
-      id: string
-      kind: string
-      origin?: string | null
-      data?: Record<string, unknown> | null
-      tainted?: boolean
-    }>
-  },
-  runId: string,
-): Phase0RuntimeCatalogs {
-  const sdlOperations: GraphqlSdlOperation[] = [],
-    openApiOperations: Phase0RuntimeOpenApiOp[] = []
-  const apiDependencies: Phase0RuntimeApiDep[] = [],
-    graphqlEndpoints: Array<{ readonly origin: string; readonly endpoint: string }> = []
-  const spaApiCalls: Array<{
-    readonly origin: string
-    readonly method: string
-    readonly path: string
-  }> = []
-  const seenSdl = new Set<string>(),
-    seenEp = new Set<string>(),
-    seenOa = new Set<string>(),
-    seenDep = new Set<string>(),
-    seenSpa = new Set<string>()
-  try {
-    for (const fact of storage.listFacts?.(runId, {
-      includeTainted: false,
-      kind: 'note',
-      limit: 500,
-    }) ?? []) {
-      const data = !fact.tainted && fact.data && typeof fact.data === 'object' ? fact.data : null
-      if (!data || typeof data.subkind !== 'string') continue
-      const fbOrigin = (strTrim(data.origin) || strTrim(fact.origin)).toLowerCase()
-      if (
-        data.subkind === 'runtime_graphql_catalog' &&
-        data.graphqlCatalog &&
-        typeof data.graphqlCatalog === 'object'
-      ) {
-        const cat = data.graphqlCatalog as Record<string, unknown>
-        const ep = strTrim(cat.endpoint).startsWith('/') ? strTrim(cat.endpoint) : '/graphql'
-        const origin = (strTrim(cat.serviceOrigin) || fbOrigin).toLowerCase()
-        if (origin && !seenEp.has(`${origin}|${ep}`)) {
-          seenEp.add(`${origin}|${ep}`)
-          graphqlEndpoints.push({ origin, endpoint: ep })
-        }
-        for (const raw of Array.isArray(cat.fields) ? cat.fields : []) {
-          if (!raw || typeof raw !== 'object') continue
-          const f = raw as Record<string, unknown>,
-            field = strTrim(f.name),
-            type = GQL_KIND_TO_SDL_TYPE[strTrim(f.kind).toLowerCase()]
-          if (field && type && !seenSdl.has(`${type}:${field}`)) {
-            seenSdl.add(`${type}:${field}`)
-            sdlOperations.push({ type, field, file: `runtime:${ep}`, line: 0 })
-          }
-        }
-      } else if (
-        data.subkind === 'runtime_openapi_catalog' &&
-        Array.isArray(data.openApiOperations)
-      ) {
-        for (const raw of data.openApiOperations) {
-          if (!raw || typeof raw !== 'object') continue
-          const op = raw as Record<string, unknown>,
-            method = strTrim(op.method).toUpperCase(),
-            path = strTrim(op.path)
-          const serviceOrigin = (strTrim(op.serviceOrigin) || fbOrigin).toLowerCase(),
-            operationId = strTrim(op.operationId) || undefined
-          if (
-            isHttpMethod(method) &&
-            path.startsWith('/') &&
-            !seenOa.has(`${serviceOrigin}|${method}|${path}`)
-          ) {
-            seenOa.add(`${serviceOrigin}|${method}|${path}`)
-            openApiOperations.push({
-              method,
-              path,
-              ...(serviceOrigin ? { serviceOrigin } : {}),
-              ...(operationId ? { operationId } : {}),
-            })
-          }
-        }
-      } else if (data.subkind === 'runtime_spa_routes' && Array.isArray(data.spaRoutes)) {
-        for (const rawRoute of data.spaRoutes) {
-          if (!rawRoute || typeof rawRoute !== 'object') continue
-          const route = rawRoute as Record<string, unknown>
-          const routeOrigin = strTrim(route.serviceOrigin).toLowerCase() || fbOrigin
-          for (const rawCall of Array.isArray(route.apiCalls) ? route.apiCalls : []) {
-            if (!rawCall || typeof rawCall !== 'object') continue
-            const call = rawCall as Record<string, unknown>,
-              method = strTrim(call.method).toUpperCase(),
-              path = strTrim(call.path)
-            const origin = strTrim(call.serviceOrigin).toLowerCase() || routeOrigin
-            const k = `${origin}|${method}|${path}`
-            if (origin && isHttpMethod(method) && path.startsWith('/') && !seenSpa.has(k)) {
-              seenSpa.add(k)
-              spaApiCalls.push({ origin, method, path })
-            }
-          }
-        }
-      } else if (
-        data.subkind === 'runtime_api_dependencies' &&
-        Array.isArray(data.apiDependencies)
-      ) {
-        for (const raw of data.apiDependencies) {
-          if (!raw || typeof raw !== 'object') continue
-          const d = raw as Record<string, unknown>,
-            producer = strTrim(d.producer),
-            consumer = strTrim(d.consumer),
-            resourceKey = strTrim(d.resourceKey)
-          const producerOrigin = (strTrim(d.producerOrigin) || fbOrigin).toLowerCase(),
-            consumerOrigin = (strTrim(d.consumerOrigin) || fbOrigin).toLowerCase()
-          const k = `${producerOrigin}|${producer}|${consumerOrigin}|${consumer}|${resourceKey}`
-          if (producer && consumer && resourceKey && !seenDep.has(k)) {
-            seenDep.add(k)
-            apiDependencies.push({
-              producer,
-              consumer,
-              resourceKey,
-              ...(producerOrigin ? { producerOrigin } : {}),
-              ...(consumerOrigin ? { consumerOrigin } : {}),
-            })
-          }
-        }
-      }
-    }
-  } catch {
-    /* additive */
-  }
-  return { sdlOperations, openApiOperations, apiDependencies, graphqlEndpoints, spaApiCalls }
-}
-
-export function mergePhase0CatalogRoutes(
-  baseRoutes: readonly GridRoute[],
-  catalogs: Phase0RuntimeCatalogs,
-  approvedOrigins: readonly string[],
-): GridRoute[] {
-  const approvedSet = new Set(approvedOrigins.map(o => o.trim().toLowerCase()).filter(Boolean))
-  const seen = new Set(baseRoutes.map(r => r.routeKey)),
-    out: GridRoute[] = [...baseRoutes]
-  const addOp = (originRaw: string | undefined, methodRaw: string, pathRaw: string): void => {
-    const origin = originRaw?.trim().toLowerCase() ?? '',
-      method = methodRaw.trim().toUpperCase(),
-      pathTemplate = pathRaw.trim()
-    const routeKey = `${origin} ${method} ${pathTemplate}`
-    if (
-      !origin ||
-      !approvedSet.has(origin) ||
-      !isHttpMethod(method) ||
-      !pathTemplate.startsWith('/') ||
-      seen.has(routeKey)
-    )
-      return
-    seen.add(routeKey)
-    out.push({
-      routeKey,
-      origin,
-      method,
-      pathTemplate,
-      authSchemes: [],
-      isMutation: isCrudMutationMethod(method),
-      isAuthInfra: false,
-      authoritative: true,
-      provenance: 'declared',
-    })
-  }
-  for (const ep of catalogs.graphqlEndpoints) addOp(ep.origin, 'POST', ep.endpoint)
-  for (const op of catalogs.openApiOperations) addOp(op.serviceOrigin, op.method, op.path)
-  for (const call of catalogs.spaApiCalls ?? []) addOp(call.origin, call.method, call.path)
-  for (const dep of catalogs.apiDependencies) {
-    for (const [spec, origin] of [
-      [dep.producer, dep.producerOrigin],
-      [dep.consumer, dep.consumerOrigin],
-    ] as const) {
-      const m = /^([A-Za-z]+)\s+(\/\S*)$/.exec(spec)
-      if (m) addOp(origin, m[1]!, m[2]!)
-    }
-  }
-  return out
-}
-
 export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
   const approvedOrigins = run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)
   const seen = new Set<string>(),
@@ -575,39 +336,6 @@ function mapPrivilegeTier(
   return p.privilege === 'admin' || p.privilege === 'owner' || elevated ? 'high' : 'low'
 }
 
-export function splitV9PrincipalScope(authPrincipals: readonly GridPersonaPrincipal[]): {
-  readonly allowedPrincipalIds: string[]
-  readonly armOnlyPrincipalIds: string[]
-} {
-  const named = (t: string | undefined): string => {
-    const n = (t ?? '').trim().toLowerCase().replace(/_/g, '-')
-    return n === 'unresolved' || n === 'public' ? '' : n
-  }
-  const victimId = resolveMatrixSweepActors(authPrincipals).victimOwner?.id
-  const homeTenant = named(authPrincipals.find(p => p.id === victimId)?.tenantId)
-  const isCrossTenant = (p: GridPrincipal): boolean =>
-    Boolean(homeTenant && named(p.tenantId) && named(p.tenantId) !== homeTenant)
-  const probeIds = authPrincipals
-    .filter(
-      p =>
-        p.authState === 'revoked' ||
-        p.multiTenant ||
-        p.privilegeTier !== 'high' ||
-        isCrossTenant(p),
-    )
-    .map(p => p.id)
-  const principalIds = [
-    'anon',
-    'anonymous',
-    ...(probeIds.length > 0 ? probeIds : authPrincipals.map(p => p.id)),
-  ]
-  const allowedPrincipalIds = [...new Set(principalIds)]
-  return {
-    allowedPrincipalIds,
-    armOnlyPrincipalIds: armOnlyPrincipalIdsOf(authPrincipals, allowedPrincipalIds),
-  }
-}
-
 /** The persona's vault-attested parent tenant as a grid field; omitted when none is declared. */
 function parentTenantIdOf(p: ResolvedPersona): Pick<GridPrincipal, 'parentTenantId'> {
   const parentTenantId = declaredParentTenantOf(p.parentTenantRef)
@@ -626,7 +354,6 @@ function declaredPrivilegeOf(
 
 export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPersona>): {
   readonly principals: GridPrincipal[]
-  readonly scopePolicy: ArmScopedPrincipalPolicy
 } {
   const authPrincipals: GridPersonaPrincipal[] = [...personas.values()].map(p => {
     const cls = classifyPersonaMetadata({
@@ -661,16 +388,7 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
         },
         ...authPrincipals,
       ]
-  const { allowedPrincipalIds, armOnlyPrincipalIds } = splitV9PrincipalScope(authPrincipals)
-  return {
-    principals,
-    scopePolicy: {
-      allowedPrincipalIds,
-      ...(armOnlyPrincipalIds.length > 0 ? { armOnlyPrincipalIds } : {}),
-      policyName: 'v9-live-run-scope',
-      stage: 'option7',
-    },
-  }
+  return { principals }
 }
 
 export const normalizeHttpMethod = (raw?: string): HttpMethod => {

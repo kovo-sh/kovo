@@ -11,7 +11,6 @@ import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicato
 import { type NamedSecret, redact } from '../redact.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
 import {
-  CODE_AUDITOR_REASONING_USD_FRACTION,
   resolveSandboxReplPoolSize,
   SANDBOX_REPL_POOL_BOUNDS,
 } from '../core/budgets/run-safety-budgets-llm.ts'
@@ -50,7 +49,6 @@ import {
   bindLiveSeamCrossOriginRead,
   bindLiveSeamCrossSiteOrigin,
 } from './live-seam-browser.ts'
-import { deriveClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
 import { LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED } from './live-role-denial-alive.ts'
 import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
@@ -61,18 +59,11 @@ import {
   bootstrapV9Routes,
   computeV9DeadlineMs,
   effectiveV9DurationMs,
-  loadPhase0RuntimeCatalogsFromStorage,
-  mergeGraphqlSdlOperations,
-  mergePhase0CatalogRoutes,
   projectV9Principals,
-  splitV9PrincipalScope,
   type LiveRunConfig,
   type LiveRunGraph,
   type LiveRunSession,
   type LiveRunSessionClose,
-  type Phase0RuntimeApiDep,
-  type Phase0RuntimeCatalogs,
-  type Phase0RuntimeOpenApiOp,
   type RunExchangeRecorder,
   type RunFindingSinkSlot,
   type V9LiveMetrics,
@@ -95,7 +86,7 @@ import {
 } from './live-egress.ts'
 import { createV9AdjudicatorTransport } from './live-adjudicator-egress.ts'
 import { createV9TurnDriver } from './live-turn-driver.ts'
-import type { NonProbeArm, Option7RunResult, Option7TurnDriver } from './engine-contracts.ts'
+import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { resolveV9RepoDir } from './multirepo-layout.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
@@ -121,12 +112,8 @@ export {
   createV9BrokerTransport,
   effectiveV9DurationMs,
   executeV9BrokerWebSocket,
-  loadPhase0RuntimeCatalogsFromStorage,
-  mergeGraphqlSdlOperations,
-  mergePhase0CatalogRoutes,
   projectV9Principals,
   resolveV9RepoDir,
-  splitV9PrincipalScope,
   toBrokerRequest,
 }
 export type {
@@ -134,9 +121,6 @@ export type {
   LiveRunGraph,
   LiveRunSession,
   LiveRunSessionClose,
-  Phase0RuntimeApiDep,
-  Phase0RuntimeCatalogs,
-  Phase0RuntimeOpenApiOp,
   RunExchangeRecorder,
   RunFindingSinkSlot,
   V9CsrfMode,
@@ -289,8 +273,6 @@ export function buildV9LiveSeam(
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(
     principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]),
   )
-  // C62: page exclusivity only from the closed-world Phase-0 Next Server Action manifest (never crawl absence).
-  const pageExclusive = deriveClosedWorldPageExclusivity(session.runtimeServerActions)
   const egress: V9EgressCtx = {
     host,
     run,
@@ -306,7 +288,7 @@ export function buildV9LiveSeam(
     factLog,
     wireCatalog,
     hostMintLedger,
-    liveRoleDenial: { ledger: session.liveRoleDenialLedger, pageExclusive },
+    liveRoleDenial: { ledger: session.liveRoleDenialLedger },
     disposableObjects: session.disposableObjects,
     // live: broker run-limit checks honor the stall credit; in-flight proof hops keep the stop gate's settle grace
     deadlineMs: { atMs: () => horizon.deadlineMs, settleGraceMs: runSettleGraceMs(maxDurationMs) },
@@ -339,7 +321,6 @@ export function buildV9LiveSeam(
   const browserVisits = createBrowserVisitRecorder({
     grant,
     factLog,
-    pageExclusive,
     roleDenialLedger: session.liveRoleDenialLedger,
     count: name => host.trace.count(name), // EP-W0: `dispatch_ledger.browser_dispatch_opened` per pre-send span
     persist: exchange =>
@@ -393,7 +374,6 @@ export function buildV9LiveSeam(
           : 'complete',
       threatModel: result
         ? {
-            assets: result.assets,
             confirmedOrigins: new Set(
               result.confirmedFindings.map(f => f.terminal.origin.toLowerCase()),
             ),
@@ -529,32 +509,23 @@ function bindLiveTurnDriver(
 ): V9SeamLlm {
   const { graph: host, run, metrics, secrets } = session
   assertV9ModelConfigured(host.storage, run, host.profiles)
-  // Dual-role routing: a `reasoning` conversation (`role` on every turn request) is admitted to the
-  // distinct reasoning pool once, run-constant, under the registered reasoning USD ceiling.
-  const { pool, reasoningPool, turnDriver } = bindReasoningPoolTurnDriver(
-    host.profiles,
+  const pool = resolveProfilePoolForRole('tactical', host.profiles)
+  const turnDriver = createV9TurnDriver({
+    storage: host.storage,
+    runtime: host.runtime,
+    providerSeams: host.config.providerSeams,
+    signal: host.signal,
     run,
+    pool,
+    secrets,
     metrics,
-    onEvent,
-    deps =>
-      createV9TurnDriver({
-        storage: host.storage,
-        runtime: host.runtime,
-        providerSeams: host.config.providerSeams,
-        signal: host.signal,
-        run,
-        secrets,
-        metrics,
-        horizon,
-        turnTimeouts: host.config.turnTimeouts,
-        ...deps,
-        checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),
-        assertRunLimit: () => assertRunLimit(host, run.id, metrics, horizon.deadlineMs),
-      }),
-  )
-  // C22: ONE pool-minimum runtime policy sizes every worker's startup floor, prefix and tool-result budgets (a bound
-  // reasoning pool serves whole conversations too, so its windows join the minimum).
-  const poolMinContextWindow = resolvePoolMinContextWindow([...pool, ...reasoningPool])
+    horizon,
+    turnTimeouts: host.config.turnTimeouts,
+    checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),
+    assertRunLimit: () => assertRunLimit(host, run.id, metrics, horizon.deadlineMs),
+  })
+  // C22: ONE pool-minimum runtime policy sizes every worker's startup floor, prefix and tool-result budgets.
+  const poolMinContextWindow = resolvePoolMinContextWindow(pool)
   const runtimePolicy = resolveProviderRuntimePolicy(pool[0], {
     role: 'tactical',
     purpose: 'worker',
@@ -569,7 +540,6 @@ function bindLiveTurnDriver(
       model: runtimePolicy.model,
       cacheStrategy: runtimePolicy.cacheStrategy,
       poolSize: pool.length,
-      reasoningPoolSize: reasoningPool.length,
       ...contextBudget,
     },
   )
@@ -578,132 +548,6 @@ function bindLiveTurnDriver(
     model: runtimePolicy.model,
     contextWindow: contextBudget.effectiveContextWindow,
   }
-}
-
-export const REASONING_POOL_BOUND_EVENT = 'swarm.code_auditor.reasoning_pool_bound'
-export const REASONING_POOL_UNBOUND_EVENT = 'swarm.code_auditor.reasoning_pool_unbound'
-export const REASONING_POOL_TRUNCATED_EVENT = 'swarm.code_auditor.reasoning_pool_truncated'
-
-/** Distinct reasoning profiles: enabled `reasoning`-affinity profiles not already serving the tactical pool. */
-export function resolveDistinctReasoningPool(
-  profiles: readonly ResolvedModelProfile[],
-  tacticalPool: readonly ResolvedModelProfile[],
-): ResolvedModelProfile[] {
-  const tactical = new Set(tacticalPool.map(p => p.id))
-  return profiles
-    .filter(p => p.enabled && p.roleAffinity === 'reasoning' && !tactical.has(p.id))
-    .sort((a, b) => b.priority - a.priority)
-}
-
-/** The pools the run's ONE turn driver is built over (`reasoningPool` only when a distinct reasoning pool is bound). */
-export interface ReasoningTurnDriverDeps {
-  readonly pool: readonly ResolvedModelProfile[]
-  readonly reasoningPool?: readonly ResolvedModelProfile[]
-}
-
-/**
- * The ONLY path that hands the reasoning pool to a turn driver: the tactical pool (`resolveProfilePoolForRole`) plus the
- * distinct reasoning pool, served behind the per-run reasoning USD ceiling (`CODE_AUDITOR_REASONING_USD_FRACTION` of the
- * run budget; no positive budget => no reasoning ceiling, the whole-run limit still applies). A `reasoning` conversation
- * is admitted or denied ONCE, on its first turn (denied => every turn rides tactical, `denied_at_admission`); an
- * admitted one keeps the reasoning pool until the ceiling, then its turns are refused (`refused_at_ceiling`, the worker
- * stops `budget`), never demoted mid-conversation. Reasoning spend is an upper bound: all run spend observed while any
- * reasoning turn is in flight. Never silent: the first `reasoning` turn reports `reasoning_pool_bound`, or
- * `reasoning_pool_unbound` when no distinct reasoning profile exists (the role is dropped; turns ride tactical).
- * `emit` is resolved per call, so it may close over a sink declared later. All state is run-scoped (driver closure).
- */
-export function bindReasoningPoolTurnDriver(
-  profiles: readonly ResolvedModelProfile[],
-  run: { readonly budgetUsd?: unknown },
-  metrics: { readonly costUsd: number },
-  emit: SeamEventSink,
-  build: (deps: ReasoningTurnDriverDeps) => Option7TurnDriver,
-): {
-  readonly pool: readonly ResolvedModelProfile[]
-  readonly reasoningPool: readonly ResolvedModelProfile[]
-  readonly turnDriver: Option7TurnDriver
-} {
-  const pool = resolveProfilePoolForRole('tactical', profiles)
-  const reasoningPool = resolveDistinctReasoningPool(profiles, pool)
-  const bound = reasoningPool.length > 0
-  const budget = Number(run.budgetUsd)
-  const usdCeiling =
-    Number.isFinite(budget) && budget > 0 ? budget * CODE_AUDITOR_REASONING_USD_FRACTION : null
-  const driver = build(bound ? { pool, reasoningPool } : { pool })
-  const conversations = new Map<string, 'reasoning' | 'tactical'>()
-  const refusedReported = new Set<string>()
-  let reported = false
-  let inFlight = 0
-  let windowStart = 0
-  let settledSpend = 0
-  const spendUsd = () =>
-    settledSpend + (inFlight > 0 ? Math.max(0, metrics.costUsd - windowStart) : 0)
-  const ceilingReached = () => usdCeiling !== null && spendUsd() >= usdCeiling
-  const truncated = (
-    req: Parameters<Option7TurnDriver>[0],
-    outcome: 'denied_at_admission' | 'refused_at_ceiling',
-  ) =>
-    emit(
-      REASONING_POOL_TRUNCATED_EVENT,
-      `Code Auditor conversation ${req.branchId} lost the reasoning pool (${outcome}).`,
-      {
-        conversationId: req.branchId,
-        outcome,
-        turn: req.turn,
-        reasoningSpendUsd: spendUsd(),
-        usdCeiling: usdCeiling ?? 0,
-      },
-    )
-  const report = () => {
-    if (reported) return
-    reported = true
-    const detail = {
-      reasoningProfiles: reasoningPool.length,
-      tacticalProfiles: pool.length,
-      usdCeiling,
-    }
-    if (bound)
-      emit(
-        REASONING_POOL_BOUND_EVENT,
-        `Code Auditor reasoning pool bound (${reasoningPool.length} profile(s)).`,
-        detail,
-      )
-    else
-      emit(
-        REASONING_POOL_UNBOUND_EVENT,
-        'No distinct reasoning profile; Code Auditor turns ride the tactical pool.',
-        detail,
-      )
-  }
-  const turnDriver: Option7TurnDriver = async req => {
-    if (req.role !== 'reasoning') return driver(req)
-    report()
-    const { role: _routed, ...tactical } = req
-    if (!bound) return driver(tactical)
-    let binding = conversations.get(req.branchId)
-    if (!binding) {
-      binding = ceilingReached() ? 'tactical' : 'reasoning'
-      conversations.set(req.branchId, binding)
-      if (binding === 'tactical') truncated(req, 'denied_at_admission')
-    }
-    if (binding === 'tactical') return driver(tactical)
-    if (ceilingReached()) {
-      if (!refusedReported.has(req.branchId)) {
-        refusedReported.add(req.branchId)
-        truncated(req, 'refused_at_ceiling')
-      }
-      return Object.freeze([]) // an unserved turn: the seam port stops the worker with `budget`
-    }
-    if (inFlight === 0) windowStart = metrics.costUsd
-    inFlight += 1
-    try {
-      return await driver(req)
-    } finally {
-      inFlight -= 1
-      if (inFlight === 0) settledSpend += Math.max(0, metrics.costUsd - windowStart)
-    }
-  }
-  return { pool, reasoningPool, turnDriver }
 }
 
 /**

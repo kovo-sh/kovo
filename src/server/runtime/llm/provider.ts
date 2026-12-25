@@ -50,6 +50,7 @@ import {
   type ProviderOptions,
   type ProviderTestSeams,
 } from './provider-core-options.ts'
+import type { AttemptAwareHost, AttemptFailureState } from './provider-core-options.ts'
 import { providerPoolWithHost, testProviderWithHost } from './provider-core-pool.ts'
 import { providerWithHost } from './provider-core-stream.ts'
 import { isStreamErrorFrame, isSubstantiveStreamFrame } from './stream-substance.ts'
@@ -79,7 +80,7 @@ export type { SecretSource }
 export { orderProfiles, type PoolAffinityState } from './model-pool.ts'
 
 export type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
-export { SseToolCallArgTracker, TOOL_CALL_JSON_REPAIR_HINT } from './provider-core-tool-args.ts'
+export { SseToolCallArgTracker, TOOL_CALL_ARGS_ERROR_PREFIX } from './provider-core-tool-args.ts'
 export { BudgetExceededError, ProviderFailureError, QuotaExhaustedError } from './provider-core-errors.ts'
 export {
   defaultFirstEventTimeoutMs,
@@ -262,7 +263,7 @@ function makeFetch(
       internal.argTracker?.reset()
       const attemptStartMs = runtime.monotonicNow() // TTFT origin: request send, not response headers
       if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = false
-      if (internal.attemptFailureState) internal.attemptFailureState.error = undefined
+      if (internal.attemptFailureState) internal.attemptFailureState.error = internal.attemptFailureState.egressDenied = undefined
       const deadline = createProviderStreamDeadline(totalTimeoutMs, attemptStartMs, runtime) // extends once streaming
       const totalSignal = AbortSignal.any([
         request.signal,
@@ -586,9 +587,8 @@ function makeFetch(
             stalled = 'deadline'
             failStream(stallErr)
             return
-          } else {
-            streamAborted = true
           }
+          streamAborted = true
           failStream(err)
         }
 
@@ -695,6 +695,7 @@ function makeFetch(
           headers: { 'content-type': 'text/event-stream' },
         })
       } catch (error) {
+        if (error instanceof EgressDeniedError && internal.attemptFailureState) internal.attemptFailureState.egressDenied = error
         // Fetch stalled/aborted before any response: no stream finalize will run, so record the prompt spend once here.
         if (awaitingResponse && (firstEventController.signal.aborted || totalSignal.aborted)) emitPreStreamAbortUsage()
         if (firstEventController.signal.aborted && !totalSignal.aborted) {
@@ -736,17 +737,17 @@ function makeFetch(
 /** The single host handed to `provider-core-stream.ts` / `provider-core-pool.ts` (see `ProviderCoreHost`). */
 const providerCoreHost: ProviderCoreHost = Object.freeze({ makeFetch, classifyProviderFailure })
 /**
- * Single-profile host: `makeFetch` keeps the latest attempt's typed failure (HTTP status, in-stream `error` /
- * `response.failed` frame, drop, stall) and `classifyProviderFailure` prefers it over re-reading the surfaced
- * message, so a failed 2xx stream keeps its typed kind (e.g. `stream_drop`) instead of untyped provider prose.
+ * `classifyProviderFailure` prefers the attempt's typed failure over re-reading the surfaced message, so a failed
+ * 2xx stream keeps its typed kind (e.g. `stream_drop`) instead of untyped provider prose.
  */
-function attemptAwareHost(): { host: ProviderCoreHost; lastFailure: () => ProviderFailureError | null } {
-  const attemptFailureState: { error?: ProviderFailureError } = {}
+function attemptAwareHost(): AttemptAwareHost {
+  const attemptFailureState: AttemptFailureState = {}
   const host: ProviderCoreHost = {
     makeFetch: (s, sc, o, counter, id, internal) => makeFetch(s, sc, o, counter, id, { ...internal, attemptFailureState }),
     classifyProviderFailure: (error, opts) => classifyProviderFailure(attemptFailureState.error ?? error, opts),
   }
-  return { host: Object.freeze(host), lastFailure: () => attemptFailureState.error ?? null }
+  const lastFailure = () => attemptFailureState.error ?? null
+  return { host: Object.freeze(host), lastFailure, lastEgressDenial: () => attemptFailureState.egressDenied ?? null }
 }
 /** Bounded GET under the provider egress policy (local-lab off; loopback only if `isLocalModelEnvEnabled`): `/models` probes. */
 export function providerEgressGet(url: string, headers: Record<string, string>, limits: { timeoutMs: number; maxResponseBytes: number }) {
@@ -778,7 +779,7 @@ export async function testProvider(
   record?: CallRecorder,
   testSeams: ProviderTestSeams = noProviderTestSeams,
 ): Promise<{ ok: true }> {
-  return testProviderWithHost(attemptAwareHost().host, settings, record, testSeams)
+  return testProviderWithHost(attemptAwareHost(), settings, record, testSeams)
 }
 
 // Boundary -> runtime inversion: the Tier-3 Safety Judge opens its single tool-less `fast` stream through this port.

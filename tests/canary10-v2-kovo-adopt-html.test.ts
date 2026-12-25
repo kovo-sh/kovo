@@ -67,7 +67,7 @@ function thrown(fn: () => unknown): Error & { reasonCode?: string } {
 }
 
 describe('adoptRecordedValue runtime content misses are adopt_unusable_response, not sandbox_api_misuse', () => {
-  it('an HTML body is a content miss naming status, Content-Type, Location and the DOMParser read', () => {
+  it('an HTML body is a content miss naming status, Content-Type and Location', () => {
     const err = thrown(() => adopt(htmlExchange(), '/id', undefined))
     assert.ok(err instanceof ProveAdoptUnusableResponseError)
     assert.ok(
@@ -77,10 +77,7 @@ describe('adoptRecordedValue runtime content misses are adopt_unusable_response,
     assert.equal(err.reasonCode, 'adopt_unusable_response')
     assert.equal(err.name, 'ProveAdoptUnusableResponseError')
     assert.match(err.message, /response is not JSON/)
-    assert.match(
-      err.message,
-      /new DOMParser\(\)\.parseFromString\(await res\.text\(\), 'text\/html'\)/,
-    )
+    assert.doesNotMatch(err.message, /DOMParser/)
     assert.match(err.message, /status=200 content-type=text\/html; charset=utf-8/)
     assert.match(err.message, /location=none/)
     assert.doesNotMatch(err.message, /from: 'text'/)

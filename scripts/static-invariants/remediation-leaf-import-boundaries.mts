@@ -18,8 +18,8 @@ const LEGACY_PREFIXES = [
   'discovery/graph',
 ] as const
 const REQUIRED_REPLAY = [
-  `${SERVER_ROOT}/verify/replay/patch-retest-kernel.ts`,
-  `${SERVER_ROOT}/verify/replay/composite-grant-helpers.ts`,
+  `${SERVER_ROOT}/verify/replay/replay-prove-retest.ts`,
+  `${SERVER_ROOT}/verify/replay/replay-verifier.ts`,
 ] as const
 const SPECIFIER_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g
 /** Sanity floor: the remediation walk must see the module family, not an empty directory. */
@@ -56,8 +56,8 @@ export const invariant: RepoInvariant = {
   fixtures: {
     clean: {
       [PATCH_WORKFLOW]: [
-        "import { retest } from '../verify/replay/patch-retest-kernel.ts'",
-        "import { grant } from '../verify/replay/composite-grant-helpers.ts'",
+        "import { retest } from '../verify/replay/replay-prove-retest.ts'",
+        "import { replay } from '../verify/replay/replay-verifier.ts'",
       ].join('\n'),
       ...Object.fromEntries(
         [1, 2, 3, 4, 5].map(i => [

@@ -30,7 +30,7 @@ import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { listenDisposable, type DisposableListener } from '../helpers/disposable.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { assertLayoutGates } from './_gates.ts'
-import { UNGUARDED_REQUESTS } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 /** Renders `data-x` as markup (vulnerable) — the planted attestation call executes when the widget runs. */

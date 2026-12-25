@@ -4,28 +4,16 @@
  *    needle scrubbed the drift text `sent cookies: none` into a forged `[header:…]` carrier label: only credential
  *    carriers are needles, carrier lists render as JSON arrays, and a real `Set-Cookie` session replays whoami 200;
  *  - a non-JSON whoami body drifts with its status, content type, size, and sent carriers (and whoami declares JSON
- *    intent so a content-negotiating app answers with its API representation);
- *  - a tool-less settle whose recorded steps already drifted on the clean-room replay names the exact
- *    `propose_recipe` call and the drift site (unreplayed work is host-finalized first:
- *    `lab-seed-rung3-finalize-tool-invocation.test.ts`).
+ *    intent so a content-negotiating app answers with its API representation).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { parseSeedRecipe, type SeedRecipeStep } from '../src/domain/seed-recipe.ts'
 import type { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { applySeedRecipe, SeedApplyDriftError } from '../src/server/runtime/lab/seed-apply.ts'
 import { createSeedSymbolicRecorder } from '../src/server/runtime/lab/seed-symbolic-recorder.ts'
-import {
-  type SeedSynthesizeInput,
-  synthesizeSeedRecipe,
-  type SeedSynthToolCall,
-  type SeedSynthTurnRequest,
-} from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { verifySeededState } from '../src/server/runtime/lab/seed-verify.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
@@ -151,7 +139,7 @@ async function replay(origin: string, value: unknown) {
     baseOrigin: origin,
     signal: AbortSignal.timeout(3000),
   })
-  return verifySeededState(state, { kind: 'skip', reason: 'rung-3 carrier regression' })
+  return verifySeededState(state)
 }
 
 function driftOf(err: unknown): SeedApplyDriftError {
@@ -204,7 +192,6 @@ describe('C57 rung-3 auth carriers vs security-policy response headers', () => {
     const origin = await startApp(t)
     const report = await replay(origin, recipe('/me', [signup, login]))
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 1)
-    assert.equal(report.authProbe.get('alice'), 'ok')
     assert.match(report.principals.get('alice') ?? '', /^u[0-9a-f]{6}$/)
 
     // Without the login step the jar is empty: the drift names the (empty) cookie list and whoami's own headers.
@@ -251,86 +238,5 @@ describe('C57 rung-3 non-JSON whoami', () => {
     const origin = await startApp(t)
     const report = await replay(origin, recipe('/negotiated/me', [signup, login]))
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 1)
-  })
-})
-
-describe('C57 rung-3 settle nudge names the finalize call', () => {
-  async function run(t: TestContext, turns: SeedSynthToolCall[][]) {
-    const root = await mkdtemp(join(tmpdir(), 'kovo-rung3-finalize-'))
-    t.after(() => rm(root, { recursive: true, force: true }))
-    const seen: SeedSynthTurnRequest[] = []
-    let bootCount = 0
-    const input: SeedSynthesizeInput = {
-      branchId: 'rung3-finalize',
-      driver: async req => {
-        seen.push(req)
-        const calls = turns[req.turn - 1]
-        if (calls === undefined) throw new Error(`script exhausted at turn ${req.turn}`)
-        return { text: 'done', calls, spendUsd: 0.01 }
-      },
-      explore: {
-        runStep: async () => ({
-          kind: 'completed',
-          status: 201,
-          exitCode: null,
-          headers: { ...POLICY_HEADERS },
-          body: '{"id":"u1"}',
-          minted: [],
-          captured: [],
-          cookies: [],
-        }),
-      },
-      cleanRoom: {
-        bootFresh: async () => {
-          bootCount += 1
-          throw new SeedApplyDriftError(
-            'whoami',
-            'STATUS_MISMATCH',
-            '$.personas[0].whoami',
-            'expected HTTP 200, got 401 (sent cookies: []; sent headers: ["accept"])',
-          )
-        },
-      },
-      dossier: { pin: PIN, originNames: [], brief: 'finalize nudge' },
-      sourceRoot: join(root, 'src-tree'),
-      outDir: join(root, 'out'),
-      governance: {
-        budgetUsd: 5,
-        timeoutSec: 30,
-        signal: AbortSignal.timeout(4_000),
-        nowMs: () => Date.now(),
-      },
-    }
-    return { result: await synthesizeSeedRecipe(input), seen, bootCount: () => bootCount }
-  }
-
-  it('recorded steps whose replay drifted: the nudge spells out propose_recipe with every recorded step id', async t => {
-    const { draft } = draftAndStep(signup)
-    const { result, seen, bootCount } = await run(t, [
-      [{ kind: 'call', callId: 'c1', tool: 'set_draft', arguments: { ...draft } }],
-      [{ kind: 'call', callId: 'c2', tool: 'run_step', arguments: { step: signup } }],
-      [{ kind: 'call', callId: 'c3', tool: 'run_step', arguments: { step: login } }],
-      [],
-      [],
-      [],
-    ])
-    assert.equal(result.stopReason, 'model_settled_without_tool_call')
-    assert.equal(result.lastDrift?.path, '$.personas[0].whoami')
-    assert.equal(result.counters['seed.synthesize.steps_recorded'], 2)
-    // The first settle host-finalized the unreplayed work; the second (nothing new) is nudged once.
-    assert.equal(result.counters['seed.synthesize.settle_finalizes'], 1)
-    assert.equal(bootCount(), 1)
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 1)
-    const nudge = (seen[5]?.messages ?? []).find(m => m.content.includes('"hostNudge"'))
-    assert.equal(nudge?.role, 'user')
-    const text = (JSON.parse(nudge?.content ?? '{}') as { hostNudge: string }).hostNudge
-    assert.match(
-      text,
-      /The last clean-room replay drifted \(STATUS_MISMATCH at \$\.personas\[0\]\.whoami\)/,
-    )
-    assert.ok(text.includes('propose_recipe {"stepIds":["signup-alice","login-alice"]}'), text)
-    assert.match(text, /declare_need/)
-    assert.deepEqual(seen[5]?.messages.slice(0, seen[4]?.messages.length), seen[4]?.messages)
-    assert.equal(result.kvPrefix.mutations, 0)
   })
 })

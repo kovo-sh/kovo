@@ -17,11 +17,7 @@ export interface LabProvisioningMetadata {
   /** Distinct attested `tenantRef`s (unattributed personas never count as a tenant). */
   readonly tenants: number
   readonly roles: number
-  /** Persona pairs with distinct attested tenants (horizontal / cross-tenant comparison pairs). */
-  readonly crossTenantPairs: number
-  /** Persona pairs in one attested tenant with distinct privilege, or distinct role at equal privilege (vertical pairs). */
-  readonly intraTenantRolePairs: number
-  /** Personas whose seed recipe attested no `tenantRef`: excluded from every pair, never given a synthetic tenant. */
+  /** Personas whose seed recipe attested no `tenantRef`: never given a synthetic tenant. */
   readonly unattributedPersonas: number
   /** FS custody sentinels mounted for the run (read file + writable dir). */
   readonly fsCustodySentinels: number
@@ -52,32 +48,14 @@ function fingerprint(secret: string): string {
   return createHash('sha256').update(secret).digest('hex').slice(0, 16)
 }
 
-/** Two same-tenant personas hold distinct roles: unequal attested privilege, else unequal role label. */
-function distinctRoleInTenant(a: SeededPersonaSummary, b: SeededPersonaSummary): boolean {
-  return a.privilege !== b.privilege || a.roleLabel !== b.roleLabel
-}
-
-/** Comparison-pair topology computed strictly from attested `(tenantRef, privilege, roleLabel)`. */
+/** Tenant / role counts computed strictly from attested `(tenantRef, roleLabel)`. */
 function attestedPersonaTopology(
   seeded: readonly SeededPersonaSummary[],
-): Pick<
-  LabProvisioningMetadata,
-  'tenants' | 'roles' | 'crossTenantPairs' | 'intraTenantRolePairs' | 'unattributedPersonas'
-> {
+): Pick<LabProvisioningMetadata, 'tenants' | 'roles' | 'unattributedPersonas'> {
   const attributed = seeded.filter(p => p.tenantRef !== null)
-  let crossTenantPairs = 0
-  let intraTenantRolePairs = 0
-  attributed.forEach((a, i) => {
-    for (const b of attributed.slice(i + 1)) {
-      if (a.tenantRef !== b.tenantRef) crossTenantPairs += 1
-      else if (distinctRoleInTenant(a, b)) intraTenantRolePairs += 1
-    }
-  })
   return {
     tenants: new Set(attributed.map(p => p.tenantRef)).size,
     roles: new Set(seeded.map(p => p.roleLabel)).size,
-    crossTenantPairs,
-    intraTenantRolePairs,
     unattributedPersonas: seeded.length - attributed.length,
   }
 }

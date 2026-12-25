@@ -11,7 +11,6 @@ import {
   endpoints,
   events,
   evidence,
-  facts,
   findings,
 } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
@@ -23,7 +22,6 @@ export interface RunCoverageTelemetry {
   endpoints: Array<typeof endpoints.$inferSelect>
   coverage: Array<typeof coverageEntries.$inferSelect>
   findings: Array<typeof findings.$inferSelect>
-  facts: Array<typeof facts.$inferSelect>
 }
 
 export class RunTelemetryRowsRepository {
@@ -46,7 +44,6 @@ export class RunTelemetryRowsRepository {
       endpoints: db.select().from(endpoints).where(eq(endpoints.runId, runId)).all(),
       coverage: db.select().from(coverageEntries).where(eq(coverageEntries.runId, runId)).all(),
       findings: db.select().from(findings).where(eq(findings.runId, runId)).all(),
-      facts: db.select().from(facts).where(eq(facts.runId, runId)).all(),
     }
   }
 

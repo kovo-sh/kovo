@@ -30,10 +30,7 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import {
-  UNGUARDED_REQUESTS,
-  type BrowserRequestGuard,
-} from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import type { BrowserRequestGuard } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -43,6 +40,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-browser.ts'
 import type { LivePageWriteSeal } from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import {
   unexpectedHandleLivePage,
   unexpectedRuntimeLivePage,

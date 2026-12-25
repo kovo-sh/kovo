@@ -11,10 +11,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  exchangeIsCanonicalPathRedirect,
-  exchangeIsPostRedirectGet,
-} from '../src/server/kernel/support/typed-outcome.ts'
+import { exchangeIsPostRedirectGet } from '../src/server/kernel/support/typed-outcome.ts'
 import {
   buildAlgebraicRound,
   reasonOf,
@@ -154,7 +151,6 @@ describe('P25-1 canonical-path redirect is never PRG (@kernel)', () => {
       at('/items/add/', 302, '/items/add/?step=2'),
       at('/', 302, '/en/'),
     ]) {
-      assert.equal(exchangeIsCanonicalPathRedirect(ex), false, ex.pathAndQuery)
       assert.equal(exchangeIsPostRedirectGet(ex), true, ex.pathAndQuery)
     }
   })
@@ -168,26 +164,27 @@ describe('P25-1 canonical-path redirect is never PRG (@kernel)', () => {
       at('/notes/', 303, '/notes'),
       at('/Notes', 302, '/notes'),
     ]) {
-      assert.equal(exchangeIsCanonicalPathRedirect(ex), true, ex.pathAndQuery)
       assert.equal(exchangeIsPostRedirectGet(ex), false, ex.pathAndQuery)
     }
   })
 
-  it('a canonical move needs a /-bounded suffix, an unchanged query, a same-origin non-login 302 / 303', () => {
+  it('a canonical move needs a /-bounded suffix, an unchanged query and a recorded request target', () => {
     for (const ex of [
       at('/123/items/add/', 302, '/x123/items/add/'),
       at('/items/add?x=1', 302, '/en/items/add?x=2'),
       at('/items/add', 302, '/en/items/add?next=1'),
+      at('//evil.invalid/items/', 302, '/en/items/'),
+      { ...redirect(302, '/en/api/v1/notes'), pathAndQuery: null },
+    ])
+      assert.equal(exchangeIsPostRedirectGet(ex), true, `${ex.pathAndQuery} ${ex.status}`)
+  })
+
+  it('a 307, a cross-origin or a Location-less bounce is never PRG', () => {
+    for (const ex of [
       at('/123/items/add/', 307, '/en/123/items/add/'),
       at('/123/items/add/', 302, 'https://127.0.0.1:4410/en/123/items/add/'),
-      at('//evil.invalid/items/', 302, '/en/items/'),
       redirect(302),
     ])
-      assert.equal(exchangeIsCanonicalPathRedirect(ex), false, `${ex.pathAndQuery} ${ex.status}`)
-    assert.equal(
-      exchangeIsCanonicalPathRedirect({ ...redirect(302, '/en/api/v1/notes'), pathAndQuery: null }),
-      false,
-      'no recorded request target',
-    )
+      assert.equal(exchangeIsPostRedirectGet(ex), false, `${ex.pathAndQuery} ${ex.status}`)
   })
 })

@@ -34,7 +34,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const exec = promisify(execFile)
 
@@ -97,15 +97,10 @@ test(
       rmSync(wsDirB, { recursive: true, force: true })
     })
 
-    let backendA: LinuxWorkerBackend
-    let session: Awaited<ReturnType<LinuxWorkerBackend['openSession']>>
     const assignmentId = randomUUID()
     const sessionAbort = new AbortController()
-    {
-      using _env = withEnv({ KOVO_WARM_WORKERS: '0' })
-      backendA = new LinuxWorkerBackend({ workspace: { id: 'ws-a', directory: wsDirA } })
-      session = await backendA.openSession(assignmentId, sessionAbort.signal)
-    }
+    const backendA = new LinuxWorkerBackend({ workspace: { id: 'ws-a', directory: wsDirA } })
+    const session = await backendA.openSession(assignmentId, sessionAbort.signal)
     t.after(() => session.close())
 
     // Verify container host config & zero network reachability to Docker bridge gateway

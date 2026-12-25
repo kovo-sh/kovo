@@ -69,7 +69,7 @@ describe('surface classifier: structural parameter-name check', () => {
     for (const name of ['user[__proto__]', 'a[constructor][prototype]', '__proto__']) {
       assert.equal(isUseful(name, 'json'), false, name)
     }
-    assert.equal(isUseful('a.b', 'query'), false)
+    assert.equal(isUseful('filter.status', 'query'), true)
     assert.equal(isUseful('a.b', 'json'), true)
   })
 })

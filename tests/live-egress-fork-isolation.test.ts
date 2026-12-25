@@ -120,7 +120,7 @@ async function harness(t: TestContext) {
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
     factLog,
-    liveRoleDenial: { ledger, pageExclusive: () => false },
+    liveRoleDenial: { ledger },
   } as unknown as V9EgressCtx
   const transport = createV9BrokerTransport(egress)
   const dial: RuntimeForkDial = {

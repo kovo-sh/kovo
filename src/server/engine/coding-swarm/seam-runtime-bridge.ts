@@ -152,7 +152,7 @@ export interface SeamBridgeSnapshot {
   readonly brokerRefusals: Readonly<Record<string, number>>
   readonly counters: Readonly<Record<string, number>>
   /** Ledger outcome counts at snapshot time (the full summary rides the durable frontier into the run report). */
-  readonly coverage: Pick<RuntimeCoverageSummary, 'obligations' | 'byOutcome' | 'yieldDecision'>
+  readonly coverage: Pick<RuntimeCoverageSummary, 'obligations' | 'byOutcome'>
 }
 
 export interface SeamRuntimeBridge {
@@ -574,7 +574,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     ...seamWorkspaceFields(workspace, coverage),
     ...seamHostFactsOf(seam, contract.targetMode.liveBaseUrl),
     runScratchDir,
-    llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, allowedOrigins, st.bump) : null,
+    llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, st.bump) : null,
     transcript: transcript.port,
     telemetry: {
       recordCounter: (name, delta = 1) => st.bump(name, delta),
@@ -594,7 +594,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const snapshot = (): SeamBridgeSnapshot => {
     const visited = [...st.visited].sort()
     const breaker = seam.swarmRuntime?.hostBreaker ?? null
-    const { obligations, byOutcome, yieldDecision } = coverage.port.getSummary()
+    const { obligations, byOutcome } = coverage.port.getSummary()
     const transcriptDurability = transcript.durability()
     return {
       turnsExecuted: transcript.turnsExecuted(),
@@ -605,7 +605,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       originsUncovered: allowedOrigins.filter(o => !st.visited.has(o)),
       brokerRefusals: Object.fromEntries(st.refusals),
       counters: Object.fromEntries([...counters].sort(([a], [b]) => a.localeCompare(b))),
-      coverage: { obligations, byOutcome, yieldDecision },
+      coverage: { obligations, byOutcome },
     }
   }
   let closing: Promise<SeamBridgeSnapshot> | null = null

@@ -22,7 +22,7 @@ import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { resolveAndValidateHost } from '../src/server/boundary/egress/gateway-address.ts'
 import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const GRANTED = 'http://127.0.0.1:13501'

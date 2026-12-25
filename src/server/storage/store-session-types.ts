@@ -411,7 +411,6 @@ export interface DbSession {
   readonly ftsAvailable: boolean
   readonly ftsTableExists: boolean
   readonly txDepth: number
-  readonly isFlushing: boolean
   /** Authoritative transaction context (BEGIN/SAVEPOINT/COMMIT + post-commit hooks). */
   readonly dbContext: DbContext
   /** Optional tenant boundary enforced on every project/run/blob read and write when set. */
@@ -431,6 +430,7 @@ export interface DbSession {
   flushNow(): void
   /** Ordering flush of queued writes only (never rethrows a stale background error from an empty queue). */
   flushPendingWrites(): void
+  flushBeforeStatement(): void
   enqueueExchange(item: PendingExchangeWrite): void
   tableExists(table: string): boolean
   hasCascadeSchema(): boolean

@@ -37,7 +37,6 @@ const FINDINGS_CACHE_DEBT: readonly string[] = [
   'scripts/check-plain-object-wire-keys.mts',
   'scripts/check-pool-lease-held.mts',
   'scripts/check-port-optionality.mts',
-  'scripts/check-principal-topology.ts',
   'scripts/check-prod-deps.ts',
   'scripts/check-readback-reader-binding.mts',
   'scripts/check-repo-invariants.mts',

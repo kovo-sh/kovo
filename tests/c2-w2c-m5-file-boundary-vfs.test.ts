@@ -230,7 +230,7 @@ describe('C2 W2C M5: blind out_of_root_read over the lab VFS inode sensor (real 
   it('clean twin: open-then-403 rejects though the sensor saw the sentinel opened', async t => {
     const run = await labRun(t, 'open_then_403')
     assertRejected(await run.prove(), 'variant_not_2xx')
-    assert.equal(run.journal.records('vfs_access').length, 1, 'the open WAS journaled')
+    assert.equal(run.journal.envelopeFor('vfs_access').records.length, 1, 'the open WAS journaled')
     assert.equal(run.count(RERUN), 0)
   })
 

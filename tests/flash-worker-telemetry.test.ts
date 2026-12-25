@@ -209,7 +209,6 @@ describe('per-worker usage telemetry', () => {
           return actions as never
         },
       },
-      [TARGET],
       () => {},
     )
     const res = await port.complete({ messages: [{ role: 'user', content: 'hi' }] })

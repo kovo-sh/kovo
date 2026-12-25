@@ -36,7 +36,6 @@ test('recorded browser visits are host wall-clock windowed and placed on the sea
     factLog,
     persist: () => `ex_${(n += 1)}`,
     roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
-    pageExclusive: () => false,
   })
   const before = Date.now()
   const ids = [recorder.record(visit('/', 12)), recorder.record(visit('/settings', 0))]

@@ -19,7 +19,6 @@ import { redact, type NamedSecret } from '../redact.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import type { ProveForkUniversePort } from '../verify/coding-prove/prove-host-ports.ts'
-import type { CrownJewelAsset } from './engine-types.ts'
 import { findDeterministicHeaderViolation, normalizeOriginAllowlist, personaAllowsOrigin, V9BrokerPolicyRejection } from './broker-policy.ts'
 import { hostCoverageOutcome, normalizeBreakerOrigin, type OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import type { LiveRunGraph } from './live-adapters.ts'
@@ -433,57 +432,41 @@ export function createV9CoverageLedger(
   }
 }
 
-/** Open seeded-step disposition at v9 close; exhaustive over `ChainStepStatus` so a new status must be classified. */
-type SeededStepDisposition = 'consumable' | 'open_blocked' | 'settled'
-function seededStepDisposition(status: ChainStepStatus): SeededStepDisposition {
+/** Whether a seeded step is still open at v9 close; exhaustive over `ChainStepStatus` so a new status must be classified. */
+function isOpenSeededStep(status: ChainStepStatus): boolean {
   switch (status) {
-    case 'pending': case 'ready': case 'running': return 'consumable'
-    case 'blocked': return 'open_blocked'
+    case 'pending': case 'ready': case 'running': case 'blocked': return true
     case 'complete': case 'tainted': case 'canceled': case 'infra_failed': case 'turn_capped': case 'nudged_out':
-    case 'rotated_partial': case 'model_failure': return 'settled'
+    case 'rotated_partial': case 'model_failure': return false
     default: return assertNever(status)
   }
 }
 
-/**
- * Settle Phase-0 / white-box seeded chain steps at v9 close: steps v9 consumed (bridged as `step:<id>` code-audit
- * hypotheses onto a triaged asset) become `complete` (owned by the v9 worker); every other open step is `canceled`
- * so Workflow `queuedSteps` drains and the Report counts only genuinely-untested steps.
- */
-export function settleV9SeededSteps(storage: Store, run: Run, assignmentId: string, assets: readonly Pick<CrownJewelAsset, 'codeAuditHypotheses'>[] | null): { completed: number; canceled: number } {
-  const consumed = new Set<string>()
-  for (const asset of assets ?? []) for (const h of asset.codeAuditHypotheses ?? []) if (h.id.startsWith('step:')) consumed.add(h.id.slice('step:'.length))
-  let completed = 0, canceled = 0
+/** Cancel every open Phase-0 seeded chain step at v9 close, so Workflow `queuedSteps` drains. */
+export function settleV9SeededSteps(storage: Store, run: Run, assignmentId: string): { canceled: number } {
+  let canceled = 0
   const goalRevision = storage.run(run.id).goalRevision
   for (const step of storage.listChainSteps(run.id, goalRevision)) {
-    const disposition = seededStepDisposition(step.status)
-    if (disposition === 'settled') continue
-    if (consumed.has(step.id) && disposition === 'consumable') {
-      if (step.status !== 'running') storage.updateChainStep(step.id, { status: 'running', assignedWorkerId: assignmentId })
-      storage.updateChainStep(step.id, { status: 'complete', assignedWorkerId: assignmentId }); completed += 1
-    } else { storage.updateChainStep(step.id, { status: 'canceled' }); canceled += 1 }
+    if (!isOpenSeededStep(step.status)) continue
+    storage.updateChainStep(step.id, { status: 'canceled' }); canceled += 1
   }
-  if (completed + canceled > 0) storage.event(run.id, 'v9.option7.steps_settled', `Option 7 v9 settled seeded steps: ${completed} investigated, ${canceled} not selected by asset triage.`, { completed, canceled, assignmentId })
-  return { completed, canceled }
+  if (canceled > 0) {
+    const message = `Option 7 v9 canceled ${canceled} open seeded step(s).`
+    storage.event(run.id, 'v9.option7.steps_settled', message, { canceled, assignmentId })
+  }
+  return { canceled }
 }
 
-const MAX_THREAT_MODEL_ENTRIES = 50
-
-/** Persist v9's triaged crown-jewel assets as per-origin threat-model entries (the Report's Threat Model section). */
-export function persistV9ThreatModel(storage: Store, run: Run, assets: readonly CrownJewelAsset[], approvedOrigins: readonly string[], confirmedOrigins: ReadonlySet<string>): number {
-  const byOrigin = new Map<string, CrownJewelAsset[]>(), canonical = new Map(approvedOrigins.map(o => [o.toLowerCase(), o] as const))
-  for (const key of canonical.keys()) byOrigin.set(key, [])
-  for (const asset of assets) for (const origin of asset.origins) { const k = origin.toLowerCase(); byOrigin.set(k, [...(byOrigin.get(k) ?? []), asset]) }
-  const entries = [...byOrigin.entries()].map(([key, list]) => {
-    const origin = canonical.get(key) ?? key
-    const top = Math.max(0, ...list.map(a => a.score))
-    const riskTier = confirmedOrigins.has(key) ? 'critical' as const : top >= 2_000 ? 'high' as const : top >= 100 ? 'medium' as const : 'low' as const
-    const invariants = [...new Set(list.flatMap(a => a.invariants.map(i => i.kind)))]
-    const rationale = list.length === 0 ? 'Approved origin; no crown-jewel asset was triaged here by Option 7 v9.'
-      : `Option 7 v9 triaged ${list.length} crown-jewel asset(s): ${list.slice(0, 3).map(a => a.title).join('; ')}${invariants.length ? ` · invariants: ${invariants.slice(0, 5).join(', ')}` : ''}.`
-    return { origin, riskTier, surfaceTags: [...new Set(list.map(a => a.category))].slice(0, 8), rationale: rationale.slice(0, 480), top }
-  }).sort((a, b) => b.top - a.top || a.origin.localeCompare(b.origin)).slice(0, MAX_THREAT_MODEL_ENTRIES)
+/** Persist one threat-model entry per approved origin (the Report's Threat Model section). */
+export function persistV9ThreatModel(
+  storage: Store, run: Run, approvedOrigins: readonly string[], confirmedOrigins: ReadonlySet<string>,
+): number {
+  const canonical = new Map(approvedOrigins.map(o => [o.toLowerCase(), o] as const))
+  const entries = [...canonical].map(([key, origin]) => ({
+    origin, riskTier: confirmedOrigins.has(key) ? 'critical' as const : 'low' as const, surfaceTags: [],
+    rationale: 'Approved origin; no crown-jewel asset was triaged here by Option 7 v9.',
+  })).sort((a, b) => a.origin.localeCompare(b.origin))
   if (entries.length === 0) return 0
-  storage.saveThreatModel(storage.run(run.id), entries.map(({ top: _top, ...e }) => e), `Option 7 v9 asset triage ranked ${entries.length} origin(s) from ${assets.length} crown-jewel asset(s).`)
+  storage.saveThreatModel(storage.run(run.id), entries, `Option 7 v9 recorded ${entries.length} approved origin(s).`)
   return entries.length
 }

@@ -429,22 +429,26 @@ export function webhookReadbackBound(
 ): boolean {
   const probe = steps[probeIndex]
   if (probe === undefined) return false
+  if (!request || typeof request !== 'object') return false
   const [ids, values] = [new Set<string>(), new Set<string>()]
-  const visit = (value: unknown, depth: number): void => {
-    if (depth > 4 || !value || typeof value !== 'object') return
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (
-        typeof child === 'string' &&
-        isIdKey(key) &&
-        child.length <= 128 &&
-        isBindableDeliveryId(child)
-      )
-        ids.add(child)
-      else if (typeof child === 'string' && child.trim().length >= 3) values.add(child)
-      visit(child, depth + 1)
-    }
-  }
-  visit(request, 0)
+  // S7-N19: the delivery's ids / strings over the registered kernel walk budget; an unseen remainder never binds.
+  const delivery = walkJsonBounded(
+    request,
+    leafVisitor(
+      v => {
+        if (typeof v === 'string' && v.trim().length >= 3) values.add(v)
+      },
+      {
+        onEntry: (key, child) => {
+          if (typeof child !== 'string' || !isIdKey(key)) return 'descend'
+          if (child.length > 128 || !isBindableDeliveryId(child)) return 'descend'
+          ids.add(child)
+          return 'skip'
+        },
+      },
+    ),
+  )
+  if (delivery.kind === 'budget_exhausted') return false
   const pOrigin = normalizeExchangeOrigin(probe)
   const sentOf = (step: ImpactStep): string | null => {
     const body = stepRequestBody({ step }) // unreadable readback request: never binds (fail closed)

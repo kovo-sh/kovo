@@ -283,6 +283,9 @@ const LAB_ENV = {
   KOVO_ALLOW_LOCAL_LAB: '1',
   KOVO_ALLOW_LOCAL_MODEL: '1',
   KOVO_SCA_TRIVY: 'off',
+  // Pool fixtures are in-process listeners no container publishes. The lab engine admits only a local Unix socket, so
+  // this endpoint refuses each run's loopback DB discovery before it launches the engine CLI (one `ps` child per cell).
+  DOCKER_HOST: 'tcp://127.0.0.1:1',
   KOVO_CANARY_PUBLIC_URL: undefined,
   KOVO_CANARY_BASE_URL: undefined,
   KOVO_CANARY_PORT: undefined,

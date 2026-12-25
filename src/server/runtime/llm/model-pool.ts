@@ -181,13 +181,12 @@ export class ModelPool {
    * Record a typed in-flight failure. Rate-limited candidates cool down pool-locally (anti-bounce);
    * the returned `cooldownUntilMs` (hard circuit / clamped `Retry-After`) is handed off for persistence.
    */
-  noteFailure(candidateId: string, failure: ModelPoolFailure): { recordedAt: number; cooldownUntilMs: number | null } {
-    const recordedAt = this.now()
-    const cooldownUntilMs = poolFailureCooldownUntilMs(failure, recordedAt, this.policy)
+  noteFailure(candidateId: string, failure: ModelPoolFailure): number | null {
+    const cooldownUntilMs = poolFailureCooldownUntilMs(failure, this.now(), this.policy)
     if (failure.kind === 'rate_limited' && cooldownUntilMs !== null) {
       this.overrides.set(candidateId, { healthState: 'open', cooldownUntil: cooldownUntilMs })
     }
-    return { recordedAt, cooldownUntilMs }
+    return cooldownUntilMs
   }
 
   /**

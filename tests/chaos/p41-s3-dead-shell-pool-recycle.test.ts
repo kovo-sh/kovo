@@ -275,7 +275,7 @@ async function runSwarm(label: string, brain: RootBrain, fault: Fault) {
   try {
     const { pool } = synthPool(server, brain, [() => undefined])
     const runId = chaosRunId(label)
-    const { llm } = seamLlm(runId, pool, TARGET)
+    const { llm } = seamLlm(runId, pool)
     let receipts = 0
     const { rt, c } = chaosRuntime({
       runId,

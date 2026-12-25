@@ -8,7 +8,6 @@
 export { evaluateIntraTenantRbac } from './intra-tenant-rbac-orchestrator.ts'
 export {
   markerSwapControl,
-  type CapabilityGuardBinding,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRbacVerdict,

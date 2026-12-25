@@ -175,16 +175,6 @@ export type LabUniverseStartOutcome =
   | { readonly kind: 'warm'; readonly backend: LabUniverseForkBackend; readonly standby: number }
   | { readonly kind: 'unsupported'; readonly reason: 'engine_unforkable' }
 
-/** `ephemeral_fork_destructive`: the probe ran against a fork that was dropped in `finally`. */
-export type LabUniverseEphemeralOutcome<T> =
-  | {
-      readonly kind: 'ran'
-      readonly value: T
-      readonly backend: LabUniverseForkBackend
-      readonly checkoutMs: number
-    }
-  | { readonly kind: 'unsupported'; readonly reason: LabUniverseUnsupportedReason }
-
 /** Run-scoped forkable DB universes over the lab DB containers (`lab-universe-pool.ts`). */
 export interface LabUniversePort {
   /** Freezes `S_0` from every member live DB and pre-mints the warm standby forks; resolves once they are ready. */
@@ -196,11 +186,6 @@ export interface LabUniversePort {
   ): Promise<LabUniverseStartOutcome>
   /** Hands out a ready standby fork without an engine round trip and refills the standby in the background. */
   checkout(runId: string): LabUniverseForkOutcome
-  /** Runs `probe` against a checked-out fork and drops the fork in `finally`, whatever `probe` does. */
-  runEphemeralDestructive<T>(
-    runId: string,
-    probe: (handle: LabUniverseForkHandle) => Promise<T>,
-  ): Promise<LabUniverseEphemeralOutcome<T>>
   /** Drops every fork (standby and checked out) and `S_0` of the run. */
   disposeRun(runId: string): Promise<void>
   disposeAll(): Promise<void>

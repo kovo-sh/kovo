@@ -10,11 +10,9 @@ import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contra
 import { settleHandleSquatVariant } from '../oracles/tenancy-handle-squat.variant.ts'
 import {
   newSettlementPlan,
-  sealRelay,
   sealRound,
   type SettlementPlan,
 } from '../projector/sealed-settlement.ts'
-import { withTenantPersonaHint } from '../prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { autoMatrixRead, settleTenancy } from '../prove-tenancy-settlement.ts'
 import { settleWithAutoMatrix } from '../support/auto-matrix-adoption.ts'
@@ -31,11 +29,7 @@ async function standingOf(
   const squat = await settleHandleSquatVariant(plan, ctx)
   if (squat !== null) return squat
   const { core, state, input, usedPlaintexts } = ctx
-  const own = await settleTenancy(plan, core, state, input, { kind: 'enabled', usedPlaintexts })
-  const exchanges = [...state.exchanges]
-  const settled = sealRelay(plan, own, r =>
-    withTenantPersonaHint(r, exchanges, core.personaMap.values()),
-  )
+  const settled = await settleTenancy(plan, core, state, input, { kind: 'enabled', usedPlaintexts })
   if ((input.mode ?? 'read') !== 'read') return settled
   const read = autoMatrixRead(plan, core, input, usedPlaintexts)
   return settleWithAutoMatrix(plan, core, state, input, settled, 'adopt_same_endpoint_read', read)

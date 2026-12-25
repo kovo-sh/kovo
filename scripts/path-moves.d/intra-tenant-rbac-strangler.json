@@ -12,8 +12,6 @@
         "LATTICE",
         "LatticeEffect",
         "IntraTenantRolePremise",
-        "CapabilityGuardBinding",
-        "CalibratedCapabilityPremise",
         "Ex",
         "IntraTenantRbacInput",
         "IntraTenantRbacVerdict",

@@ -186,7 +186,6 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       round1: record,
       input: { oracle: 'tenancy_canary', script: '' },
       result,
-      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: proveRejectionDetailOf({

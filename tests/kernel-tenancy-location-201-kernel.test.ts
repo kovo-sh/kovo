@@ -2,8 +2,8 @@
  * `tenancy_canary` over empty-body `201 Created` + `Location` creates @kernel (C54 M3, K2b).
  *
  * A victim create that names its object only via `Location` binds for `read`, `write` and `delete`; a cross-tenant
- * `secondary_fk_write` probe that answers `201` with an empty body counts as committed only when its `Location` names
- * a fresh server-minted child, and the afterRead must still bind the attach. Clean twins never confirm.
+ * `secondary_fk_write` probe that answers an empty-body whole-request `2xx` commits whatever its `Location` names
+ * (FN-R3-20), and the afterRead alone must bind the attach. Clean twins never confirm.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -372,33 +372,31 @@ describe('secondary_fk_write: empty-body 201 + Location probe', () => {
   it('never substitutes for afterRead persistence (scoped handler re-homes the task)', () => {
     assert.equal(sfk({ afterTeam: TEAM_B }), 'secondary_fk_not_persisted_in_object')
   })
-  it('an empty body without a fresh server-minted Location child stays an empty probe', () => {
+  // FN-R3-20: the commit signal is the whole-request 2xx alone (no Location-named child); the readback decides.
+  it('an empty-body 2xx commits whatever its Location names; the afterRead alone binds the attach', () => {
     for (const [label, over] of [
       ['no Location', { probeLoc: null }],
       ['200 instead of 201', { probeStatus: 200 }],
-      ['202 Accepted', { probeStatus: 202 }],
+      ['204 No Content', { probeStatus: 204, probeLoc: null }],
       ['cross-origin Location', { probeLoc: 'http://127.0.0.2:4413/api/tasks/Zk3' }],
       ['parent / collection Location', { probeLoc: '/api/tasks' }],
-      ['deeper Location', { probeLoc: '/api/tasks/my-slug-2/edit' }],
       ['client-chosen id (Slug header)', { probeReqHeaders: { slug: 'my-slug-2' } }],
-      [
-        'id seen before the probe',
-        {
-          earlier: [
-            ex({
-              id: 'peek',
-              seq: 0,
-              actor: MEMBER,
-              method: 'GET',
-              path: '/api/tasks/my-slug-2',
-              status: 404,
-              body: { error: 'x' },
-            }),
-          ],
-        },
-      ],
-    ] as const satisfies readonly (readonly [string, SfkOver])[])
-      assert.equal(sfk(over), 'probe_not_ok_or_empty_data', label)
+    ] as const satisfies readonly (readonly [string, SfkOver])[]) {
+      assert.equal(sfk(over), 'confirmed', label)
+      assert.equal(
+        sfk({ ...over, afterTeam: TEAM_B }),
+        'secondary_fk_not_persisted_in_object',
+        `${label}: re-homed`,
+      )
+    }
+  })
+  it('a per-item 207 or a typed 403 never commits', () => {
+    for (const probeStatus of [207, 403])
+      assert.equal(
+        sfk({ probeStatus, probeLoc: null }),
+        'probe_not_ok_or_empty_data',
+        `${probeStatus}`,
+      )
   })
 })
 

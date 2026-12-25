@@ -39,7 +39,7 @@ export type PrgSwitchProbe =
   | { readonly kind: 'resolved'; readonly probe: RecordedProveExchange }
 
 /** The `Location` path + query of a PRG context switch (`null`: `ex` is not one; module doc). */
-export function prgCookieSwitchTarget(ex: RecordedProveExchange): string | null {
+function prgCookieSwitchTarget(ex: RecordedProveExchange): string | null {
   if (ex.actorPersona === ANONYMOUS_PERSONA || ex.actorTenant === null) return null
   if (isReplaySafeReadMethod(ex.method) || ex.usedHandles.length > 0) return null
   if (ex.responseBody !== '' || headerCI(ex.responseHeaders, 'set-cookie') === '') return null

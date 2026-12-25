@@ -35,7 +35,6 @@ import {
   checkRecs,
   tsOf,
   denyVia,
-  primitiveOf,
   deniedControl,
   refusedAct,
   opMismatch,
@@ -470,7 +469,6 @@ export function evaluateV8OracleFamily<F extends V8OracleFamily>(
   if (isObj(input) && hasOwnSafe(input, 'universalImpact')) {
     return {
       family,
-      primitive: primitiveOf(family),
       ...evaluateUniversalImpactForFamily(family, (input as V8ImpactCarrier).universalImpact),
     }
   }

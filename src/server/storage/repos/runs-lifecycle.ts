@@ -4,6 +4,7 @@
  * crash recovery, and lab containers.
  */
 import { randomUUID } from 'node:crypto'
+import type { StatementSync } from 'node:sqlite'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { reconcilePersistedCrashRecovery } from './lifecycle-persistence.ts'
@@ -74,6 +75,13 @@ export abstract class RunsLifecycleRepository {
   protected readonly findings: FindingsRepository
 
   private runLabelColumnKnown = false
+
+  /** `PRAGMA schema_version` at which `runs.label` was last seen absent: SQLite bumps it on every schema change. */
+  private runLabelAbsentAtSchema: number | null = null
+
+  private schemaVersionStatement: StatementSync | undefined
+
+  private runLabelStatement: StatementSync | undefined
 
   private runDeclinedOriginsColumnKnown = false
 
@@ -170,13 +178,23 @@ export abstract class RunsLifecycleRepository {
     return sorted
   }
 
+  private schemaVersion(): number {
+    this.schemaVersionStatement ??= this.session.client.prepare('PRAGMA schema_version')
+    this.session.flushBeforeStatement()
+    const row = this.schemaVersionStatement.get() as { schema_version: number }
+    return row.schema_version
+  }
+
   private hasRunLabelColumn(): boolean {
     if (this.runLabelColumnKnown) return true
+    const version = this.schemaVersion()
+    if (this.runLabelAbsentAtSchema === version) return false
     const cols = this.session.client.prepare('PRAGMA table_info(runs)').all() as Array<{
       name: string
     }>
     const present = cols.some(c => c.name === 'label')
     if (present) this.runLabelColumnKnown = true
+    else this.runLabelAbsentAtSchema = version
     return present
   }
 
@@ -188,9 +206,9 @@ export abstract class RunsLifecycleRepository {
 
   protected readRunLabel(runId: string): string | null {
     if (!this.hasRunLabelColumn()) return null
-    const row = this.session.client.prepare('SELECT label FROM runs WHERE id = ?').get(runId) as
-      | { label?: string | null }
-      | undefined
+    this.runLabelStatement ??= this.session.client.prepare('SELECT label FROM runs WHERE id = ?')
+    this.session.flushBeforeStatement()
+    const row = this.runLabelStatement.get(runId) as { label?: string | null } | undefined
     return row?.label ?? null
   }
 

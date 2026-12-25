@@ -1,8 +1,8 @@
 /**
  * The single per-file syntax-check plan for patch Gate 1 (Council c76 M10).
  *
- * One `path.extname` switch decides which host-local native parser (if any) checks a patched file; the static AST
- * check, the offline syntax run, and the unparsed partition all consume this plan instead of re-matching extensions.
+ * One `path.extname` switch decides which host-local native parser (if any) checks a patched file; the offline
+ * syntax run and the unparsed partition both consume this plan instead of re-matching extensions.
  * Every extension outside the switch (any language, rare spellings included) is `build_required`: verified only by the
  * repo's own build/test run, fail closed otherwise.
  */

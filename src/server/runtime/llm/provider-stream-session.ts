@@ -1,7 +1,5 @@
-import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
-
 // ---------------------------------------------------------------------------
-// Session affinity headers & profile cooldown handoff
+// Session affinity headers
 // ---------------------------------------------------------------------------
 
 /**
@@ -17,43 +15,4 @@ export function applySessionAffinityHeaders(
   for (const [name, value] of Object.entries(affinity.headers ?? {})) {
     if (!headers.has(name)) headers.set(name, value)
   }
-}
-
-const profileCooldownHandoffTtlMs = 30_000
-const profileCooldownHandoffMaxEntries = 128
-
-export interface ProfileCooldownHandoff {
-  readonly retryAfterMs: number | null
-  readonly cooldownUntilMs: number | null
-  readonly burstExhausted?: boolean
-  readonly recordedAt: number
-}
-
-// Bounded profile-keyed (never run-keyed) handoff cache carrying retryAfterMs / burst cooldown
-// metadata from `provider.ts` into `model-settings.ts` across legacy 3-arg `onProfileFailure` hooks.
-const latestProfileCooldownHandoffs = new Map<string, ProfileCooldownHandoff>()
-
-export function noteProfileCooldownHandoff(
-  profileId: string,
-  handoff: ProfileCooldownHandoff,
-): void {
-  if (!profileId) return
-  latestProfileCooldownHandoffs.delete(profileId)
-  while (latestProfileCooldownHandoffs.size >= profileCooldownHandoffMaxEntries) {
-    const oldest = latestProfileCooldownHandoffs.keys().next().value
-    if (oldest === undefined) break
-    latestProfileCooldownHandoffs.delete(oldest)
-  }
-  latestProfileCooldownHandoffs.set(profileId, handoff)
-}
-
-export function consumeProfileCooldownHandoff(
-  profileId: string,
-  nowMs = liveHostRuntime.wallNow(),
-): ProfileCooldownHandoff | null {
-  const entry = latestProfileCooldownHandoffs.get(profileId)
-  if (!entry) return null
-  latestProfileCooldownHandoffs.delete(profileId)
-  if (nowMs - entry.recordedAt > profileCooldownHandoffTtlMs) return null
-  return entry
 }

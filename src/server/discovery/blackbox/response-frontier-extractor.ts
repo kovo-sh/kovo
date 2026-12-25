@@ -8,7 +8,7 @@
  * Origin-scoped: only edges on the responding exchange's own origin are emitted.
  * Secret-free by construction: URLs are reduced to `origin + route template` (query string, fragment, and opaque
  * id/token segments are dropped via the shared `normalizeRouteTemplate`). Each edge carries `source`: the request's
- * canonical protocol operation key (`decodeProtocolRequest`), so saturation estimators dedupe identical replays of
+ * canonical protocol operation key (`decodeProtocolRequest`), so consumers dedupe identical replays of
  * one operation while distinct operations multiplexed on one endpoint (GraphQL / JSON-RPC / tRPC / Server Actions
  * behind a single `POST /graphql`-style route) count as the independent sources they are.
  */
@@ -19,7 +19,7 @@ export type ResponseDiscoveryEdgeKind = 'endpoint' | 'api_link' | 'graphql_type'
 
 export interface ResponseDiscoveryEdge {
   readonly kind: ResponseDiscoveryEdgeKind
-  /** Stable, secret-free species key (`kind|...`) used for frontier dedupe and coverage estimation. */
+  /** Stable, secret-free species key (`kind|...`) used for frontier dedupe. */
   readonly species: string
   /**
    * Canonical operation key (origin excluded, no concrete values) of the request whose response yielded this edge:
@@ -42,7 +42,7 @@ export interface ResponseExchangeRequest {
   readonly headers: Readonly<Record<string, string>>
   /**
    * Text request body as sent; `null` when the request carried no text body (none, multipart parts, raw bytes). A
-   * `null` body still decodes to the coarser endpoint key, which can only under-count sources (never fake saturation).
+   * `null` body still decodes to the coarser endpoint key, which can only under-count sources.
    */
   readonly body: string | null
 }
@@ -55,27 +55,6 @@ export interface ResponseExchange {
   /** Response headers (any casing). */
   readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>
   readonly body: string
-}
-
-const STATIC_ASSET_EXTS: Readonly<Record<string, true>> = {
-  css: true,
-  png: true,
-  jpg: true,
-  jpeg: true,
-  gif: true,
-  svg: true,
-  ico: true,
-  webp: true,
-  avif: true,
-  woff: true,
-  woff2: true,
-  ttf: true,
-  otf: true,
-  eot: true,
-  map: true,
-  mp4: true,
-  webm: true,
-  mp3: true,
 }
 
 const LINK_HEADER_RE = /<([^>]+)>/g
@@ -92,21 +71,15 @@ const headerValues = (headers: ResponseExchange['headers'], name: string): strin
   return out
 }
 
-const isStaticAsset = (pathname: string): boolean => {
-  const last = pathname.slice(pathname.lastIndexOf('/') + 1)
-  const dot = last.lastIndexOf('.')
-  return dot > 0 && Object.hasOwn(STATIC_ASSET_EXTS, last.slice(dot + 1).toLowerCase())
-}
-
 interface UrlShape {
   readonly origin: string
   readonly pathTemplate: string
 }
 
 /**
- * Resolve `raw` against `base`; only same-origin http(s) targets with a non-asset path survive. A response reveals
- * discovery edges for the origin that served it: off-origin links (preconnect CDNs, IdP redirects, external `links`
- * URLs) are outside the scanned surface, so they never feed saturation or seed coverage obligations.
+ * Resolve `raw` against `base`; only same-origin http(s) targets survive. A response reveals discovery edges for the
+ * origin that served it: off-origin links (preconnect CDNs, IdP redirects, external `links` URLs) are outside the
+ * scanned surface, so they never seed coverage obligations.
  */
 function urlShape(raw: string, base: URL): UrlShape | null {
   const trimmed = raw.trim()
@@ -119,7 +92,6 @@ function urlShape(raw: string, base: URL): UrlShape | null {
   }
   if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null
   if (resolved.origin !== base.origin) return null
-  if (isStaticAsset(resolved.pathname)) return null
   return { origin: resolved.origin, pathTemplate: normalizeRouteTemplate(resolved.pathname) }
 }
 
@@ -215,7 +187,7 @@ function parseJsonBody(body: string, contentType: string): unknown {
 
 /**
  * Extract every secret-free discovery edge one HTTP exchange reveals. Edges are deduped per exchange by
- * `species`; duplicates across exchanges are the caller's (saturation estimator's) concern.
+ * `species`; duplicates across exchanges are the caller's concern.
  */
 export function extractResponseDiscoveryEdges(exchange: ResponseExchange): ResponseDiscoveryEdge[] {
   let base: URL

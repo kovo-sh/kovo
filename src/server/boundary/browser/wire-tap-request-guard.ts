@@ -52,9 +52,6 @@ export type BrowserRequestGuard =
 /** One whole message a page sent, with the socket it sent it on. */
 export type PageClientMessage = WsSocketMessage
 
-/** The guard of a visit no caller fenced (every non-sweep visit). */
-export const UNGUARDED_REQUESTS: BrowserRequestGuard = Object.freeze({ kind: 'unguarded' })
-
 /** `true` when the guard refuses the request; a throwing guard refuses too. */
 export async function wireGuardRefuses(
   guard: BrowserRequestGuard,

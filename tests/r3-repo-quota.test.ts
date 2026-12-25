@@ -32,7 +32,6 @@ import {
 } from '../src/server/remediation/github-repo-sync.ts'
 import {
   DEFAULT_MAX_STAGE_BYTES,
-  DEFAULT_MAX_STAGE_DEPTH,
   DEFAULT_MAX_STAGE_FILES,
   RepoStagingQuotaExceededError,
   prepareReposMount,
@@ -329,10 +328,9 @@ test('R3-H-17: async measureDirectoryBytes fails closed on depth >32, enforces f
   assert.equal(timerFired, true, 'async directory walk must yield to the Node event loop')
 })
 
-test('R3-H-17: stageReadableReposTree and prepareReposMount enforce byte cap, file/inode cap, and over-depth fail-closed with clean rollback', t => {
+test('R3-H-17: stageReadableReposTree and prepareReposMount enforce the byte and file/inode caps with clean rollback and stage trees of any depth', t => {
   assert.equal(DEFAULT_MAX_STAGE_BYTES, 1024 * 1024 * 1024)
   assert.equal(DEFAULT_MAX_STAGE_FILES, 50_000)
-  assert.equal(DEFAULT_MAX_STAGE_DEPTH, 32)
 
   const work = makeTempDir(t, 'kovo-r3-stage-')
   const dataDir = join(work, 'kovo-data')
@@ -380,37 +378,28 @@ test('R3-H-17: stageReadableReposTree and prepareReposMount enforce byte cap, fi
   )
   assert.deepEqual(readdirSync(join(dataDir, 'scratch')), [])
 
-  // 3. Over-depth (>32) tree fails closed in BOTH stageReadableReposTree and prepareReposMount (never silently skips!).
+  // 3. Depth alone never refuses a tree: a 34-level repo stages whole through both entry points.
   const deepStageRepo = join(work, 'deep-stage')
-  const deepStageFile = join(deepStageRepo, buildNestedPath(34, 'deep.ts'))
-  mkdirSync(join(deepStageFile, '..'), { recursive: true })
-  writeFileSync(deepStageFile, 'export const deep = true\n')
-
-  assert.throws(
-    () => stageReadableReposTree(realpathSync(deepStageRepo), undefined, {
-      env: { KOVO_DATA_DIR: dataDir },
-    }),
-    err => err instanceof RepoStagingQuotaExceededError
-      && err.code === 'REPO_STAGING_DEPTH_EXCEEDED'
-      && err.limitKind === 'depth'
-      && err.actual === 33
-      && err.limit === 32,
-  )
+  const deepRel = buildNestedPath(34, 'deep.ts')
+  mkdirSync(join(deepStageRepo, deepRel, '..'), { recursive: true })
+  writeFileSync(join(deepStageRepo, deepRel), 'export const deep = true\n')
+  const deep = stageReadableReposTree(realpathSync(deepStageRepo), undefined, {
+    env: { KOVO_DATA_DIR: dataDir },
+  })
+  assert.equal(deep.stagedFiles, 1)
+  assert.equal(existsSync(join(deep.mountDir, deepRel)), true)
+  rmSync(deep.mountDir, { recursive: true, force: true })
+  const prepared = prepareReposMount(deepStageRepo, { env: { KOVO_DATA_DIR: dataDir } })
+  assert.ok(prepared)
+  assert.equal(existsSync(join(prepared.mountDir, deepRel)), true)
+  prepared.cleanup()
   assert.deepEqual(readdirSync(join(dataDir, 'scratch')), [])
 
-  // Even when permissions are 0o755/0o644 (would normally direct-mount), prepareReposMount must fail closed on >32 depth!
-  chmodSync(deepStageRepo, 0o755)
-  assert.throws(
-    () => prepareReposMount(deepStageRepo, { env: { KOVO_DATA_DIR: dataDir } }),
-    err => err instanceof RepoStagingQuotaExceededError
-      && err.code === 'REPO_STAGING_DEPTH_EXCEEDED',
-  )
-
-  // 4. Boundary: 32-level-deep tree within byte & file/inode caps stages cleanly and reports accurate totals.
-  const okStageRepo = join(work, 'ok-depth-32')
+  // 4. A nested tree within byte & file/inode caps stages cleanly and reports accurate totals.
+  const okStageRepo = join(work, 'ok-nested')
   const okStageFile = join(okStageRepo, buildNestedPath(32, 'ok.txt'))
   mkdirSync(join(okStageFile, '..'), { recursive: true })
-  writeFileSync(okStageFile, 'exact-depth-ok')
+  writeFileSync(okStageFile, 'nested-ok')
 
   // Directory-only inode cap: 32 nested dirs + 1 file = 33 inodes > maxInodes(20) fails closed.
   assert.throws(
@@ -418,7 +407,6 @@ test('R3-H-17: stageReadableReposTree and prepareReposMount enforce byte cap, fi
       env: { KOVO_DATA_DIR: dataDir },
       maxBytes: 1024,
       maxFiles: 10,
-      maxDepth: 32,
     }),
     err => err instanceof RepoStagingQuotaExceededError && err.code === 'REPO_STAGING_FILES_EXCEEDED',
   )
@@ -428,10 +416,9 @@ test('R3-H-17: stageReadableReposTree and prepareReposMount enforce byte cap, fi
     env: { KOVO_DATA_DIR: dataDir },
     maxBytes: 1024,
     maxFiles: 50,
-    maxDepth: 32,
   })
   t.after(() => rmSync(staged.mountDir, { recursive: true, force: true }))
   assert.equal(staged.stagedFiles, 1)
-  assert.equal(staged.stagedBytes, Buffer.byteLength('exact-depth-ok'))
+  assert.equal(staged.stagedBytes, Buffer.byteLength('nested-ok'))
   assert.equal(existsSync(join(staged.mountDir, buildNestedPath(32, 'ok.txt'))), true)
 })

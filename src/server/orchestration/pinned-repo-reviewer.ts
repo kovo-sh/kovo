@@ -447,7 +447,6 @@ export function bindPinnedRepoReviewer(
         model: runtime.model,
         contextWindow: resolveSwarmContextBudget(runtime.contextBudget).effectiveContextWindow,
       },
-      [],
       () => undefined,
     )
   const review = async <End>(

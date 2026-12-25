@@ -1,5 +1,6 @@
 import type { SecretMatch } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess } from '../runtime/llm/model-settings.ts'
+import type { ProviderFailureCallbackMeta } from '../runtime/llm/provider-core-options.ts'
 import type { Store } from '../store.ts'
 
 export {
@@ -42,6 +43,7 @@ export function llmRunHooks(storage: Store, runId: string) {
     onUsage: (u: { costUsd: number; inputTokens: number; outputTokens: number }) =>
       storage.recordLlmSpend(runId, { usd: u.costUsd, tokens: u.inputTokens + u.outputTokens }),
     onProfileSuccess: (id: string) => recordProfileSuccess(id, storage),
-    onProfileFailure: (id: string, err: string | Error, hard: boolean) => recordProfileFailure(id, err, hard, storage),
+    onProfileFailure: (id: string, err: string | Error, hard: boolean, meta?: ProviderFailureCallbackMeta) =>
+      recordProfileFailure(id, err, hard, storage, meta),
   }
 }

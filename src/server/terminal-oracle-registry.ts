@@ -67,12 +67,9 @@ import {
   REGISTERED_SINGLE_HOP_RULES,
   REGISTERED_V8_FAMILIES,
   canonicalCweForOracle,
-  getRegisteredClaimEvaluatorSpecs,
   labelToOracle,
-  listRegisteredClaimEvaluatorKinds,
   resolveReceiptRule,
   type LabelToOracleQuery,
-  type OracleClaimKind,
   type OracleSpec,
 } from './oracle-spec.ts'
 import { assertSynchronousVerdict } from './kernel/spi.ts'
@@ -1124,12 +1121,6 @@ export class TerminalOracleRegistry {
   }
   canonicalCweFor(input: string | LabelToOracleQuery): string | null {
     return canonicalCweForOracle(input, DEFAULT_ORACLE_SPEC_REGISTRY)
-  }
-  listRegisteredClaimKinds(): readonly OracleClaimKind[] {
-    return listRegisteredClaimEvaluatorKinds()
-  }
-  claimEvaluatorSpecsFor(kind: OracleClaimKind): readonly string[] {
-    return getRegisteredClaimEvaluatorSpecs(kind)
   }
 
   private assertBoundCompositeEvaluator(policyContext: TerminalOraclePolicyContext): void {

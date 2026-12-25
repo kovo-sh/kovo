@@ -289,58 +289,6 @@ export function settledKernelClass<C extends string>(
   return keys.find((k): k is C => k !== undefined && Object.hasOwn(domain, k)) ?? null
 }
 
-function editDistance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
-  for (let i = 1; i <= a.length; i++) {
-    const cur = [i]
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1
-      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + cost)
-    }
-    prev = cur
-  }
-  return prev[b.length]!
-}
-
-/** Similarity radius (edit distance) of a typo suggestion: beyond it no "closest match" is claimed (not a work cap). */
-const TYPO_SUGGESTION_RADIUS = 2
-
-/**
- * The routable name (canonical or alias) closest to an unroutable one: first by token / prefix containment (`csrf`
- * -> `csrf_bypass`, shortest containing name wins), then by edit distance <= `TYPO_SUGGESTION_RADIUS`; `null`
- * when nothing is close enough to suggest honestly.
- */
-function closestProveOracleName(
-  name: unknown,
-): { readonly name: string; readonly route: ProveOracleRoute } | null {
-  const needle = typeof name === 'string' ? normalizeOracleName(name) : ''
-  if (needle === '') return null
-  const names = [...ROUTE_BY_NAME.keys()]
-  const needleTokens = nameTokens(needle)
-  const contains = (candidate: string): boolean => {
-    const tokens = nameTokens(candidate)
-    return (
-      candidate.startsWith(needle) ||
-      needle.startsWith(candidate) ||
-      (needleTokens.length > 0 && needleTokens.every(t => tokens.includes(t)))
-    )
-  }
-  const contained = names
-    .filter(contains)
-    .sort((a, b) => a.length - b.length || a.localeCompare(b))[0]
-  if (contained !== undefined) return { name: contained, route: ROUTE_BY_NAME.get(contained)! }
-  let best: string | null = null
-  let bestScore = TYPO_SUGGESTION_RADIUS + 1
-  for (const n of names) {
-    const score = editDistance(needle, n)
-    if (score < bestScore) {
-      best = n
-      bestScore = score
-    }
-  }
-  return best === null ? null : { name: best, route: ROUTE_BY_NAME.get(best)! }
-}
-
 /** The suggested name's registry contract: summary plus the required roles of its own mode, else default / first. */
 function routeContractLine(name: string, route: ProveOracleRoute): string {
   const { spec } = route
@@ -378,12 +326,9 @@ export function oracleNotRoutableHint(name: unknown): string {
       `evidence you hold: ${candidates.map(r => routeContractLine(r.canonical, r)).join('; ')}.`
     )
   }
-  const closest = closestProveOracleName(name)
   return (
-    `Use kovo-run --prove <oracle> with one of: [${CANONICAL_PROVE_ORACLES.join(', ')}]. ` +
-    (closest === null
-      ? `No routable name is close to "${shown}"; kovo-run --help lists every oracle and alias.`
-      : `Closest match for "${shown}": ${routeContractLine(closest.name, closest.route)}.`)
+    `"${shown}" is not a routable oracle. Use kovo-run --prove <oracle> with one of: ` +
+    `[${CANONICAL_PROVE_ORACLES.join(', ')}]; kovo-run --help lists every oracle and alias.`
   )
 }
 

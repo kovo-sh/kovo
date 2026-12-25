@@ -1,13 +1,12 @@
 /**
  * C39-W1-A — run-scoped earned-completion coverage binding of the production `Execution` seam bridge
- * (`coding-swarm/seam-runtime-bridge.ts`): ONE wiring of ledger + gate + estimator.
+ * (`coding-swarm/seam-runtime-bridge.ts`): ONE wiring of the ledger.
  *
- * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and feeds it
- * passively from the host ports — no engine ceremony:
+ * Owns the run's `HostCoverageLedger` and feeds it passively from the host ports — no engine ceremony:
  *   - seeds   projected `source-modules.json` (white-box) and every projected wire template, REST and multiplexed
  *             (`#<protocol>:<opId>`), after every `projectSurface`, or a prior `exportSnapshot()` for `--resume-run`. The
  *             advisory declared-spec `openapi-routes.jsonl` is never seeded: no exchange shows the target serves a spec
- *             row, so an undeployed one would hold `coverage_converged` open forever;
+ *             row, so an undeployed one would stay owed forever;
  *   - C39-E3  every broker hop and attached-page navigation is mined by `extractResponseDiscoveryEdges`;
  *   - C39-E4  every `kernel.prove` / proof-script verdict is classified (`classifyProveOutcome`) and settled on the
  *             exact attempt signature of its decisive host-recorded exchange;
@@ -28,7 +27,7 @@ import {
   reachedNoProveRound,
   type ProveOutcomeEvidence,
 } from '../core/coverage/prove-outcome-classifier.ts'
-import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
+import type { SourceModule } from '../core/coverage/source-map-frontier.ts'
 import type {
   CoverageObligationSignature,
   KovoScanRuntime,
@@ -94,10 +93,10 @@ export interface RuntimeCoverageBinding {
     snapshot: { readonly templates: readonly CoverageWireSeed[] } | null,
   ): R
   /**
-   * Seed white-box source modules (`indexSourceModules` ranks) as uninspected obligations; idempotent per repo-relative
+   * Seed white-box source modules (`indexSourceModules`) as uninspected modules; idempotent per repo-relative
    * path, so the live bridge's boot seed and a later `/surface/` projection seed never double-count.
    */
-  seedSourceModules(modules: readonly SourceModuleRank[]): void
+  seedSourceModules(modules: readonly SourceModule[]): void
   /** C39-E3: mine one observed response for discovery edges. */
   observeExchange(exchange: ResponseExchange): void
   /** C39-E4: settle every `kernel.prove` verdict on its last (by fact-log seq) evidence exchange. */
@@ -149,7 +148,6 @@ function field<T>(row: unknown, key: string, ok: (v: unknown) => v is T, doc: st
   return v
 }
 const isStr = (v: unknown): v is string => typeof v === 'string'
-const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 function surfaceRows(dir: string, name: string, key: string): readonly unknown[] {
   const doc: unknown = JSON.parse(readFileSync(join(dir, name), 'utf8'))
@@ -158,12 +156,9 @@ function surfaceRows(dir: string, name: string, key: string): readonly unknown[]
   return doc[key]
 }
 
-const moduleSeed = (m: unknown): SourceModuleRank => ({
+const moduleSeed = (m: unknown): SourceModule => ({
   rel: field(m, 'rel', isStr, 'source-modules.json'),
   ext: field(m, 'ext', isStr, 'source-modules.json'),
-  score: field(m, 'score', isNum, 'source-modules.json'),
-  routeRegistrations: field(m, 'routeRegistrations', isNum, 'source-modules.json'),
-  pathLiteralCalls: field(m, 'pathLiteralCalls', isNum, 'source-modules.json'),
 })
 
 /**
@@ -281,7 +276,6 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
       ? new HostCoverageLedger({
           ...ports,
           whiteBox: deps.whiteBox,
-          dynamicDiscovery: !deps.whiteBox,
         })
       : HostCoverageLedger.hydrateFromSnapshot(deps.resume, ports)
   if (deps.resume !== undefined) bump('coverage.resumed')
@@ -298,13 +292,15 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     bump('coverage.prove_outcomes_classified')
     bump(`coverage.prove_outcome.${settled.outcome}`)
   }
+  /** Distinct `(species, source)` discovery edges this run, so a replayed request never re-counts (telemetry only). */
+  const distinctEdges = new Set<string>()
   /** Seed every captured wire operation (REST and multiplexed); returns the operations that added owed work. */
   const seedWireTemplates = (templates: readonly CoverageWireSeed[]): number =>
     templates.filter(t => {
       const op = { origin: t.origin, method: t.method, pathTemplate: ledgerTemplatePath(t) }
       return ledger.seedWireOperation(op) > 0
     }).length
-  const seedSourceModules = (modules: readonly SourceModuleRank[]): void => {
+  const seedSourceModules = (modules: readonly SourceModule[]): void => {
     bump('coverage.seeded.source_modules', ledger.seedSourceModules(modules))
   }
   const inspect = (path: string): void => {
@@ -316,7 +312,6 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     settle: (key, outcome, reasonCode, receiptId) =>
       ledger.settle(key, outcome, reasonCode, receiptId),
     frontier: () => ledger.frontier(),
-    yieldDecision: () => ledger.yieldDecision(),
     getSummary: () => ledger.exportSummary(),
     exportSnapshot: () => ledger.exportSnapshot(),
   }
@@ -335,10 +330,11 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     observeExchange(exchange) {
       const edges = extractResponseDiscoveryEdges(exchange)
       if (edges.length === 0) return
-      const before = ledger.discoveryStats().observations
       ledger.observeDiscoveryEdges(edges)
       bump('coverage.blackbox.discovery_edges', edges.length)
-      const observed = ledger.discoveryStats().observations - before
+      const before = distinctEdges.size
+      for (const e of edges) distinctEdges.add(JSON.stringify([e.species, e.source]))
+      const observed = distinctEdges.size - before
       if (observed > 0) bump('coverage.blackbox.discovery_observations', observed)
     },
     observeKernel(kernel) {
@@ -376,6 +372,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
       }
     },
     dispose() {
+      distinctEdges.clear()
       ledger.dispose()
     },
   }

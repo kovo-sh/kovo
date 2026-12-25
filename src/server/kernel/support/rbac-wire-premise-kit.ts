@@ -22,7 +22,6 @@ import { exactResourceKey, mayShareAddress, queryValues } from './resource-ident
 import { type SealedRequestBody, sealFactCustodyView } from './scoped-capability-lattice.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
 import { normStr } from './tenant-identity.ts'
-import { isSlotSegment } from './declared-policy-binding.ts'
 import { isLossyWireJson } from './wire-collision.ts'
 import { decodeMultipartEnvelope, MAX_JSON_PARSE_CHARS } from '../../protocol/operation-ir.ts'
 
@@ -69,82 +68,6 @@ export function findFieldValue(node: unknown, field: string, depth = 0): string 
 }
 export const pathHasSegment = (pq: string, seg: string): boolean =>
   (pq.split(/[?#]/)[0] ?? '').split('/').some(s => s.trim().toLowerCase() === seg)
-const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
-const isHexCode = (c: number): boolean => isDigitCode(c) || (c >= 97 && c <= 102)
-const isLowerCode = (c: number): boolean => c >= 97 && c <= 122
-/**
- * Structural path-id grammar matching `fact-graph/builder.ts` path-extracted object ids (numeric, >=16-hex, UUID, or
- * `<prefix>[-_]<suffix-with-digit>`) on a lowercased segment. Keeps query/body `objectIds` values from promoting a
- * literal path segment (`reports`, `export`) into a resource id.
- */
-function isPathIdSegmentShape(s: string): boolean {
-  const n = s.length
-  if (n === 0) return false
-  let allDigit = true,
-    allHex = true
-  for (let i = 0; i < n; i += 1) {
-    const c = s.charCodeAt(i)
-    if (!isDigitCode(c)) allDigit = false
-    if (!isHexCode(c)) allHex = false
-  }
-  if (allDigit || (allHex && n >= 16)) return true
-  if (n === 36) {
-    let uuid = true
-    for (let i = 0; i < 36 && uuid; i += 1) {
-      const c = s.charCodeAt(i)
-      uuid = i === 8 || i === 13 || i === 18 || i === 23 ? c === 45 : isHexCode(c)
-    }
-    if (uuid) return true
-  }
-  if (!isLowerCode(s.charCodeAt(0))) return false
-  let sep = -1
-  for (let i = 1; i < n; i += 1) {
-    const c = s.charCodeAt(i)
-    if (c === 45 || c === 95) {
-      sep = i
-      break
-    }
-    if (!isLowerCode(c) && !isDigitCode(c)) return false
-  }
-  if (sep < 2 || sep > 13 || sep === n - 1) return false
-  let hasDigit = false
-  for (let i = sep + 1; i < n; i += 1) {
-    const c = s.charCodeAt(i)
-    if (isDigitCode(c)) hasDigit = true
-    else if (!isLowerCode(c) && c !== 45 && c !== 95) return false
-  }
-  return hasDigit
-}
-/**
- * Canonical path prefix up to and including `f`'s leaf resource segment (`null` when no leaf resource is bound).
- * Checks both aligned template slots and path-shaped builder `objectIds` (so a numeric/UUID ancestor `:id` never hides
- * a deeper prefixed leaf like `rpt_9b2c41`, while query/body `objectIds` on literal words never promote a literal).
- * Fails closed on dot segments or when more than one trailing action segment follows the leaf (ancestor above slugs).
- */
-export function resourcePathSegments(f: FactExchange): readonly string[] | null {
-  const seg = (p: string) => (p.split(/[?#]/)[0] ?? '').split('/').filter(Boolean),
-    c = seg(f.pathAndQuery).map(s => s.trim().toLowerCase()),
-    t = seg(f.pathTemplate)
-  if (c.some(s => s === '.' || s === '..')) return null
-  const aligned = t.length === c.length
-  let leafIdx = -1
-  for (let i = 0; i < c.length; i += 1) {
-    const s = c[i]!
-    const bySlot = aligned && isSlotSegment(t[i]!)
-    const byPathId = f.objectIds.includes(s) && isPathIdSegmentShape(s)
-    if (s && (bySlot || byPathId)) leafIdx = i
-  }
-  return leafIdx >= 0 && leafIdx >= c.length - 2 ? c.slice(0, leafIdx + 1) : null
-}
-/**
- * The path segment naming `f`'s own leaf resource (`resourcePathSegments(f)`'s last element, else `null`).
- * A shared literal prefix, a query/body-polluted literal word, or an ancestor id is never the leaf.
- */
-export function resourceLeafSegment(f: FactExchange): string | null {
-  const path = resourcePathSegments(f)
-  return path ? path[path.length - 1]! : null
-}
-
 /**
  * Same origin, base path and query. QA 8e3ea2a05 n11/n12: delegates query identity to `exactResourceKey` (distinct
  * plain parameters may reorder while repeated and case/snake/kebab alias keys keep wire order, bare `?k` vs `?k=`

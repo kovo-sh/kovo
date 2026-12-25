@@ -3,9 +3,8 @@
  *
  * An operator declares `parentTenantRef` on a vault persona (host config, never the wire). It persists in SQLite
  * (`personas.parent_tenant_ref`), projects into `PublicPersona` + `ResolvedPersona`, flows into
- * `GridPrincipal.parentTenantId` (`projectV9Principals`), the topology (`personasFromGridPrincipals`: an ancestor office
- * is never a cross-tenant acting principal against its branch), and both `CodingProvePersonaInfo` projections (live
- * `resolvePersonas` and retest `provePersonasOfGrant`) identically. Conflicting parent declarations keep EVERY edge.
+ * `GridPrincipal.parentTenantId` (`projectV9Principals`) and both `CodingProvePersonaInfo` projections (live
+ * `resolvePersonas` and retest `provePersonasOfGrant`) identically.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -31,11 +30,6 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
-import {
-  buildMatrixSweepTopology,
-  buildParentTenantMap,
-  personasFromGridPrincipals,
-} from '../src/server/engine/principal-topology.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
@@ -83,7 +77,7 @@ function seed(
 }
 
 describe('DJ-GFT S2 parent-tenant producer', () => {
-  it('vault -> SQLite -> PublicPersona -> grid -> topology -> live + retest prove projections', () => {
+  it('vault -> SQLite -> PublicPersona -> grid -> live + retest prove projections', () => {
     withStore((storage, projectId) => {
       const ids = [
         seed(storage, projectId, 'head_office', 'head-office'),
@@ -106,17 +100,6 @@ describe('DJ-GFT S2 parent-tenant producer', () => {
       const branch = principals.find(p => p.id === 'branch_b')
       assert.equal(branch?.parentTenantId, 'head-office')
       assert.equal('parentTenantId' in principals.find(p => p.id === 'peer_c')!, false)
-
-      const topology = buildMatrixSweepTopology(personasFromGridPrincipals(principals))
-      const frame = topology.frameFor('branch-b')!
-      assert.deepEqual(frame.excludedAncestorTenants, ['head-office'])
-      assert.deepEqual(
-        frame.crossAttackers.map(p => p.tenant),
-        ['peer-c'],
-        'the ancestor office is never a cross-tenant prober of its branch',
-      )
-      // Descendants stay cross-tenant probers of the parent.
-      assert.ok(topology.frameFor('head-office')!.crossAttackers.some(p => p.tenant === 'branch-b'))
 
       const retest = provePersonasOfGrant({ personas: resolved })
       const live = resolvePersonas({
@@ -161,75 +144,6 @@ describe('DJ-GFT S2 parent-tenant producer', () => {
       update({ parentTenantRef: null })
       assert.equal(parent(), null)
     })
-  })
-
-  it('conflicting parent declarations keep every edge (2b-P0-1)', () => {
-    const node = (id: string, tenant: string, parentTenant: string | null) =>
-      ({ id, tenant, role: 'owner', anonymous: false, parentTenant }) as const
-    const map = buildParentTenantMap([
-      node('b1', 'branch-b', 'hq-z'),
-      node('b2', 'branch-b', 'hq-a'),
-      node('b3', 'branch-b', 'branch-b'), // self-link dropped
-    ])
-    assert.deepEqual(map.get('branch-b'), ['hq-a', 'hq-z'])
-    assert.deepEqual(
-      buildParentTenantMap([], { 'branch-b': ['hq-a', 'hq-z'], x: 'y' }).get('branch-b'),
-      ['hq-a', 'hq-z'],
-    )
-
-    const persona = (p: string, tenant: string, parentTenant?: string) => ({
-      persona: p,
-      tenant,
-      role: 'owner',
-      anonymous: false,
-      ...(parentTenant ? { parentTenant } : {}),
-    })
-    const graph = buildMatrixSweepTopology([
-      persona('b1', 'branch-b', 'hq-a'),
-      persona('b2', 'branch-b', 'hq-z'),
-      persona('a', 'hq-a'),
-      persona('z', 'hq-z'),
-      persona('c', 'peer-c'),
-    ])
-    const frame = graph.frameFor('branch-b')!
-    assert.deepEqual(frame.excludedAncestorTenants, ['hq-a', 'hq-z'])
-    assert.deepEqual(
-      frame.crossAttackers.map(p => p.tenant),
-      ['peer-c'],
-    )
-    // Permutation invariance.
-    const reversed = buildMatrixSweepTopology(
-      [
-        persona('b1', 'branch-b', 'hq-a'),
-        persona('b2', 'branch-b', 'hq-z'),
-        persona('a', 'hq-a'),
-        persona('z', 'hq-z'),
-        persona('c', 'peer-c'),
-      ].reverse(),
-    )
-    assert.deepEqual(reversed.frameFor('branch-b')!.excludedAncestorTenants, ['hq-a', 'hq-z'])
-  })
-
-  it('cycles and transitive multi-parent chains terminate via the visited set', () => {
-    const persona = (p: string, tenant: string, parentTenant: string) => ({
-      persona: p,
-      tenant,
-      role: 'owner',
-      anonymous: false,
-      parentTenant,
-    })
-    const graph = buildMatrixSweepTopology([
-      persona('a', 'org-a', 'org-b'),
-      persona('b', 'org-b', 'org-a'),
-      persona('c', 'org-c', 'org-a'),
-      persona('c2', 'org-c', 'org-d'),
-      persona('d', 'org-d', 'org-e'),
-      persona('e', 'org-e', 'org-c'),
-    ])
-    const ancestors = (t: string) => graph.tenants.find(n => n.tenant === t)!.ancestors
-    assert.deepEqual(ancestors('org-a'), ['org-b'])
-    assert.deepEqual(ancestors('org-c'), ['org-a', 'org-d', 'org-b', 'org-e'])
-    assert.deepEqual(graph.frameFor('org-a')!.excludedAncestorTenants, ['org-b'])
   })
 
   it('the shared normalizer: blank is none', () => {

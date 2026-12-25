@@ -53,7 +53,6 @@ function rejectBrowserRound(browserRoleTags: readonly (string | null)[]) {
     round1,
     input: { oracle: 'xss_stored', mode: 'attested_visit', script: '' },
     result: { reasonCode: 'custody_oracle_rejected:browser_exec_callback_provenance_missing' },
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
     notes: new Map(),
     onCounter: undefined,
     detail: [],

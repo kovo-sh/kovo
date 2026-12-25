@@ -83,7 +83,6 @@ import {
   type ChoreographyDeps,
   type ScriptCallback,
 } from './prove-exchange-scope.ts'
-import { consumedDeleteTargetReason } from './prove-diff-consumed-target.ts'
 import {
   causalSlotRefusalMessage,
   resolveCausalSlot,
@@ -91,7 +90,6 @@ import {
 } from './prove-causal-slot-resolver.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { KovoPage } from './prove-playwright-page-wrap.ts'
-import { prgCookieSwitchTarget } from './prove-prg-cookie-switch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -103,27 +101,6 @@ const DIFF_USAGE =
   "cleanup: afterEach(() => owner.fetch(url, { method: 'DELETE' })) inside setup"
 
 const DIFF_KEYS = ['setup', 'observe', 'control', 'probe'] as const
-
-/**
- * `kovo.prove` arm names a script passes to `kovo.diff` by mistake. They stay unknown keys (no alias): the refusal
- * names the primitive that owns them so the caller switches in one turn.
- */
-const PROVE_ONLY_ARM_KEYS: readonly string[] = ['before', 'after']
-const PROVE_ARMS_HINT =
-  'owner `before`/`after` reads are kovo.prove arms: kovo.prove({ before, after, ... }) ' +
-  '(kovo.diff takes one `observe` read for both)'
-
-/** Refuse `before`/`after` on `kovo.diff` with a pointer to `kovo.prove`, before the generic unknown-key refusal. */
-function rejectProveOnlyArms(raw: unknown): void {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return
-  const key = Object.keys(raw).find(k => PROVE_ONLY_ARM_KEYS.includes(k))
-  if (key === undefined) return
-  const allowed = [...DIFF_KEYS].sort().join(', ')
-  throw new ProveSandboxApiMisuseError(
-    `kovo.diff: unknown option "${key}" (allowed: ${allowed}); ${PROVE_ARMS_HINT}`,
-    DIFF_USAGE,
-  )
-}
 
 /** An attributed `kovo.diff` phase: the `kovo.bind` slot its one exchange is bound to. */
 type DiffArmLabel = 'control' | 'probe' | 'beforeRead' | 'afterRead'
@@ -363,19 +340,10 @@ function attributedExchange(label: DiffArmLabel, run: DiffPhaseRun): RecordedPro
       )
     const head = headOf(hit)
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
-    const prgSwitch = writes.find(w => w !== head && prgCookieSwitchTarget(w) !== null)
-    if (prgSwitch !== undefined)
-      throw misuse(
-        `${label} sent ${prgSwitch.method} ${prgSwitch.path} (a ${prgSwitch.status} redirect with Set-Cookie and an ` +
-          "empty body: a session context switch on the actor's own jar) before the response it returned: switch in " +
-          'setup, probe the read: kovo.prove({ setup: () => user.fetch(switchUrl, init), probe: () => user.fetch(readUrl) })',
-      )
     if (writes.some(w => w !== head))
       throw misuse(
         `${label} returned a response but sent ${writes.length} state-changing request(s) another request ` +
-          'among them: a phase is attributed to its one state-changing request: move preparation into setup ' +
-          'and return the created id read from its create response ((await res.json()).id or its Location ' +
-          'header), which every later phase receives as its argument, rather than fetching the full list',
+          'among them: a phase is attributed to its one state-changing request',
       )
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
     // An explicit return disambiguates reads only: a jar, order or write refusal still fails closed.
@@ -462,7 +430,6 @@ export interface DiffResult {
 /** `kovo.diff(opts)`: see the module doc. */
 export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffResult> {
   return raw => {
-    rejectProveOnlyArms(raw)
     const opts = primitiveOptions(raw, 'diff', DIFF_KEYS, DIFF_USAGE)
     const optional = (k: (typeof DIFF_KEYS)[number]): ScriptCallback | null => {
       const fn = opts[k]
@@ -615,8 +582,6 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
     if (controlCrossSitePages.length > 0)
       throw misuse('control used kovo.crossSite() but probe did not')
     const probeEx = attributedExchange('probe', probeRun)
-    const consumed = consumedDeleteTargetReason(controlEx, probeEx) // a control DELETE that ate the probe target
-    if (consumed !== null) throw misuse(consumed)
     // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
     const claimable = probeRun.recorded.find(
       e => !probeRun.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),

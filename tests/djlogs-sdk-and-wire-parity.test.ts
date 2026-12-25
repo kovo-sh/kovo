@@ -656,7 +656,7 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
     const all = await port_.reader.read({ source: 'all' })
     assert.ok(all.available, JSON.stringify(all))
     const calls = callsOf(dir).slice(before)
-    assert.ok(calls.some(c => c.join(' ') === 'logs --timestamps --tail 40 web-1-lab'))
+    assert.ok(calls.some(c => c.join(' ') === 'logs --timestamps --tail 41 web-1-lab'))
     assert.ok(!calls.some(c => c[0] === 'ps'), 'a lab target never runs the attach resolver')
     const text = [...all.lines, all.spillBytes ?? ''].join('\n')
     assert.match(text, /Key \(email\)=\? already exists\./)

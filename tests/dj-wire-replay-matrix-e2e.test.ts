@@ -498,7 +498,6 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
       factLog: r.factLog,
       persist: () => `dj-wrm-e2e:browser${(n += 1)}`,
       roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
-      pageExclusive: () => false,
     })
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',

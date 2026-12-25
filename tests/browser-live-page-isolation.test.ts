@@ -58,7 +58,7 @@ import {
   type DeniedRequest,
   type RootNavAttempt,
 } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   Grant,

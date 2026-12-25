@@ -1,7 +1,7 @@
 /**
  * Discovery-layer worker entry for sandboxed untrusted document-parsing tasks
- * (H-33..H-39, R4-H-16). Spawned by the runtime `UntrustedComputePool` (thread and host-compute
- * lanes) through the core `ComputePoolPort`; see `untrusted-tasks.ts` for the typed host wrappers.
+ * (H-33..H-39, R4-H-16). Spawned by the runtime `UntrustedComputePool` (thread lane)
+ * through the core `ComputePoolPort`; see `untrusted-tasks.ts` for the typed host wrappers.
  *
  * Runs inside a V8 isolate bounded by `resourceLimits` and terminated on wall-clock timeout. Never
  * reads host `process.env` or executes dynamic code. Heavy analyzers load lazily per task kind.

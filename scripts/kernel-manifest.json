@@ -79,7 +79,6 @@
     "src/server/kernel/causal/calibrated-submitter-custody.ts",
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
-    "src/server/kernel/causal/cross-tenant-control-helpers.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
     "src/server/kernel/causal/db-row-actor-reach.ts",
     "src/server/kernel/causal/db-row-create-binding.ts",
@@ -1877,14 +1876,6 @@
     },
     {
       "file": "src/server/kernel/causal/credential-custody.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/causal/cross-tenant-control-helpers.ts",
       "reasons": [
         "kernel_directory"
       ],
@@ -3982,8 +3973,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
     },
     {
@@ -4722,7 +4712,9 @@
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -7574,8 +7566,7 @@
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {

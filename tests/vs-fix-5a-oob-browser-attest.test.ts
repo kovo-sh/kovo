@@ -52,7 +52,7 @@ import {
   PROVE_OOB_DRAIN_MS,
   type ProveOobBroker,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'

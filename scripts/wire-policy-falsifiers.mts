@@ -2,7 +2,7 @@
  * C101 Wave 0 (`$0 / <20s`) deterministic falsifiers, run BEFORE the C101 Wave 1-2 kernel changes land:
  *
  * - F0-1 corpus default-premise census: every parity-corpus case whose verdict rests on a role premise
- *   (`whitebox_guard`, `schema_role_annotation`, `role_defining_mutation`, `calibrated_capability`), whether the
+ *   (`whitebox_guard`, `schema_role_annotation`, `role_defining_mutation`), whether the
  *   premise is embedded in the corpus case (e.g. its `intraRbacPin`) or the silent `RBAC_PREMISE_KEY_ROTATION` default
  *   the parity pin injects for any inline `intraRbacPin` with a `targetTenant` but no premise.
  *   Cases are grouped by `expected.confirmed` and the pinned `rejectedBy` code (pin-signatures), so a re-key can be
@@ -34,7 +34,6 @@ const PREMISE_KINDS = [
   'whitebox_guard',
   'schema_role_annotation',
   'role_defining_mutation',
-  'calibrated_capability',
 ] as const
 const DEFAULT_INJECTION_HELPER = 'RBAC_PREMISE_KEY_ROTATION'
 const MISSING_PREMISE_CODE = 'missing_role_restriction_premise'

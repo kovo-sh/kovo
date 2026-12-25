@@ -5,12 +5,8 @@
 import type { ProviderStreams } from '@earendil-works/pi-ai'
 import { extractChatCompletionsToolCallDeltas } from './provider-stream.ts'
 
-/**
- * Explicit repair hint attached to `toolCall.argumentsError` whenever upstream SSE tool-call JSON
- * arguments are truncated or syntactically malformed (instead of silently erasing them to `{}`).
- */
-export const TOOL_CALL_JSON_REPAIR_HINT =
-  'Tool call arguments were truncated/malformed JSON; keep the script concise or split into smaller steps and retry'
+/** Factual prefix of every `toolCall.argumentsError` this module stamps (instead of silently erasing args to `{}`). */
+export const TOOL_CALL_ARGS_ERROR_PREFIX = 'Tool call arguments are not a valid JSON object'
 
 export interface ToolCallArgParseDiagnostic {
   callId?: string
@@ -49,8 +45,8 @@ function sanitizeJsonParseErrorMessage(rawMessage: string): string {
  * tool-call arguments to `'{}'`) and preserves structured parse-error diagnostics per tool call.
  *
  * When a model emits truncated (`max_tokens` / `response.incomplete`) or malformed JSON arguments,
- * `annotateToolCall` stamps `toolCall.argumentsError` with `TOOL_CALL_JSON_REPAIR_HINT` so tool
- * validation returns an actionable repair message instead of blaming missing schema fields.
+ * `annotateToolCall` stamps `toolCall.argumentsError` with `TOOL_CALL_ARGS_ERROR_PREFIX` so tool
+ * validation returns the real parse error instead of blaming missing schema fields.
  */
 export class SseToolCallArgTracker {
   private readonly slotsByIndex = new Map<number, TrackedToolCallSlot>()
@@ -303,15 +299,12 @@ export class SseToolCallArgTracker {
     if (!parseFailure) return undefined
 
     const rawBytes = Buffer.byteLength(raw, 'utf8')
-    const truncated =
-      this.truncatedByMaxTokens ||
-      /unexpected end of json|unterminated string|end of (?:json )?input/i.test(parseFailure)
-    const kind: 'truncated_json' | 'malformed_json' = truncated
+    const kind: 'truncated_json' | 'malformed_json' = this.truncatedByMaxTokens
       ? 'truncated_json'
       : 'malformed_json'
     const sanitized = sanitizeJsonParseErrorMessage(parseFailure)
     const safeParseError = redactError ? redactError(sanitized) : sanitized
-    const errorMessage = `${TOOL_CALL_JSON_REPAIR_HINT} (${kind}, ${rawBytes} bytes: ${safeParseError}).`
+    const errorMessage = `${TOOL_CALL_ARGS_ERROR_PREFIX} (${kind}, ${rawBytes} bytes: ${safeParseError}).`
     return {
       ...(slot.callId ? { callId: slot.callId } : {}),
       ...(slot.itemId ? { itemId: slot.itemId } : {}),
@@ -360,11 +353,11 @@ function annotateToolCallPart(
 ): void {
   if (!part || part.type !== 'toolCall') return
   if (typeof part.argumentsError === 'string' && part.argumentsError.trim()) {
-    if (!part.argumentsError.includes(TOOL_CALL_JSON_REPAIR_HINT)) {
+    if (!part.argumentsError.includes(TOOL_CALL_ARGS_ERROR_PREFIX)) {
       const diag = tracker.diagnosticForToolCall(part, ordinal, redactError)
       part.argumentsError = diag
         ? diag.errorMessage
-        : `${TOOL_CALL_JSON_REPAIR_HINT} (${redactError(sanitizeJsonParseErrorMessage(part.argumentsError))}).`
+        : `${TOOL_CALL_ARGS_ERROR_PREFIX} (${redactError(sanitizeJsonParseErrorMessage(part.argumentsError))}).`
     }
     return
   }

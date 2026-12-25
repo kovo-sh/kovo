@@ -23,7 +23,7 @@ import type {
   PlaywrightBrowserLike,
   PlaywrightContext,
 } from '../../src/server/boundary/browser/scoped-browser-types.ts'
-import { UNGUARDED_REQUESTS } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
 import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'

@@ -49,7 +49,6 @@ import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
 import { buildV9LiveSeam } from '../engine/live-adapters.ts'
-import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from '../engine/proxy-grid.ts'
 import { wireTemplateIdentity } from '../protocol/operation-key.ts'
 import { sealRunEgress } from '../orchestration/run-egress-seal.ts'
@@ -406,11 +405,11 @@ function approveRun(
   return storage.run(created.id)
 }
 
-/** Declared principals + the live arm scope over them (the shared `splitV9PrincipalScope`, no handle classifier). */
+/** The cell's declared principals plus `anon` (no handle classifier). */
 function declaredPrincipals(
   personas: readonly InProcessPersonaConfig[],
   origins: readonly string[],
-): Pick<RunSession, 'principals' | 'scopePolicy'> {
+): GridPrincipal[] {
   const auth: GridPersonaPrincipal[] = personas.map(p => ({
     id: p.id,
     tenantId: p.tenantId,
@@ -428,16 +427,7 @@ function declaredPrincipals(
     authState: 'active',
     multiTenant: false,
   }
-  const { allowedPrincipalIds, armOnlyPrincipalIds } = splitV9PrincipalScope(auth)
-  return {
-    principals: [anon, ...auth],
-    scopePolicy: {
-      allowedPrincipalIds,
-      ...(armOnlyPrincipalIds.length > 0 ? { armOnlyPrincipalIds } : {}),
-      policyName: 'v9-live-run-scope',
-      stage: 'option7',
-    },
-  }
+  return [anon, ...auth]
 }
 
 /** `seam.browser_bound`, or the fail-closed unbound counter (every rendered visit then refuses). */
@@ -635,8 +625,7 @@ export async function createInProcessExecutionSeam(
       ...{ personas, forkUniverse: () => forkUniverse },
     })
     const bound = Object.create(session, {
-      principals: { value: declared.principals },
-      scopePolicy: { value: declared.scopePolicy },
+      principals: { value: declared },
     }) as RunSession
     const live: V9Option7ExecutionSeam = {
       ...buildV9LiveSeam(bound),
@@ -667,7 +656,7 @@ export async function createInProcessExecutionSeam(
     bump('seam.in_process.profiles_selected', profiles.length)
     if (opts.profileFilter !== undefined) bump('seam.in_process.profile_filter_applied')
     bump(boundBrowserCounter(contract.browser))
-    const principals = declared.principals.map(p => ({
+    const principals = declared.map(p => ({
       id: p.id,
       tenantId: p.tenantId,
       role: p.role,

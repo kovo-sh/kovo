@@ -1,7 +1,6 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { flattenJson, type ImpactAssessment } from '../../oracle-invariants.ts'
 import { readBodyJson } from '../support/json-leaves.ts'
-import { resolveTerminalContractKind } from '../../oracle-spec.ts'
 import {
   buildEvidenceFactGraph,
   isAuthDenied,
@@ -72,7 +71,6 @@ export type FamDec = V8OracleDecision
 
 export interface V8OracleDecision extends ImpactAssessment {
   family: V8OracleFamily
-  primitive?: UniversalEvidencePrimitive
   subRule?: string | undefined
 }
 
@@ -363,54 +361,7 @@ export const UNIVERSAL_EVIDENCE_PRIMITIVES = [
 ] as const
 export type UniversalEvidencePrimitive = (typeof UNIVERSAL_EVIDENCE_PRIMITIVES)[number]
 type UPrim = UniversalEvidencePrimitive
-const UNIVERSAL_PRIMITIVE_SET: ReadonlySet<string> = new Set(UNIVERSAL_EVIDENCE_PRIMITIVES)
-export const [P_DAG, P_ACCESS, P_STATE, P_WIRE, P_WITNESS] = UNIVERSAL_EVIDENCE_PRIMITIVES
-const aliasEntries = (p: UPrim, ks: string): [string, UPrim][] => ks.split(' ').map(k => [k, p])
-const LEGACY_PRIMITIVE_ALIASES: ReadonlyMap<string, UPrim> = new Map([
-  ...aliasEntries(P_DAG, 'cross_surface_pivot webhook_forgery webhook forged_signature'),
-  ...aliasEntries(
-    P_ACCESS,
-    'dual_tenant_abac cross_org_transfer batch_partial_authz temporal_revocation cryptographic_scope_replay',
-  ),
-  ...aliasEntries(
-    P_STATE,
-    'economic_conservation over_refund balance_minting underpaid_fulfillment ineligible_discount quantity_conservation mass_assignment',
-  ),
-  ...aliasEntries(
-    P_WIRE,
-    'parser_cache_differential parser_differential cache_primed dual_org_cache_bleed cache_tenant_bleed request_smuggling ' +
-      'http_request_smuggling duplicate_json_key path_normalization header_normalization hop_by_hop_smuggling ' +
-      'content_type_confusion timing boolean_differential',
-  ),
-])
-const CONTRACT_PRIMITIVE: ReadonlyMap<string, UPrim> = new Map([
-  ...aliasEntries(P_ACCESS, 'access_control v8_dual_tenant v8_temporal v8_crypto'),
-  ['v8_economic', P_STATE],
-  ['v8_parser_cache', P_WIRE],
-  ['v8_pivot', P_DAG],
-  ...aliasEntries(P_WITNESS, 'browser injection_or_redirect oob'),
-])
-const AUTH_BOUNDARY_CLASSES = words(
-  'auth_bypass authentication_bypass broken_auth auth_protocol jwt jwt_forgery token_forgery oauth sso session_fixation stale_privilege_use',
-)
-export function resolveUniversalPrimitive(vulnClassOrFamily: string): UniversalEvidencePrimitive {
-  const norm =
-    typeof vulnClassOrFamily === 'string'
-      ? vulnClassOrFamily
-          .trim()
-          .toLowerCase()
-          .replace(/[\s-]+/g, '_')
-      : ''
-  if (!norm) return P_DAG
-  if (UNIVERSAL_PRIMITIVE_SET.has(norm)) return norm as UPrim
-  const alias = LEGACY_PRIMITIVE_ALIASES.get(norm)
-  if (alias) return alias
-  const contract =
-    resolveTerminalContractKind(norm) ??
-    resolveTerminalContractKind(vulnClassOrFamily.trim().toLowerCase())
-  if (contract === 'auth_or_logic') return AUTH_BOUNDARY_CLASSES.has(norm) ? P_ACCESS : P_STATE
-  return (contract && CONTRACT_PRIMITIVE.get(contract)) || P_DAG
-}
+export const [, P_ACCESS, P_STATE, P_WIRE] = UNIVERSAL_EVIDENCE_PRIMITIVES
 export interface UniversalPrimitiveDecision extends ImpactAssessment {
   primitive: UniversalEvidencePrimitive
   subRule?: string | undefined
@@ -435,8 +386,6 @@ export const pDeny = (
   reason,
   ...(evidence === undefined ? {} : { evidence }),
 })
-export const primitiveOf = (family: V8OracleFamily, subRule?: string): UPrim =>
-  (subRule && LEGACY_PRIMITIVE_ALIASES.get(subRule)) || resolveUniversalPrimitive(family)
 export const ok = (
   family: V8OracleFamily,
   subRule: string,
@@ -444,7 +393,6 @@ export const ok = (
   evidence: Record<string, unknown>,
 ): FamDec => ({
   family,
-  primitive: primitiveOf(family, subRule),
   subRule,
   required: true,
   satisfied: true,
@@ -458,7 +406,6 @@ export const deny = (
   evidence?: Record<string, unknown>,
 ): FamDec => ({
   family,
-  primitive: primitiveOf(family, subRule),
   subRule,
   required: true,
   satisfied: false,

@@ -113,7 +113,7 @@ init: true
 
 ## Scratch storage: `kovo_scratch` vs `KOVO_HOST_SCRATCH_DIR`
 
-Worker IPC (`/kovo-ipc`), staged repositories (`/repos`), and verification RPC sockets (`/kovo-rpc`) are mounted per session—never the scratch root itself.
+Worker IPC (`/kovo-ipc`) and staged repositories (`/repos`) are mounted per session—never the scratch root itself.
 
 1. **Named volume + `volume-subpath` (default, Docker Engine 26.0+):**
    - `KOVO_WORKER_SCRATCH_VOLUME=kovo_scratch` mounts `/scratch` in `kovo`, and each worker receives only `type=volume,source=kovo_scratch,volume-subpath=<sessionId>/...`.

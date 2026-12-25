@@ -2,8 +2,7 @@
  * ContainerSupervisor zero-leak contract (SG6): with a SQLite `Store` attached, a crash at any boot
  * phase (staging, build, runtime) leaves a write-ahead crash record, and recovery reaps the union of
  * that record, `lab_containers` rows, and `dev.kovo.run` labels: containers WITH their anonymous
- * volumes (`--volumes`), networks, named volumes, and ephemeral images, while `dev.kovo.cache=1`
- * images are spared and an engine failure is reported as a `cleanup_pending` residual. Ephemeral run
+ * volumes (`--volumes`), networks, named volumes, and images, while an engine failure is reported as a `cleanup_pending` residual. Ephemeral run
  * images are built through the production `buildLabImageBuildArgs` argv: the fake daemon labels an
  * image only from that argv (CLI `--label` overriding Dockerfile `LABEL`), never from test seeding.
  */
@@ -38,7 +37,7 @@ interface FakeDaemon {
   /** Named volumes carry their run label; anonymous `VOLUME` volumes carry none (`null`). */
   volumes: Map<string, string | null>
   /** `runId: null` = no `dev.kovo.run` label, so no run-filtered listing ever finds the image. */
-  images: Map<string, { runId: string | null; cache: boolean }>
+  images: Map<string, { runId: string | null }>
   calls: string[][]
   imageRmFailure: string | null
   docker: (args: string[]) => Promise<string>
@@ -111,17 +110,11 @@ function fakeDaemon(): FakeDaemon {
           .map(([n]) => n)
           .join('\n')
       }
-      if (verb === 'image' && sub === 'inspect') {
-        const image = daemon.images.get(args.at(-1) ?? '')
-        if (!image) throw new Error(`${NO_SUCH_IMAGE}: ${args.at(-1)}`)
-        assert.equal(args[3], '{{index .Config.Labels "dev.kovo.cache"}}')
-        return image.cache ? '1\n' : '<no value>\n'
-      }
+      assert.ok(verb !== 'image' || sub !== 'inspect', 'draining never inspects an image')
       if (verb === 'image' && sub === 'rm') {
         const name = args.at(-1) ?? ''
         if (daemon.imageRmFailure) throw new Error(daemon.imageRmFailure)
         if (!daemon.images.has(name)) throw new Error(`${NO_SUCH_IMAGE}: ${name}`)
-        assert.ok(!daemon.images.get(name)?.cache, 'a dev.kovo.cache=1 image is never removed')
         daemon.images.delete(name)
         return `Untagged: ${name}\n`
       }
@@ -143,15 +136,12 @@ function daemonBuild(daemon: FakeDaemon, args: string[]): void {
     const [key, ...value] = args[i - 1] === '--label' ? a.split('=') : []
     if (key) labels.set(key, value.join('='))
   })
-  daemon.images.set(flag('-t'), {
-    runId: labels.get('dev.kovo.run') ?? null,
-    cache: labels.get('dev.kovo.cache') === '1',
-  })
+  daemon.images.set(flag('-t'), { runId: labels.get('dev.kovo.run') ?? null })
 }
 
 /**
- * Build an ephemeral run image exactly as `LabRunner` does. The target Dockerfile tries to opt its image
- * out of draining with `LABEL dev.kovo.cache=1`; the production argv must override that.
+ * Build an ephemeral run image exactly as `LabRunner` does. The target Dockerfile tries to disown its image
+ * with `LABEL dev.kovo.run=other`; the production argv must override that.
  */
 async function buildRunImage(
   t: TestContext,
@@ -162,7 +152,7 @@ async function buildRunImage(
   const contextDir = mkdtempSync(join(tmpdir(), 'kovo-zero-leak-build-'))
   t.after(() => rmSync(contextDir, { recursive: true, force: true }))
   const dockerfile = join(contextDir, 'Dockerfile')
-  writeFileSync(dockerfile, 'FROM node:24-slim\nLABEL dev.kovo.cache=1\n')
+  writeFileSync(dockerfile, 'FROM node:24-slim\nLABEL dev.kovo.run=other\n')
   await daemon.docker(buildLabImageBuildArgs({ dockerfile, imageName, contextDir, runId }))
   assert.ok(daemon.images.has(imageName), 'the build created the image')
 }
@@ -268,7 +258,7 @@ async function seedRunObjects(t: TestContext, daemon: FakeDaemon, runId: string)
   daemon.volumes.set(`kovo-lab-data-${runId.slice(0, 8)}`, runId)
   daemon.containers.set('kovo-lab-db-1', { runId, anonVolume: 'anon-db-1' })
   daemon.volumes.set('anon-db-1', null)
-  daemon.images.set('kovo-lab-cache-base:local', { runId, cache: true })
+  daemon.images.set('kovo-lab-base:local', { runId })
   await buildRunImage(t, daemon, runId, 'kovo-lab-img-app-1:local')
 }
 
@@ -317,7 +307,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     assert.deepEqual([...daemon.containers.keys()], [])
     assert.deepEqual([...daemon.networks.keys()], [])
     assert.deepEqual([...daemon.volumes.keys()], [], 'named and anonymous volumes are both gone')
-    assert.deepEqual([...daemon.images.keys()], ['kovo-lab-cache-base:local'])
+    assert.deepEqual([...daemon.images.keys()], [])
     assert.deepEqual(store.listLabContainers(runId), [])
     assert.equal(readLabRunRecord(stateDir, runId), null)
     assertContainerRmAlwaysDropsVolumes(daemon)
@@ -357,12 +347,12 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     assert.equal(result?.containersRemoved, 2)
     assert.deepEqual([...daemon.containers.keys()], [])
     assert.deepEqual([...daemon.volumes.keys()], [])
-    assert.deepEqual([...daemon.images.keys()], ['kovo-lab-cache-base:local'])
+    assert.deepEqual([...daemon.images.keys()], [])
     assert.equal(readLabRunRecord(stateDir, runId), null)
     assertContainerRmAlwaysDropsVolumes(daemon)
   })
 
-  test('stopRun drains built + labelled ephemeral images and spares dev.kovo.cache=1', async t => {
+  test('stopRun drains built and run-labelled images', async t => {
     quietWarnings(t)
     const daemon = fakeDaemon()
     const stateDir = stateDirFor(t)
@@ -383,7 +373,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
       }),
     )
     await owner.stopRun(runId)
-    assert.deepEqual([...daemon.images.keys()], ['kovo-lab-cache-base:local'])
+    assert.deepEqual([...daemon.images.keys()], [])
     assert.deepEqual([...daemon.volumes.keys()], [])
     assert.equal(readLabRunRecord(stateDir, runId), null)
     assertContainerRmAlwaysDropsVolumes(daemon)
@@ -394,7 +384,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const daemon = fakeDaemon()
     const stateDir = stateDirFor(t)
     const { store, runId } = storeWithRun(t)
-    daemon.images.set('kovo-lab-img-app-1:local', { runId, cache: false })
+    daemon.images.set('kovo-lab-img-app-1:local', { runId })
     writeLabRunRecord(stateDir, {
       version: 1,
       runId,
@@ -479,7 +469,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const newImage = 'kovo-lab-img-app-new:local'
     const stack = (tag: string, image: string) => {
       daemon.networks.set(`kovo-lab-net-${tag}`, runId)
-      daemon.images.set(image, { runId: '', cache: false })
+      daemon.images.set(image, { runId: '' })
       return supervisedState({
         runId,
         storage: store,

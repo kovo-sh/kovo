@@ -90,10 +90,6 @@ function mapStrings(value: unknown, fn: (s: string) => string): unknown {
   return value
 }
 
-export function classifyCassetteCallKind(req: Option7TurnRequest): CassetteCallKind {
-  return req.asset.assetId === 'asset_whitebox_planner' || req.branchId === 'wb_plan_root' ? 'wb_plan' : 'turn'
-}
-
 type CassetteScrub = (s: string) => string
 
 /** One scrub for every recorded string: `redact()` -> `<origin:k>` -> `<exchange:last|k>`. */
@@ -254,7 +250,7 @@ export function createCassetteRecorder(filePath: string, options: CassetteRecord
       req: Option7TurnRequest, actions: readonly InvestigatorAction[], stopReason = 'stop', wire: { readonly toolLess?: boolean } = {},
     ): CassetteTurnEntry {
       seq += 1
-      const callKind = classifyCassetteCallKind(req)
+      const callKind: CassetteCallKind = 'turn'
       const { text, toolCalls } = actionsToCassetteParts(actions, cassetteScrub(knownOrigins, secrets, extractToolExchangeIds(req)))
       const assetKey = `${assetKeyOf(req)}${wire.toolLess ? CASSETTE_TEXT_KEY_SUFFIX : ''}`
       return append({ seq, callKind, assetKey, turnIndex: req.turn, text, toolCalls: wire.toolLess ? [] : toolCalls, stopReason })

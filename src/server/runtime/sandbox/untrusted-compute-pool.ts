@@ -8,23 +8,16 @@
  *   - Bounded concurrency and bounded queue depth (fail-closed backpressure)
  *   - Idle workers are `unref()`'d so they never pin process shutdown
  */
-import { cpus } from 'node:os'
 import { resolveAppAsset } from '../app-paths.ts'
-import {
-  resolveHostComputePoolConcurrency,
-  type HostComputePoolConcurrency,
-} from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { ParsedComposeDocument } from '../../compose-parse.ts'
 import {
   registerComputePoolPort,
   type ComputeTaskRoute,
-  type RoutedComputeTaskRoute,
 } from '../../core/ports/runtime-discovery.ts'
 import {
   DEFAULT_UNTRUSTED_MAX_PAYLOAD_BYTES,
   MAX_UNTRUSTED_PAYLOAD_BYTES_CAP,
   type ParseComposeInWorkerOptions,
-  type UntrustedComputePoolOptions,
   type UntrustedTaskKind,
   type UntrustedTaskOptions,
 } from './untrusted-compute-pool-contract.ts'
@@ -32,7 +25,6 @@ import { UntrustedComputePool } from './untrusted-compute-pool-core.ts'
 
 export type {
   ParseComposeInWorkerOptions,
-  UntrustedComputeIsolation,
   UntrustedComputePoolOptions,
   UntrustedTaskKind,
   UntrustedTaskOptions,
@@ -55,70 +47,19 @@ export {
 export { UntrustedComputePool } from './untrusted-compute-pool-core.ts'
 
 let sharedPool: UntrustedComputePool | undefined
-let sharedProcessPool: UntrustedComputePool | undefined
-/** Pools serving another layer's worker entry, keyed by `<lane>:<entry>` (bounded by code constants). */
+/** Pools serving another layer's worker entry, keyed by entry (bounded by code constants). */
 const routedPools = new Map<string, UntrustedComputePool>()
-
-const DEFAULT_POST_GRAPH_TASK_TIMEOUT_MS = 10_000
-
-/**
- * C26 W0: host-compute lane width, resolved once per process from `HOST_COMPUTE_POOL_CONCURRENCY_CAP` (one isolate per
- * core up to the registered cap / `KOVO_HOST_COMPUTE_CONCURRENCY`). Exported as structured clamp telemetry.
- */
-export const HOST_COMPUTE_POOL_CONCURRENCY: HostComputePoolConcurrency = Object.freeze(
-  resolveHostComputePoolConcurrency(cpus().length),
-)
-let hostComputeClampReported = false
-
-/** Host-compute lane limits shared by every routed `host-compute` worker entry (`R4-H-16`, 10s deadline). */
-const HOST_COMPUTE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.freeze({
-  isolation: 'thread',
-  maxConcurrency: HOST_COMPUTE_POOL_CONCURRENCY.maxConcurrency,
-  defaultTimeoutMs: DEFAULT_POST_GRAPH_TASK_TIMEOUT_MS,
-  maxPayloadBytes: MAX_UNTRUSTED_PAYLOAD_BYTES_CAP,
-  resourceLimits: {
-    maxOldGenerationSizeMb: 128,
-    maxYoungGenerationSizeMb: 32,
-    stackSizeMb: 4,
-  },
-})
 
 export function getSharedUntrustedComputePool(): UntrustedComputePool {
   if (!sharedPool || sharedPool.stats().closed) {
-    sharedPool = new UntrustedComputePool({ isolation: 'thread' })
+    sharedPool = new UntrustedComputePool()
   }
   return sharedPool
 }
 
-function reportHostComputeClamp(): void {
-  const lane = HOST_COMPUTE_POOL_CONCURRENCY
-  if (!lane.clamped || hostComputeClampReported) return
-  hostComputeClampReported = true
-  const clampDetail = JSON.stringify({
-    cores: lane.cores,
-    cap: lane.cap,
-    maxConcurrency: lane.maxConcurrency,
-    source: lane.source,
-  })
-  console.warn(`[untrusted-compute-pool] host_compute_concurrency_clamped ${clampDetail}`)
-}
-
-/**
- * Shared pooled disposable child-process pool (`child_process.fork` + IPC) used for tasks that may
- * invoke native parsers so even a native SIGSEGV/OOM is isolated
- * from the Kovo host process (`R2-H-23`).
- */
-export function getSharedUntrustedProcessPool(): UntrustedComputePool {
-  if (!sharedProcessPool || sharedProcessPool.stats().closed) {
-    sharedProcessPool = new UntrustedComputePool({ isolation: 'process' })
-  }
-  return sharedProcessPool
-}
-
 export async function closeSharedUntrustedComputePool(): Promise<void> {
-  const pools = [sharedPool, sharedProcessPool, ...routedPools.values()]
+  const pools = [sharedPool, ...routedPools.values()]
   sharedPool = undefined
-  sharedProcessPool = undefined
   routedPools.clear()
   await Promise.allSettled(pools.flatMap(pool => (pool ? [pool.close()] : [])))
 }
@@ -142,37 +83,13 @@ function admitRoutedWorkerEntry(workerEntry: string): string {
   return resolveAppAsset(workerEntry, import.meta.url)
 }
 
-const routedPoolKey = (route: RoutedComputeTaskRoute): string => `${route.lane}:${route.workerEntry}`
-
-function createRoutedPool(route: RoutedComputeTaskRoute): UntrustedComputePool {
-  const workerEntry = admitRoutedWorkerEntry(route.workerEntry)
-  switch (route.lane) {
-    case 'thread':
-    case 'process':
-      return new UntrustedComputePool({ isolation: route.lane, workerEntry })
-    case 'host-compute':
-      reportHostComputeClamp()
-      return new UntrustedComputePool({ ...HOST_COMPUTE_POOL_OPTIONS, workerEntry })
-    default:
-      return assertNeverLane(route)
-  }
-}
-
-function assertNeverLane(route: never): never {
-  throw new Error(`Unhandled untrusted compute lane: ${JSON.stringify(route)}`)
-}
-
 function poolForRoute(route: ComputeTaskRoute): UntrustedComputePool {
   const { workerEntry } = route
-  if (workerEntry === undefined) {
-    return route.lane === 'process' ? getSharedUntrustedProcessPool() : getSharedUntrustedComputePool()
-  }
-  const routed = { ...route, workerEntry }
-  const key = routedPoolKey(routed)
-  const existing = routedPools.get(key)
+  if (workerEntry === undefined) return getSharedUntrustedComputePool()
+  const existing = routedPools.get(workerEntry)
   if (existing && !existing.stats().closed) return existing
-  const pool = createRoutedPool(routed)
-  routedPools.set(key, pool)
+  const pool = new UntrustedComputePool({ workerEntry: admitRoutedWorkerEntry(workerEntry) })
+  routedPools.set(workerEntry, pool)
   return pool
 }
 

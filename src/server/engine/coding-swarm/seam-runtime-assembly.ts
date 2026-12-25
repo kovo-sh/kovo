@@ -55,7 +55,6 @@ import {
   type V9DurableTranscriptWriter,
 } from '../live-transcript-writer.ts'
 import { readTurnUsage } from '../../core/usage/turn-usage.ts'
-import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
 import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
@@ -230,9 +229,6 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
     const code =
       err.reason === 'origin_not_in_persona_allowlist' ? 'PRINCIPAL_SCOPE_DENIED' : 'BROKER_DENIED'
     return new SeamBrokerRefusal(code, origin, err.reason, err)
-  }
-  if (err instanceof PrincipalScopeDeniedError) {
-    return new SeamBrokerRefusal('PRINCIPAL_SCOPE_DENIED', origin, err.principalId, err)
   }
   return null
 }

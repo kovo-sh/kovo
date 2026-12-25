@@ -26,7 +26,6 @@ export const TTL_MS = 6 * 60 * 60 * 1000
 export const FAILURE_TTL_MS = 30 * 60 * 1000
 export const DEFAULT_TIMEOUT_MS = 3000
 const MAX_RESPONSE_BYTES = 512 * 1024
-const MAX_SUMMARY_CHARS = 280
 
 export interface KovoUpdateStatus {
   /** Running Kovo version without the `v` prefix (e.g. `0.0.6`), or null when unknown (dev builds). */
@@ -36,8 +35,6 @@ export interface KovoUpdateStatus {
   updateAvailable: boolean
   /** `https://github.com/kovo-sh/kovo/releases/tag/v<latest>` (derived locally, never from the response). */
   releaseUrl: string | null
-  /** Plain-text excerpt of the release notes (markdown stripped, <= 280 chars). */
-  releaseSummary: string | null
   publishedAt: string | null
   /** True when the check is opted out (env) or not applicable (tests). */
   disabled?: boolean
@@ -163,53 +160,11 @@ export function getCurrentKovoVersion(env: NodeJS.ProcessEnv = process.env): str
   return readPackageVersion(join(root, 'packages', 'cli', 'package.json')) ?? readPackageVersion(join(root, 'package.json'))
 }
 
-// --- Release notes --------------------------------------------------------------------------------
-
-/** Plain-text excerpt of a GitHub release body: markdown/HTML noise stripped, <= 280 chars. */
-export function extractReleaseSummary(body: unknown, maxChars = MAX_SUMMARY_CHARS): string | null {
-  if (typeof body !== 'string' || !body.trim()) return null
-  const text = body
-    .replace(/\r\n?/g, '\n')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/```[\s\S]*?(?:```|$)/g, '')
-    .replace(/<[^>\n]*>/g, '')
-  const lines: string[] = []
-  for (const rawLine of text.split('\n')) {
-    let line = rawLine.trim()
-    if (!line) continue
-    if (/^#{1,6}\s/.test(line)) continue // headings ("## What's Changed") are noise in a 1-line excerpt
-    if (/^(?:[-*_]\s*){3,}$/.test(line)) continue // horizontal rules
-    if (/^\|/.test(line)) continue // tables
-    if (/^\*\*Full Changelog\*\*/i.test(line)) continue
-    line = line
-      .replace(/^>\s*/, '')
-      .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
-      .replace(/^\[[ xX]\]\s+/, '')
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/`([^`]*)`/g, '$1')
-      .replace(/(\*\*|__)(.+?)\1/g, '$2')
-      .replace(/(^|[\s(])[*_]([^*_\s][^*_]*?)[*_](?=$|[\s).,;:!?])/g, '$1$2')
-      .replace(/~~(.+?)~~/g, '$1')
-      .replace(/https?:\/\/\S+/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-    if (line && /[A-Za-z0-9]/.test(line)) lines.push(line)
-  }
-  if (!lines.length) return null
-  const joined = lines.map(l => (/[.!?:;]$/.test(l) ? l : `${l}.`)).join(' ')
-  if (joined.length <= maxChars) return joined
-  const cut = joined.slice(0, maxChars - 1)
-  const lastSpace = cut.lastIndexOf(' ')
-  return `${(lastSpace > maxChars * 0.6 ? cut.slice(0, lastSpace) : cut).replace(/[\s.,;:]+$/, '')}…`
-}
-
 // --- Cached check ---------------------------------------------------------------------------------
 
 interface LatestRelease {
   latestVersion: string | null
   releaseUrl: string | null
-  releaseSummary: string | null
   publishedAt: string | null
   error?: string
 }
@@ -255,7 +210,7 @@ function errorCode(error: unknown): string {
 }
 
 async function fetchLatestRelease(fetchImpl: FetchLike, timeoutMs: number): Promise<LatestRelease> {
-  const failed = (error: string): LatestRelease => ({ latestVersion: null, releaseUrl: null, releaseSummary: null, publishedAt: null, error })
+  const failed = (error: string): LatestRelease => ({ latestVersion: null, releaseUrl: null, publishedAt: null, error })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -271,14 +226,13 @@ async function fetchLatestRelease(fetchImpl: FetchLike, timeoutMs: number): Prom
     if (length > MAX_RESPONSE_BYTES) return failed('oversized')
     const text = await res.text()
     if (text.length > MAX_RESPONSE_BYTES) return failed('oversized')
-    const body = JSON.parse(text) as { tag_name?: unknown; body?: unknown; published_at?: unknown; draft?: unknown; prerelease?: unknown }
+    const body = JSON.parse(text) as { tag_name?: unknown; published_at?: unknown; draft?: unknown; prerelease?: unknown }
     const latestVersion = usableVersion(body?.tag_name)
     if (!latestVersion || body.draft === true || body.prerelease === true) return failed('no_release')
     const publishedAt = typeof body.published_at === 'string' && Number.isFinite(Date.parse(body.published_at)) ? body.published_at : null
     return {
       latestVersion,
       releaseUrl: `${RELEASES_BASE_URL}/tag/v${encodeURIComponent(latestVersion)}`,
-      releaseSummary: extractReleaseSummary(body.body),
       publishedAt,
     }
   } catch (error) {
@@ -295,14 +249,13 @@ function toStatus(currentVersion: string | null, release: LatestRelease): KovoUp
     latestVersion: release.latestVersion,
     updateAvailable: cmp === 1,
     releaseUrl: release.releaseUrl,
-    releaseSummary: release.releaseSummary,
     publishedAt: release.publishedAt,
     ...(release.error ? { error: release.error } : {}),
   }
 }
 
 function disabledStatus(currentVersion: string | null, reason: string): KovoUpdateStatus {
-  return { currentVersion, latestVersion: null, updateAvailable: false, releaseUrl: null, releaseSummary: null, publishedAt: null, disabled: true, error: reason }
+  return { currentVersion, latestVersion: null, updateAvailable: false, releaseUrl: null, publishedAt: null, disabled: true, error: reason }
 }
 
 /** Canonical outbound path: public GitHub API only, via `EgressGateway` (DNS-pinned, SSRF-checked, no redirects). */
