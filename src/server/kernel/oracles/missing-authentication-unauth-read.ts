@@ -42,7 +42,6 @@ import {
 import { foldStatus } from '../support/typed-outcome.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import {
-  AUTH_DENIED,
   authorityOf,
   factOf,
   isStale,
@@ -60,6 +59,7 @@ import {
   segDecoded,
   unissuedCapabilityGap,
 } from './missing-authentication-unauth-tokens.ts'
+import { peerAnonRefused } from './tenancy-peer-isolation.ts'
 
 type Ex = TenancyCanaryExchange
 /** Index of `id`'s path segment (raw or percent-decoded), or `undefined` (not a non-root segment of `path`). */
@@ -404,8 +404,8 @@ export function assessUnauthClaim(
 }
 
 /**
- * CWE-306 private-object witness: an anonymous 401/403 on the victim's setup-write operation AND a named non-victim
- * tenant denied on the probed object itself. Returns the witness exchange id, or null (a public route /
+ * CWE-306 private-object witness: an anonymous 401/403 or login bounce ({@link peerAnonRefused}, R5B-05) on the victim's
+ * setup-write operation AND a named non-victim tenant denied on the probed object itself. Returns the witness exchange id, or null (a public route /
  * public-by-design object never yields one). WRU-K1: an anonymous denial of the parent collection never credits — a
  * private listing says nothing about a public child (a published item under an owner-only collection).
  * R3-05: a tenant denial counts only after setup (not a pre-creation 404) while the object is unmutated; a non-victim
@@ -478,7 +478,7 @@ export function assessUnauthPrivateWitness(
       if (
         f.operationKey === setupFact.operationKey &&
         authority === authorityOf(setupFact) &&
-        isAnonReplayRefused(arm, AUTH_DENIED, false)
+        peerAnonRefused(graph, ex, f, false)
       )
         setupGuarded = true
     } else if (
