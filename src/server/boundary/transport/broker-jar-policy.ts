@@ -169,7 +169,8 @@ export type JarSlotRelease = (jar: SessionJar, slotId: string, retired: NamedSec
 /**
  * A detached (lazily-skipped / idle-evicted) jar learned custody while a sibling dispatch of the same key already joined
  * the table: its writes and clears land in that jar as if they had been written there (newest wins), moving each
- * secret-slot ref. `from.cleared` holds only what its own in-flight response cleared (eviction empties it).
+ * secret-slot ref. The merge drains `from`, its cleared records included: exchanges that share one evicted jar each settle
+ * only what was learned since the last merge (eviction empties the records too).
  */
 export function mergeDetachedJar(
   registry: PrincipalLineageRegistry,
@@ -201,6 +202,7 @@ export function mergeDetachedJar(
   const deletes = dropped.map(key => ({ kind: 'delete' as const, key }))
   writeJarCookies(registry, into, deletes, 'bump')
   for (const [key, slot] of from.cleared) into.cleared.set(key, slot)
+  from.cleared.clear() // another exchange may still hold `from`: its own settle must not replay these clears
   for (const [key, token] of from.csrfTokens) {
     moveSlot(`csrf:${key}`)
     moveSlot(`csrf_raw:${key}`)
