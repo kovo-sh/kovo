@@ -22,8 +22,16 @@ const NOT_ERASABLE_CODES: ReadonlySet<string> = new Set<NotErasableCode>([
 const errorCodeOf = (err: unknown): unknown =>
   err !== null && typeof err === 'object' ? Reflect.get(err, 'code') : undefined
 
+/** The last erasure (one entry): the preflight and both rounds of a proof compile the same text. */
+let last: { readonly wrapped: string; readonly erased: string } | null = null
+
 /** `wrapped` with its TypeScript annotations erased line / column-preservingly (unchanged when not erasable). */
 export function stripRoundScriptTypes(wrapped: string): string {
+  if (last?.wrapped !== wrapped) last = { wrapped, erased: eraseTypes(wrapped) }
+  return last.erased
+}
+
+function eraseTypes(wrapped: string): string {
   try {
     return stripTypeScriptTypes(wrapped, { mode: 'strip' })
   } catch (err) {

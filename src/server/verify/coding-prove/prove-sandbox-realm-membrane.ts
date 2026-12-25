@@ -138,6 +138,11 @@ const REALM_TOOLKIT_SOURCE = `'use strict';
   }
 }`
 
+/** Compiled once per process: a `Script` holds no realm state, each round realm evaluates it afresh. */
+const REALM_TOOLKIT = new Script(REALM_TOOLKIT_SOURCE, {
+  filename: 'kovo-sandbox-realm.js',
+})
+
 interface RealmToolkit {
   readonly wrapHost: (call: (args: unknown[]) => unknown) => (...args: unknown[]) => unknown
   readonly makeError: (
@@ -383,9 +388,7 @@ export function buildProveSandboxGlobals(
   const { realm: sandbox, drain } = openProveRealm(clock)
   // The realm shims call the bridge only at script time; it is filled in once the membrane exists.
   const bridge: Record<string, unknown> = {}
-  const factory = new Script(REALM_TOOLKIT_SOURCE, {
-    filename: 'kovo-sandbox-realm.js',
-  }).runInContext(sandbox) as (b: object) => RealmToolkit
+  const factory = REALM_TOOLKIT.runInContext(sandbox) as (b: object) => RealmToolkit
   const tk = factory(bridge)
   const shims = new Set<unknown>()
   const eventSourceOf = installProveEventSourceRealm(sandbox, tk.globals['URL'])
