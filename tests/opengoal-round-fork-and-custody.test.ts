@@ -28,7 +28,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { rememberProveWireBody } from '../src/server/verify/coding-prove/prove-wire-body.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   loopbackBrokerSend,
@@ -245,13 +244,11 @@ describe('(3) the fresh bracket of a multipart write', () => {
     if (mint?.kind !== 'string') assert.fail('a slug mint is a string delta')
     const sent = await round.send('attacker', { method: 'POST', url: TARGET })
     // SYNTHETIC: the loopback transport is text-only, so the recorded structured body is bound by hand.
-    const probe = { ...sent, roleTag: 'probe' }
-    rememberProveWireBody(probe, {
-      multipartParts: [
-        { name: 'owner', value: 'kept' },
-        ...valuesOf(mint.value).map((value, i) => ({ name: `f${i}`, value })),
-      ],
-    })
+    const multipartParts = [
+      { name: 'owner', value: 'kept' },
+      ...valuesOf(mint.value).map((value, i) => ({ name: `f${i}`, value })),
+    ]
+    const probe = { ...sent, roleTag: 'probe', wireRequestBody: { multipartParts } }
     round.state.exchanges[round.state.exchanges.indexOf(sent)] = probe
     const hops: ProveHttpRequest[] = []
     const ports: SettlementBrokerPorts = {

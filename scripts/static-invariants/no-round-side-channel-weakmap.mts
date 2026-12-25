@@ -28,7 +28,6 @@ const RETIRING: readonly string[] = [
   'prove-round-exchange-ledger.ts:JAR_ROTATION_LISTENERS',
   'prove-round-probe.ts:ADJUDICATED',
   'prove-secret-placeholders.ts:ROUND_SECRET_CUSTODY',
-  'prove-wire-body.ts:WIRE_BODY_OF_EXCHANGE',
   'prove-ws-dispatch.ts:wsInputsByRound',
   'prove-ws-dispatch.ts:wsOrdinalByRound',
   'unsat-callsite-table.ts:CAPTURES',

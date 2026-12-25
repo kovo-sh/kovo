@@ -11,6 +11,7 @@
  * Pure and read-only: nothing here touches the wire, the verdict, or custody.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isBodilessResponse } from '../../boundary/egress/gateway-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { RuntimeResponseBinaryCustody } from '../../core/ports/kovo-scan-runtime.ts'
@@ -94,7 +95,7 @@ export interface ProveResponseView {
   /** `true` = the broker cut the body at its response-size cap: every body reader returns only the prefix. */
   readonly bodyTruncated: boolean
   readonly exchangeId: string
-  /** The realm one-shot byte `ReadableStream` marker; `null` for a null-body status (101 / 103 / 204 / 205 / 304). */
+  /** The realm one-shot byte `ReadableStream` marker; `null` when none can exist (HEAD; 1xx / 204 / 205 / 304). */
   readonly body: ProveResponseBody | null
   /** `false` here; the realm copy reads it live from its `body` stream (read or cancelled). */
   readonly bodyUsed: boolean
@@ -206,6 +207,7 @@ function scriptBodyBytes(
 
 /** The recorded exchange fields the script response reads. */
 interface ProveFramedExchange {
+  readonly method: string
   readonly status: number
   readonly origin: string
   readonly pathAndQuery: string
@@ -227,6 +229,7 @@ export function frameProveHttpResponse(
   const scrubbed = (fields: HeaderBag): Record<string, string> =>
     Object.fromEntries(Object.entries(fields ?? {}).map(([k, v]) => [k, scrub(String(v))]))
   return buildProveWebResponse({
+    method: rec.method,
     status: rec.status,
     url: scrub(`${rec.origin}${rec.pathAndQuery}`),
     headers: scrubbed(rec.responseHeaders),
@@ -238,6 +241,7 @@ export function frameProveHttpResponse(
 }
 
 interface ProveRawResponse {
+  readonly method: string
   readonly status: number
   readonly url: string
   readonly headers: HeaderBag
@@ -267,9 +271,6 @@ function jsonOfBody(body: string): unknown {
   }
 }
 
-/** Fetch null-body statuses: their `Response.body` is `null`. */
-const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 103, 204, 205, 304])
-
 /** Frozen Web Platform `Response` view (each body reader returns a fresh promise; reads are repeatable). */
 function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
   const headers = normalizeHeaders(raw.headers)
@@ -286,7 +287,7 @@ function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
     redirected: false,
     bodyTruncated: carriesBodyTruncatedMark(headers),
     exchangeId: raw.exchangeId,
-    body: NULL_BODY_STATUSES.has(raw.status) ? null : new ProveResponseBody(() => raw.bytes()),
+    body: isBodilessResponse(raw.method, raw.status) ? null : new ProveResponseBody(() => raw.bytes()),
     bodyUsed: false,
     formData: (): Promise<ProveFormSnapshot> =>
       settle(() => raw.bytes()).then(b => proveFormSnapshotOf(b, headers.get('content-type'))),
