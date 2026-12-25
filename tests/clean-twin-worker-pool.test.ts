@@ -13,7 +13,8 @@
  * - the pre-enqueue suites (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, the gate's real lane, and its gate-wiring
  *   sibling `-gate.test.ts`) never load the pool or its worker body in their own process (their module-load closure as
  *   the gate's selector scans it, `scanSource`), so they reach the pool only through the spawned CLI; this suite's own
- *   closure reaches both (the control).
+ *   closure reaches both (the control);
+ * - a pool worker's own closure holds the KIS reader but never the live binding-ledger producer.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -90,10 +91,27 @@ after(() => pool.close())
 const { causal } = loadAllCorpusSeeds()
 
 test('the fuzz lane on the pool is exactly one fuzzCleanTwins pass over the same fixtures', async () => {
-  const fixtures = causal.slice(0, 5)
+  // Subject 0 twice more (once as a copy), apart: a repeated subject is judged once, reported under each fixture.
+  const [first, ...rest] = causal.slice(0, 5)
+  assert.ok(first)
+  const again = { fixture: 'again', subject: first.subject }
+  const copy = { fixture: 'copy', subject: structuredClone(first.subject) }
+  const fixtures = [first, again, ...rest, copy]
   assert.deepEqual(
     await runFuzzShards(pool, fixtures),
     fuzzCleanTwins(fixtures, evaluateFuzzSubject),
+  )
+  // A baseline that does not confirm keeps its own name under both fixtures too.
+  const refused = { kind: 'kis', snapshot: { facts: [], claims: {} } } as const
+  const misses = [
+    { fixture: 'miss-1', subject: refused },
+    { fixture: 'miss-2', subject: refused },
+  ]
+  const report = await runFuzzShards(pool, misses)
+  assert.deepEqual(report, fuzzCleanTwins(misses, evaluateFuzzSubject))
+  assert.deepEqual(
+    report.skippedBaselines.map(b => b.fixture),
+    ['miss-1', 'miss-2'],
   )
 })
 
@@ -138,6 +156,7 @@ test('shard ranges tile [0, count) contiguously', () => {
 test('a job that cannot be cloned to a worker rejects PoolJobThrew and leaves the pool serving', async () => {
   const unclonable = { fixture: 'fn', subject: { kind: 'kis', snapshot: () => null } } as const
   await assert.rejects(pool.submit({ kind: 'fuzz', fixtures: [unclonable] }), PoolJobThrew)
+  await assert.rejects(runFuzzShards(pool, [unclonable]), PoolJobThrew)
   assert.equal((await pool.submit({ kind: 'fuzz', fixtures: causal.slice(0, 1) })).fixtures, 1)
 })
 
@@ -210,4 +229,12 @@ test('the pre-enqueue clean-twin fuzz suites never load the pool or its worker b
     POOL_MODULES.filter(m => own.has(m)),
     POOL_MODULES,
   )
+})
+
+test('a replay worker loads the KIS reader without the live binding-ledger producer (about 470 more modules)', () => {
+  const worker = moduleClosure('scripts/lib/clean-twin-property-worker.mts')
+  const producer = 'src/server/verify/coding-prove/prove-binding-ledger.ts'
+  assert.ok(worker.has('src/server/verify/replay/kernel-input-snapshot.ts'))
+  assert.ok(worker.has('src/server/verify/coding-prove/binding-ledger-canonical.ts'))
+  assert.equal(worker.has(producer), false, `${producer} is back in every replay worker's graph`)
 })

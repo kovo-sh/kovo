@@ -4,8 +4,8 @@
  * verdict tool), torn down after the pass.
  *   - `/repos` is an export of the pinned intake commit, never the live checkout (`intake-pin.ts`); the sandbox gets a
  *     fresh plane (`runScratchDir: null`), so the scan's scratch and wire index stay unseen;
- *   - a `live` adjudicator (the scan's broker, disposed by the run close) serves `kovo-run` as `GET` / `HEAD`-only
- *     explore rounds, each sealed as `post_run`; without one the reviewer is repo-only and its prompt says so;
+ *   - it is offline: the scan's live targets are already released (`run-session-close.ts`), no host builtin is served, and
+ *     the prompt and tool text say `There is no network.`;
  *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a second text-only
  *     turn: the first gets ONE `[host notice]` asking for a tool call, and a reply cut at the output ceiling continues);
  *   - once the pass wall enters its wrap-up window ONE `[host notice]` is appended (earlier turns untouched); no turn
@@ -16,23 +16,11 @@
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
-import {
-  POST_RUN_SEALED_EVENT,
-  type PostWorkerAdjudicator,
-} from '../core/ports/post-worker-adjudicator.ts'
-import { parseCodingSwarmCommand } from '../engine/coding-swarm/builtin-command-parser.ts'
-import { kovoRunScriptOf } from '../engine/coding-swarm/kovo-run-inline.ts'
-import {
-  kovoRunRouteUsageError,
-  parseKovoRunArgv,
-  renderExploreRun,
-} from '../engine/coding-swarm/kovo-run-render.ts'
-import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
-import { attorneyBashPiToolOf, attorneyBashToolDefOf } from '../engine/coding-swarm/tool-surface.ts'
+import { ATTORNEY_BASH_TOOL, attorneyBashPiToolOf } from '../engine/coding-swarm/tool-surface.ts'
 import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-shape.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
@@ -46,14 +34,7 @@ import {
 } from '../provider-runtime-policy.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
-import { scriptCallsKovoProve } from '../verify/coding-prove/kovo-run-unified-route.ts'
-import type { AttorneyNetwork } from '../verify/policy-corroboration/case-file.ts'
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
-import {
-  createPostRunRecorder,
-  POST_RUN_NOTICE,
-  type PostRunExchange,
-} from '../verify/policy-corroboration/post-run-exchanges.ts'
 import type { SpanClaimCheckInput } from '../verify/policy-corroboration/span-claim-check.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { attorneyCommandOf, runSandboxCommand } from './judged-attorney-shell.ts'
@@ -175,23 +156,15 @@ export interface ReviewSubmissions<End> {
   readonly unfinished: () => End
 }
 
-/** A conversation's end plus the live requests it sent after the scan (`[]`: none, or an offline reviewer). */
-export interface ReviewConversationEnd<End> {
-  readonly end: End
-  readonly postRun: readonly PostRunExchange[]
-}
-
 export interface BoundPinnedRepoReviewer {
   readonly kind: 'bound'
-  /** What the reviewer's `bash` reaches beyond its sandbox (picks the prompt + tool network text). */
-  readonly network: AttorneyNetwork
   /** The lead model of the reviewer's pool. */
   readonly model: string
   readonly review: <End>(
     brief: PinnedReviewBrief,
     submissions: ReviewSubmissions<End>,
     signal: AbortSignal,
-  ) => Promise<ReviewConversationEnd<End>>
+  ) => Promise<End>
   /** The fresh-context span-claim check on the same pool (`messagesOf` states the claims). */
   readonly spanClaimsOf: (
     messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
@@ -259,103 +232,9 @@ const verdictToolDefOf = (t: PinnedReviewBrief['verdictTool']): SwarmLlmToolDef 
   function: { name: t.name, description: t.description, parameters: t.parameters },
 })
 
-/** One attorney conversation's read-only `kovo-run` context (its lead, cancellation and remaining pass wall). */
-export interface AttorneyKovoRunCall {
-  readonly argv: readonly string[]
-  readonly stdin: string | undefined
-  /** The conversation's explore script id (`r<N>`), the rendered table's header. */
-  readonly scriptId: string
-  readonly leadId: string
-  readonly signal: AbortSignal
-  /** The review pass wall's epoch deadline: the round's wall clock and the adjudicator egress run limit. */
-  readonly passDeadlineMs: number
-  /** The review pass wall's own signal: the adjudicator egress aborts on it (`signal` is this conversation's). */
-  readonly passSignal: Phase2AbortSignal
-  readonly nowMs: () => number
-}
-
-const ATTORNEY_KOVO_RUN_DISPOSED =
-  "kovo-run: the live application is no longer reachable (the scan's broker is closed); no request was sent. " +
-  'Judge from the source and the case file.'
-
-/**
- * The attorney's `kovo-run`: ONE read-only explore round over the post-worker adjudicator (`GET` / `HEAD` only; the
- * seam send refuses anything else before the wire), rendered as the scan workers' explore table. `--prove`, `--premise`
- * and `kovo.prove(...)` scripts are refused (an attorney never settles); a disposed broker sends zero requests.
- */
-export async function liveReadOnlyKovoRun(
-  adjudicator: Extract<PostWorkerAdjudicator, { kind: 'live' }>,
-  call: AttorneyKovoRunCall,
-): Promise<string> {
-  const args = parseKovoRunArgv(call.argv)
-  if (typeof args === 'string') return args
-  const source = kovoRunScriptOf(args.inline, call.stdin)
-  if ('usage' in source) return source.usage
-  const settles = args.prove !== undefined || scriptCallsKovoProve(source.script ?? '')
-  if (settles || args.premise !== undefined)
-    return 'kovo-run: read-only: only explore scripts are served here (--prove, --premise, kovo.prove(...) are not).'
-  const routeUsage = kovoRunRouteUsageError(args, 'explore')
-  if (routeUsage !== null) return routeUsage
-  if (source.script === undefined)
-    return "kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF)"
-  try {
-    const res = await adjudicator.explore({
-      script: source.script,
-      args: args.args ?? null,
-      leadId: call.leadId,
-      signal: call.signal,
-      timeoutMs: Math.max(1, call.passDeadlineMs - call.nowMs()),
-      passDeadlineMs: call.passDeadlineMs,
-      passSignal: call.passSignal,
-    })
-    switch (res.kind) {
-      case 'ran':
-        return `${POST_RUN_NOTICE}\n${renderExploreRun(call.scriptId, res.outcome)}`
-      case 'disposed':
-        return ATTORNEY_KOVO_RUN_DISPOSED
-      default:
-        return assertNever(res, 'AdjudicatorExploreResult')
-    }
-  } catch (err) {
-    return `kovo-run: host error: ${err instanceof Error ? err.message : String(err)}`
-  }
-}
-
-/**
- * One attorney `bash` call: offline, every command runs in the attorney's own sandbox; with a live adjudicator a plain
- * `kovo-run` invocation is the read-only explore round (`liveReadOnlyKovoRun`) and `kovo-board` is never served.
- */
-async function runAttorneyBash(
-  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
-  rawArguments: string,
-  adjudicator: PostWorkerAdjudicator,
-  call: Omit<AttorneyKovoRunCall, 'argv' | 'stdin'>,
-): Promise<string> {
-  const parsedArgs = attorneyCommandOf(rawArguments)
-  if (typeof parsedArgs === 'string') return parsedArgs
-  const { command } = parsedArgs
-  if (adjudicator.kind === 'unavailable') return runSandboxCommand(sandbox, command, call.nowMs())
-  const parsed = parseCodingSwarmCommand(command, undefined, 'execute')
-  switch (parsed.kind) {
-    case 'shell':
-      return runSandboxCommand(sandbox, command, call.nowMs())
-    case 'error':
-      return parsed.message
-    case 'relay':
-      return 'bash: run kovo-run as the whole command line (no pipes or chaining); post-process its output in a later call.'
-    case 'builtin':
-      return parsed.builtin === 'kovo-run'
-        ? liveReadOnlyKovoRun(adjudicator, { ...call, argv: parsed.argv, stdin: parsed.stdin })
-        : `${parsed.builtin}: not served to the attorney`
-    default:
-      return assertNever(parsed, 'ParsedCodingSwarmCommand')
-  }
-}
-
-/** Bind one pass's reviewer over the pinned intake commit and the scan's post-worker adjudicator. */
+/** Bind one pass's reviewer over the pinned intake commit. */
 export function bindPinnedRepoReviewer(
   input: PinnedRepoReviewerInput,
-  adjudicator: PostWorkerAdjudicator,
 ): BoundPinnedRepoReviewer | ReviewerUnavailable {
   const { session, config, signal, reviewerId } = input
   const { graph, run } = session
@@ -420,9 +299,7 @@ export function bindPinnedRepoReviewer(
   const { runtime: hostRuntime, storage } = graph
   const limits = { signal, storage, runtime: hostRuntime }
   const deadline = (): number => horizon.deadlineMs
-  const network: AttorneyNetwork =
-    adjudicator.kind === 'live' ? { kind: 'live_read_only' } : { kind: 'offline' }
-  const bashTool = attorneyBashToolDefOf(network)
+  const bashTool = ATTORNEY_BASH_TOOL
   const bashPiTool = attorneyBashPiToolOf(bashTool)
   /** One LLM port over the attorney pool whose turn driver declares exactly `tools` (reviewer or span-claim check). */
   const llmOf = (
@@ -453,7 +330,7 @@ export function bindPinnedRepoReviewer(
     brief: PinnedReviewBrief,
     submissions: ReviewSubmissions<End>,
     callSignal: AbortSignal,
-  ): Promise<ReviewConversationEnd<End>> => {
+  ): Promise<End> => {
     // A spent operator budget opens no sandbox: the refusal is the conversation's failure.
     assertRunLimit(limits, run.id, metrics, deadline)
     const verdictTool = brief.verdictTool
@@ -467,10 +344,6 @@ export function bindPinnedRepoReviewer(
       const conversationId = `${reviewerId}.${brief.leadId}`
       let wrapUpNoticed = false
       let textOnlyNoticed = false
-      const live = createPostRunRecorder(adjudicator, session.secrets, seal =>
-        reviewEvent(session, POST_RUN_SEALED_EVENT, 'Reviewer live round sealed.', { ...seal }),
-      )
-      let exploreSeq = 0
       for (let turn = 0; ; turn++) {
         const notice = wrapUpNoticed
           ? null
@@ -502,7 +375,7 @@ export function bindPinnedRepoReviewer(
             messages.push({ role: 'user', content: LENGTH_CONTINUATION_NOTICE })
             continue
           }
-          if (textOnlyNoticed) return { end: submissions.unfinished(), postRun: live.exchanges() }
+          if (textOnlyNoticed) return submissions.unfinished()
           messages.push({
             role: 'user',
             content: reviewTextOnlyNoticeOf(bashTool.function.name, verdictTool.name),
@@ -516,20 +389,15 @@ export function bindPinnedRepoReviewer(
           if (name === verdictTool.name) {
             // A rejected verdict is the tool result (the model resubmits); only a valid one ends the conversation.
             const checked = submissions.submit(res.toolCalls.length, raw)
-            if (checked.kind === 'accepted') return { end: checked.end, postRun: live.exchanges() }
+            if (checked.kind === 'accepted') return checked.end
             content = checked.toolResult
-          } else
+          } else if (name === bashTool.function.name) {
+            const parsed = attorneyCommandOf(raw)
             content =
-              name === bashTool.function.name
-                ? await runAttorneyBash(workspace.sandbox, raw, live.adjudicator, {
-                    scriptId: `r${++exploreSeq}`,
-                    leadId: brief.leadId,
-                    signal: callSignal,
-                    passDeadlineMs: input.deadlineMs,
-                    passSignal: signal,
-                    nowMs: hostRuntime.wallNow,
-                  })
-                : `unknown tool ${name}: use bash or ${verdictTool.name}`
+              typeof parsed === 'string'
+                ? parsed
+                : await runSandboxCommand(workspace.sandbox, parsed.command, hostRuntime.wallNow())
+          } else content = `unknown tool ${name}: use bash or ${verdictTool.name}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })
         }
       }
@@ -539,7 +407,6 @@ export function bindPinnedRepoReviewer(
   }
   return {
     kind: 'bound',
-    network,
     model: lead!.model,
     review,
     spanClaimsOf: messagesOf => liveSpanClaimCheckOf((tool, s) => llmOf([tool], s), messagesOf),

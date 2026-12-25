@@ -17,7 +17,7 @@
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
- *      attorney's factual assertions, the masked lines of its cited spans, the probe JSON and its post-run requests:
+ *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
  *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. An `unwired` check
  *      (offline replay) is skipped for a sealed effect; a source-only case has nothing else behind it and abstains.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
@@ -36,12 +36,10 @@ import { runBoundedParallel } from '../../core/budgets/run-safety-budgets-parall
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
   defenseAttorneySystemPromptOf,
-  type AttorneyNetwork,
   projectDefenseCaseFile,
   type ObservedDenialFact,
 } from './case-file.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
-import type { PostRunExchange } from './post-run-exchanges.ts'
 import type { CitedSpan, PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
 import {
@@ -117,28 +115,10 @@ export interface AttorneyBrief extends VerdictOffer, WithholdsPriorJudgment {
   readonly verdictTool: SubmitVerdictToolSchema
 }
 
-/**
- * One attorney conversation's end: the raw `submit_verdict` arguments, or the exact failure. `submitted_after_live` is a
- * verdict whose conversation also sent live `kovo-run` requests: they are `post_run` observations handed to the
- * span-claim check apart from the probe, and never reach the thin wire or the observed denials (both fixed beforehand).
- */
+/** One attorney conversation's end: the raw `submit_verdict` arguments, or the exact failure. */
 export type AttorneyInvocation =
   | { readonly kind: 'submitted'; readonly args: unknown }
-  | {
-      readonly kind: 'submitted_after_live'
-      readonly args: unknown
-      readonly postRun: readonly PostRunExchange[]
-    }
   | { readonly kind: 'failed'; readonly detail: string }
-
-/** A conversation's end carrying the live exchanges it made (unchanged when it made none). */
-export const settlePostRun = (
-  invocation: AttorneyInvocation,
-  postRun: readonly PostRunExchange[],
-): AttorneyInvocation =>
-  invocation.kind === 'submitted' && postRun.length > 0
-    ? { kind: 'submitted_after_live', args: invocation.args, postRun }
-    : invocation
 
 /**
  * One `submit_verdict` tool call checked inside an attorney conversation with the SAME decoder `judge` settles with:
@@ -208,8 +188,6 @@ export interface Tier2JudgedPass {
   readonly effects: SealedEffectSource
   /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
   readonly personaLabelOf: (handle: string) => string | null
-  /** What the attorney's `bash` reaches beyond its sandbox: it picks the system prompt's network sentence. */
-  readonly network: AttorneyNetwork
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
   readonly attorney: AttorneyPort
   readonly liveness: SourceLiveness
@@ -305,14 +283,13 @@ export function briefOfCase(
   { doc, premise }: SealedEffectCase,
   call: {
     readonly leadId: string
-    readonly network: AttorneyNetwork
     readonly labels: LabelPermutation
   },
 ): AttorneyBrief {
   const offer: VerdictOffer = { labels: call.labels, ...premise }
   return {
     leadId: call.leadId,
-    system: defenseAttorneySystemPromptOf(call.network),
+    system: defenseAttorneySystemPromptOf(),
     caseFile: projectDefenseCaseFile(doc),
     verdictTool: submitVerdictTool(offer),
     ...offer,
@@ -368,7 +345,7 @@ const sha256Of = (value: unknown): string =>
 
 /** Build every brief BEFORE any call (one draw sequence, sealed effects first: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
-  const { secrets, personaLabelOf, network } = pass
+  const { secrets, personaLabelOf } = pass
   const candidates = selectUnifiedReviewCandidates(
     {
       leads: pass.leads,
@@ -417,7 +394,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
           kind: 'sealed_effect',
           lead,
           question,
-          brief: briefOfCase(sealedCase, { leadId: lead.id, network, labels: labelsOf(draw) }),
+          brief: briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) }),
           probe: spanClaimProbeOf(sealedCase.doc),
           effect: sealedCase.effect,
           bearing: sealedCase.bearing,
@@ -432,7 +409,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
     const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
     const { caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw, personaLabelOf })
     const leadId = sourceCase.subject.sourceLeadRef
-    const system = sourceReviewerSystemPromptOf(network, offer.scope)
+    const system = sourceReviewerSystemPromptOf(offer.scope)
     const verdictTool = submitVerdictTool(offer)
     return {
       kind: 'source_only',
@@ -444,32 +421,26 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   return { decided, briefed: [...sealed, ...sources] }
 }
 
-interface Conversation {
-  readonly outcome: AttorneyOutcome
-  readonly postRun: readonly PostRunExchange[]
-}
-
 /** One attorney conversation, decoded fail closed, with every citation resolved at the pinned intake commit. */
-async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<Conversation> {
+async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<AttorneyOutcome> {
   let invocation: AttorneyInvocation
   try {
     invocation = await pass.attorney.argue(brief, pass.signal)
   } catch (err) {
     invocation = { kind: 'failed', detail: err instanceof Error ? err.message : String(err) }
   }
-  if (invocation.kind === 'failed') return { outcome: invocation, postRun: [] }
-  const postRun = invocation.kind === 'submitted_after_live' ? invocation.postRun : []
+  if (invocation.kind === 'failed') return invocation
   const parse = decodeSubmitVerdict(invocation.args, brief)
   switch (parse.kind) {
     case 'malformed':
-      return { outcome: { kind: 'malformed', parse }, postRun }
+      return { kind: 'malformed', parse }
     case 'authority_rejected':
     case 'branch_fact_rejected':
       // The last call contradicted its own platform-global authority or executed-branch fact: no verdict was submitted.
-      return { outcome: { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }, postRun }
+      return { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
     case 'parsed': {
       const checks = verifyCitedSpans(pass.liveness, pass.repo, parse.reply.citations)
-      return { outcome: { kind: 'replied', reply: parse.reply, checks }, postRun }
+      return { kind: 'replied', reply: parse.reply, checks }
     }
     default:
       return assertNever(parse, 'SubmitVerdictDecode')
@@ -485,7 +456,6 @@ async function checkSpanClaims(
   reply: DefenseAttorneyReply,
   verified: readonly CitedSpan[],
   probe: SpanClaimProbe | null,
-  postRun: readonly PostRunExchange[],
 ): Promise<SpanClaimFinding> {
   try {
     return await check.verify(
@@ -508,7 +478,6 @@ async function checkSpanClaims(
           text: maskedSpanText(pass.liveness, pass.repo, span),
         })),
         probe,
-        postRunExchanges: postRun.map(({ method, path, status }) => ({ method, path, status })),
       },
       pass.signal,
     )
@@ -525,7 +494,7 @@ async function judge(
   { lead, question, brief, probe, effect, bearing }: SealedBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
-  const { outcome, postRun } = await converse(pass, brief)
+  const outcome = await converse(pass, brief)
   const settled = settleTier2Assessment({
     operation: operationOf(lead),
     packetSha256: sha256Of(brief),
@@ -546,7 +515,6 @@ async function judge(
       reply,
       spans,
       probe,
-      postRun,
     )
     count(finding)
     if (finding.kind !== 'consistent')
@@ -596,7 +564,7 @@ async function reviewSource(
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
   const { subject, vulnClass, premise, unproved } = sourceCase
-  const { outcome, postRun } = await converse(pass, brief)
+  const outcome = await converse(pass, brief)
   const spanClaimOf = async (
     replied: Extract<AttorneyOutcome, { kind: 'replied' }>,
   ): Promise<SpanClaimFinding> => {
@@ -617,7 +585,6 @@ async function reviewSource(
       reply,
       verified,
       probe,
-      postRun,
     )
     count(finding)
     return finding

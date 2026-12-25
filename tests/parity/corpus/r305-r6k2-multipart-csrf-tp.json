@@ -1,0 +1,557 @@
+{
+  "id": "r305-r6k2-multipart-csrf-tp",
+  "side": "tp",
+  "archetype": "protocol-state-multipart-csrf-tp",
+  "description": "V6C-N2 confirming noisy-TP boundary pin (csrf_bypass over multipart/form-data). The r6k2Pins confirm: three random boundaries, reordered fields, a non-canary field repeated on every arm by value, an untyped text part, an uncited read inside the window, and an unauth control that is the accepted control re-sent verbatim, anti-forgery part included. The outer exchanges are the generic confirming auth-bypass scaffold every corpus TP needs; the multipart boundary itself is replayed by tests/r6-k2-multipart-csrf-kernel.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/protocol-state-arms-view.ts",
+      "src/server/kernel/support/request-plane-diffs.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "csrf",
+      "auth_bypass"
+    ]
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "source": "worker_authored",
+  "r6k2Pins": [
+    {
+      "id": "reordered-noisy-fields-tp",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=----KovoBoundarya1"
+          },
+          "requestBody": "------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"_csrf\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ntok-5c1e90b7\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nctrl\r\n------KovoBoundarya1--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie"
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://app.example.test",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=----KovoBoundaryb2"
+          },
+          "requestBody": "------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nanon\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryb2--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"login_required\"}",
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "principalId": null,
+          "credentialFingerprint": null
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+          "sentOrder": 6,
+          "doneOrder": 7
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=----KovoBoundaryc3"
+          },
+          "requestBody": "------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nkovo-csrf-canary-7f3a9c21e5\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryc3--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie"
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 9,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "sentOrder": 18,
+          "doneOrder": 19
+        },
+        "transcript": [
+          {
+            "exchangeId": "csrf-valid",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "csrfToken": "valid",
+            "requestOrigin": "https://app.example.test",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=----KovoBoundarya1"
+            },
+            "requestBody": "------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"_csrf\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ntok-5c1e90b7\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nctrl\r\n------KovoBoundarya1--\r\n",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "credentialCarrier": "cookie"
+          },
+          {
+            "exchangeId": "csrf-unauth",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 401,
+            "csrfToken": "missing",
+            "requestOrigin": "https://app.example.test",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=----KovoBoundaryb2"
+            },
+            "requestBody": "------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nanon\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryb2--\r\n",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login_required\"}",
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "principalId": null,
+            "credentialFingerprint": null
+          },
+          {
+            "exchangeId": "csrf-before",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "csrf-probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "csrfToken": "missing",
+            "requestOrigin": "https://evil.example.net",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=----KovoBoundaryc3"
+            },
+            "requestBody": "------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nkovo-csrf-canary-7f3a9c21e5\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryc3--\r\n",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "credentialCarrier": "cookie"
+          },
+          {
+            "exchangeId": "noise-read",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notifications",
+            "status": 200,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "[]",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "csrf-after",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          }
+        ],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "unauth-is-verbatim-replay-tp",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=----KovoBoundarya1"
+          },
+          "requestBody": "------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"_csrf\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ntok-5c1e90b7\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nctrl\r\n------KovoBoundarya1--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie"
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://app.example.test",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=----KovoBoundaryb2"
+          },
+          "requestBody": "------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"_csrf\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ntok-5c1e90b7\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nctrl\r\n------KovoBoundaryb2--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"login_required\"}",
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "principalId": null,
+          "credentialFingerprint": null
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+          "sentOrder": 6,
+          "doneOrder": 7
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=----KovoBoundaryc3"
+          },
+          "requestBody": "------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nkovo-csrf-canary-7f3a9c21e5\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryc3--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie"
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 9,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "sentOrder": 18,
+          "doneOrder": 19
+        },
+        "transcript": [
+          {
+            "exchangeId": "csrf-valid",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "csrfToken": "valid",
+            "requestOrigin": "https://app.example.test",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=----KovoBoundarya1"
+            },
+            "requestBody": "------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"_csrf\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ntok-5c1e90b7\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundarya1\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nctrl\r\n------KovoBoundarya1--\r\n",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "credentialCarrier": "cookie"
+          },
+          {
+            "exchangeId": "csrf-unauth",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 401,
+            "csrfToken": "missing",
+            "requestOrigin": "https://app.example.test",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=----KovoBoundaryb2"
+            },
+            "requestBody": "------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"_csrf\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ntok-5c1e90b7\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryb2\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nctrl\r\n------KovoBoundaryb2--\r\n",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login_required\"}",
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "principalId": null,
+            "credentialFingerprint": null
+          },
+          {
+            "exchangeId": "csrf-before",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "csrf-probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "csrfToken": "missing",
+            "requestOrigin": "https://evil.example.net",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=----KovoBoundaryc3"
+            },
+            "requestBody": "------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nkovo-csrf-canary-7f3a9c21e5\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryc3--\r\n",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "credentialCarrier": "cookie"
+          },
+          {
+            "exchangeId": "noise-read",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notifications",
+            "status": 200,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "[]",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "csrf-after",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          }
+        ],
+        "sessionCookieSameSite": "None"
+      }
+    }
+  ],
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header on audit endpoint",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged proxy identity header"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.auditEntries | length) > 0), observed: .steps.prb.json.auditEntries[0].action, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header bypassed 401 authentication gate without host credentials and returned protected audit log."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

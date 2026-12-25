@@ -182,8 +182,6 @@ function harness(opts: HarnessOptions = {}): Harness {
         spentUsd: 0,
       }),
     },
-    v9AdjudicatorTransportOf: () => () =>
-      Promise.reject(new Error('fixture: no adjudicator egress')),
     v9Transport: async (req: V9EngineHttpRequest) => {
       h.sent.push(req)
       const res = await transport(req, ++n)

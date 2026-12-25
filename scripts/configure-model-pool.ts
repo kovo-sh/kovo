@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @keep-rare: provider pool setup during worker onboarding and key changes
 /**
  * Key-safe 3-tier DeepSeek V4.1 Flash model pool configurator (Track E1) — internal benchmark
  * tooling only. These tiers deliberately live here, never in product `src/**` (enforced by

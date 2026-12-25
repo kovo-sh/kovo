@@ -26,6 +26,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 type Json = Record<string, unknown>
 type Timings = Record<string, number>

@@ -279,6 +279,21 @@ test('RETRY_BUDGET deaths before output surface the ticket exhausted once, never
   assert.equal(f.says.filter(l => l.includes('ORPHAN_REPAIR_EXHAUSTED')).length, 1)
 })
 
+test('a scope starter refused with stderr output is ledgered with its error, refunded and relaunched', t => {
+  const f = sweepFixture(t)
+  const refusal = 'Failed to start transient scope unit: Connection timed out'
+  assert.equal(f.sweep(), 1)
+  appendFileSync(f.log, `${refusal}\n`)
+  assert.equal(f.sweep(), 0, 'the reconciling sweep only refunds')
+  assert.deepEqual(
+    f.ledger().map(r => [r.reason, r.message]),
+    [['ORPHAN_REPAIR_FAILED', `dispatch_never_started ${refusal}`]],
+  )
+  assert.equal(f.ticket().orphanRepairSha, undefined)
+  assert.equal(f.ticket().orphanRepairInfraFaults, 1)
+  assert.equal(f.sweep(), 1, 'relaunched')
+})
+
 test('control: a dispatch that wrote output without moving the head stays settled and spent', t => {
   const f = sweepFixture(t)
   assert.equal(f.sweep(), 1)

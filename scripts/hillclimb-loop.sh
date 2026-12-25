@@ -14,6 +14,7 @@
 #
 # Agentic needs the docker group: run as
 #   newgrp docker -c 'bash scripts/hillclimb-loop.sh'
+( [ -z "${NODE_TEST_CONTEXT:-}" ] || exit 0; d="${KOVO_STATE_DIR:-${HOME:-}/.config/kovo}"; { mkdir -p "$d" && printf '%s"ts":"%s","host":"%s"}\n' '{"path":"scripts/hillclimb-loop.sh","repo":"kovo",' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(uname -n)" >>"$d/script-usage.jsonl"; } 2>/dev/null; printf '%s\n' '[stale-watch] scripts/hillclimb-loop.sh has no caller and is due for deletion; add a caller or "# @keep-rare: <reason>" to keep it' >&2 ) || :
 set -uo pipefail
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

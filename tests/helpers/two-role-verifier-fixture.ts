@@ -26,18 +26,38 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { composeRun } from '../../src/server/app/compose/compose-run.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { brandPhase1AbortSignal } from '../../src/server/core/lifecycle/phase-signals.ts'
-import type { RuntimeSourceLead } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreScriptExchange,
+  RuntimeSourceLead,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
+import {
+  postWireFactLead,
+  SourceLeadEmitter,
+} from '../../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceRouteSink } from '../../src/server/engine/coding-swarm/source-route-sink.ts'
+import { SwarmRouteLedger } from '../../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../../src/server/engine/live-adapters.ts'
-import { startPostLoopReview } from '../../src/server/orchestration/run-session-close.ts'
+import {
+  closeRunSession,
+  startPostLoopReview,
+  type PostLoopReviewPass,
+} from '../../src/server/orchestration/run-session-close.ts'
+import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
+import { openRunSession } from '../../src/server/orchestration/run-session.ts'
 import {
   startTier2JudgedPass,
   type Tier2JudgedSession,
 } from '../../src/server/orchestration/run-session-judged.ts'
 import { settleRunSessionLeads } from '../../src/server/orchestration/run-session-leads.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { noLabForkPort } from '../../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createConfirmedOperationLedger } from '../../src/server/verify/leads/lead-admission.ts'
@@ -51,6 +71,7 @@ import { listenDisposable } from './disposable.ts'
 import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { NO_WARM_RESET } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
+import { factBoundBoard } from './swarm-board-test-factory.ts'
 import {
   createSeamScanRuntimeOnHost,
   type SeamScanPersonaWire,
@@ -469,6 +490,27 @@ export async function openTwoRoleRun(
   const persistLead = bindSwarmLeadPersistence(storage, run, [])
   const trace = createSeamTrace()
 
+  /** The review pass with `reviewer` behind the attorney port; `onBind` runs as the reviewer is bound. */
+  const reviewWith =
+    (reviewer: ScriptedReviewer, briefs: AttorneyBrief[], onBind: () => void): PostLoopReviewPass =>
+    (s, plan, intake, wall) =>
+      startTier2JudgedPass(s, plan, intake, wall, () => {
+        onBind()
+        return {
+          kind: 'bound',
+          model: 'scripted',
+          port: {
+            spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+            argue: async brief => {
+              briefs.push(brief)
+              return { kind: 'submitted', args: reviewer(brief) }
+            },
+          },
+          close: async () => undefined,
+          spendUsd: () => 0,
+        }
+      })
+
   return {
     storage,
     run,
@@ -495,6 +537,7 @@ export async function openTwoRoleRun(
         reader.dispose()
       }
     },
+    counter: (name: Parameters<typeof trace.get>[0]) => trace.get(name),
     brokerRows: () => storage.findingsRepo.listRunBrokerOriginRows(run.id),
     /**
      * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
@@ -524,26 +567,127 @@ export async function openTwoRoleRun(
           profiles: [],
         },
       }
-      await startPostLoopReview(
-        session,
-        (s, plan, intake, wall) =>
-          startTier2JudgedPass(s, plan, intake, wall, () => ({
-            kind: 'bound',
-            model: 'scripted',
-            network: { kind: 'offline' },
-            port: {
-              spanClaims: { kind: 'unwired', reason: 'offline_replay' },
-              argue: async brief => {
-                briefs.push(brief)
-                return { kind: 'submitted', args: reviewer(brief) }
-              },
-            },
-            close: async () => undefined,
-            spendUsd: () => 0,
-          })),
-        livePhase2Signal(),
-      )
+      const pass = reviewWith(reviewer, briefs, () => undefined)
+      await startPostLoopReview(session, pass, livePhase2Signal())
       return briefs
+    },
+    /**
+     * The production close of a composed run session over this run. Returns what it did, in order: each live target when
+     * its teardown finished, the reviewer binding and the report, each with the run status it met.
+     */
+    closeSession: async (reviewer: ScriptedReviewer): Promise<readonly string[]> => {
+      const order: string[] = []
+      const personaAuth = new PersonaAuthManager()
+      const stop = personaAuth.stopRunRefreshers.bind(personaAuth)
+      personaAuth.stopRunRefreshers = (...args) => {
+        order.push('refreshers')
+        return stop(...args)
+      }
+      const broker = new RequestBroker({
+        storage,
+        canaryBroker: host.canaryBroker,
+        resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+      })
+      t.after(() => broker.closeTransport())
+      const graph = composeRun(
+        {
+          ...{ storage, broker, personaAuth, canaryBroker: host.canaryBroker, profiles: [] },
+          signal: new AbortController().signal,
+          maxDurationMs: 60_000,
+          permitted: () => true,
+          forkSource: {
+            kind: 'port',
+            source: {
+              forkPortFor: () => noLabForkPort(),
+              disposeAttachForks: async () => void order.push('forks'),
+              disposeBootedForks: async () => undefined,
+            },
+          },
+        },
+        storage.run(run.id),
+      )
+      const session = openRunSession(graph, storage.run(run.id), createLlmTurnSource())
+      const pass = reviewWith(
+        reviewer,
+        [],
+        () => void order.push(`judge while ${storage.run(run.id).status}`),
+      )
+      await closeRunSession(
+        session,
+        {
+          ...{ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1 },
+          ...{ partialReport: false, runStatus: 'complete', threatModel: null, sweep: null },
+        },
+        () => void order.push('clones'),
+        null,
+        (s, parent, released) =>
+          startPostLoopReview(
+            s,
+            async (...args) => {
+              await released
+              await pass(...args)
+            },
+            parent,
+          ),
+      )
+      const [report] = storage.runDetail(run.id).reports
+      order.push(
+        `${report?.partial === false ? 'full' : 'no full'} report while ${storage.run(run.id).status}`,
+      )
+      await session.dispose()
+      return order
+    },
+    /** The run's board as its workers reach it (`kovo-board`), over the run's store, source tree and route ledger. */
+    openBoard: () => {
+      const { board, counters } = factBoundBoard()
+      const hostPlane = { hostDir: join(fx.dir, 'shared'), mountedAt: '/kovo-shared' }
+      const worker = {
+        kernel: { postSourceLead: persistLead },
+        repo: repoDir === null ? null : { rootDir: repoDir },
+        telemetry: {
+          recordCounter: () => {},
+          recordEvent: (kind: string, message: string, detail: Record<string, unknown>) =>
+            void storage.event(run.id, kind, message, { ...detail }),
+        },
+      } as unknown as MinimalSwarmRuntime
+      const sources = new SourceRouteSink()
+      const routeLedger = new SwarmRouteLedger({
+        target: fx.live.origin,
+        counter: () => {},
+        personas: Object.keys(TWO_ROLE_PERSONAS).map(id => ({ id, authenticated: true })),
+        onAnomaly: a =>
+          postWireFactLead(
+            { rt: worker, board, workerId: 'host', area: 'whole-target', sources },
+            a,
+          ),
+      })
+      sources.bind({ repoRoot: repoDir, plane: hostPlane, routeLedger })
+      const emitters = new Map<string, SourceLeadEmitter>()
+      const emitterOf = (workerId: string): SourceLeadEmitter => {
+        const emitter =
+          emitters.get(workerId) ??
+          new SourceLeadEmitter({
+            ...{ rt: worker, board, workerId, area: 'src', hostPlane },
+            role: { kind: 'child', brief: 'settle leads' },
+            ledger: { sourceRoutes: sources },
+            scratchDir: join(fx.dir, workerId),
+          })
+        emitters.set(workerId, emitter)
+        return emitter
+      }
+      return {
+        counters,
+        dispose: () => board.dispose(),
+        states: () => board.leads.rows().map(r => r.state.kind),
+        kovoBoard: (workerId: string, ...argv: string[]) =>
+          emitterOf(workerId).runBoardCommand(argv, undefined),
+        /** Fold one explore round the host ran for `workerId` into the route ledger. */
+        fold: (workerId: string, roundId: string, exchanges: readonly ExploreScriptExchange[]) =>
+          routeLedger.foldExplore({
+            ...{ workerId, roundId, exchanges, plane: hostPlane.hostDir },
+            personaCount: Object.keys(TWO_ROLE_PERSONAS).length,
+          }),
+      }
     },
     tiers: (): TierRows => ({
       tier1: storage.queryFindings(run.id).length,

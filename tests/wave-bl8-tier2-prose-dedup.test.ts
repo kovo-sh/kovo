@@ -31,7 +31,7 @@ const OFFERED: LabelPermutation = [
 const flat = (s: string): string => s.replace(/\s+/g, ' ')
 
 test('the submit_verdict description no longer restates the system-prompt essay', () => {
-  const prompt = flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))
+  const prompt = flat(defenseAttorneySystemPromptOf())
   const tool = flat(submitVerdictTool(offerOf(OFFERED)).description)
   // Each standard clause lives in the prompt exactly once and never in the tool description.
   for (const clause of [

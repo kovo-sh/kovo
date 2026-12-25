@@ -54,15 +54,19 @@ export abstract class RunsExchangesRepository extends RunsStepsAuditRepository {
     status?: ApprovalRequest['status'],
   ): ApprovalRequestWithAudit[] {
     this.assertTenantRun(runId)
-    const where = status
-      ? and(eq(tables.approvalRequests.runId, runId), eq(tables.approvalRequests.status, status))
-      : eq(tables.approvalRequests.runId, runId)
-    const rows = this.session.db
-      .select()
-      .from(tables.approvalRequests)
-      .where(where)
-      .orderBy(desc(tables.approvalRequests.createdAt))
-      .all()
+    const rows = status
+      ? this.session.db
+          .select()
+          .from(tables.approvalRequests)
+          .where(
+            and(
+              eq(tables.approvalRequests.runId, runId),
+              eq(tables.approvalRequests.status, status),
+            ),
+          )
+          .orderBy(desc(tables.approvalRequests.createdAt))
+          .all()
+      : this.runLists.approvalRequests().all({ runId })
     const auditMap = this.readApprovalAuditMap(runId)
     return rows.map(row => ({ ...row, ...(auditMap.get(row.id) ?? EMPTY_APPROVAL_AUDIT) }))
   }
@@ -220,13 +224,11 @@ export abstract class RunsExchangesRepository extends RunsStepsAuditRepository {
 
   listApprovalLeases(runId: string, status?: ApprovalLeaseRow['status']): ApprovalLeaseRow[] {
     this.assertTenantRun(runId)
-    const where = status
-      ? and(eq(tables.approvalLeases.runId, runId), eq(tables.approvalLeases.status, status))
-      : eq(tables.approvalLeases.runId, runId)
+    if (!status) return this.runLists.approvalLeases().all({ runId })
     return this.session.db
       .select()
       .from(tables.approvalLeases)
-      .where(where)
+      .where(and(eq(tables.approvalLeases.runId, runId), eq(tables.approvalLeases.status, status)))
       .orderBy(desc(tables.approvalLeases.createdAt))
       .all()
   }

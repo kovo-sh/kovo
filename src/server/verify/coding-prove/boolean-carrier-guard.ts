@@ -2,8 +2,8 @@
  * Prove-host carrier-prefix guard for host-minted boolean pairs (`query_differential`).
  *
  * The mint-time scalar guard only sees `baseValue`; a script can still embed a plain minted handle at the tail of a
- * hardcoded query-DSL prefix inside one request arg. This resolves the decoded enclosing arg (query param, form field,
- * JSON / GraphQL-variable string) that carries the handle via the shared protocol request decoder. It unwraps
+ * hardcoded query-DSL prefix inside one request arg. This resolves the decoded enclosing arg (path segment, query param,
+ * form field, JSON / GraphQL-variable string) that carries the handle via the shared protocol request decoder. It unwraps
  * JSON-in-string objects and arrays, substitutes the pair's base value into the decoded leaves, and passes those
  * concrete literals to the kernel carrier validator.
  */
@@ -12,7 +12,7 @@ import {
   type BooleanPairStyle,
 } from '../../kernel/support/boolean-pair.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { MAX_WIRE_LEAVES, walkJsonLeaves } from '../../kernel/wire-leaves.ts'
+import { decodeComponentOrNull, MAX_WIRE_LEAVES, walkJsonLeaves } from '../../kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 
 export interface BooleanCarrierExchange {
@@ -22,7 +22,7 @@ export interface BooleanCarrierExchange {
   readonly rawRequestBody: string | undefined
 }
 
-/** Decoded arg values carrying `handle` (bounded shared leaf walk); null when the walk overflows its caps. */
+/** Decoded path segments and arg values carrying `handle` (bounded shared leaf walk); null when the walk overflows its caps. */
 function carrierValues(ex: BooleanCarrierExchange, handle: string): string[] | null {
   const url = new URL(ex.rawRequestUrl, 'http://carrier.invalid')
   const args = decodeProtocolRequest({
@@ -32,7 +32,10 @@ function carrierValues(ex: BooleanCarrierExchange, handle: string): string[] | n
     ...(ex.rawRequestBody !== undefined ? { body: ex.rawRequestBody } : {}),
   }).args
   const walk = walkJsonLeaves(args, { onOverflow: 'fail' })
-  return walk.ok ? walk.leaves.map(l => l.value).filter(v => v.includes(handle)) : null
+  if (!walk.ok) return null
+  // A malformed escape has no decoded reading: its raw spelling is judged (the kernel rejects the arm).
+  const segments = url.pathname.split('/').map(raw => decodeComponentOrNull(raw) ?? raw)
+  return [...segments, ...walk.leaves.map(l => l.value)].filter(v => v.includes(handle))
 }
 
 /** The parsed JSON object / array a carrier string holds, else `undefined` (the string is one opaque scalar). */

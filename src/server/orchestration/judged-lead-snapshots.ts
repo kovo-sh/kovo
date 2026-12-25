@@ -12,25 +12,26 @@
  *   can reach the attorney at all.
  * No kernel judged an `explore_unproved` read, so its capsule carries the run's own host-attested pollution as its reason
  * code (`underRunPollution`): a sealed attempt carrying a grant / role change that is not provably sent after the cited
- * reads (`authorityTaintReaches`), or an authority flip (`authorityFlipsOf`) of a capsule persona on its resource. A
+ * reads (`authorityTaintReaches`), or an authority flip (`authorityFlipReader`) of a capsule persona on its resource;
+ * a capsule whose exchanges all ran on one lab fork (their broker rows' `forkId`) takes that fork's flips alone. A
  * sealed capsule, whatever stage rejected it, takes the same flip scan over its probe and restricting peers, and its own
  * grant-window scan at the thin wire, which then keeps it out of Tier 2.
  * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays an internal investigation lead.
  */
+import { assertNever } from '../../shared/run-status.ts'
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
 import { tryParseJson } from '../verify/coding-prove/support/json-leaves.ts'
 import { alternateWitnessIdsOf } from '../verify/policy-corroboration/attorney-runner.ts'
 import {
-  authorityFlipsOf,
+  authorityFlipReader,
   authorityTaintReaches,
-  flipReaching,
   RUN_CAPSULE_UNREADABLE,
   sealedAuthorityTaintOf,
   statePollutionOf,
   withAuthorityFlip,
-  type AuthorityFlip,
+  type AuthorityFlipReach,
   type SealedAuthorityTaint,
 } from '../verify/policy-corroboration/state-pollution.ts'
 import {
@@ -57,6 +58,8 @@ export type LeadSnapshotStore = Pick<
 /** The pass's lead -> sealed snapshot source; `dispose` releases its exchange reader once the pass ends. */
 export interface LeadSnapshotSource {
   readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
+  /** Probes read so far that a flip reached only across universes, so their capsule kept its own verdict. */
+  readonly forkScoped: () => number
   readonly dispose: () => void
 }
 
@@ -169,7 +172,8 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
   // stays Tier 3), while a genuine store fault from `getExchange` still propagates (the pass settles `failed`).
   let recorded: ReadonlySet<string> | null = null
   // The run's authority flips (every lead) and its sealed attempts' own authority taints (explore leads), each read once.
-  let flips: readonly AuthorityFlip[] | null = null
+  let flipsReaching: ((facts: readonly KisFact[]) => AuthorityFlipReach) | null = null
+  const forkScoped = new Set<string>()
   let sealedTaints: readonly SealedAuthorityTaint[] | null = null
   const readSealedTaints = (): SealedAuthorityTaint[] =>
     storage.listKernelInputSnapshots(runId).flatMap(row => {
@@ -184,9 +188,19 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     snapshot: KernelInputSnapshotV1,
     facts: readonly KisFact[],
   ): KernelInputSnapshotV1 => {
-    flips ??= authorityFlipsOf(storage.findingsRepo.listRunBrokerOriginRows(runId))
-    const flip = flipReaching(flips, facts)
-    return flip === undefined ? snapshot : withAuthorityFlip(snapshot, flip)
+    flipsReaching ??= authorityFlipReader(storage.findingsRepo.listRunBrokerOriginRows(runId))
+    const reach = flipsReaching(facts)
+    switch (reach.kind) {
+      case 'flipped':
+        return withAuthorityFlip(snapshot, reach.flip)
+      case 'other_universe':
+        forkScoped.add(snapshot.claims.probe)
+        return snapshot
+      case 'none':
+        return snapshot
+      default:
+        return assertNever(reach)
+    }
   }
   const underRunPollution = (explore: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
     sealedTaints ??= readSealedTaints()
@@ -225,11 +239,12 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
         ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, underRunPollution)
         : null
     },
+    forkScoped: () => forkScoped.size,
     dispose: () => {
       reader?.dispose()
       json = null
       recorded = null
-      flips = null
+      flipsReaching = null
       sealedTaints = null
     },
   }

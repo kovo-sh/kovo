@@ -8,6 +8,7 @@
  * so it never feeds the ledger. A followed redirect's status / headers / body belong to its final hop, not the `POST`
  * itself: it never binds a create, it only taints the final hop's observed IDs (monotone, fail closed).
  */
+import type { EgressUniverse } from '../core/ids/exchange-universe.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { headerCI } from '../core/http/header-read.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
@@ -27,14 +28,6 @@ export interface DisposableEgressExchange {
   /** Every redirect target followed during the exchange; non-empty => status / headers / body are the final hop's. */
   readonly redirectPaths?: readonly string[]
 }
-
-/**
- * Which universe the hop's wire reached: the live canonical target, or a host-checked-out lab fork of it. Every
- * canonical-universe custody store (disposable objects, the live role-denial ledger) switches on it exhaustively.
- */
-export type EgressUniverse =
-  | { readonly kind: 'canonical' }
-  | { readonly kind: 'fork'; readonly forkId: string }
 
 export const egressUniverseOf = (forkDial: RuntimeForkDial | undefined): EgressUniverse =>
   forkDial === undefined ? { kind: 'canonical' } : { kind: 'fork', forkId: forkDial.forkId }

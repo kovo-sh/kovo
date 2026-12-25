@@ -38,7 +38,7 @@ import type { SourceRouteSink } from './source-route-sink.ts'
 import { isMissingFile, readFrom } from './wire-index-tail.ts'
 
 /** The run event one acquittal persists as (`detail`: a {@link LeadAcquittal} with its text redacted). */
-const LEAD_ACQUITTED_EVENT = 'coding_swarm.board.lead_acquitted'
+export const LEAD_ACQUITTED_EVENT = 'coding_swarm.board.lead_acquitted'
 
 /** One `route-ledger.jsonl` line; `null` for a cross-origin or malformed row (it is no evidence on a target route). */
 function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {

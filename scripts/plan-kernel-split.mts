@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import ts from 'typescript-v6'
+import './lib/script-beacon.mts' // [stale-watch]
 
 interface Unit {
   readonly id: number

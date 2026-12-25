@@ -13,7 +13,6 @@ import {
   defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
-  type AttorneyNetwork,
 } from './case-file.ts'
 import type { HostDraw } from './host-draw.ts'
 import { spanClaimProbeOf, type SpanClaimProbe } from './span-claim-check.ts'
@@ -52,15 +51,14 @@ ${defectConditionOf(scope)}
     branch can run in production: dead code, tests, fixtures, examples and generated files never count;
   - no executable rule grants the access. A verified capability, share or link token lookup (serving a record or summary
     when an active token matches) is itself an active authorized_by_role_or_scope grant: a bearer capability authorizes
-    whoever presents the active token and needs no separate caller-identity or tenant-membership check;
-  - no live request you sent to the claimed operation was refused with 401, 403 or 404 where the claim says it is open.
+    whoever presents the active token and needs no separate caller-identity or tenant-membership check.
 When any of these fails, or in doubt between a violation and anything else, choose another label:
 INTENTIONALLY_OPEN_OR_UNSPECIFIED when the path is guarded, granted, intended or unrestricted, INSUFFICIENT_EVIDENCE when
 the source does not settle it or part of the path is not in the repository.`
 
-/** The system prompt of a source-only review, per network binding and fact scope. */
-export const sourceReviewerSystemPromptOf = (network: AttorneyNetwork, scope: FactScope): string =>
-  `${defenseAttorneySystemPromptOf(network)}\n${sourceOnlyRulesOf(scope)}`
+/** The system prompt of a source-only review, per fact scope. */
+export const sourceReviewerSystemPromptOf = (scope: FactScope): string =>
+  `${defenseAttorneySystemPromptOf()}\n${sourceOnlyRulesOf(scope)}`
 
 export interface SourceCaseContext {
   readonly secrets: readonly NamedSecret[]

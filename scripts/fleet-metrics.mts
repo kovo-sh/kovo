@@ -31,6 +31,7 @@ import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { readDagRuns } from './lib/dag-run-dir-reap.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { preEnqueueVerdict } from './lib/merge-gate-phases.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const results = (await import(sibling('./lib/kovo-dispatch-results.mjs'))) as {

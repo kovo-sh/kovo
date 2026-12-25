@@ -161,7 +161,6 @@ async function judge(
   const pending = runJudgedPass(session, () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,
     spendUsd: () => 0,

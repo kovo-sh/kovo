@@ -416,7 +416,8 @@ export async function stageAppRepo(
   const dir = mkdtempSync(join(scratch, `${app}-`))
   cpSync(join(root, 'apps', app), dir, { recursive: true })
   // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
-  const stage = 'git "$@" init -q && git "$@" add . && git "$@" commit -qm intake'
+  // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
+  const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
   execFileSync('sh', ['-c', stage, 'sh', '-C', dir, ...GIT_ID], { stdio: 'ignore' })
   const pin = await pinRepoIntake(
     dir,

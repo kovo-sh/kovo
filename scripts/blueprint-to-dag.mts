@@ -29,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeGeneratedBrief } from './lib/log-redact.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 // --- the dispatcher's own (untyped .mjs) primitives, typed at this seam ------------------------------
 

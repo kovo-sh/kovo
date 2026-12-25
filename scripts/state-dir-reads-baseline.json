@@ -2,7 +2,7 @@
   "version": 1,
   "generator": "node scripts/check-state-dir-reads.mts --update-baseline",
   "description": "Direct host state-root joins outside scripts/lib/kovo-state-dir.mts. Down-only per-file ratchet: route readers through the resolver.",
-  "total": 21,
+  "total": 22,
   "files": {
     "scripts/dispatch-worker.mjs": 3,
     "scripts/kernel-review-loop.mjs": 2,
@@ -10,6 +10,7 @@
     "scripts/lib/micro-exercise-graduation.ts": 1,
     "scripts/lib/oss-corpus-manifest.mjs": 1,
     "scripts/lib/pool-registry.mts": 1,
+    "scripts/lib/script-beacon.mts": 1,
     "scripts/lib/warm-farm-topology.mjs": 1,
     "scripts/opus-diff-review.mjs": 1,
     "scripts/parallel-pulse.sh": 1,

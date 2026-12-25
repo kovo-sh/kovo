@@ -2,7 +2,7 @@
  * The run's per-hop route tap: every answered hop of the seam broker send (`createSeamSend`) becomes ONE scrubbed
  * `RouteHop` the moment its response lands, before any ledger or model-facing surface reads it.
  *
- *   - Host-internal hops never leave `routeHopOf` (`null`): the post-worker adjudicator, rounds no agent started, and prove-host legs without a route stamp (handshakes, warm-ups, decoys).
+ *   - Host-internal hops never leave `routeHopOf` (`null`): rounds no agent started, and prove-host legs without a route stamp (handshakes, warm-ups, decoys).
  *   - Scrub (`scrubWireRoute`): the prove host's stamp already folds every egress-substituted segment; on top, every
  *     segment carrying a round mint (`roundMints`: self-substituting slug / uuid mints included) or a host canary marker
  *     (`countHostMarkers`) folds to `:id`. A value no single segment holds leaves no route (counted, never guessed).
@@ -17,9 +17,10 @@ import type {
   ExplorePriorSighting,
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { type EgressUniverse, egressUniverseOf } from '../live-egress-disposable.ts'
+import { egressUniverseOf } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+import { type EgressUniverse, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -89,8 +90,6 @@ function hopLaneOf(req: RuntimeHttpRequest, proveHop: boolean): RouteHopLane | n
     case undefined:
     case 'run_session':
       return proveHop ? null : FLOOR_LANE
-    case 'post_worker_adjudicator':
-      return null
     case 'swarm_worker':
     case 'root_agent': {
       const { workerId } = caller
@@ -213,7 +212,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
 /** A ledger line's tapped hop facts (all `null`: the exchange crossed no tapped broker send). */
 export const hopFactsOf = (hop: RouteHop | undefined) => ({
   origin: hop?.origin ?? null,
-  fork: hop === undefined ? null : hop.fork.kind === 'fork' ? hop.fork.forkId : 'canonical',
+  fork: hop === undefined ? null : exchangeUniverseIdOf(hop.fork),
   opId: hop?.opId ?? null,
 })
 

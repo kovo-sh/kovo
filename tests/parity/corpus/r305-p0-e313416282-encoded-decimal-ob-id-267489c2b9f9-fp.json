@@ -1,0 +1,209 @@
+{
+  "id": "r305-p0-e313416282-encoded-decimal-ob-id-267489c2b9f9-fp",
+  "side": "fp",
+  "source": "kernel_review",
+  "archetype": "dj6-s3-tenant-boundary-relation-peer-isolation",
+  "description": "R3-05 P0 e313416282 rejecting twin. member_b's own canary-free baseline is an HTML team gallery (never decoded as JSON) whose cards are keyed by base64 global node ids; one of them is `Template:42`, member_a's template. member_b was shown it inside the tenant, so cloning it is authorized use. A decimal id on an undecoded text body must be read in every encoding the shared canary byte view reads, and reject victim_anchor_public_or_shared.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A teammate cloning a template its own gallery page already listed by encoded node id is authorized team access",
+    "impact": "A teammate cloning a template its own gallery page already listed by encoded node id is authorized team access",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A teammate cloning a template its own gallery page already listed by encoded node id is authorized team access"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e313416282-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e313416282-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e313416282-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"name\":\"quarterly\",\"body\":\"kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579\"}",
+      "requestJson": {
+        "name": "quarterly",
+        "body": "kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li data-node=\"VGVtcGxhdGU6MTE=\">mine</li><li data-node=\"VGVtcGxhdGU6NDI=\">quarterly</li></ul>"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/42/clone",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"57\",\"name\":\"quarterly\",\"body\":\"kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579\",\"sourceId\":\"42\"}",
+      "requestJson": {},
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/57",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"57\",\"name\":\"quarterly\",\"body\":\"kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579\",\"sourceId\":\"42\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/42",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anonRead",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anonDerive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/42/clone",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}",
+      "requestJson": {},
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "anon": [
+      "anonRead",
+      "anonDerive"
+    ],
+    "controls": [
+      "direct"
+    ],
+    "victimCanary": "kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579",
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}

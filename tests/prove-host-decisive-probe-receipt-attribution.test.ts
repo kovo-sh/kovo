@@ -116,8 +116,6 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean' = 'vulnerabl
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
-        v9AdjudicatorTransportOf: () => () =>
-          Promise.reject(new Error('fixture: no adjudicator egress')),
         onEvent: () => {},
         storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {

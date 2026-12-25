@@ -239,7 +239,6 @@ test('the live run threads the class from the sink and the store into the review
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',
         model: 'scripted',
-        network: { kind: 'offline' },
         port: {
           argue: async () => ({
             kind: 'submitted',

@@ -21,6 +21,23 @@ export function sessionOwnsRun(
   return fresh.status === 'running' && fresh.sessionEpoch === pinned.sessionEpoch
 }
 
+/**
+ * `true` while the run row is `stopped` straight from the session opened at `pinned` (the epoch trigger bumps it exactly
+ * once) and that session's deadline has passed: its deadline stop, never an earlier operator stop or a successor.
+ */
+export function stoppedAtSessionDeadline(
+  pinned: Pick<Run, 'sessionEpoch'>,
+  fresh: Pick<Run, 'status' | 'sessionEpoch'>,
+  deadlineMs: number,
+  nowMs: number,
+): boolean {
+  return (
+    nowMs >= deadlineMs &&
+    fresh.status === 'stopped' &&
+    fresh.sessionEpoch === pinned.sessionEpoch + 1
+  )
+}
+
 /** `true` while `fresh` is still at the task's revisions (a task without a scope pin tracks the goal only). */
 export function taskHoldsRun(task: ExecCoordinatorTask, fresh: RunRevisions): boolean {
   return (

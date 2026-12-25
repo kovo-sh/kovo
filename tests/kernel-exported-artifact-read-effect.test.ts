@@ -321,12 +321,17 @@ describe('KU-4 exported_artifact_read: mandatory clean-twin FP bypass pins', () 
 })
 
 describe('KU-4 exported_artifact_read: fail-closed guards', () => {
-  it('a login bounce that sets a cookie, or that the owner shares, is no auth guard', () => {
-    const cookie = {
+  it('a bounce that provisions a guest session, or that the owner shares, is no auth guard', () => {
+    const cookie = (location: string) => ({
       ...loginBounce,
-      responseHeaders: { location: '/login', 'set-cookie': 'sid=anon; Path=/' },
-    }
-    rejects(settleCausalProofRequest(request({ anonSource: cookie })), 'anon_not_auth_guarded')
+      responseHeaders: { location, 'set-cookie': 'sid=anon; Path=/' },
+    })
+    // R5B-07: a framework cookie on a login bounce is no grant; a guest session off the auth sink may be one.
+    const login = cookie('/login')
+    const framework = settleCausalProofRequest(request({ anonSource: login, anonAfter: login }))
+    assert.equal(framework.ok, true, reason(framework))
+    const guest = settleCausalProofRequest(request({ anonSource: cookie('/welcome') }))
+    rejects(guest, 'anon_not_auth_guarded')
     const shared = settleCausalProofRequest(
       request({
         anonExport: loginBounce,

@@ -10,6 +10,7 @@
  * credential carrier) or stays absent so the kernel rejects fail-closed; the host never decides a verdict.
  */
 import { createHash } from 'node:crypto'
+import { hasMediaType } from '../../core/http/header-read.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import type {
@@ -242,6 +243,31 @@ export function timedArmOf(
   const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
   const timing = { startedAtMs: fact?.startedAt ?? null, endedAtMs: fact?.endedAt ?? null }
   return { ...protocolArmOf(core, state, ex), ...timing }
+}
+
+/**
+ * V6C-N2: a `csrf_bypass` arm on the wire form the broker sent. A `FormData` hop records only a `--part` transcript and no
+ * `Content-Type` on the round exchange; the fact log holds the RFC 2046 envelope and the header declaring its boundary,
+ * so both replace the transcript. CSRF arms only: the sibling oracles compare whole request texts for equality
+ * (`requestText`), which a boundary random per send would break.
+ */
+export function csrfArmOf(
+  core: ProveHostCore,
+  state: RoundState,
+  ex: RecordedRoundExchange,
+): ProtocolReadArm {
+  const arm = timedArmOf(core, state, ex)
+  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  const sent = fact?.requestHeaders ?? null
+  const requestBody = fact?.rawRequestBody ?? null
+  if (requestBody === null || !hasMediaType(sent, 'multipart/form-data')) return arm
+  const isType = ([k]: readonly [string, string]): boolean =>
+    k.trim().toLowerCase() === 'content-type'
+  const requestHeaders = Object.fromEntries([
+    ...Object.entries(arm.requestHeaders ?? {}).filter(h => !isType(h)),
+    ...Object.entries(sent ?? {}).filter(isType),
+  ])
+  return { ...arm, requestHeaders, requestBody }
 }
 
 /** A sub-oracle request through the shared non-authz custody adapter. */

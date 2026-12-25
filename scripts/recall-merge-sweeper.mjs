@@ -48,6 +48,7 @@ import { MAX_ATTEMPTS } from './lib/merge-train-queue.mjs'
 import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { withQueueLock } from './recall-feeder.mjs'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const KOVO_DIR = join(homedir(), '.config', 'kovo')

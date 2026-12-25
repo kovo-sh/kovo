@@ -468,7 +468,6 @@ async function judgeRun(
   const summary = await runTier2JudgedPass({
     source: NO_SOURCE_FACTS,
     repo: judge.repo,
-    network: { kind: 'offline' }, // blind replay: the recorded run's target is gone
     leads: leads.map(l => storedLeadOf(run.runId, l)),
     snapshotOf: lead =>
       lead.kisSnapshotId === null ? null : (snapshots.get(lead.kisSnapshotId) ?? null),

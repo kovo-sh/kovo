@@ -3,8 +3,8 @@
  * Audit Round 5 `R5B-04` / `R5B-05` (R3-05 kernel lane), Rung-1 TP twins + clean twins over the pinned corpus rounds.
  *
  *  - R5B-04 (`tenancy-created-id-html-read.ts` `anchorLeaked`): an anonymous 2xx response vetoes the read-mode HTML
- *    anchor only when it addresses the object (URL target, path segment, id-key or form-control value, JSON response)
- *    or carries the canary, never on `maxlength="42"` / `Date: ... 09:42:17` markup or header noise.
+ *    anchor when any whole token of it names the object or it carries the canary, except at a proven non-identity
+ *    position (`maxlength="42"`, `Date: ... 09:42:17`, `Content-Length: 42`; P0 8641fef4ad).
  *  - R5B-05 (`missing-authentication-unauth-read.ts` setup-write guard): the CWE-306 arm credits an anonymous setup
  *    write refused by the ONE `peerAnonRefused` rule (`tenancy-peer-isolation.ts`): a `401` / `403` or a cookie-session
  *    login bounce, never a PRG `302 /api/items/<id>`, a `404`, or a round whose other tenant reads the object.
@@ -69,11 +69,11 @@ describe('R5B-04: the anonymous-response veto of the read-mode HTML anchor addre
     assert.equal(verdict(HTML_TP), 'confirmed')
   })
 
-  it('TP twin: form-length, size and CSS noise on another anonymous page stays a confirm', () => {
+  it('TP twin: form-length, size, CSS-unit and Date noise on another anonymous page stays a confirm', () => {
     const noisy = withAnonPage(
       HTML_TP,
       '/about/',
-      '<div style="width: 42px"><textarea maxlength="42" rows="42"></textarea><p>42 visitors</p></div>',
+      '<div style="width: 42px"><textarea maxlength="42" rows="42"></textarea><input size=42></div>',
       { date: 'Tue, 24 Mar 2026 09:42:17 GMT' },
     )
     assert.equal(verdict(noisy), 'confirmed')
@@ -89,6 +89,7 @@ describe('R5B-04: the anonymous-response veto of the read-mode HTML anchor addre
     ['a query href naming it', '/recent/', '<a href="/s?submission=42">latest</a>'],
     ['embedded JSON id key', '/recent/', '<script id="__NEXT_DATA__">{"submissionId":42}</script>'],
     ['a form control value', '/recent/', '<select><option value="42">latest</option></select>'],
+    ['a visible text token', '/recent/', '<p>42 visitors</p>'],
     ['the canary', '/recent/', `<p>${CANARY}</p>`],
     ['an id-named header', '/recent/', '<p>ok</p>', { 'x-submission-id': '42' }],
     [

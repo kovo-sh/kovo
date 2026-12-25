@@ -88,8 +88,6 @@ export function createTestExecutionSeam(
   const defaults: V9Option7ExecutionSeam = {
     storage: INERT_TEST_SEAM_STORAGE,
     hostRuntime: liveHostRuntime,
-    v9AdjudicatorTransportOf: () => () =>
-      Promise.reject(new Error('test seam: no adjudicator egress bound')),
     browser: null,
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,

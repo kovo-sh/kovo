@@ -162,8 +162,6 @@ async function harness(t: TestContext, opts: HarnessOpts = {}) {
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture_web_root' },
-        v9AdjudicatorTransportOf: () => () =>
-          Promise.reject(new Error('fixture: no adjudicator egress')),
         onEvent: (kind, _message, detail) => {
           if (kind === 'v9.option7.verify_result') verdicts.push(detail)
         },

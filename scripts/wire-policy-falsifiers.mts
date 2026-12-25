@@ -27,6 +27,7 @@ import {
   PROOF_GT_REPORT_SCHEMA,
   type ProofGtVerdictKind,
 } from './lib/proof-gt-pair-accounting.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const USAGE = 'Usage: node scripts/wire-policy-falsifiers.mts [--json] [--proof-gt <report.json>]'
 const SCHEMA = 'wire_policy_falsifiers_v1'

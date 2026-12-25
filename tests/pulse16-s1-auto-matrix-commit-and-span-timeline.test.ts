@@ -124,7 +124,6 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
       requirementBasis: 'executable_production_code',
       citedSpans: [],
       probe,
-      postRunExchanges: [],
     })
     assert.ok(message.includes('"path": "/api/records/7"') && message.includes('"status": 404'))
     assert.ok(message.includes('totalCount'))

@@ -205,15 +205,6 @@ export type RuntimeRoundCaller =
       readonly workerId: string
       readonly refusedWrites: RefusedWriteSink
     }
-  /**
-   * The Tier 2 Defense-Attorney's read-only explore round after every worker settled (`post-worker-adjudicator.ts`):
-   * the seam send refuses every method but `GET` / `HEAD` before the wire; `signal` is the attorney call's own.
-   */
-  | {
-      readonly kind: 'post_worker_adjudicator'
-      readonly leadId: string
-      readonly signal: AbortSignal
-    }
 
 export const RUN_SESSION_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'run_session' })
 

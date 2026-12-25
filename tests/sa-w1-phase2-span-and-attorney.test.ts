@@ -99,7 +99,6 @@ const inputOf = (scope: FactScope): SpanClaimCheckInput => ({
   requirementBasis: 'executable_production_code',
   citedSpans: [],
   probe: null,
-  postRunExchanges: [],
 })
 
 describe('span-claim prompt', () => {
@@ -117,7 +116,7 @@ describe('span-claim prompt', () => {
   })
 
   test('F-01: the source-only rules ask a sink class for the sink path, not for a guard', () => {
-    const of = (scope: FactScope) => flat(sourceReviewerSystemPromptOf({ kind: 'offline' }, scope))
+    const of = (scope: FactScope) => flat(sourceReviewerSystemPromptOf(scope))
     const guard = 'A handler without a guard is not a violation by itself'
     assert.ok(of('access_control').includes(guard))
     assert.ok(!of('not_access_control').includes(guard))
@@ -244,32 +243,29 @@ async function reviewerOver(t: TestContext, answer: Answer) {
     }),
   }
   const profile = synthProfile({ baseUrlFor: () => baseUrl } as never, 's', 'synth', 100)
-  const bound = bindPinnedRepoReviewer(
-    {
-      session: {
-        run: storage.run(runId),
-        assignment: { id: 'w-sa-w1' } as never,
-        secrets: [],
-        turnSource: 'llm',
-        graph: {
-          storage,
-          signal: brandPhase1AbortSignal(signal),
-          backend,
-          profiles: [profile],
-          runtime: liveHostRuntime,
-        },
+  const bound = bindPinnedRepoReviewer({
+    session: {
+      run: storage.run(runId),
+      assignment: { id: 'w-sa-w1' } as never,
+      secrets: [],
+      turnSource: 'llm',
+      graph: {
+        storage,
+        signal: brandPhase1AbortSignal(signal),
+        backend,
+        profiles: [profile],
+        runtime: liveHostRuntime,
       },
-      config: { kind: 'run_pool' },
-      repo,
-      leadCount: 1,
-      signal: brandPhase2AbortSignal(signal),
-      deadlineMs: Date.now() + 600_000,
-      maxWallMs: 600_000,
-      reviewerId: 'tier2-attorney',
-      sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
     },
-    { kind: 'unavailable', reason: 'engine_failed' },
-  )
+    config: { kind: 'run_pool' },
+    repo,
+    leadCount: 1,
+    signal: brandPhase2AbortSignal(signal),
+    deadlineMs: Date.now() + 600_000,
+    maxWallMs: 600_000,
+    reviewerId: 'tier2-attorney',
+    sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
+  })
   assert.ok(bound.kind === 'bound', JSON.stringify(bound))
   t.after(async () => {
     await bound.close()
@@ -280,25 +276,23 @@ async function reviewerOver(t: TestContext, answer: Answer) {
     env[Symbol.dispose]()
   })
   const review = async () =>
-    (
-      await bound.review<'verdict' | 'unfinished'>(
-        {
-          leadId: 'lead-1',
-          system: 'Review the source.',
-          caseFile: 'One case.',
-          verdictTool: {
-            name: 'submit_verdict',
-            description: 'Submit.',
-            parameters: { type: 'object', properties: {} },
-          },
+    await bound.review<'verdict' | 'unfinished'>(
+      {
+        leadId: 'lead-1',
+        system: 'Review the source.',
+        caseFile: 'One case.',
+        verdictTool: {
+          name: 'submit_verdict',
+          description: 'Submit.',
+          parameters: { type: 'object', properties: {} },
         },
-        {
-          submit: () => ({ kind: 'accepted', end: 'verdict' }),
-          unfinished: () => 'unfinished',
-        },
-        signal,
-      )
-    ).end
+      },
+      {
+        submit: () => ({ kind: 'accepted', end: 'verdict' }),
+        unfinished: () => 'unfinished',
+      },
+      signal,
+    )
   return { bodies, review, spanCheck: () => bound.spanClaimsOf(judgedSpanClaimMessagesOf), signal }
 }
 

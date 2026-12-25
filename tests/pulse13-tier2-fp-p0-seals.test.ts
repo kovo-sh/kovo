@@ -138,7 +138,6 @@ async function passOf(
     snapshotOf: () => snapshot,
     observedDenialsOf: () => observedDenials,
     personaLabelOf: () => null,
-    network: { kind: 'offline' },
     record: () => undefined,
     attorney: {
       spanClaims,
@@ -215,7 +214,7 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
         )
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   for (const text of [
-    flat(defenseAttorneySystemPromptOf({ kind: 'offline' })),
+    flat(defenseAttorneySystemPromptOf()),
     submitVerdictTool(offerOf(OFFERED)).description,
   ])
     for (const phrase of [
@@ -302,7 +301,6 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'executedBranchData',
     'executedBranchPolicy',
     'platformGlobalAuthority',
-    'postRunExchanges',
     'probe',
     'requirementBasis',
     'restrictionBasis',

@@ -15,6 +15,7 @@ import type {
   ProtocolStateSealExchange,
   TimelineEpoch,
 } from '../evidence-view/types.ts'
+import { textMultipartOf } from './request-plane-diffs.ts'
 import type { ObservedOrAbsentBaseline } from './typed-baseline.ts'
 import { statusReading, type OutcomePolarity, type StatusReading } from './typed-outcome.ts'
 
@@ -204,7 +205,7 @@ export interface ArmsView<X extends ProtocolStateSealExchange> {
   readonly precedes: (a: X | null | undefined, b: X | null | undefined) => boolean
   /** `x` provably ran wholly before `open` or wholly after `close` (`overlapping` / `unplaced` = inside). */
   readonly outside: (x: X | null | undefined, open: X, close: X) => boolean
-  /** Decoded request body (`undefined` = none sent): raw JSON text, else a urlencoded form; never the record. */
+  /** Decoded request body (`undefined` = none sent): raw JSON text, else a urlencoded / multipart form; never the record. */
   readonly requestPayload: (x: X | null | undefined) => unknown
   /** QA-03AAD72E4: `absent` (unrecorded, cut, lossy, contradicted, unsealable) is never an observed empty body. */
   readonly response: (x: X | null | undefined) => ObservedOrAbsentBaseline<SealedResponse>
@@ -212,12 +213,31 @@ export interface ArmsView<X extends ProtocolStateSealExchange> {
   readonly policy: ArmsPolicy<X>
 }
 
-/** The single `Content-Type` of a sealed request is a urlencoded form (a repeated or unrecorded header is not). */
-function isFormBody(view: EvidenceView, r: AttestedExchangeRef): boolean {
+/**
+ * The form fields of a sealed non-JSON request body under its single `Content-Type` (repeated or unrecorded: none):
+ * urlencoded, or a text-only multipart envelope of that header's own boundary ({@link textMultipartOf}). A repeated
+ * field name is two readings, and a `__proto__` field stays data.
+ */
+function formPayload<X extends ProtocolStateSealExchange>(
+  view: EvidenceView,
+  r: AttestedExchangeRef,
+  text: string,
+  policy: ArmsPolicy<X>,
+): unknown {
   const ct = view.wireHeaders(r, 'request', 'content-type')
-  if ('kind' in ct || ct.length !== 1) return false
-  const media = view.read(ct[0]!).split(';')[0]!.trim().toLowerCase()
-  return media === 'application/x-www-form-urlencoded'
+  if ('kind' in ct || ct.length !== 1) return UNOBSERVED
+  const type = view.read(ct[0]!)
+  if (type.split(';')[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded')
+    return policy.formFields(text)
+  const form = textMultipartOf(type, text)
+  if (form === null) return UNOBSERVED
+  const fields: Record<string, string> = {}
+  for (const { name, value } of form.parts) {
+    if (Object.hasOwn(fields, name)) return UNOBSERVED
+    const own = { value, enumerable: true, writable: true, configurable: true }
+    Object.defineProperty(fields, name, own)
+  }
+  return fields
 }
 
 /** The single `Content-Type` of a sealed response is `text/html` (a repeated, comma-folded, non-HTML or unrecorded header is not). */
@@ -275,8 +295,7 @@ export function sealArms<X extends ProtocolStateSealExchange>(
     const walk = view.walkPayload(r, 'request', null)
     if (walk.kind !== 'unwalked') return policy.decodeJson(text)
     // R3-05: a repeated form key is two readings, like a repeated JSON key.
-    if (walk.fact.suffix !== 'json_malformed' || !isFormBody(view, r)) return UNOBSERVED
-    return policy.formFields(text)
+    return walk.fact.suffix === 'json_malformed' ? formPayload(view, r, text, policy) : UNOBSERVED
   }
   const response = (x: X | null | undefined): ObservedOrAbsentBaseline<SealedResponse> => {
     const r = ref(x)

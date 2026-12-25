@@ -172,7 +172,6 @@ async function passOf(
     snapshotOf: l => (l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null)),
     observedDenialsOf: () => denials,
     personaLabelOf: () => null,
-    network: { kind: 'offline' },
     record: l => void recorded.push(l.id),
     attorney: {
       spanClaims: { kind: 'unwired', reason: 'offline_replay' },

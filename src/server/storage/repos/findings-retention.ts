@@ -20,7 +20,6 @@ import {
 } from '../../core/dedup/finding-codec.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../../redact.ts'
 import type { BlobRef, RunId } from '../../../shared/brands.ts'
-import { POST_RUN_SEALED_EVENT } from '../../core/ports/post-worker-adjudicator.ts'
 import { mintScopedArtifactPath } from '../../core/fs/scoped-path.ts'
 import { parseBlobRef, parseRunId } from '../../core/ids/custody-ids.ts'
 import * as tables from '../schema.ts'
@@ -45,6 +44,9 @@ import {
   type FactFilter,
   type PruneExchangesWithProtectionOptions,
 } from './findings-queries.ts'
+
+/** The run event a retired live reviewer sealed its requests under; stores written before its removal still hold it. */
+const POST_RUN_SEALED_EVENT = 'policy.tier2_judged.post_run_sealed'
 
 export abstract class FindingsRetentionRepository extends FindingsQueriesRepository {
   /**
@@ -535,9 +537,11 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
   /**
    * P2 Fix 2a: run-level host-witnessed exchanges (alias-witness columns only; body length, never the body). `id` is
    * the persisted exchange identity (the explore lead intake's probe id). Rows come in broker record order across every
-   * origin, whichever index the query planner picks.
+   * origin, whichever index the query planner picks. `forkId` is the universe the exchange ran against (`null`: unattested).
    */
-  listRunBrokerOriginRows(runId: string): (BrokerExchangeOriginLike & { readonly id: string })[] {
+  listRunBrokerOriginRows(
+    runId: string,
+  ): (BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null })[] {
     this.assertTenantRun(runId)
     this.session.flushNow()
     const x = tables.brokerExchanges
@@ -545,6 +549,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
     return this.session.db
       .select({
         id: x.id,
+        forkId: x.forkId,
         origin: x.origin,
         finalOrigin: x.finalOrigin,
         redirectOrigins: x.redirectOrigins,
@@ -564,7 +569,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
       .filter(row => !postRun.has(row.id))
   }
 
-  /** The exchanges the Tier 2 attorney sent after a scan of this run ended (`POST_RUN_SEALED_EVENT`). */
+  /** The exchanges a retired live reviewer sent after a scan of this run ended (`POST_RUN_SEALED_EVENT`). */
   private postRunExchangeIds(runId: string): ReadonlySet<unknown> {
     const sealed = this.session.db
       .select({ detail: tables.events.detail })

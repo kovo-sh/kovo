@@ -36,12 +36,7 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
 
   listBoardMembers(runId: string): BoardMemberRow[] {
     this.assertTenantRun(runId)
-    return this.session.db
-      .select()
-      .from(tables.boardMembers)
-      .where(eq(tables.boardMembers.runId, runId))
-      .orderBy(asc(tables.boardMembers.createdAt), asc(tables.boardMembers.handle))
-      .all()
+    return this.runLists.boardMembers().all({ runId })
   }
 
   upsertBoardMember(

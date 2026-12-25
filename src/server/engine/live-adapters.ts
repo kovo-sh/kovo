@@ -5,9 +5,9 @@
  */
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
+import { CANONICAL_UNIVERSE } from '../core/ids/exchange-universe.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
-import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import { type NamedSecret, redact } from '../redact.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
 import {
@@ -76,7 +76,6 @@ import {
   createV9BrokerWebSocketTransport,
   executeV9BrokerWebSocket,
   toBrokerRequest,
-  type RunDeadline,
   type V9CsrfMode,
   type V9EgressCtx,
   type V9EngineHttpRequest,
@@ -84,7 +83,6 @@ import {
   type V9WebSocketRequest,
   type V9WebSocketTransport,
 } from './live-egress.ts'
-import { createV9AdjudicatorTransport } from './live-adjudicator-egress.ts'
 import { createV9TurnDriver } from './live-turn-driver.ts'
 import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -294,11 +292,6 @@ export function buildV9LiveSeam(
     deadlineMs: { atMs: () => horizon.deadlineMs, settleGraceMs: runSettleGraceMs(maxDurationMs) },
   }
   const v9Transport = createV9BrokerTransport(egress)
-  // The Tier 2 adjudicator's own run limit and read scope; budget, breaker and fact log stay the scan's.
-  const v9AdjudicatorTransportOf: V9Option7ExecutionSeam['v9AdjudicatorTransportOf'] = (
-    deadline,
-    signal,
-  ) => createV9AdjudicatorTransport(egress, deadlineMs, deadline, signal)
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
   // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
   const workerShellPool: WorkerShellPool | null = host.backend
@@ -328,15 +321,12 @@ export function buildV9LiveSeam(
         assignmentId: assignment.id,
         exchange,
         secrets,
-        attribution: { workerId: assignment.id },
+        // No fork dial reroutes a rendered visit: the browser always drives the live target.
+        attribution: { workerId: assignment.id, forkId: CANONICAL_UNIVERSE },
       }).id,
   })
 
-  const finalizeRun = (
-    result: Option7RunResult | null,
-    failure: SeamRunFailure | null,
-    adjudicator: PostWorkerAdjudicator,
-  ): void => {
+  const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
     const failedError = failure?.error,
       turns = result?.turnsExecuted ?? 0,
       reason = metrics.terminationReason
@@ -384,7 +374,6 @@ export function buildV9LiveSeam(
         completed: !failedError && reason === 'completed',
         terminationReason: failedError ? 'failed' : reason,
       },
-      adjudicator,
     })
   }
 
@@ -393,7 +382,6 @@ export function buildV9LiveSeam(
     storage: host.storage,
     hostRuntime: host.runtime,
     v9Transport,
-    v9AdjudicatorTransportOf,
     v9Llm,
     v9WebSocketTransport,
     v9TargetLogs: sessionTargetLogs(session), // `kovo.targetLogs`: the shared LabRunner's sanitized reader
@@ -471,16 +459,12 @@ export function buildV9LiveSeam(
         /* ignore */
       }
     },
-    onComplete: (result, adjudicator) => finalizeRun(result, null, adjudicator),
+    onComplete: result => finalizeRun(result, null),
     onError: err =>
-      finalizeRun(
-        null,
-        {
-          error: err instanceof Error ? err.message : String(err),
-          settlement: swarmRunFailureSettlement(err),
-        },
-        { kind: 'unavailable', reason: 'engine_failed' },
-      ),
+      finalizeRun(null, {
+        error: err instanceof Error ? err.message : String(err),
+        settlement: swarmRunFailureSettlement(err),
+      }),
   }
 }
 

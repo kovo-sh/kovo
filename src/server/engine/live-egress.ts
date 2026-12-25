@@ -33,6 +33,7 @@ import {
 } from '../boundary/transport/broker-response-custody.ts'
 import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-text.ts'
 import { personaRoutingHeaders } from '../boundary/custody/vault-secret-needles.ts'
+import { exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import { asRawCallerHeaders, asScrubbedOutboundHeaders } from '../core/http/header-planes.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
@@ -506,7 +507,10 @@ function recordV9Exchange(
     secrets,
     requestedPersona: req.principalId,
     // The hop's per-worker broker assignment (`toBrokerRequest`): concurrent swarm workers never share one `worker_id`.
-    attribution: { workerId: sent.assignmentId },
+    attribution: {
+      workerId: sent.assignmentId,
+      forkId: exchangeUniverseIdOf(egressUniverseOf(req.forkDial)),
+    },
   })
   host.trace.count('swarm.exchange.host_id_passthrough')
   host.storage.noteEndpointProbe({

@@ -78,7 +78,7 @@ export interface Family {
   readonly provers?: number
   /** What the reviewer argues against the guard line. */
   readonly violation: string
-  /** The reviewer's own live read before it opens the source (`null`: none). */
+  /** A live read the offline reviewer tries before it opens the source (`null`: none). */
   readonly reviewRead: string | null
 }
 

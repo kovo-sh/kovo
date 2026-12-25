@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import ts from 'typescript-v6'
 import { unwrapParentheses } from '../lib/ts-unwrap-expression.mts'
+import '../lib/script-beacon.mts' // [stale-watch]
 
 const TAG = 'fix-exact-optional-properties'
 /** TS2375 (assignment), TS2379 (argument), TS2412 (property write) under `exactOptionalPropertyTypes`. */

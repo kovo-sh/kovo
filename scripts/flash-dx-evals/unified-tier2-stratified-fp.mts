@@ -337,7 +337,7 @@ export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
   const arm = ARMS[armId]
   return {
     leadId: `${c.key}.${armId}`,
-    system: arm.systemOf(defenseAttorneySystemPromptOf({ kind: 'offline' })),
+    system: arm.systemOf(defenseAttorneySystemPromptOf()),
     caseFile: c.caseFile,
     verdictTool: arm.toolOf(submitVerdictTool(c.offer)),
     ...c.offer,
@@ -382,7 +382,7 @@ async function runTrial(
     reply: DefenseAttorneyReply | null = null,
   ): Trial => ({ key: c.key, arm: armId, outcome, detail, reply })
   const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
-  const { end: ended } = await reviewer.review<ConversationEnd>(
+  const ended = await reviewer.review<ConversationEnd>(
     brief,
     {
       submit: (turnToolCalls, raw) => {
@@ -438,7 +438,6 @@ async function runTrial(
         text: maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, span),
       })),
       probe: c.probe,
-      postRunExchanges: [], // an offline reviewer sends none
     },
     signal,
   )
@@ -728,7 +727,6 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
         ...parse.reply,
         citedSpans: [],
         probe: c.probe,
-        postRunExchanges: [],
       })
     }
   const sizeOf = (s: StratumId) => {
@@ -841,20 +839,17 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
       for (const c of opts.cases) {
         if (bound.has(appKey(c))) continue
         const repo = await stageAppRepo(c.item.app, work, c.root)
-        const reviewer = bindPinnedRepoReviewer(
-          {
-            session,
-            config: readTier2AttorneyConfig(),
-            repo,
-            leadCount: opts.concurrency,
-            signal: wall.signal,
-            deadlineMs: wall.deadlineMs,
-            maxWallMs: opts.wallMs,
-            reviewerId: 'stratified-fp',
-            sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',
-          },
-          { kind: 'unavailable', reason: 'session_disposed' },
-        )
+        const reviewer = bindPinnedRepoReviewer({
+          session,
+          config: readTier2AttorneyConfig(),
+          repo,
+          leadCount: opts.concurrency,
+          signal: wall.signal,
+          deadlineMs: wall.deadlineMs,
+          maxWallMs: opts.wallMs,
+          reviewerId: 'stratified-fp',
+          sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',
+        })
         if (reviewer.kind === 'unavailable')
           throw new Error(`the reviewer cannot be bound: ${reviewer.reason}`)
         bound.set(appKey(c), { reviewer, repo })
@@ -950,7 +945,7 @@ const evalSpec = {
     return {
       id,
       label: id === 'basis_enum' ? 'production verdict facts' : `no ${BASIS} enum`,
-      systemPrompt: ARMS[id].systemOf(defenseAttorneySystemPromptOf({ kind: 'offline' })),
+      systemPrompt: ARMS[id].systemOf(defenseAttorneySystemPromptOf()),
       promptCard: [
         PROBE_NOTE,
         `submit_verdict: ${tool.description}`,

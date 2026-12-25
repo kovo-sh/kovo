@@ -17,6 +17,7 @@
  */
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import {
   canonicalLeadOperationKey,
   splitLeadOperationKey,
@@ -150,12 +151,16 @@ export interface AuthorityRow {
   readonly pathAndQuery: string
   readonly personaHandle?: string | null
   readonly status: number | null
+  /** The universe the exchange ran against (`core/ids/exchange-universe.ts`); `null`: unattested. */
+  readonly forkId: string | null
 }
 
 /** One persona's same request answered differently across a served write of the run. */
 export interface AuthorityFlip {
   readonly persona: string
   readonly origin: string
+  /** The one universe whose timeline flipped. */
+  readonly forkId: string
   readonly path: string
   /** `resource_family`: a `403` / `2xx` flip, a policy line that moved; `exact_target`: a `404 -> 2xx`. */
   readonly reach: 'resource_family' | 'exact_target'
@@ -186,18 +191,60 @@ function inFlippedFamily(flipped: string, path: string): boolean {
  * write of the run between the two. A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
  * opens nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write
  * speaks only for that persona on that target; `2xx -> 404` is an ordinary delete.
+ *
+ * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
+ * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
+ * target does later can reach it. A row of no attested universe may belong to any, so it joins every timeline (fail
+ * closed). Within one universe a write counts whatever origin served it: the origins share one state plane.
  */
 export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly AuthorityFlip[] {
-  const flips: AuthorityFlip[] = []
-  const last = new Map<string, { readonly status: number; readonly writes: number }>()
-  let writes = 0
-  for (const { origin, method, pathAndQuery, personaHandle, status } of rows) {
-    if (status === null) continue
+  const live = new AuthorityTimeline(CANONICAL_UNIVERSE, new Map(), 0, [])
+  const timelines = new Map([[CANONICAL_UNIVERSE, live]])
+  for (const row of rows) {
+    if (row.forkId === null) {
+      for (const timeline of timelines.values()) timeline.observe(row)
+      continue
+    }
+    let timeline = timelines.get(row.forkId)
+    if (timeline === undefined) {
+      timeline = live.copyFor(row.forkId)
+      timelines.set(row.forkId, timeline)
+    }
+    timeline.observe(row)
+  }
+  return [...timelines.values()].flatMap(t => t.flips)
+}
+
+/** One universe's answers so far: each persona's last answer per request, and the served writes before it. */
+class AuthorityTimeline {
+  readonly flips: AuthorityFlip[]
+  private readonly forkId: string
+  private readonly last: Map<string, { readonly status: number; readonly writes: number }>
+  private writes: number
+
+  constructor(
+    forkId: string,
+    last: ReadonlyMap<string, { readonly status: number; readonly writes: number }>,
+    writes: number,
+    flips: readonly AuthorityFlip[],
+  ) {
+    this.forkId = forkId
+    this.last = new Map(last)
+    this.writes = writes
+    this.flips = flips.map(flip => ({ ...flip, forkId }))
+  }
+
+  copyFor(forkId: string): AuthorityTimeline {
+    return new AuthorityTimeline(forkId, this.last, this.writes, this.flips)
+  }
+
+  observe({ origin, method, pathAndQuery, personaHandle, status }: AuthorityRow): void {
+    if (status === null) return
     const served = status >= 200 && status <= 299
     if (personaHandle && (served || status === 403 || status === 404)) {
       const key = JSON.stringify([personaHandle, origin, method.toUpperCase(), pathAndQuery])
-      const prior = last.get(key)
-      if (prior !== undefined && writes > prior.writes) {
+      const prior = this.last.get(key)
+      if (prior !== undefined && this.writes > prior.writes) {
         const wasServed = prior.status !== 403 && prior.status !== 404
         const lineMoved = (prior.status === 403 && served) || (wasServed && status === 403)
         if (lineMoved || (!wasServed && served)) {
@@ -206,14 +253,15 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
             `${method.toUpperCase()} ${path} answered one persona ${prior.status}, then ${status}, ` +
             'across a served write'
           const reach = lineMoved ? 'resource_family' : 'exact_target'
-          flips.push({ persona: personaHandle, origin, path, reach, event })
+          const { forkId } = this
+          this.flips.push({ persona: personaHandle, origin, forkId, path, reach, event })
         }
       }
-      last.set(key, { status, writes: writes + (served && !isSafeMethod(method) ? 1 : 0) })
+      const ownWrite = served && !isSafeMethod(method) ? 1 : 0
+      this.last.set(key, { status, writes: this.writes + ownWrite })
     }
-    if ((served || (status >= 300 && status <= 399)) && !isSafeMethod(method)) writes += 1
+    if ((served || (status >= 300 && status <= 399)) && !isSafeMethod(method)) this.writes += 1
   }
-  return flips
 }
 
 /**
@@ -232,6 +280,37 @@ export const flipReaching = (
         (flip.reach === 'exact_target' ? f.path === flip.path : inFlippedFamily(flip.path, f.path)),
     ),
   )
+
+/** What the run's authority flips say about one capsule. */
+export type AuthorityFlipReach =
+  | { readonly kind: 'flipped'; readonly flip: AuthorityFlip }
+  /** Only a reading blind to universes finds a flip: the capsule's own universe saw none. */
+  | { readonly kind: 'other_universe' }
+  | { readonly kind: 'none' }
+
+/**
+ * Reads the run's flips for the `facts` a capsule rests on. When they all ran against ONE attested universe, only that
+ * universe's flips count. Facts of several universes compare answers of different states, and an unattested one may be of
+ * any, so those take every universe's flips and the run read as one timeline (fail closed).
+ */
+export function authorityFlipReader(
+  rows: readonly (AuthorityRow & { readonly id: string })[],
+): (facts: readonly KisFact[]) => AuthorityFlipReach {
+  const forkIdOf = new Map(rows.map(r => [r.id, r.forkId]))
+  const flips = authorityFlipsOf(rows)
+  const pooled = [...authorityFlipsOf(rows.map(r => ({ ...r, forkId: null }))), ...flips]
+  return facts => {
+    const universes = new Set(facts.map(f => forkIdOf.get(f.exchangeId) ?? null))
+    const [universe = null] = universes
+    const isolated = universes.size === 1 && universe !== null
+    const own = isolated ? flips.filter(flip => flip.forkId === universe) : pooled
+    const flip = flipReaching(own, facts)
+    if (flip !== undefined) return { kind: 'flipped', flip }
+    return isolated && flipReaching(pooled, facts) !== undefined
+      ? { kind: 'other_universe' }
+      : { kind: 'none' }
+  }
+}
 
 /** The capsule marked with the run flip that reaches it; the verdict text carries the flip's raw answers. */
 export const withAuthorityFlip = (
@@ -353,7 +432,7 @@ function windowGrantTouches(grant: KisFact, explore: KernelInputSnapshotV1): boo
  * of reach only when the host sent it after EVERY cited read completed (the served probe and each peer denial: a role
  * change between the two would fake the restriction), by stamps the attempt itself sealed for all of them; completion
  * order alone never proves it. The origin or a lab fork never does either: the host attests one shared state plane
- * (`core/ids/state-plane.ts`) and seals no fork on an exchange. A `window_grants` taint (no kernel veto) also stays
+ * (`core/ids/state-plane.ts`), and a capsule seals no fork on its exchanges. A `window_grants` taint (no kernel veto) also stays
  * out of reach of a read none of its grants touches (`windowGrantTouches`).
  */
 export function authorityTaintReaches(

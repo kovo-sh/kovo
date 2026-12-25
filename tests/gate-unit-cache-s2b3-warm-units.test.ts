@@ -1,13 +1,14 @@
 /**
  * GATE-CACHE S2b-3 guards (`scripts/lib/fast-test-warm-units.mts`, `scripts/lib/gate-unit-cache.mts`):
- *   - a warm-pool test file is a real traced shadow unit of its runner process: real `cpu_ms`, the process's inherited
- *     cumulative read set (a later file's entry holds the earlier file's reads), keyed by the ordered prior files (the
- *     same order re-hits, another order misses), and the process recycled after a unit that tainted it;
+ *   - a warm-pool test file is a real traced shadow unit of its runner process: real `cpu_ms`, its own reads only, a key
+ *     free of the files run before it, a PASS recorded only as its process's first file (a later file's verdict may rest
+ *     on leaked state), and the process recycled after a unit that tainted it;
  *   - a runner-owned temp root reached through its `/dev/shm` realpath is the unit's own, while any other `/dev/shm`
  *     path still taints `outside_tree`.
  * The warm fixtures live under this checkout's ignored `.kovo/` (the traced root is the real tree the driver loads).
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -46,16 +47,27 @@ const FILES: Record<string, string> = {
   'a.txt': 'a',
   'd.test.mjs': `import { test } from 'node:test'\nimport { readFileSync } from 'node:fs'\ntest('d', () => readFileSync(new URL('./d.txt', import.meta.url)))\n`,
   'd.txt': 'd',
+  'state.mjs': `export const state = { leaked: false }\n`,
+  'leak.test.mjs': `import { test } from 'node:test'\nimport { state } from './state.mjs'\ntest('leak', () => { state.leaked = true })\n`,
+  'needs.test.mjs': `import assert from 'node:assert'\nimport { test } from 'node:test'\nimport { state } from './state.mjs'\ntest('needs', () => assert.equal(state.leaked, true))\n`,
+  'clean.test.mjs': `import assert from 'node:assert'\nimport { test } from 'node:test'\nimport { state } from './state.mjs'\ntest('clean', () => assert.equal(state.leaked, false))\n`,
 }
 for (const [name, text] of Object.entries(FILES)) writeFileSync(join(fixtures, name), text)
 
-async function warmRun(cache: string, order: readonly string[]) {
+async function warmRun(
+  cache: string,
+  order: readonly string[],
+  o: { readonly fails: readonly string[]; readonly mode: 'shadow' | 'enforce' } = {
+    fails: [],
+    mode: 'shadow',
+  },
+) {
   const lines: string[] = []
   const session = openGateUnitSession({
     lane: 'test',
     root: REPO,
     jobs: 1,
-    env: { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: cache, KOVO_TMPDIR: scratch },
+    env: { KOVO_GATE_UNIT_CACHE: o.mode, KOVO_CACHE_DIR: cache, KOVO_TMPDIR: scratch },
     log: l => lines.push(l),
   })
   assert.ok(session)
@@ -83,15 +95,29 @@ async function warmRun(cache: string, order: readonly string[]) {
           pass: w => w.kind === 'completed' && w.ok,
         },
       })
-      assert.equal(r.kind, 'ran', 'a shadow warm unit always runs')
-      const { workerId, warm } = r as Extract<typeof r, { kind: 'ran' }>
-      assert.equal(warm.kind === 'completed' && warm.ok, true, JSON.stringify(warm))
+      const { workerId, warm } = r
+      assert.ok(warm.kind === 'completed', JSON.stringify(warm))
+      assert.equal(warm.ok, !o.fails.includes(f), JSON.stringify(warm))
       workers.push(workerId)
     }
-    return { lines, workers, recycles: pool.telemetry['fast_tests.worker_recycles'] }
+    const report = session.summary().split('\n')[1] ?? ''
+    assert.match(report, /^GATE_UNIT_SHADOW_WARM \{/)
+    const warm = JSON.parse(report.slice(report.indexOf('{'))) as WarmReport
+    return { lines, warm, workers, recycles: pool.telemetry['fast_tests.worker_recycles'] }
   } finally {
     await pool.close()
   }
+}
+
+interface WarmReport {
+  readonly lookups: number
+  readonly would_hits: number
+  readonly would_hit_cpu_ms: number
+  readonly refused: Readonly<Record<string, { readonly units: number; readonly cpu_ms: number }>>
+  readonly record_refused: {
+    readonly process_state_inherited: { readonly units: number; readonly cpu_ms: number }
+  }
+  readonly disagreements: readonly { readonly unit: string; readonly why: string }[]
 }
 
 const unitLines = (lines: readonly string[]) =>
@@ -103,7 +129,7 @@ const storeEntries = (cache: string): UnitEntry[] => {
     .map(f => JSON.parse(readFileSync(join(dir, f), 'utf8')) as UnitEntry)
 }
 
-test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, recycle after a tainted unit', async () => {
+test('warm-pool file units: real cpu_ms, order-free key, first-file-only record, recycle after a tainted unit', async () => {
   const cache = join(scratch, 'cache')
   const first = await warmRun(cache, ['a.test.mjs', 'b.test.mjs'])
   const units = unitLines(first.lines)
@@ -120,29 +146,30 @@ test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, rec
     [first.workers[0], first.workers[0]],
     'one warm process ran both files',
   )
-  // b ran after a on the same process: its entry holds a's reads (the inherited cumulative read set).
-  const aTxt = relative(REPO, join(fixtures, 'a.txt'))
-  const entries = storeEntries(cache)
-  assert.equal(entries.length, 2)
-  const bEntry = entries.find(e => e.unit.endsWith('b.test.mjs'))!
-  assert.ok(
-    bEntry.reads.some(r => 'path' in r && r.path === aTxt),
-    'b inherits a.txt',
-  )
+  // b ran after a on the same process: its PASS may rest on a's leftovers, so only a's is stored.
+  const storedUnits = () => storeEntries(cache).map(e => e.unit.split('/').at(-1))
+  assert.deepEqual(storedUnits(), ['a.test.mjs'])
+  assert.equal(first.warm.record_refused.process_state_inherited.units, 1)
+  assert.equal(first.warm.refused.no_entry?.units, 2)
 
-  // The same order on a fresh process re-hits both (each falsified clean); b first is another key.
-  const again = await warmRun(cache, ['a.test.mjs', 'b.test.mjs'])
+  // Another order: b opens a process and is recorded; a hits whatever ran before it, and its real run agrees.
+  const swapped = await warmRun(cache, ['b.test.mjs', 'a.test.mjs'])
+  const would = (lines: readonly string[]) => unitLines(lines).map(l => / would=(\w+)/.exec(l)![1])
+  assert.deepEqual(would(swapped.lines), ['miss', 'hit'], swapped.lines.join('\n'))
+  assert.deepEqual(storedUnits().sort(), ['a.test.mjs', 'b.test.mjs'])
+  // An entry holds its own file's reads only.
+  const aTxt = relative(REPO, join(fixtures, 'a.txt'))
+  const readers = storeEntries(cache).filter(e => e.reads.some(r => 'path' in r && r.path === aTxt))
   assert.deepEqual(
-    unitLines(again.lines).map(l => / would=(\w+)/.exec(l)![1]),
-    ['hit', 'hit'],
-    again.lines.join('\n'),
+    readers.map(e => e.unit.split('/').at(-1)),
+    ['a.test.mjs'],
   )
-  assert.ok(
-    !again.lines.some(l => l.startsWith('GATE_UNIT_SHADOW_TRACE_DIVERGENCE')),
-    again.lines.join('\n'),
-  )
-  const swapped = await warmRun(cache, ['b.test.mjs'])
-  assert.match(unitLines(swapped.lines)[0]!, / would=miss reason=no_entry /)
+  const again = await warmRun(cache, ['a.test.mjs', 'b.test.mjs'])
+  assert.deepEqual(would(again.lines), ['hit', 'hit'], again.lines.join('\n'))
+  assert.equal(again.warm.lookups, 2)
+  assert.equal(again.warm.would_hits, 2)
+  assert.ok(again.warm.would_hit_cpu_ms > 0)
+  assert.deepEqual(again.warm.disagreements, [])
 
   // c taints its process: it is retired, so b after it runs clean on a fresh one.
   const tainted = await warmRun(join(scratch, 'cache-taint'), [
@@ -155,6 +182,86 @@ test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, rec
   assert.match(t[2]!, / would=miss reason=no_entry /)
   assert.equal(tainted.recycles, 1)
   assert.notEqual(tainted.workers[2], tainted.workers[1])
+})
+
+test('leaked process state: a PASS that rests on an earlier file is never stored; one it breaks is flagged unsound', async () => {
+  const cache = join(scratch, 'cache-leak')
+  // `needs` passes only because `leak` ran first, through a module instance both share: no traced read shows it.
+  const leaked = await warmRun(cache, ['leak.test.mjs', 'needs.test.mjs'])
+  assert.equal(leaked.workers[0], leaked.workers[1], 'one warm process ran both files')
+  assert.deepEqual(
+    storeEntries(cache).map(e => e.unit.split('/').at(-1)),
+    ['leak.test.mjs'],
+  )
+  const alone = await warmRun(cache, ['needs.test.mjs'], {
+    fails: ['needs.test.mjs'],
+    mode: 'shadow',
+  })
+  assert.match(unitLines(alone.lines)[0]!, / would=miss reason=no_entry /)
+  assert.deepEqual(alone.warm.disagreements, [])
+
+  // The other direction: `clean` is recorded from a fresh process, then `leak` breaks its real run.
+  await warmRun(cache, ['clean.test.mjs'])
+  const broken = await warmRun(cache, ['leak.test.mjs', 'clean.test.mjs'], {
+    fails: ['clean.test.mjs'],
+    mode: 'shadow',
+  })
+  assert.match(unitLines(broken.lines)[1]!, / would=hit /)
+  assert.equal(
+    broken.lines.filter(l => l.startsWith('GATE_UNIT_SHADOW_UNSOUND')).length,
+    1,
+    broken.lines.join('\n'),
+  )
+  // (The failing assertion's own formatting may read more env: further rows of the same unit.)
+  assert.deepEqual(broken.warm.disagreements[0], {
+    unit: `test:${relative(REPO, join(fixtures, 'clean.test.mjs'))}`,
+    why: 'failed',
+  })
+})
+
+test('enforce never skips a warm unit, a coordinator-seeded hit included', async () => {
+  const cache = join(scratch, 'cache-enforce')
+  await warmRun(cache, ['a.test.mjs'])
+  const [entry] = storeEntries(cache)
+  assert.ok(entry)
+  const store = join(cache, 'gate-unit-cache')
+  rmSync(join(store, `${entry.key}.json`))
+  const producer = { ...entry.producer, kind: 'dispatched', runId: 'run-1', role: 'merge' }
+  mkdirSync(join(store, entry.index))
+  writeFileSync(
+    join(store, entry.index, `${'d'.repeat(64)}.json`),
+    JSON.stringify({ body: { ...entry, producer }, mac: 'e'.repeat(64) }),
+  )
+  const run = await warmRun(cache, ['a.test.mjs'], { fails: [], mode: 'enforce' })
+  assert.equal(run.workers.length, 1, 'the file ran')
+  assert.match(unitLines(run.lines)[0]!, / would=hit /, run.lines.join('\n'))
+  assert.ok(!run.lines.some(l => l.startsWith('GATE_UNIT ')), run.lines.join('\n'))
+})
+
+test('real process: run-fast-tests.sh runs a warm file and prints the warm shadow report', () => {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const k of Object.keys(env)) if (k.startsWith('KOVO_GATE_UNIT_')) delete env[k]
+  const file = 'tests/swarm-shared.test.ts'
+  const argv = ['scripts/run-fast-tests.sh', '--suites-only', '--json']
+  const r = spawnSync('bash', [...argv, '--quarantine', 'tests/QUARANTINE.json', '--file', file], {
+    cwd: REPO,
+    encoding: 'utf8',
+    env: {
+      ...env,
+      KOVO_CACHE_DIR: join(scratch, 'runner-cache'),
+      KOVO_DATA_DIR: join(scratch, 'runner-data'),
+      KOVO_FAST_TEST_COMPILE_CACHE: '0',
+      KOVO_FAST_TEST_TIMINGS: '0',
+      KOVO_GATE_UNIT_CACHE: 'shadow',
+    },
+  })
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+  const { files } = JSON.parse(r.stdout) as { files: { file: string; mode: string }[] }
+  assert.deepEqual(
+    files.map(f => [f.file, f.mode]),
+    [[file, 'warm']],
+  )
+  assert.match(r.stderr, /^GATE_UNIT_SHADOW_WARM \{"lookups":1,"would_hits":0,/m)
 })
 
 test('a tainting FIRST unit recycles its clean-boot process: the next file is recorded, re-hits, misses on a changed read', async () => {

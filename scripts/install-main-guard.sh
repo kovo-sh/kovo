@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# @keep-rare: installs the local main-ref guard; needed for host setup and recovery
 # R3-01 (`plans/claude_quality_3.md` §1) — Install local main-ref guard.
 #
 # Configures `core.hooksPath=.githooks`, ensures `.githooks/reference-transaction` is executable,
@@ -17,7 +18,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,10p' "$0"
+      sed -n '3,10p' "$0"
       exit 0
       ;;
     *)
