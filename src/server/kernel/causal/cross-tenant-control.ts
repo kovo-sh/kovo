@@ -21,7 +21,9 @@
  * cross-tenant claim without a third-tenant denial has no control to discharge and rejects.
  * Tenancy of a control principal is host persona custody (`PersonaTenancy`), never a model claim.
  */
+import { setCookieAttributes, setCookieLines } from '../../core/http/html-wire-codec.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
 import { isSingleOperation } from '../support/declared-policy-binding.ts'
@@ -37,7 +39,7 @@ import {
   type ReArmedCarrier,
 } from '../support/typed-outcome.ts'
 import { isCleanWireRefusal } from '../support/clean-wire-refusal.ts'
-import { nonCredHeadersMatch } from '../support/request-credentials.ts'
+import { credentialValueAtoms, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   assessForgeryPlaneCustody,
   bodySwapCapability,
@@ -286,9 +288,76 @@ export function crossTenantWitnessArms(control: CrossTenantControl): readonly Cu
 const AUTH_SINK_TAINTS = ['set-cookie', 'authorization', 'refresh', BROKER_CUT_MARK_HEADER] as const
 
 /**
+ * Whether request `to` may carry a cookie `from`'s response minted: the same name and value, compared on the ONE plane
+ * that reads both sides. Broker custody (`wireAuthCustody`, run-scoped HMACs) decides when it sealed the mint; the
+ * recorded headers decide otherwise. A cut, malformed or masked plane, or a mint and a sender on different planes, may
+ * carry it (fail closed). An empty value hands nothing over.
+ */
+function mayCarryMintedCookie(
+  p: FactEvidenceProjection,
+  from: CustodyArm,
+  to: FactExchange,
+): boolean {
+  const wire = p.view.wireHeaders(from.ref, 'response', 'set-cookie')
+  if ('kind' in wire) return true
+  const lines = wire.flatMap(l => setCookieLines(p.view.read(l)))
+  const sent = to.wireAuthCustody?.wireCredentialAtoms ?? null
+  const mint = from.fact.wireAuthCustody
+  if (mint !== null) {
+    // Custody records every raw `Set-Cookie`: a recorded line it never saw is no whole reading.
+    if (mint.setCookieTransitions.length < lines.length) return true
+    const minted = mint.setCookieTransitions.flatMap(t => (t.kind === 'minted' ? [t] : []))
+    if (minted.length === 0) return false
+    if (sent === null) return !to.isAnonymous
+    return sent.some(a =>
+      minted.some(
+        m => m.valueHmac === a.valueHmac && (a.carrier !== 'cookie' || a.name === m.name),
+      ),
+    )
+  }
+  const minted: string[] = []
+  for (const line of lines) {
+    const cookie = setCookieAttributes(line)
+    if (cookie === null) return true
+    if (cookie.value === '') continue
+    const atoms = credentialValueAtoms([['cookie', `${cookie.name}=${cookie.value}`]])
+    if (atoms === null) return true
+    minted.push(...atoms.map(a => a.key))
+  }
+  if (minted.length === 0) return false
+  const cookies = Object.entries(to.requestHeaders).filter(
+    ([name]) => name.trim().toLowerCase() === 'cookie',
+  )
+  if (cookies.length === 0) return sent?.some(a => a.carrier === 'cookie') ?? false
+  const carried = credentialValueAtoms(cookies)
+  return carried === null || carried.some(a => a.opaque || minted.includes(a.key))
+}
+
+/**
+ * Whether a cookie `c`'s response minted may have reached a signed-in sender anywhere on the sealed run: a refusal that
+ * parks a pending share or grant in a cookie hands the object over once a principal carries it. A credential-free
+ * client that only re-sends its own anonymous session is no principal, but whatever it is minted in turn is followed.
+ */
+function mintReachesPrincipal(p: FactEvidenceProjection, c: CustodyArm): boolean {
+  const reached = new Set<FactExchange>([c.fact])
+  // A `Set` visits the members added while it is walked: the walk ends once no new sender carries a mint.
+  for (const fact of reached) {
+    const from = p.arm(fact)
+    if (from === null) return true
+    for (const to of p.facts) {
+      if (reached.has(to) || !mayCarryMintedCookie(p, from, to)) continue
+      if (!to.isAnonymous) return true
+      reached.add(to)
+    }
+  }
+  return false
+}
+
+/**
  * A credential-free decoded READ refused `401` / `403` beside a `Set-Cookie`: session middleware mints an anonymous session
  * or CSRF cookie on every response, and the refusal still withheld the object. Every other clean-refusal check holds
- * (`isCleanWireRefusal`) and the cookie plane reads whole. A refused write that mints a cookie stays uncredited.
+ * (`isCleanWireRefusal`), the cookie plane reads whole and no principal carries a minted cookie (`mintReachesPrincipal`:
+ * a refused share link may hand its grant over in one). A refused write that mints a cookie stays uncredited.
  */
 function isCookieMintingReadRefusal(p: FactEvidenceProjection, c: CustodyArm): boolean {
   const op = p.view.decodedOperation(c.ref)
@@ -296,7 +365,7 @@ function isCookieMintingReadRefusal(p: FactEvidenceProjection, c: CustodyArm): b
     op.ok &&
     op.value.isReadOperation &&
     isCleanWireRefusal(c.fact, 'client_rejection', p.view.envelope(c.ref).kind) &&
-    !('kind' in p.view.wireHeaders(c.ref, 'response', 'set-cookie'))
+    !mintReachesPrincipal(p, c)
   )
 }
 
@@ -304,10 +373,10 @@ function isCookieMintingReadRefusal(p: FactEvidenceProjection, c: CustodyArm): b
  * 4D-03: THE anonymous denial the DB read and write stages credit (never a peer control): a credential-free arm whose
  * sealed outcome is an authorization denial, cleanly. A `401` / `403` only as a clean client rejection
  * (`isCleanClientRejection`: complete single-operation REST `4xx`, no override, redirect, `Authorization` or
- * `Set-Cookie`), or on a decoded read beside a `Set-Cookie` (`isCookieMintingReadRefusal`); a login / SSO auth-sink
- * bounce (`302 /login`) only on a single-operation request with no method override, none of `AUTH_SINK_TAINTS` on its
- * response, and a complete response envelope (or none, with no declared non-zero length). A non-sink redirect, a served
- * answer, or an unsealed or foreign arm never credits.
+ * `Set-Cookie`), or on a decoded read beside a `Set-Cookie` no principal carries (`isCookieMintingReadRefusal`); a
+ * login / SSO auth-sink bounce (`302 /login`) only on a single-operation request with no method override, none of
+ * `AUTH_SINK_TAINTS` on its response, and a complete response envelope (or none, with no declared non-zero length). A
+ * non-sink redirect, a served answer, or an unsealed or foreign arm never credits.
  */
 export function isCreditedAnonDenial(p: FactEvidenceProjection, c: CustodyArm): boolean {
   if (!p.owns(c) || !c.fact.isAnonymous) return false
