@@ -62,7 +62,7 @@ Inspect soak output with a short `node -e` over `ok`, `invariantViolations`, and
 
 ## Step 3 — On-demand milestone sweep
 
-Only on explicit operator ask or post-council landing: run [dual-model-recall-audit](../dual-model-recall-audit/SKILL.md) (one `opus-cyber` false-negative hunt plus a Neon High falsifier) and a 100-seed soak (`--seeds 50` per policy).
+After an accepted recall council the drainer runs this sweep by itself ([proactive reflex #27](../room-manager/rules/proactive-reflexes.md)). Start it by hand only on explicit operator ask: run [dual-model-recall-audit](../dual-model-recall-audit/SKILL.md) (one `opus-cyber` false-negative hunt plus a Neon High falsifier) and a 100-seed soak (`--seeds 50` per policy) on a pool node (`--pool remote --mode ops`).
 
 ## Step 3b — Prosecutor pass
 
