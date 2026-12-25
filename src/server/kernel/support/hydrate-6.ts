@@ -46,7 +46,6 @@ export function resolveV8OracleFamilyOrDiagnostic(
   oracleFamily: V8OracleFamily | undefined,
   normCls: string,
   explicitInput: StrRec | undefined,
-  legacyInfer?: (input: StrRec) => V8OracleFamily | null,
 ):
   | { ok: true; family: V8OracleFamily | null; inferred: boolean }
   | { ok: false; reason: string; rejectedBy: string; missingEvidence: string[] } {
@@ -84,8 +83,6 @@ export function resolveV8OracleFamilyOrDiagnostic(
         `specify terminalImpact.oracleFamily explicitly (${validList}) and supply fields for a single family.`,
     )
   }
-  const legacy = legacyInfer?.(normIn) ?? null
-  if (legacy) return { ok: true, family: legacy, inferred: true }
   return failMissing(
     'unmapped_oracle_input',
     `did not match any v8 oracle family schema — specify terminalImpact.oracleFamily explicitly (${validList}) or remove oracleInput.`,

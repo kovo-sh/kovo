@@ -3,7 +3,6 @@ import { stepReadsState } from '../../oracle-invariants.ts'
 import {
   canonicalTenantOf,
   extractEntryTenantMarkers,
-  inferV8OracleFamilyFromInput,
   normalizeCompositeTerminalEndpoint as normRouteFam,
   serializeBodyText,
 } from '../../composite-terminal.ts'
@@ -361,12 +360,7 @@ export function buildReceiptCtx(
     rawIn,
     mintedIds,
     exOf,
-    famRes: resolveV8OracleFamilyOrDiagnostic(
-      ti.oracleFamily,
-      cls,
-      rawIn,
-      inferV8OracleFamilyFromInput,
-    ),
+    famRes: resolveV8OracleFamilyOrDiagnostic(ti.oracleFamily, cls, rawIn),
     isCross: isCrossTenantClass(cls),
     isPrivEsc: PRIV_ESC_RE.test(cls),
     contract: resolveCompositeTerminalContract(

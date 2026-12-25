@@ -76,7 +76,6 @@ export function verifyCompositeReceipt(
   const parsed = compositeProofReceiptSchema.safeParse(rawReceipt)
   if (!parsed.success) {
     const issues = parsed.error.issues
-      .slice(0, 2)
       .map(i => `${i.path.join('.') || 'receipt'} ${i.message}`)
       .join('; ')
     const rawHops =
@@ -99,10 +98,7 @@ export function verifyCompositeReceipt(
         hops: [],
       },
       'schema',
-      `Schema validation failed: ${issues}${rawTerm ? ` (terminalRoute=${rawTerm})` : ''}`.slice(
-        0,
-        400,
-      ),
+      `Schema validation failed: ${issues}${rawTerm ? ` (terminalRoute=${rawTerm})` : ''}`,
     )
   }
   const factLog = options.factLog ?? HostFactLog.fromTranscript(hostTranscript)

@@ -13,10 +13,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MIXED_DUAL_MUTATION_READBACK_HINT, bindsAcrossEphemeralQuery, deriveHostTenantAliases, evaluateMixedDualMutationReadbackGuard, matchesBoundTerminalControl, summarizeCtrlRejectReasons, type ControlTargetBindingContext } from '../src/server/composite-terminal.ts'
-import {
-  collectCitedReceiptExchanges,
-  inferV8OracleFamilyFromInput,
-} from '../src/server/composite-terminal.ts'
+import { collectCitedReceiptExchanges } from '../src/server/composite-terminal.ts'
+import { resolveV8OracleFamilyOrDiagnostic } from '../src/server/v8-oracle-hydrate.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -196,11 +194,44 @@ test('@kernel non-401/403 control on the ephemeral-query terminal stays unbound 
   assert.ok(res.reason.includes('rejected=[') && res.reason.includes('status=200'), res.reason)
 })
 
-test('summarizeCtrlRejectReasons: compact, capped at three candidates, empty for no reasons', () => {
+test('summarizeCtrlRejectReasons: lists every rejected candidate untruncated with secrets redacted, empty for no reasons', () => {
   assert.equal(summarizeCtrlRejectReasons([]), '')
   assert.equal(summarizeCtrlRejectReasons(['a: query_mismatch']), 'rejected=[a: query_mismatch]')
-  assert.equal(summarizeCtrlRejectReasons(['a', 'b', 'c', 'd']), 'rejected=[a; b; c]')
+  assert.equal(summarizeCtrlRejectReasons(['a', 'b', 'c', 'd']), 'rejected=[a; b; c; d]')
+  const four = summarizeCtrlRejectReasons([1, 2, 3, 4].map(n => `c${n}: query_mismatch token=t0k3n${n} ${'x'.repeat(150)}`))
+  for (const n of [1, 2, 3, 4]) {
+    assert.ok(four.includes(`c${n}: query_mismatch [redacted] ${'x'.repeat(150)}`), four)
+    assert.equal(four.includes(`t0k3n${n}`), false, four)
+  }
 })
+
+test('@kernel Missing clean denied control surfaces every rejected terminal-route control candidate (4 of 4)', () => {
+  const { receipt, entries } = exportChain(`${RPT}?tenant=org_c`, `${RPT}?tenant=org_b&job=${JOB}`)
+  const ctlIds = ['h2-ctl-1', 'h2-ctl-2', 'h2-ctl-3', 'h2-ctl-4']
+  const ctls = ctlIds.map((id, i) =>
+    entry({
+      id, arm: 'control', method: 'GET', pathAndQuery: `${RPT}?tenant=org_c`,
+      status: 403, json: { error: 'forbidden' }, persona: MEMBER, ts: 10 + i,
+    }),
+  )
+  const multi: CompositeProofReceipt = {
+    ...receipt,
+    hops: [receipt.hops[0]!, { ...receipt.hops[1]!, exchangeIds: [...ctlIds, 'h2-prb'] }],
+    terminalImpact: { ...receipt.terminalImpact, preChainControlExchangeIds: ctlIds },
+  }
+  const res = verifyCompositeReceipt(multi, { entries: [...ctls, ...entries.filter(e => e.exchangeId !== 'h2-ctl')] }, memberOpts)
+  assert.equal(res.confirmed, false, res.reason)
+  assert.equal(res.failedStage, 'terminal_impact')
+  for (const id of ctlIds) assert.ok(res.reason.includes(`${id}: query_mismatch`), res.reason)
+})
+
+test('@kernel schema rejection reports every receipt issue without truncation', () => {
+  const res = verifyCompositeReceipt({} as unknown as CompositeProofReceipt, { entries: [] }, memberOpts)
+  assert.equal(res.confirmed, false, res.reason)
+  assert.equal(res.failedStage, 'schema')
+  for (const field of ['chainId', 'terminalVulnClass', 'hops', 'terminalImpact']) assert.ok(res.reason.includes(field), res.reason)
+})
+
 
 test('@kernel matchesBoundTerminalControl ephemeral query binding: accepts minted handles on identical foreign-scoped paths and fails closed otherwise', () => {
   const mint = entry({ id: 'mint', arm: 'probe', method: 'POST', pathAndQuery: '/api/v1/reports/exports', status: 202, json: { jobId: JOB, status: 'queued' }, persona: MEMBER, ts: 20 })
@@ -390,15 +421,29 @@ test('@kernel R3-05 Neon Fix 2: ephemeral query binding blocks collection paths,
 })
 
 test('@kernel Cut C5h composite-terminal: Object.hasOwn oracle inference, baselinedeniedcontrol provenance, missing-param branch B, and null-proto aliases', () => {
-  // 1. Prototype-inherited keys on oracleInput must never steer inferV8OracleFamilyFromInput
+  // 1. Prototype-inherited keys on oracleInput must never steer oracle-family inference
+  const infer = (input: Record<string, unknown>) => {
+    const r = resolveV8OracleFamilyOrDiagnostic(undefined, '', input)
+    return r.ok ? r.family : r.reason
+  }
   const protoInput = Object.create({ transferRecord: 'ex_proto', preChainControlDenied: 'ex_p', hops: [] }) as Record<string, unknown>
-  assert.equal(inferV8OracleFamilyFromInput(protoInput), null)
-  assert.equal(inferV8OracleFamilyFromInput({ transferRecord: 'ex_1' }), 'dual_tenant_abac')
-  assert.equal(inferV8OracleFamilyFromInput({ revocationEvent: 'ex_1' }), 'temporal_revocation')
-  assert.equal(inferV8OracleFamilyFromInput({ equation: 'over_refund' }), 'economic_conservation')
-  assert.equal(inferV8OracleFamilyFromInput({ sourceValidIssuance: 'ex_1' }), 'cryptographic_scope_replay')
-  assert.equal(inferV8OracleFamilyFromInput({ canonicalRequest: 'ex_1' }), 'parser_cache_differential')
-  assert.equal(inferV8OracleFamilyFromInput({ preChainControlDenied: 'ex_1', hops: [] }), 'cross_surface_pivot')
+  assert.match(String(infer(protoInput)), /\(unmapped_oracle_input\)/)
+  assert.equal(infer({ transferRecord: 'ex_1' }), 'dual_tenant_abac')
+  assert.equal(infer({ revocationEvent: 'ex_1' }), 'temporal_revocation')
+  assert.equal(infer({ equation: 'over_refund' }), 'economic_conservation')
+  assert.equal(infer({ sourceValidIssuance: 'ex_1' }), 'cryptographic_scope_replay')
+  assert.equal(infer({ canonicalRequest: 'ex_1' }), 'parser_cache_differential')
+  assert.equal(infer({ preChainControlDenied: 'ex_1', hops: [] }), 'cross_surface_pivot')
+  // Null-valued family keys carry no evidence: no legacy fallback may map them to a family.
+  for (const k of ['transferRecord', 'bledAccess', 'revocationEvent', 'equation', 'sourceValidIssuance', 'canonicalRequest']) {
+    const r = resolveV8OracleFamilyOrDiagnostic(undefined, '', { [k]: null })
+    assert.equal(r.ok, false, k)
+    if (!r.ok) {
+      assert.equal(r.rejectedBy, 'v8_oracle_family_missing', k)
+      assert.ok(r.reason.includes('(unmapped_oracle_input)'), r.reason)
+    }
+  }
+  assert.match(String(infer({ preChainControlDenied: null, hops: [] })), /\(unmapped_oracle_input\)/)
 
   // 2. collectCitedReceiptExchanges distinguishes baselineDeniedControl (control arm vs probe arm) from attacker actions (forceCheck=true)
   const ctlEx = entry({ id: 'ex_ctrl', arm: 'control', method: 'GET', pathAndQuery: RPT, status: 403, json: { error: 'denied' }, persona: MEMBER, ts: 10 })

@@ -313,13 +313,11 @@ export function extractScopedForeignPathInfo(
 export function summarizeCtrlRejectReasons(reasons: readonly string[]): string {
   if (reasons.length === 0) return ''
   const clean = reasons
-    .slice(0, 3)
     .map(r =>
       r
         .replace(/[\r\n]+/g, ' ')
         .replace(CTRL_REASON_SECRET_RE, '[redacted]')
-        .trim()
-        .slice(0, 120),
+        .trim(),
     )
     .filter(Boolean)
   return clean.length > 0 ? `rejected=[${clean.join('; ')}]` : ''
@@ -329,8 +327,7 @@ export const MIXED_DUAL_MUTATION_READBACK_HINT =
   '(POST/PUT/PATCH/DELETE) by a multi-tenant persona holding mixed admin/member standing is only a bare 2xx ' +
   'intermediate acknowledgement; cite postChainReadbackExchangeIds with a host-verified post-mutation readback ' +
   'proving the durable cross-tenant effect (ownership/authorization state change or unlocked downstream ' +
-  'foreign-tenant access) backed by a clean denied control on the target/downstream resource, or settle with ' +
-  "record_coverage(status='ruled_out', proofGapReason='invariant_enforced_hardened') if blocked"
+  'foreign-tenant access) backed by a clean denied control on the target/downstream resource'
 export interface ReadbackAuditBase {
   entriesById: EntryMap
   hasEntryBody: (e: Entry) => boolean
