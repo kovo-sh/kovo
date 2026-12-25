@@ -1,17 +1,27 @@
 /**
- * P44-P2 `tenancy_canary` read @kernel (recall-77ccf7b274): the created-object recipient-grant veto (`mintNamesProber`)
- * reads a SUB-FLOOR host-attested prober identity (a short integer user id / JWT `sub` such as `3`, a bare login) only
- * in field context: a whole decoded address slot of the owner create (a path segment, a query / form / header value, a
- * JSON leaf) or one whole `,` / `;` element of one. A bounded token inside another value (`note=Batch 3`, `qty=13`,
- * `accept-language: en;q=0.3`, `x-client-build: v3`) names no one, so the TP confirms. An identity past the wire identity
- * floor (a mailbox) still vetoes as a bounded token anywhere in the request.
+ * P44-P2 `tenancy_canary` read @kernel: the created-object recipient-grant veto (`mintNamesProber`) reads every
+ * attested prober identity, a SUB-FLOOR one included (a short integer user id / JWT `sub` such as `3`, a bare login),
+ * as a bounded token anywhere in the decoded owner create: a slot value, a list element under any separator, a
+ * prefixed element, a query / form / JSON KEY, any header. Only a proven absence lifts it (R3-05 P0s 4997978ff6 /
+ * dea28d250f: recall-77ccf7b274 read a sub-floor id only as a whole slot value or one `,` / `;` element, so a map keyed
+ * by the prober's id or a `2 3` / `2|3` / `user:3` recipient list confirmed a benign granted read).
  *
- * Rejecting twins (the ae8d691645 FP class stays sealed): `to=3`, a padded `to= 3`, a recipient list `to=2,3`, a
- * recipient header `x-recipient: 3`, the prober's attested mailbox and its tenant ref.
+ * TP: `3` only inside another id token (`qty=13`, `x-client-build: v3`) is no occurrence, so the noisy create confirms.
+ * Rejecting twins: every recipient carrier above, a bounded `3` in free text (`note=Batch 3`, `q=0.3`), the prober's
+ * attested mailbox and its tenant ref. Family AU (`scripts/lib/clean-twin-mutators-r305-au-prober-id-carrier.mts`,
+ * rule 8) rewrites the confirming corpus TP into every P0 carrier; each mutant must keep the veto.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import type {
   TenancyCanaryExchange,
@@ -25,9 +35,9 @@ const OWNER = { persona: 'principal_b', tenant: 'tenant-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a' }
 /** The host-attested identity values of the prober persona: its numeric JWT `sub` and login email. */
 const PROBER_IDS = ['3', 'a@example.test']
-/** Owner-create noise that embeds `3` as a bounded token but never as a whole field value. */
-const NOISE_FORM = 'note=Batch%203&qty=13'
-const NOISE_HEADERS = { 'accept-language': 'en;q=0.3', 'x-client-build': 'v3' }
+/** Owner-create noise that embeds `3` only inside another id token (never a bounded occurrence). */
+const NOISE_FORM = 'qty=13&ref=A3B'
+const NOISE_HEADERS = { 'x-client-build': 'v3' }
 type Actor = typeof OWNER | typeof PROBER | null
 
 interface Step {
@@ -157,8 +167,8 @@ const verdictOf = (r: Round): string => {
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
-describe('P44-P2 recipient-grant veto: a sub-floor attested prober id needs field context', () => {
-  it('TP: a short attested id `3` only embedded as a token in other values -> confirms', () => {
+describe('P44-P2 recipient-grant veto: an attested prober id vetoes on every bounded occurrence', () => {
+  it('TP: a short attested id `3` only inside other id tokens -> confirms', () => {
     assert.equal(verdictOf({ attested: false }), 'confirmed')
     assert.equal(verdictOf({}), 'confirmed')
   })
@@ -167,9 +177,58 @@ describe('P44-P2 recipient-grant veto: a sub-floor attested prober id needs fiel
       assert.equal(verdictOf({ fields }), UNBOUND, fields)
     assert.equal(verdictOf({ createHeaders: { 'x-recipient': '3' } }), UNBOUND)
   })
+  it('FP (P0 dea28d250f): a whitespace-, pipe- or prefix-delimited element still names the prober -> rejects', () => {
+    for (const fields of ['to=2%203', 'to=2+3', 'to=2%7C3', 'to=user%3A3', 'to=2%093'])
+      assert.equal(verdictOf({ fields }), UNBOUND, fields)
+    for (const v of ['2 3', '2|3', 'user:3'])
+      assert.equal(verdictOf({ createHeaders: { 'x-recipient': v } }), UNBOUND, v)
+  })
+  it('FP (P0 4997978ff6): the id only in the key plane or a credential-bearing header -> rejects', () => {
+    for (const fields of ['grant%5B3%5D=read', '3=read', 'grant.3=read'])
+      assert.equal(verdictOf({ fields }), UNBOUND, fields)
+    assert.equal(verdictOf({ createHeaders: { cookie: 'sessionid=principal_b; share=3' } }), UNBOUND)
+  })
+  it('FP: a bounded token in free text vetoes (no proven absence) -> rejects', () => {
+    assert.equal(verdictOf({ fields: 'note=Batch%203' }), UNBOUND)
+    assert.equal(verdictOf({ createHeaders: { 'accept-language': 'en;q=0.3' } }), UNBOUND)
+  })
   it('FP: a floor identity (mailbox) still vetoes as a bounded token; the tenant ref still vetoes', () => {
     assert.equal(verdictOf({ fields: `note=for%20a%40example.test%20only` }), UNBOUND)
     assert.equal(verdictOf({ fields: 'to=a%40example.test' }), UNBOUND)
     assert.equal(verdictOf({ fields: `to=${PROBER.tenant}` }), UNBOUND)
+  })
+})
+
+describe('Family AU clean-twin mutants of the confirming P44-P2 TP all keep the veto', () => {
+  const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
+  const TP = 'r305-p44-p2-prg-lineage-query-selector-tp'
+  const load = (id: string): PinnedCorpusCase =>
+    JSON.parse(readFileSync(join(CORPUS, `${id}.json`), 'utf8')) as PinnedCorpusCase
+  const seed = (id: string): FuzzSubject => {
+    const { runGrantCustody: _custody, ...input } = corpusTenancyInput(load(id))
+    return { kind: 'oracle_input', oracle: 'tenancy_canary', input: structuredClone(input) }
+  }
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+    p => mutatorCategoryOf(p.name) === 'r305_au_prober_id_carrier',
+  )
+  it('registers all four P0 carriers', () => assert.equal(points.length, 4))
+  it(`${TP}: the unmutated seed confirms`, () => {
+    const s = seed(TP) as { readonly input: TenancyCanaryInput }
+    assert.equal(evaluateTenancyCanary(s.input).confirmed, true)
+  })
+  for (const p of points)
+    it(`${TP}: ${p.variant} rejects`, () => {
+      const r = p.mutate(seed(TP))
+      assert.equal(r.applied, true, r.applied ? '' : r.reason)
+      const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
+      const v = evaluateTenancyCanary(input)
+      assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
+      assert.equal(v.rejectedBy, UNBOUND, v.reason)
+      assert.equal(p.mutate(r.mutated).applied, false, 'idempotent: a mutant is never re-mutated')
+    })
+  it('a write-mode seed is skipped', () => {
+    const s = seed(TP) as { readonly kind: 'oracle_input'; readonly input: TenancyCanaryInput }
+    const write = { ...s, input: { ...s.input, mode: 'write' } } as FuzzSubject
+    assert.ok(points.every(p => !p.mutate(write).applied))
   })
 })
