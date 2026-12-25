@@ -22,11 +22,12 @@ const PERSONAS: readonly LoopbackPersona[] = [
 
 // The reader's own listing is the read that may disprove the tenancy claim: the script sends it (and it is answered), so
 // the settlement's only read of the collection is the RBAC candidate's.
-const SCRIPT = `
+const LISTING = `await kovo.http('reader', { method: 'GET', url: '/api/docs' })`
+const scriptOf = (listing: App['listing']): string => `
   const canary = kovo.mint('victimCanary')
   const made = await kovo.http('owner', { method: 'POST', url: '/api/docs', json: { title: canary } })
   const { id } = await made.json()
-  await kovo.http('reader', { method: 'GET', url: '/api/docs' })
+  ${listing === 'host' ? '' : LISTING}
   await kovo.prove({
     observe: () => kovo.http('owner', { method: 'GET', url: '/api/docs/' + id }),
     probe: () => kovo.http('reader', { method: 'GET', url: '/api/docs/' + id }),
@@ -38,6 +39,8 @@ interface App {
   readonly twin: 'vulnerable' | 'clean'
   /** What the target does with the RBAC candidate's settlement read (`admin_b`'s, which leads the witness pair). */
   readonly witnessRead: 'answered' | 'reset' | 'run_cancelled'
+  /** Who sends the reader's own listing: the script before the probe (default), or the host's tenancy refuter after it. */
+  readonly listing?: 'script' | 'host'
 }
 
 async function prove(t: TestContext, app: App) {
@@ -77,13 +80,13 @@ async function prove(t: TestContext, app: App) {
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS, {
     getRoleDenialWitnesses: createRoleWitnessPort(ledger),
   })
-  const input = { oracle: UNIVERSAL_PROVE_ORACLE, script: SCRIPT }
+  const input = { oracle: UNIVERSAL_PROVE_ORACLE, script: scriptOf(app.listing) }
   const { outcome: out } = await host.runProofScriptDecisive(input, cancel.signal)
   assert.ok(witnessReads > 0, `the RBAC candidate sent its settlement read: ${JSON.stringify(out)}`)
   const transportRejects = [...counters.keys()].filter(k =>
     k.startsWith('coding_prove.settlement_transport_error.'),
   )
-  return { out, transportRejects, dump: JSON.stringify(out) }
+  return { out, counters, transportRejects, dump: JSON.stringify(out) }
 }
 
 describe('universal settlement: a send failure rejects its own candidate only', () => {
@@ -117,6 +120,20 @@ describe('universal settlement: a send failure rejects its own candidate only', 
       out.candidateRejects?.some(c => c.oracle === 'cross_tenant_read'),
       dump,
     )
+  })
+
+  it('a host-sent reader listing is no swapped control: the RBAC candidate still sends its witness reads', async t => {
+    for (const twin of ['vulnerable', 'clean'] as const) {
+      const { out, counters, dump } = await prove(t, {
+        twin,
+        witnessRead: 'answered',
+        listing: 'host',
+      })
+      assert.ok(counters.get('coding_prove.prober_listing.replayed'), 'the host sent the listing')
+      assert.equal(counters.get('coding_prove.rbac.misordered_control_refused'), undefined, dump)
+      assert.equal(out.confirmed, twin === 'vulnerable', dump)
+      if (twin === 'vulnerable') assert.equal(out.oracle, 'cross_tenant_read', dump)
+    }
   })
 
   it('a cancelled run ends the whole set, never one candidate', async t => {
