@@ -10,6 +10,7 @@ import {
   type GrantRestoreReprobe,
   holdQuietWindowUntilRestored,
   OriginStateEpochLedger,
+  originStateEpochLedgerOf,
   pinRestoreVerificationSlot,
   principalEpochLedgerOf,
   priorRunGrantEpochFacts,
@@ -22,7 +23,7 @@ const ANCHOR = { kind: 'principal_self_identity' as const, path: ['id'], value: 
 const GRANT_M = 'x-m'
 /** The open epochs' principals on `origin`, in host open order. */
 const openOn = (core: ProveHostCore, origin: string): string[] =>
-  priorRunGrantEpochFacts(core, origin).map(e => e.principal)
+  priorRunGrantEpochFacts(originStateEpochLedgerOf(core), origin).map(e => e.principal)
 
 function exchange(path: string, persona: string, status: number): RecordedProveExchange {
   return {
@@ -75,14 +76,14 @@ describe('OriginStateEpochLedger restore custody', () => {
     const state = { gateStatus: 200, aliveStatus: 200 }
     const order: string[] = []
     const deferred = roundDeferred()
-    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
     // The script registered its restore first; the host hold is queued after settlement.
     deferred.push(() => {
       order.push('script_restore')
       state.gateStatus = 403
     })
     holdQuietWindowUntilRestored(
-      core,
+      originStateEpochLedgerOf(core),
       { deferred },
       ORIGIN,
       [probe('principal_a')],
@@ -102,9 +103,9 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('an unrestored grant quarantines the (origin, principal) key by its custody anchor', async () => {
     const { core, counters } = fakeCore()
     const deferred = roundDeferred()
-    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
     const reprobe = wire({ gateStatus: 200, aliveStatus: 200 })
-    holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_a')], reprobe)
+    holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, ORIGIN, [probe('principal_a')], reprobe)
     await runDeferred(deferred)
     assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
     assert.deepEqual(openOn(core, 'http://127.0.0.1:4200'), [])
@@ -116,7 +117,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     const { core, counters } = fakeCore()
     const deferred = roundDeferred()
     const reprobe = wire({ gateStatus: 403, aliveStatus: 401 })
-    holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_a')], reprobe)
+    holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, ORIGIN, [probe('principal_a')], reprobe)
     await runDeferred(deferred)
     assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
     assert.equal(counters.get('coding_prove.self_grant.restore_verified'), undefined)
@@ -133,13 +134,13 @@ describe('OriginStateEpochLedger restore custody', () => {
       throw Object.assign(new Error('socket reset'), { code: 'ECONNRESET' })
     }
     holdQuietWindowUntilRestored(
-      core,
+      originStateEpochLedgerOf(core),
       { deferred },
       ORIGIN,
       [noSelfRead],
       wire({ gateStatus: 403, aliveStatus: 200 }),
     )
-    holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_b')], failing)
+    holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, ORIGIN, [probe('principal_b')], failing)
     await runDeferred(deferred)
     assert.deepEqual([...openOn(core, ORIGIN)].sort(), ['principal_a', 'principal_b'])
     assert.equal(counters.get('coding_prove.state_epoch.quarantined.liveness_unverifiable'), 1)
@@ -152,7 +153,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     const state = { gateStatus: 200, aliveStatus: 200 }
     const round1 = roundDeferred()
     holdQuietWindowUntilRestored(
-      core,
+      originStateEpochLedgerOf(core),
       { deferred: round1 },
       ORIGIN,
       [probe('principal_a')],
@@ -162,7 +163,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     state.gateStatus = 403
     const round2 = roundDeferred()
     holdQuietWindowUntilRestored(
-      core,
+      originStateEpochLedgerOf(core),
       { deferred: round2 },
       ORIGIN,
       [probe('principal_a')],
@@ -177,9 +178,9 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('an epoch whose restore verification never ran stays open (fail closed)', () => {
     const { core } = fakeCore()
     const deferred = roundDeferred()
-    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
     holdQuietWindowUntilRestored(
-      core,
+      originStateEpochLedgerOf(core),
       { deferred },
       ORIGIN,
       [probe('principal_a')],
@@ -245,7 +246,7 @@ describe('OriginStateEpochLedger 4-worker concurrency soak', () => {
           touchedKeys.add(key)
           if (!restores) failedKeys.add(key)
           const deferred = roundDeferred()
-          principalEpochLedgerOf(core, persona).invalidatePrincipalEpoch(
+          principalEpochLedgerOf(originStateEpochLedgerOf(core), persona).invalidatePrincipalEpoch(
             { ...ANCHOR, value: `u-${persona}` },
             origin,
             `x-m-${persona}`,
@@ -255,7 +256,7 @@ describe('OriginStateEpochLedger 4-worker concurrency soak', () => {
             await tick(Math.floor(rand() * 3))
             return exchange(src.path, p, src.path === '/gate' ? (restores ? 403 : 200) : 200)
           }
-          holdQuietWindowUntilRestored(core, { deferred }, origin, [probe(persona)], reprobe)
+          holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, origin, [probe(persona)], reprobe)
           await tick(Math.floor(rand() * 3))
           await runDeferred(deferred)
         }

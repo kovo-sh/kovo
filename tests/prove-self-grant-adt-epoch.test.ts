@@ -29,6 +29,7 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   OriginStateEpochLedger,
+  originStateEpochLedgerOf,
   pinRestoreVerificationSlot,
   principalEpochLedgerOf,
   priorRunGrantEpochFacts,
@@ -124,23 +125,23 @@ describe('host ledger: ordered, cited prior-run grant epochs', () => {
   const fakeCore = () => ({ onCounter: () => undefined }) as unknown as ProveHostCore
   test('facts are in open order and keep the citation of the grant that first opened them', () => {
     const core = fakeCore()
-    principalEpochLedgerOf(core, 'pat').invalidatePrincipalEpoch(
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'pat').invalidatePrincipalEpoch(
       { ...ANCHOR, value: 'u_pat' },
       ORIGIN,
       'm_pat',
     )
-    principalEpochLedgerOf(core, 'alice').invalidatePrincipalEpoch(ANCHOR, ORIGIN, 'm_alice')
-    principalEpochLedgerOf(core, 'pat').invalidatePrincipalEpoch(
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'alice').invalidatePrincipalEpoch(ANCHOR, ORIGIN, 'm_alice')
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'pat').invalidatePrincipalEpoch(
       { ...ANCHOR, value: 'u_pat' },
       ORIGIN,
       'm_pat_again',
     )
-    assert.deepEqual(priorRunGrantEpochFacts(core, ORIGIN), [
+    assert.deepEqual(priorRunGrantEpochFacts(originStateEpochLedgerOf(core), ORIGIN), [
       { principal: 'pat', grantExchangeId: 'm_pat', openOrdinal: 1 },
       { principal: 'alice', grantExchangeId: 'm_alice', openOrdinal: 2 },
     ])
-    assert.equal(priorGrantEpochsWellFormed(priorRunGrantEpochFacts(core, ORIGIN)), true)
-    assert.deepEqual(priorRunGrantEpochFacts(core, 'http://127.0.0.1:4411'), [])
+    assert.equal(priorGrantEpochsWellFormed(priorRunGrantEpochFacts(originStateEpochLedgerOf(core), ORIGIN)), true)
+    assert.deepEqual(priorRunGrantEpochFacts(originStateEpochLedgerOf(core), 'http://127.0.0.1:4411'), [])
   })
   test('a restore ticket and a quarantine keep the first citation and ordinal', async () => {
     const counters: string[] = []

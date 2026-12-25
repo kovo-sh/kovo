@@ -11,7 +11,7 @@
  * tenancy kernel (zero in-round oracle shopping): {@link freshPeerTenancyProofOf} hands the proof driver a FRESH proof
  * input whose oracle class and mode are fixed up front for both rounds; the untouched tenancy kernel judges fresh wire.
  */
-import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
+import { roundRoleWitnessesOf, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type {
   ProofScriptInput,
   RbacPremiseQuery,
@@ -22,7 +22,7 @@ import { armRbacSmallDomainK6, type CausalDeltaClaim } from './prove-causal-auth
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
-import { priorRunGrantEpochFacts } from './prove-origin-state-epoch.ts'
+import { priorRunGrantEpochFacts, roundEpochLedgerOf } from './prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
@@ -65,7 +65,7 @@ export async function settleTenantWideRbac(
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   const deps = {
-    ...rbacRunScopedDeps(core, roundRoleWitnessesOf(state.fork, core.roleWitnesses)),
+    ...rbacRunScopedDeps(core, state.fork),
     kernel: core.kernel,
     ensureAnonControl: (probe: RecordedProveExchange) =>
       armPlannedAnonReplay(core, state, input, probe),
@@ -114,18 +114,18 @@ function settlementMarkerMintOf(
 }
 
 /**
- * The `intra_tenant_rbac` settlement inputs over `roleWitnesses`, the denials of the universe judged (the zero-send
- * premise query reads exactly these, over the live target's).
+ * The `intra_tenant_rbac` settlement inputs over the denials and grant epochs of the universe `fork` is committed to
+ * (the zero-send premise query reads exactly these, over the live target's).
  */
 export function rbacRunScopedDeps(
   core: ProveHostCore,
-  roleWitnesses: ProveRoleWitnessPort,
+  fork: Pick<RoundForkLedger, 'universe'>,
 ): RbacPremiseQueryDeps {
   return {
     personas: [...core.personaMap.values()],
     personaInfoOf: (p: string) => personaInfoOf(core, p),
     credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
-    roleWitnesses: epochFilteredRoleWitnesses(core, roleWitnesses),
+    roleWitnesses: epochFilteredRoleWitnesses(core, fork),
     onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
     factLogSeqOf: (id: string) => evidenceFactLog(core.evidence)?.getExchange(id)?.seq ?? null,
   }
@@ -137,20 +137,23 @@ export function queryRbacPremiseOnHost(
   query: RbacPremiseQuery,
 ): RbacPremiseQueryResult {
   const scope = { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins }
-  return queryRbacPremise(rbacRunScopedDeps(core, core.roleWitnesses), scope, query)
+  return queryRbacPremise(rbacRunScopedDeps(core, { universe: { kind: 'live' } }), scope, query)
 }
 
 /**
- * `port` (the denial ledger of one universe) minus every witness naming (as owner or member) a principal with an open grant epoch on
- * the witness's origin (pending restore or quarantined): a pre-grant denial of an unrestored grantee is stale. The
+ * The denial ledger of the universe `fork` is committed to, minus every witness naming (as owner or member) a principal
+ * with an open grant epoch on the witness's origin in that SAME universe (pending restore or quarantined): a pre-grant
+ * denial of an unrestored grantee is stale there, while a grant made on another fork never touched this universe. The
  * epoch filter applies to credit witnesses only: the soft-200 veto transcript (`sameOriginExchanges`) is forwarded
  * verbatim and unfiltered (a dropped hop could be the template's refuting receipt).
  */
 export function epochFilteredRoleWitnesses(
   core: ProveHostCore,
-  port: ProveRoleWitnessPort,
+  fork: Pick<RoundForkLedger, 'universe'>,
 ): ProveRoleWitnessPort {
+  const port = roundRoleWitnessesOf(fork, core.roleWitnesses)
   if (port.kind !== 'bound') return port
+  const epochs = roundEpochLedgerOf(core, fork)
   return {
     kind: 'bound',
     aliveProbeTarget: port.aliveProbeTarget,
@@ -162,7 +165,7 @@ export function epochFilteredRoleWitnesses(
       const openOn = (origin: string): ReadonlySet<string> => {
         const hit = open.get(origin)
         if (hit) return hit
-        const set = new Set(priorRunGrantEpochFacts(core, origin).map(e => norm(e.principal)))
+        const set = new Set(priorRunGrantEpochFacts(epochs, origin).map(e => norm(e.principal)))
         open.set(origin, set)
         return set
       }
