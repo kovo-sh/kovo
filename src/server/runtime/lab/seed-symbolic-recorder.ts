@@ -86,19 +86,9 @@ export type SeedExploreObservation =
 
 // ------------------------------------------------------------------------------------------------ needs
 
-export const seedingNeedCategories = [
-  'license_key',
-  'external_account',
-  'paid_service',
-  'hardware_device',
-  'human_approval',
-] as const
-export type SeedingNeedCategory = (typeof seedingNeedCategories)[number]
-
 export interface SeedingNeedInput {
   readonly reason: string
   readonly fileLine: string
-  readonly category: SeedingNeedCategory
   readonly unblockAction: string
 }
 
@@ -458,11 +448,10 @@ export function renderSeedingNeeds(
   if (needs.length === 0) return null
   const sections = needs.map((need, i) =>
     [
-      `## ${i + 1}. ${need.category}`,
+      `## ${i + 1}. ${scrub(need.reason).split(/\s+/).join(' ')}`,
       '',
       `- Evidence: \`${scrub(need.fileLine)}\``,
       `  > ${scrub(need.excerpt)}${truncationNote(need.excerptTruncation)}`,
-      `- Reason: ${scrub(need.reason)}`,
       `- Unblock: ${scrub(need.unblockAction)}`,
     ].join('\n'),
   )

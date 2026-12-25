@@ -134,10 +134,9 @@ describe('shell read credit', () => {
       bump: () => undefined,
     })
     after(() => binding.dispose())
-    const facts = { ext: '.ts', score: 1, routeRegistrations: 0, pathLiteralCalls: 0 }
     binding.seedSourceModules([
-      { rel: 'app/x.ts', ...facts },
-      { rel: 'lib/y.ts', ...facts },
+      { rel: 'app/x.ts', ext: '.ts' },
+      { rel: 'lib/y.ts', ext: '.ts' },
     ])
     let exitCode = 2
     const inner: RuntimeSandboxPort = {

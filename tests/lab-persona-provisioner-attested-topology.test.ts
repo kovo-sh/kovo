@@ -44,54 +44,38 @@ function topology(seeded: readonly SeededPersonaSummary[]) {
   return metadata
 }
 
-test('two same-tenant members never form a cross-tenant pair (no synthetic tenant slots)', () => {
+test('two same-tenant members count one tenant (no synthetic tenant slots)', () => {
   const m = topology([
     persona('alice', 'member', 'org-a', 'member'),
     persona('bob', 'member', 'org-a', 'member'),
   ])
-  assert.equal(m.crossTenantPairs, 0)
-  assert.equal(m.intraTenantRolePairs, 0)
   assert.equal(m.tenants, 1)
   assert.equal(m.unattributedPersonas, 0)
 })
 
-test('distinct attested tenants form one cross-tenant pair', () => {
+test('distinct attested tenants are counted apart', () => {
   const m = topology([
     persona('alice', 'member', 'org-a', 'member'),
     persona('bob', 'member', 'org-b', 'member'),
   ])
-  assert.equal(m.crossTenantPairs, 1)
-  assert.equal(m.intraTenantRolePairs, 0)
   assert.equal(m.tenants, 2)
 })
 
-test('owner + member in one tenant form one intra-tenant role pair', () => {
+test('owner + member in one tenant count two roles', () => {
   const m = topology([
     persona('olga', 'owner', 'org-a', 'owner'),
     persona('max', 'member', 'org-a', 'member'),
   ])
-  assert.equal(m.intraTenantRolePairs, 1)
-  assert.equal(m.crossTenantPairs, 0)
   assert.equal(m.roles, 2)
 })
 
-test('equal privilege with distinct role labels in one tenant is an intra-tenant role pair', () => {
-  const m = topology([
-    persona('ed', 'editor', 'org-a', 'member'),
-    persona('rv', 'reviewer', 'org-a', 'member'),
-  ])
-  assert.equal(m.intraTenantRolePairs, 1)
-})
-
-test('unattributed personas are counted and excluded from every pair', () => {
+test('unattributed personas are counted and never add a tenant', () => {
   const m = topology([
     persona('alice', 'member', 'org-a', 'member'),
     persona('ghost', 'member', null, null),
     persona('ghost2', 'owner', null, 'owner'),
   ])
   assert.equal(m.unattributedPersonas, 2)
-  assert.equal(m.crossTenantPairs, 0)
-  assert.equal(m.intraTenantRolePairs, 0)
   assert.equal(m.tenants, 1)
   assert.equal(m.personas, 3)
 })

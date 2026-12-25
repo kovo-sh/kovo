@@ -286,7 +286,6 @@ describe('lab proxy egress sink', () => {
       user: '1000:1000',
       targetHost: 'kovo-lab-app-own',
       targetPort: 8080,
-      socketMode: '600',
       ownerLabels: { 'dev.kovo.owner-pid': '1' },
     })
     assert.equal(args[args.indexOf('--network-alias') + 1], LAB_EGRESS_SINK_ALIAS)

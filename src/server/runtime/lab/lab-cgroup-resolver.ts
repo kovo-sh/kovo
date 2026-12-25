@@ -28,7 +28,6 @@ export type LabCgroupResolution =
       readonly kind: 'resolved'
       readonly container: string
       readonly cgroupId: LabCgroupV2Id
-      readonly cgroupPath: string
     }
   | {
       readonly kind: 'unmapped'
@@ -96,5 +95,5 @@ export async function resolveLabContainerCgroup(
   }
   if ((await inspectInitPid(docker, container, signal)) !== pid)
     return unmapped('pid_changed', `init pid ${pid} changed while its cgroup was read`)
-  return { kind: 'resolved', container, cgroupId: ino.toString() as LabCgroupV2Id, cgroupPath }
+  return { kind: 'resolved', container, cgroupId: ino.toString() as LabCgroupV2Id }
 }

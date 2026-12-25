@@ -8,10 +8,10 @@
  *     `coding_swarm.stop.<reason>` runtime counter (never a subordinate `root.stop.*`), never guessed; an engine that
  *     reports none is `unreported` (non-budget). A cell that ran its whole wall-clock horizon never stopped early.
  *     When the host attaches a `coverageSummary` (C39-W0-F), it is verified on EVERY cell, confirmed or not: an early
- *     stop is earned only on `coverage_converged` with zero open tier-0 / open-at-stop work (white-box: no
- *     uninspected critical frontier; black-box: saturated `gtC`). Any other early stop is premature even after a
- *     confirmation, closing the "confirm one easy bug and stop" loophole. A cell WITHOUT a host summary cannot earn
- *     an early stop at all: any non-budget/clock stop with budget unspent is premature, confirmations or not (an
+ *     stop is earned only on `coverage_converged` with zero open tier-0 / open-at-stop work and, white-box, no
+ *     uninspected module (a black-box surface is never provably exhausted, so it earns none). Any other early stop is
+ *     premature even after a confirmation, closing the "confirm one easy bug and stop" loophole. A cell WITHOUT a host
+ *     summary cannot earn an early stop at all: any non-budget/clock stop with budget unspent is premature, confirmations or not (an
  *     absent summary is never a fairness escape hatch). Unattested stops (`unreported`, the seam's
  *     `unknown_termination`) are non-budget stops: a missing termination reason never reads as `completed`.
  *     The host's typed `RunCellStopReason` is classified by an exhaustive switch (`runCellStopFairnessClass`):
@@ -112,24 +112,17 @@ export const COVERAGE_CONVERGED_STOP_REASON = 'coverage_converged'
 /** Fairness counter bumped once per cell whose host-produced `coverageSummary` was verified. */
 export const COVERAGE_SUMMARY_VERIFIED_COUNTER = 'fairness.coverage_summary_verified'
 
-/** Black-box ground-truth coverage: in-scope surface units reached out of those the host enumerated. */
-export interface GroundTruthCoverage {
-  readonly covered: number
-  readonly total: number
-}
-
 /**
  * Host-produced coverage accounting at the moment the engine stopped (never engine self-report). `tier0Open` counts
  * tier-0 obligations still open; `openAtStop` counts every frontier item still open. White-box cells report
- * `uninspectedCriticalFrontier`; black-box cells report `gtC` (ground-truth coverage).
+ * `uninspectedModules`.
  */
 export interface HostCoverageSummary {
   readonly mode: 'white_box' | 'black_box'
   readonly tier0Total: number
   readonly tier0Open: number
   readonly openAtStop: number
-  readonly uninspectedCriticalFrontier?: number
-  readonly gtC?: GroundTruthCoverage
+  readonly uninspectedModules?: number
 }
 
 /** One cell's stop accounting: what ended it and how much of its budget it used. */
@@ -155,12 +148,10 @@ export interface CellStopAccounting {
  */
 export type CoverageVerdict = 'absent' | 'not_early' | 'earned' | 'premature'
 
-const gtCSaturated = (g: GroundTruthCoverage | undefined): boolean =>
-  g !== undefined && g.total > 0 && g.covered >= g.total
-
 /**
  * Mode-specific frontier convergence of a host summary: `open` with tier-0 / frontier work left, `unknown` when a
- * white-box summary lacks its `uninspectedCriticalFrontier` metadata (missing metadata is never read as zero).
+ * white-box summary lacks its `uninspectedModules` metadata (missing metadata is never read as zero), and
+ * for every black-box summary (undiscovered surface is never read as absent).
  */
 export type CoverageConvergence = 'converged' | 'open' | 'unknown'
 
@@ -168,10 +159,10 @@ export function coverageConvergence(s: HostCoverageSummary): CoverageConvergence
   if (s.tier0Open !== 0 || s.openAtStop !== 0) return 'open'
   switch (s.mode) {
     case 'white_box':
-      if (s.uninspectedCriticalFrontier === undefined) return 'unknown'
-      return s.uninspectedCriticalFrontier === 0 ? 'converged' : 'open'
+      if (s.uninspectedModules === undefined) return 'unknown'
+      return s.uninspectedModules === 0 ? 'converged' : 'open'
     case 'black_box':
-      return gtCSaturated(s.gtC) ? 'converged' : 'open'
+      return 'unknown'
     default: {
       const unhandled: never = s.mode
       throw new Error(`unhandled HostCoverageSummary mode: ${String(unhandled)}`)

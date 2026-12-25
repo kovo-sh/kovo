@@ -17,7 +17,6 @@ function newLedger(): HostCoverageLedger {
     actors: [ACTOR],
     oracleFamiliesFor: () => ['f'],
     whiteBox: false,
-    dynamicDiscovery: false,
   })
 }
 
@@ -48,7 +47,7 @@ describe('coverage discovery edges stay on the scanned origin', () => {
     assert.equal(pending[0]!.origin, TARGET)
     assert.equal(pending[0]!.pathTemplate, '/api/items')
     settleOnTarget(ledger)
-    assert.equal(ledger.yieldDecision(), 'coverage_converged')
+    assert.deepEqual(ledger.frontier(), { pending: [], blocked: [] })
   })
 
   test('an off-origin preconnect Link edge seeds no obligation and does not hold the run open', () => {
@@ -61,6 +60,6 @@ describe('coverage discovery edges stay on the scanned origin', () => {
       'off-origin discovery edges must not mint blackbox_frontier obligations',
     )
     settleOnTarget(ledger)
-    assert.equal(ledger.yieldDecision(), 'coverage_converged')
+    assert.deepEqual(ledger.frontier(), { pending: [], blocked: [] })
   })
 })
