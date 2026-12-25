@@ -212,8 +212,13 @@ test('F2: a write that shows only a status is never a live effect, whatever anyb
       `an authenticated ${status} is a state conflict, no refusal`,
     )
   // Post-Redirect-Get: the probe's own 303 is no served differential either.
-  const prg = { ...PROBE, status: 303 }
-  assert.equal(gate(capsule([prg, OWNER_SERVED])), SOURCE_ONLY)
+  const redirected = (location: string) => ({
+    ...PROBE,
+    status: 303,
+    responseHeaders: { location },
+  })
+  assert.equal(gate(capsule([redirected('/done'), OWNER_SERVED])), SOURCE_ONLY)
+  assert.equal(gate(capsule([redirected('/login'), OWNER_SERVED])), 'probe_not_served')
   // An anonymous GraphQL refusal travels as HTTP 200 + errors[]: neither a serve nor a restriction on members.
   const mutate = (who: string, body: unknown, id = who): KisFact =>
     fact(id, who, 'POST', '/graphql', 200, body, {

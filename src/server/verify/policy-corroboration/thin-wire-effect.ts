@@ -39,6 +39,12 @@ import {
   type SealedDbEffectPort,
   type SealedEffectWitness,
 } from '../../core/ports/sealed-effect-witness.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldStatus,
+  outcomeIsNotFound,
+  outcomeIsOk,
+} from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import {
   NonAuthzLeafDepthExceededError,
@@ -55,14 +61,15 @@ import {
   decodedRequestOf,
   emptyJsonRootOf,
   isAnonymousKisFact,
-  isServedStatus,
   leafCarries,
   mintsOf,
+  outcomeExchangeOf,
   probedObjectServedAnonymously,
   probeReachOf,
   requestTextOf,
   responseLeavesOf,
   restrictingPeerDenials,
+  statusMayHaveLanded,
 } from './wire-facts.ts'
 
 export type ThinWireRefusalReason =
@@ -180,8 +187,7 @@ function readbackDeltaOf(
     f =>
       f !== probe &&
       f.origin === probe.origin &&
-      f.status >= 200 &&
-      f.status <= 399 &&
+      statusMayHaveLanded(f.status) &&
       !decodedRequestOf(f).isReadOperation &&
       // Any other write of the round may have caused the change; a run-wide one only when it names the object.
       (inRound(f) || f.path === probe.path || reach.object(f)),
@@ -198,12 +204,12 @@ function readbackDeltaOf(
     if (b0 === undefined || a0 === undefined) continue
     const before = bs.reduce(latest, b0)
     const after = as.reduce((a, f) => (precedes(f, a) ? f : a), a0)
-    if (!isServedStatus(before.status)) continue
+    if (!outcomeIsOk(foldStatus(before.status))) continue
     if (writes.some(w => !precedes(w, before) && !precedes(after, w))) continue
     const was = stateLeavesOf(before)
     if (was === null) continue
-    const gone = after.status === 404 || after.status === 410
-    const now = isServedStatus(after.status) ? stateLeavesOf(after) : null
+    const gone = outcomeIsNotFound(foldStatus(after.status))
+    const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
     const changed =
       gone && probe.method.toUpperCase() === 'DELETE' && before.path === probe.path
         ? was.map(([path]) => path.join('.'))
@@ -221,7 +227,8 @@ function disclosureOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): Extract<SealedEffectWitness, { kind: 'disclosure' }> | null {
-  if (!isServedStatus(probe.status) || carriesBrokerCutMark(probe.responseHeaders)) return null
+  if (!outcomeIsOk(foldStatus(probe.status)) || carriesBrokerCutMark(probe.responseHeaders))
+    return null
   const projected = responseLeavesOf(probe)
   if (projected.kind !== 'json' && projected.kind !== 'markup') return null
   const { leaves } = projected
@@ -260,10 +267,12 @@ export function wireEffectOf(
   probe: KisFact,
 ): SealedEffectWitness | null {
   const { exchangeId: probeExchangeId, status } = probe
+  const isOk = outcomeIsOk(foldStatus(status))
   const served: ServedOnlyWitness = { kind: 'served_only', probeExchangeId, status }
   if (!decodedRequestOf(probe).isReadOperation) {
-    // A Post-Redirect-Get answer is how a form write succeeds; any other non-2xx landed nothing.
-    if (!isServedStatus(status) && status !== 302 && status !== 303) return null
+    // A Post-Redirect-Get answer is how a form write succeeds; any other non-2xx (a login bounce, a canonical-path
+    // move answered before routing) landed nothing.
+    if (!isOk && !exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return null
     const answered = claimsResponseEffect(snapshot) ? disclosureOf(snapshot, probe) : null
     if (answered !== null) return answered
     const changed = readbackDeltaOf(snapshot, probe)
@@ -271,7 +280,7 @@ export function wireEffectOf(
       ? served
       : { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
   }
-  return isServedStatus(status) ? (disclosureOf(snapshot, probe) ?? served) : null
+  return isOk ? (disclosureOf(snapshot, probe) ?? served) : null
 }
 
 /** An `explore_unproved` read reaches a reviewer only beside a cited peer denial on the same object. */
