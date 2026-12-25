@@ -261,7 +261,11 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
     },
   }
   await w.send('member', 'GET', REPORT, undefined, 'probe')
-  const state = { exchanges: w.exchanges, explore: false } as unknown as RoundState
+  const state = {
+    exchanges: w.exchanges,
+    choreography: newRoundExecLedgers().choreography,
+    explore: false,
+  } as unknown as RoundState
   const brokerHops: string[] = []
   const ports: SettlementBrokerPorts = {
     sendHop: async (persona, req) => {

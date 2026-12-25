@@ -1039,7 +1039,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     'probe',
   )
   const exchanges: RecordedProveExchange[] = [probe]
-  const state = { exchanges, explore: false } as unknown as RoundState
+  const state = { ...newRoundExecLedgers(), exchanges, explore: false } as unknown as RoundState
   const counters: string[] = []
   const ports: SettlementBrokerPorts = {
     sendHop: async (persona, req) => {

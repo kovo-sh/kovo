@@ -20,6 +20,7 @@ import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { describe, test } from 'node:test'
 
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import type {
   LiveRoundPendingHop,
   LiveRoundTap,
@@ -98,6 +99,7 @@ function roundOf(deleteIntent = false) {
     explore: false,
     session: 'r1:7',
     exchanges: [] as RecordedProveExchange[],
+    choreography: newRoundChoreographyState(),
     canaries: deleteIntent
       ? [{ kind: 'victimCanary', handle: 'h-victim', plaintext: 'victim-9' }]
       : [],

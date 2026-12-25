@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   autoArmTenancyRejection,
@@ -90,6 +91,7 @@ const exchange = (
 const roundState = (exchanges: RecordedProveExchange[], seq: number): RoundState =>
   ({
     exchanges,
+    choreography: newRoundChoreographyState(),
     canaries: [],
     seq,
     bindings: newProveRoundBindings({ k: 'v' }),

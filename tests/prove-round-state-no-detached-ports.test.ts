@@ -29,6 +29,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'browserAttestations',
     'browserExecNonces',
     'chain',
+    'choreography',
     'dbRowSnapshots',
     'deltaMints',
     'fork',
