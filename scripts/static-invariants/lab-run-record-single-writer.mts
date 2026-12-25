@@ -15,17 +15,20 @@ const RECORDS = `${OWNER_PREFIX}-records.ts`
 const MUTATORS: readonly string[] = ['writeLabRunRecord', 'removeLabRunRecord']
 
 const isMutatorName = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>
-  (ts.isIdentifier(node) || (ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent))) &&
+  (ts.isIdentifier(node) ||
+    (ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent))) &&
   MUTATORS.includes(node.text)
 
 /** A specifier that keeps the name (`import { x }`, `export { x } from`), or a type-only `typeof x`. */
 const isInertMention = (node: ts.Node): boolean => {
   const { parent } = node
-  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return parent.propertyName === undefined
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent))
+    return parent.propertyName === undefined
   return ts.isTypeQueryNode(parent)
 }
 
-const FACADE = "export { removeLabRunRecord, writeLabRunRecord } from './runtime/sandbox/container-supervisor.ts'\n"
+const FACADE =
+  "export { removeLabRunRecord, writeLabRunRecord } from './runtime/sandbox/container-supervisor.ts'\n"
 const OWNER_FILES = {
   [RECORDS]:
     'export function writeLabRunRecord(stateDir, record) {}\nexport function removeLabRunRecord(stateDir, runId) {}\n',
@@ -40,10 +43,13 @@ export const invariant: RepoInvariant = {
   check(ctx) {
     const out: string[] = []
     const declared = new Set(
-      ctx.sourceFile(RECORDS).statements.map(s => (ts.isFunctionDeclaration(s) ? s.name?.text : undefined)),
+      ctx
+        .sourceFile(RECORDS)
+        .statements.map(s => (ts.isFunctionDeclaration(s) ? s.name?.text : undefined)),
     )
     for (const name of MUTATORS)
-      if (!declared.has(name)) out.push(`${RECORDS}: no longer declares ${name}; update this rule with the rename`)
+      if (!declared.has(name))
+        out.push(`${RECORDS}: no longer declares ${name}; update this rule with the rename`)
     for (const file of ctx.files('src')) {
       if (!/\.tsx?$/.test(file) || file.startsWith(OWNER_PREFIX)) continue
       const text = ctx.read(file)

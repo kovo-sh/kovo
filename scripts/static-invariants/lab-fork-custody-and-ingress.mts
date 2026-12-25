@@ -50,7 +50,8 @@ function isLifetimeBound(name: ts.Identifier): boolean {
   const measure = ts.findAncestor(call, ts.isFunctionLike)
   const param = measure?.parameters[0]?.name
   if (signal === undefined || measure === undefined || param === undefined) return false
-  if (!ts.isIdentifier(signal) || !ts.isIdentifier(param) || signal.text !== param.text) return false
+  if (!ts.isIdentifier(signal) || !ts.isIdentifier(param) || signal.text !== param.text)
+    return false
   const sampler = measure.parent
   return (
     ts.isCallExpression(sampler) &&
@@ -62,22 +63,31 @@ function isLifetimeBound(name: ts.Identifier): boolean {
 /** The declaration itself, an import / export that keeps the name, or a type-only `typeof`. */
 function isInertMention(name: ts.Identifier): boolean {
   const { parent } = name
-  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return parent.propertyName === undefined
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent))
+    return parent.propertyName === undefined
   return ts.isTypeQueryNode(parent) || (ts.isFunctionDeclaration(parent) && parent.name === name)
 }
 
 function violationOf(node: ts.Node, inLab: boolean): string | null {
   if (ts.isIdentifier(node)) {
-    if (node.text === RELAY) return `${RELAY} is retired; expose the fork through the run's fork.sock mux`
+    if (node.text === RELAY)
+      return `${RELAY} is retired; expose the fork through the run's fork.sock mux`
     if (node.text === MEASURE && !isInertMention(node) && !isLifetimeBound(node))
       return `detached ${MEASURE}; run it as sampleWithin(runId, lifetime, s => ${MEASURE}(.., s))`
     return null
   }
   if (!inLab) return null
-  if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) &&
-    node.text.includes(PUBLISH))
+  if (
+    (ts.isStringLiteralLike(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddleOrTemplateTail(node)) &&
+    node.text.includes(PUBLISH)
+  )
     return `${PUBLISH} gives a lab container a host port; reach it through the run's proxy socket`
-  if ((ts.isVoidExpression(node) || ts.isExpressionStatement(node)) && isUnwatchPromise(node.expression))
+  if (
+    (ts.isVoidExpression(node) || ts.isExpressionStatement(node)) &&
+    isUnwatchPromise(node.expression)
+  )
     return 'discarded unwatch(..); await it in a ForkLifetimeScope onBeforeTeardown hook'
   return null
 }
@@ -106,13 +116,15 @@ const VIOLATING = [
 
 export const invariant: RepoInvariant = {
   id: 'lab-fork-custody-and-ingress',
-  description: 'lab forks publish no host port, run no relay, and leave no work outside their ForkLifetimeScope',
+  description:
+    'lab forks publish no host port, run no relay, and leave no work outside their ForkLifetimeScope',
   check(ctx) {
     const out: string[] = []
     const declaresMeasure = ctx
       .sourceFile(MEMORY)
       .statements.some(s => ts.isFunctionDeclaration(s) && s.name?.text === MEASURE)
-    if (!declaresMeasure) out.push(`${MEMORY}: no longer declares ${MEASURE}; update this rule with the rename`)
+    if (!declaresMeasure)
+      out.push(`${MEMORY}: no longer declares ${MEASURE}; update this rule with the rename`)
     for (const file of ctx.files('src')) {
       if (!/\.tsx?$/.test(file)) continue
       const inLab = file.startsWith(`${LAB}/`)
@@ -122,7 +134,9 @@ export const invariant: RepoInvariant = {
       const visit = (node: ts.Node): void => {
         const violation = violationOf(node, inLab)
         if (violation !== null)
-          out.push(`${file}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}: ${violation}`)
+          out.push(
+            `${file}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}: ${violation}`,
+          )
         ts.forEachChild(node, visit)
       }
       visit(sf)
