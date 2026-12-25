@@ -95,6 +95,8 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     // DJ-VIS S1 server_page_gate: an owner-page form that does not bind the probe (ambiguous markup, off-router action,
     // fixed-control mismatch, member-rendered or principal-relative form) never proves the page gates the probe.
     page_gate_form_unbound: 'premise_gap',
+    // RLP-03: an owner page that is no substantive 200 is a missing positive control, never a refutation of the target.
+    page_gate_owner_not_ok: 'flash_suppliable',
     // C59-M2 resource_scoped_rbac: a missing / mis-ordered superior privileged control, anonymous denial, post-denial
     // alive read or an unquiesced window is host-resuppliable evidence (mirrors self_role_grant).
     priv_control_unbound: 'flash_suppliable',
@@ -164,7 +166,6 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     invalid_capability_unlock_premise: true,
     non_monotonic_sibling_effect_rank: true,
     page_gate_member_not_denied: true,
-    page_gate_owner_not_ok: true,
     page_gate_probe_is_read: true,
     page_gate_self_mutation: true,
     peer_privileged_control_requires_delete_effect: true,

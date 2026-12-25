@@ -536,8 +536,9 @@ test('premise citation errors are premise_gap (admissible class); a security-cla
   ]) {
     assert.equal(classifyKernelRejectCode(code), 'premise_gap', code)
   }
+  assert.equal(classifyKernelRejectCode('probe_not_ok'), 'inconclusive')
   for (const code of [
-    'probe_not_ok',
+    'probe_empty_data',
     'canary_absent_from_probe_data',
     'actor_role_not_below_required',
   ]) {

@@ -11,14 +11,15 @@
  *     claim text, so a same-tenant role claim and a cross-tenant one on one operation are two cases.
  *
  * Whether a sealed review or a proof settles a claim is one relation, `answersQuestion`: the same contract about the same
- * actors, an unscoped class meeting either. A source review argued only its own claims, so its stored row settles the
+ * actors, an unscoped class meeting either. A selector wire veto is directional (`refutesQuestion`): one about narrow
+ * actors never drops a claim that names none. A source review argued only its own claims, so its stored row settles the
  * identical question alone (`asksSameQuestion`). Never source-reviewed (counted): a question Tier 1 proved on the
  * operation, or one an earlier close already corroborated or source-reviewed there (a settled row that names no class
  * settles every question of its operation); a class the source review does not cover; a lead with an
  * unreadable witness; a board lead that names no exact
- * `METHOD /path` operation; a board post whose question a sealed lead's own source review argues on its exact operation,
- * or on an operation whose live effect answers its question here (each post is
- * decided on its own class, and the ones left open are one case); a board post whose question the wire already refuted on
+ * `METHOD /path` operation; a board post whose question a sealed lead's own source review argues on its exact operation
+ * (each post is decided on its own class, and the ones left open are one case; a post on an operation with a live effect
+ * stays open here, and the pass drops it only once that review settled its question, `sealedExclusionOf`); a board post whose question the wire already refuted on
  * the exact object it names (`namesRefutedObject`; a post about a whole `/docs/:id` route stays open when one document is
  * refuted, and so does one about `/doc` when only `/doc?id=1` is; `refuted_on_wire`: a kernel refutation or an anonymous
  * serve the lead selector dropped a probe for, or a lead refused here as a public object or a sensor-confirmed no-op; a
@@ -74,6 +75,7 @@ import {
   factScopeOf,
   answersQuestion,
   asksSameQuestion,
+  refutesQuestion,
   reviewedQuestionOf,
   type ReviewedQuestion,
   settlesReviewOf,
@@ -469,6 +471,8 @@ interface AnsweredQuestionRef extends ReviewedOperationRef {
 /** The one object of an operation the wire refuted a question on. */
 interface RefutedObjectRef extends AnsweredQuestionRef {
   readonly target: ExactTarget
+  /** Which claims the refutation reaches: a selector veto its own actors, a refused lead's host fact every claim it meets. */
+  readonly reaches: typeof refutesQuestion | typeof answersQuestion
 }
 
 /** Whether the post names the very object the wire refuted (`targetNamedBy`); any other post stays open. */
@@ -585,14 +589,12 @@ function boardSubjectOf(
 function sourceCaseOfPosts(
   source: SourceReviewFactsOfRun,
   posts: PostGroup,
-  liveEffects: readonly AnsweredQuestionRef[],
   refutedOnWire: readonly RefutedObjectRef[],
   sealedSources: readonly AnsweredQuestionRef[],
 ): SourceDecision {
   const [first] = posts
   const operation = boardSubjectOf(source, first)
   if (typeof operation === 'string') return excluded(first.id, operation)
-  const live = liveEffects.filter(o => coversOperation(o, operation))
   const refuted = refutedOnWire.filter(o => coversOperation(o, operation))
   const sealed = sealedSources.filter(o => isExactlyOperation(o, operation))
   const coverOf = (post: BoardLeadPost): SourceReviewExclusion | null => {
@@ -601,10 +603,9 @@ function sourceCaseOfPosts(
     if (settled !== null) return settled
     // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
     const question = reviewedQuestionOf(vulnClass)
-    if (live.some(o => answersQuestion(o.question, question))) return 'covered_by_live_effect'
     if (sealed.some(o => answersQuestion(o.question, question))) return 'covered_by_kernel_reject'
     return refuted.some(
-      o => answersQuestion(o.question, question) && namesRefutedObject(post, o, source.routes),
+      o => o.reaches(o.question, question) && namesRefutedObject(post, o, source.routes),
     )
       ? 'refuted_on_wire'
       : null
@@ -666,15 +667,19 @@ export function selectUnifiedReviewCandidates(
       : [],
   )
   const refutedOnWire = [
-    ...source.wireVetoes,
+    ...source.wireVetoes.map(v => ({ ...v, reaches: refutesQuestion })),
+    // A public object or a sensor-confirmed no-op is refused for every review, whichever actors a post leaves unnamed.
     ...decided.flatMap(d =>
-      d.kind === 'refused' ? d.refutedTargets.map(target => ({ ...d.lead, target })) : [],
+      d.kind === 'refused'
+        ? d.refutedTargets.map(target => ({ ...d.lead, target, reaches: answersQuestion }))
+        : [],
     ),
-  ].map(({ origin, operationKey, vulnClass, target }): RefutedObjectRef => ({
+  ].map(({ origin, operationKey, vulnClass, target, reaches }): RefutedObjectRef => ({
     origin,
     operationKey,
     question: reviewedQuestionOf(vulnClass),
     target,
+    reaches,
   }))
   const leads = decided.map((d): ReviewIntake =>
     d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,
@@ -692,7 +697,7 @@ export function selectUnifiedReviewCandidates(
       : [ref]
   })
   const board = groupPosts(source.boardLeads).map(posts =>
-    sourceCaseOfPosts(source, posts, liveEffects, refutedOnWire, sealedSources),
+    sourceCaseOfPosts(source, posts, refutedOnWire, sealedSources),
   )
   return [...leads, ...board]
 }
