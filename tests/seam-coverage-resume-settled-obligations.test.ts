@@ -16,7 +16,10 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
 
-import { HostCoverageLedger, paramShapeHash } from '../src/server/core/coverage/host-coverage-ledger.ts'
+import {
+  HostCoverageLedger,
+  paramShapeHash,
+} from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   mirrorCoverageToFrontier,
