@@ -33,6 +33,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WITNESS_REFS_EVIDENCE_KEY, witnessRefsOf } from '../src/lead.ts'
 import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -40,7 +41,6 @@ import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-r
 import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import {
-  ALTERNATE_WITNESSES_EVIDENCE_KEY,
   runTier2JudgedPass,
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -192,10 +192,7 @@ function storedLeadOf(lead: VerificationLead): StoredVerificationLead {
     exchangeIds: [
       ...new Set([lead.probeExchangeId, ...lead.witnesses.flatMap(w => w.exchangeIds)]),
     ],
-    evidence:
-      lead.kisSnapshotId === null
-        ? {}
-        : { [ALTERNATE_WITNESSES_EVIDENCE_KEY]: [...lead.alternateKisSnapshotIds] },
+    evidence: { [WITNESS_REFS_EVIDENCE_KEY]: witnessRefsOf(lead) },
     attemptCount: 1,
     supersededByFindingId: null,
     operatorDisposition: 'open',
@@ -325,6 +322,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         )
         const recorded: string[] = []
         const summary = await runTier2JudgedPass({
+          onAbstain: () => undefined,
           source: NO_SOURCE_FACTS,
           effects: WIRE_ONLY,
           lanes: 4,

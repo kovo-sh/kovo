@@ -94,7 +94,7 @@ test('direct upsert replay is idempotent; only a new attempt bumps attemptCount'
   }
   const first = storage.upsertVerificationLead(input)
   for (let i = 0; i < 3; i++) {
-    const replay = storage.upsertVerificationLead({ ...input, exchangeIds: ['denied', 'prb'] })
+    const replay = storage.upsertVerificationLead(input)
     assert.equal(replay.id, first.id)
     assert.equal(replay.attemptCount, 1)
     assert.equal(replay.updatedAt, first.updatedAt, 'a replay writes nothing')
@@ -102,7 +102,7 @@ test('direct upsert replay is idempotent; only a new attempt bumps attemptCount'
   assert.equal(rawRows(storage, run.id).length, 1)
   const fresh = storage.upsertVerificationLead({ ...input, exchangeIds: ['prb2'] })
   assert.equal(fresh.attemptCount, 2, 'a new attempt (new exchange id) is counted')
-  assert.deepEqual([...fresh.exchangeIds], ['prb', 'denied', 'prb2'])
+  assert.deepEqual([...fresh.exchangeIds], ['prb2'], 'the row carries the current witnesses only')
   assert.equal(rawRows(storage, run.id).length, 1)
 })
 

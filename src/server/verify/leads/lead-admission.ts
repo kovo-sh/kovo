@@ -19,7 +19,7 @@
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
  *   5. first admissible row per (operation, oracle) only (dedupe); every later same-oracle admissible row that probed a
- *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateKisSnapshotIds`),
+ *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateWitnesses`),
  *      so a distinct target object is never dropped as a duplicate.
  * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity is its causal family (`kisOracleIdentityOf`): one family's refutation or
  * confirmation never speaks for another family the same `causal_authz` capsule tag carries.
@@ -30,6 +30,7 @@ import {
   type KernelRejectLead,
   type LeadAdmitClass,
   type LeadRejectClass,
+  type SealedWitnessRef,
 } from '../../../lead.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -118,8 +119,13 @@ export interface ConfirmedOperationLedger {
   ): void
   operations(): readonly LedgerOperation[]
 }
-export function createConfirmedOperationLedger(): ConfirmedOperationLedger {
-  const ops = new Map<string, LedgerOperation>()
+/** `prior`: what earlier sessions of a resumed run confirmed (`priorConfirmedOperationsOf`). */
+export function createConfirmedOperationLedger(
+  prior: readonly LedgerOperation[] = [],
+): ConfirmedOperationLedger {
+  const keyOf = (o: LedgerOperation): string =>
+    JSON.stringify([o.origin, o.operationKey, o.vulnClass])
+  const ops = new Map(prior.map(o => [keyOf(o), o]))
   return {
     observe(origin, method, path, opId, vulnClass) {
       const o: LedgerOperation = {
@@ -128,7 +134,7 @@ export function createConfirmedOperationLedger(): ConfirmedOperationLedger {
         scope: { kind: 'any_oracle' },
         vulnClass,
       }
-      ops.set(JSON.stringify([o.origin, o.operationKey, vulnClass]), o)
+      ops.set(keyOf(o), o)
     },
     operations: () => [...ops.values()],
   }
@@ -189,6 +195,24 @@ function operationOf(f: KisFact, s: KernelInputSnapshotV1): string | null {
   const opId = factOpId(f)
   if (opId === null) return null
   return `${leadOrigin(f.origin)} ${canonicalLeadOperationKey(f.method, f.path, opId || s.opId)}`
+}
+
+/**
+ * The operation a kernel-confirmed capsule proved, its protocol opId kept (a `findings` row has none). It covers its own
+ * oracle only. `null`: the capsule confirmed nothing, or its probe names no operation.
+ */
+export function confirmedOperationOfCapsule(s: KernelInputSnapshotV1): LedgerOperation | null {
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+  const op = s.outcome === 'confirmed' && probe ? operationOf(probe, s) : null
+  if (op === null) return null
+  const space = op.indexOf(' ')
+  const oracle = kisOracleIdentityOf(s)
+  return {
+    origin: op.slice(0, space),
+    operationKey: op.slice(space + 1),
+    scope: { kind: 'oracle', oracle },
+    vulnClass: oracle,
+  }
 }
 
 /**
@@ -607,7 +631,7 @@ function selectFromSummaries(
     r: WireLeadRowSummary
     b: BoundRowSummary
     cls: LeadAdmitClass
-    alternates: string[]
+    alternates: SealedWitnessRef[]
   }[] = []
   const byClaim = new Map<string, (typeof picks)[number]>()
   const objects = new Set<string>()
@@ -637,7 +661,13 @@ function selectFromSummaries(
     else if (pick !== undefined && objects.has(object)) count('duplicate_operation')
     else if (pick !== undefined) {
       objects.add(object)
-      pick.alternates.push(r.id)
+      pick.alternates.push({
+        kind: 'sealed',
+        kisSnapshotId: r.id,
+        admitClass: cls as LeadAdmitClass,
+        rejectCode: r.reasonCode,
+        missingFact: r.missingFact,
+      })
     } else {
       objects.add(object)
       const fresh = { r, b, cls: cls as LeadAdmitClass, alternates: [] }
@@ -658,7 +688,7 @@ function selectFromSummaries(
         { kind: 'wire_probe_2xx', exchangeIds: [b.probeExchangeId, ...b.sameOpExchangeIds] },
       ],
       kisSnapshotId: r.id,
-      alternateKisSnapshotIds: alternates,
+      alternateWitnesses: alternates,
       missingFact: r.missingFact,
     }),
   )

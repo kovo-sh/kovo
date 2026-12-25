@@ -17,6 +17,7 @@ import {
 } from '../engine/live-seam-helpers.ts'
 import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
 import type { RunCoverageSummary } from '../../domain.ts'
+import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
@@ -198,7 +199,7 @@ export type PostLoopReviewPass = (
 ) => Promise<void>
 
 /**
- * Phase 2: when the run left a lead or a board lead, pin the repo intake ONCE (lazily, off the event loop, under
+ * Phase 2: when the close reconciled a lead (`leads`) or the run left a board lead, pin the repo intake ONCE (lazily, off the event loop, under
  * `parent` and outside the review wall), open the pass's one registered wall (`plan.maxWallMs`) under `parent`, run the
  * one review pass over it, and delete the sealed store once it settled. `parent` is the mandate's signal
  * (`postLoopReviewMandateOf`): never an already-aborted Phase-1 signal on a deadline stop. `null`: nothing to review
@@ -206,10 +207,11 @@ export type PostLoopReviewPass = (
  */
 export function startPostLoopReview(
   session: Tier2JudgedSession,
+  leads: readonly StoredVerificationLead[],
   pass: PostLoopReviewPass,
   parent: Phase2AbortSignal,
 ): Promise<void> | null {
-  const plan = planTier2JudgedPass(session)
+  const plan = planTier2JudgedPass(session, leads)
   const { repoDir } = session
   if (repoDir === null || plan === null) return null
   return (async () => {
@@ -238,17 +240,36 @@ const releasedOrAborted = (released: Promise<void>, signal: AbortSignal): Promis
  */
 export const startLivePostLoopReview = (
   session: Tier2JudgedSession,
+  leads: readonly StoredVerificationLead[],
   parent: Phase2AbortSignal,
   targetsReleased: Promise<void>,
 ): Promise<void> | null =>
   startPostLoopReview(
     session,
+    leads,
     async (s, plan, intake, wall) => {
       await releasedOrAborted(targetsReleased, wall.signal)
       await startLiveUnifiedReviewPass(s, plan, intake, wall)
     },
     parent,
   )
+
+/**
+ * How the session stands to the run row it closes (`null`: it lost the run to an operator or a successor). The ONE
+ * mandate of the close's lead settlement and its Phase 2: only a session standing here may retract or argue the run's
+ * leads.
+ */
+type CloseStanding = 'owns_run' | 'stopped_at_deadline' | null
+
+function closeStandingOf(
+  { run, deadlineMs, graph }: Pick<RunSession, 'run' | 'deadlineMs' | 'graph'>,
+  fresh: Pick<Run, 'status' | 'sessionEpoch'>,
+): CloseStanding {
+  if (sessionOwnsRun(run, fresh)) return 'owns_run'
+  return stoppedAtSessionDeadline(run, fresh, deadlineMs, graph.runtime.wallNow())
+    ? 'stopped_at_deadline'
+    : null
+}
 
 /**
  * Why Phase 2 runs at this close, and the one signal its wall answers to besides its own timer.
@@ -261,6 +282,7 @@ export const startLivePostLoopReview = (
  *     (`resolveTier2JudgedWallMs`, at most `TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs`) and, once the run is being
  *     disposed, to the end of that drain window (`openDeadlineReviewSignal`).
  * An operator cancel before the deadline, a pause, a revise or a scope edit has no mandate: the review stays skipped.
+ * Neither has a budget pause: the resumed session reviews the leads once the run is really over.
  */
 export type PostLoopReviewMandate =
   | { readonly kind: 'settlement'; readonly signal: Phase2AbortSignal }
@@ -270,26 +292,19 @@ export type PostLoopReviewMandate =
       readonly release: () => void
     }
 
-type OwnershipRow = Pick<Run, 'status' | 'sessionEpoch'>
-
-/** The mandate of this close (`null`: no Phase 2), from the run row read once at close and the host wall clock. */
-export function postLoopReviewMandateOf(
-  session: Pick<RunSession, 'run' | 'deadlineMs'> & {
-    readonly graph: Pick<RunSession['graph'], 'signal' | 'runtime'>
-  },
+/** The Phase 2 mandate of this close (`null`: no Phase 2), from its standing and the host wall clock. */
+function postLoopReviewMandateOf(
+  session: Pick<RunSession, 'deadlineMs' | 'graph'>,
   runStatus: LiveRunSessionClose['runStatus'],
-  fresh: OwnershipRow,
+  standing: CloseStanding,
 ): PostLoopReviewMandate | null {
-  const owns = sessionOwnsRun(session.run, fresh)
+  if (standing === null || runStatus === 'budget_paused') return null
   // The run is not stopped: its own signal is still live, and an operator stop must cut the review.
-  if (runStatus !== null && owns)
+  if (runStatus !== null && standing === 'owns_run')
     return { kind: 'settlement', signal: brandPhase2AbortSignal(session.graph.signal) }
-  const nowMs = session.graph.runtime.wallNow()
-  if (nowMs < session.deadlineMs) return null
-  const stoppedFromSession = stoppedAtSessionDeadline(session.run, fresh, session.deadlineMs, nowMs)
-  return owns || stoppedFromSession
-    ? { kind: 'deadline_stop', ...openDeadlineReviewSignal(session.graph.signal) }
-    : null
+  return session.graph.runtime.wallNow() < session.deadlineMs
+    ? null
+    : { kind: 'deadline_stop', ...openDeadlineReviewSignal(session.graph.signal) }
 }
 
 /**
@@ -378,6 +393,7 @@ export function closeRunSession(
   releaseLiveClaim: (() => void) | null,
   startReview: (
     session: RunSession,
+    leads: readonly StoredVerificationLead[],
     parent: Phase2AbortSignal,
     targetsReleased: Promise<void>,
   ) => Promise<void> | null,
@@ -426,8 +442,16 @@ export function closeRunSession(
     )
   if (settleSeeded)
     guard('settle_seeded_steps', () => settleV9SeededSteps(storage, run, assignment.id))
-  // Tier 2: every worker settled; select + persist review leads from sealed facts BEFORE the report is written.
-  guard('settle_review_leads', () => settleRunSessionLeads(graph, run, session.confirmedOperations))
+  const standing =
+    guard('read_run_ownership', () => closeStandingOf(session, storage.run(run.id))) ?? null
+  // Tier 2: every worker settled; reconcile the review leads with the sealed facts BEFORE the report is written. A
+  // session without standing leaves them to the run's owner.
+  const settledLeads =
+    standing === null
+      ? undefined
+      : guard('settle_review_leads', () =>
+          settleRunSessionLeads(graph, run, session.confirmedOperations),
+        )
   const releaseLiveTargets = (): Promise<void> => {
     guard('release_world_state', () => releaseV9RunWorldState(run.id, session.wireCatalog))
     guard('dispose_clones', disposeClones)
@@ -443,16 +467,13 @@ export function closeRunSession(
   }
   const targetsReleased = releaseLiveTargets()
   // Phase 2 review: a session that still owns the run it settles, or one Phase 1 stopped on its deadline; advisory, CI exit 0.
-  const mandate =
-    guard('read_run_ownership', () =>
-      postLoopReviewMandateOf(session, input.runStatus, storage.run(run.id)),
-    ) ?? null
+  const mandate = postLoopReviewMandateOf(session, input.runStatus, standing)
   session.releaseUnwindHold() // the mandate holds the drain window itself from here on
   const review =
     mandate === null
       ? null
       : (guard('start_post_loop_review', () =>
-          startReview(session, mandate.signal, targetsReleased),
+          startReview(session, settledLeads?.leads ?? [], mandate.signal, targetsReleased),
         ) ?? null)
   const releaseReview = (): void => {
     if (mandate?.kind === 'deadline_stop') {

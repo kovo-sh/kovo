@@ -159,9 +159,10 @@ async function closingScan(
         },
         () => undefined,
         null,
-        (s, parent) =>
+        (s, leads, parent) =>
           startPostLoopReview(
             s,
+            leads,
             (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),
             parent,
           ),

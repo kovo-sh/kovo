@@ -578,6 +578,7 @@ function passOver(
 ) {
   const recorded: string[] = []
   const summary = runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     repo,
     leads,

@@ -146,9 +146,10 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
       },
       () => undefined,
       null,
-      (s, parent) =>
+      (s, leads, parent) =>
         startPostLoopReview(
           s,
+          leads,
           (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),
           parent,
         ),

@@ -545,7 +545,11 @@ export async function openTwoRoleRun(
      * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound).
      */
     close: async (reviewer: ScriptedReviewer): Promise<readonly AttorneyBrief[]> => {
-      settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger())
+      const { leads } = settleRunSessionLeads(
+        { storage, trace },
+        run,
+        createConfirmedOperationLedger(),
+      )
       const briefs: AttorneyBrief[] = []
       const session: Tier2JudgedSession = {
         run: storage.run(run.id),
@@ -569,7 +573,7 @@ export async function openTwoRoleRun(
         },
       }
       const pass = reviewWith(reviewer, briefs, () => undefined)
-      await startPostLoopReview(session, pass, livePhase2Signal())
+      await startPostLoopReview(session, leads, pass, livePhase2Signal())
       return briefs
     },
     /**
@@ -621,9 +625,10 @@ export async function openTwoRoleRun(
         },
         () => void order.push('clones'),
         null,
-        (s, parent, released) =>
+        (s, leads, parent, released) =>
           startPostLoopReview(
             s,
+            leads,
             async (...args) => {
               await released
               await pass(...args)

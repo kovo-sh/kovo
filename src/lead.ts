@@ -42,6 +42,23 @@ export interface LeadWitness {
   readonly kind: LeadWitnessKind
   readonly exchangeIds: readonly string[]
 }
+/** One sealed kernel-rejected attempt a lead is argued from, with the provenance of that very attempt. */
+export interface SealedWitnessRef {
+  readonly kind: 'sealed'
+  /** Persisted `kernel_input_snapshots` row id. */
+  readonly kisSnapshotId: string
+  readonly admitClass: LeadAdmitClass
+  readonly rejectCode: string
+  readonly missingFact: string | null
+}
+/** The raw broker rows an `explore_unproved` lead is argued from (it seals no capsule). */
+export interface ExploreWitnessRef {
+  readonly kind: 'explore'
+  readonly probeExchangeId: string
+  readonly denialExchangeIds: readonly string[]
+}
+export type WitnessRef = SealedWitnessRef | ExploreWitnessRef
+
 interface VerificationLeadCore {
   readonly [leadBrand]: 'VerificationLead'
   readonly leadId: string
@@ -67,7 +84,7 @@ export interface KernelRejectLead extends VerificationLeadCore {
    * `(persona, path, RPC / GraphQL arguments)` object
    * (attempt order): the Judged pass's alternate witnesses (it argues exactly one witness per lead).
    */
-  readonly alternateKisSnapshotIds: readonly string[]
+  readonly alternateWitnesses: readonly SealedWitnessRef[]
   /** Kernel-named missing fact of the rejected attempt (`null` = none named). */
   readonly missingFact: string | null
 }
@@ -97,6 +114,60 @@ export function mintVerificationLead(fields: FieldsOf<UnprovedExploreLead>): Unp
 export function mintVerificationLead(fields: VerificationLeadFields): VerificationLead {
   const leadId = `lead:${leadKeyOf(fields)}`
   return Object.freeze({ ...fields, leadId, disposition: 'open' }) as VerificationLead
+}
+
+/** Every witness a lead is argued from, its own first. */
+export function witnessRefsOf(lead: VerificationLead): readonly WitnessRef[] {
+  if (lead.kisSnapshotId === null) {
+    const { probeExchangeId, witnesses } = lead
+    const cited = new Set(witnesses.flatMap(w => w.exchangeIds))
+    cited.delete(probeExchangeId)
+    return [{ kind: 'explore', probeExchangeId, denialExchangeIds: [...cited] }]
+  }
+  const { kisSnapshotId, admitClass, reasonCode, missingFact, alternateWitnesses } = lead
+  return [
+    { kind: 'sealed', kisSnapshotId, admitClass, rejectCode: reasonCode, missingFact },
+    ...alternateWitnesses,
+  ]
+}
+
+/** The `verification_leads.evidence_json` key of a lead's `WitnessRef[]` (`witnessRefsOf`). */
+export const WITNESS_REFS_EVIDENCE_KEY = 'witnessRefs'
+/** The key rows recorded before `WitnessRef[]` name their alternate capsules under, as bare snapshot ids. */
+export const LEGACY_ALTERNATE_WITNESSES_KEY = 'alternateKisSnapshotIds'
+
+const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every(id => typeof id === 'string')
+
+function isWitnessRef(v: unknown): v is WitnessRef {
+  if (typeof v !== 'object' || v === null) return false
+  const r = v as Record<string, unknown>
+  if (r['kind'] === 'explore')
+    return typeof r['probeExchangeId'] === 'string' && isStringArray(r['denialExchangeIds'])
+  return (
+    r['kind'] === 'sealed' &&
+    typeof r['kisSnapshotId'] === 'string' &&
+    typeof r['admitClass'] === 'string' &&
+    isLeadAdmitClass(r['admitClass']) &&
+    typeof r['rejectCode'] === 'string' &&
+    (r['missingFact'] === null || typeof r['missingFact'] === 'string')
+  )
+}
+
+/**
+ * The sealed capsules a stored lead's evidence names (a row recorded before `WitnessRef[]`: its alternates only), or
+ * `null` when the evidence is malformed: a witness that may veto the lead cannot be named, so the lead is unreadable.
+ */
+export function storedWitnessSnapshotIds(
+  evidence: Readonly<Record<string, unknown>>,
+): readonly string[] | null {
+  const refs = evidence[WITNESS_REFS_EVIDENCE_KEY]
+  if (refs === undefined) {
+    const legacy = evidence[LEGACY_ALTERNATE_WITNESSES_KEY] ?? []
+    return isStringArray(legacy) ? legacy : null
+  }
+  if (!Array.isArray(refs) || !refs.every(isWitnessRef)) return null
+  return refs.flatMap(r => (r.kind === 'sealed' ? [r.kisSnapshotId] : []))
 }
 
 /**

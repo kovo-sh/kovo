@@ -191,6 +191,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
   ) => {
     const packets: AttorneyBrief[] = []
     const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
       repo: { ...repo, intakeHeadSha: opts.sha ?? repo.intakeHeadSha },
       leads: [{ ...lead, ...opts.lead }],
       snapshotOf: () => snapshot,
@@ -291,6 +292,7 @@ async function liveRun(t: TestContext) {
     }
     const review = startPostLoopReview(
       session,
+      storage.listVerificationLeadsForRun(runId),
       (s, plan, intake, wall) =>
         startTier2JudgedPass(s, plan, intake, wall, () => ({
           kind: 'bound',

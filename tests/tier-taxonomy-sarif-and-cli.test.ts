@@ -58,7 +58,7 @@ function kernelRejectLead(path: string, kis: string): VerificationLead {
     admitClass: 'premise_gap',
     reasonCode: 'missing_victim_canary',
     kisSnapshotId: kis,
-    alternateKisSnapshotIds: [],
+    alternateWitnesses: [],
     missingFact: 'victim_canary',
   })
 }
