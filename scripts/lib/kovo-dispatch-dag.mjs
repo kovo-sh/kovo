@@ -668,23 +668,25 @@ export async function runDagDispatch(opts, host) {
     // handoff_override (gate-override.mts): nothing landed, so no promotion and no lease audit.
     if (exitCode === 0 && detail === HANDOFF_OVERRIDE_DETAIL)
       return { exit: 0, detail, early: null }
-    if (ownTarget && nodeOpts.promoteMain) {
+    // Every settled landing of the node (first pass or resumed) goes through its own promotion, or is not green.
+    const promoteOwn = async landed => {
+      if (!ownTarget || !nodeOpts.promoteMain) return landed
       // promoteTargetToMain relays a red node's code unchanged; a changed code is the promotion's own outcome
-      const promoted = await host.nodeTarget.promote(nodeOpts, exitCode)
-      if (promoted !== exitCode) detail = 'promote-main-unsettled'
-      exitCode = promoted
+      const exit = await host.nodeTarget.promote(nodeOpts, landed.exit)
+      return exit === landed.exit ? landed : { exit, detail: 'promote-main-unsettled' }
     }
+    ;({ exit: exitCode, detail } = await promoteOwn({ exit: exitCode, detail }))
     const leaseGate = { overrun, say, env }
     const audit =
       exitCode === 0 ? auditNodeLease(node, plan, host.leaseTouchedFiles, leaseGate) : null
     if (audit && !audit.ok) say(`[kovo-dispatch] DAG_LEASE_VIOLATION id=${node.id} ${audit.note}`)
     const repaired = rows[0]?.repaired ?? 0
     const r = audit && !audit.ok ? { exit: 1, detail: audit.note } : { exit: exitCode, detail }
-    const early = audit && !audit.ok ? null : earlySalvageFacts(rows[0], plan, overrun)
+    const early = audit && !audit.ok ? null : earlySalvageFacts(rows[0], plan, overrun, promoteOwn)
     return { ...markMainlineLanding({ ...r, repaired }, node, plan, rows[0], say), early }
   }
   /** dag-runner.mts NodeFailure facts of a failed implement row: branch, plan base, lazy verdict, ONE landing. */
-  const earlySalvageFacts = (row, plan, overrun) => {
+  const earlySalvageFacts = (row, plan, overrun, promoteOwn) => {
     const branch = row?.branch ?? plan?.jobs?.[0]?.branch ?? null
     if (!row || !branch) return { branch }
     const baseSha = plan?.baseSha ?? null
@@ -701,7 +703,10 @@ export async function runDagDispatch(opts, host) {
     const gate = { say, env, touchedFiles: host.leaseTouchedFiles, overrun }
     // An infra-fault retry resumes job-done at the deliverable step + its first-pass landing (an async child
     // off this loop, deliverable-retry-resume.mts); a row executePlan did not arm has none (the retry fails closed).
-    const resumeJobDone = typeof row.resumeJobDone === 'function' ? row.resumeJobDone : null
+    const resumeJobDone =
+      typeof row.resumeJobDone === 'function'
+        ? async () => promoteOwn(await row.resumeJobDone())
+        : null
     // `remerge` lands on main: a --target-branch job only ever lands through its resumed chain (target fast-merge).
     const remergeLand = remerge
       ? () =>
