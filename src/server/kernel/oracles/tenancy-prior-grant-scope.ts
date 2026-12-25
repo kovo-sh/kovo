@@ -1,4 +1,5 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { mutationMayHaveCommitted, selectorValues } from '../fact-graph/builder.ts'
 import { isHttp2xx, isTransportHeaderKey, servedRecord } from '../fact-graph/predicates.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
@@ -94,7 +95,7 @@ import {
   objectHasPublicAudience,
   sameConcreteTarget,
 } from '../support/tenancy-visibility-helpers.ts'
-import { isAnonExchange, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
+import { isAnonExchange, isNamedTenant, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
 const factOf = (x: OracleExchangeLike): FactExchange =>
   TV.buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
 function sealScope(exs: readonly OracleExchangeLike[]): ScopeCustody {
@@ -599,6 +600,87 @@ const isClockHour = (v: string): boolean => {
   return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 13) === v.toUpperCase()
 }
 
+/** `t` with every member name of a complete JSON text blanked (a repeated or escaped one too); any other text as is. */
+function withoutJsonKeys(t: string): string {
+  if (!t.includes('"') || parseWireJsonText(t).kind === 'invalid_or_truncated') return t
+  let out = ''
+  for (let i = 0; i < t.length;) {
+    let end = i + 1
+    if (t[i] === '"') {
+      while (t[end] !== '"') end += t[end] === '\\' ? 2 : 1
+      end += 1
+      let next = end
+      while (t[next]?.trim() === '') next += 1
+      out += t[next] === ':' ? '""' : t.slice(i, end)
+    } else out += t[i]
+    i = end
+  }
+  return out
+}
+/** Bounded match over wire texts, raw and percent-decoded; `keys`: a JSON member name counts too. */
+type TextScan = (v: string, keys: boolean) => boolean
+function scanOf(texts: readonly string[]): TextScan {
+  const fold = (ts: readonly string[]): string[] =>
+    ts.flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
+  const all = fold(texts),
+    values = fold(texts.map(withoutJsonKeys))
+  return (v, keys) => (keys ? all : values).some(t => boundedContains(t, v))
+}
+/** Every request plane of `y` (`null`: one the host cannot read). */
+function sentTexts(y: OracleExchangeLike, cv: ScopeCustody): string[] | null {
+  const fy = cv.fact(y),
+    sent = requestJsonOf(y, cv),
+    heads = headerTokens(fy.requestHeaders)
+  if (sent === null || heads === null) return null
+  const json = [safeSerialize(sent.json) ?? '', safeSerialize(fy.args) ?? '']
+  return [y.path, fy.pathAndQuery, sent.text, ...heads, ...json]
+}
+/** Every response plane of `y` but its transport headers and the header pairs in `common` (`null`: cut or malformed). */
+function servedTexts(
+  y: OracleExchangeLike,
+  cv: ScopeCustody,
+  common: ReadonlySet<string> = new Set(),
+): string[] | null {
+  const fy = cv.fact(y),
+    body = cv.response(y),
+    kept = Object.entries(fy.responseHeaders).filter(
+      e => !isTransportHeaderKey(e[0]) && !common.has(headerPair(e)),
+    ),
+    heads = headerTokens(Object.fromEntries(kept))
+  return body === null || heads === null
+    ? null
+    : [body, safeSerialize(fy.responseJson) ?? '', ...heads]
+}
+const headerPair = ([k, v]: readonly [string, string]): string => `${normStr(k)}:${v.trim()}`
+
+/**
+ * Does the prober side hold `v` as a value: its labels, or any plane of its other hops? The probed record (a response at the
+ * probe's own path) shows its application literals to every reader, so there only an id-shaped value counts. A plane the
+ * host cannot read holds everything (fail closed).
+ */
+function proberHolds(g: OracleExchangeLike, ctx: ScopeCtx): (v: string) => boolean {
+  const labels = [ctx.prober, ctx.proberTenant, normStr(ctx.probe.credentialFingerprint)],
+    target = ctx.probeSegs.join('/'),
+    texts: string[] = [],
+    record: string[] = []
+  for (const x of new Set([ctx.probe, ...ctx.proof, ...ctx.run])) {
+    if (x === g || !proberSideHop(x, ctx)) continue
+    const sent = sentTexts(x, ctx.cv),
+      served = servedTexts(x, ctx.cv)
+    if (sent === null || served === null) return () => true
+    texts.push(...sent)
+    ;(segsOf(x.path).join('/') === target ? record : texts).push(...served)
+  }
+  const other = scanOf(texts),
+    probed = scanOf(record)
+  return v => labels.includes(v) || other(v, false) || (idValue(v) && probed(v, false))
+}
+/** `x` is the prober's own hop, a foreign prober tenant's, or names no persona (the prober may have sent it). */
+const proberSideHop = (x: OracleExchangeLike, ctx: ScopeCtx): boolean =>
+  proberOwnOf(ctx.probe)(x) ||
+  !isNamedTenant(normStr(x.actorPersona)) ||
+  (ctx.proberForeign && normStr(x.actorTenant) === ctx.proberTenant)
+
 /**
  * R3-05 review of P48: an owner-side write that may have shaped the round carries a value the foreign-fork grant `g`
  * displayed or sent, so the owner may have addressed the record to the prober. Every plane of `g` counts (request target,
@@ -608,15 +690,19 @@ const isClockHour = (v: string): boolean => {
  * request fails closed; an unread request body of `g` (a part the host only hashed) shows no value to compare.
  * R3-05 review: the app may do the addressing itself and show it only in the RESPONSE of the owner write (or of an owner read in
  * the settling proof), so for a grant the owner side did not issue those count too, at the wire identity floor (a cut one fails closed).
+ * P49: three coincidences name no one. A JSON member name on both sides is the app's schema, unless the prober side holds it
+ * as a value (an id-keyed map). An owner response header the app also serves an anonymous caller verbatim is deployment
+ * boilerplate. And a plain read no prober-side actor sent hands nothing over: only a value `proberHolds` can be an address.
  */
 function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const { cv } = ctx,
-    own = proberOwnOf(ctx.probe)
+    own = proberOwnOf(ctx.probe),
+    hopsOfRound = [...new Set([...ctx.proof, ...ctx.run])]
   const ownerSide = (x: OracleExchangeLike): boolean =>
     !own(x) && normStr(x.actorTenant) === normStr(ctx.owner)
   const writes = (y: OracleExchangeLike): boolean =>
     !cv.fact(y).isReadOperation || isMethodOverridden(cv.fact(y))
-  const hops = [...new Set([...ctx.proof, ...ctx.run])].filter(
+  const hops = hopsOfRound.filter(
     y =>
       y !== g &&
       ownerSide(y) &&
@@ -626,55 +712,58 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
   )
   if (hops.length === 0) return false
   const req = requestJsonOf(g, cv),
-    shown = cv.response(g),
-    heads = headerTokens(
-      Object.fromEntries(
-        Object.entries(f.responseHeaders).filter(([k]) => !isTransportHeaderKey(k)),
-      ),
-    ),
+    shown = servedTexts(g, cv),
     leaves: Leaves = { vals: new Set(), truncated: false },
     keys: string[] = []
   const nodes = [g.responseJson, f.responseJson, f.args, req?.json]
   for (const n of nodes) addLeaves(n, leaves)
-  if (shown === null || heads === null || leaves.truncated) return true
+  if (shown === null || leaves.truncated) return true
   if (nodes.some(n => keysOf(n, keys) === null)) return true
   const segs = segsOf(g.path),
     apart = segs.findIndex((s, i) => s !== ctx.probeSegs[i]),
     mount = new Set(apart < 0 ? segs : segs.slice(0, apart)),
     ownerIssued = ownerSide(g)
-  const texts = [g.path, f.pathAndQuery, req?.text ?? '', shown, ...heads, ...leaves.vals, ...keys]
   // `:12` is the JSON punctuation of a raw body, not a value.
   const names = (v: string): boolean =>
     !v.startsWith(':') &&
     (ownerIssued ? mailbox(v) : idSeg(v) && !(allDigits(v) && v.length <= 3) && !mount.has(v))
-  const tokens = texts.flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens),
-    named = new Set(tokens.map(normStr).filter(names)),
-    issued = ownerIssued
-      ? []
-      : [...new Set(tokens.filter(isWireIdentityValue).map(normStr))].filter(
-          v => names(v) && !isClockHour(v),
-        )
-  const sends = (y: OracleExchangeLike, fy: FactExchange): boolean => {
-    const sent = requestJsonOf(y, cv),
-      sentHeads = headerTokens(fy.requestHeaders)
-    if (sent === null || sentHeads === null) return true
-    const planes = [y.path, fy.pathAndQuery, sent.text, ...sentHeads]
-      .concat(safeSerialize(sent.json) ?? '', safeSerialize(fy.args) ?? '')
-      .flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
-    return [...named].some(v => planes.some(t => boundedContains(t, v)))
-  }
+  const texts = [g.path, f.pathAndQuery, req?.text ?? '', ...shown, ...leaves.vals]
+  const tokensOf = (ts: readonly string[]): string[] =>
+    ts.flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens)
+  const tokens = tokensOf([...texts, ...keys]),
+    valued = new Set(tokensOf(texts.map(withoutJsonKeys)).map(normStr)),
+    named = [...new Set(tokens.map(normStr).filter(names))]
+  let holds: ((v: string) => boolean) | undefined
+  const held = (v: string): boolean => (holds ??= proberHolds(g, ctx))(v)
+  const carried = (scan: TextScan, v: string): boolean =>
+    scan(v, false) || (scan(v, true) && (valued.has(v) || held(v)))
+  const plainRead =
+    !proberSideHop(g, ctx) &&
+    g.isShareOrGrantMutation !== true &&
+    isReplaySafeReadMethod(g.method) &&
+    !writes(g)
+  const issued = ownerIssued
+    ? []
+    : [...new Set(tokens.filter(isWireIdentityValue).map(normStr))].filter(
+        v => names(v) && !isClockHour(v) && (!plainRead || held(v)),
+      )
+  const common = new Set(
+    hopsOfRound
+      .filter(x => x !== g && isAnonExchange(x) && cv.fact(x).isAnonymous)
+      .flatMap(x => Object.entries(cv.fact(x).responseHeaders).map(headerPair)),
+  )
   return hops.some(y => {
-    const fy = cv.fact(y)
-    if (writes(y) && sends(y, fy)) return true
+    if (writes(y)) {
+      const sent = sentTexts(y, cv)
+      if (sent === null) return true
+      const scan = scanOf(sent)
+      if (named.some(v => carried(scan, v))) return true
+    }
     if (issued.length === 0) return false
-    const served = cv.response(y)
+    const served = servedTexts(y, cv, common)
     if (served === null) return true
-    const answers = [
-      served,
-      safeSerialize(fy.responseJson) ?? '',
-      ...Object.values(fy.responseHeaders),
-    ].flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
-    return issued.some(v => answers.some(t => boundedContains(t, v)))
+    const scan = scanOf(served)
+    return issued.some(v => carried(scan, v))
   })
 }
 
