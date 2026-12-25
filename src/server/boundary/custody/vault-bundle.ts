@@ -128,12 +128,8 @@ export function isSessionExpired(
   }
   return session.expiresAt <= nowMs + Math.max(0, skewMs)
 }
-const MAX_BUNDLE_COOKIES = 64
 const MAX_BUNDLE_HEADERS = 32
-const MAX_BUNDLE_ATTACHMENTS = 32
-const MAX_BUNDLE_STORAGE_KEYS = 128
-export const MAX_COOKIE_VALUE = 8_192
-export const MAX_STORAGE_VALUE = 8_192
+const MAX_COOKIE_VALUE = 8_192
 
 /** Headers a caller may never smuggle through a credential bundle. */
 const UNSAFE_BUNDLE_HEADERS: Readonly<Record<string, true>> = {
@@ -149,8 +145,33 @@ const UNSAFE_BUNDLE_HEADERS: Readonly<Record<string, true>> = {
   'proxy-connection': true,
 }
 
-export const cookieNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,256}$/
 const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
+
+// @syntactic-regex: rfc RFC 6265 §5.2 cookie-name: visible ASCII but `;` and `=`, so `app[session]` is a name
+const COOKIE_NAME_RE = /^[!-:<>-~]+$/
+
+/** The one cookie-name grammar of persona custody. */
+export function isCustodyCookieName(name: string): boolean {
+  return COOKIE_NAME_RE.test(name)
+}
+
+/**
+ * Whether custody keeps a cookie pair. It is kept whole or refused, never cut: a shortened token is an invalid one. A
+ * value over `MAX_COOKIE_VALUE` (twice what browsers store) is refused with a warning that names the cookie only.
+ */
+export function admitCustodyCookie(name: string, value: string): boolean {
+  if (!isCustodyCookieName(name) || hasFieldValueCtl(value) || value.includes(';')) return false
+  if (value.length <= MAX_COOKIE_VALUE) return true
+  console.warn(
+    JSON.stringify({
+      type: 'custody.cookie.oversized',
+      name,
+      chars: value.length,
+      maxChars: MAX_COOKIE_VALUE,
+    }),
+  )
+  return false
+}
 
 function cleanHostDomain(domain: string): string | null {
   const raw = domain.trim().toLowerCase().replace(/^\.+/, '')
@@ -175,17 +196,16 @@ function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
   if (!Array.isArray(input)) return []
   const out: PersonaCookieRecord[] = []
   const seen = new Set<string>()
-  for (const entry of input.slice(0, MAX_BUNDLE_COOKIES)) {
+  for (const entry of input) {
     if (!entry || typeof entry !== 'object') continue
     const rec = entry as Partial<PersonaCookieRecord>
-    if (typeof rec.name !== 'string' || !cookieNamePattern.test(rec.name)) continue
-    if (typeof rec.value !== 'string' || rec.value.length > MAX_COOKIE_VALUE) continue
-    if (/[\r\n\0]/.test(rec.value)) continue
+    if (typeof rec.name !== 'string' || typeof rec.value !== 'string') continue
+    if (!admitCustodyCookie(rec.name, rec.value)) continue
     const domain = typeof rec.domain === 'string' ? cleanCookieDomain(rec.domain) : null
     if (!domain) continue
     const path =
       typeof rec.path === 'string' && rec.path.startsWith('/') && !/[\r\n;]/.test(rec.path)
-        ? rec.path.slice(0, 256)
+        ? rec.path
         : '/'
     const key = `${rec.name}\0${domain}\0${path}`
     if (seen.has(key)) continue
@@ -255,13 +275,8 @@ function sanitizeStorageSnapshot(input: unknown): PersonaStorageSnapshot | null 
   const pick = (raw: unknown): Record<string, string> | undefined => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
     const out: Record<string, string> = {}
-    let count = 0
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-      if (count >= MAX_BUNDLE_STORAGE_KEYS) break
-      if (!key || key.length > 256 || /[\r\n\0]/.test(key)) continue
-      if (typeof value !== 'string' || value.length > MAX_STORAGE_VALUE) continue
-      out[key] = value
-      count += 1
+      if (key && typeof value === 'string') out[key] = value
     }
     return Object.keys(out).length ? out : undefined
   }
@@ -292,7 +307,7 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
   if (!Array.isArray(input)) return []
   const out: PersonaOriginAttachment[] = []
   const seen = new Set<string>()
-  for (const entry of input.slice(0, MAX_BUNDLE_ATTACHMENTS)) {
+  for (const entry of input) {
     if (!entry || typeof entry !== 'object') continue
     const rec = entry as Partial<PersonaOriginAttachment>
     const origin = sanitizeOriginPattern(rec.origin)
@@ -302,10 +317,10 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
       ? [
           ...new Set(
             rec.cookies.filter(
-              (name): name is string => typeof name === 'string' && cookieNamePattern.test(name),
+              (name): name is string => typeof name === 'string' && isCustodyCookieName(name),
             ),
           ),
-        ].slice(0, MAX_BUNDLE_COOKIES)
+        ]
       : undefined
     const headers = sanitizeHeaders(rec.headers)
     out.push({
@@ -326,15 +341,12 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
 function sanitizeStorageByOrigin(input: unknown): Record<string, PersonaStorageSnapshot> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
   const out: Record<string, PersonaStorageSnapshot> = {}
-  let count = 0
   for (const [rawOrigin, rawSnapshot] of Object.entries(input as Record<string, unknown>)) {
-    if (count >= MAX_BUNDLE_ATTACHMENTS) break
     const origin = sanitizeOriginPattern(rawOrigin)
     if (!origin) continue
     const snapshot = sanitizeStorageSnapshot(rawSnapshot)
     if (!snapshot) continue
     out[origin] = snapshot
-    count += 1
   }
   return out
 }
@@ -342,15 +354,12 @@ function sanitizeStorageByOrigin(input: unknown): Record<string, PersonaStorageS
 export function sanitizeHeadersByOrigin(input: unknown): Record<string, Record<string, string>> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
   const out: Record<string, Record<string, string>> = {}
-  let count = 0
   for (const [rawOrigin, rawHeaders] of Object.entries(input as Record<string, unknown>)) {
-    if (count >= MAX_BUNDLE_ATTACHMENTS) break
     const origin = sanitizeOriginPattern(rawOrigin)
     if (!origin) continue
     const headers = sanitizeHeaders(rawHeaders)
     if (!Object.keys(headers).length) continue
     out[origin] = headers
-    count += 1
   }
   return out
 }
@@ -409,7 +418,7 @@ export function normalizePersonaBundle(input: unknown): PersonaCredentialBundle 
             .map(sanitizeOriginPattern)
             .filter((origin): origin is string => Boolean(origin)),
         ),
-      ].slice(0, MAX_BUNDLE_ATTACHMENTS)
+      ]
     : []
   const hasStorageByOrigin = Object.keys(storageByOrigin).length > 0
   if (

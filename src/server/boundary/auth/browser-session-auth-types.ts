@@ -105,7 +105,7 @@ export interface PlaywrightContextLike {
     pattern: string,
     handler: (ws: PlaywrightWebSocketRouteLike) => Promise<void> | void,
   ): Promise<void>
-  storageState(): Promise<PlaywrightStorageState>
+  storageState(options?: { indexedDB: boolean }): Promise<PlaywrightStorageState>
   close(): Promise<void>
 }
 

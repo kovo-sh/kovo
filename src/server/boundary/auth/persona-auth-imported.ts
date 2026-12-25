@@ -13,6 +13,7 @@ import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { credentialShape } from './credential-provenance.ts'
 import { bearerOf, cookieCodec, earliestJwtExpMs } from './auth-credential-codec.ts'
+import { isCustodyCookieName } from '../custody/vault-bundle.ts'
 import { buildImportedBundle } from './persona-auth-cookies.ts'
 import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
 
@@ -24,8 +25,6 @@ type ImportedCredential =
       readonly cookieHeader: string
       readonly values: readonly string[]
     }
-
-const COOKIE_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
 /** Parse a pasted credential; fails closed on anything that is neither cookie pairs nor a bearer/JWT. */
 function parseImportedCredential(raw: string): ImportedCredential {
@@ -43,7 +42,7 @@ function parseImportedCredential(raw: string): ImportedCredential {
   })
   if (
     parsed.length > 0 &&
-    parsed.every(pair => pair !== null && COOKIE_NAME_RE.test(pair.name) && pair.value.length > 0)
+    parsed.every(pair => pair !== null && isCustodyCookieName(pair.name) && pair.value.length > 0)
   ) {
     const cookies = parsed.filter(pair => pair !== null)
     return {

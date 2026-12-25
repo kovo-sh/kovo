@@ -30,13 +30,18 @@ export interface PlaywrightStorageCookie {
   issuedSameSite?: 'Strict' | 'Lax' | 'None' | 'omitted'
 }
 
-/** Playwright `context.storageState()` per-origin localStorage shape. */
+/** One database of a Playwright IndexedDB snapshot; opaque to custody, restored by Playwright itself. */
+export type PlaywrightIndexedDb = Readonly<Record<string, unknown>>
+
+/** Playwright `context.storageState()` per-origin web storage shape. */
 export interface PlaywrightStorageOrigin {
   origin: string
   localStorage: Array<{ name: string; value: string }>
+  /** Absent when the origin has no database. */
+  indexedDB?: readonly PlaywrightIndexedDb[]
 }
 
-/** Full Playwright `storageState` JSON payload (cookies across app + IdP domains + localStorage). */
+/** Full Playwright `storageState` JSON payload (cookies across app + IdP domains + web storage). */
 export interface PlaywrightStorageState {
   cookies: PlaywrightStorageCookie[]
   origins: PlaywrightStorageOrigin[]
