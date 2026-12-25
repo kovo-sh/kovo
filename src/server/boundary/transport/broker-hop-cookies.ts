@@ -6,12 +6,12 @@
  */
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
-import { attachedSameSite } from '../custody/session-snapshot-codec.ts'
+import { attachedSameSite, recordedDomainOf } from '../custody/session-snapshot-codec.ts'
 import { orderCookiesByPathSpecificity } from '../custody/vault-bundle.ts'
 import {
   cookieDomainMatchesHost,
   cookiePathMatches,
-  storedCookieHostAdmits,
+  recordedCookieAdmitsHost,
 } from '../../core/http/cookie-scope.ts'
 
 /** Path scope of one credential cookie the vault (or an isolated login) holds. */
@@ -46,7 +46,7 @@ export interface VaultHopCookies {
 export function selectVaultHopCookies(
   cookieHeader: string | undefined,
   scopes: readonly VaultCookieScope[],
-  url: URL,
+  url: Pick<URL, 'pathname'>,
 ): VaultHopCookies {
   const cookies = new Map<string, string>()
   const pathByName = new Map<string, string>()
@@ -117,19 +117,14 @@ export interface JarredCookie {
   readonly cookie: CustodyCookie
 }
 
-/** Whether a jarred cookie's host scope admits `url`: a host-only one only its issuing origin, port included. */
-export function jarredCookieAdmits({ origin, cookie: { scope } }: JarredCookie, url: URL): boolean {
-  return storedCookieHostAdmits(
-    scope.kind === 'host_only'
-      ? { hostOnly: true, origin, domain: scope.host }
-      : { hostOnly: false, origin, domain: scope.domain },
-    url,
-  )
+/** Whether a jarred cookie's host scope admits `url`: a host-only one its exact host, on any port (RFC 6265 §8.5). */
+export function jarredCookieAdmits({ cookie }: Pick<JarredCookie, 'cookie'>, url: URL): boolean {
+  return recordedCookieAdmitsHost(recordedDomainOf(cookie), url.hostname)
 }
 
 /**
- * RFC-6265 single custody test: `entry` rides to `origin` (host `originHost`) — it was issued by that origin, or it is
- * a Domain cookie whose scope covers the host. The one predicate a jar purge uses to decide what an origin holds.
+ * What a purge of `origin` (host `originHost`) drops: a cookie that origin issued, or a Domain cookie whose scope covers
+ * the host. Issuer-scoped on purpose: a host-only cookie another port issued stays, though it rides to `origin` too.
  */
 export function jarReaches(
   { origin: issuer, cookie: { scope } }: JarredCookie,
@@ -153,7 +148,8 @@ export const cookieExpired = ({ lifetime }: Pick<CustodyCookie, 'lifetime'>, now
 export function selectEligibleJarCookies<T extends JarredCookie>(params: {
   cookies: Iterable<T> | undefined
   url: URL
-  isCrossOriginHop: boolean
+  /** The hop is cross-site, or an earlier hop of its redirect chain was (a latch: a return hop stays cross-site). */
+  isCrossSiteHop: boolean
   activeMethod: string
 }): Map<string, T> {
   const byName = new Map<string, T>()
@@ -166,8 +162,8 @@ export function selectEligibleJarCookies<T extends JarredCookie>(params: {
     if (!jarCookieRidesToOrigin(cookie, params.url)) continue
     if (!cookiePathMatches(params.url.pathname, cookie.path)) continue
     const sameSite = attachedSameSite(cookie)
-    if (params.isCrossOriginHop && sameSite === 'Strict') continue
-    if (params.isCrossOriginHop && sameSite === 'Lax' && !safeMethod) continue
+    if (params.isCrossSiteHop && sameSite === 'Strict') continue
+    if (params.isCrossSiteHop && sameSite === 'Lax' && !safeMethod) continue
     const held = byName.get(cookie.name)
     if (held && moreSpecificCookiePath(held.cookie.path, cookie.path)) continue
     byName.set(cookie.name, entry)

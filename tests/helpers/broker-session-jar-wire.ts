@@ -37,7 +37,7 @@ export function brokerSessionJarWire(): BrokerSessionJarWire {
       const riding = selectEligibleJarCookies({
         cookies: jarOf(jarKey).values(),
         url: new URL(req.url),
-        isCrossOriginHop: false,
+        isCrossSiteHop: false,
         activeMethod: req.method,
       })
       if (riding.size > 0)

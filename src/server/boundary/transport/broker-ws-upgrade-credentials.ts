@@ -117,7 +117,7 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
         login,
       },
       // A browser never attaches a `SameSite=Strict` cookie to an upgrade a cross-site page opens.
-      ...{ url, isCrossOriginHop: req.originAttestation?.kind === 'host_minted_cross_site' },
+      ...{ url, isCrossSiteHop: req.originAttestation?.kind === 'host_minted_cross_site' },
       activeMethod: 'GET',
     })
     const cookie = [...binding.mergedCookies].map(([k, v]) => `${k}=${v}`).join('; ')

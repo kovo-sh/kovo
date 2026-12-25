@@ -35,7 +35,10 @@ after(() =>
   ),
 )
 
-async function listen(handler: (req: IncomingMessage, body: string, res: ServerResponse) => void) {
+async function listen(
+  handler: (req: IncomingMessage, body: string, res: ServerResponse) => void,
+  host = '127.0.0.1',
+) {
   const srv: Server = createServer((req, res) => {
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
@@ -45,7 +48,7 @@ async function listen(handler: (req: IncomingMessage, body: string, res: ServerR
   servers.push(srv)
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
-  return `http://127.0.0.1:${addr.port}`
+  return `http://${host}:${addr.port}`
 }
 
 const json = (res: ServerResponse, status: number, body: unknown, headers = {}) => {
@@ -97,7 +100,7 @@ async function startIdp(subjects: Readonly<Record<string, Subject>>) {
       return json(res, 200, { id_token: `${b64({ alg: 'RS256' })}.${b64(claims)}.${b64('sig')}` })
     }
     json(res, 404, {})
-  })
+  }, 'localhost') // another host than the target: cookies are not isolated by port (RFC 6265 §8.5)
 }
 
 const VAULT: Readonly<Record<string, string>> = { principal_a: 'vault-a', principal_b: 'vault-b' }
@@ -159,13 +162,13 @@ async function startTarget(idpOrigin: string, mode: AppMode) {
   return origin
 }
 
-/** Broker-shaped transport: vault cookies for configured personas, one jar per (session, persona, origin). */
+/** Broker-shaped transport: vault cookies for configured personas, one jar per (session, persona, host). */
 function brokerSend() {
   const jars = new Map<string, Map<string, string>>()
   const send = async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     if (persona !== 'anonymous' && VAULT[persona] === undefined)
       throw new Error(`UNKNOWN_PERSONA: ${persona}`)
-    const key = `${req.session ?? 'run'}\0${persona}\0${new URL(req.url).origin}`
+    const key = `${req.session ?? 'run'}\0${persona}\0${new URL(req.url).hostname}`
     const jar = jars.get(key) ?? new Map<string, string>()
     jars.set(key, jar)
     const pairs = [...jar].map(([n, v]) => `${n}=${v}`)
