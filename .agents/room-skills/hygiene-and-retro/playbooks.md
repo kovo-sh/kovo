@@ -182,7 +182,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
 
    ```bash
    node -e 'const fs=require("fs"),p=require("path"),os=require("os");const D=p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"merge-logs"),T0=Date.now()-864e5,c={};
-   for(const f of fs.readdirSync(D)){const st=fs.statSync(p.join(D,f));if(st.mtimeMs<T0)continue;
+   for(const f of fs.readdirSync(D)){const st=fs.statSync(p.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;
    for(const m of fs.readFileSync(p.join(D,f),"utf8").matchAll(/^\s+FAIL (tests\/[\w./-]+\.test\.ts)/gm))c[m[1]]=(c[m[1]]||0)+1}
    console.log(JSON.stringify(c))'
    gh run list --workflow verify.yml --status failure --limit 20 --json databaseId,headBranch,createdAt,conclusion
