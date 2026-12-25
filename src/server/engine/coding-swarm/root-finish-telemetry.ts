@@ -33,7 +33,7 @@ import {
   type WriteFootholdJoin,
 } from './route-write-siblings.ts'
 import type { RouteLedgerCoverage, RouteLedgerTally, RouteStrataGap } from './swarm-route-ledger.ts'
-import type { SwarmBoardEvent } from './swarm-board.ts'
+import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
@@ -420,12 +420,10 @@ export function renderRootFooterDelta(
  * re-dispatch it without re-reading the board history. Raw board facts only: whether a lead is covered or settled is
  * the Root's judgment from worker reports and confirmations, never a host-side claim fold.
  */
-export interface OpenBoardLead {
+export interface OpenBoardLead extends LeadAnchor {
   readonly seq: number
   readonly workerId: string
   readonly targetArea: string
-  readonly route: string | null
-  readonly oracle: string | null
   readonly text: string
 }
 
