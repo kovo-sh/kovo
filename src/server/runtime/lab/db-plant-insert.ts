@@ -17,8 +17,9 @@
  * refuses the table (wire seeding owns it; the plant never guesses a polarity). Every optional non-key, non-FK,
  * non-UNIQUE, non-integer / uuid column is copied from that sibling too (an app's ORM / response model may default a
  * nullable column it never reads back as NULL); without a sibling it stays engine-filled. A copied text cell that
- * carries an earlier plant's canary takes this row's canary instead. A text primary key is a fresh `kovo_pk_<16hex>`. An owner FK that is alone a UNIQUE key of a table already holding the owner's row refuses the
- * table as `unique_fk_1to1` (a 1:1 table never gets a second row).
+ * carries an earlier plant's canary takes this row's canary instead. A text primary key is fresh in the grammar
+ * the table's existing keys share (`db-plant-text-key.ts`), else `kovo_pk_<16hex>`. An owner FK that is alone a UNIQUE
+ * key of a table already holding the owner's row refuses the table as `unique_fk_1to1` (a 1:1 table never gets a second row).
  */
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { dialectOf } from './db-plant-dialects.ts'
@@ -31,6 +32,7 @@ import {
   fkColumnsOf,
   holdsUnprojectable,
   insertInto,
+  type KeyBoundsRead,
   readColumnsOf,
   readFrom,
   type ReadMany,
@@ -43,6 +45,7 @@ import {
 } from './db-plant-reads.ts'
 import { defaultAttachedKeys, holdsKey } from './db-plant-default-keys.ts'
 import { referencingRows, siblingRows } from './db-plant-siblings.ts'
+import { mintTextKey, type TextKeyShape, textKeyShapesOf } from './db-plant-text-key.ts'
 import type {
   DbCellRef,
   DbColumnSchema,
@@ -56,8 +59,6 @@ import type {
 type Dialect = ReturnType<typeof dialectOf>
 
 const CANARY_PREFIX = 'kovo_tc_'
-/** A fresh text primary key `kovo_pk_<16hex>`: a key column never holds the canary, and a shorter column refuses. */
-const mintTextKey = (): string => `kovo_pk_${randomBytes(8).toString('hex')}`
 /** Reserved never-deliverable domain of an `email` canary: the kernel mint grammar's own (`formatted-canary-custody`). */
 const MINT_DOMAIN = 'kovo-mint.invalid'
 
@@ -204,7 +205,8 @@ const UNSATISFIABLE: ColumnFill = { kind: 'unsatisfiable' }
 type NonKeyRole = 'unique' | 'plain'
 
 /**
- * A required non-FK column's fill: a key column takes a fresh engine-typed key (negative integer, uuid, short text key);
+ * A required non-FK column's fill: a key column takes a fresh engine-typed key (negative integer, uuid, or a text
+ * key in its table's shape, never the canary; one longer than the column refuses);
  * the marker column takes the canary; a non-marker text column copies a same-tenant sibling's value verbatim (the app's
  * own format: email, URI, key, timestamp text), the canary only when no sibling exists (no sample, no format to keep),
  * while a UNIQUE one (a copy collides) takes the fresh canary; a temporal column the insertion instant, and every other
@@ -214,7 +216,9 @@ type NonKeyRole = 'unique' | 'plain'
 function fillOf(
   d: Dialect,
   c: DbColumnSchema,
-  key: { readonly kind: 'key' } | { readonly kind: 'non_key'; readonly role: NonKeyRole },
+  key:
+    | { readonly kind: 'key'; readonly textShape: TextKeyShape | null }
+    | { readonly kind: 'non_key'; readonly role: NonKeyRole },
   plaintext: string,
 ): ColumnFill {
   const fits = (length: number): boolean => c.maxLength === null || c.maxLength >= length
@@ -225,7 +229,8 @@ function fillOf(
       case 'uuid':
         return value(d.typed('UUID', randomUUID()))
       case 'text': {
-        const textKey = mintTextKey()
+        if (key.textShape === null) throw new Error('lab db plant: a text key was never shaped')
+        const textKey = mintTextKey(key.textShape)
         return fits(textKey.length) ? value(d.text(textKey)) : UNSATISFIABLE
       }
       default:
@@ -266,6 +271,8 @@ export interface InsertOwnedHost {
   readonly d: Dialect
   readonly graph: DbSchemaGraph
   readonly read: ReadMany
+  /** Batched smallest / largest existing keys (the grammar a fresh text primary key takes). */
+  readonly keyBounds: KeyBoundsRead
   /** Runs `statements` as ONE fail-stop engine exec (rejects when any statement fails). */
   readonly write: (statements: readonly string[], signal: AbortSignal) => Promise<void>
   /** Records the read-back canary in the port's planted-cell ledger. */
@@ -328,6 +335,8 @@ export async function insertOwnedBatch(
       out.set(s.i, refuse('unique_fk_1to1'))
       staged.splice(at, 1)
     }
+  const stagedTables = staged.map(s => s.req.table)
+  const keyShapes = await textKeyShapesOf(graph, stagedTables, host.keyBounds, signal)
   const owners = await walkClosures(
     graph,
     staged.filter(s => needsOwnerClosure(graph, s.req)).map(s => s.req.owner),
@@ -349,7 +358,7 @@ export async function insertOwnedBatch(
   }[] = []
   for (const { i, req, ownerPk } of staged) {
     const formats = canaryFormatsOf(graph.tables.get(req.table)!.columns.get(req.column)!)
-    const plan = planOf(d, graph, req, owners, formats[0]!)
+    const plan = planOf(d, graph, req, owners, keyShapes, formats[0]!)
     if (typeof plan === 'string') {
       out.set(i, refuse(plan))
       continue
@@ -379,7 +388,7 @@ export async function insertOwnedBatch(
     // sibling row; a cell a re-plan cannot fill refuses that layout (`insert_unsatisfiable`), never a guess.
     const later = (rest: readonly ColumnCanaryFormat[]): Planned['next'] =>
       rest.map((format, k) => () => {
-        const again = planOf(d, graph, req, owners, format)
+        const again = planOf(d, graph, req, owners, keyShapes, format)
         return typeof again === 'string' ? again : statementOf(again, later(rest.slice(k + 1)))
       })
     const first = statementOf(plan, later(formats.slice(1)))
@@ -440,6 +449,7 @@ function planOf(
   graph: DbSchemaGraph,
   req: DbInsertRequest,
   owners: ReadonlyMap<string, Closure>,
+  keyShapes: ReadonlyMap<string, TextKeyShape>,
   format: ColumnCanaryFormat,
 ): InsertPlan | DbPlantRefusal {
   const table = graph.tables.get(req.table)!
@@ -481,7 +491,7 @@ function planOf(
     if (fkColumns.has(name)) return 'insert_unsatisfiable'
     const role: NonKeyRole = unique.has(name) ? 'unique' : 'plain'
     const key = table.primaryKey.includes(name)
-      ? ({ kind: 'key' } as const)
+      ? ({ kind: 'key', textShape: keyShapes.get(req.table) ?? null } as const)
       : ({ kind: 'non_key', role } as const)
     const fill = fillOf(d, c, key, plaintext)
     switch (fill.kind) {
