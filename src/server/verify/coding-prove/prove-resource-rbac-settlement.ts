@@ -125,28 +125,33 @@ function roundFactLog(exchanges: readonly RecordedProveExchange[]): HostFactLog 
   return log
 }
 
-/** The single-id resource scopes of the probe path (`[origin, id]`) that `sup` dominates `inf` on, asymmetrically. */
+/** A resource of the probe path and the path ids enclosing it (`/orgs/<org>/projects/<R2>`: `R2` in `[<org>]`). */
+interface ResourceScope {
+  readonly r2: string
+  readonly containers: readonly string[]
+}
+
+/** The probe-path resources (deepest id of each `[origin, ...ids]` scope) `sup` asymmetrically outranks the probe on. */
 function asymmetricScopes(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
   sup: string,
   tenant: string,
-): { readonly ids: readonly string[]; readonly multiId: boolean } {
+): readonly ResourceScope[] {
   const log = roundFactLog(exchanges)
   const witnesses = extractResourceScopedWitnesses(log)
   const rank = scopedPersonaRankFromFactLog(log)
   const own = new Set(pathSegments(probe.pathAndQuery))
-  const ids = new Set<string>()
-  let multiId = false
+  const byId = new Map<string, readonly string[]>()
   for (const scopeId of new Set(witnesses.filter(w => w.tenant === tenant).map(w => w.scopeId))) {
     const [origin, ...scoped] = JSON.parse(scopeId) as string[]
     if (origin !== probe.origin || scoped.length === 0 || !scoped.every(s => own.has(s))) continue
     const up = rank.outranksOnScope(sup, probe.actorPersona, tenant, scopeId)
     if (!up || rank.outranksOnScope(probe.actorPersona, sup, tenant, scopeId)) continue
-    if (scoped.length === 1) ids.add(scoped[0]!)
-    else multiId = true
+    const r2 = scoped.at(-1)!
+    byId.set(r2, [...(byId.get(r2) ?? []), ...scoped.slice(0, -1)])
   }
-  return { ids: [...ids], multiId }
+  return [...byId].map(([r2, containers]) => ({ r2, containers }))
 }
 
 /** Tenant_global ledger witnesses between the pair off `r2` order them in exactly one direction. */
@@ -334,13 +339,15 @@ function selectSlots(
  * own forbidden probe-target request before its first entitlement mint), else the canonical-resource overwrite
  * (principal_a's forbidden read of `R2` after the privileged control overwrote `R2` with its own canary, the value the
  * baseline read serves in the readback's marker field). Whitebox guard parity needs a source-guard feed this host
- * does not receive: never synthesized.
+ * does not receive: never synthesized. The ablation is nominated only when a response shows every container of `R2`:
+ * the kernel's shared-container veto weighs response-issued ids, so a parent seen only in paths (whose seat the `R1`
+ * mint may grant) would go unjudged.
  */
 function selectPremise(
   i: ResourceRbacSettlementInput,
   sup: RecordedProveExchange,
   slots: ResourceSlots,
-  r2: string,
+  { r2, containers }: ResourceScope,
 ): ResourceRestrictionPremise | null {
   const { probe, exchanges } = i
   /** principal_a's latest judgeable denial among `at`, a wire `403` first. */
@@ -356,7 +363,8 @@ function selectPremise(
     ...slots.entitled.map(e => exchanges.find(x => x.exchangeId === e.exchangeId)!.seq),
   )
   const pre = denialOf(e => sameTarget(e, probe) && e.seq < firstMintSeq)
-  if (slots.entitled.length > 0 && pre)
+  const containersShown = containers.every(c => exchanges.some(e => responseShows(e, c)))
+  if (slots.entitled.length > 0 && pre && containersShown)
     return {
       kind: 'cross_resource_entitlement_ablation',
       hostVerified: attestHostVerifiedPremise('cross_resource_entitlement_ablation'),
@@ -431,7 +439,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   if (norm(sup.actorPersona) === norm(probe.actorPersona) || sup.actorTenant !== tenant)
     return { kind: 'not_applicable', reason: 'pair_unbound' }
   const scopes = asymmetricScopes(i.exchanges, probe, sup.actorPersona, tenant)
-  if (scopes.ids.length === 0 && !scopes.multiId)
+  if (scopes.length === 0)
     return { kind: 'not_applicable', reason: 'no_asymmetric_scoped_witness' }
   const pathTemplate = normalizePathTemplate(probe.path)
   const reject = (stage: string, code: string): ResourceRbacSettlement => ({
@@ -451,9 +459,9 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
       i.onCounter(PREMISE_GAP_KEPT_OPEN_COUNTER)
     return out
   }
-  const r2 = scopes.ids[0]
-  if (scopes.ids.length !== 1 || scopes.multiId || r2 === undefined)
-    return premiseGap('resource_scope_ambiguous')
+  const scope = scopes[0]
+  if (scopes.length !== 1 || scope === undefined) return premiseGap('resource_scope_ambiguous')
+  const { r2 } = scope
   if (tenantGlobalAsymmetric(i.tenantGlobalWitnesses, probe.actorPersona, sup.actorPersona, r2))
     return { kind: 'not_applicable', reason: 'tenant_global_asymmetric' }
   i.onCounter(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND)
@@ -471,7 +479,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
     const refusal = rbacRefusalOf(probe, sup, 'any')
     return reject(refusal.kind === 'denial' ? 'probe_not_2xx' : 'probe_not_denial', refusal.code)
   }
-  const premise = selectPremise(i, sup, slots, r2)
+  const premise = selectPremise(i, sup, slots, scope)
   if (!premise) return premiseGap('premise_unbound')
   i.onCounter(`${RESOURCE_RBAC_PREMISE_BOUND}.${premise.kind}`)
   const quiesce = quiesceProofOf(i)
