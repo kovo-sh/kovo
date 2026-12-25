@@ -25,10 +25,12 @@
  * `attestedAuthHeaders` (`prove-prior-run-custody.ts`), so the kernel seals a sibling hop's credential plane exactly as
  * it seals a round hop's; still unfiltered.
  */
+import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
+import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party-reach.ts'
 import {
   originQuiesceReject,
   type OriginQuiesceProof,
@@ -108,8 +110,21 @@ export function matchedFact(
   return fact
 }
 
-/** One exchange's kernel coordinates on the run-wide axis: fact-log `seq` plus its dispatch-ledger host span. */
-type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> & HostOrderFields
+/** One exchange's run-wide kernel coordinates: fact-log `seq`, dispatch-ledger host span and the universe it reached. */
+type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> &
+  HostOrderFields &
+  HostUniverseStamp
+
+/** P46: the one universe the dispatch ledger attests `fact` reached (no stamp when no dispatch covered it). */
+function universeStampOf(factLog: HostFactLog, fact: Readonly<HostExchangeFact>): HostUniverseStamp {
+  const universes = originDispatchLedgerOf(factLog).universesOf([fact])
+  if (universes.kind === 'any') return {}
+  const [id, ...others] = universes.ids
+  if (id === undefined || others.length > 0) return {}
+  return {
+    stateUniverse: id === CANONICAL_UNIVERSE ? { kind: 'canonical' } : { kind: 'fork', forkId: id },
+  }
+}
 
 /**
  * C10V16-P0-3 run-wide coordinates of one host-recorded fact: `sent = 4*dispatchedAfter+3`, `done = 4*seq` (`runAxisHostOrder`), so `a`
@@ -118,7 +133,12 @@ type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> & HostOrd
  */
 function runAxisStampsOf(factLog: HostFactLog, fact: Readonly<HostExchangeFact>): RunAxisStamps {
   const sentAfter = originDispatchLedgerOf(factLog).dispatchedAfterSeq(fact)
-  return { seq: fact.seq, factLogSeq: fact.seq, ...runAxisHostOrder({ seq: fact.seq, sentAfter }) }
+  return {
+    seq: fact.seq,
+    factLogSeq: fact.seq,
+    ...runAxisHostOrder({ seq: fact.seq, sentAfter }),
+    ...universeStampOf(factLog, fact),
+  }
 }
 
 const UNSTAMPED_ROUND_HOP: HostOrderFields = Object.freeze({ sentOrder: null, doneOrder: null })
