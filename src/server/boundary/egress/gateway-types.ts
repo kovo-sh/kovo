@@ -8,7 +8,7 @@ import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SseCaptureSummary } from '../../core/http/wire-contracts.ts'
 import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
-import type { EgressPolicy, EgressRawHttp1Options, LoopbackProxyPolicy } from './gateway.ts'
+import type { EgressPolicy, EgressRawHttp1Options, LoopbackProxyPatch, LoopbackProxyPolicy } from './gateway.ts'
 import type { WsSocketMessage } from '../../protocol/ws-client-message-proof.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -135,7 +135,7 @@ export interface LoopbackProxyContextBinding {
   readonly credentials: LoopbackProxyCredentials
   readonly authorizationHeader: string
   readonly proxyConfig: { server: string; username: string; password: string }
-  updatePolicy(patch: Partial<LoopbackProxyPolicy>): void
+  updatePolicy(patch: LoopbackProxyPatch): void
   /** Destroys every open client/upstream socket (incl. `CONNECT` tunnels) of this binding. */
   severAll(): void
   /** Revokes the binding's credentials and severs its open sockets. */
@@ -150,7 +150,7 @@ export interface EgressLoopbackProxy {
   readonly authorizationHeader: string
   readonly proxyConfig: { server: string; username: string; password: string }
   registerContextPolicy(policy: LoopbackProxyPolicy): LoopbackProxyContextBinding
-  updatePolicy(patch: Partial<LoopbackProxyPolicy>): void
+  updatePolicy(patch: LoopbackProxyPatch): void
   close(): Promise<void>
 }
 

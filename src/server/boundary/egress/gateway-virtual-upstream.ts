@@ -19,38 +19,9 @@ export interface VirtualUpstream {
 /** Virtual upstreams keyed by exact canonical `scheme://host:port` (always with an explicit port). */
 export type VirtualUpstreamMap = ReadonlyMap<string, VirtualUpstream>
 
-/**
- * The routes of a proxy bound to ONE lab fork: a destination outside `upstreams` and `hostOwned` is refused, never dialed
- * by the normal path, so a fork's browser reaches neither the live target nor another fork.
- */
-export interface ForkConfinedUpstreams {
-  readonly kind: 'fork_confined'
-  readonly forkId: string
-  /** The fork's copy of the target: its hops are admitted as the live target's are (`admitForward`). */
-  readonly upstreams: VirtualUpstreamMap
-  /** The host's own servers beside it (a cross-site document server). */
-  readonly hostOwned: VirtualUpstreamMap
-}
-
-/** What a proxy policy routes by name: a plain table beside the normal path, or a fork's table and nothing else. */
-export type VirtualUpstreamRoutes = VirtualUpstreamMap | ForkConfinedUpstreams
-
-/** The fork confinement of `routes`, or `null` when they leave the normal path open. */
-export function forkConfinementOf(
-  routes: VirtualUpstreamRoutes | undefined,
-): ForkConfinedUpstreams | null {
-  return routes !== undefined && 'kind' in routes ? routes : null
-}
-
 export type VirtualUpstreamDecision =
   | { readonly kind: 'not_virtual' }
-  | {
-      readonly kind: 'dial'
-      readonly key: string
-      readonly upstream: VirtualUpstream
-      /** A `fork_target` hop reaches a copy of the target, so the policy still judges it; a `host` one never leaves us. */
-      readonly serves: 'host' | 'fork_target'
-    }
+  | { readonly kind: 'dial'; readonly key: string; readonly upstream: VirtualUpstream }
   | {
       readonly kind: 'refused'
       readonly status: 403 | 421
@@ -132,40 +103,16 @@ function decide(
     return refused(421, 'virtual_upstream_misdirected', `Host header does not name ${key}.`)
   if (tunnel !== upstream.allowConnect)
     return refused(403, 'virtual_upstream_connect_denied', `${key} does not admit this transport.`)
-  return { kind: 'dial', key, upstream, serves: 'host' }
-}
-
-/** `decideIn` over the table of `routes`; under a fork confinement, what its tables do not name is refused. */
-function decideRoutes(
-  routes: VirtualUpstreamRoutes | undefined,
-  destination: string,
-  decideIn: (map: VirtualUpstreamMap) => VirtualUpstreamDecision,
-): VirtualUpstreamDecision {
-  if (routes === undefined) return { kind: 'not_virtual' }
-  if (!('kind' in routes)) return decideIn(routes)
-  const fork = routes
-  const target = decideIn(fork.upstreams)
-  if (target.kind === 'dial') return { ...target, serves: 'fork_target' }
-  const decision = target.kind === 'not_virtual' ? decideIn(fork.hostOwned) : target
-  if (decision.kind !== 'not_virtual') return decision
-  const reason = `${destination} is not served by lab fork ${fork.forkId}; no request was sent.`
-  return refused(403, 'fork_origin_not_served', reason)
+  return { kind: 'dial', key, upstream }
 }
 
 /** Absolute-form plain-HTTP proxy request: a virtual upstream is reached only as `http:` with a matching `Host`. */
 export function decideVirtualHttpUpstream(
-  routes: VirtualUpstreamRoutes | undefined,
+  map: VirtualUpstreamMap | undefined,
   url: URL,
   hostHeader: string | undefined,
 ): VirtualUpstreamDecision {
-  return decideRoutes(routes, url.origin, map => decideHttp(map, url, hostHeader))
-}
-
-function decideHttp(
-  map: VirtualUpstreamMap,
-  url: URL,
-  hostHeader: string | undefined,
-): VirtualUpstreamDecision {
+  if (map === undefined) return { kind: 'not_virtual' }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { kind: 'not_virtual' }
   const key = virtualUpstreamKey(url.protocol, url.hostname, urlDialPort(url))
   if (url.protocol === 'https:' && map.has(key))
@@ -185,20 +132,11 @@ interface ConnectAuthority {
 
 /** `CONNECT host:port`: only an `https:` virtual upstream admitting CONNECT tunnels, with a matching `Host` header. */
 export function decideVirtualConnectUpstream(
-  routes: VirtualUpstreamRoutes | undefined,
+  map: VirtualUpstreamMap | undefined,
   authority: ConnectAuthority,
   hostHeader: string | undefined,
 ): VirtualUpstreamDecision {
-  return decideRoutes(routes, authority.hostHeader, map =>
-    decideConnect(map, authority, hostHeader),
-  )
-}
-
-function decideConnect(
-  map: VirtualUpstreamMap,
-  authority: ConnectAuthority,
-  hostHeader: string | undefined,
-): VirtualUpstreamDecision {
+  if (map === undefined) return { kind: 'not_virtual' }
   const key = virtualUpstreamKey('https:', authority.hostname, authority.port)
   if (!map.has(key) && map.has(virtualUpstreamKey('http:', authority.hostname, authority.port)))
     return refused(

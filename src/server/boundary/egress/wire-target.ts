@@ -1,81 +1,35 @@
 /**
- * Where the loopback proxy's requests go (`boundary/egress`): the authority a CONNECT names, the one lab fork a
- * fork-bound proxy serves, and the policy of a proxy that serves one exact origin. Pure, zero I/O.
+ * Where the loopback proxy's requests go (`boundary/egress`): the authority a CONNECT names, the routes of a
+ * browser on the live target or in one lab fork, and the policy of a proxy that serves one exact origin. Pure, zero I/O.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
-import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { CANONICAL_TARGET_DIAL, createLoopbackTargetDial } from '../../core/ports/universe-dial.ts'
 import { urlDialPort } from './gateway-http1.ts'
+import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
 import type { LoopbackProxyPolicy } from './gateway.ts'
-import {
-  virtualUpstreamKey,
-  type ForkConfinedUpstreams,
-  type VirtualUpstreamMap,
-  type VirtualUpstreamRoutes,
-} from './gateway-virtual-upstream.ts'
 
-/** The one loopback address a host fork forwarder listens on. */
-const FORWARDER_HOST = '127.0.0.1'
-
-/** One lab fork as a dial target: requests keep `canonical`'s URL and `Host`; only the socket goes to the forwarder. */
-export interface ForkDialContext {
-  readonly kind: 'fork_loopback'
-  readonly forkId: string
-  readonly canonical: { readonly protocol: 'http:' | 'https:'; readonly origin: string }
-  readonly physicalHost: typeof FORWARDER_HOST
-  readonly physicalPort: number
-}
-
-/** `dial` as a validated target; `null` when it names no fork, no `http://127.0.0.1:<port>` forwarder or no HTTP(S) origin. */
-export function forkDialContextOf(dial: RuntimeForkDial): ForkDialContext | null {
-  if (dial.forkId.trim() === '') return null
-  if (!URL.canParse(dial.loopbackOrigin) || !URL.canParse(dial.canonicalOrigin)) return null
-  const forwarder = new URL(dial.loopbackOrigin)
-  const { protocol, origin } = new URL(dial.canonicalOrigin)
-  if (forwarder.protocol !== 'http:' || forwarder.hostname !== FORWARDER_HOST) return null
-  if (forwarder.port === '' || (protocol !== 'http:' && protocol !== 'https:')) return null
-  return {
-    kind: 'fork_loopback',
-    forkId: dial.forkId,
-    canonical: { protocol, origin },
-    physicalHost: FORWARDER_HOST,
-    physicalPort: Number(forwarder.port),
-  }
-}
+/** What a browser's proxy reaches: the copy of the target it dials, and the host's own servers beside it. */
+export type LoopbackRoutes = Required<Pick<LoopbackProxyPolicy, 'targetDial' | 'virtualUpstreams'>>
 
 /**
- * The proxy routes of `fork`: its canonical origin dials the forwarder, and every other destination is refused by the
- * gateway itself, but for the host's own servers (`hostOwned`). The forwarder speaks plain HTTP, so no CONNECT tunnel
- * reaches it (an `https:` canonical and a page's `ws://` socket are refused).
- */
-export function forkVirtualUpstreamsOf(
-  fork: ForkDialContext,
-  hostOwned: VirtualUpstreamMap = new Map(),
-): ForkConfinedUpstreams {
-  const { protocol, origin } = fork.canonical
-  const canonical = new URL(origin)
-  const key = virtualUpstreamKey(protocol, canonical.hostname, urlDialPort(canonical))
-  const upstream = { host: fork.physicalHost, port: fork.physicalPort, allowConnect: false }
-  const upstreams = new Map([[key, upstream]])
-  return { kind: 'fork_confined', forkId: fork.forkId, upstreams, hostOwned }
-}
-
-/**
- * The proxy routes of a browser on `universe`: `hostOwned` beside the live target's normal path, or beside one lab fork
- * and nothing else. A fork dial that names no forwarder throws: it never falls back to the live target.
+ * The proxy routes of a browser on `universe`: `hostOwned` beside the live target, or beside one lab fork and nothing
+ * else. A fork dial that names no forwarder throws: it never falls back to the live target.
  */
 export function browserRoutesIn(
   universe: LoginUniverse,
   hostOwned: VirtualUpstreamMap,
-): VirtualUpstreamRoutes {
+): LoopbackRoutes {
   switch (universe.kind) {
     case 'canonical':
-      return hostOwned
+      return { targetDial: CANONICAL_TARGET_DIAL, virtualUpstreams: hostOwned }
     case 'fork': {
-      const fork = forkDialContextOf(universe.dial)
+      const fork = createLoopbackTargetDial(universe.dial)
       if (fork === null)
-        throw new Error(`fork_dial_invalid: lab fork ${universe.dial.forkId} has no forwarder.`)
-      return forkVirtualUpstreamsOf(fork, hostOwned)
+        throw new Error(
+          `fork_dial_invalid: lab fork ${universe.dial.forkId} has no loopback forwarder for its target.`,
+        )
+      return { targetDial: fork, virtualUpstreams: hostOwned }
     }
     default:
       return assertNever(universe, 'LoginUniverse')
@@ -94,6 +48,7 @@ export function exactOriginProxyPolicy(
   const { origin } = target
   const port = urlDialPort(target)
   return {
+    targetDial: CANONICAL_TARGET_DIAL,
     allowLocalLab: true,
     allowLoopbackOrigin: o => o === origin,
     allowLocalLabOrigin: o => o === origin,
