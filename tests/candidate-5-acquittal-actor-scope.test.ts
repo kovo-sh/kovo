@@ -8,20 +8,22 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   answersQuestion,
-  reviewActorScopeOf,
+  reviewTermsOf,
   reviewedQuestionOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+
+const actorOf = (vulnClass: string) => reviewTermsOf(reviewedQuestionOf(vulnClass)).actor
 
 const answers = (settled: string, claimed: string): boolean =>
   answersQuestion(reviewedQuestionOf(settled), reviewedQuestionOf(claimed))
 
 test('actor scope comes from the oracle route pairing, aliases included', () => {
   for (const c of ['bola', 'idor', 'cross_tenant_read', 'cross_tenant_write'])
-    assert.equal(reviewActorScopeOf(c), 'cross_tenant', c)
+    assert.equal(actorOf(c), 'cross_tenant', c)
   for (const c of ['intra_tenant_rbac', 'bfla', 'role_escalation'])
-    assert.equal(reviewActorScopeOf(c), 'same_tenant', c)
+    assert.equal(actorOf(c), 'same_tenant', c)
   for (const c of ['unspecified', 'missing_authentication', 'query_differential'])
-    assert.equal(reviewActorScopeOf(c), 'unscoped', c)
+    assert.equal(actorOf(c), 'unscoped', c)
 })
 
 test('a cross-tenant review never answers a same-tenant role question, either way round', () => {

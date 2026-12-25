@@ -490,8 +490,6 @@ const termsOfClass = (vulnClass: string | null): ReviewTerms =>
 
 export const factScopeOf = (vulnClass: string | null): FactScope => termsOfClass(vulnClass).scope
 export const reviewedContractOf = (vulnClass: string): string => termsOfClass(vulnClass).contract
-export const reviewActorScopeOf = (vulnClass: string): ReviewActorScope =>
-  termsOfClass(vulnClass).actor
 
 function routeActorScopeOf(route: ProveOracleDescriptor): ReviewActorScope {
   const pairing = route.spec.personas

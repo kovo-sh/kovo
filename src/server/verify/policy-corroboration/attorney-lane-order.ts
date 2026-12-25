@@ -4,11 +4,7 @@
  * goes idle behind a sealed review only once no independent case is left to argue.
  */
 import { coversOperation, type ReviewedOperationRef } from './unified-intake.ts'
-import {
-  answersQuestion,
-  reviewedQuestionOf,
-  type ReviewQuestion,
-} from './verdict-facts-shared.ts'
+import { answersQuestion, reviewedQuestionOf, type ReviewQuestion } from './verdict-facts-shared.ts'
 
 /** What the order reads of a sealed review. */
 export interface SealedLane {

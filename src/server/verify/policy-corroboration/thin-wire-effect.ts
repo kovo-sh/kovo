@@ -169,8 +169,7 @@ function disclosureBearingOf(
   probe: KisFact,
   leaves: ReadonlyMap<string, string>,
 ): DisclosureBearing {
-  const mint =
-    publicServeRefutes(snapshot) ? disclosedMintOf(snapshot, probe, leaves) : 'none'
+  const mint = publicServeRefutes(snapshot) ? disclosedMintOf(snapshot, probe, leaves) : 'none'
   return mint === 'none' && isDefectClaim(snapshot)
     ? { kind: 'answer' }
     : { kind: 'principal', mint }
@@ -306,11 +305,7 @@ function isAddressedToProber(
 ): boolean {
   if (settled.kind !== 'live_effect' || settled.effect.kind !== 'disclosure') return false
   const probe = probeOf(snapshot)
-  return (
-    probe !== undefined &&
-    publicServeRefutes(snapshot) &&
-    anchorNamesProber(snapshot, probe)
-  )
+  return probe !== undefined && publicServeRefutes(snapshot) && anchorNamesProber(snapshot, probe)
 }
 
 /**

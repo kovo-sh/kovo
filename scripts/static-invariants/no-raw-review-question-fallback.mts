@@ -5,7 +5,8 @@
  *   - `retired-name`: `anonVetoScopeOf` / `AnonVetoScope` / `UNSPECIFIED_CLASS`, the loose scope strings it replaced;
  *   - `raw-class-default`: an absent oracle or class spelled as a default one (`oracle ?? 'unspecified'`,
  *     `oracle || FALLBACK`, `oracle === null ? 'bola' : oracle`). Falling back to another stated oracle
- *     (`oracle ?? lead.oracle`), to `null` or to the name of a union arm (`UNSPECIFIED.kind`) is no default, nor is renaming a stated one.
+ *     (`oracle ?? lead.oracle`), to `null` or to the name of a union arm (`UNSPECIFIED.kind`) is no
+ *     default, nor is renaming a stated one.
  *
  * Limit (syntactic): only an expression named `oracle` or `vulnClass` is recognized as a stated class.
  */
@@ -53,8 +54,7 @@ function violationOf(n: ts.Node): string | null {
   if (ts.isIdentifier(n) && RETIRED.has(n.text)) return 'retired-name'
   if (ts.isBinaryExpression(n)) {
     const op = n.operatorToken.kind
-    const falls =
-      op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken
+    const falls = op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken
     return falls && isClass(n.left) && isDefaultClass(n.right) ? 'raw-class-default' : null
   }
   if (!ts.isConditionalExpression(n)) return null

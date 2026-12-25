@@ -687,8 +687,7 @@ function selectFromSummaries(
       if (b.refutesAlone && !isProved(r, b)) recordVeto()
     } else if (isProved(r, b)) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
-    else if (b.publicServeRefutes && servedAnonTo(b))
-      veto('operation_anon_2xx')
+    else if (b.publicServeRefutes && servedAnonTo(b)) veto('operation_anon_2xx')
     // Held by a Stage E gap alone: no lead rests on it, but the wire refuted nothing, so it is no veto.
     else if (isRefuted(held, r.oracle, b)) count('operation_kernel_refuted')
     else if (pick !== undefined && objects.has(object)) count('duplicate_operation')
