@@ -6,11 +6,8 @@ import { isStructuralCookieValue } from '../identity/cookie-ablation.ts'
 import { classifyDerivedNeedleValue, isFailClosedScrubWordChain } from './derived-needle-gate.ts'
 import { createObservedHeaderVariance } from './observed-header-variance.ts'
 import { buildSecretEncodingVariants, type NamedSecret } from '../../redact.ts'
-import {
-  type BrowserStorageBundle,
-  isBrowserSessionConfig,
-  type ResolvedPersona,
-} from './vault-types.ts'
+import type { PersonaSessionSnapshot } from './persona-session-snapshot.ts'
+import { isBrowserSessionConfig, type ResolvedPersona } from './vault-types.ts'
 import {
   custodyHeaderMap,
   type PersonaCredentialBundle,
@@ -263,9 +260,9 @@ export interface SecretNeedleBuilder {
     bundle: PersonaCredentialBundle | undefined,
     provenance?: SecretNeedleProvenance,
   ): void
-  addBrowserBundle(
+  addCapture(
     placeholder: string,
-    bundle: BrowserStorageBundle | undefined,
+    capture: PersonaSessionSnapshot<'capture_full'>,
     provenance?: SecretNeedleProvenance,
   ): void
   addPersona(
@@ -280,7 +277,7 @@ export interface SecretNeedleBuilder {
  * Shared provenance-tiered exact-secret needle builder (R4-H-2 / R4-H-17).
  *
  * Single authoritative policy shared by `personaSecrets`, `bundleSecrets`,
- * `extractBrowserBundleSecrets`, `writePersonaSessionFile`, `extractScrubbableCookieMapNeedles`,
+ * `captureSecrets`, `commitPersonaSessionSnapshot`, `extractScrubbableCookieMapNeedles`,
  * and `verify-rpc.ts` (`getKernelSecrets`).
  */
 export function createSecretNeedleBuilder(): SecretNeedleBuilder {
@@ -447,8 +444,9 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
           addStorageValue(placeholder, value, provenance)
         }
       }
+      for (const value of indexedDbSecretCandidates(snapshot?.indexedDB ?? []))
+        addStorageValue(placeholder, value, provenance)
     }
-    collectStorageSecrets(bundle.storage)
     for (const snapshot of Object.values(bundle.storageByOrigin ?? {})) {
       collectStorageSecrets(snapshot)
     }
@@ -459,32 +457,19 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     }
   }
 
-  const addBrowserBundle = (
+  const addCapture = (
     placeholder: string,
-    bundle: BrowserStorageBundle | undefined,
+    capture: PersonaSessionSnapshot<'capture_full'>,
     provenance: SecretNeedleProvenance = 'heuristic_derived',
   ): void => {
-    if (!bundle) return
-    for (const cookie of bundle.storageState.cookies) {
+    for (const cookie of capture.cookies)
       addCookiePair(placeholder, cookie.name, cookie.value, provenance)
-    }
-    for (const origin of bundle.storageState.origins) {
-      for (const item of origin.localStorage) {
-        addStorageValue(placeholder, item.value, provenance)
-      }
-      for (const value of indexedDbSecretCandidates(origin.indexedDB ?? [])) {
-        addStorageValue(placeholder, value, provenance)
-      }
-    }
-    const addHeaderMap = (scope: string, headers: Record<string, string> | undefined) => {
-      for (const [name, value] of Object.entries(headers ?? {})) {
-        addScopedHeader(placeholder, scope, name, value, provenance)
-      }
-    }
-    addHeaderMap(bundle.targetOrigin, bundle.observedHeaders)
-    for (const [origin, originHeaders] of Object.entries(bundle.observedHeadersByOrigin ?? {})) {
-      addHeaderMap(origin, originHeaders)
-    }
+    const byOrigin = { [capture.targetOrigin]: capture.observedHeaders }
+    for (const scoped of [byOrigin, capture.observedHeadersByOrigin])
+      for (const [origin, headers] of Object.entries(scoped))
+        for (const [name, value] of Object.entries(headers))
+          addScopedHeader(placeholder, origin, name, value, provenance)
+    addBundle(placeholder, { storageByOrigin: { ...capture.origins } }, provenance)
   }
 
   const addPersona = (
@@ -626,7 +611,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     addCookieHeader,
     addHeader,
     addBundle,
-    addBrowserBundle,
+    addCapture,
     addPersona,
     build: finalize,
     values: () => [...new Set(finalize().map(entry => entry.value))],

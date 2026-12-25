@@ -8,7 +8,8 @@ import {
   normalizeHostname,
   registrableApex,
 } from '../../public-suffix.ts'
-import type { BrowserStorageBundle, PlaywrightStorageState } from '../custody/vault.ts'
+import { recordedDomainOf } from '../custody/session-snapshot-codec.ts'
+import type { CaptureSnapshot, PlaywrightStorageState } from '../custody/vault.ts'
 import {
   cookieMatchesAllowedOrigins,
   isLabCredentialOrigin,
@@ -201,45 +202,45 @@ export function classifyCapturedOriginsWithIdpHosts(
 }
 
 /**
- * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or app-origin localStorage)
+ * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or app-origin web storage)
  * because the browser dropped its `Secure` cookie over plain HTTP: the operator reads that reason, not a later
  * "session expired".
  */
 export function assertNoSessionLostToSecureCookie(
-  bundle: BrowserStorageBundle,
+  capture: CaptureSnapshot,
   { capturedAppOrigins }: InteractiveCaptureMetadata,
   exchanges: readonly CapturedExchange[],
   policy: AuthOriginPolicy,
 ): void {
   const appOrigins = new Set(capturedAppOrigins)
   const holdsCredential =
-    Object.keys(bundle.observedHeaders ?? {}).length > 0 ||
-    bundle.storageState.cookies.some(cookie =>
-      cookieMatchesAllowedOrigins(cookie.domain, appOrigins),
+    Object.keys(capture.observedHeaders).length > 0 ||
+    capture.cookies.some(cookie =>
+      cookieMatchesAllowedOrigins(recordedDomainOf(cookie), appOrigins),
     ) ||
-    // A session kept in an app origin's localStorage is usable as is (`buildSessionFromBrowserBundle` admits it).
-    bundle.storageState.origins.some(
-      entry => appOrigins.has(entry.origin) && entry.localStorage.length > 0,
+    // A session kept in an app origin's web storage is usable as is (`scopeToPersona` admits it).
+    Object.entries(capture.origins).some(
+      ([origin, { localStorage, sessionStorage, indexedDB }]) =>
+        appOrigins.has(origin) &&
+        Object.keys(localStorage).length + Object.keys(sessionStorage).length + indexedDB.length >
+          0,
     )
   if (holdsCredential) return
   const reason = droppedSecureCookieReason(
-    `Browser sign-in on ${bundle.targetOrigin}`,
+    `Browser sign-in on ${capture.targetOrigin}`,
     exchanges,
     origin => isLabCredentialOrigin(policy, origin),
   )
   if (reason) throw new Error(reason)
 }
 
-export function summarizeBrowserStorageBundle(
-  bundle: BrowserStorageBundle,
+export function summarizeCapture(
+  capture: CaptureSnapshot,
   metadata?: Partial<InteractiveCaptureMetadata>,
 ): CaptureSummary {
-  const originSet = new Set<string>()
-  for (const entry of bundle.storageState.origins) {
-    if (entry.origin) originSet.add(entry.origin)
-  }
-  const headerNames = Object.keys(bundle.observedHeaders ?? {}).sort()
-  const verifyOrigin = metadata?.verifyOrigin || bundle.targetOrigin
+  const origins = Object.keys(capture.origins).sort()
+  const headerNames = Object.keys(capture.observedHeaders).sort()
+  const verifyOrigin = metadata?.verifyOrigin || capture.targetOrigin
   const verifyPath =
     metadata?.verifyPath &&
     metadata.verifyPath.startsWith('/') &&
@@ -254,13 +255,13 @@ export function summarizeBrowserStorageBundle(
     ? [...new Set(metadata.capturedIdpOrigins)]
     : []
   return {
-    targetOrigin: bundle.targetOrigin,
-    capturedAt: bundle.capturedAt,
-    cookieCount: bundle.storageState.cookies.length,
-    originCount: bundle.storageState.origins.length,
-    origins: [...originSet].sort(),
+    targetOrigin: capture.targetOrigin,
+    capturedAt: capture.capturedAt,
+    cookieCount: capture.cookies.length,
+    originCount: origins.length,
+    origins,
     headerNames,
-    hasAuthorizationHeader: Boolean(bundle.observedHeaders?.Authorization),
+    hasAuthorizationHeader: Boolean(capture.observedHeaders.Authorization),
     verifyOrigin,
     verifyPath,
     capturedAppOrigins,

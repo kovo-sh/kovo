@@ -19,11 +19,12 @@ import {
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { PlaywrightFormPage } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import { toPlaywrightSeedCookie } from '../src/server/boundary/browser/session-seed.ts'
+import { pageCookieOf } from '../src/server/boundary/browser/session-seed.ts'
+import { epochMs } from '../src/server/boundary/custody/persona-session-snapshot.ts'
 import { custodySetCookieLines } from '../src/server/boundary/custody/set-cookie-lines.ts'
 import { selectEligibleJarCookies } from '../src/server/boundary/transport/broker-hop-cookies.ts'
 import {
-  browserMirrorCookiesOf,
+  pageReadableCookiesOf,
   parseSetCookieHeaderEntries,
 } from '../src/server/boundary/transport/broker-jar-cookies.ts'
 import type { JarCookieEntry } from '../src/server/boundary/transport/broker-jar-types.ts'
@@ -58,7 +59,7 @@ const sentTo = (jar: Map<string, JarCookieEntry>, href: string): Record<string, 
         isCrossOriginHop: false,
         activeMethod: 'GET',
       }),
-    ].map(([name, entry]) => [name, entry.value]),
+    ].map(([name, entry]) => [name, entry.cookie.value]),
   )
 
 describe('CHIPS Partitioned', () => {
@@ -212,23 +213,23 @@ describe('epoch-ms expiry', () => {
       `Max-Age=${'9'.repeat(400)}`,
     ]) {
       const jar = jarOf(APP, `XSRF-TOKEN=token; Path=/; ${attribute}`)
-      const [mirrored] = browserMirrorCookiesOf(jar.values(), APP)
-      assert.equal(mirrored?.expires, YEAR_9999_S * 1000, attribute)
-      assert.equal(toPlaywrightSeedCookie(mirrored!, ORIGIN)?.expires, YEAR_9999_S, attribute)
+      const [mirrored] = pageReadableCookiesOf(jar.values(), APP)
+      assert.deepEqual(mirrored?.lifetime, { kind: 'until', at: YEAR_9999_S * 1000 }, attribute)
+      assert.equal(pageCookieOf(mirrored!, ORIGIN)?.expires, YEAR_9999_S, attribute)
     }
   })
 
   test('a near expiry keeps its second, and an expired cookie is never mirrored', () => {
     const jar = jarOf(APP, 'near=1; Path=/; Max-Age=3600')
-    const [near] = browserMirrorCookiesOf(jar.values(), APP)
+    const [near] = pageReadableCookiesOf(jar.values(), APP)
     const [entry] = jar.values()
-    assert.equal(near?.expires, entry!.expiresAt)
-    assert.equal(
-      toPlaywrightSeedCookie(near!, ORIGIN)?.expires,
-      Math.floor(entry!.expiresAt! / 1000),
-    )
-    entry!.expiresAt = Date.now() - 1
-    assert.deepEqual(browserMirrorCookiesOf(jar.values(), APP), [])
+    assert.deepEqual(near?.lifetime, entry!.cookie.lifetime)
+    const { lifetime } = entry!.cookie
+    assert.ok(lifetime.kind === 'until')
+    assert.equal(pageCookieOf(near!, ORIGIN)?.expires, Math.floor(lifetime.at / 1000))
+    const past = { kind: 'until', at: epochMs(Date.now() - 1)! } as const
+    const expired = { ...entry!, cookie: { ...entry!.cookie, lifetime: past } }
+    assert.deepEqual(pageReadableCookiesOf([expired], APP), [])
   })
 })
 

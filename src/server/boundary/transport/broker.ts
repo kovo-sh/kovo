@@ -81,7 +81,7 @@ export type {
   Resolver, RouteScope, SetCookieSummary, TlsMetadata, WireCredentialProvenance, WireCredentialSource,
 } from './broker-types.ts'
 export { resolveJarKey } from './broker-jar.ts'
-export type { BrowserMirrorCookie, ResolvedJarKey } from './broker-jar.ts'
+export type { JarRotationDelta, ResolvedJarKey } from './broker-jar.ts'
 export type {
   BrokerWebsocketFrame, BrokerWebsocketRequest, BrokerWebsocketResult, BrokerWebsocketSend, WebsocketTransport,
 } from './broker-ws.ts'

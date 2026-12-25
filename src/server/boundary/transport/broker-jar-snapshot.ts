@@ -96,7 +96,7 @@ export function pinnedJarEntriesOf(hop: JarSnapshotHop): HopJarEntries {
 
 /** The pinned values as exchange secrets: the live jar may have rotated them out of the run's redaction set. */
 export const pinnedJarSecrets = (entries: readonly JarCookieEntry[]): NamedSecret[] =>
-  entries.flatMap(e =>
+  entries.flatMap(({ cookie: e }) =>
     e.value.length < MIN_REDACTED_VALUE_CHARS
       ? []
       : [{ placeholder: `[redacted:jar:${e.name}]`, value: e.value }],

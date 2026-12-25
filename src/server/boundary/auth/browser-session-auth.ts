@@ -12,7 +12,7 @@
  *      UI (including over Tailscale or inside Docker!).
  *    - On completion, snapshots full `context.storageState()` (cookies across app + IdP domains +
  *      `localStorage`) plus any observed `Authorization`/auth headers sent to `targetOrigin`, closes
- *      Chromium cleanly, and returns a storable `BrowserStorageBundle`.
+ *      Chromium cleanly, and returns a storable `CaptureSnapshot`.
  *    - Enforces strict TTL (default & max 5 min), single-use session IDs, and guaranteed cleanup.
  *
  * 2. Generic Headless `storageState` Auto-Refresh (`refreshBrowserSession`):
@@ -21,7 +21,7 @@
  *    - Navigates to `targetOrigin + (verifyPath || '/')` and waits briefly (`networkidle` / ~2–4s)
  *      so the app's own client-side JS SDK automatically refreshes short-lived JWTs/cookies.
  *    - Captures updated cookies + `localStorage` + observed `Authorization` headers, atomically
- *      persists the updated `BrowserStorageBundle` back to disk (`0600`), and returns fresh
+ *      persists the updated `CaptureSnapshot` back to disk (`0600`), and returns fresh
  *      `MintedPersonaSession` material.
  *
  * Module layout: this file is the backward-compatible facade and binds the auth context guards, the auth
@@ -43,14 +43,14 @@ export { formatChromiumSandboxError as formatChromiumSandboxLaunchError }
 import { defaultEgressBoundary as egressBoundary } from '../egress/spi.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type {
-  BrowserStorageBundle,
+  CaptureSnapshot,
   PlaywrightStorageCookie,
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
 } from '../custody/vault.ts'
 
 export type {
-  BrowserStorageBundle,
+  CaptureSnapshot,
   PlaywrightStorageCookie,
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
@@ -92,7 +92,7 @@ export {
 } from './browser-session-auth-persona.ts'
 export {
   formatInteractiveNavigationError,
-  summarizeBrowserStorageBundle,
+  summarizeCapture,
 } from './browser-session-auth-interactive.ts'
 export { wwwSiblingOrigin } from './auth-origin-policy.ts'
 export { isVerifyPathModifiedByRun } from './browser-session-auth-refresh.ts'

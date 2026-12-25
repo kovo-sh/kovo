@@ -2,7 +2,7 @@
  * W3C Secure Contexts "potentially trustworthy" origins for cookie custody + browser seeding. `http://localhost`,
  * `http://127.0.0.0/8` and `http://[::1]` are trustworthy: Chromium stores `Secure` cookies there and attaches
  * `SameSite=None; Secure` cookies to cross-site fetches. So a loopback JSON login's `Secure` session cookie is kept
- * (`cookieCodec.readSetCookie`) and a loopback `SameSite=None` seed stays `None` (`toPlaywrightSeedCookie`), letting a real
+ * (`cookieCodec.readSetCookie`) and a loopback `SameSite=None` seed stays `None` (`pageCookieOf`), letting a real
  * Chromium witness feed the untouched `header_contract` kernel. Strict 0-FP controls:
  *   - non-loopback plain `http:` (RFC1918, internal DNS names, `localhost.<suffix>`) still drops `Secure` cookies and
  *     never keeps `SameSite=None`;
@@ -10,6 +10,7 @@
  *   - the clean twin (no ACAO reflection) rejects on headers before Chromium launches.
  * Real-Chromium cases skip (with the launch error) only when this node has no Playwright Chromium; `$0`, loopback only.
  */
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -25,7 +26,7 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import {
   filterCookiesForOrigin,
-  toPlaywrightSeedCookie,
+  pageCookieOf,
 } from '../src/server/boundary/browser/session-seed.ts'
 import { isTrustworthyCookieOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
@@ -91,26 +92,26 @@ describe('trustworthy-origin cookie custody (unit)', () => {
     }
   })
 
-  test('toPlaywrightSeedCookie: loopback keeps/repairs None as Secure, never upgrades Lax/Strict; off-loopback http downgrades', () => {
+  test('pageCookieOf: loopback keeps/repairs None as Secure, never upgrades Lax/Strict; off-loopback http downgrades', () => {
     const base = { name: 'sid', value: SESSION, domain: '127.0.0.1', path: '/' }
     const loop = 'http://127.0.0.1:8000'
-    const secureNone = toPlaywrightSeedCookie(
-      { ...base, secure: true, sameSite: 'None' as const },
+    const secureNone = pageCookieOf(
+      custodyCookieOfRecord({ ...base, secure: true, sameSite: 'None' as const }),
       loop,
     )!
     assert.deepEqual([secureNone.secure, secureNone.sameSite], [true, 'None'])
-    const bareNone = toPlaywrightSeedCookie(
-      { ...base, secure: false, sameSite: 'None' as const },
+    const bareNone = pageCookieOf(
+      custodyCookieOfRecord({ ...base, secure: false, sameSite: 'None' as const }),
       loop,
     )!
     assert.deepEqual([bareNone.secure, bareNone.sameSite], [true, 'None'])
     for (const sameSite of ['Lax', 'Strict'] as const) {
-      const kept = toPlaywrightSeedCookie({ ...base, secure: false, sameSite }, loop)!
+      const kept = pageCookieOf(custodyCookieOfRecord({ ...base, secure: false, sameSite }), loop)!
       assert.deepEqual([kept.secure, kept.sameSite], [false, sameSite])
     }
     const internal = { ...base, domain: 'app.internal' }
-    const offLoop = toPlaywrightSeedCookie(
-      { ...internal, secure: false, sameSite: 'None' as const },
+    const offLoop = pageCookieOf(
+      custodyCookieOfRecord({ ...internal, secure: false, sameSite: 'None' as const }),
       'http://app.internal:8000',
     )!
     assert.deepEqual([offLoop.secure, offLoop.sameSite], [false, 'Lax'])

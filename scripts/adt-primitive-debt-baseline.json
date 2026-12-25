@@ -2,11 +2,11 @@
   "version": 1,
   "generator": "node scripts/check-adt-primitive-debt.mts --write-baseline",
   "description": "Primitive-obsession debt (truncated-body-pair, raw-header-record, optional-flag-data-pair, raw-string-security-sink) per src/server subdir. Shrink-only ratchet: counts may only go down.",
-  "total": 124,
+  "total": 122,
   "subdirs": {
     "boundary": 72,
     "core": 2,
-    "kernel": 46,
+    "kernel": 44,
     "verify": 4
   }
 }

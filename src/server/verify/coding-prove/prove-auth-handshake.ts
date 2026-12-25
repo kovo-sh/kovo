@@ -33,8 +33,6 @@ import {
 } from '../../boundary/auth/factor-custody.ts'
 import { randomBytes } from 'node:crypto'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
-import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import type {
   RoundlessHttpRequest,
@@ -50,7 +48,11 @@ import {
 } from '../../boundary/transport/broker-session-generations.ts'
 import { parseCompactJws } from '../../boundary/transport/broker-wire-custody.ts'
 import type { WireBindingHmac } from '../../boundary/transport/wire-auth-atoms.ts'
-import { jarCookieRidesToOrigin, selectEligibleJarCookies } from '../../broker-session-isolation.ts'
+import {
+  jarCookieRidesToOrigin,
+  jarredCookieAdmits,
+  selectEligibleJarCookies,
+} from '../../boundary/transport/broker-hop-cookies.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
 import {
   type AuthHandshakeSpec,
@@ -569,18 +571,18 @@ async function runExternalFlow(
       const writes =
         setCookie === undefined
           ? []
-          : parseSetCookieHeaderEntries({ 'set-cookie': setCookieLines(setCookie) }, at)
+          : parseSetCookieHeaderEntries({ 'set-cookie': [setCookie] }, at)
       for (const { action, entry } of writes) {
-        if (action === 'delete' || entry.value === '') {
+        if (action === 'delete' || entry.cookie.value === '') {
           jar.cookies.delete(entry.key)
           continue
         }
         for (const c of step.captures) if (c.kind === 'set_cookie') satisfied.add(c)
         jar.cookies.set(entry.key, entry)
-        captured(`[redacted:handshake:cookie:${entry.name}]`, entry.value)
+        captured(`[redacted:handshake:cookie:${entry.cookie.name}]`, entry.cookie.value)
         if (!cookieReaches(entry, target)) continue
-        if (at.origin === port.targetOrigin) fact.minted.push(entry.value)
-        else fact.domainMinted.push(entry.value)
+        if (at.origin === port.targetOrigin) fact.minted.push(entry.cookie.value)
+        else fact.domainMinted.push(entry.cookie.value)
       }
       for (const capture of step.captures) {
         if (capture.kind === 'set_cookie') continue
@@ -640,7 +642,7 @@ function withTargetHeaders(
 
 /** RFC-6265 reach of a jar entry to `url`'s origin (host-only issuer or covering `Domain`, `Secure` honored). */
 function cookieReaches(entry: JarCookieEntry, url: URL): boolean {
-  return storedCookieHostAdmits(entry, url) && jarCookieRidesToOrigin(entry, url)
+  return jarredCookieAdmits(entry, url) && jarCookieRidesToOrigin(entry.cookie, url)
 }
 
 /**
@@ -708,7 +710,7 @@ function settleExternalFlow(
   // Every credential the target receives: each jar entry RFC-6265 reaching it (whoever set it) + carried headers.
   const target = new URL(port.targetOrigin)
   const values = [
-    ...[...jar.cookies.values()].flatMap(c => (cookieReaches(c, target) ? [c.value] : [])),
+    ...[...jar.cookies.values()].flatMap(c => (cookieReaches(c, target) ? [c.cookie.value] : [])),
     ...jar.targetHeaders.values(),
   ]
   if (values.length === 0) return fail('no_session_established', hops.at(-1)?.status ?? null, hops)

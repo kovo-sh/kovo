@@ -239,7 +239,7 @@ test('scoped refresh consumes the paired status and body evidence only for the c
   const refreshed = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), {
     livenessCalibration: { ...compared, loginShellFp: compared.authenticatedBodyFp },
   })
-  assert.equal(refreshed.bundle.livenessCalibration?.authenticatedBodyFp, compared.authenticatedBodyFp)
+  assert.equal(refreshed.capture.livenessCalibration?.authenticatedBodyFp, compared.authenticatedBodyFp)
 })
 
 test('uncalibrated refresh refuses a different route or a replaced document during settling', async () => {

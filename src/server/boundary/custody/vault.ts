@@ -2,8 +2,7 @@
  * Persona credential vault facade: project persona CRUD (the only `personas` DB writer here), run-scoped
  * persona resolution, scope admission and the authoritative secret-needle entry point. Pure helpers live in
  * `vault-types.ts`, `vault-bundle.ts`, `vault-credential-files.ts`, `vault-secret-needles.ts` and
- * `vault-browser-session.ts`
- * and `vault-scope-anchors.ts`; every symbol is re-exported here so importers keep using this module.
+ * `session-snapshot-*.ts` and `vault-scope-anchors.ts`; every symbol is re-exported here so importers keep using this module.
  */
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -36,7 +35,7 @@ import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import type { PersonaRow, PersonaRowInsert } from '../../core/ports/storage-boundary-ports.ts'
 import {
-  type BrowserSessionLoginConfig, type BrowserStorageBundle, isBrowserSessionConfig,
+  type BrowserSessionLoginConfig, isBrowserSessionConfig,
   type LoginCredentialFilePayload, type ResolvedPersona,
 } from './vault-types.ts'
 import {
@@ -46,15 +45,16 @@ import {
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
 import { mergeEditedLoginConfig } from './vault-login-config-merge.ts'
 import { readRetiredPersonaNeedles, removeRetiredPersonaNeedles, writeRetiredPersonaNeedles } from './vault-retired-needles.ts'
+import { captureDocumentOf, type CaptureSnapshot, decodeCapture } from './session-snapshot-codec.ts'
+import { captureSecrets, scopeToPersona } from './session-snapshot-scope.ts'
 import {
-  buildSessionFromBrowserBundle, extractBrowserBundleSecrets, normalizeBrowserStorageBundle,
-  readBrowserSessionCredentialFile, writePersonaSessionFile,
-} from './vault-browser-session.ts'
+  commitCapturedSession, dropMintedSession, readPersonaCapture, removeSessionFiles, sessionPathOf,
+} from './session-snapshot-store.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 export type {
-  LoginCredentialFilePayload, PlaywrightStorageCookie, PlaywrightStorageOrigin,
-  PlaywrightStorageState, BrowserStorageBundle, BrowserSessionLoginConfig, ResolvedPersona,
+  CaptureDocument, LoginCredentialFilePayload, PlaywrightStorageCookie, PlaywrightStorageOrigin,
+  PlaywrightStorageState, BrowserSessionLoginConfig, ResolvedPersona,
 } from './vault-types.ts'
 export { isBrowserSessionConfig } from './vault-types.ts'
 export type {
@@ -76,11 +76,10 @@ export {
   isAcceptablePrimarySecretNeedle, isAcceptableSecretNeedle, isScrubbableDerivedValue,
   createSecretNeedleBuilder, extractScrubbableCookieMapNeedles, bundleSecrets,
 } from './vault-secret-needles.ts'
-export {
-  normalizePlaywrightStorageState, normalizeBrowserStorageBundle, extractBrowserBundleSecrets,
-  readBrowserSessionCredentialFile, writeBrowserSessionCredentialFile,
-  buildSessionFromBrowserBundle, writePersonaSessionFile,
-} from './vault-browser-session.ts'
+export type { CaptureSnapshot } from './session-snapshot-codec.ts'
+export { captureDocumentOf, decodeCapture, normalizePlaywrightStorageState } from './session-snapshot-codec.ts'
+export { captureSecrets, scopeToPersona } from './session-snapshot-scope.ts'
+export { commitCapturedSession, commitPersonaSessionSnapshot, readPersonaCapture } from './session-snapshot-store.ts'
 
 // Monotonic per-(runId, persona) revocation epochs (only revoked personas get entries; dropped at run cleanup):
 // `revokePersona` bumps synchronously (O(1), no I/O), so every holder of an older epoch fails closed.
@@ -96,6 +95,16 @@ export const isPersonaRevoked = (runId: string, persona: string, epoch: number):
 /** Storage-owned projection (`storage/store-facade-personas.ts`) reached via the store session. */
 export function listProjectPersonas(storage: Store, projectId: string): PublicPersona[] {
   return storage.session.listProjectPersonas(projectId)
+}
+
+/** Best effort: a capture holding nothing for the allowlist still registers; its first refresh signs it in. */
+function seedCapturedSession(credentialPath: string, capture: CaptureSnapshot, allowlist: readonly string[]): void {
+  try {
+    commitCapturedSession(credentialPath, { capture, session: scopeToPersona(capture, allowlist) })
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err)
+    console.warn(JSON.stringify({ type: 'custody.capture.unseeded', error }))
+  }
 }
 
 export function createProjectPersona(
@@ -118,14 +127,14 @@ export function createProjectPersona(
     let canaryMarkers = [...input.canaryMarkers]
     let fileBody: string
     let storedLoginConfig: PersonaLoginConfig | null = null
-    let initialBrowserBundle: BrowserStorageBundle | null = null
+    let initialCapture: CaptureSnapshot | null = null
 
     if (input.authKind === 'login') {
       const isBrowserSession = isBrowserSessionConfig(input.loginConfig as { adapter?: string } | undefined)
       const isImported = canonicalPersonaLoginAdapter(input.loginConfig?.adapter) === 'imported'
       if (isBrowserSession) {
         const targetOrigin = input.originAllowlist[0]
-        initialBrowserBundle = normalizeBrowserStorageBundle(input.secret, targetOrigin)
+        initialCapture = decodeCapture(input.secret, targetOrigin)
         const rawCfg = input.loginConfig as unknown as BrowserSessionLoginConfig
         storedLoginConfig = {
           adapter: 'browser_session' as unknown as PersonaLoginConfig['adapter'],
@@ -133,7 +142,7 @@ export function createProjectPersona(
           ...(rawCfg.loginUrl ? { loginUrl: rawCfg.loginUrl } : {}),
           ...(rawCfg.refreshIntervalSec ? { refreshIntervalSec: rawCfg.refreshIntervalSec } : {}),
         } as PersonaLoginConfig
-        fileBody = JSON.stringify(initialBrowserBundle)
+        fileBody = JSON.stringify(captureDocumentOf(initialCapture))
       } else {
         if (!input.loginConfig || (!isImported && !input.loginConfig.email)) {
           throw new Error('Email and login configuration are required for Email + Password personas.')
@@ -175,14 +184,7 @@ export function createProjectPersona(
     lifecycleFile.writePersonaLifecycleFile(path, lifecycleFile.personaCustodyRecordOf(input.lifecycle ?? 'shared', input.custody))
     principalFile.writePersonaPrincipalFile(path, input.principalIdentifier)
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
-    if (initialBrowserBundle) {
-      try {
-        const initialSession = buildSessionFromBrowserBundle(initialBrowserBundle, dedupedAllowlist)
-        writePersonaSessionFile(`${path}.session`, initialSession)
-      } catch {
-        // Initial session projection is best-effort; refreshBrowserSession will populate it on first run.
-      }
-    }
+    if (initialCapture) seedCapturedSession(path, initialCapture, dedupedAllowlist)
     const personaId = randomUUID()
     try {
       storage.boundaryRows.insertPersona({
@@ -207,7 +209,8 @@ export function createProjectPersona(
         createdAt: Date.now(),
       })
     } catch (error) {
-      const sidecars = [`${path}.session`, `${path}.headers`, path + PERSONA_PLANTED_ROWS_SUFFIX,
+      removeSessionFiles(path)
+      const sidecars = [`${path}.headers`, path + PERSONA_PLANTED_ROWS_SUFFIX,
         path + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX, path + principalFile.PERSONA_PRINCIPAL_SUFFIX]
       for (const p of [path, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
       throw error
@@ -253,7 +256,7 @@ export function writeProjectPersonaLoginConfig(
 
 /**
  * Runs that approved a persona rebuild their read-time redaction keyring from its current files. Before an edit
- * retires values (rotated credential file, invalidated `.session`), snapshot every needle the persona yields so
+ * retires values (rotated credential file, dropped session), snapshot every needle the persona yields so
  * the `.retired` sidecar keeps them; `null` when no run approves the persona. An unreadable persona fails closed.
  */
 function snapshotNeedlesForApprovingRuns(storage: Store, projectId: string, persona: PersonaRow): string[] | null {
@@ -314,7 +317,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     let canaryMarkers = [...(input.canaryMarkers ?? existing.canaryMarkers)]
     let storedLoginConfig: PersonaLoginConfig | null = null
     let newFileBody: string | null = null
-    let nextBrowserBundle: BrowserStorageBundle | null = null
+    let nextCapture: CaptureSnapshot | null = null
 
     if (input.authKind === 'login') {
       if (!input.loginConfig) throw new Error('Email and login configuration are required for Email + Password personas.')
@@ -322,8 +325,8 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
         const { verifyPath, loginUrl, refreshIntervalSec } = input.loginConfig
         storedLoginConfig = mergeEditedLoginConfig(mergeBase, { adapter: 'browser_session', verifyPath, loginUrl, refreshIntervalSec })
         if (hasNewSecret) {
-          nextBrowserBundle = normalizeBrowserStorageBundle(rawSecret, input.originAllowlist[0])
-          newFileBody = JSON.stringify(nextBrowserBundle)
+          nextCapture = decodeCapture(rawSecret, input.originAllowlist[0])
+          newFileBody = JSON.stringify(captureDocumentOf(nextCapture))
         }
       } else {
         storedLoginConfig = mergeEditedLoginConfig(mergeBase, input.loginConfig)
@@ -414,17 +417,9 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     }
     lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, { lifecycle: input.lifecycle, custody: input.custody })
     // Invalidate any cached minted session when credentials or login config are updated.
-    try { unlinkSync(oldBasePath + '.session') } catch { /* ignore */ }
-
-    // Seed initial .session immediately when updating a browser_session bundle.
-    if (nextBrowserBundle && rotatedPath) {
-      try {
-        const seeded = buildSessionFromBrowserBundle(nextBrowserBundle, dedupedAllowlist)
-        writePersonaSessionFile(`${rotatedPath}.session`, seeded)
-      } catch {
-        // Best-effort initial projection.
-      }
-    }
+    if (rotatedPath) removeSessionFiles(oldBasePath)
+    else dropMintedSession(oldBasePath)
+    if (nextCapture && rotatedPath) seedCapturedSession(rotatedPath, nextCapture, dedupedAllowlist)
 
     storage.event(null, 'persona.updated', `Updated persona ${existing.handle}.`, {
       projectId: input.projectId,
@@ -449,7 +444,7 @@ export interface CreateBrowserSessionPersonaInput {
   platformScope?: boolean
   privilege?: PersonaPrivilege | null
   originAllowlist: string[]
-  /** Either a raw Playwright storageState object/JSON string or a wrapped BrowserStorageBundle. */
+  /** Either a raw Playwright storageState object/JSON string or a `CaptureDocument`. */
   storageState: unknown
   observedHeaders?: HeaderBag
   verifyPath?: string | undefined
@@ -463,7 +458,7 @@ export function createBrowserSessionPersona(
 ): { id: string; handle: string } {
   const scopedAllowlist = assertOriginsWithinProjectScope(storage, input.projectId, input.originAllowlist)
   const targetOrigin = scopedAllowlist[0]
-  const normalizedBundle = normalizeBrowserStorageBundle(
+  const capture = decodeCapture(
     input.storageState,
     targetOrigin,
     input.observedHeaders ?? undefined,
@@ -484,7 +479,7 @@ export function createBrowserSessionPersona(
       ...(input.verifyPath ? { verifyPath: input.verifyPath } : {}),
       ...(input.refreshIntervalSec ? { refreshIntervalSec: input.refreshIntervalSec } : {}),
     } as PersonaLoginConfig,
-    secret: JSON.stringify(normalizedBundle),
+    secret: JSON.stringify(captureDocumentOf(capture)),
     canaryMarkers: input.canaryMarkers ?? [],
   })
 }
@@ -499,7 +494,7 @@ export interface UpdateBrowserSessionPersonaInput {
   platformScope?: boolean
   privilege?: PersonaPrivilege | null
   originAllowlist: string[]
-  /** Optional replacement Playwright storageState or BrowserStorageBundle; omit to keep existing. */
+  /** Optional replacement Playwright storageState or `CaptureDocument`; omit to keep existing. */
   storageState?: unknown
   observedHeaders?: HeaderBag
   /** Omitted keeps the stored verify path; `null` clears it. */
@@ -515,7 +510,7 @@ export function updateBrowserSessionPersona(
   const scopedAllowlist = assertOriginsWithinProjectScope(storage, input.projectId, input.originAllowlist)
   const hasReplacement = input.storageState !== undefined && input.storageState !== null && input.storageState !== ''
   const secret = hasReplacement
-    ? JSON.stringify(normalizeBrowserStorageBundle(input.storageState, scopedAllowlist[0], input.observedHeaders ?? undefined))
+    ? JSON.stringify(captureDocumentOf(decodeCapture(input.storageState, scopedAllowlist[0], input.observedHeaders ?? undefined)))
     : undefined
   return updateProjectPersona(storage, {
     requestId: input.requestId,
@@ -555,7 +550,8 @@ export function deleteProjectPersona(storage: Store, input: z.output<typeof dele
     }
     storage.boundaryRows.deletePersona(existing.id)
     const basePath = join(kovoCredentialsDir(storage.directory), existing.credentialId)
-    const sidecars = [basePath + '.session', basePath + '.headers', basePath + PERSONA_PLANTED_ROWS_SUFFIX,
+    removeSessionFiles(basePath)
+    const sidecars = [basePath + '.headers', basePath + PERSONA_PLANTED_ROWS_SUFFIX,
       basePath + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX, basePath + principalFile.PERSONA_PRINCIPAL_SUFFIX]
     for (const p of [basePath, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
     removeRetiredPersonaNeedles(basePath)
@@ -609,11 +605,11 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
     }
 
     if (row.authKind === 'login') {
-      const sessionPath = path + '.session'
+      const sessionPath = sessionPathOf(path)
       const sessionRead = readVerifiedSessionFile(sessionPath)
       if (isBrowserSessionConfig(row.loginConfig as { adapter?: string } | null)) {
-        const { bundle, mtimeMs, ino } = readBrowserSessionCredentialFile(path)
-        const history: string[] = [...extractBrowserBundleSecrets(bundle)]
+        const { capture, mtimeMs, ino } = readPersonaCapture(path)
+        const history: string[] = captureSecrets(capture)
         if (sessionRead) {
           if (sessionRead.session.value && !history.includes(sessionRead.session.value)) {
             history.push(sessionRead.session.value)
@@ -639,10 +635,10 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
           headerName: row.headerName,
           loginConfig: row.loginConfig ?? null,
           ...(extraHeaders ? { extraHeaders } : {}),
-          ...(bundle.livenessCalibration ? { livenessCalibration: bundle.livenessCalibration } : {}),
-          ...(bundle.custodyManifest ? { custodyManifest: bundle.custodyManifest } : {}),
+          ...(capture.livenessCalibration ? { livenessCalibration: capture.livenessCalibration } : {}),
+          ...(capture.custodyManifest ? { custodyManifest: capture.custodyManifest } : {}),
           credentialId: row.credentialId,
-          secret: sessionRead?.session.value ?? history[0] ?? 'browser_session',
+          secret: sessionRead?.session.value || history[0] || 'browser_session',
           canaryMarkers: row.canaryMarkers,
           secretPath: path,
           secretMtimeMs: mtimeMs,

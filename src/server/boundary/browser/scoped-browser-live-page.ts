@@ -34,7 +34,6 @@ import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
 import {
   installIsolatedContextGuards,
   recordDialogNonceSeen,
-  scopedContextOptions,
   type IsolatedBrowserHost,
 } from './scoped-browser-isolated-visit.ts'
 import {
@@ -77,7 +76,13 @@ import { admitVisitSecrets } from './wire-tap-page-response.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
-import { toPlaywrightSeedCookie } from './session-seed.ts'
+import {
+  jarMirrorSecrets,
+  mirrorJarDelta,
+  pageSeedOf,
+  scopedContextOptions,
+  seededContextOptions,
+} from './session-seed.ts'
 import { openCdpEventSession } from './subresource-initiator-tally.ts'
 import { bindRootDocumentPage, isTopLevelDocumentExchange } from './wire-tap-document-load.ts'
 import {
@@ -376,16 +381,25 @@ export async function openIsolatedLivePage(
       },
       dispose: opened => opened.close(),
     })
+    const seed = pageSeedOf(host.broker, grant, {
+      ...{ persona: req.persona ?? undefined, scope: jarScope, requestGuard: req.requestGuard },
+    })
     // A launch / context failure lands in this `try`: `close()` releases the proxy and arm jar.
     const hardened = await acquireUnderSignal(signal, {
       acquire: () =>
-        host.newContext(scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page')),
+        host.newContext(
+          seededContextOptions(
+            scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page'),
+            seed,
+          ),
+        ),
       adopt: opened => {
         context = opened
       },
       dispose: opened => opened.close(),
     })
     const leaseContext = asLivePlaywrightContext(hardened)
+    if (seed.initScript !== null) await leaseContext.addInitScript(seed.initScript)
     await installIsolatedContextGuards(hardened, {
       grant,
       allowLocalLab,
@@ -670,24 +684,20 @@ export async function openIsolatedLivePage(
       )
     if (round !== null) {
       const ctx = leaseContext
+      let mirroring = Promise.resolve()
       // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
       unsubscribeRound = round.onJarRotated(origin => {
         if (!hopOrigins.has(origin)) return
         // The page's own jar (`jarScope`): a `kovo.diff` fork re-mirrors its fork, never the round jar it forked.
-        const cookies = host.broker.sessionCookiesForBrowser(
+        const delta = host.broker.jarRotationDeltaForBrowser(
           { ...(req.persona !== null ? { persona: req.persona } : {}), ...jarScope },
           origin,
         )
-        admitVisitSecrets(
-          secrets,
-          cookies
-            .filter(c => c.value.length >= 6)
-            .map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })),
-        )
-        const seeded = cookies.flatMap(
-          c => toPlaywrightSeedCookie({ ...c, httpOnly: false }, origin) ?? [],
-        )
-        if (seeded.length > 0) ctx.addCookies(seeded).catch((error: unknown) => latch.record(error))
+        admitVisitSecrets(secrets, jarMirrorSecrets(delta))
+        // One mirror at a time: a slower earlier delta never re-sets a cookie a later one cleared.
+        mirroring = mirroring
+          .then(() => mirrorJarDelta(ctx, delta, origin))
+          .catch((error: unknown) => latch.record(error))
       })
     }
     rootPage.on('framenavigated', frame => {

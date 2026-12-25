@@ -4,12 +4,19 @@
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { ResolvedPersona } from '../custody/vault.ts'
+import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
-import type { BrowserMirrorCookie, JarCookieEntry } from './broker-jar-types.ts'
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
+import { epochMs } from '../custody/persona-session-snapshot.ts'
+import type { JarCookieEntry } from './broker-jar-types.ts'
 import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
-import { cookieHeaderPairs, jarCookieRidesToOrigin } from './broker-hop-cookies.ts'
-import { recordedCookieDomain, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
+import {
+  cookieExpired,
+  cookieHeaderPairs,
+  jarCookieRidesToOrigin,
+  jarredCookieAdmits,
+} from './broker-hop-cookies.ts'
 
 /** A cookie's stored path: an absolute `Path` verbatim (`/app/` never reaches `/app`), else the default path. */
 export function normalizeCookiePath(rawPath: string | undefined, requestPathname: string): string {
@@ -27,6 +34,7 @@ export function parseSetCookieHeaderEntries(
     if (!parsed) continue
     const { name, value, hostOnly, domain, secure, httpOnly, expiresAt } = parsed
     const path = normalizeCookiePath(parsed.path, requestUrl.pathname)
+    const until = epochMs(expiresAt)
     // Host-only keys stay scoped to the issuing origin (port included); Domain keys are
     // shared across in-scope subdomains (`app.` <-> `api.`) inside the same session jar.
     const scopeKey = hostOnly ? `host:${requestUrl.origin}` : `domain:${domain}`
@@ -37,15 +45,17 @@ export function parseSetCookieHeaderEntries(
       entry: {
         key: `${scopeKey}\0${path}\0${name}${partition}`,
         origin: requestUrl.origin,
-        domain,
-        hostOnly,
-        name,
-        value,
-        path,
-        secure,
-        httpOnly,
-        sameSite: parsed.sameSite ?? null,
-        ...(expiresAt !== undefined ? { expiresAt } : {}),
+        cookie: {
+          name,
+          value,
+          scope: hostOnly ? { kind: 'host_only', host: domain } : { kind: 'domain', domain },
+          path,
+          secure,
+          httpOnly,
+          sameSite: { kind: 'wire_attested', issued: parsed.sameSite ?? 'omitted' },
+          partition: parsed.partitioned ? { kind: 'declared' } : { kind: 'none' },
+          lifetime: until === null ? { kind: 'session' } : { kind: 'until', at: until },
+        },
         setAt: now,
         rotatedFromResponse: true,
         writeCount: 0,
@@ -79,37 +89,43 @@ export function jarCookieSupersedesVault(
   jarVaultRefreshedAtMs: number,
 ): boolean {
   if (!entry.rotatedFromResponse) return false
-  if (entry.value === vaultValue) return false
+  if (entry.cookie.value === vaultValue) return false
   if (entry.vaultValueAtWrite !== vaultValue) return false
   if (jarVaultRefreshedAtMs > 0 && entry.setAt < jarVaultRefreshedAtMs) return false
   if (vaultUpdatedAtMs > 0 && Math.floor(vaultUpdatedAtMs) > entry.setAt) return false
   return true
 }
 
-/** Browser-safe projection of the live, non-HttpOnly jar cookies riding to `parsed` (mirrored into Playwright). */
-export function browserMirrorCookiesOf(
-  cookies: Iterable<JarCookieEntry>,
-  parsed: URL,
-): BrowserMirrorCookie[] {
-  const now = Date.now()
-  const out: BrowserMirrorCookie[] = []
-  for (const entry of cookies) {
-    if (entry.httpOnly) continue
-    if (!storedCookieHostAdmits(entry, parsed)) continue
-    if (entry.expiresAt !== undefined && entry.expiresAt <= now) continue
-    if (!jarCookieRidesToOrigin(entry, parsed)) continue
-    const sameSite = entry.sameSite?.toLowerCase()
-    out.push({
-      name: entry.name,
-      value: entry.value,
-      domain: entry.hostOnly ? parsed.hostname : recordedCookieDomain(entry.domain, false),
-      path: entry.path,
-      // A lab origin's `Secure` cookie rides plain HTTP: the page only observes it without the attribute.
-      secure: entry.secure && isTrustworthyCookieOrigin(parsed),
-      httpOnly: false,
-      sameSite: sameSite === 'strict' ? 'Strict' : sameSite === 'none' ? 'None' : 'Lax',
-      ...(entry.expiresAt !== undefined ? { expires: entry.expiresAt } : {}),
-    })
-  }
-  return out
+/**
+ * How late `entry` leaves a full jar (higher = later): session custody the server or app marks structurally (`HttpOnly`,
+ * a rotation of a persona Vault cookie, a double-submit carrier) outlasts every other cookie, which rank by value shape.
+ */
+export function cookieRetentionRank(
+  entry: JarCookieEntry,
+  csrfCarriers: ReadonlySet<string>,
+): number {
+  const { httpOnly, name, value } = entry.cookie
+  const custody = httpOnly || entry.vaultValueAtWrite !== undefined || csrfCarriers.has(name)
+  return custody ? 4 : cookieValueStrength(value)
 }
+
+/** The live, page-readable (non-HttpOnly) jar cookies riding to `parsed`, as a page there observes them. */
+export function pageReadableCookiesOf(
+  entries: Iterable<JarCookieEntry>,
+  parsed: URL,
+): CustodyCookie[] {
+  const now = Date.now()
+  return [...entries]
+    .filter(
+      entry =>
+        !entry.cookie.httpOnly &&
+        jarredCookieAdmits(entry, parsed) &&
+        !cookieExpired(entry.cookie, now) &&
+        jarCookieRidesToOrigin(entry.cookie, parsed),
+    )
+    .map(({ cookie }) => asPageCookie(cookie, parsed))
+}
+
+/** A lab origin's `Secure` cookie rides plain HTTP: the page only observes it without the attribute. */
+const asPageCookie = (cookie: CustodyCookie, origin: URL): CustodyCookie =>
+  cookie.secure && !isTrustworthyCookieOrigin(origin) ? { ...cookie, secure: false } : cookie

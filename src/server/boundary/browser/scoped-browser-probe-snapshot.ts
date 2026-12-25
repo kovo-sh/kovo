@@ -4,6 +4,7 @@
  * probes) and the host-side, egress-sanitized assembly of the {@link BrowserVisitFacts}. Execution attestation is
  * verified strictly on the host via the facade-owned `buildVerifiedTraceSinks`.
  */
+import { SEEDED_MARK } from '../custody/session-snapshot-codec.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import { createEgressSanitizer } from '../egress/sanitizer.ts'
@@ -469,7 +470,7 @@ export async function assembleProbeVisitResult(
     },
     cookieNames: snapshot.cookieNames,
     localStorageKeys: snapshot.localStorageKeys,
-    sessionStorageKeys: snapshot.sessionStorageKeys,
+    sessionStorageKeys: snapshot.sessionStorageKeys.filter(key => key !== SEEDED_MARK),
     canaryCheck: {
       token: input.canaryToken,
       triggered: canaryTriggered,

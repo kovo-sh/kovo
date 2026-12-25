@@ -23,9 +23,9 @@ import {
   wireBodyTextOf,
 } from '../../protocol/request-body-encoder.ts'
 import { type CsrfCarrierSlots, NO_CARRIER_SLOTS, gateCsrfEchoes } from './broker-csrf-echo-gate.ts'
-import { jarCookieRidesToOrigin } from './broker-hop-cookies.ts'
+import { cookieExpired, jarCookieRidesToOrigin, jarredCookieAdmits } from './broker-hop-cookies.ts'
 import { decodeCookieValue } from '../identity/cookie-ablation.ts'
-import { cookiePathMatches, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
+import { cookiePathMatches } from '../../core/http/cookie-scope.ts'
 import {
   type CsrfCarrierPresentation,
   csrfCarrierSecretEntries,
@@ -44,9 +44,8 @@ type CsrfPairJar = Pick<SessionJar, 'cookies' | 'vaultRefreshedAt'>
 export function jarSessionPairStamp(jar: CsrfPairJar, url: URL, now = Date.now()): string {
   const lines: string[] = [`vault\0${jar.vaultRefreshedAt ?? 0}`]
   for (const c of jar.cookies.values()) {
-    if (!storedCookieHostAdmits(c, url)) continue
-    if (c.expiresAt !== undefined && c.expiresAt <= now) continue
-    lines.push(`${c.key}\0${c.value}`)
+    if (!jarredCookieAdmits(c, url) || cookieExpired(c.cookie, now)) continue
+    lines.push(`${c.key}\0${c.cookie.value}`)
   }
   return createHash('sha256').update(lines.sort().join('\n')).digest('hex')
 }
@@ -117,8 +116,8 @@ export function sessionBoundCsrfTokens(jar: SessionJar): Array<[string | null, s
   const now = Date.now()
   const mirrored = new Set(
     [...jar.cookies.values()]
-      .filter(c => c.expiresAt === undefined || c.expiresAt > now)
-      .flatMap(c => [c.value, decodeCookieValue(c.value)]),
+      .filter(c => !cookieExpired(c.cookie, now))
+      .flatMap(({ cookie: { value } }) => [value, decodeCookieValue(value)]),
   )
   return csrfMapsOf(jar).flatMap(([worker, tokens]) =>
     [...tokens].flatMap(([key, t]): Array<[string | null, string]> =>
@@ -364,22 +363,24 @@ function resolveHopCsrfToken(
 ): StoredCsrfToken | undefined {
   const now = Date.now()
   const jarCookieToken = (named: (name: string) => boolean): StoredCsrfToken | undefined => {
-    for (const entry of jar.cookies.values())
+    for (const entry of jar.cookies.values()) {
+      const { cookie } = entry
       if (
-        storedCookieHostAdmits(entry, url) &&
-        named(entry.name) &&
+        jarredCookieAdmits(entry, url) &&
+        named(cookie.name) &&
         // An `HttpOnly` cookie is unreadable to app JS: never a header token (C99 M5).
-        !entry.httpOnly &&
-        cookiePathMatches(url.pathname, entry.path) &&
-        jarCookieRidesToOrigin(entry, url) &&
-        !(entry.expiresAt !== undefined && entry.expiresAt <= now)
+        !cookie.httpOnly &&
+        cookiePathMatches(url.pathname, cookie.path) &&
+        jarCookieRidesToOrigin(cookie, url) &&
+        !cookieExpired(cookie, now)
       )
         return {
-          value: decodeToken(entry.value),
+          value: decodeToken(cookie.value),
           sourceKind: 'cookie',
-          detectedName: entry.name,
+          detectedName: cookie.name,
           updatedAt: now,
         }
+    }
     return undefined
   }
   if (cookieName) {
