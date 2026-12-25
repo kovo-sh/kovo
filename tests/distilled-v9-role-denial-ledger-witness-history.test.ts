@@ -14,7 +14,7 @@ import {
   LIVE_DENIAL_LEDGER_PAIRS_RECORDED,
   LiveRoleDenialLedger,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import { resolveProbeLivePremise } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { resolveProbeLivePremise } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {

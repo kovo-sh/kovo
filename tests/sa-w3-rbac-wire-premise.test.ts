@@ -14,7 +14,7 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { replayFramingOf } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import { replayFramingOf } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   createSeamScanRuntimeOnHost,

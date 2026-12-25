@@ -110,6 +110,30 @@ describe('refused-then-done over the sealed round envelope', () => {
     assert.ok(counters.includes(ROUND_ENVELOPE_SEALED), "sealed on the judgment's own counters")
   })
 
+  test('the round is sealed before the run log answers the origin quiesce, a refused window included', () => {
+    const { core, state } = refusedThenDoneRound('owner', 'owner')
+    const order: string[] = []
+    const out = settleRefusedThenDone(
+      {
+        kernel: createKernel(),
+        onCounter: () => undefined,
+        originQuiesce: () => {
+          order.push('quiesce')
+          return { kind: 'single_worker_transcript', reason: 'test' }
+        },
+        sealEnvelope: () => {
+          order.push('seal')
+          return sealRoundEnvelope(core, state)
+        },
+      },
+      state.exchanges,
+      state.exchanges[0]!,
+      CANARY,
+    )
+    assert.deepEqual(order, ['seal', 'quiesce'])
+    assert.equal(out.kind === 'rejected' && out.code, 'origin_quiesce_unproven')
+  })
+
   test("a readback on the refused principal's own fresh login is no tenant peer (0 FP)", () => {
     // `mia#g1` is a second session of mia's vault: its label and token differ, its sealed persona binding does not.
     const { out } = settle('mia#g1', 'mia')

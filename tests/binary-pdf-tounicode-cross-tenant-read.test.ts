@@ -15,7 +15,7 @@ import {
   responseLeaves,
   type ResponseLeaves,
 } from '../src/server/kernel/support/response-leaves.ts'
-import { markerReadbackFieldOf } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { markerReadbackFieldOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const CANARY = 'kovo_tc_7f3a9c21d4e8b06f5a1c2e3d4b5a6978'

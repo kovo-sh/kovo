@@ -4,10 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  writeDenialFactsNote,
-  writeDenialFactsOf,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { writeDenialFactsNote, writeDenialFactsOf } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 
 describe('writeDenialWitnesses settlement fact', () => {
   it('counts only witnesses that denied a state-changing request', () => {

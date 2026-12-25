@@ -24,7 +24,7 @@ import { type RoundState, subRoundOf, type RoundExecutionResult } from '../prove
 import type { ArmSettlementTable } from '../oracle-module-contract.ts'
 import type { MissingControlArm } from '../../../kernel/primitives/missing-control-unsat.ts'
 import type { PersonaPairing } from '../oracle-spec-persona-preamble.ts'
-import { roleWitnessCloses } from '../prove-rbac-dominance-pair.ts'
+import { roleWitnessCloses } from '../prove-rbac-premise-query.ts'
 import type { GuardWitnessRefusal } from '../prove-missing-auth-witness.ts'
 import type { AnonControlRefusal } from '../support/anon-control-custody.ts'
 import type { OwnerReadAnchor } from '../support/prove-armer-helpers.ts'

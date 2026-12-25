@@ -12,12 +12,13 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   calibrateRoleDominance,
   readOutcomeOf,
 } from '../src/server/verify/coding-prove/galois-rbac-calibration.ts'
-import { replayCollectionGateOwner } from '../src/server/verify/coding-prove/prove-rbac-collection-gate-replay.ts'
+import { replayCollectionGateOwner } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -326,7 +327,7 @@ test('R3: the collection-gate replay sends the owner read for a typed 400 denial
   ]
   const replay = (denial: Reply) =>
     replayCollectionGateOwner({
-      runScope: {},
+      attempts: newRoleWitnessAttempts(),
       port: {
         kind: 'bound',
         budgetMs: () => 5_000,

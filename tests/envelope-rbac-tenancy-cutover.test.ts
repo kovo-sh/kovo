@@ -9,10 +9,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
 import type { JudgePort } from '../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
-import {
-  settleProveIntraTenantRbac,
-  type ProveRbacSettlementDeps,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { settleProveIntraTenantRbac, type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
@@ -147,6 +144,30 @@ test('each RBAC judgment seals the round in its own turn: custody refuted after 
     { kind: 'unprojected', reason: 'fact_log_unbound' },
     { kind: 'unprojected', reason: 'exchange_unrecorded' },
   ])
+
+  // Sealed at the judgment's entry: a verdict that never reaches the kernel stands on a sealed round too.
+  const unquiesced = await settleProveIntraTenantRbac(
+    openJudgeBuffer(port),
+    {
+      ...deps,
+      originQuiesce: () => ({
+        kind: 'run_window',
+        proof: {
+          ...{ kind: 'broker_origin_quiesced', epochStart: 3, epochEnd: 5 },
+          ...{ ownMutatingExchanges: 0, foreignMutationsInWindow: 1, uncertainEpoch: false },
+        },
+      }),
+    },
+    exchanges,
+    { oracle: 'intra_tenant_rbac', script: '' },
+    undefined,
+    undefined,
+    [],
+  )
+  const refused = unquiesced(port)
+  assert.equal(refused.confirmed, false)
+  assert.match(refused.hint ?? '', /origin not quiesced/)
+  assert.deepEqual([seals, seen.length], [3, 2])
 })
 
 const PERSONAS: readonly LoopbackPersona[] = [

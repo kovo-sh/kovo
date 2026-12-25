@@ -13,13 +13,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { CapturedWireFrame } from '../src/server/core/ports/run-graph.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { ensurePreProbeRoleWitness } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
+import { ensurePreProbeRoleWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
-import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -256,7 +257,7 @@ async function armOnce(
     unresolved: 'read_premise_no_same_handler_denial',
     witnesses: [],
     ownerCredKey: 'admin',
-    runScope: {},
+    attempts: newRoleWitnessAttempts(),
     port: boundPort(),
     onCounter: c => counters.push(c),
     ...over,
@@ -266,8 +267,8 @@ async function armOnce(
 
 describe('RBAC pre-probe witness armer', () => {
   test('a GET read-framing gap brokers owner then member reads of the query-stripped probe path, once', async () => {
-    const runScope = {}
-    const first = await armOnce(probe('/api/reports/7?view=full'), { runScope })
+    const attempts = newRoleWitnessAttempts()
+    const first = await armOnce(probe('/api/reports/7?view=full'), { attempts })
     assert.equal(first.out.kind, 'brokered')
     assert.ok(first.out.kind === 'brokered' && first.out.memberStatus === 403)
     assert.deepEqual(first.sent, [
@@ -276,7 +277,7 @@ describe('RBAC pre-probe witness armer', () => {
     ])
     assert.deepEqual(first.counters, ['coding_prove.auto_armer.rbac_witness_brokered'])
     // Zero automatic re-proof loops: the same target in the same run never re-brokers.
-    const again = await armOnce(probe('/api/reports/7?view=full'), { runScope })
+    const again = await armOnce(probe('/api/reports/7?view=full'), { attempts })
     assert.deepEqual(again.out, { kind: 'not_armed', reason: 'already_attempted' })
     assert.equal(again.sent.length, 0)
   })

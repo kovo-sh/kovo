@@ -5,9 +5,13 @@
  * oracle name (sorted). A new choreography is one new module plus a regen, never a hand-edited hub.
  */
 import type { ChoreographyIndex } from '../oracle-module-contract.ts'
+import { choreography as rbac_choreography } from '../choreography/families/rbac.choreography.ts'
+import { choreography as rbac_witnesses_choreography } from '../choreography/families/rbac-witnesses.choreography.ts'
 import { choreography as tenancy_choreography } from '../choreography/families/tenancy.choreography.ts'
 
 const CHOREOGRAPHIES = {
+  rbac: rbac_choreography,
+  rbac_witnesses: rbac_witnesses_choreography,
   tenancy: tenancy_choreography,
 } satisfies ChoreographyIndex
 

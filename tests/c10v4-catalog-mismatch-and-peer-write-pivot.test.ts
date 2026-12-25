@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { DynamicPremiseUnresolvedReason } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
-import { peerWritePivotOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { peerWritePivotOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 
 /** Every live premise resolver sub-reason (a new reason is a compile error here). */
 const ALL_UNRESOLVED: Readonly<Record<DynamicPremiseUnresolvedReason, true>> = {

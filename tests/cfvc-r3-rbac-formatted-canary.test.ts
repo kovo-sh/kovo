@@ -19,7 +19,7 @@ import type {
 import { admitsHostReadbackMarker } from '../src/server/kernel/oracles/intra-tenant-rbac-primitives.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/support/tenancy-types.ts'
 import type { HostCanaryFormat } from '../src/server/kernel/support/formatted-canary-custody.ts'
-import { rbacMarkerLedgerOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { rbacMarkerLedgerOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   captureIntraTenantRbacSnapshot,

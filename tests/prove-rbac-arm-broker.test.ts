@@ -7,12 +7,13 @@
 import assert from 'node:assert/strict'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { test } from 'node:test'
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises-helpers.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
+import { completeRbacCausalArms } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
-import { boundPrivilegedControlOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { boundPrivilegedControlOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { settleResourceScopedRbac } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
@@ -97,6 +98,7 @@ test('an unanchored alive target surfaces aliveProbe=unavailable:no_alive_probe_
     aliveProbeTarget: () => null,
     sameOriginExchanges: () => ({ kind: 'complete', exchanges: [], backfilled: new Set() }),
     dispatchOrderOf: () => null,
+    attempts: newRoleWitnessAttempts(),
   }
   const arms = await completeRbacCausalArms(
     {

@@ -38,7 +38,6 @@ export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   ['src/server/verify/adjudicator/v11-claim-adjudicator.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/kovo-sdk-dts.ts', 'canonical_literal_branch', 1],
   ['src/server/verify/coding-prove/prove-auth-contract-arms.ts', 'canonical_literal_branch', 1],
-  ['src/server/verify/coding-prove/prove-authz-peer-retarget.ts', 'canonical_literal_branch', 1],
   ['src/server/verify/coding-prove/prove-control-replay.ts', 'switch_case_arms', 2],
   [
     'src/server/verify/coding-prove/prove-cross-site-redeemed-tokens.ts',

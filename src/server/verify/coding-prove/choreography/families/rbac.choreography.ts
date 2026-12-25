@@ -1,5 +1,6 @@
 /**
- * `intra_tenant_rbac` settlement for `CodingProveHost` proof rounds (`layer: verify`, selection only).
+ * Tenant-wide `intra_tenant_rbac` choreography (`layer: verify`, selection and host sends only; the untouched kernels
+ * judge): the round's settlement, its fresh-proof peer retarget and the one `memberAlive` port its witness reads ride.
  *
  * Privilege is RELATIVE and behavioral (`core/auth/persona-rank.ts`): persona A outranks persona B in a tenant when
  *   - the operator-declared roles order them (ascending kernel-parity `rankRole`, both ranked), or
@@ -7,67 +8,97 @@
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
  * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else a `control` the
- * probe's persona neither sent nor outranks, else the latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. The
- * host-verified premise is the live-ledger wire denial witness. The static source guard verifier is retired: a
- * named guard anchor never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
- * The untouched kernel judges premise, control and probe.
+ * probe's persona neither sent nor outranks, else the latest earlier same-tenant 2xx call of the probe's own operation +
+ * path whose persona outranks the probe's. The host-verified premise is the live-ledger wire denial witness
+ * (`rbac-witnesses.choreography.ts`). The static source guard verifier is retired: a named guard anchor never binds and
+ * falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
+ *
+ * Every judgment (tenant-wide here, refused-then-done in `prove-rbac-refused-then-done.ts`) seals one
+ * `ProofRoundEnvelope` before anything else it reads, and never holds it across a send.
+ *
+ * Equal ranks never order an RBAC pair, so a premise-gap verdict whose probe persona is paired against an equal-rank
+ * same-tenant peer carries the typed `facts.peerPivot`. {@link retargetPeerTenancy} upgrades it to
+ * `retarget_peer_tenancy` ONLY when that peer owns the round's host-bound owner canary. The current round is NEVER
+ * re-judged under the tenancy kernel (zero in-round oracle shopping): the proof driver runs a FRESH proof
+ * (`oracles/intra-tenant-rbac/tenant-wide.variant.ts`).
+ *
+ * The `memberAlive` port ({@link memberAliveProbeOf}) dispatches like any proof hop: the round's held `EXCLUSIVE_PROVE`
+ * lease, no redirect following, host order stamps, and `disableAutoReauth`, so a 401 stands as evidence. After a 2xx self
+ * read, and only when the round's probe is a replayable read by the same principal, the request's planned denial replays
+ * (`completion`) follow under the same signal and budget; a leading denial replay (`lead`) needs no 2xx. Then the host
+ * `RoleOrderWitness` arms (`planRoleOrderMirrors`): each separating superior sends the alive read and the probe's request.
+ * Counters: `coding_prove.rbac.witness_broker.planned` / `.recorded` / `.replay.<wire_403|structured_2xx>` /
+ * `.role_order_mirror`.
  */
-import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
-import type { JudgeBuffer } from './projector/judge-buffer.ts'
-import { isDenialWitness } from '../../core/auth/persona-rank.ts'
+import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
+import { framingHeadersOf, type FramingHeaderSet } from '../../../../core/http/framing-headers.ts'
 import type {
   ProofScriptGuardAnchor,
   ProofScriptInput,
-} from '../../core/ports/kovo-scan-runtime.ts'
-import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
+  RbacPremiseQuery,
+  RbacPremiseQueryResult,
+} from '../../../../core/ports/kovo-scan-runtime.ts'
+import type { RecordedRequestExchange } from '../../../../core/ports/recorded-exchange.ts'
+import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type {
   BoundKernel,
   HostCanaryMintRecord,
   IntraTenantRbacExchange,
   IntraTenantRbacInput,
   IntraTenantRolePremise,
-} from '../../kernel/index.ts'
-import { kernelOrderOf, toRbacExchange } from './prove-exchange-views.ts'
+} from '../../../../kernel/index.ts'
+import { assessPeerTier } from '../../../../kernel/oracles/tenancy-peer-unauth.ts'
+import { responseLeaves } from '../../../../kernel/support/response-leaves.ts'
+import { assertNever } from '../../../../run-status.ts'
+import { norm } from '../../../inline/live-dynamic-role-premises-helpers.ts'
+import { findMarkerField } from '../../../inline/live-tenancy-baseline-helpers.ts'
+import { causalMissRejection } from '../../causal/producer-kit.ts'
+import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
+import { judgeKernelWithKis, type JudgePort } from '../../projector/kernel-kis-judge.ts'
+import { probeAnonReplayHeaders } from '../../prove-anon-replay-headers.ts'
 import {
-  MISSING_ROLE_PREMISE_CODE,
-  probeServedFactOf,
-  rbacRejectHintHead,
-} from './prove-rbac-hints.ts'
-import { recordIntentReviewCell, type IntentReviewOutcome } from './prove-rbac-intent-sink.ts'
-import { preRoundShift } from './prove-host-order.ts'
-import { tenancyRouteForOperation } from './prove-oracle-routing.ts'
-import { formattedDrawOf } from './prove-mint-formats.ts'
-import { decodedRequestOf, isTenantAttributedActor } from './prove-request-targets.ts'
-import { interveningIdOf, type RbacTypedReject } from './prove-rbac-subreason-hints.ts'
-import {
-  completeRbacCausalArms,
-  type ProveRbacPersona,
-  type RbacArmBrokerDeps,
-} from './tactics/role-dominance.tactic.ts'
-import {
-  misorderedControlHint,
-  misorderedControlOf,
-  selectPrivilegedControl,
-} from './support/rbac-privileged-control.ts'
-import { controlExchangesFor, markerReadbackFieldOf } from './prove-rbac-cutover-wiring.ts'
-import type { ProveKernelSnapshotPort } from './prove-host-core.ts'
-import { RETIRED_GUARD_ANCHOR, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
-import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import {
-  sealedFactReader,
-  sealedWitnessPlanesOf,
-  type ProofRoundEnvelope,
-  type SealedHopPlanes,
-} from './prove-round-envelope.ts'
-import {
+  armRbacSmallDomainK6,
   judgeRbacSmallDomainK6,
   type CausalDeltaClaim,
   type RbacSmallDomainK6,
-} from './prove-causal-authz-settlement.ts'
-import { causalMissRejection } from './causal/producer-kit.ts'
+} from '../../prove-causal-authz-settlement.ts'
+import { kernelOrderOf, toRbacExchange } from '../../prove-exchange-views.ts'
+import { roundRoleWitnessesOf, type RoundForkLedger } from '../../prove-fork-round-ledger.ts'
+import {
+  credentialFingerprintOf,
+  personaInfoOf,
+  type ProveHostCore,
+  type ProveKernelSnapshotPort,
+} from '../../prove-host-core.ts'
+import { dispatchPreparedExchange, prepareExchange } from '../../prove-host-dispatch.ts'
+import { preRoundShift } from '../../prove-host-order.ts'
+import { evidenceFactLog, type ProveRoleWitnessPort } from '../../prove-host-ports.ts'
+import { formattedDrawOf } from '../../prove-mint-formats.ts'
+import { tenancyRouteForOperation } from '../../prove-oracle-routing.ts'
+import { priorRunGrantEpochFacts, roundEpochLedgerOf } from '../../prove-origin-state-epoch.ts'
+import { quiesceWindowReject, type ProveQuiesceWindow } from '../../prove-prior-run-grants.ts'
+import {
+  ambiguousProbeTagRejection,
+  AMBIGUOUS_PROBE_SLOT_COUNTER,
+  probeSlotOf,
+} from '../../prove-probe-tag.ts'
+import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
+import {
+  interveningExchangeNote,
+  MISSING_ROLE_PREMISE_CODE,
+  probeServedFactOf,
+  rbacRejectHintHead,
+  writeDenialFactsNote,
+  writeDenialFactsOf,
+} from '../../prove-rbac-hints.ts'
+import { recordIntentReviewCell, type IntentReviewOutcome } from '../../prove-rbac-intent-sink.ts'
+import {
+  queryRbacPremise,
+  RETIRED_GUARD_ANCHOR,
+  settlementPersonaOrder,
+  type RbacPremiseQueryDeps,
+} from '../../prove-rbac-premise-query.ts'
+import { isTenantWideDenial, RBAC_PROBE_DENIED } from '../../prove-rbac-refusal-class.ts'
 import {
   refusalFactOf,
   refusedBesideProbe,
@@ -76,25 +107,65 @@ import {
   settleRefusedThenDone,
   type RbacRefusedThenDone,
   type RbacRefusedThenDoneDeps,
-} from './prove-rbac-refused-then-done.ts'
-import { isTenantWideDenial, RBAC_PROBE_DENIED } from './prove-rbac-refusal-class.ts'
-import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
+} from '../../prove-rbac-refused-then-done.ts'
+import {
+  planRoleOrderMirrors,
+  replayableReadOf,
+  type AliveProbeRequest,
+  type RbacMemberAlivePort,
+  type ReplayHop,
+} from '../../prove-rbac-replay-peers.ts'
 import {
   withRejectFacts,
   type RbacAliveProbeFact,
   type RoundRejectFacts,
-} from './prove-reject-facts-types.ts'
-import { crossTenantDenialPivotOf } from './prove-tenancy-reject-facts.ts'
-import type {
-  RolePremiseGapFacts,
-  RolePremisePeerPivot,
-  RoundExecutionResult,
-} from './prove-round-state.ts'
-import { hostMintLedgerOf, type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
-import { missingProbeTagHint, selectSettlementProbe } from './support/settlement-probe.ts'
-import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+} from '../../prove-reject-facts-types.ts'
+import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
+import { decodedRequestOf, isTenantAttributedActor } from '../../prove-request-targets.ts'
+import {
+  sealedFactReader,
+  sealedWitnessPlanesOf,
+  sealRoundEnvelope,
+  type ProofRoundEnvelope,
+  type SealedHopPlanes,
+} from '../../prove-round-envelope.ts'
+import { effectiveRoundSignal } from '../../prove-round-lifecycle.ts'
+import {
+  inferPathTemplate,
+  type PeerTenancyRetarget,
+  type RolePremiseGapFacts,
+  type RolePremisePeerPivot,
+  type RoundExecutionResult,
+  type RoundState,
+} from '../../prove-round-state.ts'
+import { phaseRemainingMs } from '../../prove-settlement-clock.ts'
+import { crossTenantDenialPivotOf } from '../../prove-tenancy-reject-facts.ts'
+import { machineCode, rejectedSettlement } from '../../prove-terminal-evidence.ts'
+import {
+  hostMintLedgerOf,
+  type ProveCanaryMint,
+} from '../../support/prove-exchange-custody-leaves.ts'
+import {
+  misorderedControlHint,
+  misorderedControlOf,
+  selectPrivilegedControl,
+} from '../../support/rbac-privileged-control.ts'
+import { missingProbeTagHint, selectSettlementProbe } from '../../support/settlement-probe.ts'
+import type { JudgedChoreography } from '../contract.ts'
+import { armPlannedAnonReplay } from '../neg-controls.ts'
+import {
+  choreography as rbacWitnesses,
+  type ProveRbacPersona,
+  type RbacArmBrokerDeps,
+} from './rbac-witnesses.choreography.ts'
 
 export type { ProveRbacPersona }
+
+/** The tenant-wide round settlement: the arm's fallback below every named / scoped sub-oracle. */
+export const choreography: JudgedChoreography = {
+  kind: 'judged',
+  settle: (buffer, { core, state, input }) => settleTenantWideRbac(buffer, core, state, input),
+}
 
 /** The run's live role-denial ledger / `memberAlive` seam (`unavailable` => no wire premise binds). */
 export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
@@ -183,30 +254,6 @@ const refusedThenDoneConfirmed = (
 const anchorFallthroughNote = (): string =>
   ` guard_anchor_fallthrough=${RETIRED_GUARD_ANCHOR.failedStage} (${RETIRED_GUARD_ANCHOR.hint})`
 
-const normId = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
-
-/** Host-ledger denial witnesses as the write-side facts: the state-changing count and their `METHOD <template>` routes. */
-export function writeDenialFactsOf(
-  witnesses: readonly { readonly method: string; readonly pathAndQuery: string }[],
-): Pick<RolePremiseGapFacts, 'writeDenialWitnesses' | 'writeDenialRoutes'> {
-  const writes = witnesses.filter(w => isStateChangingMethod(w.method))
-  const routes = new Set(
-    writes.map(w => `${w.method.toUpperCase()} ${normalizePathTemplate(w.pathAndQuery)}`),
-  )
-  return { writeDenialWitnesses: writes.length, writeDenialRoutes: [...routes] }
-}
-
-/** ` writeDenialWitnesses=<n>[ writeDenialRoutes=[METHOD /template; ...]]`: the write-side denial witness fact. */
-export function writeDenialFactsNote(
-  f: Pick<RolePremiseGapFacts, 'writeDenialWitnesses' | 'writeDenialRoutes'>,
-): string {
-  const routes = f.writeDenialRoutes
-  return (
-    ` writeDenialWitnesses=${f.writeDenialWitnesses}` +
-    (routes.length > 0 ? ` writeDenialRoutes=[${routes.join('; ')}]` : '')
-  )
-}
-
 /** The paired equal-rank peers of the probe persona plus the typed pivot (route + mode) they settle through. */
 export interface PeerWritePivot extends RolePremisePeerPivot {
   readonly probePersona: string
@@ -232,9 +279,9 @@ export function peerWritePivotOf(
   if (!probe.actorPersona || !tenant) return null
   const self = personaInfoOf(probe.actorPersona)
   const peers = [...new Set(pairedPersonas)].flatMap(id => {
-    if (!id || normId(id) === normId(probe.actorPersona)) return []
+    if (!id || norm(id) === norm(probe.actorPersona)) return []
     const p = personaInfoOf(id)
-    return normId(p.tenant) === normId(tenant) && assessPeerTier(p.role, self.role) ? [p.id] : []
+    return norm(p.tenant) === norm(tenant) && assessPeerTier(p.role, self.role) ? [p.id] : []
   })
   if (peers.length === 0) return null
   const mode = probe.isReadOperation
@@ -244,28 +291,6 @@ export function peerWritePivotOf(
       : 'write'
   const route = tenancyRouteForOperation(probe).canonical
   return { route, mode, probePersona: probe.actorPersona, role: self.role, peers }
-}
-
-/**
- * The kernel's typed intervening citation (`<exchangeId>[#seq]`) as its recorded METHOD / path / persona, else its
- * unnamed witness -> probe window marker (raw facts only); `''` for any other code.
- */
-export function interveningExchangeNote(
-  code: string,
-  kernel: RbacTypedReject,
-  exchanges: readonly RecordedProveExchange[],
-): string {
-  if (code !== 'intervening_role_mutation') return ''
-  const id = interveningIdOf(kernel)
-  if (!id) return kernel.windowMutation === true ? ' window_mutation=true' : ''
-  const mid =
-    exchanges.find(e => e.exchangeId === id) ??
-    exchanges.find(e => id.startsWith(`${e.exchangeId}#`))
-  if (!mid) return ` intervening_exchange=${id}`
-  return (
-    ` intervening_exchange=${mid.exchangeId} ${mid.method.toUpperCase()} ${mid.path} persona=${mid.actorPersona}` +
-    (mid.roleTag ? ` role=${mid.roleTag}` : '')
-  )
 }
 
 /**
@@ -464,7 +489,7 @@ export async function settleProveIntraTenantRbac(
   const namedAnchor = input.guardAnchor ?? deps.scriptGuardAnchor
   const arms =
     !premise && tenant
-      ? await completeRbacCausalArms(
+      ? await rbacWitnesses.beforeVerdict(
           deps,
           probe,
           exchanges,
@@ -494,7 +519,7 @@ export async function settleProveIntraTenantRbac(
   const pairedPersonas = [
     privControl?.actorPersona,
     ...witnesses
-      .filter(w => normId(w.memberExchange.persona) === normId(probe.actorPersona))
+      .filter(w => norm(w.memberExchange.persona) === norm(probe.actorPersona))
       .map(w => w.ownerExchange.persona),
   ]
 
@@ -509,6 +534,7 @@ export async function settleProveIntraTenantRbac(
       : null
   const recorded = [...exchanges]
   const witnessHops = merged?.injected ?? []
+  const witnessIds = witnessHops.map(w => w.exchangeId)
   const hostMintLedger = [
     ...rbacMarkerLedgerOf(markerMint, probe),
     ...plantedOwnerLedgerOf(canaries, probe),
@@ -586,6 +612,9 @@ export async function settleProveIntraTenantRbac(
     isTenantWideDenial({ probe, privControl, exchanges: recorded, mutationMarker })
   return port => {
     const { onCounter, sealEnvelope } = depsOn(deps, port)
+    // Sealed first, in the judgment's own turn (never at preparation): custody the run refuted since the last send, or a
+    // guest cookie it promoted, is read as it stands now, and every branch below stands on one reading of the round.
+    const round = sealEnvelope(onCounter, witnessIds)
     onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
     if (quiesceReject) {
       const code = machineCode('intra_tenant_rbac_rejected', quiesceReject)
@@ -605,9 +634,7 @@ export async function settleProveIntraTenantRbac(
       const note = probeRtd ? refusedThenDoneNote(probeRtd) : ''
       return rejectedSettlement(template, RBAC_PROBE_DENIED, hint + note)
     }
-    // Sealed in the kernel call's own turn: a guest cookie the run promoted since the last send is no guest credential.
-    const witnessIds = witnessHops.map(w => w.exchangeId)
-    const rbacInput = rbacInputOf(sealEnvelope(onCounter, witnessIds))
+    const rbacInput = rbacInputOf(round)
     const { verdict } = judgeKernelWithKis(port, {
       family: 'intra_tenant_rbac',
       evaluate: () => port.kernel.evaluateIntraTenantRbac(rbacInput),
@@ -696,5 +723,349 @@ export async function settleProveIntraTenantRbac(
         exchangeIds: recorded.map(e => e.exchangeId),
       },
     }
+  }
+}
+
+/**
+ * The kernel `controlExchanges` of a round: an H2 `same_handler_read_framing` premise's specificity control (and a
+ * DJ-VIS `visibility_item_collection_parity` premise's specificity control and unfiltered member collection read) is
+ * the probe principal's own 2xx (a premise leg), never a lower-role control whose 2xx vetoes the probe as a public
+ * operation.
+ */
+export function controlExchangesFor<E extends { readonly exchangeId: string }>(
+  premise: IntraTenantRolePremise | null,
+  controls: readonly E[],
+): readonly E[] {
+  const legs =
+    premise?.kind === 'same_handler_read_framing'
+      ? [premise.specificityControlId]
+      : premise?.kind === 'visibility_item_collection_parity'
+        ? [premise.specificityControlId, premise.memberCollectionId]
+        : []
+  return legs.length === 0 ? controls : controls.filter(e => !legs.includes(e.exchangeId))
+}
+
+/** The afterRead field (JSON key) or DOM leaf path (markup) newly carrying `marker` vs beforeRead; null when none. */
+export function markerReadbackFieldOf(
+  afterRead: RecordedProveExchange,
+  beforeRead: RecordedProveExchange | undefined,
+  marker: string,
+): string | null {
+  const json = findMarkerField(afterRead.responseJson, beforeRead?.responseJson, marker)
+  if (json) return json
+  if (afterRead.responseJson !== undefined && afterRead.responseJson !== null) return null
+  // Binary custody lets a marker exported inside a ZIP / XLSX / PDF download project as a text leaf.
+  const leavesOf = (r: RecordedProveExchange) =>
+    responseLeaves({ body: r.responseBody, json: undefined, binary: r.binaryCustody }, 'exact')
+  const after = leavesOf(afterRead)
+  if (after.kind !== 'markup') return null
+  const before = beforeRead ? leavesOf(beforeRead) : null
+  const prior = before?.kind === 'markup' ? before.leaves : null
+  for (const [path, value] of after.leaves)
+    if (value.includes(marker) && !(prior?.get(path) ?? '').includes(marker)) return path
+  return null
+}
+
+/**
+ * Closed RBAC settlement outcome: the kernel verdict as settled (confirmed or rejected, untouched), or a rejection whose
+ * peer pivot retargets to a fresh tenancy proof (the verdict still stands for this round; nothing is re-judged).
+ */
+export type RbacSettlementOutcome =
+  | { readonly kind: 'settled'; readonly verdict: ProveRbacSettlementResult }
+  | {
+      readonly kind: 'retarget_peer_tenancy'
+      readonly verdict: ProveRbacSettlementResult
+      readonly retarget: PeerTenancyRetarget
+    }
+
+async function settleTenantWideRbac(
+  buffer: JudgeBuffer,
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const deps = {
+    ...rbacRunScopedDeps(core, state.fork),
+    kernel: core.kernel,
+    ensureAnonControl: (probe: RecordedProveExchange) =>
+      armPlannedAnonReplay(core, state, input, probe),
+    scriptGuardAnchor: state.bindings.guardAnchor ?? null,
+    kernelSnapshots: core.kernelSnapshots,
+    originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
+      roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),
+    sealEnvelope: (onCounter: ProveHostCore['onCounter'], witnessIds: readonly string[]) =>
+      sealRoundEnvelope({ ...core, onCounter }, state, witnessIds),
+    memberAlive: memberAliveProbeOf(core, state),
+    smallDomainK6: (claim: CausalDeltaClaim) => armRbacSmallDomainK6(core, state, claim),
+  }
+  const pathTemplate = inferPathTemplate(input, state)
+  const marker = settlementMarkerMintOf(state.canaries, state.exchanges)
+  const judge = await settleProveIntraTenantRbac(
+    buffer,
+    deps,
+    state.exchanges,
+    input,
+    pathTemplate,
+    marker,
+    state.canaries,
+  )
+  const canaries = [...state.canaries]
+  // C93 M4: a peer pivot on bound peer owner custody retargets to a FRESH tenancy proof (never re-judged in-round).
+  return buffer.settle(port =>
+    rbacRoundResultOf(retargetPeerTenancy(judge(port), canaries, n => port.onCounter?.(n))),
+  )
+}
+
+/**
+ * The round's `mutationCanary` mint the RBAC settlement judges: the sole mint (as before), or, when the round minted a
+ * control marker beside the probe's own, the one mint the round's tagged probe carried (none or several, of mints or of
+ * tagged probes: no marker).
+ */
+function settlementMarkerMintOf(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly RecordedProveExchange[],
+): ProveCanaryMint | undefined {
+  const mints = canaries.filter(c => c.kind === 'mutationCanary')
+  if (mints.length <= 1) return mints[0]
+  const slot = probeSlotOf(exchanges)
+  if (slot.kind !== 'one') return undefined
+  const carried = mints.filter(c => slot.probe.usedHandles.includes(c.handle))
+  return carried.length === 1 ? carried[0] : undefined
+}
+
+/**
+ * The `intra_tenant_rbac` settlement inputs over the denials and grant epochs of the universe `fork` is committed to
+ * (the zero-send premise query reads exactly these, over the live target's).
+ */
+export function rbacRunScopedDeps(
+  core: ProveHostCore,
+  fork: Pick<RoundForkLedger, 'universe'>,
+): RbacPremiseQueryDeps {
+  return {
+    personas: [...core.personaMap.values()],
+    personaInfoOf: (p: string) => personaInfoOf(core, p),
+    credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
+    roleWitnesses: epochFilteredRoleWitnesses(core, fork),
+    onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
+    factLogSeqOf: (id: string) => evidenceFactLog(core.evidence)?.getExchange(id)?.seq ?? null,
+  }
+}
+
+/** `kovo-run --premise`: the settlement's premise cascade over this host's run-scoped inputs (zero requests). */
+export function queryRbacPremiseOnHost(
+  core: ProveHostCore,
+  query: RbacPremiseQuery,
+): RbacPremiseQueryResult {
+  const scope = { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins }
+  return queryRbacPremise(rbacRunScopedDeps(core, { universe: { kind: 'live' } }), scope, query)
+}
+
+/**
+ * The denial ledger of the universe `fork` is committed to, minus every witness naming (as owner or member) a principal
+ * with an open grant epoch on the witness's origin in that SAME universe (pending restore or quarantined): a pre-grant
+ * denial of an unrestored grantee is stale there, while a grant made on another fork never touched this universe. The
+ * epoch filter applies to credit witnesses only: the soft-200 veto transcript (`sameOriginExchanges`) is forwarded
+ * verbatim and unfiltered (a dropped hop could be the template's refuting receipt).
+ */
+export function epochFilteredRoleWitnesses(
+  core: Pick<ProveHostCore, 'roleWitnesses' | 'onCounter'>,
+  fork: Pick<RoundForkLedger, 'universe'>,
+): ProveRoleWitnessPort {
+  const port = roundRoleWitnessesOf(fork, core.roleWitnesses)
+  if (port.kind !== 'bound') return port
+  const epochs = roundEpochLedgerOf(core, fork)
+  return {
+    kind: 'bound',
+    aliveProbeTarget: port.aliveProbeTarget,
+    dispatchOrderOf: port.dispatchOrderOf,
+    attempts: port.attempts,
+    sameOriginExchanges: port.sameOriginExchanges,
+    witnesses: filter => {
+      const all = port.witnesses(filter)
+      const open = new Map<string, ReadonlySet<string>>()
+      const openOn = (origin: string): ReadonlySet<string> => {
+        const hit = open.get(origin)
+        if (hit) return hit
+        const set = new Set(priorRunGrantEpochFacts(epochs, origin).map(e => norm(e.principal)))
+        open.set(origin, set)
+        return set
+      }
+      const kept = all.filter(w => {
+        const o = openOn(w.origin)
+        return !o.has(norm(w.ownerExchange.persona)) && !o.has(norm(w.memberExchange.persona))
+      })
+      if (kept.length < all.length)
+        core.onCounter?.('coding_prove.rbac.epoch_open_witness_dropped', all.length - kept.length)
+      return kept
+    },
+  }
+}
+
+/**
+ * Close a settled verdict into the outcome ADT: a rejection whose typed peer pivot (`facts.peerPivot`) names an
+ * equal-rank peer that owns the round's host-bound owner canary (`mints`: owners attributed by the host from 2xx sends
+ * only) retargets; anything else stays as settled.
+ */
+export function retargetPeerTenancy(
+  verdict: ProveRbacSettlementResult,
+  mints: readonly Pick<ProveCanaryMint, 'kind' | 'ownerPersona'>[],
+  onCounter: (name: string) => void,
+): RbacSettlementOutcome {
+  const pivot =
+    !verdict.confirmed && verdict.facts?.kind === 'role_premise_gap'
+      ? verdict.facts.peerPivot
+      : null
+  if (pivot === null) return { kind: 'settled', verdict }
+  const peers = new Set(pivot.peers.map(norm))
+  const owner = mints.find(
+    m =>
+      m.kind === 'victimCanary' && m.ownerPersona !== undefined && peers.has(norm(m.ownerPersona)),
+  )?.ownerPersona
+  if (owner === undefined) return { kind: 'settled', verdict }
+  onCounter('coding_prove.rbac.peer_tenancy_retarget_planned')
+  const retarget = { route: pivot.route, mode: pivot.mode, peerOwner: owner }
+  return { kind: 'retarget_peer_tenancy', verdict, retarget }
+}
+
+/** The round result of a closed outcome (a retarget rides `peerRetarget` to the proof driver). */
+export function rbacRoundResultOf(outcome: RbacSettlementOutcome): RoundExecutionResult {
+  switch (outcome.kind) {
+    case 'settled':
+      return outcome.verdict
+    case 'retarget_peer_tenancy':
+      return { ...outcome.verdict, peerRetarget: outcome.retarget }
+    default:
+      return assertNever(outcome, 'RbacSettlementOutcome')
+  }
+}
+
+const WITNESS_BROKER = 'coding_prove.rbac.witness_broker'
+
+/** The replay's framing as a request header bag; a repeated name never collapses last-wins (the plan rejects them). */
+function framingHeaderBag(pairs: FramingHeaderSet): Record<string, string> {
+  const bag: Record<string, string> = {}
+  const names = new Set<string>()
+  for (const [name, value] of pairs) {
+    const folded = name.trim().toLowerCase()
+    if (names.has(folded)) throw new Error(`witness completion: repeated framing header ${folded}`)
+    names.add(folded)
+    bag[name] = value
+  }
+  return bag
+}
+
+/** One brokered read of `hop` with the request's credential, redirect and re-auth policy, recorded as a round hop. */
+async function brokeredRead(
+  core: ProveHostCore,
+  state: RoundState,
+  req: AliveProbeRequest,
+  hop: ReplayHop,
+): Promise<RecordedRequestExchange> {
+  const prepared = await prepareExchange(
+    core,
+    state,
+    req.credKey,
+    {
+      method: hop.method,
+      url: `${req.origin}${hop.pathAndQuery}`,
+      ...(hop.framingHeaders.length > 0 ? { headers: framingHeaderBag(hop.framingHeaders) } : {}),
+      ...(hop.body === null ? {} : { body: hop.body }),
+    },
+    req.followRedirects,
+  )
+  const ex = await dispatchPreparedExchange(core, state, {
+    ...prepared,
+    disableAutoReauth: req.disableAutoReauth,
+  })
+  core.onCounter?.(`${WITNESS_BROKER}.recorded`)
+  return {
+    exchangeId: ex.exchangeId,
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    persona: ex.actorPersona,
+    requestHeaders: { ...ex.requestHeaders },
+    status: ex.status,
+    responseHeaders: { ...ex.responseHeaders },
+    responseBody: ex.responseBody,
+    responseJson: ex.responseJson,
+    timestampMs: Date.now(),
+  }
+}
+
+/**
+ * The round's probe when it is a replayable read by `credKey` (only then may that principal's prior denials be replayed
+ * and mirrored), as its exact replay hop: the probe's non-credential framing (`probeAnonReplayHeaders`) and body.
+ * Several tagged probes name no one request to replay: `null`, so no replay or mirror is ever sent.
+ */
+function readProbeHopOf(
+  core: ProveHostCore,
+  state: RoundState,
+  credKey: string,
+): { readonly exchangeId: string; readonly hop: ReplayHop } | null {
+  const slot = probeSlotOf(state.exchanges)
+  if (slot.kind === 'ambiguous') core.onCounter?.(AMBIGUOUS_PROBE_SLOT_COUNTER)
+  if (slot.kind !== 'one') return null
+  const { probe } = slot
+  if (probe.actorPersona.trim().toLowerCase() !== credKey.trim().toLowerCase()) return null
+  const read = replayableReadOf(probe)
+  if (read.kind !== 'replayable') return null
+  const hop: ReplayHop = {
+    method: probe.method.toUpperCase(),
+    pathAndQuery: probe.pathAndQuery,
+    framingHeaders: framingHeadersOf(probeAnonReplayHeaders(core, probe).headers, () => false),
+    body: read.body,
+  }
+  return { exchangeId: probe.exchangeId, hop }
+}
+
+/** The round's one port, held on the round: its once-per-port attempt keys span the pre-probe and settlement legs. */
+export const memberAliveProbeOf = (core: ProveHostCore, state: RoundState): RbacMemberAlivePort =>
+  (state.choreography.memberAlive ??= roundAlivePort(core, state))
+
+function roundAlivePort(core: ProveHostCore, state: RoundState): RbacMemberAlivePort {
+  return {
+    kind: 'bound',
+    budgetMs: () => phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? Number.NaN,
+    send: async (req, signal) => {
+      // The brokered hop rides the round's own signal; a probe already cancelled (budget lapsed) never reaches the wire.
+      signal.throwIfAborted()
+      const probe = readProbeHopOf(core, state, req.credKey)
+      const replays = probe === null ? [] : req.completion
+      if (replays.length < req.completion.length)
+        core.onCounter?.(`${WITNESS_BROKER}.completion_not_read_probe`, req.completion.length)
+      core.onCounter?.(`${WITNESS_BROKER}.planned`, 1 + replays.length)
+      const { lead } = req
+      const leadHop: ReplayHop = {
+        method: req.method,
+        pathAndQuery: req.pathAndQuery,
+        framingHeaders: req.framingHeaders,
+        body: req.body,
+      }
+      if (lead.kind === 'denial_replay')
+        core.onCounter?.(`${WITNESS_BROKER}.replay.${lead.replay.denial}`)
+      const led = await brokeredRead(core, state, req, leadHop)
+      if (lead.kind === 'read' && (led.status < 200 || led.status >= 300)) return led
+      for (const replay of replays) {
+        // Every replay re-checks the shared budget signal: a lapsed deadline stops the completion mid-plan.
+        signal.throwIfAborted()
+        core.onCounter?.(`${WITNESS_BROKER}.replay.${replay.denial}`)
+        await brokeredRead(core, state, req, replay)
+      }
+      // A leading denial replay is a separating pair's refused side, never an actor arm a superior has to cover.
+      const [denials, aliveArms] =
+        lead.kind === 'denial_replay'
+          ? [[lead.replay, ...replays], []]
+          : [replays, [{ exchangeId: led.exchangeId, hop: leadHop }]]
+      const arms = probe === null ? [] : [...aliveArms, probe]
+      const mirrors = planRoleOrderMirrors(req.credKey, denials, arms)
+      if (mirrors.length > 0)
+        core.onCounter?.(`${WITNESS_BROKER}.role_order_mirror`, mirrors.length)
+      for (const mirror of mirrors) {
+        signal.throwIfAborted()
+        await brokeredRead(core, state, { ...req, credKey: mirror.superiorCredKey }, mirror.hop)
+      }
+      return led
+    },
   }
 }

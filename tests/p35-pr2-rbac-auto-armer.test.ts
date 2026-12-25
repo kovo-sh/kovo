@@ -10,19 +10,13 @@ import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
 
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import {
-  brokerPreProbeParentWitness,
-  ensureParentCollectionWitness,
-} from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
-import {
-  brokerPreProbeRoleRestriction,
-  completeRbacCausalArms,
-  type RbacArmBrokerDeps,
-} from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
-import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { brokerPreProbeParentWitness, ensureParentCollectionWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import { brokerPreProbeRoleRestriction, completeRbacCausalArms, type RbacArmBrokerDeps } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
@@ -74,7 +68,7 @@ async function startRun(t: Pick<TestContext, 'after'>, app: App) {
       return ex
     },
   })
-  return { origin, ledger, hops, roundPort, runScope: {} }
+  return { origin, ledger, hops, roundPort, attempts: newRoleWitnessAttempts() }
 }
 type Run = Awaited<ReturnType<typeof startRun>>
 
@@ -110,13 +104,13 @@ const probeOf = (
     ...over,
   }) satisfies RecordedProveExchange
 
-const ensureParent = (run: Run, probe: RecordedProveExchange, runScope: object = run.runScope) =>
+const ensureParent = (run: Run, probe: RecordedProveExchange, attempts = run.attempts) =>
   ensureParentCollectionWitness({
     probe,
     unresolved: 'no_denial_witnesses',
     witnesses: [],
     ownerCredKey: 'owner',
-    runScope,
+    attempts,
     port: run.roundPort(),
     onCounter: () => {},
   })
@@ -237,26 +231,28 @@ describe('(c) run-scoped attempts', () => {
     assert.equal((await ensureParent(run, probe)).kind, 'brokered')
     assert.deepEqual(await ensureParent(run, probe), ATTEMPTED)
     assert.equal(run.hops.length, 2)
-    assert.equal((await ensureParent(run, probe, {})).kind, 'brokered')
+    assert.equal((await ensureParent(run, probe, newRoleWitnessAttempts())).kind, 'brokered')
     assert.equal(run.hops.length, 4)
   })
 
   test('the pre-probe pair goes out once in every round and spends the next-round arm', async t => {
     const run = await startRun(t, { served: OWNER_ONLY })
     const probe = probeOf(run.origin, `${COLLECTION}/it-7/op`)
-    const preProbe = (port: RbacMemberAlivePort) =>
+    const preProbe = (port: RbacMemberAlivePort, roundPairs: Set<string>) =>
       brokerPreProbeParentWitness({
         probe,
         ownerCredKeyOf: () => 'owner',
-        runScope: run.runScope,
+        attempts: run.attempts,
         port,
+        roundPairs,
         onCounter: () => {},
       })
     const round1 = run.roundPort()
-    assert.equal((await preProbe(round1)).kind, 'brokered')
-    assert.deepEqual(await preProbe(round1), ATTEMPTED)
+    const pairs1 = new Set<string>()
+    assert.equal((await preProbe(round1, pairs1)).kind, 'brokered')
+    assert.deepEqual(await preProbe(round1, pairs1), ATTEMPTED)
     assert.deepEqual(await ensureParent(run, probe), ATTEMPTED)
-    assert.equal((await preProbe(run.roundPort())).kind, 'brokered')
+    assert.equal((await preProbe(run.roundPort(), new Set())).kind, 'brokered')
     assert.equal(run.hops.length, 4)
   })
 
@@ -283,7 +279,7 @@ describe('(c) run-scoped attempts', () => {
       await completeRbacCausalArms(deps, probe, [probe], TENANT, () => outranks, null)
       const settled = counters.filter(c => c.includes('rbac_parent_witness'))
       counters.length = 0
-      await brokerPreProbeRoleRestriction(deps, probe)
+      await brokerPreProbeRoleRestriction(deps, probe, new Set())
       return [...settled, ...counters.filter(c => c.includes('rbac_parent_witness'))]
     }
     const PARENT = 'coding_prove.auto_armer.rbac_parent_witness'

@@ -20,6 +20,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
 import { randomBytes } from 'node:crypto'
 import type { PersonaPrivilege } from '../src/domain/persona.ts'
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import { createPersonaRankPort } from '../src/server/core/auth/persona-rank.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -29,10 +30,7 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import {
-  ensureParentCollectionWitness,
-  ensurePreProbeRoleWitness,
-} from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
+import { ensureParentCollectionWitness, ensurePreProbeRoleWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import {
   type AutoArmerPlan,
   goalStateOf,
@@ -49,15 +47,13 @@ import type {
 import { runPreProbeSpine } from '../src/server/verify/coding-prove/choreography/pre-probe-spine.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
-import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
-import {
-  brokerDominancePair,
-  dominancePairScopeOf,
-} from '../src/server/verify/coding-prove/prove-rbac-dominance-pair.ts'
+import { completeRbacCausalArms } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import { brokerDominancePair } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import { dominancePairScopeOf } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { dominanceReplayPeersOf } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -384,7 +380,7 @@ describe('(2) one-shot parent-collection GET witness pair', () => {
       unresolved: 'sibling_path_not_prefix' as const,
       witnesses: [],
       ownerCredKey: 'owner',
-      runScope: {},
+      attempts: newRoleWitnessAttempts(),
       port,
       onCounter: (n: string) => void counters.push(n),
     }
@@ -410,7 +406,7 @@ describe('(2) one-shot parent-collection GET witness pair', () => {
       unresolved: 'no_witness_for_probe_persona',
       witnesses: [],
       ownerCredKey: 'owner',
-      runScope: {},
+      attempts: newRoleWitnessAttempts(),
       port: loopbackPort(origin, req => void sent.push(req)),
       onCounter: () => {},
     })
@@ -422,7 +418,7 @@ describe('(2) one-shot parent-collection GET witness pair', () => {
     const origin = await startApp(t, new Set(['owner']))
     const sent: AliveProbeRequest[] = []
     const port = loopbackPort(origin, req => void sent.push(req))
-    const base = { witnesses: [], ownerCredKey: 'owner', runScope: {}, port, onCounter: () => {} }
+    const base = { witnesses: [], ownerCredKey: 'owner', attempts: newRoleWitnessAttempts(), port, onCounter: () => {} }
     const cases = [
       [probeOf(origin, `${COLLECTION}/settings`), 'no_denial_witnesses', 'no_concrete_id_leaf'],
       [probeOf(origin, '/rep-42'), 'no_denial_witnesses', 'no_concrete_id_leaf'],
@@ -447,7 +443,7 @@ test('(3) a query-framed GET probe arms the read-framing witness on a dominance-
     unresolved: 'no_witness_for_probe_persona',
     witnesses: [],
     ownerCredKey: 'owner',
-    runScope: {},
+    attempts: newRoleWitnessAttempts(),
     port,
     onCounter: () => {},
   })
@@ -462,7 +458,7 @@ test('(3) a query-framed GET probe arms the read-framing witness on a dominance-
     unresolved: 'no_witness_for_probe_persona',
     witnesses: [],
     ownerCredKey: 'owner',
-    runScope: {},
+    attempts: newRoleWitnessAttempts(),
     port,
     onCounter: () => {},
   })
@@ -484,7 +480,7 @@ test('(4) a sibling-shape miss replays ancestor-prefix reads only', async t => {
   const replayed = async (scope: 'ancestor_prefix' | 'any_template') => {
     const sent: AliveProbeRequest[] = []
     await brokerDominancePair({
-      runScope: {},
+      attempts: newRoleWitnessAttempts(),
       port: loopbackPort(origin, req => void sent.push(req)),
       roleWitnesses: { kind: 'unavailable', reason: 'test' },
       probe,
@@ -1089,7 +1085,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     unresolved: 'no_witness_for_probe_persona',
     witnesses: [],
     ownerCredKey: 'owner',
-    runScope: {},
+    attempts: newRoleWitnessAttempts(),
     port: memberAlive,
     onCounter: () => {},
   })

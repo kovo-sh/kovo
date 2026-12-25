@@ -19,16 +19,13 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import {
-  freshPeerTenancyProofOf,
-  rbacRoundResultOf,
-  retargetPeerTenancy,
-} from '../src/server/verify/coding-prove/prove-authz-peer-retarget.ts'
+import { freshPeerTenancyProofOf } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac/tenant-wide.variant.ts'
+import { rbacRoundResultOf, retargetPeerTenancy } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { sessionSecretValuesOf } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
-import { type ProveRbacSettlementResult } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import { type ProveRbacSettlementResult } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremisePeerPivot } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {

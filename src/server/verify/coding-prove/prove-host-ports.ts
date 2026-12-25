@@ -4,6 +4,7 @@
  * its transport recorded) or states why none exists, and a terminal round under an `unbound` binding settles as the
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
+import type { RoleWitnessAttempts } from './choreography/role-witness-attempts.ts'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
@@ -134,6 +135,8 @@ export type ProveRoleWitnessPort =
       readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
       /** n14 ledger order of a witness exchange the ledger minted (`null` for any other object: unstamped). */
       readonly dispatchOrderOf: (exchange: RecordedRequestExchange) => WitnessDispatchOrder | null
+      /** What the run's witness reads over this ledger already spent (one record per opened port). */
+      readonly attempts: RoleWitnessAttempts
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

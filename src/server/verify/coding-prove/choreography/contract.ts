@@ -3,8 +3,8 @@
  *
  * The sends one oracle's round leaves to the host are one module `choreography/families/<name>.choreography.ts`
  * (`export const choreography: Choreography`), never a new row in a per-oracle table. `<name>` is `[a-z][a-z0-9_-]*`, its
- * key is `<name>` with `-` -> `_`, and the key names a settlement arm or a `protocol_state` sub-oracle (any other key is
- * a tsc error in the generated index). `scripts/gen-oracle-module-index.mts --write` discovers every module and
+ * key is `<name>` with `-` -> `_`, and the key names a settlement arm, a `protocol_state` sub-oracle or a part of the
+ * `intra_tenant_rbac` arm ({@link RbacFamilyPart}); any other key is a tsc error in the generated index. `scripts/gen-oracle-module-index.mts --write` discovers every module and
  * regenerates `oracles/generated-oracle-choreographies.ts`.
  *
  * A `legs` module declares WHEN each leg goes out; it never settles. A leg only puts a request on the wire and records
@@ -13,6 +13,12 @@
  * `hostRoles`, and a leg sends only a role the round has not bound.
  */
 import type { SettlementArm } from './spine.ts'
+import type {
+  PreProbeWitnessDeps,
+  PreProbeWrite,
+  RbacArmBrokerDeps,
+  RbacCausalArms,
+} from './families/rbac-witnesses.choreography.ts'
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import type { JudgeBuffer } from '../projector/judge-buffer.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -56,7 +62,33 @@ export interface JudgedChoreography {
   ) => Promise<RoundExecutionResult>
 }
 
-export type Choreography = LegChoreography | JudgedChoreography
+/**
+ * Host reads that witness another family's premise: they send and record only, never a verdict. That family's settlement
+ * and the pre-probe spine import the module itself; the generated index only registers it.
+ */
+export interface WitnessChoreography {
+  readonly kind: 'witnesses'
+  /** Last before a write probe reaches the wire. */
+  readonly beforeProbe: (
+    deps: PreProbeWitnessDeps,
+    probe: PreProbeWrite,
+    round: readonly RecordedProveExchange[],
+  ) => Promise<void>
+  /** After the probe, before the settlement seals its verdict (`null`: no ledger is bound). */
+  readonly beforeVerdict: (
+    deps: RbacArmBrokerDeps,
+    probe: RecordedProveExchange,
+    exchanges: readonly RecordedProveExchange[],
+    tenant: string,
+    orderOf: () => (persona: string, than: string, tenant: string | null) => boolean,
+    marker: string | null,
+  ) => Promise<RbacCausalArms | null>
+}
+
+export type Choreography = LegChoreography | JudgedChoreography | WitnessChoreography
+
+/** The tenant-wide part of the `intra_tenant_rbac` arm and its witness reads (the arm's C59 sub-oracles are variants). */
+export type RbacFamilyPart = 'rbac' | 'rbac_witnesses'
 
 /** What a choreography module may be named after. */
-export type ChoreographyKey = SettlementArm | ProtocolSubOracle
+export type ChoreographyKey = SettlementArm | ProtocolSubOracle | RbacFamilyPart

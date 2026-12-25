@@ -124,7 +124,7 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     mechanism: 'created-ID object binding',
   },
   missing_role_restriction_premise: {
-    module: 'src/server/verify/coding-prove/prove-rbac-settlement.ts',
+    module: 'src/server/verify/coding-prove/choreography/families/rbac.choreography.ts',
     mechanism: 'RBAC role-restriction premise',
   },
   binding_not_invoked: {

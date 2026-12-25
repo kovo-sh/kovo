@@ -142,7 +142,7 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     field_mask_readback_unbound: 'flash_suppliable',
   },
   host: {
-    // intra_tenant_rbac settlement (`prove-rbac-settlement.ts`): no member-role probe exchange; never judged.
+    // intra_tenant_rbac settlement (`rbac.choreography.ts`): no member-role probe exchange; never judged.
     missing_member_probe: 'inconclusive',
   },
   refuted: {

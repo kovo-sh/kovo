@@ -11,12 +11,14 @@
 import type { RoundForkLedger } from '../../prove-fork-round-ledger.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import { isRoleDenialWitness } from '../../../inline/live-dynamic-role-premises-helpers.ts'
-import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
+import {
+  boundPrivilegedControlOf,
+  epochFilteredRoleWitnesses,
+} from '../../choreography/families/rbac.choreography.ts'
 import { withAttestedCredential } from '../../prove-exchange-views.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { priorRunGrantEpochFacts, roundEpochLedgerOf } from '../../prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
-import { boundPrivilegedControlOf } from '../../prove-rbac-settlement.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { settleResourceScopedRbac } from '../../prove-resource-rbac-settlement.ts'

@@ -31,7 +31,7 @@
     "src/server/verify/coding-prove/prove-host-dispatch.ts": 2,
     "src/server/verify/coding-prove/prove-host-ports.ts": 1,
     "src/server/verify/coding-prove/prove-protocol-wire-credentials.ts": 3,
-    "src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts": 1,
+    "src/server/verify/coding-prove/choreography/families/rbac.choreography.ts": 1,
     "src/server/verify/coding-prove/prove-redirect-create.ts": 1,
     "src/server/verify/coding-prove/prove-rejection-detail.ts": 2,
     "src/server/verify/coding-prove/prove-secondary-fk-settlement.ts": 2,
