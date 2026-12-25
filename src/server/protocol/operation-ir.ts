@@ -301,7 +301,9 @@ function mergeReadings(
 ): DecodedResponse {
   const { transport } = wire
   const hasSubstantiveData = readings.some(r => r.hasSubstantiveData)
-  const besideError = hasSubstantiveData ? 'partial_beside_error' : 'none'
+  const has = (state: EnvelopeDataState): boolean => readings.some(r => r.dataState === state)
+  const dataState = DATA_STATES_BY_VETO.find(has) ?? 'none'
+  const besideError = dataState === 'none' ? 'none' : 'partial_beside_error'
   if (wireDecides || wire.outcome === 'denied')
     return { ...wire, hasSubstantiveData, dataState: besideError }
   const facts = worstFacts(readings)
@@ -316,8 +318,6 @@ function mergeReadings(
       hasSubstantiveData,
       dataState: besideError,
     }
-  const has = (state: EnvelopeDataState): boolean => readings.some(r => r.dataState === state)
-  const dataState = DATA_STATES_BY_VETO.find(has) ?? 'none'
   if (facts.outcome !== 'denied') return { ...facts, transport, hasSubstantiveData, dataState }
   return { ...facts, transport, hasSubstantiveData, dataState, cleanTypedEnvelope: false }
 }

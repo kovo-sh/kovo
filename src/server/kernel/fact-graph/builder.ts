@@ -16,6 +16,7 @@ import {
   type FailedCallInputScrub,
   type ProtocolTransport,
 } from '../../protocol/operation-ir.ts'
+import { textRepeatsJsonKey } from '../../protocol/wire-payload.ts'
 import {
   detectShareOrGrantSignals,
   hasReflectionInRequest,
@@ -629,7 +630,8 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     (!isMasked && servedBesideRefusal(fact)) ||
     (!isMasked && servedBesideBatchFailure(fact, dRes.hasSubstantiveData)) ||
     payload === 'truncated' ||
-    (!isMasked && vetoTextSub)
+    (!isMasked && vetoTextSub) ||
+    (!isMasked && servedInSomeReading(fact, dReq))
   const procedures = dReq.transport === 'trpc' ? dReq.procedures.length : 0,
     vetoLinks = vetoLinkReading(raw, fact, roots, requestWire, procedures)
   return { fact, vetoSub, oversizedJson, repeatedHeaders, vetoLinks }
@@ -646,6 +648,20 @@ const servedBesideBatchFailure = (f: FactExchange, anyMemberServed: boolean): bo
   f.status !== null &&
   isHttp2xx(f.status) &&
   f.semanticOutcome !== 'ok'
+/**
+ * VETO polarity only: a 2xx reply whose raw text repeats a JSON key serves data in either reading, whatever outcome the
+ * merged decode names (disagreeing readings are an `error`, never a refusal) and whatever one fold the caller parsed.
+ */
+const servedInSomeReading = (f: FactExchange, op: DecodedOperation): boolean =>
+  f.status !== null &&
+  isHttp2xx(f.status) &&
+  f.responseBody !== null &&
+  textRepeatsJsonKey(f.responseBody) &&
+  decodeProtocolResponse(op, {
+    status: f.status,
+    headers: f.responseHeaders,
+    body: f.responseBody,
+  }).dataState !== 'none'
 /** Build an immutable, indexed `EvidenceFactGraph` from raw host-verified exchanges and minted canaries. */
 export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): EvidenceFactGraph {
   const freeze = Object.freeze
