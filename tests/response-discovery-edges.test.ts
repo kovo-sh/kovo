@@ -14,7 +14,7 @@ const ORIGIN = 'https://app.test'
 const GET = { method: 'GET', headers: {}, body: null } as const
 
 describe('extractResponseDiscoveryEdges', () => {
-  it('mines Location and RFC 8288 Link headers; drops assets, queries, and opaque id segments', () => {
+  it('mines Location and RFC 8288 Link headers; keeps file-like paths; drops queries and opaque ids', () => {
     const edges = extractResponseDiscoveryEdges({
       url: `${ORIGIN}/dashboard`,
       request: GET,
@@ -26,7 +26,11 @@ describe('extractResponseDiscoveryEdges', () => {
       body: '',
     })
     const keys = edges.map(e => e.species).sort()
-    assert.deepEqual(keys, [`api_link|${ORIGIN}/help`, `endpoint|${ORIGIN}/orders/:id`])
+    assert.deepEqual(keys, [
+      `api_link|${ORIGIN}/help`,
+      `api_link|${ORIGIN}/static/app.css`,
+      `endpoint|${ORIGIN}/orders/:id`,
+    ])
     assert.ok(edges.every(e => e.source === 'GET /dashboard'))
     assert.ok(edges.every(e => !e.species.includes('token')))
   })

@@ -57,27 +57,6 @@ export interface ResponseExchange {
   readonly body: string
 }
 
-const STATIC_ASSET_EXTS: Readonly<Record<string, true>> = {
-  css: true,
-  png: true,
-  jpg: true,
-  jpeg: true,
-  gif: true,
-  svg: true,
-  ico: true,
-  webp: true,
-  avif: true,
-  woff: true,
-  woff2: true,
-  ttf: true,
-  otf: true,
-  eot: true,
-  map: true,
-  mp4: true,
-  webm: true,
-  mp3: true,
-}
-
 const LINK_HEADER_RE = /<([^>]+)>/g
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const LINK_CONTAINER_KEYS: Readonly<Record<string, true>> = { _links: true, links: true }
@@ -92,21 +71,15 @@ const headerValues = (headers: ResponseExchange['headers'], name: string): strin
   return out
 }
 
-const isStaticAsset = (pathname: string): boolean => {
-  const last = pathname.slice(pathname.lastIndexOf('/') + 1)
-  const dot = last.lastIndexOf('.')
-  return dot > 0 && Object.hasOwn(STATIC_ASSET_EXTS, last.slice(dot + 1).toLowerCase())
-}
-
 interface UrlShape {
   readonly origin: string
   readonly pathTemplate: string
 }
 
 /**
- * Resolve `raw` against `base`; only same-origin http(s) targets with a non-asset path survive. A response reveals
- * discovery edges for the origin that served it: off-origin links (preconnect CDNs, IdP redirects, external `links`
- * URLs) are outside the scanned surface, so they never seed coverage obligations.
+ * Resolve `raw` against `base`; only same-origin http(s) targets survive. A response reveals discovery edges for the
+ * origin that served it: off-origin links (preconnect CDNs, IdP redirects, external `links` URLs) are outside the
+ * scanned surface, so they never seed coverage obligations.
  */
 function urlShape(raw: string, base: URL): UrlShape | null {
   const trimmed = raw.trim()
@@ -119,7 +92,6 @@ function urlShape(raw: string, base: URL): UrlShape | null {
   }
   if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null
   if (resolved.origin !== base.origin) return null
-  if (isStaticAsset(resolved.pathname)) return null
   return { origin: resolved.origin, pathTemplate: normalizeRouteTemplate(resolved.pathname) }
 }
 
