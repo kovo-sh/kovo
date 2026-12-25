@@ -4,7 +4,7 @@
  * until it is named; every other reason is a verdict on the claim or on the round's shape.
  */
 import type { SettlementTransportRejection } from './prove-transport-error.ts'
-import type { TenancyArmsOutcome } from './tactics/causal-refuters.ts'
+import type { TenancyArmsOutcome } from './choreography/refuters.ts'
 
 type UnjudgedReason =
   | SettlementTransportRejection['reasonCode']

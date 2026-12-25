@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { planNegControls } from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
+import { planNegControls } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {

@@ -43,7 +43,7 @@ import {
   type ProveWitnessKind,
   type SealedRoundFacts,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
+import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import {
   loopbackProveHost,
   startJsonFixture,

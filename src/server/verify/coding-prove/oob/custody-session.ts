@@ -30,12 +30,8 @@ import {
 import { receiptRuleFor } from '../../../proof-receipt.ts'
 import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../../run-safety-budgets.ts'
 import { assertNever } from '../../../run-status.ts'
-import {
-  hasCallerAuthHeaders,
-  planStoredSinkArm,
-  STORED_SINK_COUNTER,
-  type StoredSinkPersona,
-} from '../auto-armer/families/stored-sink.ts'
+import { hasCallerAuthHeaders, planStoredSinkArm, type StoredSinkPersona } from '../choreography/stored-sink.ts'
+import { STORED_SINK_COUNTER } from '../auto-armer/families/stored-sink.ts'
 import { type CausalKisCore, nextMoveClause } from '../causal/producer-kit.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
 import {
@@ -822,7 +818,7 @@ async function escalateBlindWebhook(
 }
 
 /**
- * Stored-sink `retrigger_as` (`auto-armer/families/stored-sink.ts`): a committed stored flow whose trigger rode the
+ * Stored-sink `retrigger_as` (`choreography/stored-sink.ts`): a committed stored flow whose trigger rode the
  * creating actor (`trigger_is_actor`) or whose control ran no trigger (`oob_control_trigger_missing`) is re-sequenced
  * control-first (`inert -> live`), each create sent as its recorded actor (`principal_a`) and every trigger hop as
  * `principal_b`, then re-attested inside the round's ONE drain window. Any other rejection is relayed verbatim.

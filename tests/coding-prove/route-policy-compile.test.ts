@@ -5,11 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import {
-  hostAnonControlGateOf,
-  type AnonControlCall,
-} from '../../src/server/verify/coding-prove/auto-armer/plan.ts'
-import type { AnonControlGate } from '../../src/server/verify/coding-prove/auto-armer/types.ts'
+import { hostAnonControlGateOf, type AnonControlCall, type AnonControlGate } from '../../src/server/verify/coding-prove/choreography/spine.ts'
 import {
   compileRoutePolicy,
   compileRouteRow,

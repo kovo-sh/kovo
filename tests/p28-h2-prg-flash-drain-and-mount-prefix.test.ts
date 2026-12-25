@@ -102,7 +102,7 @@ async function harness(t: TestContext, status: 302 | 303) {
   const prove = (script: string, mode: 'read' | 'write' | 'delete' = 'read') =>
     rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script })
   const drains = () => rt.counters()['coding_prove.prg_flash_drain.sent'] ?? 0
-  /** The settlement's own post-probe owner readbacks (`tactics/causal-refuters.ts`). */
+  /** The settlement's own post-probe owner readbacks (`choreography/refuters.ts`). */
   const readbacks = () =>
     ['after_read_replay', 'after_read_reread'].reduce(
       (n, arm) => n + (rt.counters()[`coding_prove.${arm}.replayed`] ?? 0),

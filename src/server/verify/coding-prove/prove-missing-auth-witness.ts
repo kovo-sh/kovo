@@ -21,10 +21,7 @@ import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlemen
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
 import { extractBaselineObjectIds } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import {
-  type ForeignPeerReplayPort,
-  isPeerDenialStatus,
-} from './tactics/third-tenant-control.tactic.ts'
+import { type ForeignPeerReplayPort, isPeerDenialStatus } from './choreography/neg-controls.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'

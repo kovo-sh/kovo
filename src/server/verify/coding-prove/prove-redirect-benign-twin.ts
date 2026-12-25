@@ -1,6 +1,6 @@
 /**
  * The host's benign `'/'` twin of an HTTP `open_redirect` variant (`layer: verify`, NEG-CONTROLS Track A2): the
- * negative-control arm `prove-neg-control-planner.ts` plans for a `header_contract` `open_redirect` round whose script
+ * negative-control arm `choreography/neg-controls.ts` plans for a `header_contract` `open_redirect` round whose script
  * sent a canary-carrying `role: 'variant'` but no benign `role: 'control'`.
  *
  * The twin is the variant persona's verbatim replay of the variant (same origin, method, path, headers and anti-forgery

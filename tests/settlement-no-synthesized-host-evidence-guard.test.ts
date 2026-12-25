@@ -38,10 +38,11 @@ const SETTLEMENT_DIR = join(import.meta.dirname, '..', 'src', 'server', 'verify'
 /**
  * A settlement source (path relative to `SETTLEMENT_DIR`): a `prove-*-settlement.ts` hub sibling, or a per-oracle module
  * settlement / obligation / variant anywhere under `oracles/` (flat `<name>.settle.ts`, `<id>/settle.ts`, helpers), or a
- * projector settlement's custody builder `projector/builders/<name>.ts` or host preparation `preparations/<name>.ts`.
+ * projector settlement's custody builder `projector/builders/<name>.ts` or host preparation `preparations/<name>.ts`, or a
+ * choreography module `choreography/**`.
  */
 const SETTLEMENT_FILE_RE =
-  /^(?:prove-[^/]+-settlement\.ts|oracles\/(?:[^/]+\/)*(?:settle|[^/]+\.(?:settle|obligation|variant))\.ts|(?:projector\/builders|preparations)\/[^/]+\.ts)$/
+  /^(?:prove-[^/]+-settlement\.ts|oracles\/(?:[^/]+\/)*(?:settle|[^/]+\.(?:settle|obligation|variant))\.ts|(?:projector\/builders|preparations|choreography(?:\/families)?)\/[^/]+\.ts)$/
 
 /** Kernel writer tiers above low plus every role the core ladder ranks above the member tier. */
 const isPrivilegedTier = (s: string): boolean =>
@@ -166,7 +167,8 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
 
   it('the settlement glob reaches per-oracle module settlements, obligations and variants', () => {
     for (const f of [
-      'prove-tenancy-settlement.ts',
+      'choreography/families/tenancy.choreography.ts',
+      'choreography/neg-controls.ts',
       'preparations/tenancy.ts',
       'projector/builders/tenancy.ts',
       'oracles/fixture-flat.settle.ts',
@@ -176,7 +178,7 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
       'oracles/fixture_alpha/settle.ts',
     ])
       assert.ok(SETTLEMENT_FILE_RE.test(f), f)
-    for (const f of ['auto-armer/engine.ts', 'oracles/generated-oracle-settlements.ts'])
+    for (const f of ['prove-host-dispatch.ts', 'oracles/generated-oracle-settlements.ts'])
       assert.ok(!SETTLEMENT_FILE_RE.test(f), f)
   })
 

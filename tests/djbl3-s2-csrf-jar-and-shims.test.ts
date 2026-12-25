@@ -28,7 +28,7 @@ import {
   peerHopPlaceholderMiss,
   settlePeerHopCustody,
 } from '../src/server/verify/coding-prove/support/prove-forgery-plane-custody.ts'
-import { armForeignTenantPeerControl } from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
+import { armForeignTenantPeerControl } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

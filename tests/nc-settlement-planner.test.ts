@@ -1,5 +1,5 @@
 /**
- * NEG-CONTROLS Track A2: the unified host negative-control planner (`prove-neg-control-planner.ts`) and its family
+ * NEG-CONTROLS Track A2: the unified host negative-control planner (`choreography/neg-controls.ts`) and its family
  * planners. The plan is pure and deterministic, the executor sends arms strictly in plan order (the host order the
  * kernel reads), and the secondary-FK small-int premise lives in the non-kernel int-control module (kernel parity). A
  * settlement's anonymous replay is planned only off its declared call's armed gate, and the planner's arm is the one
@@ -15,11 +15,7 @@ import {
   ANY_ANON_CONTROL as ANY,
   type AnonControlPlan,
 } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
-import {
-  armNegControls,
-  planNegControls,
-  type NegControlPorts,
-} from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
+import { armNegControls, planNegControls, type NegControlPorts } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { planRedirectBenignTwin } from '../src/server/verify/coding-prove/prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -482,7 +478,7 @@ describe('one anonymous-control path', () => {
       })
       .map(path => relative('.', path).split(sep).join('/'))
     assert.deepEqual(importers, [
-      'src/server/verify/coding-prove/auto-armer/families/auth-and-controls.ts',
+      'src/server/verify/coding-prove/choreography/neg-controls.ts',
     ])
   })
 })

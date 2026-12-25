@@ -5,7 +5,7 @@
  * enum / small-integer leaf, so the K6 field derivation names no target; only then does `planSmallDomainTransition` ask
  * this module, and the derived move settles on the kernel's `judgeRehomeMove` (`kernel/causal/rehome-collection-value.ts`)
  * under the shared small-domain custody bar (a field flip the K6 derivation names is never pre-empted). Reached from
- * the tenancy settlement's canary-less write dispatch (`prove-tenancy-settlement.ts` -> `dispatchCanarylessRound` ->
+ * the tenancy settlement's canary-less write dispatch (`choreography/families/tenancy.choreography.ts` -> `dispatchCanarylessRound` ->
  * `armCausalTenancyDelta` -> the planner). The host only cites recorded exchanges and positions; it never judges a
  * status, a key name or a flag value:
  *  - `collection_removal`: the probe is a bodiless RFC 9110 `DELETE` whose path is a listing path plus one handle

@@ -26,7 +26,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
+import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 /** The scoring objective, verbatim: every session head carries it byte-for-byte. */

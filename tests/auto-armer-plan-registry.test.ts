@@ -8,17 +8,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
-import {
-  dispatchArmedSettlement,
-  postVerdictSubRound,
-  sendWithOriginDownResend,
-  type ArmedSettlementTable,
-} from '../src/server/verify/coding-prove/auto-armer/engine.ts'
-import {
-  hostAnonControlGateOf,
-  resolveAutoArmerPlan,
-} from '../src/server/verify/coding-prove/auto-armer/plan.ts'
-import type { SettlementArm } from '../src/server/verify/coding-prove/auto-armer/types.ts'
+import { dispatchArmedSettlement, postVerdictSubRound, sendWithOriginDownResend, type ArmedSettlementTable, hostAnonControlGateOf, resolveAutoArmerPlan, type SettlementArm } from '../src/server/verify/coding-prove/choreography/spine.ts'
+import { planNegControls } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import {
   newRoundOrderClock,
@@ -31,7 +22,6 @@ import {
   explicitModesOf,
   oracleModeContractsOf,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { planNegControls } from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
 import { rbacTwinProbeArms } from '../src/server/verify/coding-prove/prove-rbac-twin-arms.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

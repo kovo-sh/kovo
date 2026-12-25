@@ -11,7 +11,7 @@
  *    later readback can never anchor a minted seed). The replay is an ablation, never a waiver: a write `setup` sent still
  *    rejects, and a peer only served because the `observe` itself published the object is refused without it.
  */
-import { armPlannedNegControls } from './prove-neg-control-planner.ts'
+import { armPlannedNegControls } from './choreography/neg-controls.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'

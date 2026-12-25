@@ -53,7 +53,9 @@ import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
 import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
-import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
+import { completeTenancyCausalArms } from './choreography/refuters.ts'
+import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
+import type { AnonControlCall } from './choreography/spine.ts'
 import {
   armCausalTenancyDelta,
   bodyKeyControlUncitable,
@@ -76,8 +78,6 @@ import { selectOwnerReadbacks, type SettlementProbeSelection } from './support/s
 import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
-import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
-import type { AnonControlCall } from './auto-armer/plan.ts'
 
 /** The canary-less settlement of one write round: no causal claim exists, or its (sealed) kernel-relayed result. */
 export type CanarylessWriteSettlement =

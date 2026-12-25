@@ -30,11 +30,7 @@ import {
 import type { IntraTenantRbacExchange } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
-import {
-  goalStateOf,
-  type DischargerTactic,
-} from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
-import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
+import { goalStateOf, type DischargerTactic, type AutoArmerPlan } from '../src/server/verify/coding-prove/choreography/spine.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   corpusTenancyInput,

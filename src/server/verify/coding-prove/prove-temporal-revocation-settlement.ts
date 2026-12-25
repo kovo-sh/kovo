@@ -181,7 +181,7 @@ function causalTemporalArms(
 /**
  * The replay candidates among `after` (the post-revocation reads): every read of the replayed surface, narrowed when
  * there are several to those sent after the last post-revocation read of any other surface (the host effect-read
- * auto-armer's ordered re-send, `auto-armer/families/temporal-effect.ts`: `effectAfter < replay` in host order).
+ * auto-armer's ordered re-send, `prove-temporal-diff-synthesis.ts`: `effectAfter < replay` in host order).
  */
 function orderedReplays(
   after: readonly RecordedRoundExchange[],

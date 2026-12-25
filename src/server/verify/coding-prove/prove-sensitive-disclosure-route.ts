@@ -30,7 +30,7 @@ import {
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { type RoundRejectFacts, withRejectFacts } from './prove-reject-facts-types.ts'
 import { arityRoleSlotGap, roleSlotGapReject, type RoleArity } from './prove-role-arity.ts'
-import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
 import {
   SENSITIVE_DISCLOSURE_ORACLE,
   type PreparedDisclosure,

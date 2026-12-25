@@ -12,42 +12,21 @@
  * a failed refuter is a veto the kernel cannot miss, so it ends the settlement unjudged (`refuter_unsent`). A gateway
  * flap or a throttle answer is a failed refuter too ({@link refuterGapOf}): it says nothing about who may read the object.
  */
-import {
-  roundHoldsArm,
-  runArmSandwich,
-  type ArmDemandCode,
-  type ArmDispatch,
-  type ArmRound,
-  type CausalArm,
-  type CounterSink,
-  type RoundSettlementIntent,
-  type SandwichArmOutcome,
-} from '../choreography/control-arm-builders.ts'
-import type { DischargerTactic } from '../opengoal-tactic-engine.ts'
+import { roundHoldsArm, runArmSandwich, type ArmDemandCode, type ArmDispatch, type ArmRound, type CausalArm, type CounterSink, type RoundSettlementIntent, type SandwichArmOutcome } from './control-arm-builders.ts'
+import { type DischargerTactic, sendWithOriginDownResend } from './spine.ts'
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { TenancyCanaryMode } from '../../../kernel/index.ts'
 import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
-import { sendWithOriginDownResend } from '../auto-armer/engine.ts'
-import { slugSafeParentCollectionOf } from '../choreography/path-parent.ts'
+import { slugSafeParentCollectionOf } from './path-parent.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
-import {
-  isHttp2xx,
-  pathSegmentsOf,
-  requestStringLeaves,
-  requestTargetsOf,
-  decodedRequestOf,
-} from '../prove-request-targets.ts'
+import { isHttp2xx, pathSegmentsOf, requestStringLeaves, requestTargetsOf, decodedRequestOf } from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  tryParseJson,
-} from '../support/json-leaves.ts'
+import { NonAuthzLeafDepthExceededError, scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import { isReplayableRead } from '../support/settlement-probe.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -440,7 +419,7 @@ type ReadbackArm = PostProbeArm<'after_read_replay' | 'after_read_reread'>
 
 /**
  * Broker every post-probe arm the tenancy claim demands, in order: the eager refuters (owner readback, prober listing,
- * prober source read: `tactics/causal-refuters.ts`), then the owner's `afterRead` pair. Every caller judges only after
+ * prober source read: `choreography/refuters.ts`), then the owner's `afterRead` pair. Every caller judges only after
  * this returns `completed`, so no verdict precedes a refuter. Counted `coding_prove.causal_arm.tenancy.<kind>`.
  */
 export async function completeTenancyCausalArms(

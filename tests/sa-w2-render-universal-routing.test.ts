@@ -22,7 +22,7 @@ import {
   type SealedRoundFacts,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { recordedProbeIntentOf } from '../src/server/verify/coding-prove/prove-universal-intent.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
+import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { liveRound } from './helpers/live-witness-round.ts'
 import {
   loopbackProveHost,

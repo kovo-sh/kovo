@@ -18,10 +18,9 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import {
-  liveSettlementBrokerPorts,
-  settlementBrokersOf,
-} from '../../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
+import { liveSettlementBrokerPorts, settlementBrokersOf } from '../../src/server/verify/coding-prove/choreography/dischargers.ts'
+import { roleSlotOverlayOf } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
+import { completeTenancyCausalArms } from '../../src/server/verify/coding-prove/choreography/refuters.ts'
 import {
   resetSandwichLedger,
   runArmSandwich,
@@ -33,7 +32,6 @@ import {
   CandidateTranscriptOverlay,
 } from '../../src/server/verify/coding-prove/choreography/transcript-overlay.ts'
 import { newRoundChoreographyState } from '../../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
-import { roleSlotOverlayOf } from '../../src/server/verify/coding-prove/prove-candidate-role-slots.ts'
 import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../../src/server/verify/coding-prove/prove-host-dispatch.ts'
@@ -41,7 +39,6 @@ import { roundMintApi } from '../../src/server/verify/coding-prove/prove-host-mi
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { completeTenancyCausalArms } from '../../src/server/verify/coding-prove/tactics/causal-refuters.ts'
 import { settleCanarylessCausalWrite } from '../helpers/judged-settlement.ts'
 import { proveHostTestPorts } from '../helpers/prove-host-test-ports.ts'
 import {

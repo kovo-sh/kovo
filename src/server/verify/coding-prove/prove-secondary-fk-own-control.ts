@@ -32,7 +32,7 @@ import { stripErrorSubtrees } from '../../kernel/support/tenancy-response-leaf-p
 import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import { assertNever } from '../../run-status.ts'
 import { mintHostTenancyCanary } from '../inline/live-tenancy-baseline-helpers.ts'
-import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
+import { withoutForeignAntiForgery } from './choreography/anon-control.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { attestedCsrfModeOf, replayRequestOf } from './prove-control-replay.ts'

@@ -9,14 +9,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
-import type {
-  DischargerTactic,
-  Refutation,
-  TacticLoopEnd,
-  TacticLoopOutcome,
-  TacticRefusalCode,
-  SettlementPass,
-} from './opengoal-tactic-engine.ts'
+import type { DischargerTactic, Refutation, TacticLoopEnd, TacticLoopOutcome, TacticRefusalCode, SettlementPass } from './choreography/spine.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 

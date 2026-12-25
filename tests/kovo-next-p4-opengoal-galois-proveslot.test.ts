@@ -9,17 +9,11 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
+import { type AutoArmerPlan, goalStateOf, settlementTacticTableOf, type DischargerTactic, type DischargerTable } from '../src/server/verify/coding-prove/choreography/spine.ts'
 import {
   calibrateRoleDominance,
   type CalibrationRead,
 } from '../src/server/verify/coding-prove/galois-rbac-calibration.ts'
-import {
-  goalStateOf,
-  settlementTacticTableOf,
-  type DischargerTactic,
-  type DischargerTable,
-} from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { runDeclaredLoop } from './helpers/opengoal-loop.ts'
 

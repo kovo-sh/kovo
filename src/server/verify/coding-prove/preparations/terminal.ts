@@ -10,8 +10,8 @@
  */
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
-import { storedSinkPersonasOf } from '../auto-armer/families/stored-sink.ts'
-import { armTemporalEffect } from '../auto-armer/families/temporal-effect.ts'
+import { storedSinkPersonasOf } from '../choreography/stored-sink.ts'
+import { armTemporalDiffSynthesis, armTemporalEffect } from '../prove-temporal-diff-synthesis.ts'
 import type { ArmPrepare, ProjectorSettlementContext } from '../oracle-module-contract.ts'
 import type { TerminalEvidence } from '../projector/builders/terminal.ts'
 import { ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
@@ -38,7 +38,6 @@ import {
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
-import { armTemporalDiffSynthesis } from '../prove-temporal-diff-synthesis.ts'
 import { settlesTemporalSameSurface } from '../prove-temporal-revocation-settlement.ts'
 
 /** The round's OOB host-arm port: the kernel attestation over the round as it stands, plus host mint / dispatch. */

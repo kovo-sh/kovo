@@ -20,7 +20,7 @@
  * demands such an arm itself adopts the dispatched original back into its slot, tag included, so a refuter never stops
  * vetoing because a sibling sent it first.
  *
- * A round may re-send its probe (`opengoal-settlement-brokers.ts` `rebracket`), which starts a new bracket: every demand
+ * A round may re-send its probe (`choreography/dischargers.ts` `rebracket`), which starts a new bracket: every demand
  * of the earlier one is dropped ({@link resetSandwichLedger}), and a `post_probe` arm adopts only an exchange the host
  * sequenced after the round's current `probe` (an earlier one is refused and the arm is sent anew).
  */
@@ -58,7 +58,7 @@ export type CounterSink = (name: string, delta?: number) => void
  *   `owner_baseline_read` (an in-round owner create with no scripted owner read: the owner's `GET` of the probe's own
  *   URL, else of the create's `Location`), the peer's `forgery_plane_render` (a read), `owner_baseline_reread` (an
  *   adopted entity's single owner read replayed), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
- * - post-probe tenancy arms (`tactics/causal-refuters.ts`): `owner_probe_readback` (the owner's view of the probe's
+ * - post-probe tenancy arms (`choreography/refuters.ts`): `owner_probe_readback` (the owner's view of the probe's
  *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses), `after_read_replay`
  *   (the owner's bodiless `beforeRead` replayed after a write / delete probe) and `after_read_reread` (DJ-3: that
  *   owner readback replayed once more after it, the persistence witness `afterAgain` of a write);

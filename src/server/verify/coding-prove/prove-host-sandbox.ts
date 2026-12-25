@@ -32,7 +32,7 @@ import {
   runAfterEachCleanup,
 } from './prove-round-lifecycle.ts'
 import { roundSettleApi } from './prove-round-settle-api.ts'
-import { postVerdictSubRound } from './auto-armer/engine.ts'
+import { postVerdictSubRound } from './choreography/spine.ts'
 import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveRoundClock } from './prove-realm-microtasks.ts'

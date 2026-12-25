@@ -17,12 +17,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import {
-  confirmedKernelIdentityOf,
-  settleUniversalSet,
-  type UniversalCandidate,
-  universalRoundTwo,
-} from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
+import { confirmedKernelIdentityOf, settleUniversalSet, type UniversalCandidate, universalRoundTwo } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 
 /** The sealed facts fields `settleUniversalSet` reads (one `kovo.prove` call marked the probe). */
 const FACTS = { proveCalls: 1 } as unknown as SealedRoundFacts

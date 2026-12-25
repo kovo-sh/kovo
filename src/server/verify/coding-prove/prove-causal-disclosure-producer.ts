@@ -36,10 +36,9 @@ import {
   otherLedgerWrites,
   type ProducerMiss,
 } from './causal/producer-kit.ts'
-import { armThirdTenantDenialControl } from './auto-armer/families/auth-and-controls.ts'
+import { armThirdTenantDenialControl, type ForeignPeerControlOutcome } from './choreography/neg-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
-import { type ForeignPeerControlOutcome } from './tactics/third-tenant-control.tactic.ts'
 import { thirdTenantControlOf } from './support/cross-tenant-controls.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'

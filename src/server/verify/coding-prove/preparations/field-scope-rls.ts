@@ -5,7 +5,7 @@ import {
   fieldScopeAnonProbeOf,
   type FieldScopeEvidence,
 } from '../projector/builders/field-scope-rls.ts'
-import { armPlannedAnonReplay } from '../prove-neg-control-planner.ts'
+import { armPlannedAnonReplay } from '../choreography/neg-controls.ts'
 
 export const prepare: ArmPrepare<FieldScopeEvidence> = async ctx => {
   const disclosure = await prepareSensitiveDisclosureVariant(ctx)
