@@ -61,9 +61,9 @@ export interface RootSurfaceHost {
   refusedWrites(): readonly RefusedWriteRow[]
   /** Source directories a verified `file:line` anchor of the run names, sorted (`[]` on a black-box run). */
   anchoredDirs(): readonly string[]
-  /** Raw operation and send counts of the run's surface ledger. */
+  /** Raw operation, send, spec and route-file counts of the run's surface ledger. */
   surfaceTally(): RouteLedgerTally
-  /** Every raw operation row, mount sighting and anchored directory (`route-coverage.json`). */
+  /** Every raw operation row, mount sighting, anchored directory and spec / sibling-file fact (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts
   spendUsd(): number
   elapsedSec(): number

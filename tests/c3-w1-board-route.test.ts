@@ -100,7 +100,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     onAnomaly: () => {},
   })
   const sourceRoutes = new SourceRouteSink()
-  sourceRoutes.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger })
+  sourceRoutes.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger, spillRouteCoverage: () => {} })
   const { board, mirrored } = factBoundBoard()
   const postSourceLead = bindSwarmLeadPersistence(store, store.run(runId), [])
   const rt = { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime

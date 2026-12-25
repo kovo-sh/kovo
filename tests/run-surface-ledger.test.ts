@@ -8,6 +8,7 @@ import {
 } from '../src/server/core/coverage/operation-identity.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { surfaceAnomaliesOf } from '../src/server/core/coverage/surface-anomaly.ts'
+import type { SurfaceDiscoverySource } from '../src/server/core/coverage/surface-ledger-types.ts'
 import type { CanonicalOperationKey } from '../src/server/protocol/operation-key-serializer.ts'
 import type { CanonicalRouteTemplate } from '../src/server/core/url/route-template.ts'
 
@@ -107,6 +108,8 @@ test('malformed observations are refused and counted', () => {
   assert.deepEqual(ledger.snapshot(), {
     operations: [],
     mounts: [],
+    declaredSpecOps: 0,
+    unanchoredSiblingFiles: [],
     rejected: {
       invalid_origin: 1,
       invalid_operation: 2,
@@ -265,4 +268,52 @@ test('a restored fact is marked resumed and never hides the live one', () => {
     null,
     'a prior run proves no path live',
   )
+})
+
+test('declared spec operations count each operation a declared or served spec names once', () => {
+  const ledger = new RunSurfaceLedger()
+  const named = (source: SurfaceDiscoverySource, path: string) =>
+    ledger.recordDiscovery({ source, origin: ORIGIN, method: 'GET', path })
+  named('source_attested', '/a')
+  named('wire_index', '/b')
+  assert.equal(ledger.snapshot().declaredSpecOps, 0)
+  named('declared_spec', '/a')
+  named('served_spec', '/a')
+  named('served_spec', '/c')
+  assert.equal(ledger.snapshot().declaredSpecOps, 2)
+})
+
+test('files beside a route file are listed until a route is registered in them', () => {
+  const ledger = new RunSurfaceLedger()
+  const asked: string[] = []
+  const files = new Map([
+    ['src/x', ['src/x/a', 'src/x/b', 'src/x/c']],
+    ['.', ['main']],
+  ])
+  const record = (file: string) =>
+    ledger.recordRouteFile(file, dir => {
+      asked.push(dir)
+      return files.get(dir) ?? assert.fail(dir)
+    })
+  const open = () => ledger.snapshot().unanchoredSiblingFiles
+  record('src/x/b')
+  assert.deepEqual(open(), ['src/x/a', 'src/x/c'])
+  record('src/x/a')
+  assert.deepEqual(open(), ['src/x/c'])
+  record('main')
+  assert.deepEqual(open(), ['src/x/c'])
+  record('src/x/c')
+  assert.deepEqual(open(), [])
+  assert.deepEqual(asked, ['src/x', '.'], 'each directory is listed once')
+})
+
+test('a directory that failed to list is asked again by its next route file', () => {
+  const ledger = new RunSurfaceLedger()
+  assert.throws(() =>
+    ledger.recordRouteFile('src/a', () => {
+      throw new Error('EIO')
+    }),
+  )
+  ledger.recordRouteFile('src/b', () => ['src/a', 'src/b', 'src/c'])
+  assert.deepEqual(ledger.snapshot().unanchoredSiblingFiles, ['src/c'])
 })

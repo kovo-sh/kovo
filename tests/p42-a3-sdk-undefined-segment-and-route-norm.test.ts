@@ -131,7 +131,7 @@ function boundSink(t: TestContext) {
     onAnomaly: () => {},
   })
   const sink = new SourceRouteSink()
-  sink.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger: ledger })
+  sink.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger: ledger, spillRouteCoverage: () => {} })
   t.after(() => sink.dispose())
   const register = (paths: readonly string[]): string[] => {
     const batch = paths.map(p => `GET\t${p}\troutes.src:1`).join('\n')

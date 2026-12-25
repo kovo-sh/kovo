@@ -200,6 +200,7 @@ describe('footer segments', () => {
       'unsent_operations=0',
       'live_routes=0',
       'verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)',
+      'declared_spec_ops=0',
       'route_coverage=/kovo-shared/route-coverage.json',
     ])
       assert.ok(footer.includes(` ${seg}`), seg)

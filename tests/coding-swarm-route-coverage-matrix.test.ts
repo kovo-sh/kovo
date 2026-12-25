@@ -34,7 +34,7 @@ import {
   type RunSurfaceAdapterOptions,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { discoveredOps, liveRoutes } from './helpers/route-coverage.ts'
-import { emptySurfaceHost, EMPTY_TALLY, surfaceRow } from './helpers/root-surface-host.ts'
+import { EMPTY_COVERAGE, emptySurfaceHost, EMPTY_TALLY, surfaceRow } from './helpers/root-surface-host.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const NOW = 1_000_000
@@ -197,8 +197,8 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const FACTS: RouteCoverageFacts = {
+  ...EMPTY_COVERAGE,
   operations: [surfaceRow('GET /api/docs/:id', { state: 'sent', liveExemplar: '/api/docs/7' })],
-  mounts: [],
   anchoredDirs: ['lib/', 'src/admin/'],
 }
 
@@ -214,7 +214,7 @@ describe('Root route-coverage spill and footer', () => {
     const before = root.hostFacts()
     assert.match(
       before,
-      / anchored_dirs=2 route_ledger=0d\/1s unsent_operations=0 live_routes=1 verbs_sent\([^)]*\)$/,
+      / anchored_dirs=2 route_ledger=0d\/1s unsent_operations=0 live_routes=1 verbs_sent\([^)]*\) declared_spec_ops=0$/,
       'no path cited before a spill',
     )
     const hostDir = tmp()

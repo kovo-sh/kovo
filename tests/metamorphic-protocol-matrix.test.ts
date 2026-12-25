@@ -245,7 +245,7 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
         writeSurfaceTopologyDocs(buildSurfaceTopology(repoRoot, null), planeDir, r => r)
         ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(planeDir))
         const plane = { hostDir: planeDir, mountedAt: '/kovo-shared' }
-        sink.bind({ repoRoot, plane, routeLedger: ledger })
+        sink.bind({ repoRoot, plane, routeLedger: ledger, spillRouteCoverage: () => {} })
         const sourceRoute = `GET ${sourceSpelling(route)}/:id/export ${ROUTER_FILE}:2`
         const registered = sink.registerRoutes('root', sourceRoute)
         assert.equal(registered.kind, 'registered', JSON.stringify(registered))

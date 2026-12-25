@@ -21,6 +21,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { EMPTY_COVERAGE } from './helpers/root-surface-host.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
@@ -104,7 +105,7 @@ async function runToTurn0(order: string[]): Promise<unknown> {
 describe('coordinator: what exists before the Root Turn 0', () => {
   it('route-coverage.json is already spilled, and the host sent no request of its own', async () => {
     const order: string[] = []
-    assert.deepEqual(await runToTurn0(order), { operations: [], mounts: [], anchoredDirs: [] })
+    assert.deepEqual(await runToTurn0(order), EMPTY_COVERAGE)
     assert.deepEqual(order, ['llm turn0'])
   })
 })

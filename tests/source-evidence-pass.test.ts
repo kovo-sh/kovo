@@ -374,6 +374,7 @@ async function closeScan(
       personas: [],
       onAnomaly: () => {},
     }),
+    spillRouteCoverage: () => {},
   })
   const board = new SwarmBoard(() => {})
   const emitter = new SourceLeadEmitter({

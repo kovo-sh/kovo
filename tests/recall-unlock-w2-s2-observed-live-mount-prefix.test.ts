@@ -107,6 +107,6 @@ describe('dynamic surfacing', () => {
         .map(r => r.op),
       ['GET /api/v1/orders', 'GET /api/v1/x'],
     )
-    assert.deepEqual(Object.keys(ledger.coverage()), ['operations', 'mounts'])
+    assert.deepEqual(Object.keys(ledger.coverage()), ['operations', 'mounts', 'declared_spec_ops', 'unanchored_sibling_files'])
   })
 })

@@ -41,7 +41,7 @@ function harness(t: TestContext) {
     onAnomaly: () => {},
   })
   const sources = new SourceRouteSink()
-  sources.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger })
+  sources.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger, spillRouteCoverage: () => {} })
   const board = new SwarmBoard(() => undefined)
   return {
     board,
