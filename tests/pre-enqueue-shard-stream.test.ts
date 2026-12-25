@@ -7,12 +7,13 @@
  *   - a delivered file without a verdict makes the shard inconclusive and hands every file back;
  *   - a failure in the middle still runs and reports every other delivered file;
  *   - a batch file that consumes the production bundle runs after it was built, and a failed build refuses the tree.
+ *   - the runner's own sizing: auto runs are live under the core-based ceiling, explicit budgets stay fixed.
  * The pool's failure policy (`runUnitPool` onFailure) is pinned directly below them.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 
@@ -21,8 +22,10 @@ import {
   type PoolUnit,
   runUnitPool,
 } from '../scripts/lib/fast-test-file-stream.mts'
+import { hostTestSlotCount } from '../scripts/lib/dynamic-test-slots.mts'
 import { deliverGateBatch, LOCAL_SHARD_HOST } from '../scripts/lib/gate-batch-dispatch.mts'
 import { runStreamedShards } from '../scripts/lib/pre-enqueue-shard-run.mts'
+import { resolveFastTestJobs } from '../scripts/lib/preflight-test-select.ts'
 import { shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -256,4 +259,43 @@ test('failure policy: a cleared flake resumes the pool and the later batch runs'
     [0, true],
     [1, true],
   ])
+})
+
+function printJobs(extra: NodeJS.ProcessEnv, args: string[] = []): { jobs: number; live: boolean } {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra }
+  for (const k of ['KOVO_FAST_TEST_JOBS', 'KOVO_FAST_TEST_JOBS_AUTO', 'KOVO_TEST_CONCURRENCY'])
+    if (!(k in extra)) delete env[k]
+  delete env.KOVO_TEST_SLOTS
+  const r = spawnSync('bash', ['scripts/run-fast-tests.sh', '--print-jobs', ...args], {
+    cwd: ROOT,
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const { jobs, live } = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '')
+  return { jobs, live }
+}
+
+test('run-fast-tests.sh: auto runs are live under the core-based ceiling, explicit budgets stay fixed', () => {
+  const slots = hostTestSlotCount({ nproc: availableParallelism() })
+  const auto = Math.min(48, slots, Math.max(4, Math.floor(totalmem() / (1.5 * 1024 ** 3))))
+  assert.deepEqual(printJobs({}), { jobs: auto, live: true })
+  assert.deepEqual(printJobs({ KOVO_FAST_TEST_JOBS: '4' }), { jobs: 4, live: false })
+  assert.deepEqual(printJobs({ KOVO_TEST_CONCURRENCY: '3' }), { jobs: 3, live: false })
+  assert.deepEqual(printJobs({}, ['--jobs', '5']), { jobs: 5, live: false })
+  assert.deepEqual(printJobs({ KOVO_FAST_TEST_JOBS: '9', KOVO_FAST_TEST_JOBS_AUTO: '1' }), {
+    jobs: 9,
+    live: true,
+  })
+})
+
+test('the preflight selection keeps its load-aware width, never the live ceiling', t => {
+  // Only the load-aware width honours KOVO_TEST_CONCURRENCY; the ceiling ignores it.
+  const prior = process.env.KOVO_TEST_CONCURRENCY
+  t.after(() => {
+    if (prior === undefined) delete process.env.KOVO_TEST_CONCURRENCY
+    else process.env.KOVO_TEST_CONCURRENCY = prior
+  })
+  process.env.KOVO_TEST_CONCURRENCY = '47'
+  assert.equal(resolveFastTestJobs(ROOT, {}), 47)
 })

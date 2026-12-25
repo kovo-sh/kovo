@@ -338,29 +338,26 @@ if (( SUITES_ONLY == 0 )); then
   echo "== 3/3 Fast zero-LLM unit suites (hermetic node --test in parallel)"
 fi
 
-# CPU-, load- and memory-aware default concurrency from the single authoritative helper
-# (scripts/run-fast-tests.mjs computeAdaptiveConcurrency): ~55% of cores clamped to [4, 16], shrunk
-# when load1 already exceeds half the cores (except on dedicated CI runners), and capped at ~1.5 GiB
-# RAM per job. Override: --jobs N, KOVO_FAST_TEST_JOBS=N (1..48), or KOVO_TEST_CONCURRENCY=N.
-DEFAULT_JOBS="$(node "${ROOT}/scripts/run-fast-tests.mjs" --print-adaptive-concurrency 2>/dev/null || echo 8)"
+# Live unit-pool slots (GATE-SLOTS-6 a): auto-sized jobs (the default below, or worker-gate's KOVO_FAST_TEST_JOBS_AUTO
+# plan) are only the pool's ceiling, and runUnitPool re-sizes before every unit start from this node's free cores right
+# now (run-fast-tests.mjs createLiveSlotSizer over scripts/lib/dynamic-test-slots.mts), so concurrent gates and coding
+# workers on one host share the cores their live load leaves free instead of a start-time split. Explicit --jobs N /
+# KOVO_FAST_TEST_JOBS=N (1..48) / KOVO_TEST_CONCURRENCY=N are operator budgets and are never re-sized.
+JOBS_LIVE=false
+DEFAULT_JOBS_FLAG=--print-adaptive-concurrency # honours KOVO_TEST_CONCURRENCY
+if [[ -z "$JOBS_OVERRIDE" && -z "${KOVO_TEST_CONCURRENCY:-}" ]] \
+  && [[ -z "${KOVO_FAST_TEST_JOBS:-}" || "${KOVO_FAST_TEST_JOBS_AUTO:-0}" == "1" ]]; then
+  JOBS_LIVE=true
+  DEFAULT_JOBS_FLAG=--print-live-ceiling # host slot count, <= 1 job / ~1.5 GiB RAM; never the load at start
+fi
+DEFAULT_JOBS="$(node "${ROOT}/scripts/run-fast-tests.mjs" "$DEFAULT_JOBS_FLAG" 2>/dev/null || echo 8)"
 if ! [[ "$DEFAULT_JOBS" =~ ^[0-9]+$ ]]; then DEFAULT_JOBS=8; fi
 
 JOBS="${JOBS_OVERRIDE:-${KOVO_FAST_TEST_JOBS:-$DEFAULT_JOBS}}"
 if (( JOBS > 48 )); then JOBS=48; fi
 if (( JOBS < 1 )); then JOBS=1; fi
-
-# Live unit-pool slots (GATE-SLOTS-6 a): auto-sized jobs (the adaptive default, or worker-gate's KOVO_FAST_TEST_JOBS_AUTO
-# plan) are the pool's ceiling, and runUnitPool re-sizes before every unit start from this node's free cores right now
-# (run-fast-tests.mjs createLiveSlotSizer over scripts/lib/dynamic-test-slots.mts), so concurrent gates and coding
-# workers on one host share the cores their live load leaves free instead of a start-time split. Explicit --jobs /
-# KOVO_FAST_TEST_JOBS / KOVO_TEST_CONCURRENCY are operator budgets and are never re-sized.
-JOBS_LIVE=false
 JOBS_NOTE="fixed (explicit jobs)"
-if [[ -z "$JOBS_OVERRIDE" && -z "${KOVO_TEST_CONCURRENCY:-}" ]] \
-  && [[ -z "${KOVO_FAST_TEST_JOBS:-}" || "${KOVO_FAST_TEST_JOBS_AUTO:-0}" == "1" ]]; then
-  JOBS_LIVE=true
-  JOBS_NOTE="live: <= ${JOBS}, re-sized from free cores before every unit start"
-fi
+[[ "$JOBS_LIVE" == false ]] || JOBS_NOTE="live: <= ${JOBS}, re-sized from free cores before every unit start"
 if (( PRINT_JOBS == 1 )); then
   printf '{"jobs":%s,"live":%s,"note":"%s"}\n' "$JOBS" "$JOBS_LIVE" "$JOBS_NOTE"
   exit 0
@@ -1046,6 +1043,13 @@ const contendedMod = existsSync(CONTENDED_HELPER_PATH) ? await import(pathToFile
 // lib/fast-test-hang-classifier.mts classifyFileRun: the one wall-cap verdict (TEST_TIMEOUT / OPEN_HANDLE_HANG) of both runners.
 const { classifyFileRun } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-hang-classifier.mts')).href)
 const testSlots = flakeMod && (orderedRunFiles.length > 0 || filesStreamToken) ? flakeMod.createHostTestSlotPool(process.env) : null
+const effectiveJobs = filesStreamToken || orderedRunFiles.length > 0
+  ? Math.min(uiMode === 'only' ? uiJobs : jobs, filesStreamToken ? Infinity : orderedRunFiles.length)
+  : 1
+// Created before planning and the bundle build, so its first CPU window has usually closed when the pool starts.
+const liveSlots = flakeMod
+  ? flakeMod.createLiveSlotSizer({ ceiling: effectiveJobs, live: process.env.FAST_TEST_JOBS_LIVE === 'true' })
+  : () => effectiveJobs
 // Warm forked runner pool (lib/fast-test-worker-pool.mts): the ONE default executor for every file whose static
 // mutations the driver contains per file (warmEligibility). KOVO_WARM_POOL=0 runs every file isolated (isolated
 // reference comparison only); --update-timings-seed always records isolated walls.
@@ -1236,17 +1240,12 @@ const qBanner = quarantinePath
   ? `, ${totalQuarantinedCases}/${maxQuarantinedCases} quarantined cases in ${quarantinedFileCount} files`
   : ''
 const shardBanner = shardActive ? `shard ${shardIndex}/${shardTotal}: ${selectedRunFiles.length}/` : ''
-const effectiveJobs = filesStreamToken || orderedRunFiles.length > 0
-  ? Math.min(uiMode === 'only' ? uiJobs : jobs, filesStreamToken ? Infinity : orderedRunFiles.length)
-  : 1
 const uiSelectedCount = orderedRunFiles.filter(f => isUiTierFile(f)).length
 // KOVO_TEST_ORDER_SEED rotates the order of equal-priority units (and so which files share a warm process).
 const orderSeed = (process.env.KOVO_TEST_ORDER_SEED || '').trim() || null
 const poolSchedule = {
   ceiling: effectiveJobs,
-  liveSlots: flakeMod
-    ? flakeMod.createLiveSlotSizer({ ceiling: effectiveJobs, live: process.env.FAST_TEST_JOBS_LIVE === 'true' })
-    : () => effectiveJobs,
+  liveSlots,
   orderSeed,
 }
 if (!jsonOut) {
