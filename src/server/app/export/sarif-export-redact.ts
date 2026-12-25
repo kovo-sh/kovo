@@ -95,9 +95,9 @@ function scrubSarifFixes(fixes: readonly SarifFix[], policy: RedactionPolicy): S
 /**
  * SARIF / advisory structured redaction: one shared `redactExportJson` walk (strings, keys, numeric / boolean
  * literals, credential- and ZDR PII-named keys) with `fixes[]` code preserved and `undefined` members omitted.
+ * `policy` is required so no caller can silently export with ZDR off.
  */
-export function redactDeep<T>(value: T, secrets: readonly NamedSecret[], zdr = false): T {
-  const policy: RedactionPolicy = { zdr, secrets }
+export function redactDeep<T>(value: T, policy: RedactionPolicy): T {
   return redactExportJson(value, policy, (key, v) =>
     v === undefined
       ? 'drop'

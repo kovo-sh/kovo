@@ -117,5 +117,5 @@ export function buildCompositeCodeFlows(
     })
   }
 
-  return redactDeep(codeFlows, secrets, zdr)
+  return redactDeep(codeFlows, { zdr, secrets })
 }

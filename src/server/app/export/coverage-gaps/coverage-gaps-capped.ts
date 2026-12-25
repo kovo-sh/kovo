@@ -1,14 +1,9 @@
 /**
- * Scrub / route-normalization / gap-bucket primitives every `coverage-gaps.ts` classifier shares.
+ * Route-normalization / gap-bucket primitives every `coverage-gaps.ts` classifier shares.
  */
 import { operationRoutePattern } from './coverage-gaps-operation.ts'
-import { redact, redactZdr } from '../../../redact.ts'
-import type { NamedSecret } from '../../../redact.ts'
+import { redactExportText, type RedactionPolicy } from '../../../redact.ts'
 import type { CoverageGapEntry, CoverageGapKind } from './coverage-gaps.ts'
-
-export function scrub(text: string, secrets: readonly NamedSecret[], zdr: boolean): string {
-  return zdr ? redactZdr(text, secrets) : redact(text, secrets)
-}
 
 export function normalizeMethodAndRoute(
   rawMethod: unknown,
@@ -63,7 +58,7 @@ export interface GapBuckets {
 }
 
 /** The single bucket builder behind every coverage-gap classifier (scrubbed reasons, every citation). */
-export function createGapBuckets(secrets: readonly NamedSecret[], zdr: boolean): GapBuckets {
+export function createGapBuckets(policy: RedactionPolicy): GapBuckets {
   const byKey = new Map<string, GapBucket>()
   const note = (key: string, scope: GapScope, cite: GapCitation): void => {
     let b = byKey.get(key)
@@ -78,7 +73,7 @@ export function createGapBuckets(secrets: readonly NamedSecret[], zdr: boolean):
     }
     b.count += cite.count
     if (cite.eventId !== undefined) b.eventIds.push(cite.eventId)
-    if (cite.reason) b.reasons.add(scrub(cite.reason, secrets, zdr))
+    if (cite.reason) b.reasons.add(redactExportText(cite.reason, policy))
   }
   const emit: GapBuckets['emit'] = (kind, summary) =>
     [...byKey.values()].map(b => {
@@ -87,7 +82,7 @@ export function createGapBuckets(secrets: readonly NamedSecret[], zdr: boolean):
         kind,
         ...b.scope,
         count: b.count,
-        summary: scrub(summary(b, reasons ? `: ${reasons}` : ''), secrets, zdr),
+        summary: redactExportText(summary(b, reasons ? `: ${reasons}` : ''), policy),
         exchangeIds: [],
         eventIds: [...new Set(b.eventIds)],
       }

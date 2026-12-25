@@ -13,6 +13,7 @@ import { createPersona, newProject, newRun } from '../src/domain.ts'
 import type { ActionContext } from '../src/server/app/action-context.ts'
 import { redactDeep } from '../src/server/app/export/sarif-export-redact.ts'
 import type { SarifFix } from '../src/server/app/export/sarif-export-types.ts'
+import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/coverage-gaps.ts'
 import { reportsRpc } from '../src/server/app/rpc/reports.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RedactionUnavailableError } from '../src/server/core/result/stage-result.ts'
@@ -120,7 +121,7 @@ test('P0-1: structured SARIF redaction keeps verified fix code byte-identical an
         { fixes: [fix], properties: { apiToken: 'plain-value', note: `leak ${PERSONA_SECRET}` } },
       ],
     },
-    secrets,
+    { zdr: false, secrets },
   )
   const result = out.results[0]!
   assert.equal(result.fixes[0]!.artifactChanges[0]!.replacements[0]!.insertedContent.text, code)
@@ -150,15 +151,37 @@ test('SARIF redactDeep rides redactJsonTree: number/boolean literals and ZDR PII
       },
     ],
   }
-  const plain = redactDeep(input, secrets).results[0]!.properties
+  const plain = redactDeep(input, { zdr: false, secrets }).results[0]!.properties
   assert.equal(plain.note, '[redacted:pin]', 'an exact secret stored as a JSON number is scrubbed')
   assert.equal(plain.ok, true)
   assert.equal(plain.ssn, 'plain-id-value', 'PII-named keys are a ZDR-only class')
-  const zdr = redactDeep(input, secrets, true).results[0]!.properties
+  const zdr = redactDeep(input, { zdr: true, secrets }).results[0]!.properties
   assert.equal(zdr.note, '[redacted:pin]')
   assert.equal(zdr.ssn, '[pii:redacted]', 'ZDR scrubs PII-named keys structurally')
   assert.equal(zdr.card, '[pii:card]', 'ZDR scrubs a Luhn-valid card stored as a JSON number')
   assert.deepEqual(JSON.parse(JSON.stringify(zdr)), zdr)
+})
+
+test('coverage-gap summaries scrub signed-URL params in both modes and PII only under ZDR', t => {
+  const { store } = makeStore(t)
+  const { runId } = setupReportedRun(store, 'Assess coverage gaps', false)
+  const path = '/files/report.pdf?page=2&X-Amz-Signature=abc123def456'
+  store.event(runId, 'broker.origin_quarantined', `Stalled on ${path} for ${PII_EMAIL}`, {
+    origin: ORIGIN,
+  })
+  const secrets = [{ value: PERSONA_SECRET, placeholder: '[redacted:persona]' }]
+  store.event(runId, 'broker.persona_auth.degraded', `Rejected ${PERSONA_SECRET}`, {
+    origin: ORIGIN,
+  })
+  for (const zdr of [false, true]) {
+    const { gaps } = buildCoverageGapReport(store, runId, { zdr, secrets })
+    const host = gaps.find(g => g.kind === 'host_skipped')!.summary
+    assert.ok(host.includes('page=2&X-Amz-Signature=[redacted]'), host)
+    assert.doesNotMatch(host, /abc123def456/)
+    assert.equal(host.includes(PII_EMAIL), !zdr, 'PII scrubbing is a ZDR-only class')
+    const auth = gaps.find(g => g.kind === 'auth_failed')!.summary
+    assert.ok(auth.includes('Rejected [redacted:persona]'), auth)
+  }
 })
 
 test('P0-1: exportReportSarif content is exactly the serialized redacted log (no post-serialization pass)', t => {
