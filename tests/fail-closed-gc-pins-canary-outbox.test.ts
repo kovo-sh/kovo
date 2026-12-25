@@ -98,7 +98,7 @@ const evidenceExists = (store: Store, id: string): boolean =>
 function controller(store: Store, now: number): StorageMaintenanceController {
   return new StorageMaintenanceController({
     store,
-    ttlPolicy: { artifactTtlMs: DAY_MS },
+    ttlRetention: { kind: 'enabled', policy: { artifactTtlMs: DAY_MS } },
     orphanGraceMs: HOUR_MS,
     walCheckpointIntervalMs: 0,
     maintenanceIntervalMs: 0,

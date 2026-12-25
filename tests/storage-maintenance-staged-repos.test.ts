@@ -62,6 +62,7 @@ let repoDir = ''
 function sweep() {
   const controller = new StorageMaintenanceController({
     store: { directory: dataDir } as unknown as Store,
+    ttlRetention: { kind: 'disabled' },
     now: () => Date.now(),
     orphanGraceMs: GRACE_MS,
   })

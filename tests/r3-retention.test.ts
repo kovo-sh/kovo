@@ -2,7 +2,7 @@
 /**
  * R3-H-16 — StorageMaintenanceController / ArtifactTTL evidence-retention safety tests:
  *  1. Default `AppRuntime` and `StorageMaintenanceController` ship with exchange & artifact TTL OFF
- *     unless the operator explicitly configures `ttlPolicy` or `KOVO_EXCHANGE_TTL_DAYS` /
+ *     unless the operator explicitly configures `ttlRetention` or `KOVO_EXCHANGE_TTL_DAYS` /
  *     `KOVO_ARTIFACT_TTL_DAYS`.
  *  2. With explicit retention configured and a terminal run aged past the TTL, a full maintenance
  *     cycle leaves `exportRunReceiptBundle()` byte-for-byte identical (zero lost exchanges, FTS
@@ -26,7 +26,7 @@ import { isTerminalRunStatus, purgeExpiredArtifacts } from '../src/server/storag
 import { exportRunReceiptBundle } from '../src/server/receipt-export.ts'
 import {
   DEFAULT_MAINTENANCE_TTL_POLICY,
-  resolveStorageMaintenancePolicy,
+  resolveTtlRetention,
   StorageMaintenanceController,
 } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
@@ -158,33 +158,42 @@ test('R3-H-16: AppRuntime and StorageMaintenanceController disable automatic exc
   assert.equal(DEFAULT_MAINTENANCE_TTL_POLICY.tempFileTtlMs, 0)
   assert.equal(DEFAULT_MAINTENANCE_TTL_POLICY.preserveConfirmedEvidence, true)
 
-  // Policy resolution: empty/invalid/zero env stays OFF; positive days env enables only configured TTLs; explicit false always wins.
-  assert.equal(resolveStorageMaintenancePolicy(undefined, {}), false)
-  assert.equal(resolveStorageMaintenancePolicy(undefined, { KOVO_EXCHANGE_TTL_DAYS: '0', KOVO_ARTIFACT_TTL_DAYS: '-7' }), false)
-  assert.equal(resolveStorageMaintenancePolicy(undefined, { KOVO_EXCHANGE_TTL_DAYS: 'off', KOVO_ARTIFACT_TTL_DAYS: 'NaN' }), false)
-  assert.equal(resolveStorageMaintenancePolicy({}, {}), false)
-  assert.equal(resolveStorageMaintenancePolicy(false, { KOVO_EXCHANGE_TTL_DAYS: '7', KOVO_ARTIFACT_TTL_DAYS: '7' }), false)
+  // Policy resolution: empty/invalid/zero env stays OFF; positive days env enables only configured TTLs; explicit `disabled` always wins.
+  assert.deepEqual(resolveTtlRetention({ kind: 'from_env' }, {}), { kind: 'disabled' })
+  assert.deepEqual(
+    resolveTtlRetention({ kind: 'from_env' }, { KOVO_EXCHANGE_TTL_DAYS: '0', KOVO_ARTIFACT_TTL_DAYS: '-7' }),
+    { kind: 'disabled' },
+  )
+  assert.deepEqual(
+    resolveTtlRetention({ kind: 'from_env' }, { KOVO_EXCHANGE_TTL_DAYS: 'off', KOVO_ARTIFACT_TTL_DAYS: 'NaN' }),
+    { kind: 'disabled' },
+  )
+  assert.deepEqual(resolveTtlRetention({ kind: 'enabled', policy: {} }, {}), { kind: 'disabled' })
+  assert.deepEqual(
+    resolveTtlRetention({ kind: 'disabled' }, { KOVO_EXCHANGE_TTL_DAYS: '7', KOVO_ARTIFACT_TTL_DAYS: '7' }),
+    { kind: 'disabled' },
+  )
 
-  const envExchangeOnly = resolveStorageMaintenancePolicy(undefined, { KOVO_EXCHANGE_TTL_DAYS: '30' })
-  assert.ok(envExchangeOnly !== false)
-  assert.equal(envExchangeOnly.exchangeTtlMs, 30 * DAY_MS)
-  assert.equal(envExchangeOnly.artifactTtlMs, 0)
-  assert.equal(envExchangeOnly.preserveConfirmedEvidence, true)
+  const envExchangeOnly = resolveTtlRetention({ kind: 'from_env' }, { KOVO_EXCHANGE_TTL_DAYS: '30' })
+  assert.ok(envExchangeOnly.kind === 'enabled')
+  assert.equal(envExchangeOnly.policy.exchangeTtlMs, 30 * DAY_MS)
+  assert.equal(envExchangeOnly.policy.artifactTtlMs, 0)
+  assert.equal(envExchangeOnly.policy.preserveConfirmedEvidence, true)
 
-  const envBoth = resolveStorageMaintenancePolicy(undefined, {
+  const envBoth = resolveTtlRetention({ kind: 'from_env' }, {
     KOVO_EXCHANGE_TTL_DAYS: '21',
     KOVO_ARTIFACT_TTL_DAYS: '45',
   })
-  assert.ok(envBoth !== false)
-  assert.equal(envBoth.exchangeTtlMs, 21 * DAY_MS)
-  assert.equal(envBoth.artifactTtlMs, 45 * DAY_MS)
+  assert.ok(envBoth.kind === 'enabled')
+  assert.equal(envBoth.policy.exchangeTtlMs, 21 * DAY_MS)
+  assert.equal(envBoth.policy.artifactTtlMs, 45 * DAY_MS)
 
-  // Default AppRuntime (no retention env, no maintenance.ttlPolicy) must NOT prune aged transcripts or artifacts!
+  // Default AppRuntime (no retention env, `from_env` retention) must NOT prune aged transcripts or artifacts!
   const dir = makeTempDir(t, 'kovo-r3-default-rt-')
   const runtime = new AppRuntime({
     dataDir: dir,
     autoStartMaintenance: false,
-    maintenance: { env: {} },
+    maintenance: { ttlRetention: { kind: 'from_env' }, env: {} },
   })
   t.after(async () => {
     if (!runtime.isDisposed) await runtime.dispose()
@@ -201,7 +210,7 @@ test('R3-H-16: AppRuntime and StorageMaintenanceController disable automatic exc
   st.client.prepare('UPDATE broker_exchanges SET created_at = ? WHERE id = ?').run(now - 60 * DAY_MS, oldEx.id)
   st.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(now - 60 * DAY_MS, oldArt.id)
 
-  assert.equal(runtime.maintenance.effectiveTtlPolicy(), false, 'default AppRuntime must have TTL pruning OFF')
+  assert.deepEqual(runtime.maintenance.effectiveTtlRetention(), { kind: 'disabled' }, 'default AppRuntime must have TTL pruning OFF')
   const report = runtime.maintenance.runMaintenanceCycle({ now })
   assert.deepEqual(report.errors, [])
   assert.equal(report.ttl, null, 'default maintenance cycle must not execute TTL purge')
@@ -426,6 +435,7 @@ test('R3-H-16: exportRunReceiptBundle is byte-for-byte unchanged after full main
   const maint = new StorageMaintenanceController({
     store,
     dataDir: dir,
+    ttlRetention: { kind: 'from_env' },
     env: {
       KOVO_EXCHANGE_TTL_DAYS: '14',
       KOVO_ARTIFACT_TTL_DAYS: '14',
@@ -433,10 +443,10 @@ test('R3-H-16: exportRunReceiptBundle is byte-for-byte unchanged after full main
     orphanGraceMs: 30 * 60_000,
     now: () => now,
   })
-  const policy = maint.effectiveTtlPolicy()
-  assert.ok(policy !== false)
-  assert.equal(policy.exchangeTtlMs, 14 * DAY_MS)
-  assert.equal(policy.artifactTtlMs, 14 * DAY_MS)
+  const retention = maint.effectiveTtlRetention()
+  assert.ok(retention.kind === 'enabled')
+  assert.equal(retention.policy.exchangeTtlMs, 14 * DAY_MS)
+  assert.equal(retention.policy.artifactTtlMs, 14 * DAY_MS)
 
   const cycleReport = maint.runMaintenanceCycle({ now })
   assert.deepEqual(cycleReport.errors, [])
@@ -504,10 +514,13 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
     dataDir: dir,
     autoStartMaintenance: false,
     maintenance: {
-      ttlPolicy: {
-        exchangeTtlMs: 14 * DAY_MS,
-        artifactTtlMs: 14 * DAY_MS,
-        preserveConfirmedEvidence: true,
+      ttlRetention: {
+        kind: 'enabled',
+        policy: {
+          exchangeTtlMs: 14 * DAY_MS,
+          artifactTtlMs: 14 * DAY_MS,
+          preserveConfirmedEvidence: true,
+        },
       },
       orphanGraceMs: 30 * 60_000,
     },
