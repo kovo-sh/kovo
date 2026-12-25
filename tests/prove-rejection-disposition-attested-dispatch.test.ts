@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
+  dispositionKeyOf,
   proveDispositionOf,
   settlesOperation,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
@@ -87,7 +88,7 @@ describe('a flagless prove settles the operation the hop tap sighted', () => {
     assert.deepEqual(answered(), [REMOVE, 'POST /index.php?action=export'])
     const outcome = confirmedOf(recorded('POST', '/index.php?id=7&action=remove'), '/index.php')
     const d = proveDispositionOf({ oracle: ORACLE }, outcome)
-    assert.equal(d.operationKey, `${REMOVE} ${ORACLE}`)
+    assert.equal(dispositionKeyOf(d), `${REMOVE} ${ORACLE}`)
     assert.equal(settlesOperation(d), true)
   })
 
@@ -111,7 +112,7 @@ describe('a flagless prove settles the operation the hop tap sighted', () => {
         },
       },
     )
-    assert.equal(d.operationKey, `POST /index.php?action=remove ${ORACLE}`)
+    assert.equal(dispositionKeyOf(d), `POST /index.php?action=remove ${ORACLE}`)
   })
 
   test('a confirmed override POST settles the DELETE operation the tap sighted', () => {
@@ -126,7 +127,7 @@ describe('a flagless prove settles the operation the hop tap sighted', () => {
       assert.deepEqual(answered(), ['DELETE /api/items/:id'], JSON.stringify(req))
       const outcome = confirmedOf(recorded('POST', '/api/items/7', req), '/api/items/:id')
       const d = proveDispositionOf({ oracle: ORACLE }, outcome)
-      assert.equal(d.operationKey, `DELETE /api/items/:id ${ORACLE}`, JSON.stringify(req))
+      assert.equal(dispositionKeyOf(d), `DELETE /api/items/:id ${ORACLE}`, JSON.stringify(req))
     }
   })
 

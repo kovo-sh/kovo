@@ -53,7 +53,7 @@ const CROSS_TENANT = [persona('alice', 't-a'), persona('bob', 't-b')]
 const SAME_TENANT = [persona('alice', 't-a'), persona('carol', 't-a')]
 
 const PLANT =
-  "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint.canary({ kind: 'owner' }) } })"
+  "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } })"
 const READ_DIFF = `const { owner, outsider } = kovo.users
 await kovo.diff({
   setup: async () => (await (${PLANT}).json()).id,
@@ -170,7 +170,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
   it('maps an observed PATCH / DELETE diff onto cross_tenant_write write / delete (registry fit, never the method)', async () => {
     const patch = WRITE_DIFF.replace(
       'PROBE_INIT',
-      "{ method: 'PATCH', json: { name: kovo.mint.canary({ kind: 'mutation' }) } }",
+      "{ method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }",
     )
     const del = WRITE_DIFF.replace('PROBE_INIT', "{ method: 'DELETE' }")
     const pick = (s: ExploreAutoSettle | undefined) =>

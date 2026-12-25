@@ -658,13 +658,13 @@ const CASES = {
     script: `
       const { owner, peer } = kovo.users
       const docs = kovo.args.base + '/docs'
-      const c = [kovo.mint.canary({ kind: 'owner' }), kovo.mint.canary({ kind: 'owner' })]
+      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
       const ids = []
       for (const notes of c)
         ids.push(String((await (await owner.fetch(docs, { method: 'POST', json: { notes } })).json()).id))
       kovo.bind({ params: { objectIds: ids } })
       for (const u of [owner, peer]) await u.fetch(docs)
-      const d = c.map(permutes => kovo.mint.membershipDecoy({ permutes }))
+      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
       const arms = []
       for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
         arms.push(await peer.fetch(docs, { query: { notes } }))

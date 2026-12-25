@@ -23,13 +23,18 @@ export function loadCliResumeRun(
   priorRunId: string,
 ): CliResumeRun {
   storage.run(priorRunId) // unknown run id -> throws (wrong --output-dir / typo), never a silent fresh scan
-  const snapshot = loadResumeRunOpenFrontier(storage, priorRunId)
-  if (snapshot === null) {
+  const prior = loadResumeRunOpenFrontier(storage, priorRunId)
+  if (prior.kind === 'invalid') {
+    throw new Error(
+      `--resume-run ${priorRunId}: the run's persisted coverage summary is corrupt (${prior.violation}).`,
+    )
+  }
+  if (prior.kind === 'absent') {
     throw new Error(
       `--resume-run ${priorRunId}: the run has no persisted coverage summary (no report yet, or a pre-C39 report).`,
     )
   }
-  return { priorRunId, snapshot }
+  return { priorRunId, snapshot: prior.snapshot }
 }
 
 /** Hydrate the loaded snapshot into `runId`'s durable frontier (rows already present are never overwritten). */

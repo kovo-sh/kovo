@@ -8,10 +8,7 @@
  *     (`countHostMarkers`) folds to `:id`. A value no single segment holds leaves no route (counted, never guessed).
  *   - An explore hop waits for its round (`RoutePriorIndex`), so a round's own sends never read as its `prior`.
  */
-import {
-  type CanonicalRouteTemplate,
-  normalizeRouteTemplate,
-} from '../../core/url/route-template.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
   ExplorePriorRow,
   ExplorePriorSighting,
@@ -39,9 +36,8 @@ export interface RouteHop {
   readonly fork: EgressUniverse
   /** The effective method: the verb a `POST`'s override carrier names (`effectiveMethodOf`). */
   readonly method: string
-  /** The scrubbed sent pathname (the route ledger's own normalizer keys it like every explored path). */
+  /** The scrubbed sent pathname; `normalizePathTemplate` keys it here and in the route ledger alike. */
   readonly wireRoute: string
-  readonly routeTemplate: CanonicalRouteTemplate
   /** `METHOD template[?dispatch][#protocol-op]`: the host-stamped operation, so multiplexed operations never collapse. */
   readonly opId: string
   readonly persona: string
@@ -186,18 +182,17 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     body: overrideBodyOf(req),
   })
   const dispatch = dispatchQueryOf(method, url)
-  const query = carriesHostValue(dispatch, mints) ? '' : dispatch
-  const routeTemplate = normalizeRouteTemplate(wireRoute)
   const { opId: protocolOp } = splitOperationSuffix(h.operationKeyOf(exchangeId))
-  const op = carriesHostValue(protocolOp, mints) ? null : protocolOp
+  // A dispatch query or protocol op spelling a host value is left out whole, never folded in place.
+  const hostFree = (part: string): string => (carriesHostValue(part, mints) ? '' : part)
+  const template = `${normalizePathTemplate(wireRoute)}${hostFree(dispatch)}`
   return {
     lane,
     origin: url.origin,
     fork: egressUniverseOf(req.forkDial),
     method,
     wireRoute,
-    routeTemplate,
-    opId: `${method} ${withOperationSuffix(`${routeTemplate}${query}`, op)}`,
+    opId: `${method} ${withOperationSuffix(template, hostFree(protocolOp))}`,
     persona,
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).

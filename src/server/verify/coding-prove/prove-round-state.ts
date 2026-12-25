@@ -68,6 +68,7 @@ import type { RoundSettlementIntent } from './prove-arm-plan.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
+import type { JarReplayOutcome } from './prove-jar-snapshot-replay.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
 import type {
@@ -327,8 +328,26 @@ export interface RoundState {
   readonly fork: RoundForkLedger
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
   preProbeObserve: PreProbeObserve
+  /** The tenancy re-arms the round already sent, shared by every settlement pass and universal candidate. */
+  readonly tenancyRearms: TenancyRearmLedger
   /** What the running universal settlement pass falls back to at the phase deadline (`null`: no pass is running). */
   standingSettlement: StandingSettlement | null
+}
+
+/** Every in-pass tenancy re-arm (`oracles/tenancy/rejection-armer.obligation.ts`). */
+export type TenancyRearmKind =
+  | 'third_tenant_control'
+  | 'prg_witness'
+  | 'after_read_jar'
+  | 'probe_jar'
+
+/**
+ * The round's one send per tenancy re-arm, by its (claim, probe, kind) key: the control / witness kinds only mark it
+ * (their hops are read off the transcript), a jar replay holds its outcome (it is judged in another hop's slot).
+ */
+export interface TenancyRearmLedger {
+  readonly sent: Set<string>
+  readonly jarReplays: Map<string, JarReplayOutcome>
 }
 
 /**
@@ -422,6 +441,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'dbRowSnapshots'
   | 'fork'
   | 'preProbeObserve'
+  | 'tenancyRearms'
   | 'standingSettlement'
 > => ({
   hostClock: newRoundOrderClock(),
@@ -448,6 +468,7 @@ export const newRoundExecLedgers = (): Pick<
   },
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
+  tenancyRearms: { sent: new Set(), jarReplays: new Map() },
   standingSettlement: null,
 })
 

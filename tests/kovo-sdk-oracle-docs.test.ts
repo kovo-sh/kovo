@@ -553,14 +553,11 @@ describe('kovo.d.ts structure', () => {
     assert.ok(members.length > 0)
   })
 
-  it('declares generic kovo.mint signatures and flat oracle / role unions (no per-kind overloads or catalogs)', () => {
+  it('declares one generic kovo.mint signature and flat oracle / role unions (no per-kind overloads or catalogs)', () => {
     const dts = renderKovoSdkDts()
     assert.equal(dts.match(/^\s*\(kind: "/gm), null, 'per-kind kovo.mint overloads are back')
-    // One generic signature per opts arity: a required-opts kind called without opts stays a TS2769 overload miss.
-    assert.equal(
-      dts.match(/^ {2}<K extends [^>]*KovoMintOptsRequired>*\(kind: K, opts/gm)?.length,
-      2,
-    )
+    // One generic signature: an unknown option key or a missing required bag is its own diagnostic, no overload miss.
+    assert.equal(dts.match(/^ {2}<K extends KovoMintKind>\($/gm)?.length, 1)
     for (const retired of ['KovoOracleCatalog', 'KovoExchangeRoleCatalog'])
       assert.equal(dts.includes(retired), false, retired)
     assert.match(dts, /^type KovoCanonicalOracle = "/m)

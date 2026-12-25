@@ -11,6 +11,7 @@ import {
   type HttpMethod,
   type RunCoverageOpenObligation,
 } from '../../domain.ts'
+import type { CoverageSummaryRead } from '../../shared/coverage-summary.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
@@ -393,17 +394,23 @@ export const normalizeHttpMethod = (raw?: string): HttpMethod => {
   return isHttpMethod(u) ? u : 'GET'
 }
 
+/** What a prior run left to resume: its saved open obligations, or why there are none to trust. */
+export type ResumeRunFrontier =
+  | Exclude<CoverageSummaryRead, { readonly kind: 'valid' }>
+  | { readonly kind: 'loaded'; readonly snapshot: readonly RunCoverageOpenObligation[] }
+
 /**
  * C39-W0-E `--resume-run` loader: the OPEN obligations a prior run saved in its latest report
- * (`reports.body.coverageSummary.openFrontierSnapshot`). `null` when that run has no report, or its report predates C39
- * (legacy body without a summary) or carries a malformed summary; `[]` when it closed with nothing open.
+ * (`reports.body.coverageSummary.openFrontierSnapshot`). `absent` when that run has no report, or its report predates C39
+ * (legacy body without a summary); `invalid` names the integrity violation; `[]` when it closed with nothing open.
  */
 export function loadResumeRunOpenFrontier(
   storage: Pick<Store, 'db'>,
   priorRunId: string,
-): readonly RunCoverageOpenObligation[] | null {
-  const summary = latestRunCoverageSummary(storage.db, priorRunId)
-  return summary ? (summary.openFrontierSnapshot ?? []) : null
+): ResumeRunFrontier {
+  const read = latestRunCoverageSummary(storage.db, priorRunId)
+  if (read.kind !== 'valid') return read
+  return { kind: 'loaded', snapshot: read.summary.openFrontierSnapshot ?? [] }
 }
 
 /** Saved body JSON text back to a value; a redaction-dropped (`null`) or corrupt body hydrates as `null`. */

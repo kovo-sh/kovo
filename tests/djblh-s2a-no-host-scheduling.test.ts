@@ -10,6 +10,7 @@
  *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`.
  */
 import assert from 'node:assert/strict'
+import { operationKey } from './helpers/branded-seams.ts'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -198,7 +199,8 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
     })
     const disposition = {
       kind: 'not_applicable',
-      operationKey: 'GET /api/orders/:id cross_tenant_read',
+      operation: operationKey('GET /api/orders/:id'),
+      oracle: 'cross_tenant_read',
       reasonCode: 'enforced_control',
       scope: { kind: 'actor', persona: 'bob' },
     } as const

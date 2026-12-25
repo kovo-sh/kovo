@@ -154,7 +154,7 @@ describe('sandbox: frozen kovo.state and the retired kovo.matrix', () => {
       script: `return await kovo.matrix({ template: { url: '/api/x' }, owner: 'owner' })`,
     })
     assert.equal(out.ok, false)
-    assert.match(out.error?.message ?? '', /kovo\.matrix/)
+    assert.match(out.error?.message ?? '', /Property 'matrix' does not exist/)
     assert.equal(out.exchanges.length, 0)
   })
 })

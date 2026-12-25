@@ -5,6 +5,7 @@
  * `page.waitForTimeout` the cross-site page never exposes) fails every script that follows it with `script_error`.
  * Examples are fragments (`a` / `b` bound by the round), so free-name diagnostics stay out of scope here.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -21,7 +22,7 @@ test('every route doc mode example calls only kovo.d.ts-declared members', () =>
     for (const mode of spec.modes) {
       if (typeof mode.ex !== 'string') continue
       examples += 1
-      const { hardErrors, warnings } = preflightProofTypeScript(mode.ex)
+      const { hardErrors, warnings } = preflightProofTypeScript(mode.ex, 'body', UNBOUND_PERSONAS)
       for (const d of [...hardErrors, ...warnings])
         if (MISSING_MEMBER.has(d.code)) misses.push(`${oracle} ${mode.spec}: ${d.message}`)
     }
@@ -33,6 +34,8 @@ test('every route doc mode example calls only kovo.d.ts-declared members', () =>
 test('the preflight flags an undeclared cross-site page member (the guard is not vacuous)', () => {
   const { hardErrors, warnings } = preflightProofTypeScript(
     'const xs = await kovo.crossSite()\nconst page = await xs.newPage()\nawait page.waitForTimeout(500)',
+    'body',
+    UNBOUND_PERSONAS,
   )
   assert.ok([...hardErrors, ...warnings].some(d => MISSING_MEMBER.has(d.code)))
 })

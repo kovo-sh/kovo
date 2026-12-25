@@ -8,7 +8,11 @@
 
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
-import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
+import type {
+  AuthenticateResult,
+  CredentialAuthRequest,
+  PersonaAuthStrategyDeps,
+} from './persona-auth-types.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -63,7 +67,6 @@ import {
   type LoginFieldSelector,
   type StepWait,
 } from './sign-in-fields.ts'
-import type { CredentialAuthRequest } from './spi.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'

@@ -25,10 +25,8 @@ import {
   readRouteIRPaths,
   walkRouteIRFiles,
 } from '../src/server/discovery/route-ir/walker.ts'
-import {
-  buildSurfaceTopology,
-  bumpSurfaceTopology,
-} from '../src/server/engine/coding-swarm/seam-surface.ts'
+import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
+import { bumpSurfaceTopology } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 
 const temps: string[] = []
@@ -275,7 +273,7 @@ describe('F-09: multi-file OpenAPI', () => {
       ...MULTI,
       'broken.json': spec({ '/gone': { $ref: 'gone.json' } }),
     })
-    const topology = buildSurfaceTopology(root)
+    const topology = buildSurfaceTopology(root, null)
     assert.deepEqual(opsOf(topology.openapiRoutes), ['DELETE /users/:id', 'POST /orders'])
     const counters: Record<string, number> = {}
     bumpSurfaceTopology((name, delta = 1) => {

@@ -10,7 +10,8 @@
  *   3. Surface tail (`finalizePhase0DiscoverySurface`): operation ledger + declared RouteGuardIR folded into `endpoints`
  *      BEFORE `phase0CompletedAt` is set. An aborted run never marks Phase 0 complete, so a resume re-runs it.
  *   4. Active-discovery hand-off (`Phase0ReconResult.activeDiscovery`): non-excluded origins, static row count, pre-pass
- *      requests used and the same-origin root-redirect landing paths (mount-prefix evidence). Phase-0 stays passive (one root probe per live origin); the runtime declared-spec projection
+ *      requests used, the same-origin root-redirect landing paths (mount-prefix evidence) and the root's
+ *      `Link: rel="service-desc"` targets. Phase-0 stays passive (one root probe per live origin); the runtime declared-spec projection
  *      (`runRuntimeDeclaredSpecDiscovery`) consumes the hand-off only after Phase-0 completes.
  *
  * Navigation, ID resolution, parameter discovery and payload synthesis belong to the agent (`kovo.get`, `kovo.browser`,
@@ -107,6 +108,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   /** Proven negatives only (`transport_dead`, `broker_denied`); an origin without one stays in the hand-off. */
   const excludedOrigins = new Set<string>()
   const observedPathsByOrigin = new Map<string, readonly MountPrefixEvidence[]>()
+  const rootServiceDescPathsByOrigin = new Map<string, readonly string[]>()
   if (params.tier > 0) {
     const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
     let hostsDone = 0
@@ -114,6 +116,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       const outcome = await probeOriginLiveness(params, origin, ledger, timeoutMs)
       hostsDone += 1
       observedPathsByOrigin.set(origin, outcome.rootRedirectPaths.map(path => ({ kind: 'root_redirect', path })))
+      rootServiceDescPathsByOrigin.set(origin, outcome.rootServiceDescPaths)
       if (outcome.kind === 'stopped') {
         const { reason } = outcome
         stops.push({ origin, reason })
@@ -148,7 +151,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     // The snapshot walk outcome (file-budget deferral, enumeration cap, cause-coded unreadable subtrees), never silent.
     staticWorkspace: staticSnapshot ? staticSnapshot.walkStats : null,
   })
-  // static rows per TARGET origin: a reference attached to a foreign (IdP / API) origin never gates a target's probe
+  // static rows per TARGET origin (coverage telemetry): a reference attached to a foreign (IdP / API) origin counts for none
   const handoff = (repoSpecRowsByOrigin: Readonly<Record<string, number>>) => ({
     // Tier 0 sends no live request, so it hands off no origin.
     liveOrigins: params.tier > 0 ? origins.filter(o => !excludedOrigins.has(o)) : [],
@@ -156,6 +159,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       [o, (declared.endpointsByOrigin[o] ?? 0) + (repoSpecRowsByOrigin[o] ?? 0)])),
     prepassRequestsUsed: ledger.requestsUsed,
     observedPathsByOrigin: Object.fromEntries(observedPathsByOrigin),
+    rootServiceDescPathsByOrigin: Object.fromEntries(rootServiceDescPathsByOrigin),
   })
   if (signal.aborted) return { skippedDeadHosts, activeDiscovery: handoff({}) }
   const surface = finalizePhase0DiscoverySurface({

@@ -23,6 +23,7 @@
  * kernel runs (`sandbox_api_misuse` / the fork refusals). Selection and custody only: the untouched kernels judge the
  * round.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { withSyncTwinMode, type SyncTwinMode } from './prove-actor-surface.ts'
 import { hostRaceBracket, type HostRaceBracket, type RaceReadPort } from './prove-race-probe.ts'
@@ -50,7 +51,10 @@ export const KOVO_PROVE_TWINS_USAGE =
   " | kovo.prove({ twins: 'prerequisite', setup, before, control: s => terminal(s), probe: s => omission(s), " +
   'prerequisite: s => approve(s), after })'
 
-const misuse = (problem: string, code = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>
+const misuse = (
+  problem: string,
+  code: ProveSandboxMisuseCode = 'sandbox_api_misuse',
+): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.prove twins: ${problem}`, KOVO_PROVE_TWINS_USAGE, code)
 
 /** The phases of a twins call, each a script thunk (validated by {@link twinProveOptionsOf}). */

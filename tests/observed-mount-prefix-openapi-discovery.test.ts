@@ -140,6 +140,7 @@ async function discover(
       staticRowsByOrigin: {},
       prepassRequestsUsed: 0,
       observedPathsByOrigin: { [ORIGIN]: observed },
+      rootServiceDescPathsByOrigin: {},
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)
@@ -166,11 +167,9 @@ describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
     assert.equal(summary.specs[0]!.path, '/app-ctx/v3/api-docs/main')
     assert.equal(summary.specs[0]!.endpoints, 1)
     assert.deepEqual(endpoints, ['GET /app-ctx/api/v1/items/:id'])
-    assert.equal(probed.at(-1), '/app-ctx/v3/api-docs/main', 'stops at the first structural spec')
-    assert.ok(
-      !probed.includes('/openapi.json'),
-      'the declared service-desc link is followed at once, before the root location guesses',
-    )
+    const linkedAt = probed.indexOf('/app-ctx/v3/api-docs/main')
+    assert.equal(probed[linkedAt - 1], '/app-ctx/api-docs', 'the declared link is followed at once')
+    assert.ok(linkedAt < probed.indexOf('/openapi.json'), 'the root locations are still read after')
     assert.equal(new Set(probed).size, probed.length, 'each location is fetched once')
   })
 
@@ -196,7 +195,7 @@ describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
     assert.equal(summary.specs[0]!.path, '/app-ctx/v3/api-docs/public')
     assert.deepEqual(endpoints, ['GET /app-ctx/api/v1/items/:id'])
     const stubAt = probed.indexOf('/app-ctx/v3/api-docs')
-    assert.deepEqual(probed.slice(stubAt), [
+    assert.deepEqual(probed.slice(stubAt, stubAt + 3), [
       '/app-ctx/v3/api-docs',
       '/app-ctx/v3/api-docs/swagger-config',
       '/app-ctx/v3/api-docs/public',
@@ -331,6 +330,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       '/app-ctx/v3/api-docs',
       '/app-ctx/v3/api-docs/swagger-config',
       '/app-ctx/v3/api-docs/public',
+      '/openapi.json',
     ])
   })
 

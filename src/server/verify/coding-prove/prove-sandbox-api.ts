@@ -12,6 +12,7 @@ import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
+import { type FetchRedirectMode, normalizeFetchInit } from './prove-fetch-init.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import {
@@ -43,11 +44,11 @@ export {
 
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
-  "multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, csrf?: 'omit', followRedirects?"
+  'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
+  "skipOrigin?, csrf?: 'omit', redirect?: 'manual' | 'error' | 'follow'"
 const KOVO_HTTP_USAGE =
-  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, METHOD, url, options?) | ` +
-  'kovo.http(persona, { url (or path), ... }) | ' +
-  'kovo.http({ persona, url, ... })'
+  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | ` +
+  'kovo.http(persona, { url, ... }) | kovo.http({ persona, url, ... }); persona = a persona id or a KovoUser'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
@@ -69,8 +70,8 @@ export interface ProveHttpRequest extends ProveWireBody {
 interface NormalizedProveHttpCall {
   readonly persona: string
   readonly req: ProveHttpRequest
-  /** The caller's explore-only redirect request (the host decides whether it is allowed). */
-  readonly followRedirects: boolean
+  /** The Fetch redirect mode (`'follow'` is explore-only: the host decides whether it is allowed). */
+  readonly redirect: FetchRedirectMode
 }
 
 /** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
@@ -87,7 +88,7 @@ const KOVO_HTTP_OPTIONS = {
   multipart: true,
   skipOrigin: true,
   csrf: true,
-  followRedirects: true,
+  redirect: true,
 }
 export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
 
@@ -158,9 +159,8 @@ function normalizeBody(
 
 /** `'METHOD /path'` url-string sugar folded with optional 3rd-argument options; the url is passed exactly once. */
 function urlStringRequest(url: string, options: Record<string, unknown>): Record<string, unknown> {
-  if ('url' in options || 'path' in options) {
-    throw misuse('pass the url once: as the 2nd argument, not also as options.url / options.path')
-  }
+  if ('url' in options)
+    throw misuse('pass the url once: as the 2nd argument, not also as options.url')
   const { method, url: target } = parseMethodAndUrl(url) ?? { method: null, url }
   if (method === null) return { ...options, url }
   if (isSet(options, 'method') && String(options['method']).toUpperCase() !== method) {
@@ -171,26 +171,8 @@ function urlStringRequest(url: string, options: Record<string, unknown>): Record
   return { ...options, url: target, method }
 }
 
-/** `(persona, METHOD, url, options?)`: a bare method token 2nd, a verb-free url 3rd (a method given twice is misuse). */
-function methodUrlRequest(args: readonly unknown[]): Record<string, unknown> {
-  const [, method, url, options = {}] = args
-  if (
-    typeof method !== 'string' ||
-    parseMethodAndUrl(`${method} /`)?.url !== '/' ||
-    parseMethodAndUrl(String(url))
-  )
-    throw misuse('expected (persona, METHOD, url, options?) with a bare method and a verb-free url')
-  if (!isPlainObject(options)) throw misuse('the 4th argument must be an options object')
-  return urlStringRequest(`${method} ${String(url)}`, options)
-}
-
-/** `{ path }` is the request-object alias of `{ url }` (one of the two, never both). */
-function urlFromPathAlias(raw: Record<string, unknown>): Record<string, unknown> {
-  if (!('path' in raw)) return raw
-  if ('url' in raw) throw misuse('pass the url once: "url" or its alias "path", not both')
-  const { path, ...rest } = raw
-  return { ...rest, url: path }
-}
+/** `KovoPersonaRef` (already snapshotted): a `KovoUser` names its persona by its own `id`; an id passes as-is. */
+const personaIdOf = (ref: unknown): unknown => (isPlainObject(ref) ? ref['id'] : ref)
 
 /** Resolve the accepted call shapes into `(persona, request object)`; anything else is a usage misuse. */
 function requestShapeOf(args: readonly unknown[]): {
@@ -198,30 +180,33 @@ function requestShapeOf(args: readonly unknown[]): {
   readonly raw: Record<string, unknown>
 } {
   const [first, second, third] = args
-  if (args.length > 4) throw misuse(`expected at most 4 arguments, got ${args.length}`)
-  if (typeof first === 'string') {
-    if (typeof third === 'string') return { persona: first, raw: methodUrlRequest(args) }
-    if (args.length === 4) throw misuse('a 4th argument needs (persona, METHOD, url, options)')
+  const persona = args.length > 1 ? personaIdOf(first) : first
+  if (typeof persona === 'string') {
+    if (typeof second === 'string' && typeof third === 'string')
+      throw misuse(
+        "the method goes in the url string ('POST /path') or in the init ({ method: 'POST' })",
+      )
+    if (args.length > 3) throw misuse(`expected at most 3 arguments, got ${args.length}`)
     if (args.length === 3) {
       if (typeof second !== 'string') throw misuse('a 3rd options argument needs a url string 2nd')
       if (!isPlainObject(third)) throw misuse('the 3rd argument must be an options object')
-      return { persona: first, raw: urlStringRequest(second, third) }
+      return { persona, raw: urlStringRequest(second, third) }
     }
-    if (typeof second === 'string') return { persona: first, raw: urlStringRequest(second, {}) }
-    if (isPlainObject(second)) return { persona: first, raw: second }
+    if (typeof second === 'string') return { persona, raw: urlStringRequest(second, {}) }
+    if (isPlainObject(second)) return { persona, raw: second }
     throw misuse('second argument must be a url string or a request object')
   }
   if (isPlainObject(first) && args.length <= 1) {
-    const { persona, ...raw } = first
-    return { persona, raw }
+    const { persona: ref, ...raw } = first
+    return { persona: personaIdOf(ref), raw }
   }
   throw misuse(
     'expected (persona, url, options?), (persona, req), or a single request object with persona',
   )
 }
 
-/** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, METHOD,
- *  url, init?)`, `(persona, urlOrReq)`, `({ persona, url, ... })`. Unknown keys, conflicting carriers, 5+ args: misuse. */
+/** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`;
+ *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
   return normalizeHttpArgs(args)
 }
@@ -236,9 +221,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   if (typeof persona !== 'string' || persona.trim().length === 0) {
     throw misuse('persona must be a non-empty string')
   }
-  const raw = urlFromPathAlias(shaped)
-  if (Object.hasOwn(raw, 'role'))
-    throw misuse('no role option: slots are kovo.diff arms or kovo.bind({ <slot>: res })')
+  const raw = normalizeFetchInit(shaped, misuse)
   const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
   if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']
@@ -271,10 +254,9 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   applyCookies(headers, raw['cookies'])
   const { body, wire } = normalizeBody(raw, headers)
   const method = optionalString(raw, 'method')
-  for (const key of ['skipOrigin', 'followRedirects']) {
-    if (isSet(raw, key) && typeof raw[key] !== 'boolean') throw misuse(`"${key}" must be a boolean`)
-  }
   const skipOrigin = raw['skipOrigin']
+  if (isSet(raw, 'skipOrigin') && typeof skipOrigin !== 'boolean')
+    throw misuse('"skipOrigin" must be a boolean')
   const csrf = raw['csrf']
   if (isSet(raw, 'csrf') && csrf !== 'auto' && csrf !== 'omit')
     throw misuse("\"csrf\" must be 'auto' or 'omit'")
@@ -288,7 +270,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   }
   return {
     persona,
-    followRedirects: raw['followRedirects'] === true,
+    redirect: raw.redirect,
     req: {
       url,
       headers,

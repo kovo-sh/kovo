@@ -60,7 +60,7 @@ export interface LayerMap {
   readonly maxFlatServerFiles: number
 }
 
-export const REQUIRED_SEAMS = ['auth', 'discovery', 'verification', 'sandbox', 'provider'] as const
+export const REQUIRED_SEAMS = ['discovery', 'verification', 'sandbox', 'provider'] as const
 export const DEFAULT_LAYER_MAP = 'scripts/layer-map.json'
 
 // ---------------------------------------------------------------------------------------------

@@ -3,16 +3,16 @@
  * turn sources (`agentic` and `--no-llm` see the identical surface; `tests/mode-parity-run-session.test.ts`).
  *
  * Every workspace unit of the mounted repo(s) stays in scope (the host never guesses which sub-app an origin deploys).
- *   1. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once;
- *   2. declared GraphQL SDL operations (the repo's `.graphql` / `.gql` documents), walked once;
+ *   1. declared-spec route IR (the repo's OpenAPI / Swagger documents);
+ *   2. declared GraphQL SDL operations, from the file list of the same walk (`discovery/surface-topology.ts`);
  *   3. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Source reading (routes, guards, tenancy) is the LLM's job (bash over the warm repo plane).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
  * an empty slice; a stage the run's deadline or abort overtook degrades (`aborted`) before it starts. Telemetry is
- * counts only (no routes, files, or source). `reposIndexed` counts the mounted repos the session's bounded walks
- * actually reached (route IR or SDL walk).
+ * counts only (no routes, files, or source). `reposIndexed` counts the mounted repos whose declared
+ * documents (route IR or SDL) the session actually read.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import {
@@ -21,15 +21,14 @@ import {
   reportDegradedStages,
   type StageResult,
 } from '../core/result/stage-result.ts'
-import { buildRepoSourceIndex } from '../discovery/repo-walk.ts'
-import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
+import { readSdlDocuments } from '../discovery/providers/phase0/static-routes.ts'
+import { buildSurfaceTopology, type SurfaceTopology } from '../discovery/surface-topology.ts'
 import {
   parseGraphqlSdlOperations,
   type GraphqlSdlOperation,
 } from '../discovery/route-ir/graphql-sdl.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
-import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 import {
   readLabProvisioning,
   type LabProvisioningMetadata,
@@ -72,36 +71,35 @@ function gatedAttempt(signal: AbortSignal, deadlineMs: number) {
     })
 }
 
-/** GraphQL SDL document extensions: the declared wire schema, read verbatim (never code-first source heuristics). */
-const SDL_EXTS: Readonly<Record<string, true>> = { '.graphql': true, '.gql': true }
-
-/** The repo's declared GraphQL SDL operations: one bounded walk, truncation reported (never silent). */
-function declaredSdlOperations(repoDir: string): {
+/** The repo's declared GraphQL SDL operations over the surface walk's file list, truncation reported (never silent). */
+function declaredSdlOperations(
+  repoDir: string,
+  { digest }: SurfaceTopology,
+): {
   readonly operations: readonly GraphqlSdlOperation[]
   readonly walkedRels: readonly string[]
   readonly truncated: boolean
 } {
-  const index = buildRepoSourceIndex(repoDir, resolveDataAccessObligationScanBudgets({}), {
-    exts: new Set(Object.keys(SDL_EXTS)),
-  })
+  const { documents, unread } = readSdlDocuments(repoDir, digest)
   return {
-    operations: index.files.flatMap(f => parseGraphqlSdlOperations(f.text, f.rel)),
-    walkedRels: index.files.map(f => f.rel),
-    truncated: index.truncated || index.oversizeSkipped > 0,
+    operations: documents.flatMap(d => parseGraphqlSdlOperations(d.code, d.rel)),
+    walkedRels: documents.map(d => d.rel),
+    truncated: digest.telemetry.truncated > 0 || unread > 0,
   }
 }
 
 /** The repo-derived part of the static pass (route IR, declared SDL), memoizable by content. */
 function analyzeRepoStatics(repoDir: string, deadlineMs: number, signal: AbortSignal) {
   const attempt = gatedAttempt(signal, deadlineMs)
+  let walked: SurfaceTopology | null = null
+  // Both stages read one walk; a stage whose predecessor failed to build it tries again and reports its own cause.
+  const topology = (): SurfaceTopology => (walked ??= buildSurfaceTopology(repoDir, signal))
   const routeIrStage = degradeTo(
-    attempt('session.route_ir', () =>
-      extractDeclaredRouteIR({ source: { kind: 'root', root: repoDir }, signal }),
-    ),
+    attempt('session.route_ir', () => topology().openapiRoutes),
     null,
   )
   const sdlStage = degradeTo(
-    attempt('session.graphql_sdl', () => declaredSdlOperations(repoDir)),
+    attempt('session.graphql_sdl', () => declaredSdlOperations(repoDir, topology())),
     null,
   )
   return { routeIrStage, sdlStage }
@@ -132,7 +130,8 @@ export function buildSessionStaticSurface(
   if (memo.outcome.kind !== 'off')
     event('session.static_surface.memo', 'session static pass memo consulted', memo.outcome)
   const { routeIrStage, sdlStage } = memo.value
-  const routeIr = routeIrStage.value?.records ?? []
+  // The walk may be shared with other readers (`buildSurfaceTopology`): the session owns a copy of the list.
+  const routeIr = [...(routeIrStage.value?.records ?? [])]
   reportDegradedStages([routeIrStage, sdlStage], (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )

@@ -27,9 +27,9 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
-  type RootFrontierLead,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import type { RootFrontierLead } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'

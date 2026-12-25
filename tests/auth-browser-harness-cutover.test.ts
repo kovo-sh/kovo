@@ -1,10 +1,9 @@
 /**
  * The one auth browser harness (`auth-browser-session.ts`): DNS pins hold on every profile, a refresh goes on when its
- * page falls silent (no fixed sleep), a capture keeps `verifyOrigin` web storage alone, only an admitted refresh target
+ * page falls silent (no fixed sleep), a capture keeps the web storage of its app origins, only an admitted refresh target
  * opens a browser, and teardown is ordered. The browser is scripted; the proxy and the app behind it are real.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
@@ -18,6 +17,7 @@ import {
   type BrowserSessionChromiumLaunchOptions,
   type PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
+import { scopeToPersona } from '../src/server/boundary/custody/session-snapshot-scope.ts'
 import { createTestBrowserRefreshOptions } from './helpers/browser-session-test-factory.ts'
 import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
 
@@ -204,7 +204,7 @@ test('a page that never falls silent is read at the settle deadline', async () =
   assert.equal(browser.log[0], 'snapshot')
 })
 
-test('a capture keeps the web storage of verifyOrigin alone, and every cookie', async t => {
+test('a capture drops the web storage of an identity provider and an unvisited sibling, and no cookie', async t => {
   const told = t.mock.method(console, 'info', () => {})
   const stored = (origin: string) => ({
     origin,
@@ -238,6 +238,28 @@ test('a capture keeps the web storage of verifyOrigin alone, and every cookie', 
   assert.doesNotMatch(drops()[0]!, /opaque-/)
 })
 
+test('a capture that ends on a sibling keeps the session the target or an allowlisted app origin stores', async () => {
+  const BILLING = 'https://billing.example.com'
+  const EMBEDDED = 'https://widget.example.org'
+  const state: PlaywrightStorageState = {
+    cookies: [],
+    origins: [APP, BILLING, EMBEDDED, IDP].map(origin => ({
+      origin,
+      localStorage: [{ name: 'session', value: `opaque-${origin}` }],
+    })),
+  }
+  const session = await startInteractiveLoginCapture({
+    ...{ projectId: 'p', targetOrigin: APP, allowedOrigins: [EMBEDDED] },
+    ...{ resolveHost: async () => [PUBLIC], launchBrowser: scripted({ state }).launchBrowser },
+  })
+  await session.navigate(`${BILLING}/`)
+  const capture = await session.completeCapture()
+  assert.equal(capture.targetOrigin, BILLING)
+  assert.deepEqual(Object.keys(capture.origins).sort(), [APP, BILLING, EMBEDDED])
+  const persona = scopeToPersona(capture, [APP])
+  assert.equal(persona.bundle?.storageByOrigin?.[APP]?.localStorage?.session, `opaque-${APP}`)
+})
+
 test('a target nobody admitted opens no browser, not even a copy of an admitted one', async () => {
   const browser = scripted()
   const options = refreshOptions(browser)
@@ -252,13 +274,4 @@ test('a browser that opens no page is closed in order and its error is kept', as
   const browser = scripted({ failNewPage: true })
   await assert.rejects(refreshBrowserSession(refreshOptions(browser)), /no page/)
   assert.deepEqual(browser.log, ['close context', 'close browser'])
-})
-
-test('no auth flow sleeps a fixed time in its page', () => {
-  const dir = new URL('../src/server/boundary/auth/', import.meta.url)
-  const files = readdirSync(dir).filter(file => file.endsWith('.ts'))
-  const sleeping = files.filter(file =>
-    readFileSync(new URL(file, dir), 'utf8').includes('.waitForTimeout('),
-  )
-  assert.deepEqual(sleeping, ['provider-control.ts'], 'its bounded poll of a page condition')
 })

@@ -56,12 +56,19 @@ export type ProveDispositionScope =
 
 export interface ProveDisposition {
   readonly kind: ProveDispositionKind
-  /** `METHOD /path/template oracle`; `null` when the prove named no method-exact operation. */
-  readonly operationKey: string | null
+  /** The settled `METHOD /path/template[?dispatch][#protocol-op]`; `null` when the prove named no method-exact one. */
+  readonly operation: CanonicalOperationKey | null
+  /** The oracle the verdict settled through (`settledOracleOf`). */
+  readonly oracle: string
   /** The machine reason the verdict recorded (`classifyProveSettlement`), `null` when none. */
   readonly reasonCode: string | null
   readonly scope: ProveDispositionScope
 }
+
+/** The `METHOD /path/template oracle` label the JSON surfaces print (`null`: no operation); hosts read the fields. */
+export const dispositionKeyOf = (
+  d: Pick<ProveDisposition, 'operation' | 'oracle'>,
+): string | null => (d.operation === null ? null : `${d.operation} ${d.oracle}`)
 
 /** Whether a disposition settles its operation for every persona (`confirmed`, or an operation-wide `not_applicable`). */
 export function settlesOperation(d: ProveDisposition): boolean {
@@ -211,8 +218,7 @@ export function proveDispositionOf(
   const settlement = classifyProveSettlement(outcome)
   const operation = settledOperationOf(input, outcome)
   // A universal proof keys under the oracle its set settlement confirmed through, never the `universal` placeholder.
-  const operationKey =
-    operation === null ? null : `${operation} ${settledOracleOf(input.oracle, outcome)}`
+  const oracle = settledOracleOf(input.oracle, outcome)
   const noRound = reachedNoProveRound(outcome)
   const timeline = outcome.timeline ?? []
   const refusedActors = refusedActorsOf(operation, timeline)
@@ -247,5 +253,5 @@ export function proveDispositionOf(
       ? { kind: 'actor', persona: probingActorOf(outcome) }
       : { kind: 'operation' }
   })()
-  return { kind, operationKey, reasonCode: settlement.reasonCode, scope }
+  return { kind, operation, oracle, reasonCode: settlement.reasonCode, scope }
 }

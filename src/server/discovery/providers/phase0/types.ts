@@ -70,7 +70,7 @@ export interface Phase0ActiveDiscoveryHandoff {
   readonly liveOrigins: readonly string[]
   /**
    * Rows the static surface produced (project specs + repo SDL + repo declared-spec RouteGuardIR) on each target
-   * origin. The runtime spec probe is gated per live origin on this count, never on a run-global total.
+   * origin. Coverage telemetry only: static rows never suppress an origin's runtime spec probe.
    */
   readonly staticRowsByOrigin: Readonly<Record<string, number>>
   readonly prepassRequestsUsed: number
@@ -79,6 +79,8 @@ export interface Phase0ActiveDiscoveryHandoff {
    * (`root_redirect`); the planner adds attested persona auth pathnames and live wire paths before active discovery.
    */
   readonly observedPathsByOrigin: Readonly<Record<string, readonly MountPrefixEvidence[]>>
+  /** Same-origin `Link: rel="service-desc"` targets of each origin's root `GET /`: declared spec locations, walked first. */
+  readonly rootServiceDescPathsByOrigin: Readonly<Record<string, readonly string[]>>
 }
 
 export interface Phase0ReconResult {

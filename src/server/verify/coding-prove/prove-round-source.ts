@@ -40,3 +40,9 @@ function eraseTypes(wrapped: string): string {
     throw err
   }
 }
+
+/** The one expression of an explore one-liner, without its closing `;` (leading lines kept, so error lines stay true). */
+export function expressionSourceOf(script: string): string {
+  const text = script.trimEnd()
+  return text.endsWith(';') ? text.slice(0, -1) : text
+}

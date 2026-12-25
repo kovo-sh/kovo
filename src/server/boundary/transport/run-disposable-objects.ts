@@ -54,7 +54,7 @@ export interface DisposableCreateExchange {
   readonly locationHeader: string | null
   readonly responseJson: unknown
   readonly exchangeId: string
-  /** Host-minted canary values of the sending round (`kovo.mint.canary`). */
+  /** Host-minted canary values of the sending round (`victimCanary`). */
   readonly roundMints: readonly string[]
 }
 

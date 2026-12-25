@@ -14,10 +14,10 @@ import {
   PersonaAuthError,
   PersonaRateLimitedError,
   type AuthenticateResult,
+  type CredentialAuthRequest,
   type PersonaAuthStrategyDeps,
 } from './persona-auth-types.ts'
 import { UnprovenSessionHeadersError, unprovenHeadersMessage } from './session-header-settlement.ts'
-import type { CredentialAuthRequest } from './spi.ts'
 
 /** A server takes one code per time step (RFC 6238 §5.2): wait for the next one if this one's was just used. */
 async function nextTotpStep(

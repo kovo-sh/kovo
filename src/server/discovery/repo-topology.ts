@@ -16,7 +16,16 @@
  * are excluded by design, not truncation; the pruned trees are listed in `repo-tree.md`, because their name table
  * (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable repository root fails fast.
  */
-import { closeSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { extname, join } from 'node:path'
 import {
@@ -69,17 +78,82 @@ export function isTextFile(abs: string): boolean {
   }
 }
 
+/** The repository root itself cannot be listed (`code`: the fs error code). */
+export class RepoRootUnreadableError extends Error {
+  readonly code: string
+  constructor(cause: unknown) {
+    const code = (cause as NodeJS.ErrnoException | null)?.code ?? 'error'
+    super(`repo topology: repository root is not readable (${code})`, { cause })
+    this.name = 'RepoRootUnreadableError'
+    this.code = code
+  }
+}
+
+/**
+ * Inode identity of everything one walk's result depends on: each listed directory, each `.gitignore` it applied and
+ * each non-ignored file, stamped BEFORE it was read, so a write during or after the walk always breaks the seal.
+ */
+export interface RepoWalkSeal {
+  readonly paths: readonly string[]
+  readonly sha256: string
+  /** Newest inode change (epoch ms) among `paths`. */
+  readonly newestChangeMs: number
+}
+
+class WalkStamper {
+  readonly paths: string[] = []
+  private readonly repoRoot: string
+  private readonly hash = createHash('sha256')
+  private newestNs = 0n
+  constructor(repoRoot: string) {
+    this.repoRoot = repoRoot
+  }
+  /** Stamp one repo-relative path (`''` = the root, followed when it is a symlink); throws when it is gone. */
+  stamp(rel: string): void {
+    const st =
+      rel === ''
+        ? statSync(this.repoRoot, { bigint: true })
+        : lstatSync(join(this.repoRoot, rel), { bigint: true })
+    this.paths.push(rel)
+    this.hash.update(`${st.dev}:${st.ino}:${st.mode}:${st.size}:${st.mtimeNs}:${st.ctimeNs}\n`)
+    if (st.ctimeNs > this.newestNs) this.newestNs = st.ctimeNs
+  }
+  seal(): RepoWalkSeal {
+    const newestChangeMs = Number(this.newestNs / 1_000_000n)
+    return { paths: this.paths, sha256: this.hash.digest('hex'), newestChangeMs }
+  }
+}
+
+/** Whether every inode of `seal` is unchanged (stats only: no listing, no read); a missing path breaks the seal. */
+export function repoWalkSealHolds(repoRoot: string, seal: RepoWalkSeal): boolean {
+  const now = new WalkStamper(repoRoot)
+  try {
+    for (const rel of seal.paths) now.stamp(rel)
+  } catch {
+    return false // a sealed path is gone or unreachable: the caller walks again
+  }
+  return now.seal().sha256 === seal.sha256
+}
+
 /** Walk `repoRoot` and build the topology digest (pure: writes nothing). */
 export function buildRepoTopologyDigest(
   repoRoot: string,
   budget: Pick<RouteIRBudget, 'maxFiles' | 'maxDepth'> = DEFAULT_ROUTE_IR_BUDGET,
 ): RepoTopologyDigest {
+  return walkRepoTopology(repoRoot, budget).digest
+}
+
+/** {@link buildRepoTopologyDigest} plus the seal that tells a later caller whether the digest is still current. */
+export function walkRepoTopology(
+  repoRoot: string,
+  budget: Pick<RouteIRBudget, 'maxFiles' | 'maxDepth'> = DEFAULT_ROUTE_IR_BUDGET,
+): { readonly digest: RepoTopologyDigest; readonly seal: RepoWalkSeal } {
   try {
     readdirSync(repoRoot)
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? 'error'
-    throw new Error(`repo topology: repository root is not readable (${code})`, { cause: err })
+    throw new RepoRootUnreadableError(err)
   }
+  const stamper = new WalkStamper(repoRoot)
   const files: string[] = []
   const prunedDirs: string[] = []
   let truncated = 0
@@ -88,8 +162,10 @@ export function buildRepoTopologyDigest(
     let entries: Dirent[]
     let local = scopes
     try {
+      stamper.stamp(relDir)
       entries = readdirSync(abs, { withFileTypes: true })
       if (entries.some(e => e.isFile() && e.name === '.gitignore')) {
+        stamper.stamp(relDir ? `${relDir}/.gitignore` : '.gitignore')
         const rules = parseGitignore(readFileSync(join(abs, '.gitignore'), 'utf8'))
         local = [...scopes, { base: relDir, rules }]
       }
@@ -119,6 +195,7 @@ export function buildRepoTopologyDigest(
       }
       let text: boolean
       try {
+        stamper.stamp(rel)
         text = isTextFile(join(abs, entry.name))
       } catch {
         truncated += 1 // unreadable file: counted, never silently dropped
@@ -129,11 +206,12 @@ export function buildRepoTopologyDigest(
   }
   visit('', 0, [])
   const telemetry: RepoTopologyTelemetry = { files: files.length, truncated }
-  return {
+  const digest: RepoTopologyDigest = {
     repoFiles: files.map(f => `${f}\n`).join(''),
     repoTree: renderRepoTree(files, telemetry, prunedDirs),
     telemetry,
   }
+  return { digest, seal: stamper.seal() }
 }
 
 const histogram = (exts: readonly string[]): string =>

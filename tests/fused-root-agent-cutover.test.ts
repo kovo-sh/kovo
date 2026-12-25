@@ -33,8 +33,8 @@ import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
-  type SourceModulesProgress,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import type { SourceModulesProgress } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { terminalDispositionOf } from '../src/server/engine/coding-swarm/types.ts'

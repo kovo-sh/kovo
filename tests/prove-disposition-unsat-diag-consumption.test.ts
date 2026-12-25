@@ -11,7 +11,10 @@ import type {
   ProofScriptOutcome,
   ProveUnsatDiagnosticWire,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import {
+  dispositionKeyOf,
+  proveDispositionOf,
+} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 
 const op = { oracle: 'intra_tenant_rbac', opId: 'PATCH /api/items/7' }
@@ -26,13 +29,13 @@ const verdict = (o: Partial<ProofScriptOutcome>): ProofScriptOutcome => ({
 })
 
 describe('(a) the disposition forwards no second class beside kind', () => {
-  it('is exactly { kind, operationKey, reasonCode, scope } with or without a script position', () => {
+  it('is exactly { kind, operation, oracle, reasonCode, scope } with or without a script position', () => {
     const bare = proveDispositionOf(op, verdict({ reasonCode: 'no_isolated_id' }))
     const d = proveDispositionOf(
       op,
       verdict({ reasonCode: 'no_isolated_id', unsatDiagnostic: unsat() }),
     )
-    assert.deepEqual(Object.keys(d).sort(), ['kind', 'operationKey', 'reasonCode', 'scope'])
+    assert.deepEqual(Object.keys(d).sort(), ['kind', 'operation', 'oracle', 'reasonCode', 'scope'])
     assert.deepEqual(d, bare)
   })
 })
@@ -49,7 +52,7 @@ describe('(b) the script position never re-classifies the settled kind', () => {
       verdict({ reasonCode: 'not_applicable', unsatDiagnostic: unsat() }),
     )
     assert.equal(naWithGapTag.kind, 'not_applicable')
-    assert.equal(naWithGapTag.operationKey, 'PATCH /api/items/:id intra_tenant_rbac')
+    assert.equal(dispositionKeyOf(naWithGapTag), 'PATCH /api/items/:id intra_tenant_rbac')
   })
 })
 

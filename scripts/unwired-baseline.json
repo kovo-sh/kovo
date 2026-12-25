@@ -57,6 +57,7 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+    "src/server/core/url/lead-operation-key.ts::surfaceOperationOf",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
@@ -154,6 +155,12 @@
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
       "owner": "c104a-w0-c2-webauthn-mint",
       "ticket": "C104A-W1-WEBAUTHN-MINT-WIRING",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/url/lead-operation-key.ts::surfaceOperationOf",
+      "owner": "cfront-w0a-core-surface-ledger",
+      "ticket": "CFRONT-W1-SURFACE-LEDGER-WIRING",
       "expires": "2027-01-31"
     }
   ]

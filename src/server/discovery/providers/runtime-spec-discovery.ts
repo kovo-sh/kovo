@@ -1,9 +1,8 @@
 /**
  * Runtime declared-spec discovery (post-approval active discovery, Tier >= 1). Runs AFTER passive Phase-0 completes
- * (Phase-0 sends only one root liveness probe per origin) on every live origin whose static surface is empty (black-box
- * target, or a stack that builds its OpenAPI / Swagger document at runtime instead of shipping it in the repo). The gate
- * is per origin: static rows attached to another origin (a foreign IdP reference, a sibling target) never suppress it.
- * Fetch the conventional spec locations on each such origin, at the root and under every observed live mount prefix
+ * (Phase-0 sends only one root liveness probe per origin) on every live origin: static rows (a partial or stale
+ * repo document) never suppress what the origin serves. Walk the locations the root `GET /` `Link: rel="service-desc"`
+ * declares, then the conventional spec locations, at the root and under every observed live mount prefix
  * (`buildMountedSpecProbePlan`) plus the root RFC 9727 `/.well-known/api-catalog`, through the broker, follow the
  * same-origin RFC 8288 `Link: rel="service-desc"` (RFC 8631) and RFC 9264 catalog linkset targets each response names
  * (`walkMountedSpecPlan`), and feed each body through the ONE declared-spec
@@ -54,8 +53,7 @@ import type {
 
 /**
  * Conventional runtime locations of a served OpenAPI / Swagger document (framework-default spec endpoints, not app
- * routes). The first location per walk (one per observed mount prefix, else the root) that yields a spec, itself or
- * through the documents it links, wins.
+ * routes). Every location is read: a document at one never hides a document at another.
  */
 const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
   '/openapi.json': true,
@@ -288,9 +286,8 @@ function linkedPaths(fetched: FetchedSpecBody, kind: LinkedBodyKind): WalkLocati
  * projected first and, when it is no document itself, followed breadth-first through the same-origin locations it links
  * (`Link: rel="service-desc"`, a catalog's RFC 9264 linkset, an empty OpenAPI stub's `<pathname>/swagger-config` and that
  * configuration's JSON `url` / `urls[].url` / `configUrl`), down to `MAX_SPEC_DISCOVERY_HOP_DEPTH`. Every location is
- * fetched at most once (the `probed` visited set ends link cycles). The first plan location that yields a document ends
- * the walk, after every document its links name was read; the later plan locations are only guesses. A fetch `stop` ends
- * the walk at once and keeps the documents read so far. The caller's `fetch` adapter owns egress, ceilings and the
+ * fetched at most once (the `probed` visited set ends link cycles). A document at one plan location never ends the walk:
+ * the later ones may serve another API. A fetch `stop` ends the walk at once and keeps the documents read so far. The caller's `fetch` adapter owns egress, ceilings and the
  * complete-body check (a clipped body is a `skip`, never projected or followed).
  */
 export async function walkMountedSpecPlan<Hit, Stop>(
@@ -320,7 +317,6 @@ export async function walkMountedSpecPlan<Hit, Stop>(
       }
       frontier = next
     }
-    if (hits.length > 0) break
   }
   return { kind: 'walked', hits }
 }
@@ -337,8 +333,8 @@ const isPathLevelDenial = (err: BrokerDenied): boolean =>
   (err.reasonCode === EXPLICIT_DENYLIST && err.matchedRule === EXPLICIT_DENYLIST_PATH_RULE)
 
 /**
- * Probe one origin: one walk per observed mount prefix (its ancestors included), so a document under one mount never hides
- * another mount's, then the root locations when no mount served one. A location is fetched once across the walks. A
+ * Probe one origin: the locations its root `Link` header declares (the well-known API catalog read as a catalog), one walk
+ * per observed mount prefix (its ancestors included), then always the root locations. A location is fetched once across the walks. A
  * location another origin answered (a followed redirect) is no document of this one: it is projected onto the origin that
  * served it, its links are left to that origin's own walk, and this origin's walk goes on.
  */
@@ -445,18 +441,28 @@ async function probeOrigin(
     specs.push(...walked.hits)
     return walked.kind === 'stopped' ? walked.reason : null
   }
+  const declared = params.handoff.rootServiceDescPathsByOrigin[origin] ?? []
+  const plans: readonly MountedSpecProbePlan[] = [
+    {
+      directPaths: declared.filter(path => path !== API_CATALOG_WELL_KNOWN_PATH),
+      linksetPaths: declared.filter(path => path === API_CATALOG_WELL_KNOWN_PATH),
+    },
+    ...input
+      .prefixesByOrigin(origin)
+      .map(prefix => mountedOnlySpecProbePlan(expandMountPrefixAncestors([prefix]))),
+    buildMountedSpecProbePlan([]),
+  ]
   let stop: Phase0ProbeStopReason | null = null
-  for (const prefix of input.prefixesByOrigin(origin)) {
-    stop = await walk(mountedOnlySpecProbePlan(expandMountPrefixAncestors([prefix])))
+  for (const plan of plans) {
+    stop = await walk(plan)
     if (stop !== null) break
   }
-  if (stop === null && specs.length === 0) stop = await walk(buildMountedSpecProbePlan([]))
   return { specs: [...specs, ...redirected], stop, transportErrors }
 }
 
 /**
- * Post-approval entry point: project runtime-served declared specs on every live origin with zero static rows, then
- * emit `discovery.static_coverage`. Tier 0 (zero live requests) probes nothing; an origin with static rows is skipped.
+ * Post-approval entry point: project runtime-served declared specs on every live origin, then emit
+ * `discovery.static_coverage`. Tier 0 (zero live requests) probes nothing.
  * Coverage is `runtime_spec` when a served document was projected, `static` when any target origin has static rows,
  * else `none`.
  */
@@ -478,8 +484,7 @@ export async function runRuntimeDeclaredSpecDiscovery(
     prefixesByOrigin: origin =>
       inferSpecProbeMountPrefixes(handoff.observedPathsByOrigin[origin] ?? []),
   }
-  const staticRowsOn = (origin: string): number => handoff.staticRowsByOrigin[origin] ?? 0
-  const origins = params.tier > 0 ? handoff.liveOrigins.filter(o => staticRowsOn(o) === 0) : []
+  const origins = params.tier > 0 ? handoff.liveOrigins : []
   const outcomes = await mapOriginsWithConcurrency(origins, origin => probeOrigin(input, origin), {
     shouldStop: () => params.signal.aborted,
   })

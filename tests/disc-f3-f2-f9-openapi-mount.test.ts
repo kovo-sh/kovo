@@ -184,6 +184,7 @@ async function phase0(
       staticRowsByOrigin: {},
       prepassRequestsUsed: 0,
       observedPathsByOrigin: { [origin]: observed },
+      rootServiceDescPathsByOrigin: {},
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)

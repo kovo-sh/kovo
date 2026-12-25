@@ -174,7 +174,6 @@ async function signIn(page: string) {
   return await runSignInPair(
     manager.deps(),
     {
-      kind: 'credential',
       persona,
       config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/${page}` },
       email: EMAIL,

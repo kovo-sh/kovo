@@ -237,7 +237,7 @@ async function prepareHop(
   ) as ProveHttpRequest
   if (followRedirects && !state.explore) {
     throw new ProveSandboxApiMisuseError(
-      'kovo.http: followRedirects is explore-only; a proof exchange pairs one request with its own response',
+      "kovo.http: redirect: 'follow' is explore-only; a proof exchange pairs one request with its own response",
       "kovo.http(persona, { url, method }) // follow a redirect with a second kovo.http on its 'location'",
     )
   }

@@ -285,7 +285,7 @@ export interface MintedCanary {
 export type CanaryResponseBodyMode = 'secret_readback' | 'imds_json' | 'declared_reply' | 'default'
 /**
  * The body a live readback token serves: its per-token secret document, or a host-validated declared reply
- * (`kovo.mint.callback({ reply })`: exact bytes + content type, fixed at mint, never computed per request).
+ * (`kovo.mint('oobCanary', { reply })`: exact bytes + content type, fixed at mint, never computed per request).
  */
 export type ReadbackReplyBody =
   | { readonly kind: 'secret' }

@@ -9,7 +9,7 @@ it('kovo.d.ts documents exploreSendable and kovo.user persona_reserved_for_prove
   const persona = dts.slice(dts.indexOf('interface KovoPersona {'))
   const field = persona.slice(0, persona.indexOf('readonly exploreSendable: boolean'))
   assert.match(field, /kovo\.round === 0[\s\S]*persona_reserved_for_prove[\s\S]*kovo\.prove\(/)
-  const user = dts.slice(0, dts.indexOf('user: (id: KovoPersonaId) => KovoUser'))
+  const user = dts.slice(0, dts.indexOf('user: (id: KovoPersonaId | KovoUserSlot) => KovoUser'))
   assert.match(
     user.slice(user.lastIndexOf('/**')),
     /exploreSendable: false[\s\S]*persona_reserved_for_prove/,

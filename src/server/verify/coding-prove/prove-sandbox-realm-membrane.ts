@@ -285,11 +285,7 @@ function createRealmMembrane(
     } else if (typeof v === 'function') {
       const fn = wrapFn(v as (...a: unknown[]) => unknown)
       hostMethods.add(fn)
-      // A callable host namespace (`kovo.mint(kind)` + typed `kovo.mint.*`) carries its own enumerable members.
-      seen.set(v, fn)
-      const members = Object.keys(v)
-      for (const key of members) Reflect.set(fn, key, toRealm(Reflect.get(v, key)))
-      out = members.length > 0 && Object.isFrozen(v) ? Object.freeze(fn) : fn
+      out = fn
     } else if (isUint8Array(v)) {
       out = tk.newBytes(v)
     } else if (v instanceof ArrayBuffer) {
@@ -325,11 +321,14 @@ function createRealmMembrane(
         const fn = Object.getOwnPropertyDescriptor(v, sym)?.value as unknown
         if (typeof fn === 'function') Object.defineProperty(copy, sym, { value: toRealm(fn) })
       }
-      // Non-enumerable host methods (fetch-style response `headers.get` / `forEach`) cross as non-enumerable wrapped
-      // realm arrows, so key enumeration of the copy still lists only the record's data.
+      // Non-enumerable host methods (fetch-style response `headers.get` / `forEach`, a `KovoUser`'s `fetch` and its
+      // `EventSource` class) cross as non-enumerable wrapped realm values, so key enumeration of the copy still lists
+      // only the record's data.
       for (const key of Object.getOwnPropertyNames(v)) {
         const desc = Object.getOwnPropertyDescriptor(v, key)
-        if (desc && !desc.enumerable && typeof desc.value === 'function')
+        const method =
+          typeof desc?.value === 'function' || desc?.value instanceof RealmEventSourceSpec
+        if (method && !desc.enumerable)
           Object.defineProperty(copy, key, { value: toRealm(desc.value) })
       }
       const view = isProveResponseView(v)

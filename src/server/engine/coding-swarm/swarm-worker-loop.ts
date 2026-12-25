@@ -58,8 +58,8 @@ import type { CoverageFacts } from './root-coverage-frontier.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { subworkerRoleOf } from './root-session.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
+import type { RootHostSummary } from './root-surface-facts.ts'
 import type {
-  RootHostSummary,
   RootStopWorkerOutcome,
   RootWaitDelivery,
   RootWorkerSpec,

@@ -6,7 +6,7 @@
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm'
 import {
   readRunCoverageSummary,
-  type RunCoverageSummary,
+  type CoverageSummaryRead,
 } from '../../../shared/coverage-summary.ts'
 import * as tables from '../schema.ts'
 import type { StoreDb } from '../store-session.ts'
@@ -60,10 +60,10 @@ export function observedRunExchangeGroups(db: StoreDb, runId: string): ObservedE
 }
 
 /**
- * The run's latest report `coverageSummary`; `null` when the run has no report yet, or its latest report predates
- * C39 (legacy body without a summary) or carries a malformed one.
+ * The run's latest report `coverageSummary`: `absent` when the run has no report yet or its latest report predates C39
+ * (legacy body without a summary), `invalid` when the persisted one is malformed or breaks an integrity invariant.
  */
-export function latestRunCoverageSummary(db: StoreDb, runId: string): RunCoverageSummary | null {
+export function latestRunCoverageSummary(db: StoreDb, runId: string): CoverageSummaryRead {
   const row = db
     .select({ body: tables.reports.body })
     .from(tables.reports)
@@ -71,5 +71,5 @@ export function latestRunCoverageSummary(db: StoreDb, runId: string): RunCoverag
     .orderBy(desc(tables.reports.version))
     .limit(1)
     .get()
-  return row ? readRunCoverageSummary(row.body) : null
+  return row ? readRunCoverageSummary(row.body) : { kind: 'absent' }
 }

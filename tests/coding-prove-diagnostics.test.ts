@@ -99,7 +99,7 @@ describe('zero-custody explore', () => {
     }
   })
 
-  it('--prove refuses followRedirects as sandbox misuse; explore forwards it to the transport', async () => {
+  it("--prove refuses redirect: 'follow' as sandbox misuse; explore forwards it to the transport", async () => {
     const seen: RuntimeHttpRequest[] = []
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
@@ -113,17 +113,17 @@ describe('zero-custody explore', () => {
     })
     const prove = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.http('alice', { url: '/a', followRedirects: true })`,
+      script: `await kovo.http('alice', { url: '/a', redirect: 'follow' })`,
     })
     assert.equal(prove.reasonCode, 'sandbox_api_misuse')
     assert.equal(prove.errorLine, 1)
     assert.match(
       [...(prove.typeError?.codeFrame ?? []), prove.hint ?? ''].join('\n'),
-      /followRedirects/,
+      /redirect: 'follow' is explore-only/,
     )
     assert.equal(seen.length, 0, 'refused before any wire write')
     const explore = await host.runExploreScript({
-      script: `(await kovo.http('alice', '/a', { followRedirects: true })).status`,
+      script: `(await kovo.http('alice', '/a', { redirect: 'follow' })).status`,
     })
     assert.equal(explore.returnValue, 200)
     assert.equal(seen[0]?.followRedirects, true)

@@ -3,7 +3,7 @@
  * `runCell` spine.
  *
  *   - topology: a white-box run builds the `$0` universal repo topology digest once at bind time
- *     (`buildSurfaceTopology`: ONE repo walk, `discovery/repo-topology.ts`; an unreadable repo root fails fast) and
+ *     (`buildSurfaceTopology`: ONE repo walk, `discovery/surface-topology.ts`; an unreadable repo root fails fast) and
  *     reads the repo's declared OpenAPI / Swagger documents from that walk's file list (never a second walk), then
  *     records its `surface.repo_topology.*` / `surface.openapi_routes.*` telemetry;
  *   - seed: when the seam sandbox prepares the run-shared plane (`seam-workspace.ts`, mounted read-only at
@@ -37,11 +37,9 @@ import {
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
 import {
-  buildRepoTopologyDigest,
   bumpRepoTopology,
   REPO_TOPOLOGY_DOCS,
   writeRepoTopologyDocs,
-  type RepoTopologyDigest,
 } from '../../discovery/repo-topology.ts'
 import {
   stageExternalReport,
@@ -52,10 +50,12 @@ import {
   bumpStage1StructuralIndex,
   writeStage1StructuralIndex,
 } from '../../discovery/stage1-structural-index.ts'
-import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
-import type { RouteGuardIRRecord, RouteIRResult } from '../../discovery/route-ir/types.ts'
+import { buildSurfaceTopology, type SurfaceTopology } from '../../discovery/surface-topology.ts'
+import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
 import { redact } from '../../redact.ts'
+import { RUN_SHARED_SDK_DIRNAME } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import { renderRunKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import {
   sandboxPersonaViews,
   type CodingProvePersonaInfo,
@@ -63,17 +63,12 @@ import {
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
+import { KOVO_SDK_DTS_FILE } from './kovo-run-render.ts'
 import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 
 export { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 /** Every doc `writeSurfaceTopologyDocs` writes. */
 export const SURFACE_TOPOLOGY_DOCS: readonly string[] = [...REPO_TOPOLOGY_DOCS, OPENAPI_ROUTES_DOC]
-
-/** One repo walk: the topology digest plus the declared-spec routes read from its admitted file list. */
-export interface SurfaceTopology {
-  readonly digest: RepoTopologyDigest
-  readonly openapiRoutes: RouteIRResult
-}
 
 /** One `openapi-routes.jsonl` row (advisory location + declared shape; never a coverage obligation). */
 export interface OpenapiRouteRow {
@@ -84,19 +79,6 @@ export interface OpenapiRouteRow {
   readonly line: number
   readonly guardChain: readonly string[]
   readonly paramSlots: RouteGuardIRRecord['paramSlots']
-}
-
-/** The ONE white-box surface walk shared by the live seam and the app projector (unreadable root throws). */
-export function buildSurfaceTopology(repoRoot: string): SurfaceTopology {
-  const digest = buildRepoTopologyDigest(repoRoot)
-  // Declared OpenAPI / Swagger routes over the walk's own file list (never a second walk): the walker admits each file
-  // against the registered declared-spec ceilings (per-file + total bytes, OOM guard) BEFORE reading it and drops
-  // non-spec JSON / YAML content at once; every drop is a `truncated` row (never silent).
-  const openapiRoutes = extractDeclaredRouteIR({
-    source: { kind: 'listed', root: repoRoot, paths: digest.repoFiles.split('\n') },
-    signal: null,
-  })
-  return { digest, openapiRoutes }
 }
 
 /** The ONE `openapi-routes.jsonl` row projection of a declared-spec route-IR record (repo walk + served specs). */
@@ -194,7 +176,7 @@ export interface SeamSurfaceBinding {
 }
 
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
-  const topology = deps.repoRoot === null ? null : buildSurfaceTopology(deps.repoRoot)
+  const topology = deps.repoRoot === null ? null : buildSurfaceTopology(deps.repoRoot, null)
   // Stage-1 structural index: a pure projection of the same walk (no second walk, no framework extractor). Its
   // `route` rows are the repo's declared spec operations only (empty for a spec-less repo);
   // `openapi-routes.jsonl` also holds project-spec and served-spec rows.
@@ -351,6 +333,8 @@ export function personaLabelOf(
  * Atomically publish `<sharedDir>/personas.json` (`{ personas: SandboxPersonaView[] }`, the whole-roster projection
  * `kovo.personas` scopes per round). `exploreSendable` follows `sharedReconExplorePersonasOf` (P25-3b: elevated
  * `shared_any` accounts are explore-sendable; explicit `prove_lane` / `round_disposable_pool` seats never are).
+ * The same ids bind `<sharedDir>/kovo-sdk/kovo.d.ts` (`KovoPersonaId` = this run's roster), the one place per-run persona
+ * literals live: the prompt and the slim index never carry them.
  * Fails closed BEFORE any write when the serialized body still holds a host canary marker.
  */
 export function publishPlanePersonas(
@@ -367,5 +351,9 @@ export function publishPlanePersonas(
   mkdirShared(sharedDir)
   const hostPath = join(sharedDir, PLANE_PERSONAS_FILE)
   writeFileAtomic(hostPath, body, SHARED_FILE_MODE)
+  const sdkDir = join(sharedDir, RUN_SHARED_SDK_DIRNAME)
+  mkdirShared(sdkDir)
+  const dts = renderRunKovoSdkDts(personas.map(p => p.id))
+  writeFileAtomic(join(sdkDir, KOVO_SDK_DTS_FILE), dts, SHARED_FILE_MODE)
   return { hostPath, personas: views.length }
 }

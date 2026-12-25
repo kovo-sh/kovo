@@ -289,7 +289,6 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     if (shared) return shared.plane
     const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
     try {
-      await deps.seedSharedPlane(dir.sharedDir, closed)
       // Read-only proof-script SDK (`kovo.d.ts`, `oracles/*.md`, `examples/*`) at `/kovo-sdk` and
       // `/kovo-shared/kovo-sdk`; nested doc dirs (`examples/`) are created shared-mode like the SDK dir itself.
       const sdkDir = join(dir.sharedDir, RUN_SHARED_SDK_DIRNAME)
@@ -299,6 +298,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         mkdirShared(dirname(path))
         writeFileAtomic(path, render(), SHARED_FILE_MODE)
       }
+      // After the static docs: the run's seeding binds `kovo-sdk/kovo.d.ts` to its own personas (`publishPlanePersonas`).
+      await deps.seedSharedPlane(dir.sharedDir, closed)
       // SDK v2 entry points: `/kovo-shared/kovo.d.ts` (compact member index over `kovo-sdk/kovo.d.ts`) + the topic
       // docs `/kovo-shared/docs/*.md`.
       writeFileAtomic(

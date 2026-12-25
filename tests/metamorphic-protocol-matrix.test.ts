@@ -17,8 +17,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
+import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 import {
-  buildSurfaceTopology,
   planeOpenapiRoutesOf,
   writeSurfaceTopologyDocs,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
@@ -227,7 +227,7 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
       const unsubscribe = rt.hopTap.subscribe(hop => ledger.recordHop(hop))
       const sink = new SourceRouteSink()
       try {
-        writeSurfaceTopologyDocs(buildSurfaceTopology(repoRoot), planeDir, r => r)
+        writeSurfaceTopologyDocs(buildSurfaceTopology(repoRoot, null), planeDir, r => r)
         ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(planeDir))
         const plane = { hostDir: planeDir, mountedAt: '/kovo-shared' }
         sink.bind({ repoRoot, plane, routeLedger: ledger })

@@ -1,49 +1,60 @@
 /**
- * Persona authentication facade: `PersonaAuthManager` (adapter resolution + dispatch,
- * drizzle-backed refresher scope inputs) over `PersonaAuthManagerBase` (credential transport, target validation,
- * session pool + run refresher lifecycle), plus the provider-specific pieces that stay beside it.
- * Strategy and helper bodies live in the `persona-auth-*.ts` sub-modules; every historical export of this
- * module is re-exported here unchanged.
+ * `PersonaAuthManager`: signs a persona in through one of the three universal login adapters (one exhaustive switch),
+ * and owns the session pool and the run refreshers. The credential transport is `credential-transport.ts`; strategy
+ * and helper bodies live in the `persona-auth-*.ts` sub-modules, whose public names are re-exported here.
  */
 
 import type { AuthBrowserDriver } from './auth-browser-driver.ts'
-import type { AuthAdapterContext, AuthAdapterRegistry, AuthStrategyHost, CredentialAuthRequest, ImportedAuthRequest } from './spi.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CLOSE_AFTER_SIGN_IN, PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AfterSignIn,
   AuthenticateResult,
+  CredentialAuthRequest,
   CredentialPlaintextGrant,
   PersonaAuthStrategyDeps,
+  PersonaSessionClone,
   PersonaSessionPoolOptions,
+  PersonaSessionRegistration,
+  RefreshTrigger,
+  RunRefresherControllerEntry,
+  RunRefresherStopScope,
 } from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth.ts'
-import { isBrowserSessionConfig } from '../custody/vault.ts'
+import { commitPersonaSessionSnapshot, isBrowserSessionConfig, resolveRunPersonas } from '../custody/vault.ts'
+import type { BrowserSessionLoginConfig, MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import { peerHeaderCredentials } from '../custody/vault-peer-credentials.ts'
 import { personaSignIn, type PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
-import type { ResolvedPersona } from '../custody/vault.ts'
+import { defaultCustodyVault } from '../custody/spi.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
+import { defaultResolveHost } from '../egress/gateway.ts'
 import type { EgressPolicy } from '../egress/gateway.ts'
 import { createLoopbackTargetDial, type LoopbackBind } from '../../core/ports/universe-dial.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
-import { globalKillSwitch } from '../../kill-switch.ts'
+import { KillSwitchTrippedError, globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
-import type { ScopeEvaluator } from '../../core/scope/spi.ts'
-import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-import { isJwtTokenCharCode } from './auth-credential-codec.ts'
+import { mintedSessionToIsolatedResult, resolveIsolatedPersonaTarget } from '../../broker-session-isolation.ts'
+import type { IsolatedPersonaSession, LoginUniverse } from '../../broker-session-isolation.ts'
+import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
+import { CredentialTransport } from './credential-transport.ts'
+import type { SignInFactorRun } from './factor-custody.ts'
 import { runSignInPair } from './sign-in-pair.ts'
-import { collectRunModifiedPaths } from './run-modified-paths.ts'
-import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
-import { PersonaAuthManagerBase } from './persona-auth-manager-base.ts'
-import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import type { SignInTimers } from './sign-in-page-activity.ts'
+import { browserSessionLoginStrategy, launchDefaultChromium } from './persona-auth-browser.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
 import { importedLoginStrategy } from './persona-auth-imported.ts'
+import { PersonaSessionPool, normalizePoolRunId } from './persona-auth-pool.ts'
+import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
+import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
+import { JOINED_INDEPENDENT_SIGNAL_COUNTER, drainJoinedIndependentSignalCount } from './persona-refresh-flight.ts'
+import { poolRefreshToReauthOutcome, reauthErrorClass } from './session-liveness.ts'
+import type { ReauthOutcome } from './session-liveness.ts'
 import { custodyTelemetrySnapshot } from './observed-custody-manifest.ts'
 import type { CustodyTelemetryCounts } from './observed-custody-manifest.ts'
 
@@ -90,12 +101,9 @@ export interface PersonaAuthManagerOptions {
   killSwitch?: GlobalKillSwitch
   /** Optional pacing/backoff/circuit options for the owned `PersonaSessionPool`. */
   sessionPoolOptions?: PersonaSessionPoolOptions
-  /** Auth strategy registry (defaults to `defaultAuthAdapterRegistry`; override for custom adapters/tests). */
-  authAdapters?: AuthAdapterRegistry
-  /** Boundary SPIs exposed to adapters (default: canonical egress gateway / custody vault / scope evaluator). */
+  /** Boundary SPIs (default: the canonical egress gateway and custody vault). */
   egressBoundary?: EgressBoundary
   custodyVault?: CustodyVault
-  scopeEvaluator?: ScopeEvaluator
   /**
    * c57 split-horizon lab resolver (the runtime `LabExtResolverMap`): egress to a bound lab alias (`mock-idp:8080`)
    * dials the host loopback listener directly, keeping the canonical URL / `Host` bytes (byte-identical `iss`)
@@ -133,53 +141,8 @@ function labAwareEgress(base: EgressBoundary, labHosts: LabHostTransport, killSw
   })
 }
 
-function withLabHosts(options: PersonaAuthManagerOptions): PersonaAuthManagerOptions {
-  if (options.labHosts === undefined) return options
-  const egress = options.egressBoundary ?? defaultEgressBoundary
-  return { ...options, egressBoundary: labAwareEgress(egress, options.labHosts, options.killSwitch ?? globalKillSwitch) }
-}
-
 function mfaAbortMessage(email: string): string {
   return `Authentication aborted: Multi-factor authentication (MFA / second factor) is required for ${email}. Kovo cannot bypass MFA — capture a browser session, import a cookie/token (imported adapter), or use a test account without MFA.`
-}
-
-/**
- * Strictly linear O(N) single-pass JWT candidate scanner (R2-H-23).
- * Visits every character at most once by partitioning input into disjoint `[A-Za-z0-9_.-]+` runs,
- * eliminating quadratic backtracking on crafted `-eyJ...` or dotted inputs. The caller bounds (and reports) the input.
- */
-export function scanJwtCandidatesLinear(text: string): string[] {
-  const limit = text.length
-  const out: string[] = []
-  let i = 0
-  while (i < limit) {
-    if (!isJwtTokenCharCode(text.charCodeAt(i))) {
-      i += 1
-      continue
-    }
-    const start = i
-    let dot1 = -1
-    let dot2 = -1
-    let extraDot = false
-    while (i < limit && isJwtTokenCharCode(text.charCodeAt(i))) {
-      if (text.charCodeAt(i) === 46) {
-        if (dot1 === -1) dot1 = i
-        else if (dot2 === -1) dot2 = i
-        else extraDot = true
-      }
-      i += 1
-    }
-    const len = i - start
-    if (extraDot || dot1 === -1 || dot2 === -1) continue
-    if (len < 38) continue
-    const seg1Len = dot1 - start
-    const seg2Len = dot2 - (dot1 + 1)
-    const seg3Len = i - (dot2 + 1)
-    if (seg1Len < 13 || seg2Len < 13 || seg3Len < 10) continue
-    if (!text.startsWith('eyJ', start) || !text.startsWith('eyJ', dot1 + 1)) continue
-    out.push(text.slice(start, i))
-  }
-  return out
 }
 
 export { fingerprintLoginShell } from './session-liveness.ts'
@@ -214,17 +177,93 @@ export function describeHeldSession(adapterUsed: string): string {
   return [label, 'reused the session Kovo already holds (no new sign-in)'].filter(Boolean).join(' · ')
 }
 
+const DEFAULT_LOGIN_TIMEOUT_MS = 15_000
+
+function finishSession(
+  sessionPath: string | undefined,
+  session: MintedPersonaSession,
+  persist: boolean,
+): MintedPersonaSession {
+  if (persist && sessionPath) commitPersonaSessionSnapshot(sessionPath, session)
+  return session
+}
+
+/** The configured `verifyOrigin`, only when it is exactly one of the persona's allowlisted origins. */
+function preferredVerifyOrigin(persona: ResolvedPersona, config: BrowserSessionLoginConfig): string | null {
+  const configured = typeof config.verifyOrigin === 'string' ? URL.parse(config.verifyOrigin.trim()) : null
+  if (configured === null) return null
+  const allowlisted = persona.originAllowlist.some(allowed => URL.parse(allowed)?.origin === configured.origin)
+  return allowlisted ? configured.origin : null
+}
+
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
 type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
 
-export class PersonaAuthManager extends PersonaAuthManagerBase {
+export class PersonaAuthManager {
   private readonly options: PersonaAuthManagerOptions
+  private readonly runTimers = new Map<string, NodeJS.Timeout[]>()
+  private readonly runControllers = new Map<string, RunRefresherControllerEntry>()
+  private readonly sessionPool: PersonaSessionPool
+  private readonly killSwitch: GlobalKillSwitch
+  private readonly custody: CustodyVault
+  private readonly refresherHost: PersonaRunRefresherHost
+  protected readonly transport: CredentialTransport
+  protected readonly strategyDeps: PersonaAuthStrategyDeps
 
   constructor(options: PersonaAuthManagerOptions = {}) {
-    super(withLabHosts(options), mfaAbortMessage)
     this.options = options
+    this.killSwitch = options.killSwitch ?? globalKillSwitch
+    this.custody = options.custodyVault ?? defaultCustodyVault
+    this.sessionPool = new PersonaSessionPool(options.sessionPoolOptions)
+    const timeoutMs = options.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS
+    const resolveHost = options.resolveHost ?? defaultResolveHost
+    const egress = options.egressBoundary ?? defaultEgressBoundary
+    const transport = new CredentialTransport({
+      fetchImpl: options.fetchImpl,
+      resolveHost,
+      resolveHostInjected: options.resolveHost !== undefined,
+      egress: options.labHosts ? labAwareEgress(egress, options.labHosts, this.killSwitch) : egress,
+      killSwitch: this.killSwitch,
+      timeoutMs,
+    })
+    this.transport = transport
+    this.strategyDeps = Object.freeze<PersonaAuthStrategyDeps>({
+      killSwitch: this.killSwitch,
+      timeoutMs,
+      signInTimers: { schedule: (...args) => this.signInTimers().schedule(...args) },
+      resolveHost,
+      launchBrowser: options.launchBrowser ?? launchDefaultChromium,
+      launchBrowserSession: options.launchBrowserSession,
+      mfaAbortMessage,
+      assertCredentialTarget: (...args) => transport.assertCredentialTarget(...args),
+      credentialFetch: (...args) => transport.credentialFetch(...args),
+      finishSession,
+      browserHostSafety: (...args) => transport.browserHostSafety(...args),
+      createFormLoopbackProxy: params => transport.createFormLoopbackProxy(params),
+      resolveBrowserRefresherHostInputs,
+    })
+    this.refresherHost = Object.freeze<PersonaRunRefresherHost>({
+      killSwitch: this.killSwitch,
+      sessionPool: this.sessionPool,
+      runControllers: this.runControllers,
+      runTimers: this.runTimers,
+      authenticatePersona: (...args) => this.authenticatePersona(...args),
+      registerSession: (...args) => this.registerSession(...args),
+      stopRunRefreshers: (runId, scope) => this.stopRunRefreshers(runId, scope),
+    })
   }
 
+  /** Timer source of the sign-in's quiet window: the process runtime, unless a subclass owns its browser's clock. */
+  protected signInTimers(): SignInTimers {
+    return liveHostRuntime
+  }
+
+  /** Active kill switch enforcing immediate halt on credential & refresher egress. */
+  getKillSwitch(): GlobalKillSwitch {
+    return this.killSwitch
+  }
+
+  /** The manager whose egress reaches `universe`: this one for the live target, a fork-confined one for a fork. */
   protected loginHostIn(universe: LoginUniverse): Pick<PersonaAuthManager, 'authenticatePersona'> {
     switch (universe.kind) {
       case 'canonical':
@@ -275,18 +314,15 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     }
 
     const config = persona.loginConfig
-    const defaultTargetOrigin = persona.originAllowlist[0]
-    if (!defaultTargetOrigin) {
+    const targetOrigin = persona.originAllowlist[0]
+    if (!targetOrigin) {
       throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" has no allowlisted origin configured.`)
     }
 
-    const adapterId = canonicalPersonaLoginAdapter(config.adapter)
-    const adapter = adapterId ? this.authAdapters.get(adapterId) : undefined
-    if (!adapterId || !adapter) {
-      throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `No auth adapter is registered for "${String(config.adapter)}".`)
+    const adapter = canonicalPersonaLoginAdapter(config.adapter)
+    if (adapter === null) {
+      throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Unsupported login adapter "${String(config.adapter)}".`)
     }
-    const adapterContext = this.authAdapterContext(storage, projectId, runId)
-    const targetOrigin = defaultTargetOrigin
     // Plaintext credentials only for Kovo's own lab: a local-lab project on a lab-enabled server, and then only to
     // exactly allowlisted lab origins (`isLabCredentialOrigin`); every other project stays HTTPS-only.
     const plaintext: CredentialPlaintextGrant =
@@ -296,25 +332,217 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
       const { email, password } = this.custody.readLoginCredentials(secretPath)
       const signIn = this.signInOf(storage, projectId, config, email)
       return {
-        kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
+        persona, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
         peerCredentials: () => peerHeaderCredentials(storage, projectId, persona.id),
       }
     }
-    switch (adapter.requestKind) {
-      case 'browser_session':
-        return isBrowserSessionConfig(config)
-          ? await adapter.authenticate(
-            { kind: 'browser_session', persona, config, defaultTargetOrigin, signal, tenantId, runId, persist },
-            adapterContext,
+    switch (adapter) {
+      case 'browser_session': {
+        if (isBrowserSessionConfig(config)) {
+          const verifyOrigin = preferredVerifyOrigin(persona, config) ?? targetOrigin
+          return await this.authenticateBrowserSession(
+            storage, projectId, persona, config, verifyOrigin, signal, tenantId, runId, persist,
           )
-          : await adapter.authenticate(credentialRequest(), adapterContext)
-      case 'credential':
-        return await adapter.authenticate(credentialRequest(), adapterContext)
-      case 'imported':
-        return await adapter.authenticate({ kind: 'imported', persona, config, targetOrigin, signal, tenantId, persist }, adapterContext)
+        }
+        const factorRun: SignInFactorRun = runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
+        return await runSignInPair(this.strategyDeps, credentialRequest(), factorRun)
+      }
+      case 'json': {
+        const { email, password } = credentialRequest()
+        return await jsonLoginStrategy(
+          this.strategyDeps, persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist, runId,
+        )
+      }
+      case 'imported': {
+        // Every (re)mint re-resolves the persona: an operator re-import writes a new credential file and deletes the old.
+        const readCustody = () => {
+          const current = [...this.custody.resolvePersonas(storage, projectId, [persona.id]).values()][0]
+          if (!current?.secretPath) {
+            throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" has no imported credential file.`)
+          }
+          const secret = this.custody.readLoginCredentials(current.secretPath, { allowEmptyEmail: true }).password
+          return { secret, sessionPath: current.sessionPath }
+        }
+        return await importedLoginStrategy(
+          this.strategyDeps, persona, config, readCustody, targetOrigin, signal, tenantId, persist,
+        )
+      }
       default:
-        return assertNever(adapter, 'Unhandled auth adapter request kind')
+        return assertNever(adapter, 'PersonaLoginAdapter')
     }
+  }
+
+  /** Shared per-run/persona session clones. Seeded by startRunRefreshers()/registerSession(). */
+  get sessions(): PersonaSessionPool {
+    return this.sessionPool
+  }
+
+  /**
+   * Register a persona's composite session for clone/refresh coordination.
+   * `refresh` runs at most once for concurrent 401s across every clone of the handle.
+   */
+  registerSession(handle: string, registration: PersonaSessionRegistration, runId?: string): void {
+    this.sessionPool.register(handle, registration, runId)
+  }
+
+  /** Create an independent per-worker session clone (credentials shared, cookie jar local). */
+  cloneSession(handle: string, workerId?: string, runId?: string): PersonaSessionClone | null {
+    return this.sessionPool.clone(handle, workerId, runId)
+  }
+
+  /**
+   * Invoked on a persona-bound expiry (401, session-expired 403, login redirect, GraphQL/tRPC UNAUTHENTICATED, SPA
+   * login shell). Returns a typed {@link ReauthOutcome}: refresh failures, kill-switch trips, and missing pool
+   * registrations stay distinguishable instead of erasing into `false`. Pool-backed personas coordinate via
+   * generation dedup + per-entry pacing/circuit breaker and are always gated by `killSwitch`.
+   */
+  async requestReauthOutcome(
+    handle: string,
+    trigger: RefreshTrigger,
+    runId?: string,
+    signal?: AbortSignal,
+  ): Promise<ReauthOutcome> {
+    if (signal?.aborted) return { kind: 'skipped', reason: 'aborted' }
+    const normalizedRunId = normalizePoolRunId(runId)
+    if (this.sessionPool.has(handle, runId)) {
+      if (this.killSwitch.isActive(this.sessionPool.tenantId(handle, runId)))
+        return { kind: 'skipped', reason: 'kill_switch' }
+      // `signal` detaches this caller only; the run's own stop cancels the renewal, which then settles after teardown.
+      const run = normalizedRunId ? this.runControllers.get(normalizedRunId) : undefined
+      if (run?.controller.signal.aborted) return { kind: 'skipped', reason: 'aborted' }
+      try {
+        return poolRefreshToReauthOutcome(
+          await this.sessionPool.refresh(handle, trigger, runId, { signal }),
+        )
+      } catch (err) {
+        return {
+          kind: 'failed',
+          reason: err instanceof KillSwitchTrippedError ? 'kill_switch_tripped' : 'refresh_failed',
+          errorClass: reauthErrorClass(err),
+        }
+      }
+    }
+    return { kind: 'skipped', reason: 'no_handler' }
+  }
+
+  /**
+   * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`; returns `null` for non-login
+   * static personas (unisolatable) and THROWS when a login persona's login aborts or yields no session. A `fork`
+   * universe signs in to that lab fork only (`loginHostIn`): not one byte of the login reaches the live target.
+   */
+  async mintIsolatedPersonaSession(
+    personaHandle: string,
+    runId: string | undefined,
+    options: {
+      storage?: Store
+      projectId?: string
+      personaId?: string
+      origin?: string
+      signal?: AbortSignal
+      universe: LoginUniverse
+    },
+  ): Promise<IsolatedPersonaSession | null> {
+    const runKey = normalizePoolRunId(runId)
+    const entry = runKey ? this.runControllers.get(runKey) : undefined
+    const target = resolveIsolatedPersonaTarget(
+      personaHandle,
+      runKey,
+      entry?.personas?.get(personaHandle),
+      options,
+    )
+    if (!target) return null
+    const persona = [
+      ...resolveRunPersonas(target.storage, target.projectId, [target.personaId]).values(),
+    ][0]
+    if (!persona || persona.authKind !== 'login' || !persona.secretPath || !persona.loginConfig)
+      return null
+    const runSignal = entry?.controller.signal
+    const effectiveSignal =
+      options.signal && runSignal
+        ? AbortSignal.any([options.signal, runSignal])
+        : (options.signal ?? runSignal)
+    // A login persona's failed login is `mint_failed` (throws), never `null` = unisolatable (rides shared).
+    if (effectiveSignal?.aborted)
+      throw new Error(`Isolated login of persona "${personaHandle}" aborted before it ran.`)
+    const authRes = await this.loginHostIn(options.universe).authenticatePersona(
+      target.storage,
+      target.projectId,
+      target.personaId,
+      effectiveSignal,
+      runKey,
+      { persist: false },
+    )
+    if (!authRes.session)
+      throw new Error(`Isolated login of persona "${personaHandle}" returned no session.`)
+    const origin =
+      options.origin && persona.originAllowlist.includes(options.origin)
+        ? options.origin
+        : persona.originAllowlist[0]
+    return origin
+      ? mintedSessionToIsolatedResult(
+          authRes.session,
+          persona.originAllowlist,
+          origin,
+          persona.headerName,
+        )
+      : null
+  }
+
+  async startRunRefreshers(
+    storage: Store,
+    runId: string,
+    projectId: string,
+    approvedPersonaIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<AuthenticateResult[]> {
+    return await startPersonaRunRefreshers(
+      this.refresherHost,
+      storage,
+      runId,
+      projectId,
+      approvedPersonaIds,
+      signal,
+    )
+  }
+
+  /** Stop a run's refreshers; an owner-token `scope` is a no-op unless that start call still owns the run entry. */
+  stopRunRefreshers(runId: string, scope: RunRefresherStopScope): void {
+    const ctrl = this.runControllers.get(runId)
+    if (scope !== 'run' && ctrl?.owner !== scope) return
+    const timers = this.runTimers.get(runId)
+    if (timers) {
+      for (const timer of timers) clearInterval(timer)
+      this.runTimers.delete(runId)
+    }
+    if (ctrl) {
+      this.runControllers.delete(runId)
+      ctrl.releaseOuterSignal?.()
+      ctrl.releaseKillSwitch()
+      if (!ctrl.controller.signal.aborted) {
+        ctrl.controller.abort(new Error(`Persona refreshers stopped for run ${runId}.`))
+      }
+    }
+    this.sessionPool.unregisterRun(runId)
+    // Emitted after teardown completed, so a closed store can never leave refreshers or kill-switch hooks behind.
+    const joinedIndependent = drainJoinedIndependentSignalCount(runId)
+    const target = ctrl?.personas?.values().next().value
+    if (joinedIndependent > 0 && target) {
+      target.storage.event(
+        runId,
+        JOINED_INDEPENDENT_SIGNAL_COUNTER,
+        `${joinedIndependent} persona refresh waiter(s) joined a flight with an independent cancellation signal.`,
+        { count: joinedIndependent },
+      )
+    }
+  }
+
+  stopAll(): void {
+    const allRunIds = new Set<string>([...this.runTimers.keys(), ...this.runControllers.keys()])
+    for (const runId of allRunIds) {
+      this.stopRunRefreshers(runId, 'run')
+    }
+    this.runTimers.clear()
+    this.runControllers.clear()
   }
 
   /** What the lab offers this account's sign-in (`lab-sign-in-providers.ts`). */
@@ -322,107 +550,10 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     return personaSignIn(...args)
   }
 
-  /** Per-call adapter context: built-in strategy primitives bound to this manager + boundary SPIs. */
-  private authAdapterContext(storage: Store, projectId: string, runId?: string): AuthAdapterContext {
-    const host: AuthStrategyHost = {
-      authenticateBrowserLogin: r =>
-        runSignInPair(
-          this.strategyDeps,
-          r,
-          runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId },
-        ),
-      authenticateJson: r =>
-        this.authenticateJson(
-          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signal, r.tenantId, r.persist, runId,
-        ),
-      authenticateImported: r => this.authenticateImported(storage, projectId, r),
-      authenticateBrowserSession: (r, targetOrigin) => this.authenticateBrowserSession(storage, projectId, r.persona, r.config, targetOrigin, r.signal, r.tenantId, r.runId, r.persist),
-    }
-    return Object.freeze({ host: Object.freeze(host), egress: this.egress, custody: this.custody, scope: this.scope })
-  }
-
-  /**
-   * R4-H-3: Derive mandatory host-side `ScopePolicy` and run-mutated paths (from `broker_exchanges`
-   * write exchanges) for unattended `refreshBrowserSession` invocations.
-   */
-  protected resolveBrowserRefresherHostInputs(
-    storage: Store,
-    projectId: string,
-    persona: ResolvedPersona,
-    approvedIdpOrigins?: readonly string[],
-    explicitRunId?: string,
-  ): { scopePolicy: ScopePolicy; modifiedPaths: string[] } {
-    try {
-      storage.flushNow()
-    } catch {
-      // Best-effort flush before reading broker write exchanges.
-    }
-
-    const project = storage.project(projectId)
-    let scopedRunId = explicitRunId ? storage.boundaryRows.projectRunId(project.id, explicitRunId) : null
-    const activeRunIds = storage.boundaryRows.nonTerminalProjectRunIds(project.id)
-    if (!scopedRunId && activeRunIds.length > 0) scopedRunId = activeRunIds[0]!
-
-    const collectProjectTargetOrigins = (): string[] => {
-      const targetOriginSet = new Set<string>()
-      const addTarget = (raw: string | undefined) => {
-        if (!raw) return
-        const norm = normalizeScopeOrigin(raw)
-        if (norm) targetOriginSet.add(norm)
-      }
-      for (const seed of project.seeds ?? []) addTarget(seed)
-      for (const def of project.defaultScope ?? []) addTarget(def)
-      for (const asset of storage.boundaryRows.projectAssetOrigins(project.id)) {
-        if (!asset.thirdParty) addTarget(asset.origin)
-      }
-      for (const allowed of persona.originAllowlist) addTarget(allowed)
-      return [...targetOriginSet]
-    }
-
-    let scopePolicy: ScopePolicy
-    if (scopedRunId) {
-      const runPolicy = storage.scopePolicy(scopedRunId)
-      scopePolicy = runPolicy.targetOrigins.length > 0
-        ? runPolicy
-        : { ...runPolicy, targetOrigins: collectProjectTargetOrigins() }
-    } else {
-      scopePolicy = {
-        mode: project.environment === 'local-lab' ? 'ephemeral_lab' : 'prod_readonly',
-        targetOrigins: collectProjectTargetOrigins(),
-        authOrigins: [...(approvedIdpOrigins ?? [])],
-        routeDenylist: [],
-      }
-    }
-
-    // C7-B: origin-scoped, 2xx/3xx-only write set (see collectRunModifiedPaths).
-    const writeRows = storage.boundaryRows.runWriteExchanges(scopedRunId ? [scopedRunId] : activeRunIds)
-    return { scopePolicy, modifiedPaths: collectRunModifiedPaths(writeRows) }
-  }
-
-  protected async authenticateBrowserSession(...args: StrategyArgs<typeof browserSessionLoginStrategy>): Promise<AuthenticateResult> {
+  protected async authenticateBrowserSession(
+    ...args: StrategyArgs<typeof browserSessionLoginStrategy>
+  ): Promise<AuthenticateResult> {
     return await browserSessionLoginStrategy(this.strategyDeps, ...args)
-  }
-
-  private async authenticateJson(...args: StrategyArgs<typeof jsonLoginStrategy>): Promise<AuthenticateResult> {
-    return await jsonLoginStrategy(this.strategyDeps, ...args)
-  }
-
-  /** `imported` custody: each (re)mint re-reads the persona credential file, so an operator re-import is picked up. */
-  /**
-   * `imported` custody: each (re)mint re-resolves the persona, so an operator re-import (which writes a new
-   * credential file and deletes the old one) is picked up by the very next refresh.
-   */
-  private async authenticateImported(storage: Store, projectId: string, request: ImportedAuthRequest): Promise<AuthenticateResult> {
-    const { persona, config, targetOrigin, signal, tenantId, persist } = request
-    const readCustody = () => {
-      const current = [...this.custody.resolvePersonas(storage, projectId, [persona.id]).values()][0]
-      if (!current?.secretPath) {
-        throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" has no imported credential file.`)
-      }
-      const secret = this.custody.readLoginCredentials(current.secretPath, { allowEmptyEmail: true }).password
-      return { secret, sessionPath: current.sessionPath }
-    }
-    return await importedLoginStrategy(this.strategyDeps, persona, config, readCustody, targetOrigin, signal, tenantId, persist)
   }
 }
 

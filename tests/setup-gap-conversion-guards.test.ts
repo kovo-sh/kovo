@@ -182,14 +182,14 @@ describe('field_scope_rls through one kovo.prove call', () => {
   }
 
   for (const [name, extra, problem] of [
-    ['a slot kovo.prove marks itself', 'roles: { beforeRead: base }', /pass before/],
-    ['the control', 'roles: { control: base }', /pass control/],
+    ['a slot kovo.prove marks itself', "roles: { ['before' + 'Read']: base }", /pass before/],
+    ['the control', "roles: { ['con' + 'trol']: base }", /pass control/],
     [
       'a thunk',
       "roles: { baseline: () => owner.fetch('/docs/' + id) }",
       /already recorded response/,
     ],
-    ['an unknown slot', 'roles: { fieldPath: base }', /not a settlement slot/],
+    ['an unknown slot', "roles: { ['field' + 'Path']: base }", /not a settlement slot/],
     ['an unrecorded id', "roles: { baseline: 'no-such-exchange' }", /not a recorded exchange/],
   ] as const) {
     it(`roles refuses ${name}`, async t => {

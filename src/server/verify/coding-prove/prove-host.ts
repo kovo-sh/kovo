@@ -74,10 +74,12 @@ import {
 import {
   lintProofScriptBeforeRun,
   preflightAdvisoriesOf,
+  preflightExploreScript,
   ORACLE_CAPABILITY_UNAVAILABLE,
   proofRegistryContractOf,
   tenantCountOf,
 } from './prove-script-preflight.ts'
+import type { KovoPersonaBinding } from './sdk-persona-ids.ts'
 import { peerPairTenantCountOf } from './prove-peer-tier-topology.ts'
 import {
   evaluateOracleAvailability,
@@ -430,13 +432,14 @@ export class CodingProveHost {
       oracleCapabilityStatus: (name, mode) => this.oracleCapabilityStatus(name, mode),
       tenantCount: tenantCountOf(this.core.personaMap.values()),
       peerPairTenantCount: peerPairTenantCountOf(this.core.personaMap.values()),
+      personas: this.personaBinding(),
     })
     if (lint) {
       const { diagnostic: d } = lint
       if (d.code === ORACLE_CAPABILITY_UNAVAILABLE)
         this.core.onCounter?.('coding_prove.preflight.oracle_capability_unavailable')
       const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.core.onCounter))
-      const facts = preflightScriptFactsOf(input.script, d, lint.scriptError, this.core.onCounter)
+      const facts = preflightScriptFactsOf(input.script, lint, this.core.onCounter)
       return { rejected: { ...rejected, ...facts } }
     }
     const route = resolveOracleRoute(input.oracle)
@@ -445,6 +448,10 @@ export class CodingProveHost {
     const aliasMode = route?.spec.modes.find(m => m.mode === named)?.mode
     const mode = input.mode ?? aliasMode ?? route?.defaultMode
     return { input: mode === undefined ? input : { ...input, mode }, route }
+  }
+
+  private personaBinding(): KovoPersonaBinding {
+    return { kind: 'run', ids: [...this.core.personaMap.keys()] }
   }
 
   private roundTimeoutOf(requested: number | undefined): number {
@@ -472,6 +479,11 @@ export class CodingProveHost {
         errorClass: 'sandbox_timeout',
         reasonCode: HOST_PROMISE_HOOKS_ACTIVE,
       })
+    }
+    const refused = preflightExploreScript(input?.script, this.personaBinding())
+    if (refused !== null) {
+      this.core.onCounter?.('coding_prove.explore.preflight_refused')
+      return refusedExploreOutcome(refused)
     }
     const timeoutMs = this.roundTimeoutOf(input?.timeoutMs)
     // The round reads only its args and host-stamped caller (C93 M1: its hops ride the caller's broker assignment).
@@ -682,7 +694,7 @@ export class CodingProveHost {
         notes,
         onCounter: this.core.onCounter,
         detail: [
-          ...preflightAdvisoriesOf(input.script, r.reasonCode),
+          ...preflightAdvisoriesOf(input.script, r.reasonCode, this.personaBinding()),
           ...proveRejectionDetailOf({
             result: r,
             exchanges,
