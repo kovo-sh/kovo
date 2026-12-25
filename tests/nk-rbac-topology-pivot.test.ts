@@ -119,17 +119,24 @@ async function settle(hops: readonly Hop[]) {
   )
   // Every round here is premise-less: never a finding, always the typed gap and the kernel's own obligation.
   assert.equal(out.confirmed, false)
-  assert.equal(out.reasonCode, CODE, out.hint)
+  assert.equal(out.reasonCode, CODE, out.hint ?? '')
   assert.deepEqual(out.obligationUnsat?.edit.rewitness, ['role_denial_witness', 'member_alive'])
   assert.ok(out.facts?.kind === 'role_premise_gap', JSON.stringify(out.facts))
   return { gap: out.facts, pivots: counters.filter(c => c.startsWith(COUNTER)) }
 }
 
 const denied = (method: string, status = 403, path = SETTINGS): Hop =>
-  ex('foreign', 'outsider', method, status, { error: 'forbidden' }, {
-    path,
-    ...(method === 'GET' ? {} : { body: { motd: 'foreign' } }),
-  })
+  ex(
+    'foreign',
+    'outsider',
+    method,
+    status,
+    { error: 'forbidden' },
+    {
+      path,
+      ...(method === 'GET' ? {} : { body: { motd: 'foreign' } }),
+    },
+  )
 
 describe('absent role premise beside a cross-tenant refusal', () => {
   for (const [method, mode] of [
