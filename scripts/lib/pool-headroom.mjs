@@ -69,6 +69,7 @@ import {
 } from './pool-gate-core-reserve.mts'
 import { nodeLifecycle } from './pool-registry.mts'
 import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
+import { capacityWait } from './pool-cpu-floor.mts'
 import {
   admitByPriorityReservation,
   priorityHold,
@@ -378,7 +379,8 @@ function leaseCost(lease) {
  * Claude leases are billed I/O-bound. `gates` counts the node's live GATE_JOB_KINDS leases (informational for
  * leasesToInflight callers; no admission cap). `gateCoresLeased` / `gateCoresLaunch`: the live merge-gate leases'
  * undecayed cores and their decayed share inside `cores` (pool-gate-core-reserve `foldGateCoreLease`, their only
- * owner: never also in `leasedCores`, so `withoutGateCoreFold` releases them whole).
+ * owner: never also in `leasedCores`, so `withoutGateCoreFold` releases them whole). `cpuFloorJobs`: live leases of
+ * `cpuFloor` kinds (pool-cpu-floor spreads its picks by it).
  */
 export function leaseInflight(leases, now = Date.now()) {
   const out = {}
@@ -394,6 +396,7 @@ export function leaseInflight(leases, now = Date.now()) {
       leasedCores: 0,
       gateCoresLeased: 0,
       gateCoresLaunch: 0,
+      cpuFloorJobs: 0,
     })
     const launch = launchCpuWeight(age)
     acc.cores += cost.cores * launch
@@ -401,6 +404,7 @@ export function leaseInflight(leases, now = Date.now()) {
     acc.ramGb += cost.ramGb * inflightWeight(age)
     acc.jobs++
     if (GATE_JOB_KINDS.includes(l.jobKind)) acc.gates++
+    if (JOB_PROFILES[l.jobKind]?.cpuFloor) acc.cpuFloorJobs++
   }
   return out
 }
@@ -640,7 +644,9 @@ function remoteWorkerRamFits(node, inflight, headroom, needRamGb, minRatio) {
  * `gateDemand`: the ledger's fresh merge-gate demand. pool-admission-order `priorityHold` turns it into a
  * `gate_priority` wait for `worker`-class jobs (never `lightweight` ones) whose candidate nodes overlap the gate's
  * (`sharesGateDemandNode`); `admitByPriorityReservation` refuses gate classes per node (`gates_saturated`: hot `io` PSI, or a static check eating the merge-gate reservation).
- * Returns { action: 'place', node, ... } or { action: 'wait', reason, bestHeadroom, bestNode, rejected }.
+ * Returns { action: 'place', node, ... } or { action: 'wait', reason, bestHeadroom, bestNode, rejected }. A `cpuFloor`
+ * profile's wait also names the least loaded node short of CPU only (`cpuFloor`, pool-cpu-floor.mts); pool-scheduler
+ * `selectNode` places the job there. Every refusal above, RAM and the memory / IO pressure ceilings still hold.
  */
 export function selectNodeForProfile(
   nodes,
@@ -690,11 +696,12 @@ export function selectNodeForProfile(
       const ramFit = remoteRamFit === true || hv.freeRamGb >= Math.min(needRamGb, hv.usableRamGb)
       const minResourceRatio =
         remoteRamFit === true ? Math.min(hv.freeCpuRatio, hv.ioCeiling) : hv.effectiveFreeRatio
-      return { coresFit, eligible: coresFit && ramFit && minResourceRatio >= minRatio }
+      const cpuShortOnly = ramFit && Math.min(hv.freeRamRatio, hv.ioCeiling) >= minRatio
+      return { coresFit, cpuShortOnly, eligible: coresFit && ramFit && minResourceRatio >= minRatio }
     }
     // Live merge-gate cores stay off-limits to lower classes (pool-gate-core-reserve.mts).
     const h = respectsGateCores(workloadClass) ? withGateCoreReserve(raw, inflight) : raw
-    const { coresFit, eligible } = fit(h)
+    const { coresFit, cpuShortOnly, eligible } = fit(h)
     if (!eligible && h !== raw && fit(raw).eligible) {
       // No bestNode: no progress floor may place onto the reserved gate cores.
       const reserved = { gateCoresReserved: h.gateCoresReserved, freeCores: h.freeCores }
@@ -703,7 +710,9 @@ export function selectNodeForProfile(
     }
     const placedAt = Number(lastPlacedAt?.[node.name]) || 0
     const headlessFirstRatio = floor ? floor.ratio : HEADLESS_FIRST_MIN_RATIO
-    rows.push({ node, order, h, placedAt, coresFit, eligible, headlessFirstRatio })
+    const cpuFloorJobs = inflight?.cpuFloorJobs ?? 0
+    const verdict = { coresFit, cpuShortOnly, eligible, cpuFloorJobs }
+    rows.push({ node, order, h, placedAt, headlessFirstRatio, ...verdict })
   })
   if (rows.length === 0)
     return {
@@ -729,20 +738,8 @@ export function selectNodeForProfile(
   rows.sort((a, b) => b.h.effectiveFreeRatio - a.h.effectiveFreeRatio || tieBreak(a, b))
   let pool = rows.filter(r => r.eligible)
   if (pool.length === 0) {
-    const top = rows[0]
-    const healthy = top.h.effectiveFreeRatio >= Math.max(minHeadroom, HEALTHY_HEADROOM_RATIO)
-    const reason = !healthy
-      ? 'pool_saturated'
-      : top.coresFit
-        ? 'insufficient_ram'
-        : 'insufficient_cores'
-    return {
-      action: 'wait',
-      reason,
-      bestHeadroom: top.h.effectiveFreeRatio,
-      bestNode: top.node.name,
-      rejected,
-    }
+    const healthyRatio = Math.max(minHeadroom, HEALTHY_HEADROOM_RATIO)
+    return capacityWait(rows, { healthyRatio, cpuFloor: prof.cpuFloor === true, rejected })
   }
   const headlessFirst = pool.filter(
     r => !r.node.interactive && r.h.effectiveFreeRatio >= r.headlessFirstRatio,
