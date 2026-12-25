@@ -34,9 +34,7 @@ const answer = 'Served by the backup.'
 const eventName = (frame: Wire): string =>
   frame !== '[DONE]' && typeof frame.type === 'string' ? `event: ${frame.type}\n` : ''
 const sse = (frames: readonly Wire[]): string =>
-  frames
-    .map(f => `${eventName(f)}data: ${f === '[DONE]' ? f : JSON.stringify(f)}\n\n`)
-    .join('')
+  frames.map(f => `${eventName(f)}data: ${f === '[DONE]' ? f : JSON.stringify(f)}\n\n`).join('')
 
 /** How each protocol spells the same turn. */
 interface Dialect {
@@ -161,7 +159,8 @@ const dialects: Readonly<Record<Protocol, Dialect>> = {
 }
 const protocols: readonly Protocol[] = ['responses', 'chat-completions', 'messages']
 
-const textTurn = (d: Dialect): string => sse([...d.opening, ...d.text(answer), ...d.end('finished', 0)])
+const textTurn = (d: Dialect): string =>
+  sse([...d.opening, ...d.text(answer), ...d.end('finished', 0)])
 const callTurn = (
   d: Dialect,
   calls: readonly ScriptedCall[],
@@ -325,7 +324,10 @@ for (const protocol of protocols) {
       const wire = callTurn(dialect, [{ id: 'call_1', args: '{"q":1,}' }], 'finished')
       const { result } = await runPool(t, protocol, res => res.end(wire))
       const [error] = argumentErrors(result.content)
-      assert.ok(error?.startsWith(`${TOOL_CALL_ARGS_ERROR_PREFIX} (malformed_json, `), String(error))
+      assert.ok(
+        error?.startsWith(`${TOOL_CALL_ARGS_ERROR_PREFIX} (malformed_json, `),
+        String(error),
+      )
     })
 
     test('a finished call without arguments, or with valid ones, carries none', async t => {
