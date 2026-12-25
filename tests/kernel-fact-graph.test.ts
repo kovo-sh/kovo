@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   buildEvidenceFactGraph,
@@ -15,7 +14,7 @@ import {
   type RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/index.ts'
 import { canonicalizeReflectionText, decodeBase64Ascii } from '../src/server/kernel/fact-graph/text-codecs.ts'
-import { scanKernelFilePurity } from '../scripts/check-kernel-purity.ts'
+import { runKernelPurity } from '../scripts/check-kernel-purity.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -57,9 +56,12 @@ test('fact-graph modules satisfy strict kernel purity and are oxfmt-canonical', 
     rel: `src/server/kernel/fact-graph/${name}`,
   }))
   const kernelPlusFactGraph = new Set([...manifest.files, ...factGraphFiles.map(f => f.rel)])
+  // The repo purity gate itself: it alone admits imports through ledger-validated live shims of kernel files.
+  const report = runKernelPurity({ rootDir: REPO_ROOT, kernelFiles: kernelPlusFactGraph })
+  assert.equal(report.error, null)
   for (const { rel } of factGraphFiles) {
-    const src = readFileSync(resolve(REPO_ROOT, rel), 'utf8')
-    const violations = scanKernelFilePurity(rel, src, kernelPlusFactGraph, 'verdict-core')
+    assert.equal(report.roles[rel], 'verdict-core')
+    const violations = report.violations.filter(v => v.file === rel)
     assert.deepEqual(violations, [], `${rel} had purity violations: ${JSON.stringify(violations)}`)
   }
   const oxfmt = resolve(REPO_ROOT, 'node_modules/.bin/oxfmt')
