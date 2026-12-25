@@ -116,16 +116,9 @@ function readProbeHopOf(
   return { exchangeId: probe.exchangeId, hop }
 }
 
-/** Each round's one port (dropped with the round): its once-per-port attempt keys span the pre-probe and settlement legs. */
-const PORT_BY_ROUND = new WeakMap<RoundState, RbacMemberAlivePort>()
-
-export function memberAliveProbeOf(core: ProveHostCore, state: RoundState): RbacMemberAlivePort {
-  const held = PORT_BY_ROUND.get(state)
-  if (held !== undefined) return held
-  const port = roundAlivePort(core, state)
-  PORT_BY_ROUND.set(state, port)
-  return port
-}
+/** The round's one port, held on the round: its once-per-port attempt keys span the pre-probe and settlement legs. */
+export const memberAliveProbeOf = (core: ProveHostCore, state: RoundState): RbacMemberAlivePort =>
+  (state.choreography.memberAlive ??= roundAlivePort(core, state))
 
 function roundAlivePort(core: ProveHostCore, state: RoundState): RbacMemberAlivePort {
   return {

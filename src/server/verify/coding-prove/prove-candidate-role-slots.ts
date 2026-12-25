@@ -7,10 +7,8 @@
  *     judged with the arms its ONE `kovo.prove` call marked carrying the family's kernel role fields (exactly the tags an
  *     explicit `kovo.bind({ <roleField>: res })` writes). A read-only view over the sealed envelope's transcript: the
  *     round's own exchanges are never retagged.
- *   - **Host controls** ({@link settleWithOwnControls}): the `control` arms a candidate's settlement appended lose that tag
- *     before the next candidate settles, and carry it again when the same candidate re-settles in a later pass. A
- *     candidate demanding an arm the round already sent adopts it WITH its tag (`prove-arm-sandwich.ts`), so a refuter
- *     one candidate sent still vetoes every other claim that demands it.
+ *   - **Host controls** (`choreography/transcript-overlay.ts`): the `control` arms a candidate's settlement sent are
+ *     recorded untagged and read under their tag in that candidate's own view alone.
  */
 import type { UniversalRoleSlots } from './oracle-module-contract.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -45,45 +43,4 @@ export function roleSlotOverlayOf(arms: SealedProveArms, slots: UniversalRoleSlo
       if (role !== undefined) return retagRecordedExchange(ex, role)
       return ex.roleTag !== undefined && roleFields.has(ex.roleTag) ? retagRecordedExchange(ex) : ex
     })
-}
-
-/** Live counter: `control` tags one candidate's settlement added that the next candidate does not read. */
-export const CANDIDATE_TAGS_ISOLATED = 'coding_prove.universal.candidate_tags_isolated'
-
-/** Each candidate's own host controls as recorded (the tagged originals the arm ledger holds), by oracle. */
-export type CandidateControls = Map<string, readonly RecordedProveExchange[]>
-
-/** Put the tagged originals back where the round still holds their untagged copy. */
-export function reinstateControls(
-  exchanges: RecordedProveExchange[],
-  controls: readonly RecordedProveExchange[],
-): void {
-  for (const ex of controls) {
-    const at = exchanges.findIndex(e => e.exchangeId === ex.exchangeId)
-    if (at >= 0 && exchanges[at]!.roleTag === undefined) exchanges[at] = ex
-  }
-}
-
-/**
- * Settle one candidate reading the round's own controls and the ones it sent itself (module doc). Every `control` tag
- * the transcript gained since the snapshot taken here is the candidate's: kept in `held`, untagged for its siblings,
- * however the settlement ends.
- */
-export async function settleWithOwnControls<R>(
-  exchanges: RecordedProveExchange[],
-  held: CandidateControls,
-  oracle: string,
-  onCounter: (name: string, delta?: number) => void,
-  settle: () => Promise<R>,
-): Promise<R> {
-  const shared = new Set(exchanges.flatMap(e => (e.roleTag === 'control' ? [e.exchangeId] : [])))
-  reinstateControls(exchanges, held.get(oracle) ?? [])
-  try {
-    return await settle()
-  } finally {
-    const own = exchanges.filter(e => e.roleTag === 'control' && !shared.has(e.exchangeId))
-    held.set(oracle, own)
-    for (const ex of own) exchanges[exchanges.indexOf(ex)] = retagRecordedExchange(ex)
-    if (own.length > 0) onCounter(CANDIDATE_TAGS_ISOLATED, own.length)
-  }
 }

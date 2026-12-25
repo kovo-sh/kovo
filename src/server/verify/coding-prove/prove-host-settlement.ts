@@ -10,7 +10,7 @@
  * declared path, and `settleUniversalSet` confirms iff exactly one oracle id confirms (fail closed otherwise). A kernel
  * v8 family candidate (`oracles/<family>.candidate.ts`) settles with its marked arms under its kernel role fields
  * (`GENERATED_CANDIDATE_ROLE_SLOTS`), and no candidate reads the `control` tags a sibling's settlement added
- * (`prove-candidate-role-slots.ts`). Each candidate consumes its own copy of the
+ * (`choreography/transcript-overlay.ts`). Each candidate consumes its own copy of the
  * round's used canary plaintexts and fails alone when its own settlement send does; only the one confirmed oracle's additions are merged back.
  * A phase deadline ends only the candidates still unjudged: a sibling's confirmation stands (`standingSettlement`).
  *
@@ -42,14 +42,7 @@ import {
   GENERATED_ROUTE_CAN_SETTLE,
 } from './oracles/generated-oracle-specs.ts'
 import { settlePreparedArm, settleTerminalArm } from './prepared-arm-settlement.ts'
-import {
-  type CandidateControls,
-  RECORDED_ROLES,
-  reinstateControls,
-  type RoleOverlay,
-  roleSlotOverlayOf,
-  settleWithOwnControls,
-} from './prove-candidate-role-slots.ts'
+import { RECORDED_ROLES, type RoleOverlay, roleSlotOverlayOf } from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
@@ -97,7 +90,6 @@ export async function settleRound(
     roundPlaintexts: usedPlaintexts,
     tables: new Map(),
     probeResend: { spent: false },
-    candidateControls: new Map(),
     onCounter,
   }
   if (!isUniversalProveOracle(called.oracle)) {
@@ -151,14 +143,8 @@ export async function settleRound(
         const settle = async () => {
           const signal = effectiveRoundSignal(state.signal)
           try {
-            const { candidateControls } = round
-            const result = await settleWithOwnControls(
-              state.exchanges,
-              candidateControls,
-              oracle,
-              onCounter,
-              declared,
-            )
+            const { transcript } = state.choreography
+            const result = await transcript.settleAs(state, oracle, onCounter, declared)
             if (!signal.aborted) judged.set(oracle, result)
             return result
           } catch (err) {
@@ -200,7 +186,7 @@ export async function settleRound(
     return withTacticLoopEnd(consume(loop.settled.out, loop.settled.plaintexts), loop)
   } finally {
     // No candidate is left to isolate: the round's diagnostics read every host arm under the tag it was sent with.
-    for (const own of round.candidateControls.values()) reinstateControls(state.exchanges, own)
+    state.choreography.transcript.closeCandidates(state)
   }
 }
 
@@ -241,8 +227,6 @@ interface SettlingRound {
   readonly tables: Map<string, DischargerTable>
   /** The round's one probe re-send: whichever candidate's broker spends it, no other re-sends the probe. */
   readonly probeResend: ProbeResend
-  /** The host controls each universal candidate sent, hidden from its siblings (a declared round holds none). */
-  readonly candidateControls: CandidateControls
   readonly onCounter: (name: string, delta?: number) => void
 }
 

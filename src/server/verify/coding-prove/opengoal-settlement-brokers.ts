@@ -160,11 +160,9 @@ function memberWitnessKeys(
 /** Untag `ex` in the round ledger; returns the undo (puts the tagged original back where the copy still sits). */
 function untag(state: RoundState, ex: RecordedProveExchange): () => void {
   const copy = retagRecordedExchange(ex)
-  state.exchanges[state.exchanges.indexOf(ex)] = copy
-  return () => {
-    const at = state.exchanges.indexOf(copy)
-    if (at >= 0) state.exchanges[at] = ex
-  }
+  const { transcript } = state.choreography
+  transcript.replace(state, ex, copy)
+  return () => transcript.replace(state, copy, ex)
 }
 
 /**
@@ -212,7 +210,7 @@ function rebracket(
 ): Promise<TacticDischarge> {
   const [state] = args
   resend.spent = true
-  resetSandwichLedger(state.exchanges)
+  resetSandwichLedger(state)
   return hostSends(...args)
 }
 

@@ -127,7 +127,7 @@ export async function brokerPreProbeArms(
   }
   const arms = armsOf(core, state, hop, decoded, intent, onCounter)
   const plan: ArmPlan = { intent, arms, onCounter }
-  if (arms.length > 0) await runArmSandwich(state.exchanges, plan, dispatch)
+  if (arms.length > 0) await runArmSandwich(state, plan, dispatch)
   // Last before the probe: no write (a destructive control included) may lie between the role witness and the probe.
   if (
     intent.kind === 'intra_tenant_rbac' &&
@@ -233,7 +233,7 @@ async function readNonEchoingCreate(
     demandKey: `${owner}\0${method}\0${url}`,
   }
   await runArmSandwich(
-    state.exchanges,
+    state,
     { intent: state.settlementIntent, arms: [arm], onCounter },
     dispatch,
   )

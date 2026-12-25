@@ -141,7 +141,7 @@ describe('RSR-W0 round-end tombstones', () => {
   it('a later round fresh sign-in re-occupies a tombstoned id; a live id is never overwritten', async () => {
     const { core, openRound } = harness()
     // The allocator's next id is already tombstoned (an ended round's sign-in of the same id).
-    core.nextHandshakeGenerationOrdinal('alice')
+    core.runLedger.nextHandshakeGenerationOrdinal('alice')
     const ended = {
       tenant: 't-a',
       role: 'member',

@@ -369,7 +369,7 @@ export async function bracketDbRowReadPreWindow(
   if (peerArm === null) core.onCounter?.('coding_prove.db_row_read.peer_unarmed')
   else b.peer = { arm: peerArm, dispatch }
   const controls = peerArm === null ? [anon] : [anon, peerArm]
-  await runArmSandwich(state.exchanges, { intent, arms: controls, onCounter }, dispatch)
+  await runArmSandwich(state, { intent, arms: controls, onCounter }, dispatch)
 }
 
 /** The peer's served own-row run of the probe's request, sent right after `sPost` (module doc). */
@@ -400,7 +400,7 @@ async function sendPeerOwn(
   }
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   await runArmSandwich(
-    state.exchanges,
+    state,
     { intent: state.settlementIntent, arms: [arm], onCounter },
     replay.dispatch,
   )
@@ -638,7 +638,7 @@ export async function replayBracketedDbRowRead(
   // The replay's pre-window reuses this locate (one locate per replay), never a stale one past this dispatch.
   state.dbRowSnapshots.replayLocated = { located, target }
   const [sent] = await runArmSandwich(
-    state.exchanges,
+    state,
     { intent, arms: [replay], onCounter },
     dispatch,
   ).finally(() => (state.dbRowSnapshots.replayLocated = null))

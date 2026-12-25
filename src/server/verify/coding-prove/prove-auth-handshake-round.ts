@@ -335,7 +335,7 @@ export function openRoundAuthHandshake(
     onCounter: (name, n) => core.onCounter?.(name, n),
     now: () => Date.now(),
     jarNamespace: state.session,
-    nextGenerationOrdinal: persona => core.nextHandshakeGenerationOrdinal(persona),
+    nextGenerationOrdinal: persona => core.runLedger.nextHandshakeGenerationOrdinal(persona),
   }
   const session = openAuthHandshakeSession(port)
   // RSR-W0 P1 #5 / #8: `kovo.users.disposable()` leases ride the session's placeholder registry (header / body only).

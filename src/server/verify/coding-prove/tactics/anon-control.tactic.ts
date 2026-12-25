@@ -30,7 +30,7 @@ import {
   csrfSurfaceOutcomeOf,
   acquireSurfaceCsrfForControl,
   type CsrfSurfaceHop,
-} from '../auto-armer/csrf-surface.ts'
+} from '../choreography/csrf-surface-custody.ts'
 import { type AnonControlPlan, anonControlPlacedFor } from '../prove-arm-plan.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
 import type { HopDial } from '../prove-fork-universe.ts'

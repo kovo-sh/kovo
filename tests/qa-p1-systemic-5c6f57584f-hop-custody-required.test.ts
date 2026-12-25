@@ -21,7 +21,7 @@ import {
   createSeamSend,
   type SeamBridgeState,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { acquireSurfaceCsrfForControl } from '../src/server/verify/coding-prove/auto-armer/csrf-surface.ts'
+import { acquireSurfaceCsrfForControl } from '../src/server/verify/coding-prove/choreography/csrf-surface-custody.ts'
 import { openRoundAuthHandshake } from '../src/server/verify/coding-prove/prove-auth-handshake-round.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'

@@ -102,7 +102,7 @@ function preProbeForgeryPlanePort(
         demandKey: `${demandKey}\0${persona}\0${url}`,
       } as const
       const plan = { intent: { kind: 'tenancy', mode: 'write' }, arms: [arm], onCounter } as const
-      const [outcome] = await runArmSandwich(state.exchanges, plan, dispatch)
+      const [outcome] = await runArmSandwich(state, plan, dispatch)
       switch (outcome?.kind) {
         case 'dispatched':
         case 'adopted':
@@ -217,14 +217,14 @@ export async function brokerControlFirstWriteArms(
   onCounter('coding_prove.control_first.armed')
   if (adoptedSingleRead(state.exchanges, owner, baseline))
     await runArmSandwich(
-      state.exchanges,
+      state,
       { intent, arms: [ownerReRead('owner_baseline_reread')], onCounter },
       dispatch.round,
     )
-  await runArmSandwich(state.exchanges, { intent, arms: [anon], onCounter }, dispatch.control)
+  await runArmSandwich(state, { intent, arms: [anon], onCounter }, dispatch.control)
   const reRead = ownerReRead('post_control_reread')
   const arms: CausalArm[] = peerArm === null ? [reRead] : [peerArm, reRead]
-  await runArmSandwich(state.exchanges, { intent, arms, onCounter }, dispatch.round)
+  await runArmSandwich(state, { intent, arms, onCounter }, dispatch.round)
 }
 
 /**

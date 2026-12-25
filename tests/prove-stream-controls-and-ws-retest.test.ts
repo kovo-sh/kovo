@@ -18,7 +18,7 @@ import type {
   BrokerWebsocketResult,
 } from '../src/server/boundary/transport/broker-ws.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { withSubRound } from '../src/server/verify/coding-prove/auto-armer/sub-round.ts'
+import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
@@ -218,7 +218,7 @@ describe('a sub-round shares the round WebSocket ledger', () => {
     const h = harness({})
     await runProveWebsocket(h.core, ['alice', { url: '/graphql', messages: [INIT] }], h.state)
     const probe = h.state.exchanges[0]!
-    await withSubRound(
+    await withHostSendScope(
       h.state,
       h.state.exchanges,
       () => {},

@@ -25,10 +25,8 @@ const RETIRING: readonly string[] = []
 
 /** Shrink-only `file:map` pins of the round-keyed, module-private family memos. */
 const ROUND_MEMOS: readonly string[] = [
-  'auto-armer/csrf-surface.ts:SURFACES',
   'prove-actor-surface.ts:activeTwinByRound',
   'prove-actor-surface.ts:releasedArmsByRound',
-  'prove-arm-sandwich.ts:LEDGER_BY_ROUND',
   'prove-auth-jar-transition.ts:ROUND_AUTH_JARS',
   'prove-blind-exec-mints.ts:CHALLENGES',
   'prove-browser-exec-live-witness.ts:PAGES_OF_ROUND',
@@ -43,7 +41,6 @@ const ROUND_MEMOS: readonly string[] = [
   'prove-live-page-write-seal.ts:withheldWrites',
   'prove-membership-decoy-mint.ts:DECOY_SLOTS',
   'prove-page-create-span.ts:QUEUED_LANDINGS',
-  'prove-rbac-alive-send.ts:PORT_BY_ROUND',
   'prove-stream-controls.ts:hostReplayedProbes',
 ]
 

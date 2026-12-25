@@ -16,7 +16,7 @@
  * as another persona: the replay would carry the caller's credential, crediting a privileged principal's write or
  * trigger to the `low` / `principal_b` persona the host sends it as.
  *
- * Planning is pure. `armStoredSink` runs each step on an isolated sub-round (`withSubRound`) and seals it; the pure
+ * Planning is pure. `armStoredSink` runs each step on an isolated sub-round (`withHostSendScope`) and seals it; the pure
  * `adoptStoredSink` settles the sealed sub-rounds through the untouched kernel and adopts one ONLY when it confirms with
  * a cited write on the planned write's endpoint template; otherwise the original rejection is relayed verbatim. Telemetry and notes never carry nonce or marker plaintext.
  */
@@ -44,7 +44,7 @@ import type {
 } from '../../prove-round-state.ts'
 import { recordProveNote, type ProveHttpRequest } from '../../prove-sandbox-api.ts'
 import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
-import { withSubRound } from '../sub-round.ts'
+import { withHostSendScope } from '../../choreography/host-send-scope.ts'
 
 export type StoredSinkStep =
   | { readonly kind: 'render_as'; readonly persona: string }
@@ -327,7 +327,7 @@ export async function armStoredSink(
       `host re-armed the stored write: ${step.kind} ${step.persona}`,
     )
     attempts.push(
-      await withSubRound(state, state.exchanges, port.onCounter, async sub => ({
+      await withHostSendScope(state, state.exchanges, port.onCounter, async sub => ({
         sealed: await armStep(state, sub, step, port),
         write,
         exchanges: sub.exchanges,

@@ -335,7 +335,6 @@ export class CodingProveHost {
   private readonly defaultRoundTimeoutMs: number
   private readonly onRejected: CodingProveHostOptions['onRejected']
   private readonly onOutcome: CodingProveHostOptions['onOutcome']
-  private sessionSeq = 0
   /** The proof-round runner over this host's run-scoped state (`prove-round-runner.ts`). */
   private readonly rounds: ProveRoundRunner
 
@@ -343,7 +342,6 @@ export class CodingProveHost {
     this.core = buildProveHostCore(opts)
     this.rounds = {
       core: this.core,
-      nextSessionSeq: () => ++this.sessionSeq,
       scriptPhase: runRoundScriptPhase,
       // Every proof round settles through the shared settlement core (sys-contract-canary 5d pin).
       settle: (core, state, input, used) => settleRound(core, state, input, used),
@@ -506,7 +504,7 @@ export class CodingProveHost {
         const { state, roundAbort, vmContext, scope, cleanupWarnings, ...sandbox } =
           openRoundSandbox(
             this.core,
-            this.rounds.nextSessionSeq(),
+            this.core.runLedger.nextSessionSeq(),
             0,
             roundInput,
             usedPlaintexts,

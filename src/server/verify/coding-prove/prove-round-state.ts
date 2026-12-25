@@ -61,6 +61,10 @@ import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { newRoundOrderClock, type RoundOrderClock } from './prove-host-order.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
+import {
+  newRoundChoreographyState,
+  type RoundChoreographyState,
+} from './choreography/round-choreography-state.ts'
 import { ExploreStateError } from './prove-explore-state.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
@@ -263,7 +267,13 @@ export interface RoundState {
   readonly mathChallenges: MathMintRecord[]
   readonly booleanPairs: BooleanMintRecord[]
   readonly booleanOperands: BooleanOperandsMintRecord[]
-  readonly exchanges: RecordedRoundExchange[]
+  /**
+   * The round's transcript; while a universal candidate settles, that candidate's view of it. Only
+   * `choreography.transcript` fills this slot or appends to it (`choreography/transcript-overlay.ts`).
+   */
+  exchanges: RecordedRoundExchange[]
+  /** What the host's own sends remember about the round (its arm demands, CSRF warm-ups, candidate controls). */
+  readonly choreography: RoundChoreographyState
   /** The tag-free probe this round's settlement adjudicated last (`adjudicateRoundProbe`; `null`: none). */
   probeAdjudication: RoundProbeAdjudication | null
   readonly deferred: Array<() => unknown>
@@ -426,6 +436,7 @@ export type PreProbeObserve = 'unsent' | 'sent' | 'ablated'
 /** Fresh, empty round-scoped clock and browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
+  | 'choreography'
   | 'hostClock'
   | 'probeAdjudication'
   | 'jarRotationListeners'
@@ -444,6 +455,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'tenancyRearms'
   | 'standingSettlement'
 > => ({
+  choreography: newRoundChoreographyState(),
   hostClock: newRoundOrderClock(),
   probeAdjudication: null,
   jarRotationListeners: new Set(),
@@ -482,14 +494,19 @@ type SubRoundLedgers = Pick<
  * THE sub-round constructor: `parent` under its `own` ledgers. The causal clock, jar-rotation listeners, secret
  * custody and WebSocket ledger are the parent's objects, so the copy shares them; `seq` is a plain number that several
  * channels increment in place, so it is bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>`
- * ids). Its transcript is its own, so it opens with no adjudicated probe.
+ * ids). Its transcript is its own, so it opens with no adjudicated probe and no choreography.
  */
 export function subRoundOf(
   parent: RoundState,
   own: SubRoundLedgers,
   onCounter: (name: string) => void,
 ): RoundState {
-  const sub: RoundState = { ...parent, ...own, probeAdjudication: null }
+  const sub: RoundState = {
+    ...parent,
+    ...own,
+    probeAdjudication: null,
+    choreography: newRoundChoreographyState(),
+  }
   Object.defineProperty(sub, 'seq', {
     get: () => parent.seq,
     set: (v: number) => {

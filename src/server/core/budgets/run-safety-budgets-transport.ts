@@ -127,7 +127,7 @@ export const CSRF_HTML_SCAN_BUDGETS = Object.freeze({
 } as const)
 
 /**
- * Prove-host CSRF warm-up redirect walk (`verify/coding-prove/auto-armer/csrf-surface.ts`): same-origin `3xx` hops the
+ * Prove-host CSRF warm-up redirect walk (`verify/coding-prove/choreography/csrf-surface-custody.ts`): same-origin `3xx` hops the
  * credential-free `GET` warm-up of a round's control jar follows per warm-up target (each hop its own recorded send,
  * never broker-auto-followed), so a redirect chain that never settles terminates. Never silent: a walk stopped at the
  * bound emits `coding_prove.auto_armer.csrf_surface_redirect_walk_truncated`.

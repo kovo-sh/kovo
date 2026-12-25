@@ -176,7 +176,7 @@ export async function armDbInsertBracket(
       demandKey: `db_insert\0${tag}\0${ledger.epochId}`,
     }
     const [sent] = await runArmSandwich(
-      state.exchanges,
+      state,
       { intent: state.settlementIntent, arms: [arm], onCounter },
       dispatch,
     )

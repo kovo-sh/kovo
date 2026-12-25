@@ -65,13 +65,13 @@ test('membrane, brand, cache and round-member keys are accepted', () => {
 })
 
 test('a pin covers one declaration and must be dropped once its map is gone', () => {
-  const pinned = 'const LEDGER_BY_ROUND = new WeakMap<RoundState, string>()\n'
-  assert.deepEqual(violations({ 'prove-arm-sandwich.ts': pinned }), [])
-  const twice = violations({ 'prove-arm-sandwich.ts': pinned + `{ ${pinned} }` })
+  const pinned = 'const ROUND_AUTH_JARS = new WeakMap<RoundState, string>()\n'
+  assert.deepEqual(violations({ 'prove-auth-jar-transition.ts': pinned }), [])
+  const twice = violations({ 'prove-auth-jar-transition.ts': pinned + `{ ${pinned} }` })
   assert.equal(twice.length, 1, twice.join('\n'))
-  assert.match(twice[0]!, /prove-arm-sandwich\.ts:2 /)
-  assert.deepEqual(violations({ 'prove-arm-sandwich.ts': 'export {}\n' }), [
-    `stale pin: ${SCOPE}/prove-arm-sandwich.ts:LEDGER_BY_ROUND is no longer a WeakMap: ` +
+  assert.match(twice[0]!, /prove-auth-jar-transition\.ts:2 /)
+  assert.deepEqual(violations({ 'prove-auth-jar-transition.ts': 'export {}\n' }), [
+    `stale pin: ${SCOPE}/prove-auth-jar-transition.ts:ROUND_AUTH_JARS is no longer a WeakMap: ` +
       'drop it from RETIRING / ROUND_MEMOS (shrink-only)',
   ])
 })

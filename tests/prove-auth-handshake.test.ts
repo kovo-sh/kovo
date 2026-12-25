@@ -59,7 +59,7 @@ interface Harness {
   readonly counters: Map<string, number>
   readonly sent: { jarKey: string; req: RoundlessHttpRequest }[]
   readonly loginCalls: Map<string, number>
-  /** The run-scoped generation ordinal allocator's state (`ProveHostCore.nextHandshakeGenerationOrdinal`). */
+  /** The run-scoped generation ordinal allocator's state (`RunLedger.nextHandshakeGenerationOrdinal`). */
   readonly ordinals: Map<string, number>
   /** Every jar key a login was installed into, in call order. */
   readonly jarKeys: string[]
