@@ -33,6 +33,7 @@
  *   - `unauthPrivateWitness` (`NeedUnauthPrivateWitness`) / `siblingGuard` (`NeedSiblingGuardWitness`): the guard denials a
  *     served anonymous read / create of a `missing_authentication` round lacks (`prove-missing-auth-witness.ts`).
  */
+import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
 import { isReplaySafeReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
@@ -112,7 +113,7 @@ export function liveSettlementBrokerPorts(
       if (typeof handle !== 'string') throw new TypeError('mutationCanary mint returned no handle')
       return handle
     },
-    roleWitnesses: core.roleWitnesses,
+    roleWitnesses: roundRoleWitnessesOf(state.fork, core.roleWitnesses),
     anonControl: probe => sendCustodiedAnonControl(core, state, call, probe),
     peerReplay: foreignPeerReplayPort(core, state),
     replayAs: (persona, source) => sendWitnessReplay(core, state, persona, source),

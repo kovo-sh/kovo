@@ -681,7 +681,7 @@ describe('Plane A: host persona order from verified soft witnesses', () => {
     const port = createRoleWitnessPort(ledgerOf(anonSees))
     assert.equal(port.kind, 'bound')
     // Only `roleWitnesses` is read before a witness query (the transcript itself never consults grant epochs).
-    const filtered = epochFilteredRoleWitnesses({ roleWitnesses: port } as unknown as ProveHostCore)
+    const filtered = epochFilteredRoleWitnesses({} as unknown as ProveHostCore, port)
     assert.equal(filtered.kind, 'bound')
     if (port.kind === 'bound' && filtered.kind === 'bound')
       assert.equal(filtered.sameOriginExchanges, port.sameOriginExchanges)

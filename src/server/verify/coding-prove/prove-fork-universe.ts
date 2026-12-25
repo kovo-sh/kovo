@@ -216,7 +216,7 @@ export async function hopDialOf(
 
 type ExploreForkCore = Pick<
   ProveHostCore,
-  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'warmExploreForks'
+  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'warmExploreForks' | 'forkRoleWitnesses'
 >
 type ExploreForkRound = Pick<
   RoundState,
@@ -359,9 +359,10 @@ export async function releaseRoundFork(
   const explore = state.fork.explore
   if (explore.kind !== 'fork_on_first_hop') return
   state.fork.explore = { kind: 'fork_released' }
-  const { kind } = state.fork.universe
-  if (kind === 'explore_fork' || kind === 'prove_auto_fork' || kind === 'fork_settling')
-    state.fork.universe = { kind: 'fork_spent' }
+  const { universe } = state.fork
+  const onProveFork = universe.kind === 'prove_auto_fork' || universe.kind === 'fork_settling'
+  if (onProveFork) universe.roles.close()
+  if (onProveFork || universe.kind === 'explore_fork') state.fork.universe = { kind: 'fork_spent' }
   if (state.fork.sentinels.universe.kind === 'fork') leaveForkSentinels(state.fork.sentinels)
   if (explore.checkout === null) return
   const out = await explore.checkout
@@ -522,7 +523,7 @@ function closeForkEntry(ledger: RoundForkLedger): void {
 
 /** `kovo.fork(fn)`: run `fn` on a probe fork (a proof round's own one, {@link runInProveFork}); resolves to its result. */
 export function runInFork(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'>,
   state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges' | 'explore'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,

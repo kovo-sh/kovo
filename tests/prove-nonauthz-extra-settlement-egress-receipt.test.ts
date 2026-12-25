@@ -218,6 +218,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
       runtime: liveHostRuntime,
       ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
       ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
+      forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },
       sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
       redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: bindBrokerOobCustody(

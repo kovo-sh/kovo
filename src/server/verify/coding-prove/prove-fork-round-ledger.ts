@@ -19,7 +19,12 @@ import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
-import type { ProveDbSnapshotPort, ProveForkUniverse } from './prove-host-ports.ts'
+import type {
+  ProveDbSnapshotPort,
+  ProveForkRoleWitnesses,
+  ProveForkUniverse,
+  ProveRoleWitnessPort,
+} from './prove-host-ports.ts'
 
 /** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
 export type TwinForkRole = 'race_parallel' | 'race_serial' | 'twin_sibling'
@@ -95,6 +100,8 @@ export type RoundUniverseState =
       readonly kind: 'prove_auto_fork' | 'fork_settling'
       readonly entry: 'auto' | 'explicit'
       readonly fork: ProveForkUniverse
+      /** The denials seen on this fork alone (closed with it). */
+      readonly roles: ProveForkRoleWitnesses
       readonly dial: ForkHopDial
     }
   | { readonly kind: 'fork_scope'; readonly dial: ForkHopDial | null }
@@ -224,6 +231,30 @@ export function roundDbUniverseOf({
     case 'explore_fork':
     case 'fork_spent':
       return NO_DB_UNIVERSE
+    default:
+      return assertNever(universe, 'RoundUniverseState')
+  }
+}
+
+/**
+ * The role witnesses of the universe the round's wire is committed to: a forked proof round reads its own fork's, never
+ * the live target's; every other round reads `canonical`, the run's live ledger.
+ */
+export function roundRoleWitnessesOf(
+  { universe }: Pick<RoundForkLedger, 'universe'>,
+  canonical: ProveRoleWitnessPort,
+): ProveRoleWitnessPort {
+  switch (universe.kind) {
+    case 'prove_auto_fork':
+    case 'fork_settling':
+      return universe.roles.witnesses
+    case 'uncommitted':
+    case 'live':
+    case 'twins_live':
+    case 'fork_scope':
+    case 'explore_fork':
+    case 'fork_spent':
+      return canonical
     default:
       return assertNever(universe, 'RoundUniverseState')
   }

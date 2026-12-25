@@ -198,6 +198,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+      forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
       sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
       originQuiesce: proveHostTestPorts().originQuiesce,

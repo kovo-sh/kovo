@@ -47,9 +47,10 @@ import {
   recordHostOrder,
   roundHostNsSpan,
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
-import type {
-  ProveForkUniverse,
-  ProveForkUniversePort,
+import {
+  NO_ROLE_DENIAL_WITNESSES,
+  type ProveForkUniverse,
+  type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
@@ -366,7 +367,10 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     const state = { fork: newSharedRoundForkLedger() }
     const checkout = Promise.resolve({ kind: 'forked', fork } as const)
     state.fork.explore = { kind: 'fork_on_first_hop', checkout }
-    state.fork.universe = { kind: 'prove_auto_fork', entry: 'auto', fork, dial }
+    state.fork.universe = {
+      ...{ kind: 'prove_auto_fork', entry: 'auto', fork, dial },
+      roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
+    }
     assert.deepEqual(roundHopDialOf(state, 'http://127.0.0.1:4201'), dial)
     enterSettlementFork(state)
     assert.equal(state.fork.universe.kind, 'fork_settling')

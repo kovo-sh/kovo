@@ -2,8 +2,8 @@
  * Proof-round auto-fork (`layer: verify`): every proof round of a forkable lab runs its whole HTTP wire on ONE fresh fork
  * of `S_0`, so concurrent proofs never see each other's writes. The round's first canonical-origin hop, or an explicit
  * `kovo.fork(fn)`, whichever comes first, checks the fork out; both reach the same one, so `kovo.fork` is idempotent.
- * The fork serves the round's DB brackets (`roundDbUniverseOf` = `probe_fork`) and its settlement, and is disposed when
- * the round drains (`releaseRoundFork`).
+ * The fork serves the round's DB brackets (`roundDbUniverseOf` = `probe_fork`), role denials (`roundRoleWitnessesOf`) and
+ * settlement, and is disposed when the round drains (`releaseRoundFork`).
  *
  * A round stays on the live target only when the fork cannot carry it:
  *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
@@ -29,7 +29,7 @@ import {
   type RoundForkLedger,
 } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { ProveForkUniverse } from './prove-host-ports.ts'
+import type { ProveForkRoleWitnesses, ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -53,7 +53,10 @@ export const forkMisuse = (
   code = 'sandbox_api_misuse',
 ): ProveSandboxApiMisuseError => new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
 
-type AutoForkCore = Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>
+type AutoForkCore = Pick<
+  ProveHostCore,
+  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'
+>
 type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock'>
 
 /** Whether the round's auto-fork checkout started and no universe was installed from it yet. */
@@ -94,6 +97,21 @@ function roundCheckout(core: AutoForkCore, state: AutoForkRound): Promise<ForkCh
   return checkout
 }
 
+/** The fork's own role-denial ledger, opened before a hop dials it. */
+function openForkRoles(
+  { forkRoleWitnesses: port }: Pick<ProveHostCore, 'forkRoleWitnesses'>,
+  forkId: string,
+): ProveForkRoleWitnesses {
+  switch (port.kind) {
+    case 'bound':
+      return port.open(forkId)
+    case 'unavailable':
+      return { witnesses: port, close: () => undefined }
+    default:
+      return assertNever(port, 'ProveForkRoleWitnessPort')
+  }
+}
+
 /** Commit the uncommitted round to `fork`. */
 function installProveFork(
   core: AutoForkCore,
@@ -103,7 +121,13 @@ function installProveFork(
 ): ForkHopDial {
   const dial = forkHopDialOf('probe', fork, core.targetOrigin)
   enterForkSentinels(ledger.sentinels, fork)
-  ledger.universe = { kind: 'prove_auto_fork', entry, fork, dial }
+  ledger.universe = {
+    kind: 'prove_auto_fork',
+    entry,
+    fork,
+    dial,
+    roles: openForkRoles(core, fork.forkId),
+  }
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
   if (entry === 'auto') core.onCounter?.(`${FORK_COUNTER}.prove_auto_checked_out`)
   return dial
