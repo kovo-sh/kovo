@@ -3,6 +3,7 @@
 Prevent false-positive cyber-safety stops (`exit=42` / `<synthetic>`) and context bloat on authorized defensive-QA dispatches:
 
 - **Brief contents:** a brief holds the goal, paths/IDs, constraints, and exit check; link longer context in files. Never trim a brief to hit a size.
+- **Raw-facts gate:** non-kernel `implement` briefs touching `src/server/engine/`, `src/server/discovery/` or `src/server/verify/coding-prove/` carry one `Raw-Facts / Subtraction:` line naming the host code the change deletes, or why raw host facts plus LLM reasoning cannot solve it.
 - **Unbounded ambition on read-only design, architecture and audit briefs:** never cap PR, finding or deletion counts, and never steer a read-only pass toward small producer tweaks over a first-principles redesign. Ask for the full unconstrained target architecture first; slice it into narrow mergeable PRs only at execution dispatch, after cross-family verification.
 - **Pre-dispatch lint (`scripts/check-worker-brief.mjs`):** enforced automatically by `scripts/kovo-dispatch.mjs` before every spawn (Codex jobs skip the Claude-only rules) (`BRIEF_LINT_FAIL` exit `2` with suggested replacements; `--allow-raw-security-terms` / `"allowRawSecurityTerms": true` escape hatch ONLY when unavoidable).
 - Pre-check a brief with `node scripts/kovo-dispatch.mjs <same args> --validate` (pre-spawn validator only; exit 2 = brief lint failure), not a piped standalone lint.
