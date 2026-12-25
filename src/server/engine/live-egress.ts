@@ -4,7 +4,7 @@
  */
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
-import { egressUniverseOf, feedDisposableObjects } from './live-egress-disposable.ts'
+import { feedDisposableObjects } from './live-egress-disposable.ts'
 import {
   assertNoCrossTenantSelfGrant,
   CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT,
@@ -33,7 +33,7 @@ import {
   responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import { personaRoutingHeaders } from '../boundary/custody/vault-secret-needles.ts'
-import { exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
+import { egressUniverseOf, exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import { asRawCallerHeaders, asScrubbedOutboundHeaders } from '../core/http/header-planes.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'

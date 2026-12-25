@@ -8,6 +8,7 @@ import { test } from 'node:test'
 
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { sealHostFactEvidence } from '../src/server/host-fact-evidence-view.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 
@@ -35,7 +36,7 @@ test('recorded browser visits are host wall-clock windowed and placed on the sea
     count: () => undefined,
     factLog,
     persist: () => `ex_${(n += 1)}`,
-    roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
   })
   const before = Date.now()
   const ids = [recorder.record(visit('/', 12), null), recorder.record(visit('/settings', 0), null)]

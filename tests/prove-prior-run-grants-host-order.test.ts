@@ -75,7 +75,7 @@ type Persona = { readonly persona: string }
 
 /** Open a dispatch on the run ledger (the live egress's send-time mark); `land` records its fact and settles it. */
 function send(log: HostFactLog, f: Fact & Persona): { land: () => void } {
-  const d = originDispatchLedgerOf(log).dispatch(ORIGIN, f.method)
+  const d = originDispatchLedgerOf(log).dispatch(ORIGIN, f.method, { kind: 'canonical' })
   d.admitted()
   return {
     land: () => {

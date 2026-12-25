@@ -28,6 +28,7 @@ export function recordingWsSend(
     return sendRecordedWsConversation(
       {
         factLog,
+        universe: { kind: 'canonical' },
         exchangeId,
         actor,
         actorTenant: (actor && actors[actor]?.tenant) ?? null,

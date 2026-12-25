@@ -76,7 +76,7 @@ describe('origin quiesce lease owner: no shared default worker', () => {
     // An unassigned mutation can not re-enter the held lease (fail closed), nor overlap it.
     const unassignedHop = quiesce.enterHop({
       ...{ runKey: 'r', origin: ORIGIN, workerId: quiesceWorkerId({}), leaseToken: first },
-      ...{ mutating: true, signal: AbortSignal.timeout(1_000) },
+      ...{ forkDial: null, mutating: true, signal: AbortSignal.timeout(1_000) },
     })
     await assert.rejects(unassignedHop, /lease_worker_mismatch/)
     quiesce.releaseLease('r', first)

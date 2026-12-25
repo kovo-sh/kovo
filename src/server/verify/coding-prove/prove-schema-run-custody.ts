@@ -13,7 +13,7 @@ import {
   mutationMayHaveCommitted,
 } from '../../kernel/fact-graph/builder.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
-import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import { ANY_UNIVERSE, originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { isNonMutatingHop, matchedFact, projectKernelExchange } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -63,7 +63,10 @@ function runWriteFrontierOf(factLog: HostFactLog, probe: Fact): RunWriteFrontier
     const seq = ledger.dispatchedAfterSeq(f)
     if (seq < best.seq && mayAuthorContent(f)) best = { seq, boundBy: label(f) }
   }
-  const lost = ledger.unrecordedInWindow({ anchorSeq: 0, endSeq: Number.POSITIVE_INFINITY })
+  const lost = ledger.unrecordedInWindow(
+    { anchorSeq: 0, endSeq: Number.POSITIVE_INFINITY },
+    ANY_UNIVERSE,
+  )
   for (const d of lost.spans)
     if (d.dispatchedAfterSeq < best.seq && !isReplaySafeReadMethod(d.method))
       best = { seq: d.dispatchedAfterSeq, boundBy: `an unanswered ${d.method}` }

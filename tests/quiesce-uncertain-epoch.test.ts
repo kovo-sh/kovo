@@ -53,7 +53,7 @@ function recordedRound() {
     ['w1', 'POST'],
     ['r1', 'GET'],
   ] as const) {
-    const d = ledger.dispatch(ORIGIN, method)
+    const d = ledger.dispatch(ORIGIN, method, { kind: 'canonical' })
     d.admitted()
     d.recorded(
       log.recordExchange({ exchangeId, method, origin: ORIGIN, pathAndQuery: '/', status: 200 }),

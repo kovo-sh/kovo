@@ -36,7 +36,7 @@ import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
-import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import { onForksOnly, originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import {
   proveOriginQuiesceWindow,
   quiesceWindowReject,
@@ -258,7 +258,8 @@ export function takeQuietWindowRace(core: ProveHostCore, session: string): boole
  *
  * EP-W0 M4a: a foreign fact the run dispatch ledger holds no send mark for under its observed `concurrent_live` mode
  * is `unstamped` and counts as sent before the readback (overlapping the window, never skipped as post-window); the
- * window mint reports the ledger's observed mode as `dispatch_ledger.mode.<mode>`.
+ * window mint reports the ledger's observed mode as `dispatch_ledger.mode.<mode>`, and a window wholly on lab forks (the
+ * live target's and sibling forks' mutations are outside it) as `coding_prove.quiesce.fork_universe_isolated`.
  */
 export function roundQuiesceWindowOf(
   core: ProveHostCore,
@@ -278,7 +279,12 @@ export function roundQuiesceWindowOf(
   const reject = quiesceWindowReject(quiesce, mode)
   noteQuietWindowRace(core, state.session, reject)
   const factLog = evidenceFactLog(core.evidence)
-  if (factLog) core.onCounter?.(`dispatch_ledger.mode.${originDispatchLedgerOf(factLog).mode}`)
+  if (factLog) {
+    const dispatches = originDispatchLedgerOf(factLog)
+    core.onCounter?.(`dispatch_ledger.mode.${dispatches.mode}`)
+    if (onForksOnly(dispatches.universesOf([...judged, ...verdictControls])))
+      core.onCounter?.('coding_prove.quiesce.fork_universe_isolated')
+  }
   // EP-PROBE-ISO E9: the run-window quiescence proof (M5's stamped post-window cutoff reads the same run axis).
   if (quiesce.kind === 'run_window')
     core.onCounter?.('ep_probe_iso.quiesce_window.run_window_minted')
