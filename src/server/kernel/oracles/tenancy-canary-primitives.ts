@@ -57,6 +57,7 @@ import type {
   ObligationArmUnsealed,
   ObligationCauseByLeaf,
   ObligationUnsat,
+  KernelHandleCollision,
 } from '../primitives/obligation-types.ts'
 
 /**
@@ -87,6 +88,8 @@ export interface TenancyCanaryVerdict {
    * the host-dischargable missing control (`missingControlUnsat`). Additive; never confirms.
    */
   readonly obligationUnsat?: TenancyRejectUnsat | undefined
+  /** P48: the token collision (or blind pair) a handle veto rests on. Additive telemetry; never read by confirmation. */
+  readonly handleCollision?: KernelHandleCollision | undefined
 }
 /** C74 M2: the exchange a reject cites, riding its evidence argument (`emptyEvidence` never copies `cite`). C85-W1-K1:
  * `order` is the order obligation the reject rests on (`withSlots` lifts its UNSAT diff onto the verdict). */
@@ -95,6 +98,8 @@ export type CiteSlot = {
   readonly order?: TenancyOrderObligation | undefined
   /** W0C: a non-order UNSAT the reject rests on (the E1 window diff, or a missing control). */
   readonly unsat?: TenancySlotUnsat | undefined
+  /** P48: the handle veto's collision telemetry. */
+  readonly collision?: KernelHandleCollision | undefined
 }
 /** One stage's reject: `code` + `msg`, carrying the evidence (and its citation / order slots) gathered so far. */
 export type CanaryFail = (
@@ -139,7 +144,8 @@ export const withSlots = (
   ev: CiteSlot | undefined,
   v: TenancyCanaryVerdict,
 ): TenancyCanaryVerdict => {
-  const c = withCite(ev?.cite, v)
+  const cite = withCite(ev?.cite, v),
+    c = ev?.collision ? { ...cite, handleCollision: ev.collision } : cite
   if (ev?.unsat) return { ...c, obligationUnsat: ev.unsat }
   return ev?.order ? withOrderUnsat(ev.order, c) : c
 }

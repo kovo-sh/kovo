@@ -711,13 +711,16 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       ),
     )
     .find(h => h !== null)
-  if (handle)
-    return rej(
-      'intervening_share_or_grant',
-      `victim-issued handle ${handle}`,
-      {},
-      citationOf('grant', handle),
-    )
+  if (handle?.issuerExchangeId)
+    return {
+      ...rej(
+        'intervening_share_or_grant',
+        `victim-issued handle ${handle.issuerExchangeId}`,
+        {},
+        citationOf('grant', handle.issuerExchangeId),
+      ),
+      handleCollision: handle,
+    }
   // R3-05 P0 cad31cdcf42c: an owner-SENT value (any request plane of a principal_b hop, round or run-wide, never needing a
   // response to serve it) that the derivation or readback presents is a capability principal_b chose (clone key, invite
   // code). No keyless principal_a derivation control exists, so a server enforcing it by design looks like a cross-tenant

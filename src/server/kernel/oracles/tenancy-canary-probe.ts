@@ -30,6 +30,7 @@ import {
 } from './tenancy-context-swap.ts'
 import { verifyBaselineAttribution } from './tenancy-peer-binding.ts'
 import { hostMinted, victimIssuedHandle } from './tenancy-handle-veto.ts'
+import type { KernelHandleCollision } from '../primitives/index.ts'
 import {
   baselineHostBound,
   baselineWindowOf,
@@ -184,13 +185,14 @@ function provenanceTaint(
  * (`priorRunGrants`): it is cited `run_wide` and the reason names the `run-wide grant` (C74 prose parity). */
 function handleVetoReject(
   graph: EvidenceFactGraph,
-  handle: string,
+  hit: KernelHandleCollision,
   ev: Partial<TenancyCanaryEvidence>,
 ): [string, Partial<TenancyCanaryEvidence> & CiteSlot] {
-  const runWide = !graph.exchangesById.has(handle)
+  const handle = hit.issuerExchangeId,
+    runWide = !graph.exchangesById.has(handle)
   return [
     `probe carries a victim-issued handle from ${handle}${runWide ? `: run-wide grant ${handle}` : ''}`,
-    cited(ev, 'grant', handle, runWide ? 'run_wide' : undefined),
+    { ...cited(ev, 'grant', handle, runWide ? 'run_wide' : undefined), collision: hit },
   ]
 }
 
@@ -327,7 +329,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
     [...bind.ownIds, input.victimCanary, probeFact.origin, ...hostMinted(input.hostMintLedger)],
   )
   // FIX-C10V13-P0-2: a victim-issued handle vetoes the probe; `handleVetoReject` cites a run-wide issuer `run_wide`.
-  if (handle)
+  if (handle?.issuerExchangeId)
     return no(
       'intervening_share_or_grant',
       ...handleVetoReject(graph, handle, { ...evRefl, interveningShareFree: false }),
