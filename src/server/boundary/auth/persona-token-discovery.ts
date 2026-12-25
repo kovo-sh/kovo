@@ -104,6 +104,26 @@ export function discoverLoginTokenCandidates(
 }
 
 /**
+ * Who is replayed when there are more candidates than the budget. Ids of one format share one length, so opaque values
+ * of equal kind take turns by length: the first of each length in body order, then the second of each, and so on. A long
+ * id list then never uses up the budget, whether it comes before or after the bearer and is shorter or longer than it.
+ */
+function withinReplayBudget(candidates: readonly LoginTokenCandidate[]): LoginTokenCandidate[] {
+  const taken = new Map<string, number>()
+  return candidates
+    .map(candidate => {
+      if (candidate.shape === 'jwt') return { candidate, turn: 0 }
+      const group = `${candidate.kind}:${candidate.value.length}`
+      const turn = taken.get(group) ?? 0
+      taken.set(group, turn + 1)
+      return { candidate, turn }
+    })
+    .sort((a, b) => byShapeAndKind(a.candidate, b.candidate) || a.turn - b.turn)
+    .slice(0, PERSONA_TOKEN_DISCOVERY_BUDGET.maxReplayCandidates)
+    .map(({ candidate }) => candidate)
+}
+
+/**
  * Every candidate, a lone one included, must pass replay: shape alone never decides, so a lone trace id or UUID-like
  * string a login body echoes fails closed. Each candidate is replayed as a bearer between two fresh decoy bearers of
  * its own shape (`decoyLike`); it is confirmed only when both decoys answer exactly like the baseline (stable across
@@ -127,14 +147,10 @@ export async function selectLoginToken(
   }
   const { probe } = options
   if (!probe) return { verdict: 'ambiguous', token: null, reason: 'no replay probe for candidates' }
-  // Length orders the replays but never picks who is replayed: ids shorter than the bearer must not use up the budget.
   // A long opaque value may be plain data (an inline base64 image), so the short ones go first.
-  const replayable = candidates
-    .slice(0, PERSONA_TOKEN_DISCOVERY_BUDGET.maxReplayCandidates)
-    .sort(
-      (a, b) =>
-        byShapeAndKind(a, b) || (a.shape === 'opaque' ? a.value.length - b.value.length : 0),
-    )
+  const replayable = withinReplayBudget(candidates).sort(
+    (a, b) => byShapeAndKind(a, b) || (a.shape === 'opaque' ? a.value.length - b.value.length : 0),
+  )
   const cookieless = await replaySandwich(replayable, probe, false)
   const pass =
     cookieless.kind === 'unconfirmed' && options.hasCookieSession
