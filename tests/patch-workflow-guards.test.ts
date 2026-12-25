@@ -339,7 +339,13 @@ test('author read tool: exactly the requested lines, verbatim, bounded only by t
         },
         { tool: 'read', file, ...range },
       ),
-    ) as { content: string; truncated: boolean; startLine: number; endLine: number; totalLines: number }
+    ) as {
+      content: string
+      truncated: boolean
+      startLine: number
+      endLine: number
+      totalLines: number
+    }
   const window = await read({ startLine: 200, endLine: 201 })
   assert.equal(window.content, 'line 200\r\nline 201\r')
   assert.deepEqual([window.startLine, window.endLine, window.totalLines], [200, 201, 401])

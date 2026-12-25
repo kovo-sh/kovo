@@ -96,14 +96,7 @@ function runRipgrep(
   glob: string | undefined,
   signal?: AbortSignal,
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string; overflow: boolean }> {
-  const args = [
-    '--json',
-    ...(glob ? ['--glob', glob] : []),
-    '-e',
-    pattern,
-    '--',
-    '.',
-  ]
+  const args = ['--json', ...(glob ? ['--glob', glob] : []), '-e', pattern, '--', '.']
   return new Promise(resolve => {
     const child = spawn('rg', args, {
       cwd: repoRoot,

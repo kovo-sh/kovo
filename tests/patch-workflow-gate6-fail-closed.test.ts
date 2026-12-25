@@ -204,7 +204,13 @@ test('legacy pre-v9 composite rows are refused before any lab rebuild or replay 
   for (const [name, proofReceipt] of legacy) {
     for (const claimed of [true, false]) {
       const { lab, storage, lr, worker, sent } = await labTrial(t)
-      const row = storage.createReplaySpec(storage.run(lr.runId), worker, finding.id, lr.replaySpec, [lab.origin])
+      const row = storage.createReplaySpec(
+        storage.run(lr.runId),
+        worker,
+        finding.id,
+        lr.replaySpec,
+        [lab.origin],
+      )
       storage.db
         .update(replaySpecs)
         .set({ proofReceipt: proofReceipt as typeof row.proofReceipt })
@@ -230,7 +236,9 @@ test('legacy pre-v9 composite rows are refused before any lab rebuild or replay 
 
 test('clean twin: a single-spec proof row is not refused and its trial reaches the patched lab', async t => {
   const { lab, storage, lr, worker } = await labTrial(t)
-  const row = storage.createReplaySpec(storage.run(lr.runId), worker, finding.id, lr.replaySpec, [lab.origin])
+  const row = storage.createReplaySpec(storage.run(lr.runId), worker, finding.id, lr.replaySpec, [
+    lab.origin,
+  ])
   storage.db
     .update(replaySpecs)
     .set({ proofReceipt: { verdict: 'confirmed' } as unknown as typeof row.proofReceipt })
