@@ -203,21 +203,24 @@ function operationOf(f: KisFact, s: KernelInputSnapshotV1): string | null {
   return `${leadOrigin(f.origin)} ${canonicalLeadOperationKey(f.method, f.path, opId || s.opId)}`
 }
 
+/** The probe a kernel round confirmed on, its operation with the protocol opId kept (a finding's receipt has none). */
+export interface ConfirmedProbe extends LeadOperation {
+  readonly exchangeId: string
+}
+
 /**
- * The operation a kernel-confirmed capsule proved, its protocol opId kept (a `findings` row has none). It covers its own
- * oracle only. `null`: the capsule confirmed nothing, or its probe names no operation.
+ * The probe of a capsule one kernel evaluation confirmed: a single round, NOT a finding (`committedOperationsOf` decides
+ * that). `null`: the evaluation confirmed nothing, or its probe names no operation.
  */
-export function confirmedOperationOfCapsule(s: KernelInputSnapshotV1): LedgerOperation | null {
+export function confirmedProbeOfCapsule(s: KernelInputSnapshotV1): ConfirmedProbe | null {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
   const op = s.outcome === 'confirmed' && probe ? operationOf(probe, s) : null
-  if (op === null) return null
+  if (op === null || !probe) return null
   const space = op.indexOf(' ')
-  const oracle = kisOracleIdentityOf(s)
   return {
+    exchangeId: probe.exchangeId,
     origin: op.slice(0, space),
     operationKey: op.slice(space + 1),
-    scope: { kind: 'oracle', oracle },
-    vulnClass: oracle,
   }
 }
 

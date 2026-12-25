@@ -426,7 +426,7 @@ export function openRunSession(
   })
   const coverage = createV9CoverageLedger(graph, run, assignment.id)
   // Tier 2: committed Tier 1 confirmations suppress the pre-close wire selector's leads on their operation.
-  // A resumed run's earlier sessions confirmed theirs too: read back from the durable capsules and superseded leads.
+  // A resumed run's earlier sessions confirmed theirs too: read back from committed receipts and superseded leads.
   const priorConfirmed = priorConfirmedOperationsOf(storage, run.id)
   trace.count('seam.lead.confirmed_observed', priorConfirmed.length)
   const confirmedOperations = createConfirmedOperationLedger(priorConfirmed)
