@@ -79,7 +79,10 @@ test('a 9 KB bearer, a 9 KB cookie and 41 headers survive disk and reach the wir
     res.end()
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+  })
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
   writePersonaSessionFile(
@@ -109,7 +112,10 @@ test('refused entries are reported by kind and reason, never by value or off-gra
     },
   })
   assert.deepEqual(bundle?.headers, { 'X-Ok': 'yes' })
-  assert.deepEqual(bundle?.cookies?.map(c => c.name), ['ok'])
+  assert.deepEqual(
+    bundle?.cookies?.map(c => c.name),
+    ['ok'],
+  )
   const type = 'custody.entry.rejected'
   assert.deepEqual(warnings(), [
     { type, kind: 'cookie', reason: 'invalid_value', name: 'sid' },
