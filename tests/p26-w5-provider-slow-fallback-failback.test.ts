@@ -39,7 +39,6 @@ function pinOnFallback(leadLatencyMs: number, fallbackLatencyMs: number) {
   return env
 }
 
-
 /** Advance past the lead's failback demotion with the lead CLOSED. */
 const pastDemotion = (clock: { t: number }) => {
   clock.t += RUN_SHARED_COOLDOWN_POLICY.failback.floorMs + 1
