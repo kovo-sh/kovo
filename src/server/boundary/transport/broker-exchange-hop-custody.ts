@@ -2,6 +2,7 @@
  * Request-broker exchange hop-custody layer: the mutable per-exchange hop state plus the hop steps
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
 import { selectEligibleJarCookies } from './broker-hop-cookies.ts'
 import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merge.ts'
@@ -64,7 +65,7 @@ type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
  */
 export interface ExchangeHopState {
   prepared: PreparedHttp
-  initialOrigin: string
+  initialOrigin: CanonicalOrigin
   localLab: boolean
   personaHandle: PreparedHttp['personaHandle']
   cleanHeaders: PreparedHttp['cleanHeaders']
@@ -328,7 +329,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       personaHandle &&
       s.vaultCookies.size > 0 &&
       this.notePersonaSessionSharing({
-        origin: url.origin,
+        origin: requireCanonicalOrigin(url.origin),
         persona: personaHandle,
         cookies: s.vaultCookies,
         runId: this.resolveScopeRunKey(req, grant),

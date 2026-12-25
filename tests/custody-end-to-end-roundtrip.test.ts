@@ -4,6 +4,7 @@
  * keyring, and keeps doing so across a refresh, an edit, a rollback and a server's `Max-Age=0`. Real vault, broker and
  * wire tap over loopback; Playwright's context is a recorder (`tests/ui/custody-page-hydration.test.ts` drives Chromium).
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
@@ -196,7 +197,7 @@ describe('disk', () => {
     )
     const scoped = JSON.stringify(persona.session?.bundle)
     assert.ok(!scoped.includes('idp'), 'identity-provider state never crosses')
-    const headers = buildPersonaHeader(persona, origin)!
+    const headers = buildPersonaHeader(persona, requireCanonicalOrigin(origin))!
     await (await fetch(`${origin}/whoami`, { headers })).arrayBuffer()
     const sent = wire.at(-1)?.headers
     assert.equal(sent?.authorization, LONG_BEARER)
@@ -212,7 +213,7 @@ describe('disk', () => {
     }
     const persona = vault.resolve(vault.register(state))
     assert.equal(persona.session?.value, '')
-    assert.equal(buildPersonaHeader(persona, origin), null)
+    assert.equal(buildPersonaHeader(persona, requireCanonicalOrigin(origin)), null)
     assert.ok(needlesOf(persona).includes(FIRST.db))
   })
 })

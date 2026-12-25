@@ -4,6 +4,7 @@
  * driven (never a URL path such as `/graphql` or `/metadata`), ambiguous multi-op documents fail closed everywhere, and a
  * GraphQL read at admission needs a host-confirmed endpoint: any cold-start POST is a write.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission.ts'
@@ -15,7 +16,7 @@ import {
 } from '../src/server/protocol/operation-ir.ts'
 import { codecRequestView } from './helpers/codec-request-view.ts'
 
-const ORIGIN = 'http://127.0.0.1:9'
+const ORIGIN = requireCanonicalOrigin('http://127.0.0.1:9')
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
 interface Case {

@@ -9,6 +9,10 @@
  *   4. 301/302/303 method-to-GET rewrites drop stale entity headers, a body sent without one gets no invented
  *      `Content-Type`, and the CanaryBroker `/r/<token>(.json)` readback URL is an accepted JKU canary target.
  */
+import {
+  requireCanonicalOrigin,
+  whenCanonicalOrigin,
+} from '../src/server/core/ports/floor-and-load.ts'
 import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -101,14 +105,17 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
   test('allowedOrigins exact loopback origin passes the resolved-address loop; neighbours stay refused', async () => {
     const policy: EgressPolicy = { allowedOrigins: [origin], resolveHost: loopbackResolve }
     assert.equal(await denialCode(`${origin}/x`, policy), 'allowed')
-    assert.equal(isLoopbackOriginGranted(policy, origin), true)
+    assert.equal(isLoopbackOriginGranted(policy, requireCanonicalOrigin(origin)), true)
     assert.equal(await denialCode(`http://127.0.0.1:${port + 1}/x`, policy), 'scope_denied')
     // A DNS name resolving to loopback never inherits the literal grant.
     const named: EgressPolicy = {
       allowedOrigins: [`http://lab.test:${port}`],
       resolveHost: loopbackResolve,
     }
-    assert.equal(isLoopbackOriginGranted(named, `http://lab.test:${port}`), false)
+    assert.equal(
+      isLoopbackOriginGranted(named, requireCanonicalOrigin(`http://lab.test:${port}`)),
+      false,
+    )
     assert.notEqual(await denialCode(`http://lab.test:${port}/`, named), 'allowed')
     const priv: EgressPolicy = {
       allowedOrigins: ['http://10.0.0.5:8080'],
@@ -237,7 +244,7 @@ describe('local-lab redirect containment', () => {
       'http://host.docker.internal:8080',
       'http://[fd12:3456::1]:8080',
     ]) {
-      assert.equal(isLocalLabRedirectTargetOrigin(lab), true, lab)
+      assert.equal(isLocalLabRedirectTargetOrigin(requireCanonicalOrigin(lab)), true, lab)
       assert.equal(isLocalLabAutoApprovalOrigin(lab), false, `${lab} must not auto-approve`)
     }
     for (const escape of [
@@ -250,7 +257,7 @@ describe('local-lab redirect containment', () => {
       'http://8.8.8.8',
       'ftp://app.localhost',
     ]) {
-      assert.equal(isLocalLabRedirectTargetOrigin(escape), false, escape)
+      assert.equal(whenCanonicalOrigin(isLocalLabRedirectTargetOrigin)(escape), false, escape)
     }
   })
 })

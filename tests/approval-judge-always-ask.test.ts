@@ -5,11 +5,12 @@
  * predicate (`evaluateLeaseEligibility({ scope: 'host_nondestructive' })`); the policy only escalates: a Judge `deny`
  * stays a denial and a benign request keeps the Judge's approval.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
 
-const ORIGIN = 'https://staging.app-a.test'
+const ORIGIN = requireCanonicalOrigin('https://staging.app-a.test')
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const judgeSays =
   (decision: 'approve' | 'deny', riskLevel = 'low') =>

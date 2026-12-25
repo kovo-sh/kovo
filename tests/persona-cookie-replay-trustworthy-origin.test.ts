@@ -5,6 +5,7 @@
  * (`filterCookiesForOrigin`) hydrates it. Otherwise a persona counts as authenticated while its HTTP probes
  * go out anonymous. 0-FP control: off-loopback plain `http:` still drops the `Secure` cookie in BOTH modes.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -50,7 +51,7 @@ async function loopbackLogin(): Promise<{ origin: string; session: MintedPersona
 test('loopback Secure login cookie is replayed by the HTTP frame, matching the browser seed', async () => {
   const { origin, session } = await loopbackLogin()
   assert.equal(isTrustworthyCookieOrigin(new URL(origin)), true)
-  const frame = frameForSessionOrigin(session, [origin], origin)
+  const frame = frameForSessionOrigin(session, [origin], requireCanonicalOrigin(origin))
   assert.ok(frame, 'a minted cookie session must yield a credentialed HTTP frame')
   assert.deepEqual(
     frame.cookies.map(c => c.name),
@@ -79,7 +80,7 @@ test('off-loopback plain http drops the Secure cookie in both HTTP replay and br
         ],
       },
     }
-    const frame = frameForSessionOrigin(session, [origin], origin)
+    const frame = frameForSessionOrigin(session, [origin], requireCanonicalOrigin(origin))
     assert.deepEqual(
       frame?.cookies.map(c => c.name),
       ['pref'],

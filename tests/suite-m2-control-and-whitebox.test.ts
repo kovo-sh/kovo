@@ -7,6 +7,7 @@
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
 
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -38,7 +39,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 // Consolidated from tests/m2-control-session-iso.test.ts.
 describe('RequestBroker isolated control sessions', () => {
-  const targetOrigin = 'https://app.iso-ctrl.example'
+  const targetOrigin = requireCanonicalOrigin('https://app.iso-ctrl.example')
   const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
   function makeGrant(personas: ReadonlyMap<string, ResolvedPersona>, overrides: Partial<Grant> = {}): Grant {

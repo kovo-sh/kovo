@@ -4,6 +4,7 @@
  * session container behind, a stale request can never release or escalate another request's half-open probe,
  * and a session-op timeout drops its abort listener.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter, getEventListeners } from 'node:events'
@@ -91,7 +92,7 @@ describe('runtime lifecycle + sandbox resource cleanup', () => {
         now: () => now,
       }),
     )
-    const origin = 'https://slow.example'
+    const origin = requireCanonicalOrigin('https://slow.example')
     const hooks = { aborted: () => false, emitQuarantined: () => undefined }
     const timeoutErr = () => Object.assign(new Error('request timed out'), { name: 'TimeoutError' })
     const deferred = () => {

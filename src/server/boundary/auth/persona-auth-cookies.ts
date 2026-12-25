@@ -4,6 +4,11 @@
  * browser storage snapshots.
  */
 
+import {
+  type CanonicalOrigin,
+  whenCanonicalOrigin,
+  toCanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import type { AuthBrowserCookie, AuthBrowserPage } from './auth-browser-driver.ts'
 import { bundleSecrets, normalizePersonaBundle } from '../custody/vault.ts'
 import type {
@@ -66,7 +71,7 @@ export function isHostInScope(host: string, allowlist: readonly string[]): boole
   return false
 }
 
-export function isOriginInScope(origin: string, allowlist: readonly string[]): boolean {
+export function isOriginInScope(origin: CanonicalOrigin, allowlist: readonly string[]): boolean {
   try {
     const parsed = new URL(origin)
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
@@ -93,7 +98,10 @@ export function isOriginInScope(origin: string, allowlist: readonly string[]): b
 }
 
 /** True when some allowlist entry parses to exactly `origin` (scheme + host + port); malformed entries never match. */
-export function isExactAllowlistedOrigin(origin: string, allowlist: readonly string[]): boolean {
+export function isExactAllowlistedOrigin(
+  origin: CanonicalOrigin,
+  allowlist: readonly string[],
+): boolean {
   return allowlist.some(entry => {
     try {
       return new URL(entry).origin === origin
@@ -117,8 +125,8 @@ export function buildImportedBundle(params: {
   fallbackOrigin?: string
 }): { session: MintedPersonaSession; origins: string[] } {
   const knownOrigins = allowlistOrigins(params.allowlist)
-  const isAllowedOrigin = (origin: string) =>
-    knownOrigins.includes(origin) || isOriginInScope(origin, params.allowlist)
+  const inScope = whenCanonicalOrigin(origin => isOriginInScope(origin, params.allowlist))
+  const isAllowedOrigin = (origin: string) => knownOrigins.includes(origin) || inScope(origin)
   const origins = new Set<string>()
   const attachments: NonNullable<PersonaCredentialBundle['attachments']> = []
 
@@ -225,12 +233,7 @@ export async function captureStorageSnapshot(
   allowlist: readonly string[],
 ): Promise<Map<string, PersonaStorageSnapshot>> {
   const out = new Map<string, PersonaStorageSnapshot>()
-  let origin: string | null = null
-  try {
-    origin = new URL(page.url()).origin
-  } catch {
-    return out
-  }
+  const origin = toCanonicalOrigin(page.url())
   if (!origin || !isOriginInScope(origin, allowlist)) return out
   try {
     const captured = (await page.evaluate(() => {

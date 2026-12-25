@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -7,7 +8,7 @@ import {
 } from '../src/server/boundary/transport/approval-judge.ts'
 import type { Tier3ApprovalInput } from '../src/server/boundary/transport/approval-judge.ts'
 
-const APP_ORIGIN = 'https://app.example.com'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.com')
 
 test('auto_review honors a Judge escalate_human on unauth auth-boundary POST/PUT/PATCH probes (never rewritten)', async () => {
   const probes = [

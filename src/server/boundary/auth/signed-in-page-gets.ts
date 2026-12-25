@@ -4,6 +4,7 @@
  * asks only what the page asked (never an invented path or a path list), and a `GET` listed here proves nothing yet:
  * the check replays it with and without the session (`persona-auth-probe.ts`).
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
@@ -51,7 +52,7 @@ export function signedInPageGets(
  */
 export function witnessPathsOn(
   urls: readonly string[],
-  origin: string,
+  origin: CanonicalOrigin,
   checkedPath: string,
   isSecretFree: (path: string) => boolean,
 ): string[] {

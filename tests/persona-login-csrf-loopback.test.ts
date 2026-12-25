@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -96,7 +97,11 @@ test(
         const savedSession = () => resolveRunPersonas(storage, projectId, [id]).get(handle)?.session
         const session = savedSession()
         assert.ok(session)
-        const frame = frameForSessionOrigin(session, [fixture.origin], fixture.origin)
+        const frame = frameForSessionOrigin(
+          session,
+          [fixture.origin],
+          requireCanonicalOrigin(fixture.origin),
+        )
         assert.ok(frame)
         async function me(headers: Record<string, string>): Promise<number> {
           const res = await fetch(`${fixture.origin}/me`, { headers, signal: t.signal })
@@ -122,7 +127,11 @@ test(
           const rotated = savedSession()
           assert.equal(rotated?.bundle?.v, 2)
           assert.deepEqual(rotated.bundle.cookies, session.bundle?.cookies)
-          const refreshedFrame = frameForSessionOrigin(rotated, [fixture.origin], fixture.origin)
+          const refreshedFrame = frameForSessionOrigin(
+            rotated,
+            [fixture.origin],
+            requireCanonicalOrigin(fixture.origin),
+          )
           assert.ok(refreshedFrame)
           assert.notEqual(refreshedFrame.headers.Authorization, frame.headers.Authorization)
           assert.equal(await me(refreshedFrame.headers), 200)

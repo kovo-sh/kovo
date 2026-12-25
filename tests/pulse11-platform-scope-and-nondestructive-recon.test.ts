@@ -11,6 +11,7 @@
  *
  * Synthetic app (`app-a` style entries API), synthetic personas and tokens only.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -48,7 +49,7 @@ import { refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const LAB_ORIGIN = 'http://127.0.0.1:4012'
+const LAB_ORIGIN = requireCanonicalOrigin('http://127.0.0.1:4012')
 
 function scratch(t: TestContext, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -239,7 +240,7 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
   })
 
   it('names the refusal with a typed reason and leaves isolated prove and undeclared hops unrestricted', () => {
-    const origin = 'http://127.0.0.1:4013'
+    const origin = requireCanonicalOrigin('http://127.0.0.1:4013')
     const decide = (hopCustody: HopCustody | undefined) =>
       authorizeStateChange({
         origin,

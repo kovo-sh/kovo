@@ -14,6 +14,7 @@
  * with the production persona projection (`resolvePersonas(...).prove`) and the real local-lab approval judge
  * (`buildV9Grant(...).isStateChangeApproved`) inside the fake transport.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   RunDisposableObjectLedger,
@@ -40,7 +41,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
-const ORIGIN = 'http://127.0.0.1:4021'
+const ORIGIN = requireCanonicalOrigin('http://127.0.0.1:4021')
 const ASSETS = 'http://127.0.0.1:4022'
 
 const grantPersona = (

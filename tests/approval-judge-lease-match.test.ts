@@ -3,6 +3,7 @@
  * ONE durable operator-lease matcher (`matchOperatorLease`). Pins the shared contract: pattern →
  * scope-revision filter → eligibility → live `leaseAuthorizes`, with identical authorizer inputs.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { LeaseMatchContext } from '../src/server/approval-pattern.ts'
@@ -14,7 +15,7 @@ import {
 import type { ApprovedEndpointPattern } from '../src/server/boundary/transport/approval-judge.ts'
 import { matchOperatorLease } from '../src/server/boundary/transport/approval-judge-stages.ts'
 
-const ORIGIN = 'https://app.example.com'
+const ORIGIN = requireCanonicalOrigin('https://app.example.com')
 const PATH = '/api/items/7'
 const BODY = '{"name":"x"}'
 const REV = 3

@@ -300,6 +300,6 @@ export function bindWireTruthBearers(
   inScope: (origin: string) => boolean,
 ): Map<string, Record<string, string>> {
   for (const [origin, token] of byOrigin)
-    if (inScope(origin)) bindBearerToOrigin(headersByOrigin, origin, token)
+    if (inScope(origin)) bindBearerToOrigin(headersByOrigin, toCanonicalOrigin(origin), token)
   return headersByOrigin
 }

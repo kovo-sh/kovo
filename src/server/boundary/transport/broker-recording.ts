@@ -4,6 +4,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -308,7 +309,7 @@ export abstract class BrokerRecordingBase {
    * origin. At most one of them is served its declared scope. Returns true on a disagreement.
    */
   protected notePersonaSessionSharing(input: {
-    origin: string
+    origin: CanonicalOrigin
     persona: string
     cookies: ReadonlyMap<string, string>
     runId?: string | undefined

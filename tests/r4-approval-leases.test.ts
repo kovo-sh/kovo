@@ -12,6 +12,7 @@
  *   - Explicit `source` persistence on stored patterns & fail-closed `'card_path'` default on missing `source`,
  *   - Strict non-override of `readonly_environment` (`prod_readonly`) by any approval lease.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -37,7 +38,7 @@ import {
 import { RequestAdmissionEngine, tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
 
-const ORIGIN = 'https://app.r4-h1.example'
+const ORIGIN = requireCanonicalOrigin('https://app.r4-h1.example')
 
 function makeStore(t: test.TestContext): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-r4-approval-leases-'))
@@ -189,7 +190,7 @@ test('R4-H-1: active prefix OR host lease refuses high-risk paths, GraphQL mutat
       approvalLeases: store.approvalLeaseAuthorizer(runId),
       isStateChangeApproved: (o: string, m: string, p: string) => {
         counters.judgeHookCalls += 1
-        return tier3ApprovalRequired(o, m, p)
+        return tier3ApprovalRequired(requireCanonicalOrigin(o), m, p)
       },
     }
 

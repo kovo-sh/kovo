@@ -5,6 +5,7 @@
  * - credential bundle / per-origin attachment headers are read-only: a frozen declared bag frames without mutation and
  *   the minted frame never aliases it.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -28,7 +29,7 @@ import {
   type UpdateBrowserSessionPersonaInput,
 } from '../src/server/boundary/custody/vault.ts'
 
-const APP = 'https://app.custody-w3.example'
+const APP = requireCanonicalOrigin('https://app.custody-w3.example')
 
 test('custody login codecs read an absent header bag as empty', () => {
   const resolved = resolvePostLoginHeaders({
@@ -134,7 +135,11 @@ test('every cookie, storage key and origin of a large browser profile reaches th
     },
     last,
   )
-  const frame = frameForSessionOrigin(scopeToPersona(bundle, origins), origins, last)
+  const frame = frameForSessionOrigin(
+    scopeToPersona(bundle, origins),
+    origins,
+    requireCanonicalOrigin(last),
+  )
   assert.equal(frame?.cookies.length, 300)
   assert.match(frame?.headers.Cookie ?? '', /; c300=v300$/)
   assert.equal(Object.keys(frame?.storage?.localStorage ?? {}).length, 300)
@@ -157,7 +162,7 @@ test('large storage values frame whole, and only on their own origin', () => {
   )
   const session = scopeToPersona(bundle, [APP, sibling])
   const storageOn = (origin: string) =>
-    frameForSessionOrigin(session, [APP, sibling], origin)?.storage
+    frameForSessionOrigin(session, [APP, sibling], requireCanonicalOrigin(origin))?.storage
   assert.deepEqual(storageOn(APP), { localStorage: { [longKey]: token } })
   assert.deepEqual(storageOn(sibling), { localStorage: { k: 'v' } })
   const inSession: MintedPersonaSession = {

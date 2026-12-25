@@ -4,7 +4,11 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
-import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
+import {
+  stripBracketsAndZone,
+  requireCanonicalOrigin,
+  type CanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { CANONICAL_TARGET_DIAL, createLoopbackTargetDial } from '../../core/ports/universe-dial.ts'
 import { urlDialPort } from './gateway-http1.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
@@ -65,21 +69,21 @@ export interface ConnectTarget {
   readonly hostname: string
   readonly port: number
   readonly hostHeader: string
-  readonly secureOrigin: string
+  readonly secureOrigin: CanonicalOrigin
   /** The `http:` origin at the SAME port, which `ws://` tunnels are granted by. */
-  readonly plaintextOrigin: string
+  readonly plaintextOrigin: CanonicalOrigin
 }
 
 /**
  * The `http:` origin at the port `secure` dials. Swapping only the scheme would turn an unsaid 443 into 80, so a grant
  * for port 80 would admit a tunnel to 443.
  */
-export function plaintextTwinOrigin(secure: URL): string {
+export function plaintextTwinOrigin(secure: URL): CanonicalOrigin {
   const url = new URL(secure.href)
   const port = urlDialPort(secure)
   url.protocol = 'http:'
   url.port = String(port)
-  return url.origin
+  return requireCanonicalOrigin(url.origin)
 }
 
 function connectTarget(hostname: string, host: string, rawPort: string): ConnectTarget | null {
@@ -89,7 +93,13 @@ function connectTarget(hostname: string, host: string, rawPort: string): Connect
   if (!URL.canParse(`https://${hostHeader}`)) return null
   const secure = new URL(`https://${hostHeader}`)
   const plaintextOrigin = plaintextTwinOrigin(secure)
-  return { hostname, port, hostHeader, secureOrigin: secure.origin, plaintextOrigin }
+  return {
+    hostname,
+    port,
+    hostHeader,
+    secureOrigin: requireCanonicalOrigin(secure.origin),
+    plaintextOrigin,
+  }
 }
 
 /** Parse a CONNECT request target (RFC 9110 §9.3.6 `host:port`); `null` when it is none. */

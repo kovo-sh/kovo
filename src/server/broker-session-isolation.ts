@@ -1,3 +1,4 @@
+import { toCanonicalOrigin } from './core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import { frameForSessionOrigin, resolveRunPersonas } from './boundary/custody/vault.ts'
 import type { MintedPersonaSession } from './boundary/custody/vault.ts'
@@ -363,7 +364,8 @@ export function mintedSessionToIsolatedResult(
   origin: string,
   headerName?: string | null,
 ): IsolatedPersonaSession | null {
-  const frame = frameForSessionOrigin(session, allowlist, origin, headerName)
+  const target = toCanonicalOrigin(origin)
+  const frame = target && frameForSessionOrigin(session, allowlist, target, headerName)
   if (!frame || Object.keys(frame.headers).length === 0) return null
   const cookies: Record<string, string> = {}
   // Most specific path first: the first record of a name is the one a server reads.

@@ -2,6 +2,7 @@
  * DST W1 S2: the transport breaker / recovery probe, the host order clock and every LLM wait run on the injected
  * `HostRuntime`. Virtual time only (no wall waits); fakes only at the wire (`fetch` seam, loopback server) and the clock.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type RequestListener } from 'node:http'
@@ -27,7 +28,7 @@ import { provider, type ProviderOptions, providerPool } from '../src/server/runt
 import { Store } from '../src/server/store.ts'
 import { type VirtualHostRuntime, virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
-const ORIGIN = 'https://app-a.example.test'
+const ORIGIN = requireCanonicalOrigin('https://app-a.example.test')
 const HOUR_MS = 3_600_000
 
 async function loopback(t: TestContext, answer: RequestListener): Promise<string> {

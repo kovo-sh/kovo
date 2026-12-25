@@ -15,6 +15,7 @@
  *   repaired); credential values never leave this module;
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { schemefulSite } from '../../public-suffix.ts'
@@ -108,6 +109,7 @@ export function crossSiteSeedCookies(
 ): CrossSiteCookieSeed {
   const seeds: CrossSiteSeed[] = []
   const site = schemefulSite(target)
+  const targetOrigin = requireCanonicalOrigin(target.origin)
   const dropped: { name: string; reason: CrossSiteCookieDropReason }[] = []
   for (const cookie of filterCookiesForOrigin(cookies, `https://${target.host}`)) {
     const { partition } = custodyCookieOfRecord(cookie)
@@ -120,7 +122,7 @@ export function crossSiteSeedCookies(
       dropped.push({ name: cookie.name, reason: 'samesite_none_without_secure' })
       continue
     }
-    const seed = pageCookieOf(custodyCookieOfRecord(cookie), target.origin)
+    const seed = pageCookieOf(custodyCookieOfRecord(cookie), targetOrigin)
     if (seed === null) dropped.push({ name: cookie.name, reason: 'expired' })
     else if (partition.kind === 'none') seeds.push(seed)
     else seeds.push({ ...seed, partitionKey: site, _crHasCrossSiteAncestor: false })

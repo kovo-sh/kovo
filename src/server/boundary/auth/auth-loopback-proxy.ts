@@ -2,6 +2,7 @@
  * The loopback proxy every auth browser dials through, and how its WebSockets are relayed (`layer: boundary`). The policy
  * it enforces is `auth-origin-policy.ts`'s, read live from a cell the interactive capture swaps operator grants into.
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_TARGET_DIAL } from '../../core/ports/universe-dial.ts'
@@ -137,8 +138,8 @@ export async function createAuthLoopbackProxy(
     admitForward: (hop: LoopbackForwardHop) => admitAuthForward(cell, hop),
     ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
     // A lab origin's `Secure` session cookie survives plain HTTP in every auth browser (`lab-secure-cookie.ts`).
-    transformResponseHeaders: keepLabSecureCookies(origin =>
-      isLabCredentialOrigin(cell.current, origin),
+    transformResponseHeaders: keepLabSecureCookies(
+      whenCanonicalOrigin(origin => isLabCredentialOrigin(cell.current, origin)),
     ),
     timeoutMs: opts.timeoutMs,
     ...(opts.onDenied ? { onDenied: opts.onDenied } : {}),
@@ -165,7 +166,9 @@ export async function createAuthLoopbackProxy(
         return host && isLoopbackLiteral(host) ? [host] : []
       })
       const labOrigins = new Set(
-        [...policy.personaOrigins].filter(origin => isLabCredentialOrigin(cell.current, origin)),
+        [...policy.personaOrigins].filter(
+          whenCanonicalOrigin(origin => isLabCredentialOrigin(cell.current, origin)),
+        ),
       )
       return await opts.egress.createLoopbackProxy({
         ...shared,

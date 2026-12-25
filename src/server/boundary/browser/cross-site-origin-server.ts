@@ -11,6 +11,7 @@
  *   clipped with `bodyTruncated: true` and an explicit warning; requests past `CROSS_SITE_CDP_MAX_RECORDS` are counted
  *   and warned, never retained unboundedly.
  */
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { redact, type NamedSecret } from '../../redact.ts'
@@ -275,7 +276,7 @@ export async function openCrossSiteOriginServer(
 export function wrapCrossSiteLivePage(deps: {
   readonly page: Page
   readonly root: boolean
-  readonly crossSiteOrigin: string
+  readonly crossSiteOrigin: CanonicalOrigin
   readonly grant: Grant
   readonly onPopup: (popup: Page) => Promise<void>
   readonly closeRoot: () => Promise<void>
@@ -671,7 +672,7 @@ export async function openCrossSiteOriginPage(deps: {
     const scoped = wrapCrossSiteLivePage({
       page: rootPage,
       root: true,
-      crossSiteOrigin: deps.server.origin,
+      crossSiteOrigin: requireCanonicalOrigin(deps.server.origin),
       grant: deps.grant,
       onPopup: attachPopup,
       closeRoot: closePage,

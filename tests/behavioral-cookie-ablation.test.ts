@@ -5,6 +5,7 @@
  * quarantine whatever it is called.
  */
 
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -20,7 +21,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 
-const origin = 'https://app.cookie-ablation.example'
+const origin = requireCanonicalOrigin('https://app.cookie-ablation.example')
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
 const tokenA = 'a3f9c2e17b4d8f60e5a1c9d3b7f2e8a4c6d0b9e3f7a1c5d8e2b6f0a4c8d3e7b1'

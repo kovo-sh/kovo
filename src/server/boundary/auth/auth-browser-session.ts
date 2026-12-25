@@ -3,6 +3,7 @@
  * login. Hosts are resolved once and pinned before Chromium starts, and the loopback proxy dials those pins; the guards
  * are on the context before its page exists; teardown is page, context, guard, browser, then proxy.
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -45,6 +46,7 @@ async function resolvePinnedHosts(
   policy: AuthOriginPolicy,
   extraHosts: readonly string[],
 ): Promise<PinnedHosts> {
+  const isLabOrigin = whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin))
   const loopbackHosts = new Set<string>()
   const labHosts = new Set<string>()
   const hosts = new Set(extraHosts.map(normalizeHostname))
@@ -54,7 +56,7 @@ async function resolvePinnedHosts(
     hosts.add(host)
     if (!policy.personaOrigins.has(origin)) continue
     if (isLoopbackLiteral(host)) loopbackHosts.add(host)
-    if (isLabCredentialOrigin(policy, origin)) labHosts.add(host)
+    if (isLabOrigin(origin)) labHosts.add(host)
   }
   hosts.delete('')
   const pins = new Map<string, readonly string[]>()

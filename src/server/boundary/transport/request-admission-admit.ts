@@ -8,6 +8,7 @@
  * classification + budget hooks, ScopePolicy contract, and state-change approval. The facade's clone/cap-pinned
  * primitives reach these stages through `AdmissionEngineCore.host`.
  */
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   canonicalPathAndQuery,
   hasUnsafeAdmissionPath,
@@ -208,14 +209,14 @@ function admitPrelude(
   const localLab = isLocalLabEnabled(grant, env)
 
   // 2. Origin & URL parsing + normalization
-  let initialOrigin: string
+  let initialOrigin: CanonicalOrigin
   let url: URL
   try {
     const originInput =
       kind === 'websocket'
         ? request.origin.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://')
         : request.origin
-    initialOrigin = new URL(originInput).origin
+    initialOrigin = requireCanonicalOrigin(new URL(originInput).origin)
     url = new URL(rawPath, initialOrigin)
   } catch {
     return build(

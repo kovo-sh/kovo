@@ -4,6 +4,7 @@
  * comma-folded bracketed names, verbatim trailing-slash paths, epoch-ms expiries up to year 9999, IPv6 loopback hosts,
  * and long tokens / large web storage without a silent cut.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -242,7 +243,11 @@ describe('epoch-ms expiry', () => {
       const jar = jarOf(APP, `XSRF-TOKEN=token; Path=/; ${attribute}`)
       const [mirrored] = pageReadableCookiesOf(jar.values(), APP)
       assert.deepEqual(mirrored?.lifetime, { kind: 'until', at: YEAR_9999_S * 1000 }, attribute)
-      assert.equal(pageCookieOf(mirrored!, ORIGIN)?.expires, YEAR_9999_S, attribute)
+      assert.equal(
+        pageCookieOf(mirrored!, requireCanonicalOrigin(ORIGIN))?.expires,
+        YEAR_9999_S,
+        attribute,
+      )
     }
   })
 
@@ -253,7 +258,10 @@ describe('epoch-ms expiry', () => {
     assert.deepEqual(near?.lifetime, entry!.cookie.lifetime)
     const { lifetime } = entry!.cookie
     assert.ok(lifetime.kind === 'until')
-    assert.equal(pageCookieOf(near!, ORIGIN)?.expires, Math.floor(lifetime.at / 1000))
+    assert.equal(
+      pageCookieOf(near!, requireCanonicalOrigin(ORIGIN))?.expires,
+      Math.floor(lifetime.at / 1000),
+    )
     const past = { kind: 'until', at: epochMs(Date.now() - 1)! } as const
     const expired = { ...entry!, cookie: { ...entry!.cookie, lifetime: past } }
     assert.deepEqual(pageReadableCookiesOf([expired], APP), [])

@@ -3,6 +3,7 @@
  * itself created over the wire (`RunDisposableObjectLedger`), and may POST a benign create on a high-risk subject route;
  * seeded `S_0` rows, read-observed IDs, privilege / credential routes and destructive RPC stay refused.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { isPrivilegeOrCredentialPath } from '../src/domain/approval.ts'
@@ -24,7 +25,7 @@ import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { openRunDisposableObjects } from '../src/server/orchestration/run-disposable-objects-seed.ts'
 import type { Run } from '../src/server/store.ts'
 
-const LAB = 'http://127.0.0.1:4013'
+const LAB = requireCanonicalOrigin('http://127.0.0.1:4013')
 
 function create(
   ledger: RunDisposableObjectLedger,

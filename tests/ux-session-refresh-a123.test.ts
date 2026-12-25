@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -36,7 +37,7 @@ function logoutWorkerClones(execution: Execution, assignmentId: string): number 
   return loggedOut
 }
 
-const APP_ORIGIN = 'https://app.example.test'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
 
 function makeStorage(t: { after(fn: () => void): void }): Store {
@@ -119,7 +120,7 @@ function buildExecutionGrant(
   execution: Execution,
   storage: Store,
   runId: string,
-  origin = APP_ORIGIN,
+  origin: string = APP_ORIGIN,
 ): { grant: Grant; assignmentId: string; currentSecrets: () => Array<{ placeholder: string; value: string }> } {
   const run = storage.run(runId)
   const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'A123 worker', 'Verify runtime contract', {

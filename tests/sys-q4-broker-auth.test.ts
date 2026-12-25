@@ -18,6 +18,7 @@
  *     `FORBIDDEN_CALLER_HEADERS` 100% strict against arbitrary, hardcoded, cross-run, privileged,
  *     revoked-origin, or Vault-leaked credentials (`C-3` / `H-8` / `H-14`).
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -49,9 +50,9 @@ import { withEnv } from './helpers/with-env.ts'
 import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
-const APP_ORIGIN = 'https://app.q4test.example'
-const API_ORIGIN = 'https://api.q4test.example'
-const OTHER_ORIGIN = 'https://other.q4test.example'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.q4test.example')
+const API_ORIGIN = requireCanonicalOrigin('https://api.q4test.example')
+const OTHER_ORIGIN = requireCanonicalOrigin('https://other.q4test.example')
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 
 function makeSignedJwt(payload: Record<string, unknown>, sig = 'valid_hmac_sig_0123456789abcdef'): string {

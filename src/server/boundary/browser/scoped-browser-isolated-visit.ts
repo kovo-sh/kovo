@@ -4,6 +4,7 @@
  * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   bindRecordedExchangeId,
   bindRootDocumentPage,
@@ -515,9 +516,11 @@ export async function runIsolatedVisit(
   const attested = req.attestationNonce !== undefined
   const gate = new PassiveSubresourceGate(
     subresources,
-    origin =>
-      attested &&
-      isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req), allowLocalLab),
+    whenCanonicalOrigin(
+      origin =>
+        attested &&
+        isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req), allowLocalLab),
+    ),
     host.subresourcePins.valueFor(grant, req.runId),
     origin => {
       grant.audit('denied', origin)

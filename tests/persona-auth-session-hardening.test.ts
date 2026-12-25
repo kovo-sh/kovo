@@ -12,6 +12,7 @@
  *   - Playwright seed cookies: ms->s expiry, SameSite=None repair, subdomain domain alignment,
  *     and storage-seed fingerprints that change after a token refresh.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
@@ -54,8 +55,8 @@ import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
 
-const APP = 'https://app.northstar.example'
-const API = 'https://api.northstar.example'
+const APP = requireCanonicalOrigin('https://app.northstar.example')
+const API = requireCanonicalOrigin('https://api.northstar.example')
 
 function makeJwt(payload: Record<string, unknown>, tag: string): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
@@ -571,7 +572,7 @@ test('pageCookieOf spells ms expiry and repairs SameSite=None so Chromium accept
   const future = Date.now() + 3_600_000
   const local = { name: 'a', value: '1', domain: 'localhost', path: '/' }
   const seedOf = (cookie: PersonaCookieRecord, origin = 'http://localhost:3000') =>
-    pageCookieOf(custodyCookieOfRecord(cookie), origin)
+    pageCookieOf(custodyCookieOfRecord(cookie), requireCanonicalOrigin(origin))
   assert.equal(seedOf({ ...local, expires: future })?.expires, Math.floor(future / 1000))
   assert.equal(seedOf({ ...local, expires: Date.now() - 1000 }), null)
 

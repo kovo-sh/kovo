@@ -2,6 +2,7 @@
  * The session a completed browser sign-in leaves: its cookies, settled token headers, bearers and storage in one bundle,
  * or a plain bearer when that is all there is, and when to sign in again.
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
 import { decodeJwtPayload } from './auth-credential-codec.ts'
@@ -61,8 +62,10 @@ export function browserLoginSession(input: {
       ...custody,
     }
   }
-  const headersByOrigin = bindWireTruthBearers(settled.headersByOrigin, bearers.byOrigin, origin =>
-    isOriginInScope(origin, allowlist),
+  const headersByOrigin = bindWireTruthBearers(
+    settled.headersByOrigin,
+    bearers.byOrigin,
+    whenCanonicalOrigin(origin => isOriginInScope(origin, allowlist)),
   )
   const { session } = buildImportedBundle({
     ...{ cookies, headersByOrigin, storageByOrigin, allowlist, fallbackOrigin },

@@ -113,7 +113,7 @@ const TARPIT_COOLDOWN_MAX_MS = 15 * 60_000
 // kovo-cap: physical:ORIGIN_BUDGET_OOM_GUARD — distinct origins tracked per run (beyond it, new origins fail closed).
 const ORIGIN_STATES_PER_RUN = 4_096
 const UNTRACKED_ORIGIN_REASON = 'per-run origin tracking ceiling reached'
-const UNPARSABLE_ORIGIN_REASON = 'origin is not a canonical http(s)/ws(s) origin'
+export const UNPARSABLE_ORIGIN_REASON = 'origin is not a canonical http(s)/ws(s) origin'
 
 interface OriginState {
   tokens: number; lastRefill: number; granted: number; denied: number
@@ -498,7 +498,7 @@ export type OriginWireLease = { readonly ok: true; readonly settle: () => void }
  */
 export function acquireOriginWirePermit(
   runId: string | null | undefined,
-  origin: string,
+  origin: CanonicalOrigin,
   config: OriginBudgetBreakerConfig | undefined,
   emit: (event: OriginBudgetEvent) => void,
   runtime: HostRuntime,
@@ -576,7 +576,9 @@ export function isWireTimeout(err: unknown): boolean {
 }
 
 /** Broker seam: record a failed wire dial; only timeouts advance the origin's tarpit streak. */
-export function recordOriginWireFailure(runId: string | null | undefined, origin: string, err: unknown, emit: (event: OriginBudgetEvent) => void): void {
+export function recordOriginWireFailure(
+  runId: string | null | undefined, origin: CanonicalOrigin, err: unknown, emit: (event: OriginBudgetEvent) => void,
+): void {
   if (!isWireTimeout(err)) return
   const breaker = resolveRunOriginBudgetBreaker(runId)
   if (breaker) emitQuarantine(breaker.recordTimeout(origin), origin, emit)
@@ -630,7 +632,7 @@ export interface HostBreakerHooks {
  * latency, so a slow completion is tarpit-exempt proof of life), count throttles as deferrals, and count only transport
  * hangs (never run-level aborts) as timeouts; `emitQuarantined` fires ONCE per closed->open trip (`host.quarantined`).
  */
-export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, origin: string, hooks: HostBreakerHooks,
+export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, origin: CanonicalOrigin, hooks: HostBreakerHooks,
   send: () => Promise<T>): Promise<T> {
   const key = normalizeBreakerOrigin(origin), q = breaker.admitOwned(key)
   if (q.quarantined) throw new HostQuarantinedError(key, q.reason ?? 'consecutive request timeouts', breaker.hasAnswered(key))

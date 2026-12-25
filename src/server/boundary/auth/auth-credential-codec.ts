@@ -13,6 +13,7 @@
  * - `promoteFlatSessionBundle` lifts a flat `Cookie` / `Bearer` / custom-header session into an equivalent composite
  *   bundle so a Set-Cookie overlay never drops the base credential.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   admitCustodyCookie,
   custodyHeaderMap,
@@ -502,7 +503,7 @@ export function credentialOriginHeaders(
  */
 export function bindBearerToOrigin(
   headersByOrigin: Map<string, Record<string, string>>,
-  origin: string | null,
+  origin: CanonicalOrigin | null,
   bearerToken: string | null | undefined,
 ): Map<string, Record<string, string>> {
   if (!bearerToken || !origin) return headersByOrigin

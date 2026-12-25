@@ -35,6 +35,9 @@ import { assertNever } from '../../../shared/run-status.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   stripBracketsAndZone,
+  type CanonicalOrigin,
+  whenCanonicalOrigin,
+  requireCanonicalOrigin,
 } from '../../core/ports/floor-and-load.ts'
 import {
   admitBrowserHttpUrl,
@@ -136,7 +139,7 @@ const PLAINTEXT_CREDENTIAL_REFUSAL =
  */
 export function isLabCredentialOrigin(
   policy: Pick<AuthOriginPolicy, 'allowLocalLab' | 'isExactAllowlisted'>,
-  origin: string,
+  origin: CanonicalOrigin,
 ): boolean {
   return (
     policy.allowLocalLab &&
@@ -521,6 +524,8 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
   }
   const lab = { allowLocalLab: p.allowLocalLab, isExactAllowlisted: (o: string) => exact.has(o) }
   const subresourceScope = Object.freeze([...allowlist, loginOrigin])
+  const inSubresourceScope = whenCanonicalOrigin(o => isOriginInScope(o, subresourceScope))
+  const isLabOrigin = whenCanonicalOrigin(o => isLabCredentialOrigin(lab, o))
   const loopbackHosts = new Set<string>()
   const ports = new Set<number>([443])
   for (const origin of [...exact, ...signInProviders]) {
@@ -544,7 +549,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     if (signInAssets.has(origin) && url.protocol === 'https:' && assetRead) return ALLOWED
     const exactAllowed = exact.has(origin)
     if (method === 'CONNECT') {
-      if (exactAllowed || isOriginInScope(origin, subresourceScope)) return ALLOWED
+      if (exactAllowed || inSubresourceScope(origin)) return ALLOWED
       if (loopbackHosts.size > 0 && origin.startsWith('https://')) {
         if (exact.has(origin.replace(/^https:/i, 'http:'))) return ALLOWED
       }
@@ -552,7 +557,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     }
     // Plaintext only to an exact loopback origin or an exact local-lab origin (never a public `http:` name).
     const plaintextAllowed =
-      exactAllowed && (isLoopbackLiteral(url.hostname) || isLabCredentialOrigin(lab, origin))
+      exactAllowed && (isLoopbackLiteral(url.hostname) || isLabOrigin(origin))
     if (url.protocol === 'http:' && !plaintextAllowed) {
       return {
         allowed: false,
@@ -560,7 +565,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
       }
     }
     const isReadOnly = method === 'GET' || method === 'HEAD'
-    if (exactAllowed || (isReadOnly && isOriginInScope(origin, subresourceScope))) return ALLOWED
+    if (exactAllowed || (isReadOnly && inSubresourceScope(origin))) return ALLOWED
     return { allowed: false, reason: `Form-login proxy denied out-of-scope origin "${origin}".` }
   }
   return Object.freeze<AuthOriginPolicy>({
@@ -574,7 +579,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     signInWrites: new SignInCustodyGate(lab),
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
     // Wire-bearer capture scope is the persona allowlist itself (never the login-origin-widened subresource list).
-    isInScope: (origin: string) => isOriginInScope(origin, allowlist),
+    isInScope: whenCanonicalOrigin(origin => isOriginInScope(origin, allowlist)),
     isExactAllowlisted: (origin: string) => exact.has(origin),
     evaluateEgress,
     connectAllowed: (_hostname: string, port: number) => ports.has(port),
@@ -596,25 +601,26 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
  */
 function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
   const { allowlist } = p
-  const exactAllowlisted = (origin: string) => isExactAllowlistedOrigin(origin, allowlist)
+  const exactAllowlisted = whenCanonicalOrigin(o => isExactAllowlistedOrigin(o, allowlist))
   const lab = { allowLocalLab: p.allowLocalLab, isExactAllowlisted: exactAllowlisted }
   const evaluateEgress = ({ url }: AuthEgressRequest): EgressVerdict => {
     if (url.protocol !== 'https:' && url.protocol !== 'http:')
       return { allowed: false, reason: 'must use HTTPS.' }
     if (url.username || url.password)
       return { allowed: false, reason: 'must not contain URL credentials.' }
-    if (!isOriginInScope(url.origin, allowlist) && !exactAllowlisted(url.origin)) {
+    const origin = requireCanonicalOrigin(url.origin)
+    if (!isOriginInScope(origin, allowlist) && !exactAllowlisted(origin)) {
       return {
         allowed: false,
         reason: `host ${url.hostname} is outside the persona origin allowlist.`,
       }
     }
     const loopback = isLoopbackLiteral(url.hostname)
-    const labOrigin = isLabCredentialOrigin(lab, url.origin)
+    const labOrigin = isLabCredentialOrigin(lab, origin)
     if (url.protocol === 'http:' && !loopback && !labOrigin) {
       return { allowed: false, reason: PLAINTEXT_CREDENTIAL_REFUSAL }
     }
-    if (loopback && !exactAllowlisted(url.origin)) {
+    if (loopback && !exactAllowlisted(origin)) {
       return { allowed: false, reason: 'points at loopback without an explicit allowlist entry.' }
     }
     // A shared platform/private suffix (or a bare single label) is not a security boundary; an exact lab service
@@ -640,7 +646,7 @@ function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     custodyManifest: undefined,
     signInWrites: null,
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
-    isInScope: (origin: string) => isOriginInScope(origin, allowlist),
+    isInScope: whenCanonicalOrigin(origin => isOriginInScope(origin, allowlist)),
     isExactAllowlisted: exactAllowlisted,
     evaluateEgress,
     connectAllowed: (hostname: string, port: number) =>
