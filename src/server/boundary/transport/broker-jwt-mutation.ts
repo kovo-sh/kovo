@@ -45,12 +45,7 @@ export function assertJkuCanaryUrlAllowed(
   if (parsedCanary.protocol !== 'http:' && parsedCanary.protocol !== 'https:') {
     deny('jku_x5u_canary URL must use http: or https: protocol.')
   }
-  if (
-    parsedCanary.search ||
-    parsedCanary.hash ||
-    parsedCanary.username ||
-    parsedCanary.password
-  ) {
+  if (parsedCanary.search || parsedCanary.hash || parsedCanary.username || parsedCanary.password) {
     deny('jku_x5u_canary URL must not contain query, fragment, or userinfo.')
   }
   if (!canaryUrlRegex.test(parsedCanary.pathname)) {

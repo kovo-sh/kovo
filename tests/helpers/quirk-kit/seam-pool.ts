@@ -256,11 +256,7 @@ class PoolBroker extends SealedRunBroker {
 // ---- in-process byte adapter ------------------------------------------------------------------------------------------
 
 /** The broker's default request header profile (`defaultTransport`), so both lanes put the same bytes on the wire. */
-function wireHeaders(
-  url: URL,
-  headers: Record<string, string>,
-  body: string | Buffer | undefined,
-) {
+function wireHeaders(url: URL, headers: Record<string, string>, body: string | Buffer | undefined) {
   const out: Record<string, string> = {
     Host: url.host,
     'Accept-Encoding': 'gzip, deflate, br',

@@ -45,9 +45,7 @@ function toBrokerPart(p: RequestPart): BrokerMultipartPart {
 }
 
 /** Broker body fields for one request; at most one body shape is accepted (fails closed before any egress). */
-export function brokerBodyFields(
-  req: BodyRequest,
-): BrokerBody {
+export function brokerBodyFields(req: BodyRequest): BrokerBody {
   const shapes = [req.body !== undefined, hasParts(req), req.bodyBase64 !== undefined]
   if (shapes.filter(Boolean).length > 1) {
     throw new TypeError(

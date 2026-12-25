@@ -5,9 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  canonicalizeCallerHeaders,
-} from '../src/server/boundary/transport/broker-helpers.ts'
+import { canonicalizeCallerHeaders } from '../src/server/boundary/transport/broker-helpers.ts'
 import {
   attestedAnonReplayHeaders,
   factRequestHeadersWithDeclaredRouting,
