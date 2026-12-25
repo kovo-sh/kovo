@@ -504,8 +504,7 @@ export function buildCodingSwarmRuntimeFromSeam(
           st.bump('telemetry.event_write_failed') // surfaced on the run counters, never thrown into the engine
         }
       },
-      spendUsd: () =>
-        Math.max(seam.getMetrics().costUsd, seam.storage.run(run.id).spentUsd ?? 0),
+      spendUsd: () => Math.max(seam.getMetrics().costUsd, seam.storage.run(run.id).spentUsd ?? 0),
       elapsedSec: () => seam.getMetrics().elapsedMs / 1000,
     },
   }

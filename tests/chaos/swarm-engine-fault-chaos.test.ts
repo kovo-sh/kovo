@@ -870,7 +870,9 @@ test('bridge close aborts a code-graph build in flight, after the run telemetry 
       abortedAt[kind] = bridge.snapshot().counters['surface.code_graph.build_aborted'] ?? 0
     },
   })
-  const opening = openProvisioned(bridge.runtime, 'root', new AbortController().signal).catch(String)
+  const opening = openProvisioned(bridge.runtime, 'root', new AbortController().signal).catch(
+    String,
+  )
   const started = performance.now()
   const { counters } = await bridge.close()
   budget('close-mid-graph-build', performance.now() - started)
