@@ -18,7 +18,7 @@ import {
 import { assembleJsonLoginSession, buildJsonBearerSession } from './persona-auth-json-bundle.ts'
 import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { classifyAuthState, normalizeVerifyPath } from './session-liveness.ts'
+import { loginInterstitialOf, normalizeVerifyPath } from './session-liveness.ts'
 import {
   CSRF_RESPONSE_HEADER_NAMES,
   DEFAULT_CSRF_REQUEST_HEADER,
@@ -42,6 +42,7 @@ import type {
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
 import { loginRequestHeaders } from '../custody/vault-login-headers.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   joinRunRefreshFlight,
   latestPersonaRefreshToken,
@@ -219,8 +220,8 @@ interface CsrfDelivery {
 }
 
 /**
- * Typed MFA / CAPTCHA / lockout interstitial on a credential response, decided by the shared wire-auth-error
- * envelope (`classifyAuthState`): never by body wording, so a 2xx login whose page or JSON merely mentions a
+ * Typed MFA / CAPTCHA / lockout interstitial on a credential response, decided by the typed error envelope or a `423`
+ * (`loginInterstitialOf`): never by body wording, so a 2xx login whose page or JSON merely mentions a
  * challenge vendor or an MFA setting proceeds to session minting.
  */
 function rejectBlockedCredentialResponse(
@@ -230,9 +231,10 @@ function rejectBlockedCredentialResponse(
   email: string,
   mfaAbortMessage: (email: string) => string,
 ): void {
-  const state = classifyAuthState({ status, body: text })
-  if (state.status !== 'blocked') return
-  switch (state.reason) {
+  const interstitial = loginInterstitialOf(status, text)
+  switch (interstitial) {
+    case null:
+      return
     case 'captcha':
       throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(target))
     case 'mfa':
@@ -242,6 +244,8 @@ function rejectBlockedCredentialResponse(
         'AUTH_FAILED',
         `Authentication aborted: ${target} reports the account locked.`,
       )
+    default:
+      return assertNever(interstitial)
   }
 }
 

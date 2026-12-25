@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
-import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   PERSONA_SESSION_KEEPER_LIMITS,
   SESSION_LIVENESS_BUDGET,
 } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import {
   classifyLivenessProbe,
+  detectSessionExpiry,
   fingerprintLoginShell,
   PersonaSessionKeeper,
   SessionLivenessError,
@@ -130,19 +130,18 @@ test('broker preserves the RPC login target and browser reports a typed refusal'
 test('session parity for explicit statuses and a calibrated 403 differential', () => {
   for (const [status, reason] of [
     [401, 'http_401'],
-    [407, 'http_407'],
     [419, 'http_419'],
     [440, 'http_440'],
   ] as const) {
     checkParity({ status }, reason)
   }
-  checkParity({ status: 403 }, null)
+  for (const status of [403, 407, 423]) checkParity({ status }, null)
   checkParity({ status: 403 }, 'http_403_session_expired', { anonymousStatus: 403 })
   checkParity({ status: 403 }, null, { expectedStatus: 403, anonymousStatus: 403 })
   checkParity({ status: 403, body: '{"message":"session expired"}' }, null)
 })
 
-test('only typed Bearer error parameters can establish token expiry or revocation', () => {
+test('only a Bearer invalid_token challenge can establish 403 token expiry', () => {
   const classify = (header: string | string[]) =>
     detectSessionExpiry({ status: 403, headers: { 'WWW-Authenticate': header } })
   assert.equal(classify('Basic realm="resource, error=invalid_token"').expired, false)
@@ -157,13 +156,10 @@ test('only typed Bearer error parameters can establish token expiry or revocatio
     classify(['Basic realm="api, public"', 'Bearer realm="api", error="invalid_token"']).reason,
     'http_403_session_expired',
   )
-  assert.deepEqual(
-    classifyLivenessProbe(
-      { status: 403, headers: { 'www-authenticate': 'Bearer error="token_revoked"' } },
-      SIGNATURE,
-    ),
-    { status: 'dead', reason: 'revoked' },
-  )
+  for (const error of ['session_revoked', 'token_revoked', 'insufficient_scope'])
+    assert.equal(classify(`Bearer error="${error}"`).expired, false, error)
+  for (const error of ['invalid_token', 'session_expired', 'token_expired', 'jwt_expired'])
+    checkParity({ status: 403, body: JSON.stringify({ error }) }, null)
 })
 
 test('route words and uncalibrated password forms provide no auth verdict', () => {

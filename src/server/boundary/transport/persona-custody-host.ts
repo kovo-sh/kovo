@@ -20,9 +20,9 @@ import type { BrokerHttpRequest } from './broker-types.ts'
 export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
 
 /**
- * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 407 / 419 / 440, or ANY answer
+ * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440, or ANY answer
  * the shared session classifier (`classifyAuthState`, `session-liveness.ts`) judged expired (`expiry`: a login
- * redirect, a soft-200 login shell / RPC login redirect, a `403` session-expired code): a soft-200 expiry is never
+ * redirect, a soft-200 login shell / RPC login redirect, a `403` with an `invalid_token` Bearer challenge): a soft-200 expiry is never
  * `alive`. A plain `403` on a `knownGood` route (the liveness template) is privilege drift (session alive, authority
  * lost), never death.
  */
@@ -33,7 +33,7 @@ export function livenessProbeOutcome(
 ): LivenessProbeOutcome {
   if (expiry !== null) return 'dead'
   if (status >= 200 && status < 300) return 'alive'
-  if (status === 401 || status === 407 || status === 419 || status === 440) return 'dead'
+  if (status === 401 || status === 419 || status === 440) return 'dead'
   const drift = classifyForbiddenDrift({ status, priorSuccess: knownGood, anonymousStatus: null })
   return drift === 'privilege_drift' ? 'drifted' : 'inconclusive'
 }
@@ -92,11 +92,16 @@ interface LivenessProbeResponse {
   readonly bodyTruncated: boolean
 }
 
-/** One first hop, classified by `classifyAuthState` with the persona's login URL + liveness calibration. */
+/**
+ * One first hop, classified by `classifyAuthState` with the persona's login URL + liveness calibration. `wireHeaders`
+ * is the broker's host-only pre-redaction capture: the projected `respHeaders` scrub `WWW-Authenticate`, so an RFC 6750
+ * challenge is only readable there.
+ */
 function firstHopOf(
   liveness: LivenessTemplate,
   persona: ResolvedPersona | undefined,
   res: LivenessProbeResponse,
+  wireHeaders: Record<string, string>,
 ): LivenessFirstHop {
   const { status } = res
   const location = Object.entries(res.respHeaders).find(
@@ -108,7 +113,7 @@ function firstHopOf(
   const body = readCompleteBrokerBody(res)
   const verdict = classifyAuthState({
     ...calibrationForRequest(persona?.livenessCalibration, 'GET', url, liveness.pathAndQuery),
-    ...{ status, headers: res.respHeaders, body: capturedBodyText(body) },
+    ...{ status, headers: wireHeaders, body: capturedBodyText(body) },
     bodyIncomplete: body.kind === 'truncated',
     requestOrigin: liveness.origin,
     loginUrl: persona?.loginConfig?.loginUrl,
@@ -187,6 +192,7 @@ export function createCustodyHost(io: {
     liveness: LivenessTemplate,
     persona: { readonly headers: Record<string, string> | null } | null,
   ): Promise<LivenessFirstHop> => {
+    const wire: { headers: Record<string, string> | null } = { headers: null }
     const probe: BrokerHttpRequest = {
       origin: liveness.origin,
       method: 'GET',
@@ -196,12 +202,16 @@ export function createCustodyHost(io: {
       hopCustody: request.hopCustody,
       egress: { plane: 'auth_handshake', roundId: null },
       probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+      onRawResponse: raw => {
+        wire.headers = raw.headers
+      },
       ...(persona ? { personaHandle: io.personaHandle } : {}),
       ...(request.runId !== undefined ? { runId: request.runId } : {}),
       ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
       ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
     }
-    return firstHopOf(liveness, io.persona, await io.send(probe, persona?.headers ?? null))
+    const res = await io.send(probe, persona?.headers ?? null)
+    return firstHopOf(liveness, io.persona, res, wire.headers ?? res.respHeaders)
   }
   return {
     probe: async (liveness, headers, control) => {
@@ -265,8 +275,7 @@ export function sessionExpiryTrigger(
   reason: SessionExpiryReason | null,
   ended: ExchangeSessionEnd,
 ): KeeperRefreshTrigger | null {
-  const signedOut = reason === 'login_redirect' || reason === 'clerk_signed_out'
-  if (signedOut && selfEnded(ended)) return null
+  if (reason === 'login_redirect' && selfEnded(ended)) return null
   return reason === 'rpc_login_redirect' || reason === 'spa_login_shell' ? 'soft200' : 'status'
 }
 

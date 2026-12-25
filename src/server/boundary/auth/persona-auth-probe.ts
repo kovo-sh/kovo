@@ -23,13 +23,12 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import {
   describeHeldSession,
   describeLoginAdapter,
-  detectSessionExpiry,
   PersonaAuthError,
   PersonaAuthManager,
 } from './persona-auth.ts'
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
-import { calibrationForRequest } from './session-liveness.ts'
+import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
@@ -38,16 +37,9 @@ import type { CheckAnswer, SignedOutDifferential } from './signed-out-differenti
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-
-function lowercaseHeaders(headers: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(headers)) {
-    out[k.toLowerCase()] = v
-  }
-  return out
-}
 
 function resolveSameOriginRedirectPath(origin: string, location: string): string | null {
   try {
@@ -524,7 +516,7 @@ async function askAgain(
       signal,
     )
   let res = await send(request)
-  const location = lowercaseHeaders(res.respHeaders)['location']
+  const location = headerCI(res.respHeaders, 'location')
   const redirectPath =
     request.method === 'GET' && res.status >= 300 && res.status < 400 && location
       ? resolveSameOriginRedirectPath(origin, location)
@@ -549,8 +541,10 @@ async function checkSession(
   const grant = checkGrant(scope)
   const { secrets } = grant
 
-  const raw: { body: RawCheckBody | null } = { body: null }
-  const onRawResponse = (capture: RawCheckBody) => {
+  // The projected headers scrub `WWW-Authenticate`; the expiry classifier reads its Bearer challenge from this capture.
+  type RawCheck = RawCheckBody & { readonly headers: Record<string, string> }
+  const raw: { body: RawCheck | null } = { body: null }
+  const onRawResponse = (capture: RawCheck) => {
     raw.body = capture
   }
   const loginUrl = recordedLoginUrl(storage, project.id, persona.loginConfig?.loginUrl, origin)
@@ -570,7 +564,7 @@ async function checkSession(
   let effectivePath = initialPath
   let authRedirectPath: string | null = null
   let totalDurationMs = firstAuthRes.durationMs
-  let headersLower = lowercaseHeaders(res.respHeaders)
+  const firstLocation = headerCI(res.respHeaders, 'location')
   const firstExpiry = detectSessionExpiry({
     ...calibrationForRequest(persona.livenessCalibration, method, new URL(initialPath, origin)),
     status: firstAuthRes.status,
@@ -578,7 +572,7 @@ async function checkSession(
       request.method === 'GET'
         ? { method, pathAndQuery: initialPath }
         : { method, pathAndQuery: initialPath, headers: sent.headers, body: request.body },
-    headers: firstAuthRes.respHeaders,
+    headers: raw.body?.headers ?? firstAuthRes.respHeaders,
     body: firstAuthRes.body,
     bodyIncomplete: firstAuthRes.bodyTruncated,
     requestOrigin: origin,
@@ -591,12 +585,11 @@ async function checkSession(
   if (
     method === 'GET' &&
     !firstExpiry.expired &&
-    !firstExpiry.blocked &&
     res.status >= 300 &&
     res.status < 400 &&
-    headersLower['location']
+    firstLocation
   ) {
-    const sameOriginNext = resolveSameOriginRedirectPath(origin, headersLower['location'])
+    const sameOriginNext = resolveSameOriginRedirectPath(origin, firstLocation)
     if (sameOriginNext && sameOriginNext !== initialPath) {
       authRedirectPath = sameOriginNext
       effectivePath = sameOriginNext
@@ -613,7 +606,6 @@ async function checkSession(
       )
       res = hopped
       totalDurationMs += hopped.durationMs
-      headersLower = lowercaseHeaders(res.respHeaders)
     }
   }
 
@@ -635,7 +627,7 @@ async function checkSession(
           ),
           status: res.status,
           request: { method: 'GET', pathAndQuery: effectivePath },
-          headers: res.respHeaders,
+          headers: raw.body?.headers ?? res.respHeaders,
           body: res.body,
           bodyIncomplete: res.bodyTruncated,
           requestOrigin: origin,
@@ -651,30 +643,24 @@ async function checkSession(
   if (authRedirectPath) {
     hints.push(`redirect -> ${redact(authRedirectPath, secrets).slice(0, 80)}`)
   }
-  if (headersLower['www-authenticate']) {
-    hints.push(
-      `www-authenticate: ${redact(headersLower['www-authenticate'], secrets).slice(0, 60)}`,
-    )
+  const location = headerCI(res.respHeaders, 'location')
+  if (res.status >= 300 && res.status < 400 && location) {
+    hints.push(`redirect -> ${redact(location, secrets).slice(0, 80)}`)
   }
-  if (res.status >= 300 && res.status < 400 && headersLower['location']) {
-    hints.push(`redirect -> ${redact(headersLower['location'], secrets).slice(0, 80)}`)
-  }
-  if (finalExpiry.blocked) {
-    hints.push(`Session verification blocked (${finalExpiry.blocked})`)
-  } else if (finalExpiry.redirectTarget) {
+  if (finalExpiry.redirectTarget) {
     hints.push('Session expired (redirected to login)')
   } else if (finalExpiry.reason === 'http_403_session_expired') {
     hints.push('Session expired (HTTP 403)')
   } else if (finalExpiry.expired && res.status >= 200 && res.status < 300) {
-    // A signed-out 2xx (vendor auth-status header, RPC login redirect, anonymous shell); 401/403 keep their hint.
+    // A signed-out 2xx (RPC login redirect, protocol denial, anonymous shell); 401/403 keep their hint.
     hints.push(`Session expired (${finalExpiry.reason})`)
   }
 
-  // Signed-out signals (status, login redirects, vendor auth-status headers, RPC redirects) are `classifyAuthState`'s
+  // Signed-out signals (status, login redirects, RPC redirects) are `classifyAuthState`'s
   // alone, read through `detectSessionExpiry`; this probe never re-derives them.
   const successfulStatus = res.status >= 200 && res.status < 300
   let inconclusive = successfulStatus && Boolean(finalExpiry.inconclusive)
-  let ok = successfulStatus && !finalExpiry.expired && !finalExpiry.blocked && !inconclusive
+  let ok = successfulStatus && !finalExpiry.expired && !inconclusive
   if (inconclusive) hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
 
   // Compare the answer with the identical signed-out request, so a public shell or an always-different page is flagged
@@ -735,15 +721,13 @@ async function checkSession(
     ? 'ok'
     : inconclusive
       ? 'inconclusive'
-      : finalExpiry.blocked
-        ? 'blocked'
-        : limited !== null
-          ? 'rate_limited'
-          : finalExpiry.expired
-            ? 'expired'
-            : rejected
-              ? 'rejected'
-              : 'failed'
+      : limited !== null
+        ? 'rate_limited'
+        : finalExpiry.expired
+          ? 'expired'
+          : rejected
+            ? 'rejected'
+            : 'failed'
   return {
     ok,
     outcome,

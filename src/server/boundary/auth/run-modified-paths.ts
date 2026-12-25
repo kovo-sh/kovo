@@ -19,7 +19,7 @@ export interface RunWriteExchangeRow {
 const READ_ONLY_METHODS: Readonly<Record<string, true>> = { GET: true, HEAD: true, OPTIONS: true, TRACE: true }
 
 /**
- * C9-A: a Next.js Server Action (`POST <page>` + `Next-Action: <id>`) is an RPC routed through the page
+ * Residual Heuristic (Debt; delete with a structural document-mutation differential). C9-A: a Next.js Server Action (`POST <page>` + `Next-Action: <id>`) is an RPC routed through the page
  * URL; it never modifies the HTML document at that path, so it must not lock out browser session refresh there.
  */
 export function isPageRpcRequest(row: Pick<RunWriteExchangeRow, 'reqHeaders'>): boolean {
@@ -53,7 +53,7 @@ export function isRunMutationExchange(row: Pick<RunWriteExchangeRow, 'method' | 
 }
 
 /**
- * C13-A: an SSR framework (e.g. Next.js / SPA router) answering `POST /` (or `POST /?...`) with `200 text/html`
+ * Residual Heuristic (Debt; delete with a structural document-mutation differential). C13-A: an SSR framework (e.g. Next.js / SPA router) answering `POST /` (or `POST /?...`) with `200 text/html`
  * renders the homepage HTML fallback rather than committing a state mutation, so it must not lock out automated
  * browser session refresh on `/`. Non-HTML writes (e.g. `application/json`), `201`/`204`/3xx responses, non-root
  * paths, and `PUT`/`PATCH`/`DELETE` still count as state-modifying.

@@ -344,7 +344,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     // The session was dead before this response (a session end this response itself attests is its own old login's).
     const killedBefore =
       jar.kind === 'dead_jar' ? this.sessionEnds.deadSince(runKey, loginKey) : null
-    if (classified.blocked) return null
     const forced =
       jar.kind === 'dead_jar' && !classified.expired && !exchange.mutating && handler !== undefined
     if (classified.inconclusive && !forced) return null
