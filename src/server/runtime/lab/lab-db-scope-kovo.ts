@@ -41,13 +41,15 @@ export interface KovoLabDbDiscovery {
 
 /**
  * Every candidate DB connection of `scope` (each is verified later by catalog introspection), with its gaps.
- * `excludeContainerIds`: an attached stack's host-attested bridge sidecars, never anchored by a DSN alias.
+ * `excludeContainerIds`: an attached stack's host-attested bridge sidecars, never anchored by a DSN alias. Required, so
+ * no caller drops them silently (an anchored sidecar is a gap that refuses every whole-lab read); a `kovo_lab` scope
+ * anchors by no alias, so it has none.
  */
 export async function discoverKovoLabDbConnections(
   exec: DbPlantExecutor,
   scope: KovoLabDbScope,
   signal: AbortSignal,
-  excludeContainerIds: ReadonlySet<string> = new Set(),
+  excludeContainerIds: ReadonlySet<string>,
 ): Promise<KovoLabDbDiscovery> {
   switch (scope.kind) {
     case 'compose_project': {

@@ -285,6 +285,8 @@ export class LabRunner extends LabRunnerBase {
   }
   /** The attached stack's host-attested external sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`) an attach fork bridges. */
   attestAttachBridgePeers(runId: string, ids: ReadonlySet<string>): void { this.attachForks.attestBridgePeers(runId, ids) }
+  /** Those attested sidecars (none attested: empty): no DB discovery of the attached stack may anchor one. */
+  attachBridgePeersOf(runId: string): ReadonlySet<string> { return this.attachForks.bridgePeersOf(runId) }
   /** Session close: tear down the run's attach-mode / booted-lab forks + DB universe (the run id may start again). */
   disposeAttachForks(runId: string): Promise<void> { return this.attachForks.disposeRun(runId) }
   disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(runId) }

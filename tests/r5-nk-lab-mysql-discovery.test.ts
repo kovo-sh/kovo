@@ -78,7 +78,7 @@ describe('a MySQL / MariaDB server without *_DATABASE is discovered through its 
   ] as const) {
     it(`${what}: every user database, no system schema, no gap; the fork universe is complete`, async () => {
       const { exec, sqlArgvs } = server(env, ['jobs_db', 'app_db'])
-      const found = await discoverKovoLabDbConnections(exec, SCOPE, signal)
+      const found = await discoverKovoLabDbConnections(exec, SCOPE, signal, new Set())
       assert.deepEqual(found.gaps, [])
       assert.deepEqual(named(found.conns), [
         [engine, 'app_db', user],
@@ -96,7 +96,7 @@ describe('a MySQL / MariaDB server without *_DATABASE is discovered through its 
 
   it('a server holding only system schemas is a db_unreachable gap', async () => {
     const { exec } = server([`MYSQL_ROOT_PASSWORD=${ROOT_PW}`], [])
-    const found = await discoverKovoLabDbConnections(exec, SCOPE, signal)
+    const found = await discoverKovoLabDbConnections(exec, SCOPE, signal, new Set())
     assert.deepEqual(found.conns, [])
     assert.deepEqual(
       found.gaps.map(g => g.reason),
@@ -108,7 +108,7 @@ describe('a MySQL / MariaDB server without *_DATABASE is discovered through its 
   it('an env-named database keeps the app login and lists nothing at discovery', async () => {
     const env = ['MYSQL_DATABASE=app_db', 'MYSQL_USER=app', `MYSQL_PASSWORD=${APP_PW}`]
     const { exec, sqlArgvs } = server([...env, `MYSQL_ROOT_PASSWORD=${ROOT_PW}`], ['app_db'])
-    const found = await discoverKovoLabDbConnections(exec, SCOPE, signal)
+    const found = await discoverKovoLabDbConnections(exec, SCOPE, signal, new Set())
     assert.deepEqual(named(found.conns), [['mysql', 'app_db', 'app']])
     assert.deepEqual(sqlArgvs, [])
   })
