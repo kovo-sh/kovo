@@ -11,11 +11,8 @@ import { sealedBodyCompleteText } from '../src/server/core/http/sealed-stored-bo
 import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import * as tables from '../src/server/storage/schema.ts'
-import {
-  floorEnvelopeTrustForFinding,
-  isConfirmedFloorFinding,
-  listProtectedExchangeIdsForRun,
-} from '../src/server/storage/repos/findings.ts'
+import { isConfirmedFloorFinding } from '../src/server/storage/repos/findings-mutations.ts'
+import { listProtectedExchangeIdsForRun } from '../src/server/storage/repos/findings-queries.ts'
 import { InvariantError, Store } from '../src/server/store.ts'
 
 const ORIGIN = 'https://r3-floor.example.test'
@@ -240,11 +237,11 @@ test('R3-H-14: agent / kovo_verify confirmation with same structural fingerprint
   assert.equal(floorPreservedEvents(store, runId).length, 0)
 })
 
-test('R3-H-14: pending proposals never get backed:true or host_persisted, while confirmed floor rows remain strictly immutable', t => {
+test('R3-H-14: pending proposals never count as confirmed floor findings, while confirmed floor rows remain strictly immutable', t => {
   const { store } = makeTempStore(t, 'kovo-r3-h14-guards-')
   const { runId, run, asset, worker } = setupApprovedRun(store)
 
-  // Pending row (even if explicitly tagged provenance: 'floor') MUST NOT get backed:true or host_persisted
+  // Pending row (even if explicitly tagged provenance: 'floor') MUST NOT count as a confirmed floor finding
   const pendingFloorId = randomUUID()
   const unconfirmedSpec = store.createReplaySpec(run, worker, pendingFloorId, sampleAuthzSpec('/api/docs/9'), [ORIGIN])
   store.upsertChainFinding(
@@ -270,7 +267,6 @@ test('R3-H-14: pending proposals never get backed:true or host_persisted, while 
   )
   const pendingRow = getFindingRow(store, runId, pendingFloorId)!
   assert.equal(isConfirmedFloorFinding(pendingRow), false)
-  assert.equal(floorEnvelopeTrustForFinding(pendingRow), 'untrusted')
 
   // Direct assertConfirmationEvidence must reject pending floor rows
   assert.throws(
@@ -316,7 +312,7 @@ test('R3-H-14: pending proposals never get backed:true or host_persisted, while 
   )
   assert.equal(getFindingRow(store, runId, pendingFloorId)?.finding.status, 'pending')
 
-  // Now persist a truly CONFIRMED floor row -> gets host_persisted + strict immutability
+  // Now persist a truly CONFIRMED floor row -> strict immutability
   const confirmedFloorId = randomUUID()
   const confirmedSpec = store.createReplaySpec(run, worker, confirmedFloorId, sampleAuthzSpec('/api/docs/42'), [ORIGIN], {
     verifiedInline: true,
@@ -346,7 +342,6 @@ test('R3-H-14: pending proposals never get backed:true or host_persisted, while 
   )
   const confirmedRow = getFindingRow(store, runId, confirmedFloorId)!
   assert.equal(isConfirmedFloorFinding(confirmedRow), true)
-  assert.equal(floorEnvelopeTrustForFinding(confirmedRow), 'host_persisted')
 
   // Downgrade via updateProposedFinding must be blocked and logged as finding.floor_preserved
   const afterUpdate = store.updateProposedFinding(run, confirmedFloorId, {

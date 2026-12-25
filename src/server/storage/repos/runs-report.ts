@@ -417,7 +417,7 @@ export function runDetailPaging(host: RunsFacadeHost, runId: string, options?: R
 }
 
 /** Run-detail finding: DB-authoritative scope/provenance columns ride along for UI ↔ export parity. */
-export type RunDetailFinding = Finding &
+type RunDetailFinding = Finding &
   FindingProvenanceFields & { sourceOrigins: string[]; assetId: string; goalRevision: number }
 
 /** `runDetail` findings: the DB row is authoritative for kind, replay spec, tier, and v6 provenance. */
