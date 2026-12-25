@@ -43,7 +43,8 @@
  * built from (merge-train-orphan-ticket.mts: a malformed or train-regenerated-only lease, an undispatchable stream, an
  * illegal lane) fails the same every sweep: it spends the round and is surfaced ORPHAN_REPAIR_EXHAUSTED once. A pending marker
  * left by a sweeper that died mid-attempt goes stale after one sweep interval and is retried too. A refunded dispatch
- * rejection, or a dispatch that died before it wrote a byte while the head never moved (`dispatch_died_before_output`),
+ * rejection, or a dispatch that never wrote a dispatcher line while the head never moved (`dispatch_died_before_output`
+ * when silent, else `dispatch_never_started <line>`: e.g. a refused systemd scope),
  * is a `setup` head fault (the repair dispatch never ran) settled through the fault-kind table
  * (merge-infra-verdict settleRow, counted in `orphanRepairInfraFaults`): after RETRY_BUDGET of them the branch's
  * budget stays spent and it is surfaced ORPHAN_REPAIR_EXHAUSTED instead of being re-dispatched every sweep.
