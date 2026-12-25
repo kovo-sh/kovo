@@ -266,6 +266,34 @@ describe('redirect hops and their ExtraInfo', () => {
     ])
   })
 
+  test('an answered load the page could not read seals its wire, marked failed, with the body unread', async () => {
+    // CORS refuses the answer: Chromium reports no `responseReceived`, only the raw headers and the failure.
+    for (const order of interleavings(
+      [issue('/login', 'POST'), FAILED],
+      [sentInfo(['sid']), gotInfo(200)],
+    )) {
+      const { recorder, play } = await fakePage()
+      play(order)
+      assert.equal(await watchDrain(recorder)(), true)
+      assert.deepEqual(recorder.exchanges().map(factsOf), [hop('/login', 200, ['sid'], 0)])
+      const ex = recorder.exchanges()[0]!.exchange
+      assert.deepEqual([ex.loadFailed, ex.responseEntity.kind], [true, 'truncated'])
+      assert.ok(Number.isFinite(ex.hostSpan.done))
+    }
+  })
+
+  for (const [name, network] of [
+    ['never answered', [sentInfo(['sid'])]],
+    ['whose sent headers are unwitnessed', [gotInfo(200)]],
+    ['answered twice', [sentInfo(['sid']), gotInfo(200), gotInfo(200)]],
+  ] as const)
+    test(`a failed load ${name} stays unsealed`, async () => {
+      const { recorder, play } = await fakePage()
+      play([issue('/login', 'POST'), ...network, FAILED])
+      const ex = recorder.exchanges()[0]!.exchange
+      assert.deepEqual([ex.sealed, ex.loadFailed], [false, true])
+    })
+
   test('a hop answered from cache has no ExtraInfo and never takes its neighbour’s', async () => {
     const { recorder, play } = await fakePage()
     play([
