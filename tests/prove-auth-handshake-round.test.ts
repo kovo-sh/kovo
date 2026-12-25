@@ -373,6 +373,7 @@ describe('persona_login generation isolation on one run-scoped host', () => {
       ]),
       credentialVault: {
         kind: 'bound',
+        personaLoginUniverse: () => 'round_universe',
         loginPersona: async () => {
           const n = logins++
           opts.onLogin?.(n)

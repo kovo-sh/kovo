@@ -8,14 +8,15 @@
  * A round stays on the live target only when the fork cannot carry it:
  *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
  *     unsettled reading such as a server no container holds): the live-write seal still guards such a round;
- *   - its first hop left the target origin, an FS sentinel listing already read the live drop dir, or a page opened on a
- *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`);
+ *   - its first hop left the target origin, an FS sentinel listing already read the live drop dir, a page opened on a
+ *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`), or `user.loginAs`
+ *     signed in a persona no fork can (by mail, provider or captured session: `personaLoginUniverseOf`);
  *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
  *     admission knows the live target's containers alone) or a boolean pair while a live DB statement journal is
  *     attached (no tap sees a fork's cloned server). Minted, by the script or by host settlement, before the first hop
  *     it pins the round live; minted after the auto-fork, the next hop refuses.
- * Such a hop, page or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks the round
- * {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
+ * Such a hop, page, login or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks
+ * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
  * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
  *
  * Fail closed: a checkout that fails on a target that forked before, or is attested forkable, is `fork_unavailable`,

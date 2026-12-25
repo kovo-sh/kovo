@@ -63,6 +63,7 @@ import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
+  assertCanonicalUniverse,
   forkDialWireOf,
   hopCustodyOf,
   hopDialOf,
@@ -288,6 +289,10 @@ export function openRoundAuthHandshake(
       return sent.res
     },
     loginPersona: async (persona, jarKey, signal) => {
+      const vault = vaultOf(core)
+      // A login no fork can serve pins the round live, or refuses in a forked one (the runner then replays it live).
+      if (vault.personaLoginUniverse(persona) === 'canonical_only')
+        assertCanonicalUniverse(state, 'user.loginAs')
       const sessionKey = upstreamLoginSessionKey(jarKey)
       const generation = jarKey.split(':auth-handshake:').at(-1) ?? jarKey
       // C104a Move 1: the declared liveness read as the anonymous control (its own fresh jar) and as the minted
@@ -305,13 +310,7 @@ export function openRoundAuthHandshake(
       }
       const dial = await hopDialOf(core, state, core.targetOrigin, ROUND_DIAL, 'POST')
       const { forkDial = null } = forkDialWireOf(dial)
-      const login = await vaultOf(core).loginPersona(
-        persona,
-        sessionKey,
-        state.caller,
-        liveness,
-        forkDial,
-      )
+      const login = await vault.loginPersona(persona, sessionKey, state.caller, liveness, forkDial)
       // A session the wire denied is released here: it never registers, so round teardown never sees it.
       if (login.kind === 'wire_auth_denied') core.wire.endSession(sessionKey)
       if (login.kind !== 'minted' && login.kind !== 'mint_unconfirmed') return login
