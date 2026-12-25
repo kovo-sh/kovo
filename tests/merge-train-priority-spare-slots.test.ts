@@ -90,11 +90,33 @@ test('spare slots fill in claim-lane order (higher lane first), also behind the 
   ]
   const top = selectPriorityBatch(ready, null, 3, AGING, null)
   assert.deepEqual(names(top.picked), ['agents/high', 'agents/norm', 'agents/low'])
-  // Previous batch was `high`: the oldest lower ticket's lane (low) leads; the rest ride, higher lane first.
+  // Previous batch was `high`: the rotation goes to the oldest lower ticket's lane; the rest ride, higher lane first.
   const starved = selectPriorityBatch(ready, 'high', 2, AGING, null)
-  assert.equal(starved.lane, 'low')
-  assert.deepEqual(names(starved.picked), ['agents/low', 'agents/high'])
+  assert.equal(starved.lane, 'normal')
+  assert.deepEqual(names(starved.picked), ['agents/norm', 'agents/high'])
   assert.deepEqual(names(starved.piggybacked), ['agents/high'])
+})
+
+test('a low burst never takes the rotation turn from a higher lane; it rides, leads alone or age-boosts', () => {
+  const low = (n: string, minAgo: number) => ({
+    branch: `agents/${n}`,
+    priority: 'low',
+    enqueuedAt: at(minAgo),
+  })
+  const high = { branch: 'agents/high', priority: 'high', enqueuedAt: at(0) }
+  // The previous batch was `high`, two older low tickets wait: high still leads, one low rides the spare slot.
+  const burst = selectPriorityBatch([low('l1', 9), low('l2', 8), high], 'high', 2, AGING, null)
+  assert.equal(burst.lane, 'high')
+  assert.deepEqual(names(burst.picked), ['agents/high', 'agents/l1'])
+  assert.deepEqual(names(burst.piggybacked), ['agents/l1'])
+  // Nothing higher is ready: low leads.
+  const alone = selectPriorityBatch([low('l1', 9), low('l2', 8)], 'high', 2, AGING, null)
+  assert.equal(alone.lane, 'low')
+  assert.deepEqual(names(alone.picked), ['agents/l1', 'agents/l2'])
+  // Past the age boost it ranks `normal` and takes the rotation turn, so low never starves.
+  const aged = selectPriorityBatch([low('l1', 25), high], 'high', 1, AGING, null)
+  assert.equal(aged.lane, 'normal')
+  assert.deepEqual(names(aged.picked), ['agents/l1'])
 })
 
 test('real queue claim: the boosted ticket leads an adaptive-size batch instead of a one-branch batch', (t: TestContext) => {

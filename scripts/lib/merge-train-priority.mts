@@ -21,7 +21,9 @@
  * drum tickets first, then piggybacked `high`, then `normal` tickets; a P0 batch piggybacks drum feeders before
  * plain highs. With no active drum (or no ready feeder) selection is exactly the four-lane one.
  * Starvation guard: when tickets ranked below the previous claimed batch's lane are ready, the next batch is the
- * lane of the OLDEST such ticket, so every lower lane gets a turn after at most one batch per higher lane.
+ * lane of the OLDEST such ticket, so every lane down to `normal` gets a turn after at most one batch per higher lane.
+ * `low` never takes that turn from a higher lane (a burst of background fixes would lead every other batch while
+ * `high` waits): it fills spare slots, leads when nothing higher is ready, and its age boost lifts it to `normal`.
  *
  * Fleet lanes (FLEET-PRIORITY-LANES): `p0|p1|p2|p3` (any case) alias `critical|high|normal|low` everywhere a priority
  * is accepted (kovo-dispatch `--priority` / `--merge-priority`, DAG `priority` / `mergePriority`, the queue CLI,
@@ -233,7 +235,7 @@ export function selectPriorityBatch<T extends LaneClassified>(
   const starved =
     lastLane === null || trueP0
       ? undefined
-      : ready.find(e => laneRank(laneOf(e)) > laneRank(lastLane))
+      : ready.find(e => laneOf(e) !== 'low' && laneRank(laneOf(e)) > laneRank(lastLane))
   const lane: ClaimLane = starved
     ? laneOf(starved)
     : ready.map(laneOf).reduce((a, b) => (laneRank(b) < laneRank(a) ? b : a))
