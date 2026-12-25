@@ -1,6 +1,6 @@
 /**
  * Structural (code-unit / shared-tokenizer) masking and markup projection for rejected `--prove` diagnostics:
- *   - a long digit-free route word (`organization_members`) is route vocabulary, never masked as `<base64url:20>`;
+ *   - a long digit-free route word (`organization_members`) is route vocabulary, never masked as `<opaque:20>`;
  *   - id/token path segments (UUID, long hex, digit-bearing base64url) and token-shaped carriers stay masked;
  *   - markup is dropped through the shared `scanMarkup` tokenizer (comment / script content never renders).
  */
@@ -76,9 +76,9 @@ describe('rejection detail path masking is structural', () => {
 
   it('keeps long digit-free route words and masks id / token segments', () => {
     assert.deepEqual(lines, [
-      'grant hop: #1 owner [victimSetup] POST /api/organization_members/<uuid:36>/share -> 201 carriers[]',
-      'redeemer hop (probe): #2 intruder [probe] GET /api/shared_invitations/<base64url:24> -> 200 ' +
-        'carriers[query.k=<base64url:23>]',
+      'grant hop: #1 owner [victimSetup] POST /api/organization_members/<opaque:36>/share -> 201 carriers[]',
+      'redeemer hop (probe): #2 intruder [probe] GET /api/shared_invitations/<opaque:24> -> 200 ' +
+        'carriers[query.k=<opaque:23>]',
     ])
     for (const line of lines) {
       assert.ok(

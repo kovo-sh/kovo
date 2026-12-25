@@ -73,7 +73,7 @@ describe('intervening_share_or_grant names a run-wide grant off the run fact log
     })
     assert.equal(
       lines[0],
-      'grant hop: run-wide earlier-grant owner POST /api/invites/<hex:32>/accept -> 201 (recorded outside this round)',
+      'grant hop: run-wide earlier-grant owner POST /api/invites/<opaque:32>/accept -> 201 (recorded outside this round)',
     )
     assert.match(
       lines[1]!,

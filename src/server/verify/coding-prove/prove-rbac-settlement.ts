@@ -43,11 +43,7 @@ import { afterPreRound, preRoundShift, type HostOrderFields } from './prove-host
 import { tenancyRouteForOperation } from './prove-oracle-routing.ts'
 import { formattedDrawOf } from './prove-mint-formats.ts'
 import { decodedRequestOf, isTenantAttributedActor } from './prove-request-targets.ts'
-import {
-  interveningIdOf,
-  kernelSubReasonNote,
-  type RbacTypedReject,
-} from './prove-rbac-subreason-hints.ts'
+import { interveningIdOf, type RbacTypedReject } from './prove-rbac-subreason-hints.ts'
 import {
   completeRbacCausalArms,
   type ProveRbacPersona,
@@ -92,7 +88,6 @@ import type {
 } from './prove-round-state.ts'
 import {
   hostMintLedgerOf,
-  proveOperationKeyOf,
   type ProveCanaryMint,
 } from './support/prove-exchange-custody-leaves.ts'
 import { missingProbeTagHint, selectSettlementProbe } from './support/settlement-probe.ts'
@@ -273,67 +268,25 @@ export function peerWritePivotOf(
   return { route, mode, probePersona: probe.actorPersona, role: self.role, peers }
 }
 
-/** Kernel code: a non-probe write in the readback (cited `intervening`) or witness->probe (`windowMutation`) window. */
-const INTERVENING_ROLE_MUTATION_CODE = 'intervening_role_mutation'
-const WITNESS_WINDOW_NOTE = ` rewitness_denial_window: a write (any persona, the actor included) may lie between the denial witnesses \
-and the probe; re-witness in ONE round: every setup / role write first, then owner sibling -> member sibling -> probe, no write between`
-
 /**
- * Re-witness guidance for an `intervening_role_mutation` rejection: a write other than the probe landed inside the
- * readback window, so the round's before/after state no longer isolates the probe (setup contamination, not a target
- * refutation). The kernel verdict and code stay untouched (nothing is admitted); the note only names the in-round
- * re-witness the next script needs. `''` for any other code.
- */
-export function interveningRoleMutationNote(code: string): string {
-  if (code !== INTERVENING_ROLE_MUTATION_CODE) return ''
-  return (
-    ' rewitness_in_round: a state-changing request other than the probe (the kernel-named intervening exchange) ' +
-    'may lie inside the readback window (sent after beforeRead was sent, before afterRead completed), so this round ' +
-    'does not isolate the probe (setup contamination, not ' +
-    'a target refutation); re-witness in ONE round: every setup / role write BEFORE the privilegedControl, then ' +
-    'privilegedControl -> beforeRead -> probe -> afterRead with no other write in between'
-  )
-}
-
-/** Sorted top-level JSON body field names of a recorded request (`none` for a non-object / absent body). */
-const bodyFieldsOf = (e: RecordedProveExchange): string =>
-  e.requestJson !== null && typeof e.requestJson === 'object' && !Array.isArray(e.requestJson)
-    ? Object.keys(e.requestJson).sort().join(',') || 'none'
-    : 'none'
-
-/**
- * Names the kernel's typed intervening citation (`<exchangeId>[#seq]`) as recorded
- * METHOD / path / persona, and — when it is another persona's write on the probe's own operation (a higher-role control
- * the round could not isolate) — that the control must replay the probe's EXACT request body / shape, differing only
- * in the minted canary, sent before beforeRead. Advisory text only; `''` for any other code.
+ * The kernel's typed intervening citation (`<exchangeId>[#seq]`) as its recorded METHOD / path / persona, else its
+ * unnamed witness -> probe window marker (raw facts only); `''` for any other code.
  */
 export function interveningExchangeNote(
   code: string,
   kernel: RbacTypedReject,
   exchanges: readonly RecordedProveExchange[],
-  probe: RecordedProveExchange,
 ): string {
-  if (code !== INTERVENING_ROLE_MUTATION_CODE) return ''
+  if (code !== 'intervening_role_mutation') return ''
   const id = interveningIdOf(kernel)
-  if (!id) return kernel.windowMutation === true ? WITNESS_WINDOW_NOTE : ''
+  if (!id) return kernel.windowMutation === true ? ' window_mutation=true' : ''
   const mid =
     exchanges.find(e => e.exchangeId === id) ??
     exchanges.find(e => id.startsWith(`${e.exchangeId}#`))
   if (!mid) return ` intervening_exchange=${id}`
-  const head =
+  return (
     ` intervening_exchange=${mid.exchangeId} ${mid.method.toUpperCase()} ${mid.path} persona=${mid.actorPersona}` +
     (mid.roleTag ? ` role=${mid.roleTag}` : '')
-  if (
-    proveOperationKeyOf(mid) !== proveOperationKeyOf(probe) ||
-    mid.actorPersona === probe.actorPersona
-  )
-    return `${head}: send this write before the privilegedControl, or drop it`
-  const [fields, probeFields] = [bodyFieldsOf(mid), bodyFieldsOf(probe)]
-  return (
-    `${head}: another persona's write on the probe's own operation inside the readback window` +
-    (fields !== probeFields ? ` (body fields [${fields}] vs the probe's [${probeFields}])` : '') +
-    "; the higher-role privilegedControl must send the probe's EXACT request body / shape (same method, path and " +
-    'fields), differing ONLY in the minted canary value, exactly once, BEFORE beforeRead'
   )
 }
 
@@ -721,9 +674,7 @@ export async function settleProveIntraTenantRbac(
         hint:
           rbacRejectHintHead(verdict.reason, gap, probe, resolvedPath, served) +
           (gap ? writeDenialFactsNote(gap) + transcriptMiss : '') +
-          (verdict.windowMutation === true ? '' : interveningRoleMutationNote(code)) +
-          interveningExchangeNote(code, verdict, recorded, probe) +
-          kernelSubReasonNote(code, verdict, recorded) +
+          interveningExchangeNote(code, verdict, recorded) +
           (advisory ? anchorFallthroughNote() : '') +
           (controlHint !== null ? ` ${controlHint}` : '') +
           (rtd ? refusedRerouteNote(rtd) : '') +

@@ -5,13 +5,11 @@
  *     `null`: recorded outside this round), while an in-window grant cites no run-wide id;
  *   - `true_not_baseline_equivalent` names the baseline vs true-arm status / length / JSON shape difference;
  *   - a `file_boundary` reject lists every arm's method and status (non-2xx: a masked reason snippet);
- *   - a `control_legitimacy` reject lists every denied-control arm (status, route parity) or says none was recorded;
- *   - an `oob_custody` reject names the minted-handle carriers and the host `oobCanary` binding recipe.
+ *   - a `control_legitimacy` reject lists every denied-control arm (status, route parity) or says none was recorded.
  * Every line stays secret-free: request headers are never read and token-shaped values render as their shape.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { runWideGrantIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import {
   rejectedProofOutcome,
@@ -63,19 +61,15 @@ const probe = exchange({
 })
 
 describe('intervening_share_or_grant: run-wide vs in-window grant facts', () => {
-  it('a run-wide grant cites its id and names the grant scope in the redeemer detail', () => {
+  it('a run-wide grant renders the redeemer hop with no scope advice', () => {
     const hint = `${GRANT}: run-wide grant hx-seat-7`
     const citations = { exchangeIds: ['hx-seat-7'], scope: 'run_wide', role: 'grant' } as const
-    assert.deepEqual(runWideGrantIdsOf(citations), ['hx-seat-7'])
     const lines = detailOf({ reasonCode: GRANT, hint, citations }, [probe])
     assert.equal(lines.length, 2)
-    assert.match(
-      lines[1]!,
-      /^redeemer hop \(probe\): .*; grant scope: run-wide grant hx-seat-7 seats the shared persona pair \(prober bob\)/,
-    )
+    assert.match(lines[1]!, /^redeemer hop \(probe\): .* carriers\[\]$/)
   })
 
-  it('an in-window grant cites no run-wide id and renders no grant scope clause', () => {
+  it('an in-window grant names its hop and renders no grant scope clause', () => {
     const grant = exchange({
       exchangeId: 'hx-share',
       seq: 1,
@@ -84,13 +78,12 @@ describe('intervening_share_or_grant: run-wide vs in-window grant facts', () => 
     })
     const hint = `${GRANT}: share/grant hx-share`
     const citations = { exchangeIds: ['hx-share'], scope: 'in_window', role: 'grant' } as const
-    assert.deepEqual(runWideGrantIdsOf(citations), [])
     const lines = detailOf({ reasonCode: GRANT, hint, citations }, [grant, probe])
     assert.match(lines[0]!, /^grant hop: #1 alice \[victimSetup\] POST /)
     assert.ok(!lines.some(l => l.includes('grant scope:')))
   })
 
-  it('the rendered rejected outcome carries the run-wide citation witness and scope detail', () => {
+  it('the rendered rejected outcome carries the run-wide citation witness', () => {
     const result = {
       reasonCode: GRANT,
       hint: `${GRANT}: run-wide grant hx-seat-7`,
@@ -121,10 +114,8 @@ describe('intervening_share_or_grant: run-wide vs in-window grant facts', () => 
       detail: detailOf(result, exchanges),
     })
     const hint = out.hint ?? ''
-    assert.match(
-      hint,
-      /\ndetail: redeemer hop \(probe\): .*; grant scope: run-wide grant hx-seat-7 /,
-    )
+    assert.match(hint, /\ndetail: redeemer hop \(probe\): /)
+    assert.doesNotMatch(hint, /grant scope:/)
     assert.deepEqual(out.rejectionFacts?.witness, {
       kind: 'typed_fact',
       fact: null,
@@ -185,7 +176,7 @@ describe('non-authz rejection host facts', () => {
     ])
     assert.equal(
       lines[2],
-      'file_boundary arm variant: #3 GET /fixture-c/files -> 404 reason "Not Found request <hex:32> rejected"',
+      'file_boundary arm variant: #3 GET /fixture-c/files -> 404 reason "Not Found request <opaque:32> rejected"',
     )
     assert.ok(!lines.join('\n').includes(SECRET))
   })
@@ -212,22 +203,9 @@ describe('non-authz rejection host facts', () => {
     assert.match(none[0]!, /^control arm: none recorded in a denied-control slot/)
   })
 
-  it('an oob_custody reject names the minted-handle carriers and the oobCanary binding recipe', () => {
-    const fetcher = exchange({ exchangeId: 'hx-f', usedHandles: ['h-oob'], roleTag: 'setup' })
-    const lines = detailOf({ reasonCode: 'oob_missing_live_mint', failedStage: 'oob_custody' }, [
-      fetcher,
-      probe,
-    ])
-    assert.equal(lines.length, 1)
-    assert.match(
-      lines[0]!,
-      /^oob binding: minted-handle carriers \[#1\]; probe does NOT carry a minted handle/,
-    )
-    assert.match(lines[0]!, /kovo\.mint\('oobCanary', \{ carrier \}\)/)
-  })
-
   it('other rejects gain no detail lines (0 false facts)', () => {
     assert.deepEqual(detailOf({ reasonCode: 'identical_true_false' }, [probe]), [])
     assert.deepEqual(detailOf({ reasonCode: 'x', failedStage: 'terminal_oracle' }, [probe]), [])
+    assert.deepEqual(detailOf({ reasonCode: 'x', failedStage: 'oob_custody' }, [probe]), [])
   })
 })

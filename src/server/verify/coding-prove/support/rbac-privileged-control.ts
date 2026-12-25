@@ -56,21 +56,13 @@ export function misorderedControlOf<E extends RecordedProveExchange>(
   return { control: first.control, fault: first.fault }
 }
 
-/** The misordered `control` arm as raw round facts plus the arm order that settles it (advisory text only). */
-export function misorderedControlHint(
+/** The misordered `control` arm as raw round facts. */
+export const misorderedControlHint = (
   m: MisorderedControl<RecordedProveExchange>,
   probe: RecordedProveExchange,
-): string {
-  const why =
-    m.fault === 'same_persona'
-      ? 'control and probe were sent by the same persona'
-      : "the recorded role order ranks the probe's persona above the control's (the arms are inverted)"
-  return (
-    `control_fault=${m.fault} control=${m.control.actorPersona}@${m.control.exchangeId} ` +
-    `probe=${probe.actorPersona}@${probe.exchangeId}: ${why}; send control as the higher-role same-tenant persona ` +
-    'and probe as the lower-role persona, both on the same operation, control first'
-  )
-}
+): string =>
+  `control_fault=${m.fault} control=${m.control.actorPersona}@${m.control.exchangeId} ` +
+  `probe=${probe.actorPersona}@${probe.exchangeId}`
 
 /**
  * The privileged control: the bound `privilegedControl` slot (it always wins over a `control` tag, wherever either

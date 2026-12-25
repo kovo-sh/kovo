@@ -1,6 +1,6 @@
 /**
- * Distilled v7 Gate-2 host fix (hermetic, <5s, zero kernel files): `intra_tenant_rbac` settlement surfaces the exact
- * kernel sub-reasons `aliveSelfIds`, `entityCreatedByAttacker` and `interveningExchangeId` as repair hints (the guard
+ * Distilled v7 Gate-2 host fix (hermetic, <5s, zero kernel files): `intra_tenant_rbac` settlement relays the
+ * kernel-cited intervening exchange as a bare `intervening_exchange=<id>` fact with no repair recipe (the guard
  * premise of the real settlement round is host-supplied as `rolePremise`; the static AST guard verifier is retired).
  */
 import assert from 'node:assert/strict'
@@ -9,7 +9,6 @@ import { describe, it } from 'node:test'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
-import { kernelSubReasonNote } from '../src/server/verify/coding-prove/prove-rbac-subreason-hints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_ARM_IDENTITY,
@@ -32,7 +31,7 @@ const ADMIN_SIBLING_GUARD = {
   scope: 'target',
 } as const
 
-describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
+describe('intra_tenant_rbac settlement: kernel-cited intervening exchange', () => {
   const ex = (
     exchangeId: string,
     seq: number,
@@ -72,56 +71,7 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
     } as RecordedProveExchange
   }
 
-  it('aliveSelfIds names the peer-persona GET /me differential and keeps mutable fields out of actorCustody', () => {
-    const note = kernelSubReasonNote('page_gate_self_mutation', {}, [])
-    assert.match(note, /subreason=aliveSelfIds/)
-    assert.match(note, /peer persona's GET \/me/)
-    assert.match(note, /SAME round/)
-    assert.match(note, /never mutable resource fields/)
-  })
-
-  it('entityCreatedByAttacker tells the agent to mint the sibling entity as another persona first', () => {
-    const note = kernelSubReasonNote('sibling_entity_not_bound_by_probe', {}, [])
-    assert.match(note, /subreason=entityCreatedByAttacker/)
-    assert.match(note, /must not be minted by the probe principal/)
-    assert.match(note, /ANOTHER persona/)
-  })
-
-  it('interveningExchangeId names the exchange and re-witnesses sibling denials AFTER the privilegedControl', () => {
-    const ctl = ex('priv', 1, 'owner', 'POST', '/api/s', 200, {}, { roleTag: 'privilegedControl' })
-    const other = ex('w9', 2, 'owner', 'POST', '/api/t', 200, {})
-    const viaControl = kernelSubReasonNote(
-      'intervening_role_mutation',
-      { citations: { exchangeIds: ['priv#1'], role: 'intervening' } },
-      [ctl, other],
-    )
-    assert.match(
-      viaControl,
-      /subreason=interveningExchangeId=priv#1 \(the privilegedControl itself\)/,
-    )
-    assert.match(viaControl, /re-witness the sibling denials .* AFTER the privilegedControl/)
-    const sandwich = kernelSubReasonNote('intervening_role_mutation', {}, [])
-    assert.match(sandwich, /interveningExchangeId=unnamed \(mutation inside the denial sandwich\)/)
-    assert.match(sandwich, /AFTER the privilegedControl/)
-    assert.equal(
-      kernelSubReasonNote(
-        'intervening_role_mutation',
-        { citations: { exchangeIds: ['w9'], role: 'intervening' } },
-        [ctl, other],
-      ),
-      ' subreason=interveningExchangeId=w9',
-    )
-    assert.equal(
-      kernelSubReasonNote(
-        'public_operation_veto',
-        { citations: { exchangeIds: ['w9'], role: 'intervening' } },
-        [ctl],
-      ),
-      '',
-    )
-  })
-
-  it('a real settlement round rejected for an intervening write carries the interveningExchangeId hint', async () => {
+  it('a real settlement round rejected for an intervening write carries the bare intervening_exchange fact', async () => {
     const path = '/api/admin/settings'
     const mark = 'kovo_rb_7d2e4a9c1b3f5e7a9c1d3e5f7a9b1c3d'
     const write = (id: string, seq: number, who: string, v: string, tag?: string) =>
@@ -176,6 +126,7 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)
-    assert.match(out.hint ?? '', /subreason=interveningExchangeId=late\b/)
+    assert.match(out.hint ?? '', / intervening_exchange=late POST \/api\/admin\/settings persona=owner(?! role=)/)
+    assert.doesNotMatch(out.hint ?? '', /re-?witness|privilegedControl ->|must send/)
   })
 })

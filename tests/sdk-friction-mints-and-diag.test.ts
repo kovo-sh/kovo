@@ -3,7 +3,7 @@
  *   1. `kovo.mint('corsCanaryOrigin' | 'redirectCanary')` lands in the round's mint ledger, so a rejected
  *      `header_contract` round's contract checklist reads the premise as minted (never a false `:missing` + fix line);
  *   2. rejection `detail:` lines: an `intervening_share_or_grant` reject names the grant / redeemer hops with every
- *      token-shaped carrier masked to `<class:len>` (no raw value), and a `guard_anchor_*` stage names the probe
+ *      token-shaped carrier masked to `<opaque:len>` (no raw value), and a `guard_anchor_*` stage names the probe
  *      operation's nearest host-verified guard from the mounted guard-anchor port;
  *   3. `intervening_share_or_grant` is a structural setup block (`structural_block`), not a target refutation,
  *      and its rejection facts cite the in-window grant step;
@@ -147,9 +147,9 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       evidence: unbound,
     })
     assert.deepEqual(lines, [
-      'grant hop: #1 owner [victimSetup] POST /api/docs/<uuid:36>/share -> 201 ' +
-        'carriers[body.invite.token=<hex:32>]',
-      'redeemer hop (probe): #2 intruder [probe] GET /api/shared/<hex:32> -> 200 carriers[query.k=<hex:32>]',
+      'grant hop: #1 owner [victimSetup] POST /api/docs/<opaque:36>/share -> 201 ' +
+        'carriers[body.invite.token=<opaque:32>]',
+      'redeemer hop (probe): #2 intruder [probe] GET /api/shared/<opaque:32> -> 200 carriers[query.k=<opaque:32>]',
     ])
     for (const line of lines) assert.ok(!line.includes(GRANT_TOKEN) && !line.includes(DOC_ID))
   })
@@ -168,7 +168,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
     assert.match(lines[0]!, /^grant hop: outside this round's transcript/)
     assert.match(
       lines[1]!,
-      /^redeemer hop \(probe\): #1 intruder \[probe\] GET \/api\/shared\/<hex:32>/,
+      /^redeemer hop \(probe\): #1 intruder \[probe\] GET \/api\/shared\/<opaque:32>/,
     )
   })
 

@@ -19,7 +19,6 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { interveningRoleMutationNote } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
@@ -263,12 +262,12 @@ describe('RBAC settlement under sibling ledger noise (live ledger -> prove host 
     assert.match(String(out.hint), /unresolved=owner_does_not_outrank_probe/)
   })
 
-  it('intervening_role_mutation keeps its kernel code and coaches an in-round re-witness', async () => {
+  it('intervening_role_mutation keeps its kernel code and names the intervening exchange, no recipe', async () => {
     const { ledger } = ledgerWith()
     const { out } = await settle(ledger, round(true))
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', String(out.hint))
-    assert.match(String(out.hint), /rewitness_in_round: .*privilegedControl -> beforeRead -> probe/)
-    assert.equal(interveningRoleMutationNote('public_operation_veto'), '')
+    assert.match(String(out.hint), / intervening_exchange=\S+ [A-Z]+ \S+ persona=\S+/)
+    assert.doesNotMatch(String(out.hint), /rewitness|re-witness/)
   })
 })

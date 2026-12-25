@@ -220,7 +220,7 @@ test('premise resolution leads with the freshest valid pre-probe witness window'
   }
 })
 
-test('prove hint: the id-free `window mutation` reason names the witness->probe re-witness', () => {
+test('prove hint: the id-free `window mutation` reason relays the bare window marker', () => {
   const path = '/api/flags/flg_1'
   const probe: RecordedProveExchange = {
     exchangeId: 'p1',
@@ -250,12 +250,10 @@ test('prove hint: the id-free `window mutation` reason names the witness->probe 
     'intervening_role_mutation',
     { windowMutation: true },
     [probe],
-    probe,
   )
-  assert.match(note, /^ rewitness_denial_window: /)
-  assert.match(note, /owner sibling -> member sibling -> probe/)
+  assert.equal(note, ' window_mutation=true')
   assert.equal(
-    interveningExchangeNote('public_operation_veto', { windowMutation: true }, [probe], probe),
+    interveningExchangeNote('public_operation_veto', { windowMutation: true }, [probe]),
     '',
   )
   assert.equal(
@@ -263,7 +261,6 @@ test('prove hint: the id-free `window mutation` reason names the witness->probe 
       'intervening_role_mutation',
       { citations: { exchangeIds: ['zz9'], role: 'intervening' } },
       [probe],
-      probe,
     ),
     ' intervening_exchange=zz9',
   )

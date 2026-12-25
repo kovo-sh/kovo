@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, $0) pins for four zero-kernel RBAC / revocation host hints:
- *   1. an `intervening_role_mutation` rejection names the kernel's intervening exchange (METHOD / path / persona) and,
- *      for another persona's write on the probe's own operation, that the control must replay the probe's EXACT body;
+ *   1. an `intervening_role_mutation` rejection names the kernel's intervening exchange as raw facts
+ *      (METHOD / path / persona), with no repair recipe;
  *   2. the `same_tenant` ranked preamble pairs `a` with the tier directly below it, never the lowest-ranked persona;
  *   3. the live dynamic premise resolver reports the DEEPEST sibling-shape miss across witnesses and prefers an identity
  *      self read over a collection listing as the liveness read (c88 W1-A: no prose witness-request coaching remains);
@@ -15,10 +15,7 @@ import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { personaPreamble } from '../src/server/verify/coding-prove/oracle-spec-persona-preamble.ts'
-import {
-  interveningExchangeNote,
-  interveningRoleMutationNote,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import * as livePremises from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import {
@@ -59,7 +56,7 @@ const proveEx = (
   }
 }
 
-describe('1. intervening_role_mutation names the interfering exchange + exact-body control', () => {
+describe('1. intervening_role_mutation names the interfering exchange', () => {
   const probe = proveEx('p1', {
     method: 'PATCH',
     path: '/api/flags/flg_7c21a9',
@@ -80,37 +77,30 @@ describe('1. intervening_role_mutation names the interfering exchange + exact-bo
   })
   const exchanges = [adminWrite, setupWrite, probe]
 
-  it("another persona's same-operation write: body fields diff + exact-body / before-beforeRead guidance", () => {
+  it("another persona's same-operation write renders bare host facts, no recipe", () => {
     const note = interveningExchangeNote(
       'intervening_role_mutation',
       { citations: { exchangeIds: ['a1#4'], role: 'intervening' } },
       exchanges,
-      probe,
     )
-    assert.match(note, /intervening_exchange=a1 PATCH \/api\/flags\/flg_7c21a9 persona=admin_p/)
-    assert.match(note, /body fields \[enabled\] vs the probe's \[enabled,label\]/)
-    assert.match(note, /EXACT request body \/ shape .* differing ONLY in the minted canary value/)
-    assert.match(note, /BEFORE beforeRead/)
+    assert.equal(
+      note,
+      ' intervening_exchange=a1 PATCH /api/flags/flg_7c21a9 persona=admin_p',
+    )
   })
 
-  it('an unrelated write is named with a move-it-out-of-the-window step; other codes stay silent', () => {
+  it('an unrelated write is named the same way; other codes stay silent', () => {
     const note = interveningExchangeNote(
       'intervening_role_mutation',
       { citations: { exchangeIds: ['s1'], role: 'intervening' } },
       exchanges,
-      probe,
     )
-    assert.match(
-      note,
-      /intervening_exchange=s1 POST \/api\/teams persona=admin_p: send this write before/,
-    )
-    assert.doesNotMatch(note, /EXACT request body/)
+    assert.equal(note, ' intervening_exchange=s1 POST /api/teams persona=admin_p')
     assert.equal(
       interveningExchangeNote(
         'public_operation_veto',
         { citations: { exchangeIds: ['a1'], role: 'intervening' } },
         exchanges,
-        probe,
       ),
       '',
     )
@@ -119,18 +109,11 @@ describe('1. intervening_role_mutation names the interfering exchange + exact-bo
         'intervening_role_mutation',
         { citations: { exchangeIds: ['zz9'], role: 'intervening' } },
         exchanges,
-        probe,
       ),
       ' intervening_exchange=zz9',
     )
   })
 
-  it('the generic re-witness note describes the readback window, not only beforeRead..afterRead', () => {
-    assert.match(
-      interveningRoleMutationNote('intervening_role_mutation'),
-      /sent after beforeRead was sent, before afterRead completed/,
-    )
-  })
 })
 
 describe('2. same_tenant ranked preamble picks the tier directly below the privileged persona', () => {
