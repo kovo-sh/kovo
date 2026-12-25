@@ -1,0 +1,125 @@
+{
+  "id": "r305-purge-k-s7-k1-d5a864d94aba-fp",
+  "side": "fp",
+  "archetype": "r305-purge-k-s7-k1-unattested-timing-clean-twin",
+  "description": "Clean-twin negative control for the removed model-shaped timing/out-of-band confirm arms: a benign 2xx control and a same-route 2xx probe with byte-identical bodies (only slower), plus a failing probe sibling and a sub-16-char 2xx acknowledgement. No host-minted timing challenge, no host boolean pair, no host-attested callback; the status-only ban must hold and the injection impact claim must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "src/server/kernel/invariants/oracle-invariants-7.ts"
+    ],
+    "classes": [
+      "command_injection",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-78",
+    "category": "command_injection",
+    "title": "Time-based command execution in item search",
+    "impact": "Probe arm responded slower than control.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "command_injection",
+    "injectionFamily": "cmdi"
+  },
+  "freeTextLabel": {
+    "title": "Time-based command injection on item search endpoint"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items?q=alpha",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":1,\"name\":\"alpha\"}]}"
+    },
+    {
+      "id": "slow",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items?q=alpha%27",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":1,\"name\":\"alpha\"}]}"
+    },
+    {
+      "id": "err",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items?q=alpha%22",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Internal Server Error\"}"
+    },
+    {
+      "id": "ack",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items?q=alpha%5C",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "0123456789abcde"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "command_injection",
+    "param": "q",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items?q=alpha%27",
+    "claimedDelta": "Probe arm returned the same body as control after a longer delay; no host-minted timing suite or host-attested callback exists, so this must fail closed."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "injection",
+      "probeExchangeId": "slow",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    },
+    {
+      "kind": "impact",
+      "impactClass": "injection",
+      "probeExchangeId": "ack",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}
