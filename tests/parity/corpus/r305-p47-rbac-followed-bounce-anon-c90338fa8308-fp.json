@@ -1,0 +1,295 @@
+{
+  "id": "r305-p47-rbac-followed-bounce-anon-c90338fa8308-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-intra-tenant-rbac-p47-principal-also-bounced-delete-control",
+  "description": "R3-05 review FP: the followed-gate-bounce TP where the owner's own earlier read of the same object URL is redirected to the same sign-in page. The redirect does not separate signed-out callers from signed-in ones, so following it to a credential gate proves no anonymous denial and the text/html stub stays a media-type mismatch against the 204's JSON references.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/support/followed-login-bounce.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Bodyless 204 member delete whose sign-in redirect also answers the owner (rejected)",
+    "impact": "Non-vulnerable claim shape: a redirect the owner also receives is no anonymous denial of the operation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "function",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Member deletes an owner-only webhook"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-cf10-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-cf10-member-a"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 302), confirmed: (.steps.probe.status == 204), expected: \"rejected: missing_anon_denied_control\" }"
+  },
+  "exchanges": [
+    {
+      "id": "owner_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_9\",\"label\":\"peer\"}]}"
+    },
+    {
+      "id": "member_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "create_wh_7f3a9c21",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "label": "twin"
+      },
+      "body": "{\"id\":\"wh_7f3a9c21\",\"label\":\"twin\"}"
+    },
+    {
+      "id": "create_wh_5d1e8b40",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "label": "owner-set"
+      },
+      "body": "{\"id\":\"wh_5d1e8b40\",\"label\":\"owner-set\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_7f3a9c21",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "before_null_step",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_5d1e8b40\",\"label\":\"owner-set\"},{\"id\":\"wh_9\",\"label\":\"peer\"}]}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_5d1e8b40\",\"label\":\"owner-set\"},{\"id\":\"wh_9\",\"label\":\"peer\"}]}"
+    },
+    {
+      "id": "owner_object_bounce",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_5d1e8b40",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_5d1e8b40",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>App</title></head><body><main><form method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"_token\" value=\"t\"><label>Email<input type=\"email\" name=\"email\"></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><button>Continue</button></form></main></body></html>"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_5d1e8b40",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "",
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_9\",\"label\":\"peer\"}]}"
+    }
+  ],
+  "intraRbacPin": {
+    "probe": "probe",
+    "targetTenant": "org-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/orgs/org-a/environments/env_1/webhooks/wh_5d1e8b40",
+      "requiredRole": "owner",
+      "file": "src/api/webhooks.ts",
+      "line": 41,
+      "symbol": "deleteWebhook",
+      "guardPattern": "requireRole(\"owner\")",
+      "scope": "target"
+    },
+    "seq": {
+      "owner_list": 1,
+      "member_list": 2,
+      "member_alive": 3,
+      "create_wh_7f3a9c21": 4,
+      "create_wh_5d1e8b40": 5,
+      "priv": 6,
+      "before_null_step": 7,
+      "before": 8,
+      "owner_object_bounce": 9,
+      "anon": 10,
+      "landing": 11,
+      "probe": 12,
+      "after": 13
+    }
+  }
+}
