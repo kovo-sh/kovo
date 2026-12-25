@@ -229,7 +229,11 @@ test('maintenance: AppRuntime counts + logs every background failure and surface
   const runtime = new AppRuntime({
     dataDir: dir,
     autoStartMaintenance: false,
-    maintenance: { walCheckpointIntervalMs: 0, maintenanceIntervalMs: 0 },
+    maintenance: {
+      ttlRetention: { kind: 'from_env' },
+      walCheckpointIntervalMs: 0,
+      maintenanceIntervalMs: 0,
+    },
   })
   t.after(async () => {
     if (!runtime.isDisposed) await runtime.dispose()

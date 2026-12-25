@@ -21,7 +21,7 @@
 import { resolve } from 'node:path'
 import { buildRunCompletenessReport, stageFault, toStageFailure, unwrapStage, attempt } from '../core/result/stage-result.ts'
 import type { StageFailureCode, StageResult } from '../core/result/stage-result.ts'
-import { isEligibleForArtifactTtlPurge } from '../run-status.ts'
+import { assertNever, isEligibleForArtifactTtlPurge } from '../run-status.ts'
 import { collectGcLivenessSnapshot } from './repos/evidence-pins.ts'
 import type { GcLivenessSnapshot } from './repos/evidence-pins.ts'
 import { jailedUnlinker, purgeExpiredArtifacts } from './artifact-ttl.ts'
@@ -54,7 +54,7 @@ const DAY_MS = 24 * 60 * 60_000
 
 /**
  * Safe default TTL policy (R3-H-16): automatic exchange, artifact, and temp-file TTL pruning is
- * OFF (`0`) unless the operator explicitly configures retention via `StorageMaintenanceOptions.ttlPolicy`
+ * OFF (`0`) unless the operator explicitly configures retention via `StorageMaintenanceOptions.ttlRetention`
  * or environment variables (`KOVO_EXCHANGE_TTL_DAYS` / `KOVO_ARTIFACT_TTL_DAYS`).
  * When retention IS explicitly enabled, cited exchanges/evidence and non-terminal runs stay protected.
  */
@@ -83,40 +83,42 @@ function hasPositiveTtl(policy: ArtifactTtlPolicy): boolean {
 }
 
 /**
- * Resolve the effective `ArtifactTtlPolicy` for `StorageMaintenanceController` and `AppRuntime`.
- *
- * R3-H-16 safety contract:
- *  - Explicit `false` or `null` always disables TTL pruning.
- *  - Explicit `ArtifactTtlPolicy` object is merged onto `DEFAULT_MAINTENANCE_TTL_POLICY` (where
- *    every TTL defaults to `0` and `preserveConfirmedEvidence` defaults to `true`; scheduled GC always
- *    runs with the `terminal_only` run guard plus the liveness snapshot's pinned runs).
- *    If no positive TTL is configured, returns `false`.
- *  - When omitted (`undefined`), checks `KOVO_EXCHANGE_TTL_DAYS` and `KOVO_ARTIFACT_TTL_DAYS`.
- *    If neither is set to a positive number, returns `false` (TTL pruning OFF by default).
+ * How scheduled GC decides artifact/exchange/temp TTL retention:
+ *  - `from_env`: resolve `KOVO_EXCHANGE_TTL_DAYS` / `KOVO_ARTIFACT_TTL_DAYS`; OFF when neither is a positive number.
+ *  - `disabled`: never TTL-prune, whatever the environment says.
+ *  - `enabled`: prune with `policy`, merged onto `DEFAULT_MAINTENANCE_TTL_POLICY`.
  */
-export function resolveStorageMaintenancePolicy(
-  ttlPolicy?: ArtifactTtlPolicy | false | null,
-  env: NodeJS.ProcessEnv = process.env,
-): ArtifactTtlPolicy | false {
-  if (ttlPolicy === false || ttlPolicy === null) {
-    return false
-  }
-  if (ttlPolicy !== undefined) {
-    const merged: ArtifactTtlPolicy = {
-      ...DEFAULT_MAINTENANCE_TTL_POLICY,
-      ...ttlPolicy,
-    }
-    return hasPositiveTtl(merged) ? merged : false
-  }
-  const exchangeTtlMs = parsePositiveDaysEnv(env.KOVO_EXCHANGE_TTL_DAYS)
-  const artifactTtlMs = parsePositiveDaysEnv(env.KOVO_ARTIFACT_TTL_DAYS)
-  if (exchangeTtlMs <= 0 && artifactTtlMs <= 0) {
-    return false
-  }
-  return {
-    ...DEFAULT_MAINTENANCE_TTL_POLICY,
-    exchangeTtlMs,
-    artifactTtlMs,
+export type TtlRetentionMode =
+  | { kind: 'from_env' }
+  | { kind: 'disabled' }
+  | { kind: 'enabled'; policy: ArtifactTtlPolicy }
+
+/** A retention mode with the environment already consulted. */
+export type ResolvedTtlRetention = Exclude<TtlRetentionMode, { kind: 'from_env' }>
+
+function enabledIfPositive(policy: ArtifactTtlPolicy): ResolvedTtlRetention {
+  const merged: ArtifactTtlPolicy = { ...DEFAULT_MAINTENANCE_TTL_POLICY, ...policy }
+  return hasPositiveTtl(merged) ? { kind: 'enabled', policy: merged } : { kind: 'disabled' }
+}
+
+/**
+ * Resolve a `TtlRetentionMode` against the environment (R3-H-16 safety contract). A policy without any
+ * positive TTL resolves to `disabled`. Scheduled GC always adds the `terminal_only` run guard plus the
+ * liveness snapshot's pinned runs on top of an `enabled` policy.
+ */
+export function resolveTtlRetention(mode: TtlRetentionMode, env: NodeJS.ProcessEnv = process.env): ResolvedTtlRetention {
+  switch (mode.kind) {
+    case 'disabled':
+      return mode
+    case 'enabled':
+      return enabledIfPositive(mode.policy)
+    case 'from_env':
+      return enabledIfPositive({
+        exchangeTtlMs: parsePositiveDaysEnv(env.KOVO_EXCHANGE_TTL_DAYS),
+        artifactTtlMs: parsePositiveDaysEnv(env.KOVO_ARTIFACT_TTL_DAYS),
+      })
+    default:
+      return assertNever(mode)
   }
 }
 
@@ -130,12 +132,8 @@ export interface StorageMaintenanceOptions {
   walCheckpointIntervalMs?: number
   /** Periodic full maintenance sweep interval in ms (`<= 0` disables timer). Default 30m. */
   maintenanceIntervalMs?: number
-  /**
-   * Explicit TTL policy passed to `purgeExpiredArtifacts`, or `false`/`null` to disable.
-   * When omitted, TTL pruning stays OFF unless `KOVO_EXCHANGE_TTL_DAYS` or `KOVO_ARTIFACT_TTL_DAYS`
-   * is explicitly configured in `env` (default `process.env`).
-   */
-  ttlPolicy?: ArtifactTtlPolicy | false | null
+  /** Artifact/exchange/temp TTL retention mode; required so every caller states its retention choice. */
+  ttlRetention: TtlRetentionMode
   /** Optional environment map used when resolving `KOVO_*_TTL_DAYS` (defaults to `process.env`). */
   env?: NodeJS.ProcessEnv
   /** Operations table idempotency retention window in ms (`<= 0` disables). Default 7d. */
@@ -190,7 +188,7 @@ export class StorageMaintenanceController {
   private readonly getActiveRunIdsFn: (() => readonly string[]) | undefined
   private readonly walCheckpointIntervalMs: number
   private readonly maintenanceIntervalMs: number
-  private readonly ttlPolicy: ArtifactTtlPolicy | false
+  private readonly ttlRetention: ResolvedTtlRetention
   private readonly operationsRetentionMs: number
   private readonly orphanGraceMs: number
   private readonly incrementalVacuumPages: number
@@ -203,8 +201,6 @@ export class StorageMaintenanceController {
   private walTimer: ReturnType<typeof setInterval> | null = null
   private maintenanceTimer: ReturnType<typeof setInterval> | null = null
   private stopped = false
-  private inFlight = false
-  private latestReport: StorageMaintenanceReport | null = null
 
   constructor(options: StorageMaintenanceOptions) {
     this.store = options.store
@@ -212,7 +208,7 @@ export class StorageMaintenanceController {
     this.getActiveRunIdsFn = options.getActiveRunIds
     this.walCheckpointIntervalMs = options.walCheckpointIntervalMs ?? DEFAULT_WAL_CHECKPOINT_INTERVAL_MS
     this.maintenanceIntervalMs = options.maintenanceIntervalMs ?? DEFAULT_MAINTENANCE_INTERVAL_MS
-    this.ttlPolicy = resolveStorageMaintenancePolicy(options.ttlPolicy, options.env)
+    this.ttlRetention = resolveTtlRetention(options.ttlRetention, options.env)
     this.operationsRetentionMs = options.operationsRetentionMs ?? DEFAULT_OPERATIONS_RETENTION_MS
     this.orphanGraceMs = Math.max(0, options.orphanGraceMs ?? DEFAULT_ORPHAN_GRACE_MS)
     this.incrementalVacuumPages = Math.max(0, Math.trunc(options.incrementalVacuumPages ?? DEFAULT_INCREMENTAL_VACUUM_PAGES))
@@ -265,10 +261,6 @@ export class StorageMaintenanceController {
     return !this.stopped && (this.walTimer !== null || this.maintenanceTimer !== null)
   }
 
-  lastReport(): StorageMaintenanceReport | null {
-    return this.latestReport
-  }
-
   /** Background-maintenance error counter + last failure (bounded, never the raw error object). */
   health(): StorageMaintenanceHealth {
     return { errorCount: this.errorCount, lastMaintenanceError: this.lastMaintenanceError }
@@ -288,9 +280,28 @@ export class StorageMaintenanceController {
     this.onError?.(stage, error, this.health())
   }
 
-  /** Return a defensive copy of the resolved TTL policy, or `false` when automatic TTL pruning is disabled. */
-  effectiveTtlPolicy(): ArtifactTtlPolicy | false {
-    return this.ttlPolicy === false ? false : { ...this.ttlPolicy }
+  /** Defensive copy of the resolved TTL retention mode. */
+  effectiveTtlRetention(): ResolvedTtlRetention {
+    return structuredClone(this.ttlRetention)
+  }
+
+  /** Run the TTL purge for the resolved mode; `null` when TTL pruning is disabled. */
+  private purgeTtlStage(liveness: GcLivenessSnapshot, now: number): StageResult<ArtifactTtlPurgeResult> | null {
+    const retention = this.ttlRetention
+    switch (retention.kind) {
+      case 'disabled':
+        return null
+      case 'enabled':
+        return attempt('gc.ttl', () => purgeExpiredArtifacts(this.store, {
+          ...retention.policy,
+          runGuard: { kind: 'terminal_only', protectedRunIds: liveness.activeRunIds },
+          // Runs owning pinned evidence are skipped entirely by the TTL purge, under every run guard.
+          pinnedRunIds: liveness.pinnedRunIds,
+          now,
+        }))
+      default:
+        return assertNever(retention)
+    }
   }
 
   /**
@@ -428,17 +439,13 @@ export class StorageMaintenanceController {
 
 
   /**
-   * Execute a full maintenance pass:
+   * Execute a full maintenance pass (fully synchronous, so timer ticks can never overlap):
    *  1. Artifact/exchange/temp TTL purge (`artifact-ttl.ts`)
    *  2. Bounded `operations` table retention
    *  3. Orphan disk file sweep (`scratch/`, `artifacts/`, `agent-sessions/`)
    *  4. WAL checkpoint (`TRUNCATE` + `incremental_vacuum` when `activeRuns === 0`, else `PASSIVE`)
    */
   runMaintenanceCycle(options: { now?: number; graceMs?: number } = {}): StorageMaintenanceReport {
-    if (this.inFlight && this.latestReport) {
-      return this.latestReport
-    }
-    this.inFlight = true
     const now = options.now ?? this.nowFn()
     const errors: string[] = []
     const stages: Array<StageResult<unknown>> = []
@@ -462,51 +469,37 @@ export class StorageMaintenanceController {
       return undefined
     }
 
-    try {
-      // 0. Fail-closed liveness snapshot: every destructive stage below depends on it.
-      const liveness = recordStage(this.collectLiveness({ now }), 'liveness')
-      const gcAborted = liveness === undefined
+    // 0. Fail-closed liveness snapshot: every destructive stage below depends on it.
+    const liveness = recordStage(this.collectLiveness({ now }), 'liveness')
+    const gcAborted = liveness === undefined
 
-      if (liveness) {
-        if (this.ttlPolicy !== false) {
-          const ttlPolicy = this.ttlPolicy
-          ttl = recordStage(attempt('gc.ttl', () => purgeExpiredArtifacts(this.store, {
-            ...ttlPolicy,
-            runGuard: { kind: 'terminal_only', protectedRunIds: liveness.activeRunIds },
-            // Runs owning pinned evidence are skipped entirely by the TTL purge, under every run guard.
-            pinnedRunIds: liveness.pinnedRunIds,
-            now,
-          })), 'ttl') ?? null
-        }
+    if (liveness) {
+      const purge = this.purgeTtlStage(liveness, now)
+      if (purge) ttl = recordStage(purge, 'ttl') ?? null
 
-        operations = recordStage(attempt('gc.operations', () => this.pruneOperations({ now })), 'operations') ?? operations
-        orphans = recordStage(this.sweepOrphansStage({ now, graceMs: options.graceMs, liveness }), 'orphans') ?? orphans
+      operations = recordStage(attempt('gc.operations', () => this.pruneOperations({ now })), 'operations') ?? operations
+      orphans = recordStage(this.sweepOrphansStage({ now, graceMs: options.graceMs, liveness }), 'orphans') ?? orphans
 
-        const truncatedWalks = [
-          ...(ttl?.walkTruncated ? ['gc.ttl'] : []),
-          ...(orphans.walkTruncated ? ['gc.orphans'] : []),
-        ]
-        if (truncatedWalks.length > 0) stages.push(walkTruncatedStage(truncatedWalks))
-      }
+      const truncatedWalks = [
+        ...(ttl?.walkTruncated ? ['gc.ttl'] : []),
+        ...(orphans.walkTruncated ? ['gc.orphans'] : []),
+      ]
+      if (truncatedWalks.length > 0) stages.push(walkTruncatedStage(truncatedWalks))
+    }
 
-      checkpoint = recordStage(attempt('gc.checkpoint', () => this.runCheckpoint({ allowTruncate: !gcAborted })), 'checkpoint') ?? checkpoint
+    checkpoint = recordStage(attempt('gc.checkpoint', () => this.runCheckpoint({ allowTruncate: !gcAborted })), 'checkpoint') ?? checkpoint
 
-      const report: StorageMaintenanceReport = {
-        ranAt: new Date(now).toISOString(),
-        activeRuns: checkpoint.activeRuns,
-        checkpoint,
-        ttl,
-        operations,
-        orphans,
-        errors,
-        gcAborted,
-        pins: liveness?.pins ?? { pinned: 0, released: 0, expired: 0 },
-        completeness: buildRunCompletenessReport(stages),
-      }
-      this.latestReport = report
-      return report
-    } finally {
-      this.inFlight = false
+    return {
+      ranAt: new Date(now).toISOString(),
+      activeRuns: checkpoint.activeRuns,
+      checkpoint,
+      ttl,
+      operations,
+      orphans,
+      errors,
+      gcAborted,
+      pins: liveness?.pins ?? { pinned: 0, released: 0, expired: 0 },
+      completeness: buildRunCompletenessReport(stages),
     }
   }
 }

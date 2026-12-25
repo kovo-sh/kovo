@@ -440,7 +440,7 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
     const maint = new StorageMaintenanceController({
       store,
       dataDir: dir,
-      ttlPolicy: false,
+      ttlRetention: { kind: 'disabled' },
       orphanGraceMs: 60_000,
       now: () => baseNow,
     })
