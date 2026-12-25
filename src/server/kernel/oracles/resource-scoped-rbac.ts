@@ -5,19 +5,19 @@
  *    lattice), never a `Self(principal_a)` token, never minted by principal_a; the probe binds `R2` and carries zero
  *    `Self(principal_a)` tokens and zero principal_a entitlement ids;
  *  - scoped dominance `principal_a <_(T,R2) principal_b` over pre-probe facts only (`scoped-capability-lattice.ts`);
- *  - a principal_b privileged control on the probe target, a sealed anonymous 401/403 bound to the probe (C84-W2), no
- *    public-access veto, matching non-credential headers, a post-denial alive read anchoring `Self(principal_a)`, and
- *    durable effect (a read serves principal_b's object; a write reads back a fresh marker or leaves `R2` gone for
+ *  - a principal_b privileged control on the probe target, a sealed anonymous 401/403 bound to the probe (C84-W2) or a
+ *    wire-proven followed login bounce on it (EA-08), no public-access veto, matching non-credential headers, a
+ *    post-denial alive read anchoring `Self(principal_a)`, and durable effect (a read serves principal_b's object; a write reads back a fresh marker or leaves `R2` gone for
  *    principal_b);
  *  - an OriginQuiesceProof (no foreign write in the window), a prior-run grant veto, non-ancestry custody between every
  *    principal_a entitlement `R1` and `R2`, and a host-verified ResourceRestrictionPremise ADT. A premise denial is a
  *    wire 403, an owner-live same-object 404/410 read, or a session-surviving login bounce (see `denied`); only a
  *    substantive settled 2xx is a success: 400/401/422/429/5xx are strictly neutral.
  */
-import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { hasPublicAccessVeto, isAuthDenied, servesSubstantive } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, RawFactExchangeInput } from '../fact-graph/types.ts'
+import { isBoundAnonDenial, isFollowedLoginBounceRefusal } from '../support/anon-replay-refusal.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { classifyCapabilityOutcome, exactKey } from '../support/capability-lattice.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
@@ -30,12 +30,9 @@ import {
   type FactCustodyView,
 } from '../support/scoped-capability-lattice.ts'
 import {
-  assessBoundDenialControl,
-  foldSealedOutcome,
   foldStatus,
   foldTranscriptEntryOutcome,
   outcomeIsRedirect,
-  projectFactEvidence,
   statusAdmitsOk,
 } from '../support/typed-outcome.ts'
 import { requestOperation } from '../support/observed-operation.ts'
@@ -742,25 +739,17 @@ function durableClose(c: Ctx, sup: Fx): Fx | string {
 }
 
 /**
- * C84-W2 (M3, seam E3): the anon control is the app's own sealed wire denial of the probe's exact request: a `403` bound
- * to the probe (`bound_denial`: same request modulo credentials and response media type) or a `401` login wall on it.
- * An edge challenge off the probe's media type, an envelope-only denial or an unsealable pair never credits it.
+ * EA-08: the anon control is a wire-proven followed login bounce ({@link isFollowedLoginBounceRefusal}). A redirect never
+ * proves an anonymous write did not commit, so on a write probe it must sit between principal_b's control and the baseline
+ * read: `durableClose` then shows the anon arm's own marker absent from `R2`.
  */
-function anonDenial(anon: Fx, probe: Fx): boolean {
-  const p = projectFactEvidence([anon, probe], sealLiveEvidenceView)
-  const [a, q] = [p?.arm(anon) ?? null, p?.arm(probe) ?? null]
-  if (!p || !a || !q) return false
-  const unfoldedCt = (arm: typeof a): boolean => {
-    const vs = p.view.wireHeaders(arm.ref, 'response', 'content-type')
-    return (
-      !('kind' in vs) && vs.length <= 1 && (vs.length === 0 || !p.view.read(vs[0]!).includes(','))
-    )
-  }
-  if (!unfoldedCt(a) || !unfoldedCt(q)) return false
-  const d = assessBoundDenialControl(p, a, q)
-  if (d.kind === 'no_premise' && d.gap !== 'login_wall_only') return false
-  const o = d.kind === 'bound_denial' ? d.outcome : foldSealedOutcome(p.view, a.ref)
-  return o.kind === 'denied' && o.basis === 'wire_status'
+function anonBounced(c: Pick<Ctx, 'g' | 'v' | 'i' | 'probe'>, sup: Fx, anon: Fx): boolean {
+  const { g, v, i, probe } = c
+  if (!isFollowedLoginBounceRefusal(anon, g)) return false
+  if (probe.isReadOperation) return true
+  const base =
+    i.durable?.kind === 'write_marker' ? g.exchangesById.get(i.durable.baselineReadId) : undefined
+  return base !== undefined && v.before(sup, anon) && v.before(anon, base)
 }
 /** C59 M2 resource-scoped RBAC verdict (pure, fail-closed). */
 export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): ResourceScopedRbacVerdict {
@@ -814,7 +803,7 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
     !anon.isAnonymous ||
     anon.isSubstantive ||
     !sameTarget(v, anon, probe) ||
-    !anonDenial(anon, probe)
+    !(isBoundAnonDenial(anon, probe) || anonBounced({ g, v, i, probe }, sup, anon))
   )
     return reject('anon_denial_unbound')
   if (!hasPublicAccessVeto(g, { probeExchangeId: probe.exchangeId }).ok)

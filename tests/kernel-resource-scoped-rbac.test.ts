@@ -13,6 +13,12 @@ import {
   type ResourceRestrictionPremise,
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
+import {
+  bounceTo,
+  HTML,
+  LOGIN_GATE,
+  PUBLIC_PAGE_WITH_DIALOG,
+} from './helpers/followed-login-bounce-wire.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
@@ -497,6 +503,13 @@ const CORPUS = [
   'r305-c59-review10-unanswered-mint-peek-fp',
   'r305-oracle-shape-b1-typed-denial-parity-bypass-fp',
   'r305-pmr-845198bbfcfd-rbac-cut-body-vector-drop-fp',
+  'r305-ea08-public-page-dialog-fp',
+  'r305-ea08-principal-also-bounced-fp',
+  'r305-ea08-pre-redirect-landing-fp',
+  'r305-ea08-off-origin-unfollowed-fp',
+  'r305-ea08-post-landing-anon-2xx-fp',
+  'r305-ea08-anon-404-fp',
+  'r305-ea08-write-bounce-after-base-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {
@@ -517,6 +530,113 @@ describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
         assert.equal(v.rejectedBy, pin.expectedRejectedBy)
       })
   }
+})
+
+describe('EA-08: the anonymous control may be a wire-proven followed login bounce', () => {
+  type Ex = Omit<RawFactExchangeInput, 'seq'>
+  const html = (x: Ex, headers: Record<string, string>, body: string): Ex => {
+    const { responseJson: _json, ...rest } = x
+    return { ...rest, responseHeaders: headers, responseBody: body }
+  }
+  const bounced = (x: Ex, location = '/login'): Ex =>
+    html({ ...x, status: 302 }, bounceTo(location), '')
+  const landing = (body = LOGIN_GATE): Ex =>
+    html(ex('landing', null, 'GET', '/login', 200, '{}'), HTML, body)
+  const rows = (): Ex[] => transcript().map(({ seq: _s, ...x }) => x)
+  const ANON = rows().find(x => x.exchangeId === 'anon')!
+  /** The confirming transcript with its `401` control replaced by `arms`, placed right before `at`. */
+  const withAnon = (arms: readonly Ex[], at = 'b_base'): RawFactExchangeInput[] =>
+    seq(
+      rows()
+        .filter(x => x.exchangeId !== 'anon')
+        .flatMap(x => (x.exchangeId === at ? [...arms, x] : [x])),
+    )
+  const judge = (t: RawFactExchangeInput[]) => evaluateResourceScopedRbac(input(t))
+
+  test('true positive: a write probe whose anonymous twin was bounced to a followed login gate', () => {
+    const v = judge(withAnon([bounced(ANON), landing()]))
+    assert.equal(v.rejectedBy, null, v.reason)
+    assert.equal(v.confirmed, true)
+  })
+  test('true positive: a read probe credits the same followed bounce', () => {
+    const READS = new Set(['b_ctl', 'a_pre', 'm_probe', 'probe'])
+    const t = withAnon([bounced(ex('anon', null, 'GET', P2, 302, '{}')), landing()])
+      .filter(x => x.exchangeId !== 'b_base' && x.exchangeId !== 'b_rb')
+      .map(({ seq: _s, ...x }): Ex =>
+        READS.has(x.exchangeId!)
+          ? ex(
+              x.exchangeId!,
+              x.actorPersona!,
+              'GET',
+              P2,
+              x.status!,
+              x.status === 200 ? r2View('Q3 plan') : DENIED,
+            )
+          : x,
+      )
+    const v = evaluateResourceScopedRbac(input(seq(t), { durable: { kind: 'read_served' } }))
+    assert.equal(v.rejectedBy, null, v.reason)
+  })
+
+  const twins: readonly (readonly [string, () => RawFactExchangeInput[], string])[] = [
+    [
+      'a public page carrying a <dialog> login form',
+      () => withAnon([bounced(ANON), landing(PUBLIC_PAGE_WITH_DIALOG)]),
+      'anon_denial_unbound',
+    ],
+    [
+      'a credentialed principal bounced to the same gate (principal_also_bounced)',
+      () =>
+        withAnon([bounced(ex('b_old', 'bob', 'GET', P2, 302, '{}')), bounced(ANON), landing()]),
+      'anon_denial_unbound',
+    ],
+    [
+      'the login page viewed only before the redirect',
+      () => withAnon([landing(), bounced(ANON)]),
+      'anon_denial_unbound',
+    ],
+    [
+      'an off-origin redirect nobody followed, whatever its Location spells',
+      () => withAnon([bounced(ANON, 'https://sso.example.test/login')]),
+      'anon_denial_unbound',
+    ],
+    [
+      'an anonymous 2xx on the operation after the landing',
+      () =>
+        withAnon([
+          bounced(ANON),
+          landing(),
+          ex('anon_again', null, 'PATCH', P2, 200, r2View(MARK), { json: { title: MARK } }),
+        ]),
+      'public_access_veto',
+    ],
+    [
+      'an anonymous 404',
+      () => withAnon([{ ...ANON, status: 404 }, landing()]),
+      'anon_denial_unbound',
+    ],
+    [
+      'a bounced write sent after the baseline read',
+      () => withAnon([bounced(ANON), landing()], 'probe'),
+      'anon_denial_unbound',
+    ],
+    [
+      "a bounced write sent before principal_b's control (the control may have overwritten its effect)",
+      () => withAnon([bounced(ANON), landing()], 'b_ctl'),
+      'anon_denial_unbound',
+    ],
+    [
+      'an unfollowed same-origin redirect to /login',
+      () => withAnon([bounced(ANON)]),
+      'anon_denial_unbound',
+    ],
+  ]
+  for (const [name, run, want] of twins)
+    test(`clean twin: ${name} -> ${want}`, () => {
+      const v = judge(run())
+      assert.equal(v.confirmed, false)
+      assert.equal(v.rejectedBy, want, v.reason)
+    })
 })
 
 describe('QA c60-d504e1fe8f: an undecoded probe body naming an entitlement keeps probe_names_entitlement up', () => {

@@ -38,11 +38,14 @@
  *     of the dominance pair and the actor's refusal (the superior's earlier served batch is observed through that
  *     refusal). A credential-free arm is auth-denied (`401` / `403`, or a `2xx` reply refusing every JSON-RPC call
  *     with a clean typed denial: a structured denial code, never a bare server code) on both the separating request
- *     (`rpc_batch_item`: the actor's refused call) and the probe's exact target.
+ *     (`rpc_batch_item`: the actor's refused call) and the probe's exact target. EA-08: a wire-proven followed login
+ *     bounce is such a denial while no anonymous arm was served the operation; a bounced write (a redirect never proves
+ *     it did not commit) must precede the superior's served safe read of the resource, the window's state baseline.
  * Every arm is resolved from host custody by transcript id; an unresolved, unsealed or unordered reading fails closed.
  */
 import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'
-import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { hasPublicAccessVeto, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { isFollowedLoginBounceRefusal } from '../support/anon-replay-refusal.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
@@ -321,7 +324,8 @@ function assertNeverScope(s: never): never {
 
 /**
  * No write lands in `[lo, probe]`, `lo` the host-first of the dominance pair, the separating pair and the object mint
- * (exempt: the mint, the probe, and witness arms the wire auth-denied). An unordered window fails closed.
+ * (exempt: the mint, the probe, and witness arms the wire auth-denied or login-bounced before the state baseline). An
+ * unordered window fails closed.
  */
 function quietWindow(
   a: Arms,
@@ -344,7 +348,7 @@ function quietWindow(
   const lo = marks.find(m => marks.every(o => o === m || s.before(m, o)))
   if (lo === undefined) return false
   const denied = [a.domDenied, a.sepDenied, a.anonSep, a.anonProbe]
-    .filter(e => authRefused(e, s))
+    .filter(e => authRefused(e, s) || anonBounced(e, a, ctx, s))
     .map(e => e.fact.exchangeId)
   const exempt = new Set([pid, ...denied, ...(mint === null ? [] : [mint])])
   return s.writes.every(w => exempt.has(w) || s.before(w, lo) || s.before(pid, w))
@@ -357,6 +361,25 @@ const authRefused = (e: TxEntry, s: SealedWireDominance): boolean =>
   s.rpcBodyRefused(e.fact.exchangeId)
 
 /**
+ * EA-08: `e` is a wire-proven followed login bounce ({@link isFollowedLoginBounceRefusal}) on an operation no anonymous
+ * arm was served; anything but a safe read must precede the baseline (`sepServed`, itself a safe read).
+ */
+function anonBounced(
+  e: TxEntry,
+  a: Arms,
+  ctx: WireRoleDominanceContext,
+  s: SealedWireDominance,
+): boolean {
+  const [f, base] = [e.fact, a.sepServed.fact]
+  return (
+    isFollowedLoginBounceRefusal(f, ctx.graph) &&
+    hasPublicAccessVeto(ctx.graph, { probeExchangeId: f.exchangeId }).ok &&
+    (effectCeiling(f) === 0 ||
+      (effectCeiling(base) === 0 && s.before(f.exchangeId, base.exchangeId)))
+  )
+}
+
+/**
  * A credential-free arm auth-denied on the separating request (`rpc_batch_item`: the actor's refused call) and on the
  * probe's exact target.
  */
@@ -367,7 +390,10 @@ function anonControlHolds(
   s: SealedWireDominance,
 ): boolean {
   const ok = (e: TxEntry, target: FactExchange) =>
-    e.fact.isAnonymous && !e.fact.hasAuthHeaders && authRefused(e, s) && sameTarget(e.fact, target)
+    e.fact.isAnonymous &&
+    !e.fact.hasAuthHeaders &&
+    (authRefused(e, s) || anonBounced(e, a, ctx, s)) &&
+    sameTarget(e.fact, target)
   const sep = p.scope.kind === 'rpc_batch_item' ? a.sepDenied.fact : a.sepServed.fact
   return ok(a.anonSep, sep) && ok(a.anonProbe, ctx.pf)
 }
@@ -394,6 +420,9 @@ export function evaluateWireRoleDominancePremise(
     return no('wire_dominance_separating_pair_unproven', 'separating pair / alive read unproven')
   const scope = scopeHolds(p, a, ctx, s)
   if (!scope.ok) return scope
+  // Before the window: an unproven anonymous write arm is a missing control, never reported as a foreign mutation.
+  if (!anonControlHolds(p, a, ctx, s))
+    return no('wire_dominance_anon_control_missing', 'anonymous control not denied')
   if (!quietWindow(a, ctx, s, p.scope, scope.mint))
     return Object.freeze({
       ok: false,
@@ -401,8 +430,6 @@ export function evaluateWireRoleDominancePremise(
       reason: 'write inside the dominance window',
       windowMutation: true,
     })
-  if (!anonControlHolds(p, a, ctx, s))
-    return no('wire_dominance_anon_control_missing', 'anonymous control not denied')
   return OK
 }
 

@@ -32,8 +32,9 @@ import type {
   WireRoleDominancePremise,
   WireRoleDominanceScope,
 } from '../../kernel/causal/wire-role-dominance-premise.ts'
+import { isFollowedLoginBounceRefusal } from '../../kernel/support/anon-replay-refusal.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import type { FactExchange } from '../../kernel/fact-graph/types.ts'
+import type { EvidenceFactGraph, FactExchange } from '../../kernel/fact-graph/types.ts'
 import type { IntraTenantRbacExchange } from '../../kernel/index.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
@@ -188,23 +189,28 @@ function separatingPairFor(
 }
 
 /**
- * A credential-free arm auth-denied (wire `401` / `403`, or a `2xx` reply refusing every JSON-RPC call) on `target`'s
- * exact method, wire target and decoded operation (one JSON-RPC endpoint carries many operations).
+ * A credential-free arm auth-denied (wire `401` / `403`, or a `2xx` reply refusing every JSON-RPC call; else a
+ * wire-proven followed login bounce) on `target`'s exact method, wire target and decoded operation (one JSON-RPC endpoint
+ * carries many operations). The earliest bounce is cited: the kernel orders a bounced write before its state baseline.
  */
 const anonDeniedOn = (
-  facts: readonly FactExchange[],
+  graph: EvidenceFactGraph,
   target: FactExchange,
   s: SealedWireDominance,
-) =>
-  facts.find(
+): FactExchange | undefined => {
+  const onTarget = graph.exchanges.filter(
     f =>
       f.isAnonymous &&
       !f.hasAuthHeaders &&
-      (isHttpAuthDenied(f.status) || s.rpcBodyRefused(f.exchangeId)) &&
       canonicalMethod(f.method) === canonicalMethod(target.method) &&
       f.pathAndQuery === target.pathAndQuery &&
       f.operationKey === target.operationKey,
   )
+  return (
+    onTarget.find(f => isHttpAuthDenied(f.status) || s.rpcBodyRefused(f.exchangeId)) ??
+    onTarget.find(f => isFollowedLoginBounceRefusal(f, graph))
+  )
+}
 
 /**
  * Propose the `wire_role_dominance` arms of a write probe from its round, or name the first structural arm missing.
@@ -234,8 +240,8 @@ export function resolveLiveWireRoleDominance(
   )
   if (alive === undefined) return unresolved('wire_dominance_no_alive_read')
   const [anonSep, anonProbe] = [
-    anonDeniedOn(graph.exchanges, scope.kind === 'rpc_batch_item' ? sep.denied : sep.served, s),
-    anonDeniedOn(graph.exchanges, pf, s),
+    anonDeniedOn(graph, scope.kind === 'rpc_batch_item' ? sep.denied : sep.served, s),
+    anonDeniedOn(graph, pf, s),
   ]
   if (anonSep === undefined || anonProbe === undefined)
     return unresolved('wire_dominance_no_anon_control')

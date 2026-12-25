@@ -51,7 +51,13 @@ import {
 import { isAnonExchange, normStr } from './tenant-identity.ts'
 import { sealFactTranscript } from './tenancy-wire-primitives.ts'
 import type { TenancyCanaryExchange } from './tenancy-types.ts'
-import { foldStatus, returnToRedirectResidue } from './typed-outcome.ts'
+import {
+  assessBoundDenialControl,
+  foldSealedOutcome,
+  foldStatus,
+  projectFactEvidence,
+  returnToRedirectResidue,
+} from './typed-outcome.ts'
 
 /**
  * The identity plane of an anonymous arm: the caller's principal-label reading, the broker fingerprint, and the
@@ -197,7 +203,7 @@ export const isCredentialFreeAnon = (a: AnonIdentityArm): boolean =>
 const authShapedRefusal = (f: FactExchange): boolean =>
   foldStatus(f.status).kind === 'unauthenticated' || isLoginBounce(f)
 
-/** DJ-7 S2e: a followed landing is anonymous when its own wire identity is credential-free or guest-bound. */
+/** DJ-7 S2e: an arm or followed landing is anonymous when its own wire identity is credential-free or guest-bound. */
 const anonLanding = (g: FactExchange): boolean =>
   anonIdentityOf({ labelledAnon: g.isAnonymous, fingerprint: null, fact: g }) !== 'credentialed'
 
@@ -338,6 +344,52 @@ const sealedBefore = (a: FactExchange, b: FactExchange): boolean => {
 }
 
 /**
+ * C84-W2 (M3, seam E3): the anon control is the app's own sealed wire denial of the probe's exact request: a `403` bound
+ * to the probe (`bound_denial`: same request modulo credentials and response media type) or a `401` login wall on it.
+ * An edge challenge off the probe's media type, an envelope-only denial or an unsealable pair never credits it.
+ */
+export function isBoundAnonDenial(anon: FactExchange, probe: FactExchange): boolean {
+  const p = projectFactEvidence([anon, probe], sealLiveEvidenceView)
+  const [a, q] = [p?.arm(anon) ?? null, p?.arm(probe) ?? null]
+  if (!p || !a || !q) return false
+  const unfoldedCt = (arm: typeof a): boolean => {
+    const vs = p.view.wireHeaders(arm.ref, 'response', 'content-type')
+    return (
+      !('kind' in vs) && vs.length <= 1 && (vs.length === 0 || !p.view.read(vs[0]!).includes(','))
+    )
+  }
+  if (!unfoldedCt(a) || !unfoldedCt(q)) return false
+  const d = assessBoundDenialControl(p, a, q)
+  if (d.kind === 'no_premise' && d.gap !== 'login_wall_only') return false
+  const o = d.kind === 'bound_denial' ? d.outcome : foldSealedOutcome(p.view, a.ref)
+  return o.kind === 'denied' && o.basis === 'wire_status'
+}
+
+/** Every landing in `ids` resolves in `graph` and was sent after `f` completed (a FOLLOWED landing, never an earlier view). */
+const landingsFollow = (
+  f: FactExchange,
+  graph: EvidenceFactGraph,
+  ids: readonly string[],
+): boolean =>
+  ids.every(id => {
+    const g = graph.exchangesById.get(id)
+    return g !== undefined && sealedBefore(f, g)
+  })
+
+/**
+ * EA-08: `f` is an anonymous request the wire proves was refused by a FOLLOWED login bounce: the redirect, principal
+ * divergence and credential-gate legs of {@link followedLoginBounce} hold on a non-credentialed arm, and every landing was
+ * sent after the redirect completed. A redirect whose landing the graph does not carry proves nothing, whatever its
+ * `Location` spells. The caller binds `f` to its target and, for a write, orders it before the state baseline (a
+ * redirect alone never proves the write did not commit).
+ */
+export function isFollowedLoginBounceRefusal(f: FactExchange, graph: EvidenceFactGraph): boolean {
+  if (!anonLanding(f) || isMethodOverridden(f)) return false
+  const b = followedLoginBounce(f, graph, anonLanding)
+  return b.kind === 'bounce' && landingsFollow(f, graph, b.landingIds)
+}
+
+/**
  * Whether `arm` is a refused anonymous replay under `scope` (see {@link anonReplayRefusal}). DJ-7 S2e
  * (pmr-210d3d4f2a8d): a `followed_bounce` refusal credits only when every landing it names resolves in the arm's sealed
  * graph and was sent after the arm's redirect completed (a FOLLOWED landing in sealed host order, never an earlier page
@@ -352,9 +404,6 @@ export const isAnonReplayRefused = (
   return (
     r.kind === 'refused' &&
     (r.basis !== 'followed_bounce' ||
-      r.landingIds.every(id => {
-        const g = arm.graph.exchangesById.get(id)
-        return g !== undefined && sealedBefore(arm.fact, g)
-      }))
+      landingsFollow(arm.fact, arm.graph, r.landingIds))
   )
 }

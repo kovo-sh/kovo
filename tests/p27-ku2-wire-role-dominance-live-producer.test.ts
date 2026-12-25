@@ -39,6 +39,12 @@ import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledg
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  bounceTo,
+  HTML,
+  LOGIN_GATE,
+  PUBLIC_PAGE_WITH_DIALOG,
+} from './helpers/followed-login-bounce-wire.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -63,6 +69,8 @@ type AppMode =
   | 'team_object'
   | 'object_grant'
   | 'singleton'
+  | 'login_gate'
+  | 'login_dialog'
 
 interface Invoice {
   title: string
@@ -159,6 +167,12 @@ function app(mode: AppMode) {
       const who = auth.startsWith('Bearer ') ? (tokens.get(auth.slice(7)) ?? null) : null
       const raw = Buffer.concat(chunks).toString('utf8')
       const url = new URL(req.url ?? '/', 'http://app-a.test')
+      if (who === null && (mode === 'login_gate' || mode === 'login_dialog')) {
+        const login = url.pathname === '/login'
+        res.writeHead(login ? 200 : 302, login ? HTML : bounceTo('/login'))
+        res.end(!login ? '' : mode === 'login_gate' ? LOGIN_GATE : PUBLIC_PAGE_WITH_DIALOG)
+        return
+      }
       const [status, out] = route(
         who,
         req.method ?? 'GET',
@@ -270,6 +284,8 @@ interface Choreography {
   readonly title: string
   /** Hops between the target's mint and its anonymous controls (`inv`: the target path). */
   readonly afterMint: string
+  /** Hops right after the two anonymous controls. */
+  readonly afterAnon: string
   /** The separating request (method + path expression) and its JSON body literal (`null`: none). */
   readonly sep: { readonly method: string; readonly path: string; readonly json: string | null }
   /** An off-object dominance pair request (`null`: the separating pair is the dominance pair). */
@@ -294,6 +310,7 @@ ${c.afterMint}
 kovo.bind({ beforeRead: await kovo.http('steward', 'GET ' + inv) })
 await ${probe('anonymous')}
 ${sep('anonymous')}
+${c.afterAnon}
 ${sep('curator')}
 ${sep('steward')}
 ${c.dom === null ? '' : `await kovo.http('curator', '${c.dom}')\nawait kovo.http('steward', '${c.dom}')`}
@@ -308,6 +325,7 @@ kovo.bind({ control: await ${probe('steward')} })
 const BASE: Choreography = {
   title: 'Q3',
   afterMint: '',
+  afterAnon: '',
   sep: { method: 'GET', path: 'inv', json: null },
   dom: null,
   probe: { method: 'DELETE', json: null },
@@ -346,6 +364,16 @@ describe('P27-KU2 live wire_role_dominance producer (real host -> live egress ->
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
     assert.deepEqual(premiseKinds, ['wire_role_dominance', 'wire_role_dominance'])
     assert.ok(bound(counters, 'same_object') >= 1)
+  })
+
+  it('EA-08: anonymous arms bounced to a followed login gate bind -> CONFIRMED; a dialog page never binds', async t => {
+    const c = { ...BASE, afterAnon: "await kovo.http('anonymous', 'GET /login')" }
+    const tp = await prove(t, 'login_gate', script(c))
+    assert.equal(tp.out.confirmed, true, `${tp.out.reasonCode}: ${tp.out.hint}`)
+    assert.ok(bound(tp.counters, 'same_object') >= 1)
+    const fp = await prove(t, 'login_dialog', script(c))
+    assert.equal(fp.out.confirmed, false)
+    assert.equal(bound(fp.counters, 'same_object'), 0)
   })
 
   it('clean twin: the only separating evidence is a superior write -> wire_dominance_role_order_unproven', async t => {
