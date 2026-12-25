@@ -9,7 +9,8 @@
  * No host-side relevance filter (read-only / exploratory / later sibling hops included): a replay-safe read can issue a
  * share / invite / capability handle (`victimIssuedHandle`), and any run exchange, even one dispatched after the round,
  * may link a sibling grant's id to the proof object (`grantReachesProof`). Dropping either turns a kernel veto into a
- * confirm, so poisoning by a non-granting sibling hop is a kernel-lane (R3-05) fix, never a host projection.
+ * confirm, so poisoning by a non-granting sibling hop is a kernel-lane (R3-05) fix, never a host projection. A hop on a
+ * disposed fork is projected too: the kernel weighs its `stateUniverse` stamp (`support/tenancy-foreign-fork.ts`).
  * Tenancy canary only: an intra-tenant RBAC proof's privileged role-mutation control IS an owner-tenant grant, so wiring
  * this into RBAC settlement would veto every multi-round RBAC proof (needs proof-scoped exclusion first).
  * C53 SE-53-07: every prior-run candidate and every round exchange carries the host fact log's own `seq` (`factLogSeq`),

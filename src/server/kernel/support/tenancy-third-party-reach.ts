@@ -9,7 +9,6 @@
  * `GET /roles/<id>/permissions` by an unrelated tenant reads, it grants nothing.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import {
   parseWireJsonText,
   readSpelledLeaf,
@@ -24,9 +23,11 @@ import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   detectShareOrGrantSignals,
   hasShareOrGrantInput,
+  isHttp2xx,
   isTransportHeaderKey,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { boundedContains, unrelatedThirdPersonas } from './tenancy-grant-provenance.ts'
 import {
@@ -60,17 +61,10 @@ import {
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
 import { freshSeat, proberIdSighting } from './tenancy-grant-seat-bounce.ts'
+import { handsNoCredential, onForeignFork } from './tenancy-foreign-fork.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
 
-/**
- * P46: the state universe the host's dispatch ledger attests a hop reached (the live target or one lab fork). Absent =
- * unattested: the hop may have touched any universe, so nothing is isolated (fail closed).
- */
-export interface HostUniverseStamp {
-  readonly stateUniverse?: EgressUniverse
-}
-const universeOf = (x: OracleExchangeLike & HostUniverseStamp): EgressUniverse | null =>
-  x.stateUniverse ?? null
+export type { HostUniverseStamp } from './tenancy-foreign-fork.ts'
 
 /** Every raw path segment is canonical (letters, digits, `_`, `-`: no percent-encoding, matrix or dot segment). */
 export const canonSegments = (raw: readonly string[]): boolean =>
@@ -642,7 +636,7 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   )
     return true
   // P46: the read reached only a fork no proof hop touched, so its route id names no state the proof reads.
-  if (onForeignFork(g, ctx)) return false
+  if (onForeignFork(g, [ctx.probe, ...ctx.proof])) return false
   const run = new Set(ctx.run.filter(y => y !== g))
   // `ctx.proberSide` reads exactly `ctx.proof` + `ctx.proberLike`; a third tenant's side drops `g` alone.
   const exs = [...ctx.proof, ...(third ? ctx.proberLike.filter(y => run.has(y)) : ctx.proberLike)]
@@ -655,17 +649,25 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
 }
 
 /**
- * P46: `g` ran on a lab fork while the probe and EVERY proof hop ran on other host-attested universes. State only: a value
- * `g` displayed still travels between forks, so `handsOverValue` never reads this. A live-target `g` (a later fork may
- * copy its state) or any unattested hop isolates nothing.
+ * P48: run-wide grant hop `g` (or a write whose unread body may carry a grant) changed state on a foreign fork only
+ * (`onForeignFork`): an integer `2xx` that set no credential, and no value it displayed, nor any another principal than the
+ * prober readably sent (an owner-chosen code), rides a prober-side request (`handsOverValue`). A relayed value keeps the veto.
  */
-function onForeignFork(g: OracleExchangeLike, ctx: ScopeCtx): boolean {
-  const at = universeOf(g)
-  if (at?.kind !== 'fork' || at.forkId === '') return false
-  return [ctx.probe, ...ctx.proof].every(y => {
-    const u = universeOf(y)
-    return u !== null && (u.kind === 'canonical' || (u.forkId !== '' && u.forkId !== at.forkId))
-  })
+export function foreignForkStateOnly(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  ctx: ScopeCtx,
+): boolean {
+  if (!onForeignFork(g, [ctx.probe, ...ctx.proof])) return false
+  if (!Number.isInteger(f.status) || !isHttp2xx(f.status) || !handsNoCredential(f)) return false
+  const req = requestJsonOf(g, ctx.cv),
+    query = ctx.cv.query(g),
+    sent: Leaves = { vals: new Set(), truncated: false }
+  if (query === null) return false
+  if (!proberOwnOf(ctx.probe)(g))
+    for (const v of [f.args, req?.json, ...[...query, ...(req?.form ?? [])].flat()])
+      addLeaves(v, sent)
+  return !sent.truncated && !handsOverValue(g, f, ctx, [...sent.vals])
 }
 
 /** The whitespace-free runs of `t` (`String.prototype.trim` whitespace separates; zero regexes). */
@@ -855,6 +857,13 @@ function mayRedeem(y: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boole
   )
 }
 
+/** A foreign-fork REST write answered `2xx`: with an unread body, the run-wide scan reads it as a grant of its own. */
+const landedForkWrite = (y: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean =>
+  f.transport === 'rest' &&
+  !isReplaySafeReadMethod(f.method) &&
+  isHttp2xx(f.status) &&
+  onForeignFork(y, [ctx.probe, ...ctx.proof])
+
 /**
  * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value a `handoverCarriers` hop then carried on
  * ANY request plane (path, query, body, every non-transport header: credential headers and `Bearer` included). Every
@@ -866,8 +875,17 @@ function mayRedeem(y: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boole
  * could have redeemed it (`mayRedeem`; a proof hop's query, headers and body may authorize that very hop, so only its path
  * counts as inert): holding a code first never proves its later redemption granted nothing. A cut response, a malformed
  * header plane or a lossy / unobserved request fails closed.
+ *
+ * `forkSent` (P48, `foreignForkStateOnly` only; else `null`): the values `g` itself sent count as handed over too, and
+ * another foreign-fork write with an unread body is read by its visible planes: the run scan judges that write as a
+ * grant of its own (`isShareOrGrantFact`: an unreadable body may carry one), so a value it relays on keeps its veto.
  */
-function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
+function handsOverValue(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  ctx: ScopeCtx,
+  forkSent: readonly string[] | null = null,
+): boolean {
   const body = ctx.cv.response(g),
     shown = identityHeaders(f.responseHeaders)
   if (body === null || shown === null) return true
@@ -906,6 +924,8 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
       const n = normStr(v)
       if (!shortItemId(n) && (identityToken(n) || n.length >= CAPABILITY_FLOOR_CHARS)) handed.add(v)
     }
+  for (const v of (forkSent ?? []).flatMap(capabilityTokens))
+    if (identityToken(normStr(v)) && !shortItemId(normStr(v))) handed.add(v)
   if (handed.size === 0) return false
   // `live`: planes a redemption may ride on; `inert`: planes a value held before `g` may repeat on.
   const live: string[] = [],
@@ -913,7 +933,8 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
   const proof = new Set([ctx.probe, ...ctx.proof])
   for (const y of handoverCarriers(g, ctx)) {
     const fy = ctx.cv.fact(y),
-      req = requestJsonOf(y, ctx.cv),
+      judged = forkSent !== null && landedForkWrite(y, fy, ctx),
+      req = requestJsonOf(y, ctx.cv) ?? (judged ? { json: fy.args, form: undefined, text: '' } : null),
       heads = identityHeaders(fy.requestHeaders)
     if (heads === null || req === null) return true
     // R3-05 review: every parsed body reading's leaves / keys and form pair too (a `\u`-escaped or duplicate-key value;

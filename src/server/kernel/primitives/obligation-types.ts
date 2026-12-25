@@ -23,6 +23,7 @@ import type {
   EvidenceViewSeal,
   ObligationProof,
 } from '../../../shared/brands.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { EvidenceBindingDimension } from '../support/evidence-binding-types.ts'
 
 /*
@@ -337,10 +338,16 @@ export interface KernelHandleToken {
   /** The redeemer request plane that carried it: a value, or an argument / JSON key. */
   readonly plane: 'value' | 'key'
 }
+/** The host-attested state universe of one hop, as telemetry (`unattested`: it may have touched any). */
+export type KernelHandleUniverse = EgressUniverse | { readonly kind: 'unattested' }
 /** The issuer -> redeemer pair a handle veto rests on (telemetry; never read by confirmation). A blind plane proves no collision: a blind issuer names the redeemer's first uncredited token. */
 export type KernelHandleCollision = {
   readonly issuerExchangeId: string
   readonly redeemerExchangeId: string
+  readonly issuerUniverse: KernelHandleUniverse
+  readonly redeemerUniverse: KernelHandleUniverse
+  /** The probe's universe: the one the settling round proved on. */
+  readonly roundUniverse: KernelHandleUniverse
 } & (
   | { readonly kind: 'token'; readonly token: KernelHandleToken }
   | { readonly kind: 'blind_issuer'; readonly token: KernelHandleToken }
