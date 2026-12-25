@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 const SCRIPTS = resolve(import.meta.dirname, '../scripts')
 const SWEEP = join(SCRIPTS, 'stale-script-sweep.mts')
@@ -188,6 +189,100 @@ describe('static callers', () => {
   it('a test that also covers a live module is a caller; a dedicated one is not', () => {
     alive('scripts/shared.mts')
     assert.equal(sweep.state('scripts/tested.mts'), 'watch')
+  })
+})
+
+describe('beacon attribution', () => {
+  const HELPER = 'scripts/lib/script-beacon.mts'
+  const beaconed = (from: string) => `import '${from}' // [stale-watch]\n`
+  const at = join(root, 'loads')
+  const entry = 'scripts/entry.mts'
+  const spec = 'scripts/evals/spec.mts'
+  before(() => {
+    repo('loads', {
+      [HELPER]: readFileSync(join(SCRIPTS, 'lib/script-beacon.mts'), 'utf8'),
+      'scripts/pre.mjs': beaconed('./lib/script-beacon.mts'),
+      'scripts/pre two.mjs': beaconed('./lib/script-beacon.mts'),
+      [entry]: `${beaconed('./lib/script-beacon.mts')}console.log('ran')\n`,
+      [spec]: beaconed('../lib/script-beacon.mts'),
+      'scripts/runner.mts':
+        "const arg = process.argv.at(-1)!\nawait import(new URL(arg.slice(arg.indexOf('=') + 1), `file://${process.cwd()}/`).href)\n",
+      'scripts/hidden.mts': "await import('./evals/spec.mts')\n",
+      'tests/plain.test.mjs': "import { it } from 'node:test'\nit('passes', () => {})\n",
+      'tests/entry.test.mjs':
+        "import assert from 'node:assert/strict'\nimport { spawnSync } from 'node:child_process'\nimport { it } from 'node:test'\n" +
+        `it('spawns', () => {\n  const r = spawnSync(process.execPath, ['${entry}'], { encoding: 'utf8' })\n` +
+        "  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'ran\\n', ''])\n})\n",
+    })
+  })
+
+  let runCount = 0
+  /** Distinct ledger paths of one `node ...args` in the repo. */
+  function used(args: readonly string[], extra: NodeJS.ProcessEnv = {}) {
+    const own = join(root, 'load-state', String(runCount++))
+    const { NODE_OPTIONS: _, ...base } = env()
+    const r = spawnSync(process.execPath, args, {
+      cwd: at,
+      env: { ...base, KOVO_STATE_DIR: own, ...extra },
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const file = join(own, 'script-usage.jsonl')
+    const rows = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : []
+    const paths = rows.map(row => (JSON.parse(row) as { path: string }).path)
+    return { rows: paths.toSorted(), paths: [...new Set(paths)].toSorted(), stderr: r.stderr }
+  }
+  const TEST = ['--test', 'tests/plain.test.mjs']
+  const url = (path: string) => pathToFileURL(join(at, path)).href
+
+  it('a preload under node --test is a use of the preloaded script', () => {
+    for (const flags of [
+      ['--import', './scripts/pre.mjs'],
+      [`--import=${url('scripts/pre.mjs')}`],
+      ['-r', join(at, 'scripts/pre.mjs')],
+      ['--require', './scripts/pre.mjs'],
+      ['--no-warnings', '--loader', './scripts/pre.mjs'],
+      ['--no-warnings', '--experimental-loader=./scripts/pre.mjs'],
+    ])
+      assert.deepEqual(used([...flags, ...TEST]).paths, ['scripts/pre.mjs'], flags.join(' '))
+  })
+  it('a preload through NODE_OPTIONS, quoted or not, is a use', () => {
+    const viaEnv = (options: string) => used(TEST, { NODE_OPTIONS: options }).paths
+    assert.deepEqual(viaEnv('--no-warnings --import ./scripts/pre.mjs'), ['scripts/pre.mjs'])
+    assert.deepEqual(viaEnv(`--require "${join(at, 'scripts/pre two.mjs')}"`), [
+      'scripts/pre two.mjs',
+    ])
+  })
+  it('a script a runner loads by argument is named, in either flag form', () => {
+    for (const args of [['--spec', spec], [`--spec=${spec}`], ['--spec', url(spec)]])
+      assert.deepEqual(used(['scripts/runner.mts', ...args]).rows, [spec], args.join(' '))
+  })
+  it('every named script gets one row and one stderr line', () => {
+    const run = used(['--import', './scripts/pre.mjs', entry, '--spec', spec, `--again=${spec}`])
+    assert.deepEqual(run.rows, [entry, spec, 'scripts/pre.mjs'].toSorted())
+    assert.equal(run.stderr.match(/^\[stale-watch\] /gm)?.length, 3, run.stderr)
+  })
+  it('a dedicated test that spawns the script is not a use', () =>
+    assert.deepEqual(used(['--test', 'tests/entry.test.mjs']).rows, []))
+  it('an unnamed dynamic import stays unattributed; unrelated arguments name nothing', () =>
+    assert.deepEqual(used(['scripts/hidden.mts', 'scripts', HELPER, 'tests/plain.test.mjs']).rows, [
+      '*',
+    ]))
+
+  it('--apply refreshes a stale helper copy without planting a beacon', () => {
+    const kept = '// @keep-rare: yearly\nconsole.log(1)\n'
+    repo('old-helper', { [HELPER]: '// old\n', 'scripts/kept.mts': kept })
+    repo('no-helper', { 'scripts/kept.mts': kept })
+    const { repos } = new Sweep(['old-helper', 'no-helper'], ['--apply'])
+    const [old, none] = repos.map(r => r.applied!)
+    assert.equal(none!.branch, null)
+    assert.equal(old!.commits.length, 1)
+    const show = (...args: string[]) => git('old-helper', NOW, 'show', ...args)
+    assert.equal(show('--name-only', '--format=', old!.branch), HELPER)
+    assert.equal(
+      show(`${old!.branch}:${HELPER}`),
+      readFileSync(join(SCRIPTS, 'lib/script-beacon.mts'), 'utf8').trim(),
+    )
   })
 })
 
