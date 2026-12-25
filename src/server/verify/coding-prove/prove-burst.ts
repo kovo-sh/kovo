@@ -14,7 +14,8 @@
  * good for one request, so the second arm would have to leave a time step later.
  */
 import { TARGET_LOAD_POLICY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
-import { releaseRoundQuiesce, roundQuiesceLeaseOf, type ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { releaseRoundQuiesce, roundQuiesceLeaseOf } from './prove-round-origin-lease.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import {
   prepareExchange,

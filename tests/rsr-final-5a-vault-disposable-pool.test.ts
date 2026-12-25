@@ -38,10 +38,8 @@ import {
   compileProveScript,
   PROOF_ROUND_IO,
 } from '../src/server/verify/coding-prove/prove-explore.ts'
-import {
-  buildProveHostCore,
-  releaseRoundQuiesce,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { releaseRoundQuiesce } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { settleFromRealm } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
