@@ -9,6 +9,7 @@ import type { IncomingHttpHeaders, IncomingMessage, Server } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
 import {
   announcePinnedDial,
   requestPinnedHttp1,
@@ -16,7 +17,7 @@ import {
   urlDialPort,
 } from '../src/server/boundary/egress/gateway-http1.ts'
 import type { EgressGatewayHost } from '../src/server/boundary/egress/gateway-types.ts'
-import { egressFetch } from '../src/server/boundary/egress/gateway.ts'
+import { egressFetch, egressFetchStream } from '../src/server/boundary/egress/gateway.ts'
 
 const HOST: EgressGatewayHost = {
   httpRequest,
@@ -150,4 +151,98 @@ describe('requestPinnedHttp1 loopback', () => {
     assert.equal(await res.text(), 'ok')
     assert.deepEqual(allowed, ['127.0.0.1'])
   })
+})
+
+describe('fetch-shaped dials: bodiless statuses and content codings', () => {
+  const TOKEN = JSON.stringify({ access_token: 'minted-token' })
+  const DENIED = JSON.stringify({ error: 'invalid_credentials' })
+  const RESPONSES: Record<string, { status: number; coding?: string; body?: Buffer }> = {
+    '/204': { status: 204 },
+    '/205': { status: 205 },
+    '/205-coded': { status: 205, coding: 'gzip' },
+    '/304': { status: 304 },
+    '/gzip': { status: 200, coding: 'gzip', body: gzipSync(TOKEN) },
+    '/stacked': { status: 200, coding: 'deflate, gzip', body: gzipSync(deflateSync(TOKEN)) },
+    '/raw-deflate': { status: 200, coding: 'deflate', body: deflateRawSync(TOKEN) },
+    '/denied': { status: 401, coding: 'br', body: brotliCompressSync(DENIED) },
+    '/unknown': { status: 200, coding: 'gzip, x-unknown', body: gzipSync(TOKEN) },
+    '/unknown-empty': { status: 200, coding: 'x-unknown', body: Buffer.alloc(0) },
+    '/cut': { status: 200, coding: 'gzip', body: gzipSync(TOKEN).subarray(0, -6) },
+    '/expands': { status: 200, coding: 'gzip', body: gzipSync('a'.repeat(64 * 1024)) },
+  }
+  let server: Server
+  let origin = ''
+
+  before(async () => {
+    server = createServer((req, res) => {
+      if (req.url === '/open-large') {
+        // Never ended: the limit must cut a response whose wire is still open.
+        res.writeHead(200, { 'content-encoding': 'gzip' })
+        res.write(gzipSync('a'.repeat(64 * 1024)))
+        return
+      }
+      const { status, coding, body } = RESPONSES[req.url ?? '']!
+      res.writeHead(status, {
+        'set-cookie': 'sid=1',
+        ...(coding ? { 'content-encoding': coding } : {}),
+        ...(body ? { 'content-length': body.byteLength } : {}),
+      })
+      res.end(body)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  after(
+    () =>
+      new Promise<void>(resolve => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
+  )
+
+  for (const [name, dial] of [
+    ['egressFetch', egressFetch],
+    ['egressFetchStream', egressFetchStream],
+  ] as const) {
+    const get = (path: string, method = 'GET') =>
+      dial(
+        `${origin}${path}`,
+        { method },
+        { allowLoopbackOrigin: o => o === origin, maxResponseBytes: 2048, timeoutMs: 3_000 },
+      )
+
+    test(`${name}: 204, 205, 304 and HEAD settle a null body and keep their headers`, async () => {
+      for (const path of ['/204', '/205', '/205-coded', '/304']) {
+        const res = await get(path)
+        assert.equal(res.status, RESPONSES[path]!.status)
+        assert.equal(res.body, null, path)
+        assert.equal(res.headers.get('set-cookie'), 'sid=1')
+      }
+      const head = await get('/gzip', 'HEAD')
+      assert.equal(head.body, null)
+      assert.equal(head.headers.get('content-encoding'), 'gzip')
+    })
+
+    test(`${name}: decodes single, stacked and raw-deflate bodies; a coded 401 stays a 401`, async () => {
+      for (const path of ['/gzip', '/stacked', '/raw-deflate']) {
+        const res = await get(path)
+        assert.equal(await res.text(), TOKEN, path)
+        assert.equal(res.headers.get('content-encoding'), null)
+        assert.equal(res.headers.get('content-length'), null)
+      }
+      const denied = await get('/denied')
+      assert.equal(denied.status, 401)
+      assert.equal(await denied.text(), DENIED)
+    })
+
+    test(`${name}: rejects unknown codings, cut streams and bodies that expand past the limit`, async () => {
+      const read = async (path: string) => (await get(path)).text()
+      await assert.rejects(read('/unknown'), /unsupported Content-Encoding: "gzip, x-unknown"/)
+      await assert.rejects(read('/cut'), /unexpected end of file/)
+      for (const path of ['/expands', '/open-large']) {
+        await assert.rejects(read(path), /exceeded the 2048-byte size limit/, path)
+      }
+      assert.equal(await read('/unknown-empty'), '')
+    })
+  }
 })
