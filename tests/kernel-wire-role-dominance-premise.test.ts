@@ -570,3 +570,28 @@ describe('KU-2 rejecting parity pin (live harness)', () => {
     assert.equal(v.signature, 'intra_tenant_rbac_bfla/wire_dominance_object_mismatch')
   })
 })
+
+describe('EA-08 parity pins (live harness): the followed landing alone decides the verdict', () => {
+  it('the pinned dialog-page case rejects; the same transcript landing on a login gate confirms', async () => {
+    const id = 'r305-ea08-public-page-dialog-fp'
+    const fp = JSON.parse(readFileSync(join(REPO, `tests/parity/corpus/${id}.json`), 'utf8')) as {
+      exchanges: { id: string; body: string }[]
+    }
+    assert.equal(fp.exchanges.find(x => x.id === 'landing')?.body, PUBLIC_PAGE_WITH_DIALOG)
+    const tp = {
+      ...fp,
+      id: 'ea08-login-gate-twin',
+      side: 'tp',
+      expected: { confirmed: true },
+      exchanges: fp.exchanges.map(x => (x.id === 'landing' ? { ...x, body: LOGIN_GATE } : x)),
+    }
+    const verdicts = await harnessVerdict(SUITE_TEARDOWN, [fp, tp])
+    assert.equal(
+      verdicts.get(id)?.signature,
+      'intra_tenant_rbac_bfla/wire_dominance_anon_control_missing',
+    )
+    const v = verdicts.get(tp.id)
+    assert.ok(v, 'harness verdict')
+    assert.equal(v.confirmed, true, v.reason)
+  })
+})
