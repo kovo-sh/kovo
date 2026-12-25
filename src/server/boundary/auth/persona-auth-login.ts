@@ -34,7 +34,7 @@ import type { LabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
-import { signInErrorResponses, withoutSecrets, type SignInResponder } from './login-observation.ts'
+import type { SignInResponder } from './login-observation.ts'
 import {
   allowedHostnames,
   captureStorageSnapshot,
@@ -60,7 +60,6 @@ import { issuedSessionHeaders } from './issued-session-headers.ts'
 import {
   assertPersonalCredentials,
   candidateHeaders,
-  candidateValues,
   settleSessionHeaders,
   UnprovenSessionHeadersError,
   unprovenHeadersMessage,
@@ -78,16 +77,12 @@ import type { CredentialAuthRequest } from './spi.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
-import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
+import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { describeSignInFailure } from './sign-in-failure.ts'
 import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
-import {
-  navigationStatus,
-  observeSignInPage,
-  refusedBeforeControl,
-  type SignInStep,
-} from './sign-in-observation.ts'
+import { navigationStatus, type SignInStep } from './sign-in-observation.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
 import {
   awaitMailedSecret,
@@ -103,7 +98,7 @@ import {
   labIdpRequest,
   signInThrough,
 } from './lab-idp-sign-in.ts'
-import { otherWayIn, reachSignInProvider } from './provider-control.ts'
+import { reachSignInProvider } from './provider-control.ts'
 
 /**
  * Universal browser credential login through the persona's origin allowlist plus the lab sign-in identity providers
@@ -715,81 +710,10 @@ export async function browserLoginStrategy(
     // A kill-switch trip is no sign-in failure and propagates as is.
     if (!page || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
-    const { exchanges } = await observer.settleCustody()
-    // What either sign-in of a pair was issued may be a live token: an error answer never repeats it.
-    const secrets = [
-      ...vendorSecrets,
-      ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
-      ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
-    ]
-    const errorResponses = signInErrorResponses({
-      exchanges,
-      typed,
-      responderOf,
-      secrets,
+    throw await describeSignInFailure({
+      ...{ error, page, step, navStatus, observer, blocks, typed, responderOf, candidatesIn },
+      ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })
-    const blockedRequests = blocks.blockedRequests(secrets)
-    // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
-    const blocked = blockedSignInReason(blockedRequests, errorResponses)
-    const failedPage = page
-    // The app refused what Kovo typed into its password form: the account may be one of the lab's sign-in provider.
-    const formRefused =
-      blocked === null &&
-      typed.length > 0 &&
-      error instanceof PersonaAuthError &&
-      error.code === 'INVALID_CREDENTIALS'
-    const observation = await observeSignInPage(
-      page,
-      step,
-      navStatus,
-      {
-        identifier: emailField.selector,
-        password: passwordField.selector,
-        oneTimeCode: OTP_INPUT,
-        ssoLink: SSO_HANDOFF_LINK,
-      },
-      errorResponses,
-      blockedRequests,
-      async () => (formRefused ? await otherWayIn(failedPage, providerSearch) : null),
-    )
-    const lead = blocked === null ? refusedBeforeControl(observation) : `${blocked} `
-    // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
-    if (error instanceof PersonaRateLimitedError)
-      throw new PersonaRateLimitedError(
-        lead + withoutSecrets(error.message, secrets),
-        error.retryAfterSec,
-        observation,
-      )
-    // A throttled request explains the failure at any step, and never reads as a refusal of the credentials. An MFA or
-    // origin-policy stop is its own verdict.
-    const limited =
-      blocked === null &&
-      !(
-        error instanceof PersonaAuthError &&
-        (error.code === 'MFA_REQUIRED' || error.code === 'ORIGIN_REFUSED')
-      )
-        ? signInRateLimit({ exchanges, typed, responderOf })
-        : null
-    if (limited !== null)
-      throw new PersonaRateLimitedError(
-        withoutSecrets(limited.message, secrets),
-        limited.retryAfterSec,
-        observation,
-      )
-    if (error instanceof UnprovenSessionHeadersError)
-      throw new UnprovenSessionHeadersError(`${lead}${error.message}`, observation)
-    if (error instanceof PersonaAuthError) {
-      // The page stayed on its form because Kovo stopped the sign-in: what a refused form may mean is no second cause.
-      if (blocked !== null && error.code === 'INVALID_CREDENTIALS')
-        throw new PersonaAuthError('AUTH_FAILED', blocked, observation)
-      throw new PersonaAuthError(error.code, `${lead}${error.message}`, observation)
-    }
-    const reason = error instanceof Error ? error.message : String(error)
-    throw new PersonaAuthError(
-      'AUTH_FAILED',
-      `${lead}The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}`,
-      observation,
-    )
   } finally {
     await page?.close().catch(() => undefined)
     await context?.close().catch(() => undefined)
