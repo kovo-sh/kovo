@@ -133,11 +133,7 @@ test('every cookie, storage key and origin of a large browser profile reaches th
     },
     last,
   )
-  const frame = frameForSessionOrigin(
-    buildSessionFromBrowserBundle(bundle, origins),
-    origins,
-    last,
-  )
+  const frame = frameForSessionOrigin(buildSessionFromBrowserBundle(bundle, origins), origins, last)
   assert.equal(frame?.cookies.length, 300)
   assert.match(frame?.headers.Cookie ?? '', /; c300=v300$/)
   assert.equal(Object.keys(frame?.storage?.localStorage ?? {}).length, 300)
@@ -169,10 +165,7 @@ test('large storage values frame whole, and only on their own origin', () => {
     adapterUsed: 'test',
     bundle: { v: 2, storage: { sessionStorage: { oidc: token } } },
   }
-  assert.equal(
-    frameForSessionOrigin(inSession, [APP], APP)?.storage?.sessionStorage?.oidc,
-    token,
-  )
+  assert.equal(frameForSessionOrigin(inSession, [APP], APP)?.storage?.sessionStorage?.oidc, token)
 })
 
 test('IndexedDB is stored verbatim, redacts its JWTs, and is named where probes cannot carry it', t => {

@@ -127,7 +127,10 @@ test('a sign-in snapshot asks for IndexedDB and names it when Playwright cannot 
     async storageState(options) {
       if (options?.indexedDB && !serializable) throw new Error('Unable to serialize IndexedDB: x')
       const indexedDB = options?.indexedDB ? [{ name: 'auth' }] : []
-      return { cookies: [], origins: [{ origin: 'https://a.example', localStorage: [], indexedDB }] }
+      return {
+        cookies: [],
+        origins: [{ origin: 'https://a.example', localStorage: [], indexedDB }],
+      }
     },
   })
   const full = await readContextStorageState(context(true))
