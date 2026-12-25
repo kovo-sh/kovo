@@ -224,7 +224,7 @@ describe('single-transaction read snapshots', () => {
     const { plant, drain } = sqliteLab()
     const graph = await plant.introspect(live())
     drain()
-    const out = await captureDbScopeSnapshot(plant, graph, live(), 'sealed')
+    const out = await captureDbScopeSnapshot(plant, graph, live())
     assert.equal(out.capture.kind, 'complete')
     const sqls = drain().map(r => r.sql)
     assert.deepEqual([sqls[0], sqls.at(-1)], ['BEGIN', 'COMMIT'])

@@ -12,11 +12,9 @@ import type {
   PlaywrightStorageState,
 } from './vault-types.ts'
 import {
+  admitCustodyCookie,
   cleanCookieDomain,
-  cookieNamePattern,
   isIssuedSameSite,
-  MAX_COOKIE_VALUE,
-  MAX_STORAGE_VALUE,
   type MintedPersonaSession,
   normalizePersonaBundle,
   type PersonaCookieRecord,
@@ -31,6 +29,7 @@ import {
   readVerifiedSessionFile,
 } from './vault-credential-files.ts'
 import { rollHeaderCustody } from './vault-header-custody.ts'
+import { normalizeOriginIndexedDb } from './vault-indexeddb.ts'
 import { CUSTODY_MANIFEST } from './custody-manifest-schema.ts'
 import {
   bundleSecrets,
@@ -38,9 +37,6 @@ import {
   looksLikeCookieHeaderString,
 } from './vault-secret-needles.ts'
 
-const MAX_STORAGE_STATE_COOKIES = 256
-const MAX_STORAGE_STATE_ORIGINS = 64
-const MAX_STORAGE_STATE_ITEMS_PER_ORIGIN = 256
 const BODY_FP = z.string().regex(/^[0-9a-f]{32}$/)
 const LIVENESS_CALIBRATION = z.object({
   url: z.url(),
@@ -65,22 +61,17 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
   const cookies: PlaywrightStorageCookie[] = []
   const seenCookies = new Set<string>()
   if (Array.isArray(rec.cookies)) {
-    for (const raw of rec.cookies.slice(0, MAX_STORAGE_STATE_COOKIES)) {
+    for (const raw of rec.cookies) {
       if (!raw || typeof raw !== 'object') continue
       const c = raw as Record<string, unknown>
-      if (typeof c.name !== 'string' || !cookieNamePattern.test(c.name)) continue
-      if (
-        typeof c.value !== 'string' ||
-        c.value.length > MAX_COOKIE_VALUE ||
-        /[\r\n\0]/.test(c.value)
-      )
-        continue
+      if (typeof c.name !== 'string' || typeof c.value !== 'string') continue
+      if (!admitCustodyCookie(c.name, c.value)) continue
       if (typeof c.domain !== 'string') continue
       const domain = cleanCookieDomain(c.domain)
       if (!domain) continue
       const path =
         typeof c.path === 'string' && c.path.startsWith('/') && !/[\r\n;]/.test(c.path)
-          ? c.path.slice(0, 256)
+          ? c.path
           : '/'
       const key = `${c.name}\0${domain}\0${path}`
       if (seenCookies.has(key)) continue
@@ -115,9 +106,9 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
   const origins: PlaywrightStorageOrigin[] = []
   const seenOrigins = new Set<string>()
   if (Array.isArray(rec.origins)) {
-    for (const rawOrigin of rec.origins.slice(0, MAX_STORAGE_STATE_ORIGINS)) {
+    for (const rawOrigin of rec.origins) {
       if (!rawOrigin || typeof rawOrigin !== 'object') continue
-      const o = rawOrigin as { origin?: unknown; localStorage?: unknown }
+      const o = rawOrigin as { origin?: unknown; localStorage?: unknown; indexedDB?: unknown }
       if (typeof o.origin !== 'string') continue
       let origin: string
       try {
@@ -131,15 +122,16 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
       seenOrigins.add(origin)
       const localStorage: Array<{ name: string; value: string }> = []
       if (Array.isArray(o.localStorage)) {
-        for (const item of o.localStorage.slice(0, MAX_STORAGE_STATE_ITEMS_PER_ORIGIN)) {
+        for (const item of o.localStorage) {
           if (!item || typeof item !== 'object') continue
           const pair = item as { name?: unknown; value?: unknown }
-          if (typeof pair.name !== 'string' || !pair.name || pair.name.length > 256) continue
-          if (typeof pair.value !== 'string' || pair.value.length > MAX_STORAGE_VALUE) continue
+          if (typeof pair.name !== 'string' || !pair.name) continue
+          if (typeof pair.value !== 'string') continue
           localStorage.push({ name: pair.name, value: pair.value })
         }
       }
-      origins.push({ origin, localStorage })
+      const indexedDB = normalizeOriginIndexedDb(o.indexedDB, origin)
+      origins.push({ origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) })
     }
   }
 
@@ -364,8 +356,10 @@ export function buildSessionFromBrowserBundle(
 
   const storageByOrigin: Record<string, PersonaStorageSnapshot> = {}
   const storageOrigins: string[] = []
+  const indexedDbOrigins: string[] = []
   for (const originEntry of bundle.storageState.origins) {
     if (!allowedOrigins.some(a => a.origin === originEntry.origin)) continue
+    if (originEntry.indexedDB?.length) indexedDbOrigins.push(originEntry.origin)
     if (!originEntry.localStorage.length) continue
     const perOriginLocal: Record<string, string> = {
       ...(storageByOrigin[originEntry.origin]?.localStorage ?? {}),
@@ -413,7 +407,16 @@ export function buildSessionFromBrowserBundle(
   const hasAnyHeaders = Object.keys(observedHeaders).length > 0 || hasPerOriginHeaders
   if (!scopedCookies.length && !hasAnyHeaders && !hasStorage) {
     throw new Error(
-      'Browser session contains no usable cookies, auth headers, or localStorage for the allowed origins.',
+      'Browser session contains no usable cookies, auth headers, or localStorage for the allowed origins.' +
+        (indexedDbOrigins.length
+          ? ` Its only state is IndexedDB (${indexedDbOrigins.join(', ')}), which probes cannot carry.`
+          : ''),
+    )
+  }
+  if (indexedDbOrigins.length) {
+    // The stored bundle keeps the databases and the session refresher restores them; a persona frame has no carrier.
+    console.warn(
+      JSON.stringify({ type: 'custody.indexeddb.refresh_only', origins: indexedDbOrigins }),
     )
   }
 

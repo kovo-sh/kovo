@@ -6,7 +6,7 @@
  *        [--twin-personas <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--telemetry-json <path>] [--no-llm] [--dry-run] [--json] [--window-ms <ms>] [--budget-usd <usd>]
  *        [--data-dir <dir>] [--repo-dir <dir>] [--surface-mode minimal|accelerated] [--surface-dir <dir>]
- *        [--variant-leads <ghsa-variant-leads.json>] [--coverage-dir <dir>]
+ *        [--coverage-dir <dir>]
  *        [--profile-filter <substr>]  (narrow the `--data-dir` priority pool; default: every enabled profile)
  *
  * Seven structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
@@ -34,8 +34,7 @@
  *
  * Surface projection (shared `projectCodingSurface`): `--dry-run --surface-dir` projects with `--surface-mode`; a live
  * cell projects through `runCell`'s `surfaceOutDir` (mode follows the repo binding: `accelerated` with `--repo-dir`,
- * else `minimal`). `--variant-leads` projects a pre-computed `ghsa-variant-leads.json` (default:
- * `KOVO_VARIANT_LEADS_PATH`, which a live cell reads).
+ * else `minimal`).
  *
  * `--coverage-dir <dir>` resumes each cell's earned-completion coverage ledger from `<dir>/<cell>.coverage.json` when
  * present (`coverageResume`) and writes the cell's `coverageSnapshot` back there after a non-aborted run.
@@ -340,7 +339,6 @@ async function projectDryRunSurface(
     mode: opts.surfaceMode,
     capturedWireTemplates: [],
     readRoleDenials: () => [],
-    ...(opts.variantLeadsPath !== null ? { variantLeadsPath: opts.variantLeadsPath } : {}),
   })
 }
 
@@ -438,7 +436,6 @@ async function microRun(
     | 'dataDir'
     | 'repoDir'
     | 'surfaceDir'
-    | 'variantLeadsPath'
     | 'transcriptDir'
     | 'coverageDir'
     | 'profileFilter'
@@ -511,7 +508,6 @@ async function microRun(
     steps.unshift(
       scopedEnv({
         KOVO_ALLOW_LOCAL_LAB: local ? '1' : undefined,
-        KOVO_VARIANT_LEADS_PATH: opts.variantLeadsPath ?? undefined,
       }),
     )
     if (opts.dataDir !== null) {

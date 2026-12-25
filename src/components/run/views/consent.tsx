@@ -88,7 +88,7 @@ export function ConsentView() {
     setEditing(!discovery)
     setDraftState(initialDraft(r, defaults, rpsMax))
   } else if (syncedDefaultsKey !== defaultsKey && !userTouchedHosts) {
-    // Auto-check newly streamed first-party subdomains (up to Top 30) unless the user has manually toggled hosts,
+    // Auto-check newly streamed first-party subdomains unless the user has manually toggled hosts,
     // preserving any Scan Mode / Budget / RPS / Persona edits already made in `draft`.
     setSyncedDefaultsKey(defaultsKey)
     setDraftState(prev => ({ ...prev, assetIds: defaults }))

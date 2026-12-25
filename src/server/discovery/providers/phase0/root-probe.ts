@@ -29,19 +29,15 @@ export interface Phase0ProbeLedger {
 
 export type Phase0ProbeStopReason = 'aborted' | 'circuit_open' | 'broker_denied' | 'request_ceiling'
 
-export type Phase0OriginProbeOutcome =
-  | {
-      readonly kind: 'probed'
-      readonly reachability: Phase0OriginReachability
-      readonly requestsUsed: number
-      /** Same-origin redirect / landing paths of the root `GET /` (empty: no same-origin redirect). */
-      readonly rootRedirectPaths: readonly string[]
-    }
-  | {
-      readonly kind: 'stopped'
-      readonly reason: Phase0ProbeStopReason
-      readonly requestsUsed: number
-    }
+/** `stopped` = the sample set was cut short: never a liveness verdict, and the root evidence already seen is kept. */
+export type Phase0OriginProbeOutcome = {
+  readonly requestsUsed: number
+  /** Same-origin redirect / landing paths of the root `GET /` (empty: none, or the root was never answered). */
+  readonly rootRedirectPaths: readonly string[]
+} & (
+  | { readonly kind: 'probed'; readonly reachability: Phase0OriginReachability }
+  | { readonly kind: 'stopped'; readonly reason: Phase0ProbeStopReason }
+)
 
 type ProbeParams = Pick<
   Phase0ReconParams,
@@ -82,6 +78,7 @@ export async function probeOriginLiveness(
     kind: 'stopped',
     reason,
     requestsUsed,
+    rootRedirectPaths,
   })
   for (const path of ['/', ...calibrationPaths(samplePaths - 1)]) {
     if (params.signal.aborted) return stopped('aborted')

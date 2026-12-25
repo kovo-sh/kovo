@@ -211,7 +211,8 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
 
     if (result.status !== 'done' || !result.answer) {
       const detail = result.status === 'unanswered' && 'detail' in result && typeof result.detail === 'string' ? result.detail.trim() : ''
-      throw new Error(`The model did not finish the requested turn (${result.status === 'unanswered' ? result.reason : 'unknown'})${detail ? `: ${scrubForDisplay(detail).slice(0, 300)}` : '.'}`)
+      const reason = result.status === 'unanswered' ? result.reason : 'unknown'
+      throw new Error(`The model did not finish the requested turn (${reason})${detail ? `: ${scrubForDisplay(detail)}` : '.'}`)
     }
 
     const view = await conversation.context(context, { at: result.answer })

@@ -29,10 +29,9 @@ import type {
   TargetLogUnavailableReason,
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import {
-  TARGET_LOG_INLINE_MAX_BYTES,
-  TARGET_LOG_INLINE_MAX_LINES,
+  TARGET_LOG_READ_MAX_BYTES,
+  TARGET_LOG_READ_MAX_LINES,
   TARGET_LOG_READ_TIMEOUT_MS,
-  TARGET_LOG_SPILL_MAX_BYTES,
   TARGET_SQL_LOG_MAX_ROWS,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runner.ts'
@@ -196,31 +195,7 @@ function stampLines(channel: Channel, lines: readonly string[]): TimedLine[] {
 function positiveTail(tail: number | undefined): number {
   return tail !== undefined && Number.isSafeInteger(tail) && tail > 0
     ? tail
-    : TARGET_LOG_INLINE_MAX_LINES
-}
-
-/** The newest lines within the inline line / byte bounds. */
-function inlineWindow(lines: readonly string[]): readonly string[] {
-  const out: string[] = []
-  let bytes = 0
-  for (let i = lines.length - 1; i >= 0 && out.length < TARGET_LOG_INLINE_MAX_LINES; i -= 1) {
-    bytes += Buffer.byteLength(lines[i]!, 'utf8') + 1
-    if (bytes > TARGET_LOG_INLINE_MAX_BYTES) break
-    out.push(lines[i]!)
-  }
-  return out.reverse()
-}
-
-/** The newest `TARGET_LOG_SPILL_MAX_BYTES` of `lines`, whole lines only. */
-function spillOf(lines: readonly string[]): { readonly text: string; readonly cut: boolean } {
-  const kept: string[] = []
-  let bytes = 0
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    bytes += Buffer.byteLength(lines[i]!, 'utf8') + 1
-    if (bytes > TARGET_LOG_SPILL_MAX_BYTES) return { text: kept.reverse().join('\n'), cut: true }
-    kept.push(lines[i]!)
-  }
-  return { text: kept.reverse().join('\n'), cut: false }
+    : TARGET_LOG_READ_MAX_LINES
 }
 
 export interface AssembleInput {
@@ -232,7 +207,7 @@ export interface AssembleInput {
   readonly sql: SqlStatus | null
 }
 
-/** Since / cursor / grep filtering, time-ordered merge, inline window and spill: shared by every reader. */
+/** Since / cursor / grep filtering, time-ordered merge and tail: shared by every reader. */
 export function assemble(input: AssembleInput): TargetLogReadResult {
   const { query, cursor } = input
   const since =
@@ -250,8 +225,6 @@ export function assemble(input: AssembleInput): TargetLogReadResult {
     .map(({ l }) => l)
   const tail = positiveTail(query.tail)
   const requested = filtered.slice(Math.max(0, filtered.length - tail))
-  const texts = requested.map(l => l.text)
-  const lines = inlineWindow(texts)
   const maxOf = (channel: Channel, prev: bigint | null): bigint | null =>
     filtered.reduce<bigint | null>(
       (m, l) => (l.channel === channel && (m === null || l.ns > m) ? l.ns : m),
@@ -261,8 +234,6 @@ export function assemble(input: AssembleInput): TargetLogReadResult {
     server: maxOf('server', cursor.server),
     sql: maxOf('sql', cursor.sql),
   })
-  const dropped = lines.length < texts.length || requested.length < filtered.length
-  const spill = dropped ? spillOf(texts) : null
   const sqlFields =
     input.sql === null
       ? {}
@@ -272,10 +243,9 @@ export function assemble(input: AssembleInput): TargetLogReadResult {
   return {
     available: true,
     source: input.source,
-    lines,
+    lines: requested.map(l => l.text),
     cursor: next,
-    truncated: input.truncated || dropped || spill?.cut === true,
-    ...(spill === null ? {} : { spillBytes: spill.text }),
+    truncated: input.truncated || requested.length < filtered.length,
     ...sqlFields,
   }
 }
@@ -496,8 +466,8 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
   const { engine, secrets } = input
   const exec: DbPlantExecutor = {
     run: async (argv, signal) => {
-      const out = await engine.run(argv, signal, TARGET_LOG_SPILL_MAX_BYTES)
-      if (out.truncated) throw new Error(`engine output past ${TARGET_LOG_SPILL_MAX_BYTES} bytes`)
+      const out = await engine.run(argv, signal, TARGET_LOG_READ_MAX_BYTES)
+      if (out.truncated) throw new Error(`engine output past ${TARGET_LOG_READ_MAX_BYTES} bytes`)
       return out.bytes.toString('utf8')
     },
   }
@@ -534,7 +504,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     if (driver.trim() === 'none') throw new TargetLogUnavailable('log_driver_none')
     const argv = ['logs', '--timestamps', '--tail', String(tail + 1), container]
     assertSandboxRuleArgv(argv, 'lab')
-    const out = await engine.run(argv, signal, TARGET_LOG_SPILL_MAX_BYTES)
+    const out = await engine.run(argv, signal, TARGET_LOG_READ_MAX_BYTES)
     const stream = createLogLineStream(sanitize, { headTruncated: out.truncated })
     const lines = stampLines(channel, [...stream.push(out.bytes), ...stream.end(false)])
     return { lines: lines.slice(-tail), truncated: out.truncated || lines.length > tail }
@@ -554,7 +524,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       `AND event_time >= FROM_UNIXTIME(${sinceSec}) ORDER BY event_time DESC LIMIT ${rows + 1}) t ORDER BY t.us`
     const argv = await mysqlArgv(exec, log.conn, sql, signal)
     assertSandboxRuleArgv(argv, 'lab')
-    const out = await engine.run(argv, signal, TARGET_LOG_SPILL_MAX_BYTES)
+    const out = await engine.run(argv, signal, TARGET_LOG_READ_MAX_BYTES)
     const records = out.bytes
       .toString('utf8')
       .split('\n')

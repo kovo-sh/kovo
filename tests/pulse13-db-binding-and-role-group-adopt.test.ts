@@ -4,12 +4,9 @@
  *     app database that holds the read (capture and locate both answer); zero verified databases, or a capture no
  *     verified database holds while an unverified one stands, still refuse `database_unverified` (a locate keeps
  *     the verified databases' `row_absent`);
- *   - a shared non-partitioning role group (one `groups` row held by personas of >= 2 tenants, no persona's root)
- *     beside each persona's mutually exclusive tenant group is ignored: every persona anchors its exclusive group and
- *     adopts the rows planted under it; genuinely shared principals (no exclusive group, two exclusive groups, or a
- *     role row that is another tenant's root) stay fail closed `identity_shared`;
- *   - a persona holding ONLY the shared role row never promotes it to a tenant root, so it never vetoes the
- *     multi-row tenants' exclusive-group anchors (their 0- and 2-exclusive-group twins stay `identity_shared`).
+ *   - a principal holding >= 2 rows of a proven tenant-root table (its own tenant group beside a shared role group, or
+ *     two exclusive groups) fails closed `identity_shared`; single-group principals keep their root, and a persona
+ *     holding ONLY the shared role row never promotes it to a tenant root.
  * Synthetic names only (`users`, `groups`, `user_groups`, `items`, `orgs`).
  */
 import assert from 'node:assert/strict'
@@ -199,16 +196,16 @@ const ROLE = [
 ] as const
 
 describe('shared non-partitioning role group beside exclusive tenant groups', () => {
-  test('principals sharing a role group anchor their exclusive tenant group', async () => {
+  test('a principal holding a second group row refuses; single-group principals keep their root', async () => {
     assert.deepEqual(await walked(groupsDb([...TENANT_GROUPS, ...ROLE])), [
-      [{ table: 'groups', pk: '1' }],
-      [{ table: 'groups', pk: '2' }],
+      SHARED,
+      SHARED,
       [{ table: 'groups', pk: '3' }],
       [{ table: 'groups', pk: '4' }],
     ])
   })
 
-  test('principals sharing a role group adopt the rows planted under their own tenant group only', async () => {
+  test('nothing is ever planted under a group of a refused principal, nor under the role group', async () => {
     const file = seeded(groupsDb([...TENANT_GROUPS, ...ROLE]))
     const outcome = await runLabDbPlantStartup({
       exec: engine(file),
@@ -218,27 +215,17 @@ describe('shared non-partitioning role group beside exclusive tenant groups', ()
     })
     assert.equal(outcome.kind, 'planted')
     if (outcome.kind !== 'planted') throw new Error('unreachable')
-    assert.deepEqual(outcome.databases[0]!.identityRefusals, [])
+    assert.deepEqual(outcome.databases[0]!.identityRefusals, [
+      { persona: 'alice', ...SHARED },
+      { persona: 'bob', ...SHARED },
+    ])
     const db = new DatabaseSync(file)
-    const items = (() => {
-      try {
-        return db.prepare('SELECT group_id, body FROM items ORDER BY group_id').all()
-      } finally {
-        db.close()
-      }
-    })()
-    // Nothing is ever planted under the shared role group.
+    const items = db.prepare('SELECT group_id FROM items ORDER BY group_id').all()
+    db.close()
     assert.deepEqual(
       items.map(r => r['group_id']),
-      [1, 2, 3, 4],
+      [3, 4],
     )
-    for (const [i, name] of USERS.entries()) {
-      const own = String(items.find(r => r['group_id'] === i + 1)!['body'])
-      assert.ok(
-        outcome.plantedRowsByPersona.get(name)!.some(r => r.plaintext === own),
-        name,
-      )
-    }
   })
 })
 
@@ -253,19 +240,19 @@ const LONE_ROLE_HOLDER = [
 ] as const
 
 describe('a single-row holder of a shared role group never promotes it to a tenant root', () => {
-  test('multi-row tenants anchor their exclusive group, never the shared role group', async () => {
+  test('multi-row tenants refuse; the lone role holder gets no root', async () => {
     assert.deepEqual(await walked(groupsDb(LONE_ROLE_HOLDER)), [
-      [{ table: 'groups', pk: '1' }],
-      [{ table: 'groups', pk: '2' }],
+      SHARED,
+      SHARED,
       [],
       [{ table: 'groups', pk: '4' }],
     ])
   })
 
-  test('beside a deployment-wide org parent the multi-row tenants still anchor their exclusive group', async () => {
+  test('beside a deployment-wide org parent the multi-row tenants refuse as well', async () => {
     assert.deepEqual(await walked(orgGroupsDb(LONE_ROLE_HOLDER)), [
-      [{ table: 'groups', pk: '1' }],
-      [{ table: 'groups', pk: '2' }],
+      SHARED,
+      SHARED,
       [],
       [{ table: 'groups', pk: '4' }],
     ])
@@ -287,8 +274,7 @@ describe('a single-row holder of a shared role group never promotes it to a tena
 
   test('clean twin: two exclusive groups beside the lone role holder stay fail closed', async () => {
     const out = await walked(groupsDb([...LONE_ROLE_HOLDER, [1, 3]]))
-    assert.deepEqual(out[0], SHARED)
-    assert.deepEqual(out[1], [{ table: 'groups', pk: '2' }])
+    assert.deepEqual(out.slice(0, 2), [SHARED, SHARED])
   })
 })
 
@@ -309,8 +295,7 @@ describe('genuinely shared principals stay fail closed identity_shared', () => {
 
   test('two exclusive groups beside the role group', async () => {
     const out = await walked(groupsDb([...TENANT_GROUPS, ...ROLE, [1, 11]]))
-    assert.deepEqual(out[0], SHARED)
-    assert.deepEqual(out[1], [{ table: 'groups', pk: '2' }])
+    assert.deepEqual(out.slice(0, 2), [SHARED, SHARED])
   })
 
   test("a row another tenant's persona holds as its root is never a role group", async () => {
@@ -359,52 +344,13 @@ function orgGroupsDb(members: readonly (readonly [number, number])[], roleParent
 }
 
 describe('direct per-user FK rows beside a shared RBAC role group nested under a deployment-wide parent', () => {
-  test('each principal anchors its exclusive group: the shared org parent nests the role group under no tenant', async () => {
+  test('a shared org parent changes nothing: multi-group principals refuse', async () => {
     assert.deepEqual(await walked(orgGroupsDb([...TENANT_GROUPS, ...ROLE, [1, 11], [2, 11]])), [
-      [{ table: 'groups', pk: '1' }],
-      [{ table: 'groups', pk: '2' }],
+      SHARED,
+      SHARED,
       [{ table: 'groups', pk: '3' }],
       [{ table: 'groups', pk: '4' }],
     ])
-  })
-
-  test('the lab plant adopts each principal`s rows under its own exclusive group, never the role group', async () => {
-    const file = seeded(orgGroupsDb([...TENANT_GROUPS, ...ROLE]))
-    const outcome = await runLabDbPlantStartup({
-      exec: engine(file),
-      scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
-      personas: PERSONAS,
-      signal,
-    })
-    assert.equal(outcome.kind, 'planted')
-    if (outcome.kind !== 'planted') throw new Error('unreachable')
-    assert.deepEqual(outcome.databases[0]!.identityRefusals, [])
-    const db = new DatabaseSync(file)
-    const [items, notes] = (() => {
-      try {
-        return [
-          db.prepare('SELECT group_id AS fk, body FROM items ORDER BY group_id').all(),
-          db.prepare('SELECT owner_id AS fk, body FROM notes ORDER BY owner_id').all(),
-        ]
-      } finally {
-        db.close()
-      }
-    })()
-    // Nothing is ever planted under a shared role group.
-    assert.deepEqual(
-      items.map(r => r['fk']),
-      [1, 2, 3, 4],
-    )
-    for (const [i, name] of USERS.entries()) {
-      const planted: readonly string[] = outcome.plantedRowsByPersona
-        .get(name)!
-        .map(r => r.plaintext)
-      for (const rows of [items, notes]) {
-        const own = rows.filter(r => r['fk'] === i + 1).map(r => String(r['body']))
-        assert.equal(own.length, 1, name)
-        assert.ok(planted.includes(own[0]!), name)
-      }
-    }
   })
 
   test('fail closed: no exclusive group (only shared role groups)', async () => {
@@ -423,8 +369,7 @@ describe('direct per-user FK rows beside a shared RBAC role group nested under a
 
   test('fail closed: two exclusive groups beside the role group', async () => {
     const out = await walked(orgGroupsDb([...TENANT_GROUPS, ...ROLE, [1, 20]]))
-    assert.deepEqual(out[0], SHARED)
-    assert.deepEqual(out[1], [{ table: 'groups', pk: '2' }])
+    assert.deepEqual(out.slice(0, 2), [SHARED, SHARED])
   })
 
   test("fail closed: a row another tenant's persona holds as its root is never a role group", async () => {

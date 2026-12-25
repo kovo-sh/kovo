@@ -31,6 +31,7 @@ import { responseWireRequestAttestationOf } from '../src/server/boundary/transpo
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -271,6 +272,8 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
   const factLog = new HostFactLog()
+  // Each persona's attested login identifier, which its users row is keyed by.
+  bindProberIdentityPort(factLog, new Map(IDS.map(id => [id, [id]])))
   const recordedIds = new Set<string>()
   const counters = new Map<string, number>()
   const lab = bindLabDbSnapshotPort({

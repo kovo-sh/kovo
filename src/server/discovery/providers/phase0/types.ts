@@ -58,11 +58,15 @@ export interface Phase0DeadHostRecord {
 }
 
 /**
- * What passive Phase-0 hands to post-approval active discovery (`runRuntimeDeclaredSpecDiscovery`): the origins its
- * root probe found `reachable` (every origin not `transport_dead`, 401 / 403 / 52x roots included), the static surface size, and the pre-pass requests it already spent (the shared
- * request ledger continues from here, under the same ceiling).
+ * What passive Phase-0 hands to post-approval active discovery (`runRuntimeDeclaredSpecDiscovery`): the live origins,
+ * the static surface size, and the pre-pass requests already spent (the shared request ledger continues from here,
+ * under the same ceiling).
  */
 export interface Phase0ActiveDiscoveryHandoff {
+  /**
+   * Tier >= 1: every target origin except the proven negatives (`transport_dead`, `broker_denied`). 401 / 403 / 52x
+   * roots and origins left unprobed or half-probed by a request-ceiling / circuit stop are included. Tier 0: empty.
+   */
   readonly liveOrigins: readonly string[]
   /**
    * Rows the static surface produced (project specs + repo SDL + repo declared-spec RouteGuardIR) on each target

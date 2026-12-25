@@ -57,7 +57,7 @@ function intakeKinds(post: BoardLeadPost): string[] {
   return selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => ({ readable: [snapshot], complete: true }),
+      witnessesOf: () => ({ readable: [{ kisSnapshotId: 'kis-1', snapshot }], complete: true }),
       observedDenialsOf: () => [],
       effects: WIRE_ONLY,
       secrets: [],

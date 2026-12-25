@@ -32,7 +32,6 @@ import {
 } from '../src/server/remediation/github-repo-sync.ts'
 import {
   DEFAULT_MAX_STAGE_BYTES,
-  DEFAULT_MAX_STAGE_FILES,
   RepoStagingQuotaExceededError,
   prepareReposMount,
   stageReadableReposTree,
@@ -330,7 +329,6 @@ test('R3-H-17: async measureDirectoryBytes fails closed on depth >32, enforces f
 
 test('R3-H-17: stageReadableReposTree and prepareReposMount enforce the byte and file/inode caps with clean rollback and stage trees of any depth', t => {
   assert.equal(DEFAULT_MAX_STAGE_BYTES, 1024 * 1024 * 1024)
-  assert.equal(DEFAULT_MAX_STAGE_FILES, 50_000)
 
   const work = makeTempDir(t, 'kovo-r3-stage-')
   const dataDir = join(work, 'kovo-data')

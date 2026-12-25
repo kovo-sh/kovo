@@ -2,10 +2,9 @@
  * Live `db_wire_ast` facts: turns one SQL command the `kovo-db-tap` decoded (before any redaction) into a digest-only
  * record on the run's {@link LabPhysicalSensorJournal}. NoSQL protocols carry no SQL text and yield no record.
  *
- * The skeleton is the command's token shape from SQL lexical grammar alone (the shared `core/text/sql-tokens.ts` lexer;
- * no keyword lists, no regexes): literals, bound placeholders and quoted identifiers become markers, comments and
- * whitespace vanish, a numeric sign folds into its literal, and a list of values (or of one-value rows) collapses, so a
- * value that stays a value never changes it.
+ * `normalizedAstSkeletonHash` (the sealed port field) is the digest of the command as sent, with its dialect: the host
+ * derives no shape from it. The shared `core/text/sql-tokens.ts` lexer only attests that the command reads one certain
+ * way and counts its bound placeholders.
  *
  * Fail closed: a command whose reading depends on server settings the wire does not show (an odd backslash run before a
  * closing quote), an unterminated token, lossy text, an unattested peer, or a stream the decoder gave up on is recorded
@@ -42,90 +41,18 @@ function commandOf(event: DbWireEvent): WireCommand {
   return 'attributeCount' in event ? { kind: 'unreadable' } : { kind: 'no_command' }
 }
 
-// Markers contain `<`, so no word or single-character punctuation token can equal one.
-const LITERAL = '<literal>'
-const BOUND = '<bound>'
-const QUOTED = '<quoted>'
-
-/** The token shape under construction, normalizing value lists as they arrive. */
-class Skeleton {
-  readonly tokens: string[] = []
-
-  /** A literal or placeholder; `v , v` collapses to `v`. */
-  value(marker: typeof LITERAL | typeof BOUND): void {
-    if (this.tokens.at(-1) === ',' && this.tokens.at(-2) === marker) this.tokens.pop()
-    else this.tokens.push(marker)
-  }
-
-  /** A numeric literal: a sign that no left operand precedes belongs to the literal. */
-  number(): void {
-    const sign = this.tokens.at(-1)
-    const left = this.tokens.at(-2)
-    const hasOperand =
-      left === ')' || left === ']' || left === LITERAL || left === BOUND || left === QUOTED
-    if ((sign === '-' || sign === '+') && !hasOperand) this.tokens.pop()
-    this.value(LITERAL)
-  }
-
-  /** One punctuation character; `( v ) , ( v )` collapses to `( v )`. */
-  punctuation(ch: string): void {
-    this.tokens.push(ch)
-    const [open, value, close, comma, ...row] = this.tokens.slice(-7)
-    const sameRow = row.length === 3 && row[0] === open && row[1] === value && row[2] === close
-    const isValue = value === LITERAL || value === BOUND
-    if (sameRow && open === '(' && close === ')' && comma === ',' && isValue) this.tokens.splice(-4)
-  }
-}
-
-interface SqlShape {
-  readonly tokens: readonly string[]
-  readonly boundParamCount: number
-}
-
-/** Lex one command into its token shape; `null` when it cannot be read one certain way. */
-function sqlShapeOf(sql: string, dialect: SqlDialect): SqlShape | null {
+/** Distinct bound placeholders of one command; `null` when it cannot be read one certain way. */
+function boundParamCountOf(sql: string, dialect: SqlDialect): number | null {
   // The wire codec decodes text as UTF-8: a replacement character means the raw bytes were something else.
   if (sql.includes('\uFFFD')) return null
   const lexed = lexSqlTokens(sql, dialect)
   if (lexed.kind === 'unreadable') return null
-  const out = new Skeleton()
-  const bound = new Set<string>()
-  for (const token of lexed.tokens) {
-    switch (token.kind) {
-      case 'comment':
-        break
-      case 'executable_comment_open':
-        out.tokens.push('/*!')
-        break
-      case 'string_literal':
-        out.value(LITERAL)
-        break
-      case 'quoted_identifier':
-        out.tokens.push(QUOTED)
-        break
-      case 'bound_param':
-        bound.add(
-          token.placeholder.kind === 'numbered' ? token.placeholder.text : String(token.start),
-        )
-        out.value(BOUND)
-        break
-      case 'numeric_literal':
-        out.number()
-        break
-      case 'word':
-        out.tokens.push(token.text)
-        break
-      case 'operator':
-        out.punctuation(token.text)
-        break
-      default:
-        return unknownToken(token)
-    }
-  }
-  return { tokens: out.tokens, boundParamCount: bound.size }
+  const bound = lexed.tokens.flatMap(token => {
+    if (token.kind !== 'bound_param') return []
+    return [token.placeholder.kind === 'numbered' ? token.placeholder.text : String(token.start)]
+  })
+  return new Set(bound).size
 }
-
-const unknownToken = (_token: never): null => null
 
 const sha256Hex = (text: string): string => createHash('sha256').update(text).digest('hex')
 
@@ -138,11 +65,11 @@ export function recordDbWireAst(journal: DbWireAstJournal, observed: DbWireObser
     peer: { kind: 'host_observer' },
     requestCorrelationId: observed.connectionId,
   } as const
-  const shape =
+  const boundParamCount =
     command.kind === 'sql' && observed.peer.kind === 'attested'
-      ? sqlShapeOf(command.sql, command.dialect)
+      ? boundParamCountOf(command.sql, command.dialect)
       : null
-  if (command.kind === 'unreadable' || shape === null) {
+  if (command.kind === 'unreadable' || boundParamCount === null) {
     journal.record(
       {
         ...base,
@@ -159,8 +86,8 @@ export function recordDbWireAst(journal: DbWireAstJournal, observed: DbWireObser
     {
       ...base,
       rawCommandCanaryDigests: journal.watchedSecretDigestsIn(bytes),
-      normalizedAstSkeletonHash: sha256Hex(JSON.stringify([command.dialect, shape.tokens])),
-      boundParamCount: shape.boundParamCount,
+      normalizedAstSkeletonHash: sha256Hex(JSON.stringify([command.dialect, command.sql])),
+      boundParamCount,
     },
     { kind: 'bytes', bytes },
   )

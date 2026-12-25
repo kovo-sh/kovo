@@ -3,15 +3,11 @@
  * references the persona identity table (`people`), so no principal table holds a persona. Rung 1, hermetic, `$0`,
  * < 5s, real process (PATH `docker` shim -> `node:sqlite`).
  *
- * Before, every marker refused `owner_identity_unresolved`. Now `resolveIdentities` falls back to the attested values
- * (login email, never the handle) over the unreferenced single-primary-key tables:
- *   - both personas resolve uniquely by email; bob's marker in his own `people` row adopts (no FK parents);
- *   - a marker in bob's row claimed by alice refuses `owner_fk_foreign`; a `people` row no persona resolved and a
- *     `notes` row whose undeclared `person_id` names alice refuse `owner_fk_unproven` (never a soft-FK guess);
- *   - a duplicated email, one row two personas' emails both name, and a marker in two rows all fail closed.
+ * An identity table no declared FK references is never searched, so no persona resolves and every marker refuses
+ * `owner_identity_unresolved` (never a soft-FK guess), whether its row holds a persona's own attested email, another
+ * persona's, nobody's, or a duplicated one; a marker in two rows refuses `row_ambiguous`.
  */
 import assert from 'node:assert/strict'
-import { ADOPTION_PARTIAL_EXIT_CODE } from '../scripts/lib/db-plant-adopt.mts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,7 +40,7 @@ const SCHEMA = `
   `
 
 describe('kovo-db-plant --adopt-markers with no SQL FK into the identity table (real process)', () => {
-  test('both personas resolve by attested email; only the owner-exclusive identity row adopts', async t => {
+  test('an attested email in an unreferenced table resolves no persona; every marker refuses', async t => {
     const seed = `${SCHEMA}
       INSERT INTO people VALUES (7001, 'alice@lab.test', NULL, NULL, NULL),
         (7002, 'bob@lab.test', NULL, '${M.bobBio}', '${M.bobTitle}'),
@@ -56,28 +52,16 @@ describe('kovo-db-plant --adopt-markers with no SQL FK into the identity table (
       { persona: 'alice', plaintext: M.staffBio },
       { persona: 'alice', plaintext: M.aliceNote },
     ])
-    assert.equal(res.status, ADOPTION_PARTIAL_EXIT_CODE, res.stdout)
-    assert.equal(report.adoption['rowsAdopted'], 1, res.stdout)
+    assert.equal(res.status, 1, res.stdout)
+    assert.equal(report.adoption['rowsAdopted'], 0, res.stdout)
     assert.deepEqual(report.adoption['refusalsByTableReason'], {
-      owner_fk_foreign: { people: 1 },
-      owner_fk_unproven: { notes: 1, people: 1 },
+      owner_identity_unresolved: { notes: 1, people: 3 },
     })
-    const rowsOf = (handle: string) =>
-      (entries.find(e => e.handle === handle)!.plantedRows ?? []).filter(r =>
-        (Object.values(M) as string[]).includes(r.plaintext),
+    for (const e of entries)
+      assert.ok(
+        !(e.plantedRows ?? []).some(r => (Object.values(M) as string[]).includes(r.plaintext)),
+        `no refused marker reaches ${e.handle}`,
       )
-    assert.deepEqual(rowsOf('bob'), [
-      {
-        plaintext: M.bobBio,
-        table: 'people',
-        pkCol: 'id',
-        markerCol: 'bio',
-        pk: '7002',
-        fkParents: [],
-        ownerFkWalk: 'owned',
-      },
-    ])
-    assert.deepEqual(rowsOf('alice'), [])
   })
 
   test('duplicate emails, a row two personas name, and a twice-held marker fail closed', async t => {

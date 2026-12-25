@@ -21,7 +21,6 @@
 import { createHash } from 'node:crypto'
 import type { PlantedFkEdge } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type {
   DbCellObservation,
   DbRowObservation,
@@ -460,10 +459,10 @@ export async function requestVerdict<V>(
   return root === null ? ambiguous('multiple_owned_rows') : { kind: 'hit', hit: root }
 }
 
-/** Every catalog column of `table`, sorted (a whole-row read), or `null` past the per-row cell ceiling. */
-export function wholeRowColumns(t: DbTableSchema): readonly [string, ...string[]] | null {
+/** Every catalog column of `table`, sorted (a whole-row read). */
+export function wholeRowColumns(t: DbTableSchema): readonly [string, ...string[]] {
   const [first, ...rest] = [...t.columns.keys()].sort(byText)
-  if (first === undefined || rest.length + 1 > DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW) return null
+  if (first === undefined) throw new Error('row ownership: a catalog table declares no column')
   return [first, ...rest]
 }
 
@@ -565,10 +564,9 @@ export async function resolveLiveRowOwnership(
   const specs = held.map(h => {
     const t = graph.tables.get(h.ref.table)
     const keyColumn = singlePkOf(graph, h.ref.table)
-    const columns = t === undefined ? null : wholeRowColumns(t)
-    if (t === undefined || keyColumn === null || columns === null)
+    if (t === undefined || keyColumn === null)
       throw new Error(`row ownership: identity row of ${h.ref.table} is not whole-readable`)
-    return { t, req: { table: h.ref.table, keyColumn, key: h.ref.pk, columns } }
+    return { t, req: { table: h.ref.table, keyColumn, key: h.ref.pk, columns: wholeRowColumns(t) } }
   })
   const rows = await selectWhole(
     plant,

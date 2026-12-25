@@ -71,7 +71,6 @@ async function addressedIn(
     if (more.length > 0) return { kind: 'ambiguous', cause: 'multiple_rows' }
     const schema = graph.tables.get(ref.table)!
     const columns = wholeRowColumns(schema)
-    if (columns === null) return { kind: 'truncated', cause: 'cell_ceiling' }
     const keyColumn = singlePkOf(graph, ref.table)!
     const req = { table: ref.table, keyColumn, key: ref.pk, columns }
     const [found] = await selectWhole(view, [req], signal)
@@ -114,7 +113,7 @@ export async function scanGrantRowsOf(
   const scans = await Promise.all(
     plants.map(async p => ({
       at: p.plantIndex,
-      read: (await captureDbScopeSnapshot(p.plant, p.graph, signal, 'host_only')).capture,
+      read: (await captureDbScopeSnapshot(p.plant, p.graph, signal)).capture,
     })),
   )
   const rows: DbRowObservation[] = []

@@ -8,7 +8,7 @@ import type {
   LogSanitizerPort,
   TargetLogReaderPort,
 } from '../../src/server/core/ports/kovo-scan-runtime-logs.ts'
-import { TARGET_LOG_SPILL_MAX_BYTES } from '../../src/server/core/budgets/run-safety-budgets-lab.ts'
+import { TARGET_LOG_READ_MAX_BYTES } from '../../src/server/core/budgets/run-safety-budgets-lab.ts'
 import {
   assemble,
   decodeCursor,
@@ -41,7 +41,7 @@ export function createLoopbackLogRing(sanitizer: LogSanitizerPort | undefined): 
       seq = (seq + 1n) % NS_PER_MS
       ring.lines.push({ ns: BigInt(Math.floor(atEpochMs)) * NS_PER_MS + seq, raw: rawLine })
       ring.bytes += Buffer.byteLength(rawLine, 'utf8')
-      while (ring.bytes > TARGET_LOG_SPILL_MAX_BYTES && ring.lines.length > 0) {
+      while (ring.bytes > TARGET_LOG_READ_MAX_BYTES && ring.lines.length > 0) {
         ring.bytes -= Buffer.byteLength(ring.lines.shift()!.raw, 'utf8')
         ring.evicted = true
       }

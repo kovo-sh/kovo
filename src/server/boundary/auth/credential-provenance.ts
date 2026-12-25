@@ -8,6 +8,7 @@
  * so there are no framework token paths, header-name lists, or cookie-name lists anywhere.
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import { discoverLoginTokenCandidates } from './persona-token-discovery.ts'
 
 /** One observed request/response pair, in response-arrival order. */
@@ -19,7 +20,7 @@ export interface CapturedExchange {
   /** The request header plane as captured (present on every exchange; may be empty). */
   readonly requestHeaders: NonNullable<HeaderBag>
   readonly status?: number | undefined
-  /** `set-cookie` may be an array or a `\n`-joined string (Playwright `allHeaders()`). */
+  /** `set-cookie` may be an array, `\n`-joined (Playwright `allHeaders()`), or comma-folded (RFC 9110 §5.3). */
   readonly responseHeaders: Readonly<Record<string, string | readonly string[]>>
   /** Complete response text; `undefined` when unread or over budget. */
   readonly responseBody?: string | undefined
@@ -83,8 +84,8 @@ export function credentialShape(value: string): 'jwt' | 'opaque' | null {
   return discoverLoginTokenCandidates({ value }).candidates[0]?.shape ?? null
 }
 
-function headerValues(value: string | readonly string[] | undefined): string[] {
-  if (value === undefined) return []
+/** Values of a response header other than `Set-Cookie` (whose one splitter is `setCookieLines`). */
+function headerValues(value: string | readonly string[]): string[] {
   return (typeof value === 'string' ? value.split('\n') : [...value])
     .map(v => v.trim())
     .filter(Boolean)
@@ -146,7 +147,8 @@ export function exchangeCredentialMints(exchange: CapturedExchange): {
   }
   for (const [rawName, rawValue] of Object.entries(exchange.responseHeaders)) {
     if (rawName.toLowerCase() === 'set-cookie') {
-      for (const line of headerValues(rawValue)) {
+      const fields = typeof rawValue === 'string' ? [rawValue] : rawValue
+      for (const line of fields.flatMap(setCookieLines)) {
         const [pair] = parseCookiePairs(line.split(';')[0] ?? '')
         if (pair) put(pair[1], { kind: 'set_cookie', cookieName: pair[0] })
       }

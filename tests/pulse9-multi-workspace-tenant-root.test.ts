@@ -115,20 +115,20 @@ async function walked(schema: string, personas: readonly LabPlantPersona[] = PER
   )
 }
 
-describe('multi-workspace tenant root: the unique team intersection resolves', () => {
+describe('multi-workspace personas fail closed: a team intersection is never guessed', () => {
   const members = [[1, 1], [1, 10], [2, 2], [2, 10], [3, 3], [3, 10], ...OUTSIDERS] as const
 
-  test('team personas resolve to the shared team workspace, outsiders to their own', async () => {
+  test('team personas holding a personal workspace beside the team one refuse; outsiders keep their own', async () => {
     assert.deepEqual(await walked(workspaceDb(members)), [
-      [{ table: 'konten', pk: '10' }],
-      [{ table: 'konten', pk: '10' }],
-      [{ table: 'konten', pk: '10' }],
+      SHARED,
+      SHARED,
+      SHARED,
       [{ table: 'konten', pk: '4' }],
       [{ table: 'konten', pk: '5' }],
     ])
   })
 
-  test('team personas adopt the rows planted under the team workspace', async () => {
+  test('nothing is planted under the team workspace; outsiders own their rows', async () => {
     const file = seeded(workspaceDb(members))
     const outcome = await runLabDbPlantStartup({
       exec: sqliteEngine(file),
@@ -138,27 +138,22 @@ describe('multi-workspace tenant root: the unique team intersection resolves', (
     })
     assert.equal(outcome.kind, 'planted')
     if (outcome.kind !== 'planted') throw new Error('unreachable')
-    assert.deepEqual(outcome.databases[0]!.identityRefusals, [])
+    assert.deepEqual(
+      outcome.databases[0]!.identityRefusals.map(r => r.persona),
+      ['anna', 'bernd', 'carla'],
+    )
     const db = new DatabaseSync(file)
     const entries = (() => {
       try {
-        return db.prepare('SELECT konto_id, inhalt FROM eintraege ORDER BY konto_id').all()
+        return db.prepare('SELECT konto_id FROM eintraege ORDER BY konto_id').all()
       } finally {
         db.close()
       }
     })()
     assert.deepEqual(
       entries.map(r => r['konto_id']),
-      [4, 5, 10],
+      [4, 5],
     )
-    const team = String(entries.find(r => r['konto_id'] === 10)!['inhalt'])
-    for (const name of ['anna', 'bernd', 'carla'])
-      assert.ok(
-        outcome.plantedRowsByPersona.get(name)!.some(r => r.plaintext === team),
-        name,
-      )
-    for (const name of ['dora', 'emil'])
-      assert.ok(!outcome.plantedRowsByPersona.get(name)!.some(r => r.plaintext === team), name)
   })
 })
 

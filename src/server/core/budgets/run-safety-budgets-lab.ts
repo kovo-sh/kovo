@@ -65,34 +65,25 @@ export const LAB_EXIT_INSPECT_TIMEOUT_MS = 5_000
 // kovo-cap: physical:LAB_EXIT_LOG (boot-failure message size bound)
 export const LAB_EXIT_LOG_BYTES = 4_096
 
+// ---- lab sign-in providers (`runtime/lab/lab-idp.ts`, `runtime/lab/lab-ext-service.ts`) ----
+/** `expires_in` of every token a lab sign-in provider issues; the app under test refreshes past it. */
+// kovo-cap: physical:LAB_IDP_TOKEN_LIFETIME (OAuth 2.0 token wire field)
+export const LAB_IDP_TOKEN_LIFETIME_SEC = 3600
+
 // ---- target server / SQL log reads (`runtime/lab/target-log-reader.ts`) ----
-/** Inline bytes of one sanitized log read returned to the model context; the rest spills (`spillBytes`). */
-// kovo-cap: physical:TARGET_LOG_INLINE_BYTES (per-turn model context bound)
-export const TARGET_LOG_INLINE_MAX_BYTES = 4_096
-/** Inline lines of one sanitized log read (newest kept); the read reports `truncated` past it. */
-// kovo-cap: physical:TARGET_LOG_INLINE_LINES (per-turn model context bound)
-export const TARGET_LOG_INLINE_MAX_LINES = 40
 /** Engine output bytes kept per log read (tail-keep ring: the newest bytes survive, the head cut is newline-aligned). */
 // kovo-cap: physical:TARGET_LOG_SPILL_BYTES (host memory bound per engine log read)
-export const TARGET_LOG_SPILL_MAX_BYTES = 131_072
+export const TARGET_LOG_READ_MAX_BYTES = 131_072
+/** Newest lines a read asks the engine for by default: an RFC 3339 nanosecond
+ * stamp, its separator and the newline take 32 bytes of every line, so no more ever fit. */
+// kovo-cap: physical:TARGET_LOG_READ_LINES (derived from TARGET_LOG_READ_MAX_BYTES; never drops a line that fits)
+export const TARGET_LOG_READ_MAX_LINES = TARGET_LOG_READ_MAX_BYTES / 32
 /** Wall clock of one engine log / SQL-log exec; past it the read is the typed `read_timeout`. */
 // kovo-cap: physical:TARGET_LOG_READ_TIMEOUT (engine exec wall clock)
 export const TARGET_LOG_READ_TIMEOUT_MS = 5_000
 /** Rows of one `mysql.general_log` read (newest first, reversed host-side); the read reports `truncated` at it. */
 // kovo-cap: physical:TARGET_SQL_LOG_ROWS (in-container client output bound)
 export const TARGET_SQL_LOG_MAX_ROWS = 200
-
-// ---- DJ-DBDIFF lab DB row snapshots (`runtime/lab/db-row-snapshot.ts`: a breach is a typed `truncated` capture) ----
-/**
- * Rows of one sealed WHOLE-SCOPE read (`captureDbScopeSnapshot`: every row of every keyed table) and of one grant
- * closure (`grantClosureOf`): signed snapshots of every row ride each sealed causal request and its KIS capsule, so past
- * it the read is `truncated` (`row_ceiling`), never a partial `complete`. A keyed capture is never bounded by it.
- */
-// kovo-cap: physical:DB_ROW_SNAPSHOT_ROWS (sealed causal request / KIS capsule size bound)
-export const DB_ROW_SNAPSHOT_MAX_ROWS = 512
-/** Catalog columns of one snapshotted row; a wider table is a `truncated` capture (`cell_ceiling`), never cut. */
-// kovo-cap: physical:DB_ROW_SNAPSHOT_CELLS (sealed causal request / KIS capsule size bound)
-export const DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW = 256
 
 // ---- lab universe warm fork pool (`runtime/lab/lab-universe-pool.ts`) ----
 /**

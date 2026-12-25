@@ -11,8 +11,9 @@
  *
  * Never source-reviewed (counted): a contract Tier 1 proved on the operation, or one an earlier close already
  * corroborated or source-reviewed there (a settled row that names no class settles every contract of its operation); a class the source review does not cover; a lead with an unreadable witness; a board lead that names
- * no exact `METHOD /path` operation; a board lead whose exact
- * operation and class a sealed lead carries, or on an operation whose live effect is argued here under the same contract. A
+ * no exact `METHOD /path` operation; a board post whose exact
+ * operation and class a sealed lead carries, or on an operation whose live effect answers its question here (each post is
+ * decided on its own class, and the ones left open are one case). A
  * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
  * read, which has no sealed capsule a Tier 3 row could name.
  *
@@ -195,9 +196,15 @@ export interface SourceReviewFactsOfRun {
   readonly approvedOrigins: readonly string[]
 }
 
+/** One sealed witness and the id it is stored under (`null`: an `explore_unproved` read, which seals no capsule). */
+export interface LeadWitness {
+  readonly kisSnapshotId: string | null
+  readonly snapshot: KernelInputSnapshotV1
+}
+
 /** The sealed witnesses of one lead: its own first (`[]`: its own cannot be read back). */
 export interface LeadWitnesses {
-  readonly readable: readonly KernelInputSnapshotV1[]
+  readonly readable: readonly LeadWitness[]
   /** Whether every witness was read back: an unreadable one may be tainted, so a source-only review fails closed. */
   readonly complete: boolean
 }
@@ -212,18 +219,37 @@ export interface UnifiedIntakeInput {
   readonly source: SourceReviewFactsOfRun
 }
 
-/**
- * The ONE witness an unpolluted lead is argued on, picked by host facts alone: a live effect on an object the actor was refused elsewhere, then any live
- * effect, then the refused object, then the lead's own witness.
- */
-function argumentWitnessOf(
-  witnesses: readonly [KernelInputSnapshotV1, ...KernelInputSnapshotV1[]],
-  denied: (s: KernelInputSnapshotV1) => boolean,
-  effects: SealedEffectSource,
-): KernelInputSnapshotV1 {
-  const live = witnesses.filter(s => thinWireEffectOf(s, effects).kind === 'live_effect')
-  return live.find(denied) ?? live[0] ?? witnesses.find(denied) ?? witnesses[0]
+/** A witness, what its wire settled (once), and whether the actor was refused its probed object elsewhere. */
+interface SettledWitness extends LeadWitness {
+  readonly wire: ThinWireSettlement
+  readonly denied: boolean
 }
+
+/** How much a settlement gives a review to argue (lower first). */
+function precedenceOf({ kind }: ThinWireSettlement): number {
+  switch (kind) {
+    case 'live_effect':
+      return 0
+    case 'source_only':
+      return 1
+    case 'refused':
+      return 2
+    default:
+      return assertNever(kind, 'ThinWireSettlement')
+  }
+}
+
+/**
+ * The ONE witness a lead is argued on, picked by host facts alone: a live effect, then a served-only one, then a refused
+ * one; within each, an object the actor was refused elsewhere first, then witness order.
+ */
+const argumentWitnessOf = (
+  witnesses: readonly [SettledWitness, ...SettledWitness[]],
+): SettledWitness =>
+  witnesses.reduce((best, w) => {
+    const byWire = precedenceOf(w.wire) - precedenceOf(best.wire)
+    return byWire < 0 || (byWire === 0 && w.denied && !best.denied) ? w : best
+  })
 
 /** Kernel reject classes the live wire could never settle: they are reviewed from source whatever the wire shows. */
 function wireCannotSettle(admitClass: LeadAdmitClass): boolean {
@@ -265,7 +291,7 @@ function vetoesEveryReview(reason: ThinWireRefusalReason): boolean {
 interface UnprovedLead {
   readonly kind: 'unproved'
   readonly lead: StoredVerificationLead
-  readonly snapshot: KernelInputSnapshotV1
+  readonly witness: LeadWitness
   readonly complete: boolean
   readonly unproved: string
   readonly interference: RunInterference
@@ -282,28 +308,28 @@ function decideLead(
   const [own, ...alternates] = readable
   if (own === undefined) return { kind: 'snapshot_unresolved', lead }
   const observedDenials = input.observedDenialsOf(lead)
-  const denied = (s: KernelInputSnapshotV1): boolean =>
-    probeObjectSiblingDenied(observedDenials, s, lead)
+  const settle = (w: LeadWitness): SettledWitness => ({
+    ...w,
+    wire: thinWireEffectOf(w.snapshot, input.effects),
+    denied: probeObjectSiblingDenied(observedDenials, w.snapshot, lead),
+  })
+  const settled = [settle(own), ...alternates.map(settle)] as const
+  const witness = argumentWitnessOf(settled)
+  // One vetoed witness vetoes the lead: a cleaner attempt on the same operation never argues around it.
+  const [veto] = settled.flatMap(({ wire }) =>
+    wire.kind === 'refused' && vetoesEveryReview(wire.reason) ? [wire] : [],
+  )
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
-  const unproved = (
-    why: string,
-    interference: RunInterference = { kind: 'none' },
-  ): LeadDecision => {
-    // One vetoed witness vetoes the lead: a cleaner attempt on the same operation never argues around it.
-    for (const s of readable) {
-      const refusal = thinWireEffectOf(s, input.effects)
-      if (refusal.kind === 'refused' && vetoesEveryReview(refusal.reason))
-        return { kind: 'refused', lead, refusal }
-    }
-    return { kind: 'unproved', lead, snapshot: own, complete, unproved: why, interference }
-  }
+  const unproved = (why: string, interference: RunInterference = { kind: 'none' }): LeadDecision =>
+    veto === undefined
+      ? { kind: 'unproved', lead, witness, complete, unproved: why, interference }
+      : { kind: 'refused', lead, refusal: veto }
   // One polluted witness keeps the lead out of Tier 2: a cleaner attempt on the same operation never argues around it.
-  const polluted = readable.find(s => statePollutionOf(s) !== null)
+  const polluted = readable.find(w => statePollutionOf(w.snapshot) !== null)?.snapshot
   if (polluted !== undefined && lead.kisSnapshotId !== null) {
-    const settled = readable.map(s => thinWireEffectOf(s, input.effects))
     const obtained = settled.some(
-      t => t.kind !== 'refused' || t.reason === 'intervening_state_pollution',
+      ({ wire }) => wire.kind !== 'refused' || wire.reason === 'intervening_state_pollution',
     )
     if (obtained || unsettleable) {
       const events = statePollutionEventsOf(polluted).map(e => redact(e, input.secrets))
@@ -314,11 +340,12 @@ function decideLead(
       )
     }
   }
-  const snapshot = argumentWitnessOf([own, ...alternates], denied, input.effects)
-  const thinWire = thinWireEffectOf(snapshot, input.effects)
+  const { snapshot, wire: thinWire } = witness
   switch (thinWire.kind) {
     case 'refused':
-      return unsettleable ? unproved(thinWire.detail) : { kind: 'refused', lead, refusal: thinWire }
+      return unsettleable
+        ? unproved(thinWire.detail)
+        : { kind: 'refused', lead, refusal: veto ?? thinWire }
     case 'source_only':
       return unproved(
         `The probe was answered ${thinWire.witness.status} with no disclosed data and no observed state change.`,
@@ -393,7 +420,8 @@ function settledExclusionOf(
 }
 
 function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): SourceDecision {
-  const { id, kisSnapshotId, rejectCode, vulnClass } = u.lead
+  const { id, rejectCode, vulnClass } = u.lead
+  const { kisSnapshotId, snapshot } = u.witness
   const admitClass = admitClassOf(u.lead)
   if (!u.complete) return excluded(id, 'snapshot_unresolved')
   if (kisSnapshotId === null || admitClass === null || rejectCode === null)
@@ -408,12 +436,12 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
       kind: 'source_only',
       subject,
       vulnClass,
-      premise: { scope: factScopeOf(vulnClass), operation: reviewedOperationOf(u.snapshot) },
+      premise: { scope: factScopeOf(vulnClass), operation: reviewedOperationOf(snapshot) },
       unproved: u.unproved,
       origin: {
         kind: 'kernel_reject',
         lead: u.lead,
-        snapshot: u.snapshot,
+        snapshot,
         witness: { leadId: id, kisSnapshotId, admitClass, rejectCode },
         interference: u.interference,
       },
@@ -451,22 +479,35 @@ function boardSubjectOf(
     : { sourceLeadRef: post.id, origin, method, pathTemplate: path, operationKey }
 }
 
+/** The one case of the posts no other review covers: it is labeled, and its claims quoted, from those posts alone. */
 function sourceCaseOfPosts(
   source: SourceReviewFactsOfRun,
   posts: PostGroup,
   liveEffects: readonly LiveEffectRef[],
+  sealedKeys: ReadonlySet<string>,
 ): SourceDecision {
   const [first] = posts
-  const subject = boardSubjectOf(source, first)
-  if (typeof subject === 'string') return excluded(first.id, subject)
+  const operation = boardSubjectOf(source, first)
+  if (typeof operation === 'string') return excluded(first.id, operation)
+  const live = liveEffects.filter(o => coversOperation(o, operation))
+  const coverOf = (post: BoardLeadPost): SourceReviewExclusion | null => {
+    const vulnClass = classOfPost(post)
+    const settled = settledExclusionOf(source, operation, vulnClass)
+    if (settled !== null) return settled
+    // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
+    const question = reviewedQuestionOf(vulnClass)
+    if (live.some(o => answersQuestion(o.question, question))) return 'covered_by_live_effect'
+    // A sealed lead's own source case is stored under exactly this key.
+    return sealedKeys.has(reviewKeyOf(operation, vulnClass)) ? 'covered_by_kernel_reject' : null
+  }
+  const covers = posts.map(coverOf)
+  const open = posts.filter((_, i) => covers[i] === null)
+  const [lead] = open
+  // No post is open, so every cover, the first one included, is a reason.
+  if (lead === undefined) return excluded(first.id, covers[0]!)
+  const subject = { ...operation, sourceLeadRef: lead.id }
   // The posts share one contract: the first class any of them names labels the case.
-  const vulnClass = classOfPost(posts.find(p => p.oracle !== null) ?? first)
-  const settled = settledExclusionOf(source, subject, vulnClass)
-  if (settled !== null) return excluded(first.id, settled)
-  // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
-  const question = reviewedQuestionOf(vulnClass)
-  if (liveEffects.some(o => answersQuestion(o.question, question) && coversOperation(o, subject)))
-    return excluded(first.id, 'covered_by_live_effect')
+  const vulnClass = classOfPost(open.find(p => p.oracle !== null) ?? lead)
   return {
     kind: 'source_review',
     case: {
@@ -479,7 +520,7 @@ function sourceCaseOfPosts(
         operation: isSafeMethod(subject.method) ? 'read' : 'unstated',
       },
       unproved: 'No HTTP exchange was recorded for this claim.',
-      origin: { kind: 'board_lead', area: first.area, claims: posts.map(p => p.text) },
+      origin: { kind: 'board_lead', area: lead.area, claims: open.map(p => p.text) },
     },
   }
 }
@@ -522,14 +563,8 @@ export function selectUnifiedReviewCandidates(
       d.kind === 'source_review' ? [reviewKeyOf(d.case.subject, d.case.vulnClass)] : [],
     ),
   )
-  const board = groupPosts(source.boardLeads).map((posts): ReviewIntake => {
-    const d = sourceCaseOfPosts(source, posts, liveEffects)
-    if (d.kind !== 'source_review') return d
-    // A sealed lead's case carries no claim text: the posts yield only when it covers every class they name.
-    const { subject } = d.case
-    return posts.every(p => sealedKeys.has(reviewKeyOf(subject, classOfPost(p))))
-      ? excluded(posts[0].id, 'covered_by_kernel_reject')
-      : d
-  })
+  const board = groupPosts(source.boardLeads).map(posts =>
+    sourceCaseOfPosts(source, posts, liveEffects, sealedKeys),
+  )
   return [...leads, ...board]
 }

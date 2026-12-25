@@ -31,7 +31,6 @@ const FACADE_VALUE_EXPORTS = [
   'BoundedLineDecoder',
   'DEFAULT_FOREIGN_OWNER_TTL_MS',
   'DEFAULT_MAX_STAGE_BYTES',
-  'DEFAULT_MAX_STAGE_FILES',
   'LinuxWorkerBackend',
   'MAX_WORKER_LINE_BYTES',
   'RepoStagingQuotaExceededError',

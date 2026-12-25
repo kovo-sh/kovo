@@ -476,7 +476,7 @@ export function resolveLabStackServices(params: {
     ?? [{
       name: 'app',
       internalPort: labConfig.internalPort ?? 8080,
-      healthPath: labConfig.healthPath ?? '/health',
+      ...(labConfig.healthPath !== undefined ? { healthPath: labConfig.healthPath } : {}),
       ...(validatedLabImage !== undefined ? { image: validatedLabImage } : {}),
       ...(labConfig.dockerfile !== undefined ? { dockerfile: labConfig.dockerfile } : {}),
       ...(labConfig.startCommand !== undefined ? { startCommand: labConfig.startCommand } : {}),

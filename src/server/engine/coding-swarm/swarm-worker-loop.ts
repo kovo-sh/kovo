@@ -26,8 +26,10 @@
  *     an `AggregateError` of socket resets, ...: `worker.failed_isolated.unexpected`). Either way its report `summary`
  *     names every unwrapped cause (`describeFailure`: `AggregateError.errors[]` + `cause` chains) and the Root is woken;
  *     siblings keep going. A child whose own shell stays dead through replacement containers while the run's other shells
- *     are healthy also retires alone (`worker.failed_isolated.sandbox_dead`). Only a non-isolatable typed provider failure (a request-level status, a hard auth / quota
- *     dead pool: the same provider every session shares) or a dead worker sandbox (`sandbox_unavailable`, or shells
+ *     are healthy also retires alone (`worker.failed_isolated.sandbox_dead`). A `context_overflow` is that child's own
+ *     conversation, never the shared provider: it retires the child alone. Only another non-isolatable typed provider
+ *     failure (a request-level status, a hard auth / quota dead pool: the same provider every session shares) or a
+ *     dead worker sandbox (`sandbox_unavailable`, or shells
  *     dead run-wide: `shell-health.ts`) fails the run closed through `failRun`.
  *   - The run's peak live-agent count (the Root + running children) is recorded as `PEAK_CONCURRENCY_COUNTER`.
  *   - `drain()` awaits live children while the run runs; once the run signal is aborted (deadline timer, stop, failure)
@@ -62,6 +64,7 @@ import type {
 import { assertNever } from './seam-contracts.ts'
 import { sandboxDeadShellOf } from './shell-health.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
+import { isContextLengthRejection } from './swarm-llm-types.ts'
 import {
   isRootConversationId,
   PEAK_CONCURRENCY_COUNTER,
@@ -160,14 +163,17 @@ type ChildFailureDisposition =
 
 /**
  * Typed fields only: a dead run sandbox (never started, or shells dead run-wide: `shell-health.ts`) and any non-isolatable
- * typed provider leaf fail the run; every other child throw is isolated.
+ * typed provider leaf fail the run; every other child throw is isolated. A context overflow says nothing about the shared
+ * provider (only this child's prompt was too long), so it is no provider leaf: a 401 bundled with it still fails the run.
  */
 function childFailureDisposition(err: unknown): ChildFailureDisposition {
   if (workerSandboxStartupFailureOf(err) !== null) return { kind: 'fatal_sandbox' }
   const dead = sandboxDeadShellOf(err)
   if (dead !== null) return { kind: dead.scope === 'run' ? 'fatal_sandbox' : 'isolated_sandbox' }
   const leaves = aggregateLeaves(err)
-  const provider = leaves.filter(l => l instanceof ProviderFailureError)
+  const provider = leaves.filter(
+    l => l instanceof ProviderFailureError && !isContextLengthRejection(l),
+  )
   const statuses = provider.map(isolatableOutageStatus)
   if (statuses.some(s => s === null)) return { kind: 'fatal_provider' }
   const status = statuses[0]

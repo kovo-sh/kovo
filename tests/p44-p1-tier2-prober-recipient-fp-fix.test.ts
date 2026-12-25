@@ -119,7 +119,7 @@ function settle(round: Round): string {
   const reviews = selectUnifiedReviewCandidates(
     {
       leads: leads.map(l => storedLeadOf('run', l)),
-      witnessesOf: () => ({ readable: [snapshot], complete: true }),
+      witnessesOf: () => ({ readable: [{ kisSnapshotId: 'kis', snapshot }], complete: true }),
       observedDenialsOf: () => [],
       effects: WIRE_ONLY,
       secrets: [],

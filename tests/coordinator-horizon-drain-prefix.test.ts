@@ -419,7 +419,6 @@ describe('0-byte Turn-0 repo topology pointer + settlement wire-index frames', (
           },
         ],
         roleDenials: [],
-        priorityHints: { variantLeads: [] },
         repoTree: REPO_TREE,
       }),
     }

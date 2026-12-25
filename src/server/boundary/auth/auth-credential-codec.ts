@@ -13,6 +13,7 @@
  *   bundle so a Set-Cookie overlay never drops the base credential.
  */
 import {
+  admitCustodyCookie,
   custodyHeaderMap,
   defaultCookiePath,
   isTrustworthyCookieOrigin,
@@ -179,8 +180,6 @@ export function sanitizeErrorText(text: string, secrets: readonly string[]): str
 // ---------------------------------------------------------------------------------------------------------------
 // Cookies
 // ---------------------------------------------------------------------------------------------------------------
-
-const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 /** One RFC 6265 §5.2-parsed `Set-Cookie` line (the single codec behind the persona and broker jars). */
 export interface ParsedSetCookie {
@@ -375,12 +374,11 @@ function parseCookieHeader(
     if (eq <= 0) continue
     const name = pair.slice(0, eq).trim()
     const cookieValue = pair.slice(eq + 1).trim()
-    if (!name || !COOKIE_NAME_RE.test(name) || /[\r\n\0;]/.test(cookieValue)) continue
-    if (seen.has(name)) continue
+    if (seen.has(name) || !admitCustodyCookie(name, cookieValue)) continue
     seen.add(name)
     out.push({
-      name: name.slice(0, 256),
-      value: cookieValue.slice(0, 4096),
+      name,
+      value: cookieValue,
       domain: host,
       path: '/',
       httpOnly: true,

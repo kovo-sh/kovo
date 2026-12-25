@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
 import { addAbortListener } from 'node:events'
-import { TARGET_LOG_SPILL_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
+import { TARGET_LOG_READ_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import { spawnDisposable, type DisposableChild } from '../disposable-handles.ts'
 import {
@@ -122,7 +122,7 @@ class TailBytes {
 
 /**
  * Run an admitted engine argv in a process group that is reaped on completion or cancellation. A `logs` read replays an
- * unbounded container stream, so it is kept to `TARGET_LOG_SPILL_MAX_BYTES` and fails closed past it (whole text or
+ * unbounded container stream, so it is kept to `TARGET_LOG_READ_MAX_BYTES` and fails closed past it (whole text or
  * nothing: a cut tail is `runEngineArgvTail`'s typed `truncated`, never a silently clipped string).
  */
 export async function runEngineArgv(
@@ -132,7 +132,7 @@ export async function runEngineArgv(
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
   const logs = assertSandboxRuleArgv(argv, role) === 'logs'
-  const maxBytes = logs ? TARGET_LOG_SPILL_MAX_BYTES : Number.POSITIVE_INFINITY
+  const maxBytes = logs ? TARGET_LOG_READ_MAX_BYTES : Number.POSITIVE_INFINITY
   const out = await runEngineArgvTail(argv, signal, role, env, maxBytes)
   if (out.truncated)
     throw new Error(

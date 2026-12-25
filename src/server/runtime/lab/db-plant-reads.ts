@@ -199,50 +199,6 @@ export function tableScanSpec(
 const fitRows = (rows: SelectedRows, spec: SelectSpec): SelectedRows =>
   rows.map(r => r.slice(0, spec.columns.length))
 
-/** The text-form key range of one table's single key column: every row's key lies in `[lo, hi]` (null: no row). */
-export interface KeyBoundsSpec {
-  readonly table: string
-  readonly column: string
-}
-
-export interface KeyBounds {
-  readonly lo: string | null
-  readonly hi: string | null
-}
-
-/** Batched `KeyBoundsSpec` reads (one aggregate branch per table); results align with `specs`. */
-export type KeyBoundsRead = (
-  specs: readonly KeyBoundsSpec[],
-  signal: AbortSignal,
-) => Promise<KeyBounds[]>
-
-/**
- * The smallest and largest text-form key of each table (`MIN` / `MAX` over every row, so no row sample is capped),
- * packed like `readSelectMany` under both engine ceilings; results align with `specs`.
- */
-export async function readKeyBounds(
-  d: Dialect,
-  specs: readonly KeyBoundsSpec[],
-  query: QueryRows,
-  signal: AbortSignal,
-): Promise<KeyBounds[]> {
-  const out: KeyBounds[] = []
-  const branch = (s: KeyBoundsSpec, q: number, cells: readonly string[]): string => {
-    const key = d.asText(d.ident(s.column))
-    return `SELECT ${q} AS ${d.ident('q')}, MIN(${key}) AS ${cells[0]}, MAX(${key}) AS ${cells[1]} FROM ${d.ident(s.table)}`
-  }
-  const chunks = branchChunks(d, specs, 2, branch)
-  for (const chunk of chunks) {
-    const read = await query(chunk.sql, 'keyBounds', signal)
-    for (const rows of parseTagged(read, chunk.items, 2, 'keyBounds')) {
-      if (rows.length !== 1)
-        throw new DbPlantProtocolError(`keyBounds: ${rows.length} rows for one table`)
-      out.push({ lo: rows[0]![0]!, hi: rows[0]![1]! })
-    }
-  }
-  return out
-}
-
 const UNION = ' UNION ALL '
 const sqlBytes = (sql: string): number => Buffer.byteLength(sql, 'utf8')
 

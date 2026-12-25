@@ -59,7 +59,7 @@ describe('seeded persona email', () => {
     )
   })
 
-  test('whoami readback wins, then declared email, then handle', () => {
+  test('whoami readback wins, then declared email, never the handle', () => {
     const [a, , , d] = entries
     assert.ok(a && d)
     const attested = {
@@ -72,7 +72,7 @@ describe('seeded persona email', () => {
     assert.deepEqual(plantPersonaOf(a, null).identities, ['ana@lab.test'])
     const unauth = { handle: a.handle, kind: 'failed', reason: 'status_401' } as const
     assert.deepEqual(plantPersonaOf(a, unauth).identities, ['ana@lab.test'])
-    assert.deepEqual(plantPersonaOf(d, null).identities, ['cookie_d'])
-    assert.deepEqual(plantPersonaOf(d, { ...unauth, handle: d.handle }).identities, ['cookie_d'])
+    assert.deepEqual(plantPersonaOf(d, null).identities, [])
+    assert.deepEqual(plantPersonaOf(d, { ...unauth, handle: d.handle }).identities, [])
   })
 })

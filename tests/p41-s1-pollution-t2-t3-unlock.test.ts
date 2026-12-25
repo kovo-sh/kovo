@@ -160,8 +160,46 @@ describe('2. a persona authority flip', () => {
     assert.equal(reaches(DOC, read(DOC, 'member_a', { origin: 'http://b.test' })), false)
   })
 
+  test('sibling sub-collections of one parent are distinct resources', () => {
+    for (const [flipped, path] of [
+      ['/api/orgs/1/projects', '/api/orgs/1/invoices'],
+      ['/api/orgs/1/projects', '/api/orgs/1/invoices/2'],
+      ['/api/orgs/1/projects/2', '/api/orgs/1/invoices'],
+      ['/items/1/comments', '/items/1/members'],
+    ] as const)
+      assert.equal(reaches(flipped, read(path)), false, `${flipped} -> ${path}`)
+  })
+
+  test('the same sub-collection, its items and everything under a flipped parent stay reached', () => {
+    for (const [flipped, path] of [
+      ['/api/orgs/1/projects', '/api/orgs/1/projects'],
+      ['/api/orgs/1/projects', '/api/orgs/1/projects/2'],
+      ['/api/orgs/1/projects/2', '/api/orgs/1/projects'],
+      ['/api/orgs/1/projects/2', '/api/orgs/1/projects/9'],
+      ['/api/orgs/1/projects/2', '/api/orgs/1/projects/2/tasks'],
+      ['/api/orgs/1', '/api/orgs/1/invoices'],
+    ] as const)
+      assert.equal(reaches(flipped, read(path)), true, `${flipped} -> ${path}`)
+  })
+
+  test('a root-ID route or the root itself never stands for the whole origin', () => {
+    for (const [flipped, path, reached] of [
+      ['/1/projects', '/1/invoices', false],
+      ['/1/projects', '/', false],
+      ['/', '/1/projects', false],
+      ['/', '/billing', false],
+      ['/', '/', true],
+      ['/1', '/1/projects', true],
+      ['/1/projects', '/1/projects/2', true],
+    ] as const)
+      assert.equal(reaches(flipped, read(path)), reached, `${flipped} -> ${path}`)
+  })
+
   test('through the production snapshot source: only the reached lead carries the flip', () => {
-    const judge = (rows: readonly AuthorityRow[]): KernelInputSnapshotV1 => {
+    const judge = (
+      rows: readonly AuthorityRow[],
+      sealed: KernelInputSnapshotV1 = capsule(),
+    ): KernelInputSnapshotV1 => {
       const lead = { kisSnapshotId: 'kis-1', admitClass: 'premise_gap', evidence: {} }
       const source = leadSnapshotSource({
         runId: 'run-1',
@@ -169,9 +207,7 @@ describe('2. a persona authority flip', () => {
         personas: new Map(),
         storage: {
           findingsRepo: { listRunBrokerOriginRows: () => rows },
-          listKernelInputSnapshots: () => [
-            { id: 'kis-1', snapshotJson: JSON.stringify(capsule()) },
-          ],
+          listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
           createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
         },
       } as unknown as Parameters<typeof leadSnapshotSource>[0])
@@ -183,6 +219,21 @@ describe('2. a persona authority flip', () => {
     assert.equal(statePollutionOf(judge(flipOn(DOC))), PERSONA_AUTHORITY_CHANGED)
     assert.equal(statePollutionOf(judge(flipOn('/api/billing/2'))), null)
     assert.equal(statePollutionOf(judge(flipOn(DOC, 'member_b'))), null)
+    // A lead on one sub-collection keeps its live effect when only a sibling flipped, and loses it when its own did.
+    const invoices = '/api/orgs/1/invoices'
+    const onInvoices = capsule(
+      [],
+      [
+        { ...PROBE, path: invoices },
+        { ...PEER_REFUSED, path: invoices },
+      ],
+    )
+    const sibling = judge(flipOn('/api/orgs/1/projects'), onInvoices)
+    assert.equal(statePollutionOf(sibling), null)
+    assert.equal(settle(sibling), 'live_effect')
+    const own = judge(flipOn(invoices), onInvoices)
+    assert.equal(statePollutionOf(own), PERSONA_AUTHORITY_CHANGED)
+    assert.notEqual(settle(own), 'live_effect')
     const [entry] = intakeOf([judge(flipOn(DOC))])
     const { unproved, brief } = sourceReviewOf(entry)
     const event = `GET ${DOC} answered one persona 403, then 200, across a served write`
@@ -209,7 +260,13 @@ function intakeOf(
   return selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => ({ readable, complete: true }),
+      witnessesOf: () => ({
+        readable: readable.map((snapshot, i) => ({
+          kisSnapshotId: i === 0 ? lead.kisSnapshotId : `kis-${i + 1}`,
+          snapshot,
+        })),
+        complete: true,
+      }),
       observedDenialsOf: () => [],
       effects: WIRE_ONLY,
       secrets: SECRETS,

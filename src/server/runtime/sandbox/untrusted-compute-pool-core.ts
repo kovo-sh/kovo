@@ -3,6 +3,7 @@
  * termination, bounded concurrency and queue depth, and body-size admission control.
  */
 import { randomUUID } from 'node:crypto'
+import { availableParallelism } from 'node:os'
 import { Worker, type ResourceLimits } from 'node:worker_threads'
 import { resolveAppAsset } from '../app-paths.ts'
 import { ComposeParseError } from '../../compose-parse.ts'
@@ -10,7 +11,6 @@ import type { ComputeWorkerTaskError } from '../../core/ports/runtime-discovery.
 import { decodeComputeTaskReply } from './sandbox-reply-codecs.ts'
 import {
   clampInt,
-  DEFAULT_UNTRUSTED_MAX_CONCURRENCY,
   DEFAULT_UNTRUSTED_MAX_PAYLOAD_BYTES,
   DEFAULT_UNTRUSTED_MAX_QUEUE_SIZE,
   DEFAULT_UNTRUSTED_TASK_TIMEOUT_MS,
@@ -41,7 +41,6 @@ interface PendingTask {
 interface PoolWorkerSlot {
   readonly worker: Worker
   busy: boolean
-  tasksCompleted: number
   retired: boolean
 }
 
@@ -127,7 +126,6 @@ export class UntrustedComputePool {
   readonly defaultTimeoutMs: number
   readonly maxPayloadBytes: number
   readonly resourceLimits: ResourceLimits
-  readonly maxTasksPerWorker: number
   private readonly workerEntry: URL | string
   private readonly workerData: unknown
   private readonly slots = new Set<PoolWorkerSlot>()
@@ -136,7 +134,7 @@ export class UntrustedComputePool {
   private closed = false
 
   constructor(options: UntrustedComputePoolOptions = {}) {
-    this.maxConcurrency = clampInt(options.maxConcurrency, DEFAULT_UNTRUSTED_MAX_CONCURRENCY, 1, 16)
+    this.maxConcurrency = clampInt(options.maxConcurrency ?? availableParallelism(), 1, 1, 16)
     this.maxQueueSize = clampInt(options.maxQueueSize, DEFAULT_UNTRUSTED_MAX_QUEUE_SIZE, 1, 1024)
     this.defaultTimeoutMs = clampInt(
       options.defaultTimeoutMs,
@@ -150,7 +148,6 @@ export class UntrustedComputePool {
       1024,
       MAX_UNTRUSTED_PAYLOAD_BYTES_CAP,
     )
-    this.maxTasksPerWorker = clampInt(options.maxTasksPerWorker, 100, 1, 10_000)
     this.workerEntry =
       options.workerEntry ?? resolveAppAsset('src/server/parser-worker-entry.ts', import.meta.url)
     this.workerData = options.workerData
@@ -287,7 +284,6 @@ export class UntrustedComputePool {
     const slot: PoolWorkerSlot = {
       worker,
       busy: true,
-      tasksCompleted: 0,
       retired: false,
     }
     this.attachSlotLifecycle(slot)
@@ -332,13 +328,7 @@ export class UntrustedComputePool {
   }
 
   private releaseOrRetireSlot(slot: PoolWorkerSlot): void {
-    slot.tasksCompleted += 1
-    if (
-      this.closed ||
-      slot.retired ||
-      !this.slots.has(slot) ||
-      slot.tasksCompleted >= this.maxTasksPerWorker
-    ) {
+    if (this.closed || slot.retired || !this.slots.has(slot)) {
       this.retireSlot(slot)
       this.drainQueue()
       return

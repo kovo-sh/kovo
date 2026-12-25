@@ -37,6 +37,17 @@ export const RUNTIME_PROVE_WS_BUDGETS = Object.freeze({
 } as const)
 
 /**
+ * Per-jar custody ceiling (`boundary/transport/broker-jar.ts`): cookies, and CSRF slots per slot class, one session jar
+ * holds. It matches the 256 cookies a persona's browser storage state imports, and bounds the redaction slots a target
+ * minting uniquely named cookies can take. Never silent: expired cookies are pruned first, and each eviction of live
+ * custody emits `broker.session_jar.custody_evicted`.
+ */
+// kovo-cap: physical:BROKER_SESSION_JAR_CUSTODY_BUDGETS (per-jar cookie + CSRF slots; evictions reported)
+export const BROKER_SESSION_JAR_CUSTODY_BUDGETS = Object.freeze({
+  maxEntriesPerJar: 256,
+} as const)
+
+/**
  * Retired jar credential digests (`boundary/transport/broker-retired-credentials.ts`): SHA-256 digests of every jar
  * cookie / CSRF value that left the run's redaction table (superseded, evicted or released), excluded from the
  * redeemed-token channel for the rest of the run. `maxDigestsPerRun` bounds the per-run set; a run that reaches it is

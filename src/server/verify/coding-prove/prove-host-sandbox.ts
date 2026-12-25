@@ -362,10 +362,7 @@ export function openRoundSandbox(
   io.onTargetLogs(core.targetLogs.kind)
   const targetLogs = createProveLogsApi({
     port: core.targetLogs,
-    phase:
-      round === 0
-        ? { kind: 'explore', startedAtMs: openedAtMs, scratch: io.logScratch ?? null }
-        : { kind: 'proof' },
+    phase: round === 0 ? { kind: 'explore', startedAtMs: openedAtMs } : { kind: 'proof' },
     exchangeSpanOf: id => {
       const ex = state.exchanges.find(e => e.exchangeId === id)
       return ex === undefined ? 'unknown' : (exchangeHostSpanOf(ex) ?? 'unstamped')

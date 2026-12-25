@@ -42,9 +42,7 @@ import {
   DbPlantProtocolError,
   existingRoots,
   type JsonRow,
-  type KeyBoundsRead,
   type ReadMany,
-  readKeyBounds,
   readSelectMany,
   rowKey,
   rowsOf,
@@ -476,13 +474,8 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     plant,
     insertOwned: async (reqs, signal) => {
       const graph = state.schema ?? (await introspect(signal))
-      const keyBounds: KeyBoundsRead = (specs, s) => readKeyBounds(d, specs, query, s)
       const ledger = () => [...planted.values()].map(c => c.plaintext)
-      return insertOwnedBatch(
-        { d, graph, read, keyBounds, write, record, planted: ledger },
-        reqs,
-        signal,
-      )
+      return insertOwnedBatch({ d, graph, read, write, record, planted: ledger }, reqs, signal)
     },
     readback,
     lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),

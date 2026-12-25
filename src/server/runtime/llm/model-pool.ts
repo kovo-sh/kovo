@@ -81,22 +81,19 @@ function isCoolingDown(p: Pick<ResolvedModelProfile, 'healthState' | 'cooldownUn
   return p.healthState === 'open' && p.cooldownUntil !== null && p.cooldownUntil > now
 }
 
-/** Healthy, context-fitting profiles in (roleRank, priority) order. Equal tiers rotate by `affinity.tick` (else a process-wide
+/** Healthy profiles in (roleRank, priority) order. Equal tiers rotate by `affinity.tick` (else a process-wide
  *  counter); a pool's warm pinned profile is moved first so a session never bounces back to a recovered higher tier. */
 export function orderProfiles(
   profiles: readonly ResolvedModelProfile[],
-  estimatedTokens: number,
   preferredRole?: RoleAffinity,
   affinity?: PoolAffinityState,
   now = liveHostRuntime.wallNow(),
 ): ResolvedModelProfile[] {
   const sorted = [...profiles].sort((a, b) => compareProfiles(a, b, preferredRole))
-  const fitting = sorted.filter(p => p.contextWindow <= 0 || estimatedTokens <= p.contextWindow * 0.95)
-  const pool = fitting.length ? fitting : sorted
-  const healthy = pool.filter(p => !isCoolingDown(p, now))
+  const healthy = sorted.filter(p => !isCoolingDown(p, now))
   const base = healthy.length
     ? healthy
-    : [...pool].sort((a, b) => (a.cooldownUntil ?? 0) - (b.cooldownUntil ?? 0)).slice(0, 1)
+    : [...sorted].sort((a, b) => (a.cooldownUntil ?? 0) - (b.cooldownUntil ?? 0)).slice(0, 1)
 
   // Round-robin within equal (roleRank, priority) groups; pools pass a per-session tick (balance across sessions, not turns).
   const tick = affinity?.tick ?? liveRoundRobinTick()
@@ -108,7 +105,7 @@ export function orderProfiles(
     for (let k = 0; k < group.length; k++) out.push(group[(k + tick) % group.length])
     i = j
   }
-  // E2-A: the session's warm (last-successful) profile stays first while healthy and fitting, even above a recovered tier.
+  // E2-A: the session's warm (last-successful) profile stays first while healthy, even above a recovered tier.
   const pinned = affinity?.pinnedId ? out.findIndex(p => p.id === affinity.pinnedId) : -1
   return pinned > 0 ? [out[pinned], ...out.filter((_, k) => k !== pinned)] : out
 }
@@ -138,15 +135,23 @@ export class ModelPool {
   }
 
   /** Per-turn ordered candidates: pool-local cooldown overrides applied, sticky pin first, cooling candidates skipped. */
-  candidates(estimatedTokens: number): ResolvedModelProfile[] {
+  candidates(): ResolvedModelProfile[] {
     const effective = this.overrides.size
       ? this.sorted.map(p => { const ov = this.overrides.get(p.id); return ov ? { ...p, ...ov } : p })
       : this.sorted
-    return orderProfiles(effective, estimatedTokens, this.roleAffinity, this.affinity, this.now())
+    return orderProfiles(effective, this.roleAffinity, this.affinity, this.now())
   }
 
-  /** Whether a typed failure may fail over to the next candidate (context overflow never does). */
-  canFailover(failure: Pick<ModelPoolFailure, 'kind'>): boolean {
+  /**
+   * Whether `candidate`'s typed failure may fail over to one of the round's `later` profiles: a context overflow only
+   * to a strictly larger declared window (no other profile can hold the prompt the provider just refused).
+   */
+  canFailover(
+    failure: Pick<ModelPoolFailure, 'kind'>,
+    candidate: ResolvedModelProfile,
+    later: readonly ResolvedModelProfile[],
+  ): boolean {
+    if (failure.kind === 'context_overflow') return later.some(p => p.contextWindow > candidate.contextWindow)
     return failureKindPolicy(failure.kind, this.policy).failover
   }
 

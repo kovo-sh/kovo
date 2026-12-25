@@ -9,7 +9,8 @@
  * whose setup the app refused (non-2xx); one minted into a served
  * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
- *    script tagged `role: 'victimSetup'` (several: the DB row diff, else `unarmed`). With none, a pre-seeded entity anchors on the owner's
+ *    script tagged `role: 'victimSetup'` (several: the DB row diff, else `unarmed`; a 4xx attempt beside one the app did
+ *    not refuse created nothing and is no candidate, 4D-08). With none, a pre-seeded entity anchors on the owner's
  *    earliest tagged pre-probe `beforeRead` (one owner persona, else `unarmed`) ONLY when the bound run log holds the
  *    host seed's own create of the entity the probe addresses (`seededCreateOf`): no attested seed create is
  *    `not_applicable` (the legacy diagnostic stands), several are `unarmed`. The kernel cites the seed create; a
@@ -96,13 +97,17 @@ export async function settleCanarylessCausalWrite(
   mode: CanarylessWriteMode,
 ): Promise<CanarylessWriteSettlement> {
   const minted = state.canaries.some(c => c.kind === 'victimCanary')
-  const setups = state.exchanges.filter(
+  const attempts = state.exchanges.filter(
     e =>
       e.roleTag === 'victimSetup' &&
       e.seq < probe.seq &&
       e.actorPersona !== probe.actorPersona &&
       !isBodilessReadMethod(e.method.toUpperCase()),
   )
+  // 4D-08: only a 4xx is a refusal; a 3xx (PRG) or 5xx attempt may have committed, so it still counts as a setup. A round
+  // whose every attempt was refused keeps them all, so it stays a named setup miss and never anchors on a seeded entity.
+  const unrefused = attempts.filter(e => e.status < 400 || e.status >= 500)
+  const setups = unrefused.length > 0 ? unrefused : attempts
   const unarmed = (reason: string): CanarylessWriteSettlement =>
     unarmedSettlement(core, state, probe, pathTemplate, reason)
   // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable

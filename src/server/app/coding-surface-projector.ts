@@ -6,35 +6,28 @@
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
  *   wire-templates.json `METHOD /path` templates (host-captured);
  *   role-denials.json   live role-denial pairs from the host's authoritative ledger;
- *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads;
  *   repo-files.txt /    (any mode + repo) `$0` universal repo topology digest (`discovery/repo-topology.ts`): every
  *   repo-tree.md        non-binary text file (code + executable templates / schemas / specs) and a byte-budgeted
  *                       directory x extension histogram; the SAME walk + writer the live execution seam mounts
  *                       (`buildSurfaceTopology` / `writeSurfaceTopologyDocs`);
  *   openapi-routes.jsonl (any mode + repo) advisory declared-spec (OpenAPI / Swagger) routes read from that ONE walk's
- *                       file list — leads for the agent, never coverage obligations;
- *   source-modules.json (accelerated + repo) Layer 2: `$0` framework-independent path-sorted source-module list, so a
- *                       custom router / unsupported framework (zero declared routes) never yields an empty white-box
- *                       surface.
+ *                       file list — leads for the agent, never coverage obligations.
  *
  * The projector owns no transport and no role classifier: role-denial pairs come from the host ledger. Projection is
  * advisory (never a verdict); any I/O failure throws. Every path string is query-stripped and redacted against persona
  * secret values.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   operationProtocolOpId,
   wireTemplateIdentity,
 } from '../core/coverage/obligation-priority.ts'
-import { indexSourceModules } from '../core/coverage/source-map-frontier.ts'
-import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
   RuntimeSurfaceRoleDenial,
   RuntimeSurfaceTemplateSource,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
-import { buildRepoSourceIndex } from '../discovery/repo-walk.ts'
 import type { RepoTopologyTelemetry } from '../discovery/repo-topology.ts'
 import {
   buildSurfaceTopology,
@@ -43,7 +36,6 @@ import {
   type SurfaceTopology,
 } from '../engine/coding-swarm/seam-surface.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
-import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
 export type SurfaceMode = 'minimal' | 'accelerated'
@@ -69,8 +61,6 @@ export interface ProjectCodingSurfaceInput {
   readonly capturedWireTemplates: readonly RuntimeWireTemplate[]
   /** Authoritative live role-denial pairs from the host ledger. */
   readonly readRoleDenials: () => readonly RuntimeSurfaceRoleDenial[]
-  /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
-  readonly variantLeadsPath?: string
 }
 
 /** Advisory `openapi-routes.jsonl` outcome (`null` for black-box scans). */
@@ -88,20 +78,6 @@ export interface RouteIrProjection {
   readonly unresolvedPathRefs: number
 }
 
-/** Layer 2 projection outcome: framework-independent source-module frontier (`null` unless accelerated + repo). */
-export interface SourceModulesProjection {
-  readonly modules: number
-  readonly languages: Readonly<Record<string, number>>
-  readonly truncated: boolean
-  readonly oversizeSkipped: number
-}
-
-/** `ghsa-variant-leads.json` projection outcome (`null` when no leads file is configured). */
-export interface VariantLeadsProjection {
-  readonly leads: number
-  readonly unpatchedLeads: number
-}
-
 export interface ProjectCodingSurfaceResult {
   readonly dir: string
   readonly filesWritten: string[]
@@ -109,9 +85,7 @@ export interface ProjectCodingSurfaceResult {
   readonly roleDenialPairs: number
   readonly mode: SurfaceMode
   readonly blackbox: boolean
-  readonly variantLeads: VariantLeadsProjection | null
   readonly routeIr: RouteIrProjection | null
-  readonly sourceModules: SourceModulesProjection | null
   /** `$0` repo topology digest telemetry (`null` for black-box scans). */
   readonly repoTopology: RepoTopologyTelemetry | null
 }
@@ -181,24 +155,12 @@ export async function projectCodingSurface(
     writeFileSync(join(input.outDir, name), `${JSON.stringify(doc, null, 2)}\n`)
     filesWritten.push(name)
   }
-  // Priority docs carry repo paths / git identifiers: redact them structurally (never serialized JSON syntax).
-  const writeRedacted = (name: string, doc: unknown): void =>
-    write(name, redactJsonValue(doc, secrets))
-
   // ONE repo walk (unreadable root throws): topology docs + advisory declared-spec routes from its file list.
   const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir)
   if (topology) {
     writeSurfaceTopologyDocs(topology, input.outDir, row => redactJsonValue(row, secrets))
     filesWritten.push(...SURFACE_TOPOLOGY_DOCS)
   }
-  const sourceModules =
-    input.mode === 'accelerated' && input.repoDir !== null
-      ? projectSourceModules(input.repoDir, writeRedacted)
-      : null
-  const variantLeads = projectVariantLeads(
-    input.variantLeadsPath ?? defaultRuntimeEnv().env.KOVO_VARIANT_LEADS_PATH ?? '',
-    writeRedacted,
-  )
 
   write('target.json', {
     schema: SURFACE_SCHEMA,
@@ -208,7 +170,6 @@ export async function projectCodingSurface(
     mode: input.mode,
     blackbox,
     repoMounted: !blackbox,
-    priorityHints: { ghsaVariantLeads: variantLeads?.leads ?? null },
   })
   write('personas.json', {
     schema: SURFACE_SCHEMA,
@@ -245,14 +206,10 @@ export async function projectCodingSurface(
     roleDenialPairs: denials.length,
     mode: input.mode,
     blackbox,
-    variantLeads,
     routeIr: topology === null ? null : routeIrProjection(topology),
-    sourceModules,
     repoTopology: topology?.digest.telemetry ?? null,
   }
 }
-
-// ---- white-box layers (advisory declared-spec routes, framework-independent source modules) ----------------------
 
 function routeIrProjection(t: SurfaceTopology): RouteIrProjection {
   const ir = t.openapiRoutes
@@ -264,119 +221,4 @@ function routeIrProjection(t: SurfaceTopology): RouteIrProjection {
     parseFailures: ir.diagnostics.parseFailures,
     unresolvedPathRefs: ir.diagnostics.unresolvedPathRefs,
   }
-}
-
-/** Layer 2 (`source-modules.json`): the shared bounded source walker; every ceiling hit is carried in the doc. */
-function projectSourceModules(
-  repoDir: string,
-  write: (name: string, doc: unknown) => void,
-): SourceModulesProjection {
-  const index = indexSourceModules(repoDir, buildRepoSourceIndex)
-  write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
-  return {
-    modules: index.modules.length,
-    languages: index.languages,
-    truncated: index.truncated,
-    oversizeSkipped: index.oversizeSkipped,
-  }
-}
-
-// ---- priority hints (pre-computed advisory variant leads) -------------------------------------------------------
-
-const VARIANT_LEADS_SCHEMA = 'kovo-ghsa-variant-leads/v1'
-const L = 'ghsa-variant-leads.json'
-
-function nullableStr(row: Record<string, unknown>, key: string): string | null {
-  return row[key] === null || row[key] === undefined ? null : str(row, key, L)
-}
-
-function repoRelative(row: Record<string, unknown>, key: string): string {
-  const v = str(row, key, L)
-  if (v === '' || isAbsolute(v) || v.split(/[\\/]/).includes('..')) {
-    throw new Error(`coding surface: ${L} row '${key}' must be a repo-relative path`)
-  }
-  return v
-}
-
-function finite(row: Record<string, unknown>, key: string): number {
-  const v = row[key]
-  if (typeof v !== 'number' || !Number.isFinite(v)) {
-    throw new Error(`coding surface: ${L} row '${key}' must be a finite number`)
-  }
-  return v
-}
-
-/**
- * Validates a configured `ghsa-variant-leads.json` and writes its secret-free lead summary (structured fields only;
- * free-text hints and advisory summaries are dropped). A configured file that is missing, oversize (registered
- * white-box `maxTotalBytes`), or malformed throws: a misconfigured leads handoff never degrades silently.
- */
-function projectVariantLeads(
-  path: string,
-  write: (name: string, doc: unknown) => void,
-): VariantLeadsProjection | null {
-  if (path === '') return null
-  if (!existsSync(path) || !statSync(path).isFile()) {
-    throw new Error(`coding surface: configured ${L} is not a readable file`)
-  }
-  const maxBytes = resolveDataAccessObligationScanBudgets().maxTotalBytes
-  if (statSync(path).size > maxBytes) {
-    throw new Error(
-      `coding surface: configured ${L} exceeds the registered ${maxBytes}-byte ceiling`,
-    )
-  }
-  const doc: unknown = JSON.parse(readFileSync(path, 'utf8'))
-  if (
-    !doc ||
-    typeof doc !== 'object' ||
-    (doc as { schema?: unknown }).schema !== VARIANT_LEADS_SCHEMA
-  ) {
-    throw new Error(`coding surface: ${L} is not a ${VARIANT_LEADS_SCHEMA} document`)
-  }
-  const leads = rows(doc as Record<string, unknown>, 'leads', L).map(r => ({
-    sibling: repoRelative(r, 'sibling'),
-    patchedFile: repoRelative(r, 'patched_file'),
-    status: str(r, 'status', L),
-    score: finite(r, 'score'),
-    advisoryId: nullableStr(r, 'advisory_id'),
-    severity: nullableStr(r, 'severity'),
-    fixCommit: nullableStr(r, 'fix_commit'),
-    siblingLayer: nullableStr(r, 'sibling_layer'),
-    sharedImports: strList(r, 'shared_imports', L),
-    sharedHelpers: strList(r, 'shared_helpers', L),
-    missingFixTokens: strList(r, 'missing_fix_tokens', L),
-  }))
-  const unpatchedLeads = leads.filter(l => l.status === 'unpatched').length
-  write(L, {
-    schema: VARIANT_LEADS_SCHEMA,
-    advisory: true,
-    summary: { leads: leads.length, unpatchedLeads },
-    leads,
-  })
-  return { leads: leads.length, unpatchedLeads }
-}
-
-// ---- projected-doc row validation -------------------------------------------------------------------------------
-
-function rows(doc: Record<string, unknown>, key: string, name: string): Record<string, unknown>[] {
-  const list = doc[key]
-  if (!Array.isArray(list) || list.some(r => !r || typeof r !== 'object')) {
-    throw new Error(`coding surface: ${name} '${key}' must be an array of objects`)
-  }
-  return list as Record<string, unknown>[]
-}
-
-function str(row: Record<string, unknown>, key: string, name: string): string {
-  const v = row[key]
-  if (typeof v !== 'string')
-    throw new Error(`coding surface: ${name} row '${key}' must be a string`)
-  return v
-}
-
-function strList(row: Record<string, unknown>, key: string, name: string): string[] {
-  const v = row[key]
-  if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) {
-    throw new Error(`coding surface: ${name} row '${key}' must be an array of strings`)
-  }
-  return v as string[]
 }

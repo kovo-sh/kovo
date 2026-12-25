@@ -62,7 +62,7 @@ function okSse(text: string): string {
   return events.map(ev => `data: ${JSON.stringify(ev)}\n\n`).join('')
 }
 
-type Reply = { status: number; retryAfter?: string } | 'ok'
+type Reply = { status: number; retryAfter?: string; code?: string } | 'ok'
 
 /**
  * Scripted fake upstream: `plan[profileId]` is a queue of replies consumed per request (falls back
@@ -82,7 +82,8 @@ function harness(profiles: readonly ResolvedModelProfile[], extra: Partial<Provi
     }
     const headers: Record<string, string> = { 'content-type': 'application/json' }
     if (reply.retryAfter !== undefined) headers['retry-after'] = reply.retryAfter
-    return new Response(JSON.stringify({ error: { message: `scripted status ${reply.status}` } }), { status: reply.status, headers })
+    const error = { message: `scripted status ${reply.status}`, code: reply.code }
+    return new Response(JSON.stringify({ error }), { status: reply.status, headers })
   }
   const failures: Array<{ id: string; hard: boolean }> = []
   const { models, model } = providerPool(profiles, 'eff-provider-affinity', {
@@ -144,20 +145,21 @@ describe('E2-A sticky per-session provider affinity', () => {
     const primaryRecovered = makeProfile('ord-primary', 18611, 300, { healthState: 'half_open', cooldownUntil: now - 1_000 })
     const secondary = makeProfile('ord-secondary', 18612, 100)
     const affinity: PoolAffinityState = { tick: 0, pinnedId: 'ord-secondary' }
-    assert.deepEqual(orderProfiles([primaryRecovered, secondary], 1000, undefined, affinity).map(p => p.id), ['ord-secondary', 'ord-primary'])
-    assert.deepEqual(orderProfiles([primaryRecovered, secondary], 1000, undefined, { tick: 0, pinnedId: null }).map(p => p.id), ['ord-primary', 'ord-secondary'])
+    assert.deepEqual(orderProfiles([primaryRecovered, secondary], undefined, affinity).map(p => p.id), ['ord-secondary', 'ord-primary'])
+    const unpinned = orderProfiles([primaryRecovered, secondary], undefined, { tick: 0, pinnedId: null })
+    assert.deepEqual(unpinned.map(p => p.id), ['ord-primary', 'ord-secondary'])
 
     const pinnedCooling = makeProfile('ord-secondary', 18612, 100, { healthState: 'open', cooldownUntil: now + 60_000 })
-    assert.deepEqual(orderProfiles([primaryRecovered, pinnedCooling], 1000, undefined, affinity).map(p => p.id), ['ord-primary'])
+    assert.deepEqual(orderProfiles([primaryRecovered, pinnedCooling], undefined, affinity).map(p => p.id), ['ord-primary'])
 
     const x = makeProfile('ord-x', 18613, 100)
     const y = makeProfile('ord-y', 18614, 100)
     const fixedTick: PoolAffinityState = { tick: 7, pinnedId: null }
-    const first = orderProfiles([x, y], 1000, undefined, fixedTick).map(p => p.id)
+    const first = orderProfiles([x, y], undefined, fixedTick).map(p => p.id)
     for (let i = 0; i < 5; i++) {
-      assert.deepEqual(orderProfiles([x, y], 1000, undefined, fixedTick).map(p => p.id), first, 'a session tick never rotates per call')
+      assert.deepEqual(orderProfiles([x, y], undefined, fixedTick).map(p => p.id), first, 'a session tick never rotates per call')
     }
-    assert.notDeepEqual(orderProfiles([x, y], 1000, undefined, { tick: 8, pinnedId: null }).map(p => p.id), first)
+    assert.notDeepEqual(orderProfiles([x, y], undefined, { tick: 8, pinnedId: null }).map(p => p.id), first)
   })
 })
 
@@ -275,5 +277,28 @@ describe('E2-A sustained 429/5xx failover without stalling', () => {
     await assert.rejects(s.turn('t2'))
     checkPerfBudget({ file: import.meta.filename, name: 'abort-warm-retry', ms: Date.now() - started, budgetMs: 2_000 })
     assert.deepEqual(s.hits.slice(1), ['as-warm'], 'no further attempts after abort')
+  })
+})
+
+describe('context overflow fails over by the declared window, never by a local token estimate', () => {
+  const OVERFLOW: Reply = { status: 400, code: 'context_length_exceeded' }
+
+  test('only a strictly larger window is dialed, and the overflow is no health failure', async () => {
+    const small = makeProfile('ctx-small', 18701, 300, { contextWindow: 64_000 })
+    const peer = makeProfile('ctx-peer', 18702, 200, { contextWindow: 64_000 })
+    const large = makeProfile('ctx-large', 18703, 100, { contextWindow: 200_000 })
+    const h = harness([small, peer, large])
+    h.plan.set('ctx-small', [OVERFLOW])
+    assert.deepEqual(await h.turnHits('t1'), ['ctx-small', 'ctx-large'])
+    assert.deepEqual(h.failures, [])
+  })
+
+  test('clean twin: with no larger window the overflow surfaces at once', async () => {
+    const a = makeProfile('ctx-a', 18711, 300)
+    const b = makeProfile('ctx-b', 18712, 200)
+    const h = harness([a, b])
+    h.plan.set('ctx-a', [OVERFLOW])
+    assert.equal((await h.turn('t1')).stopReason, 'error')
+    assert.deepEqual(h.hits, ['ctx-a'])
   })
 })

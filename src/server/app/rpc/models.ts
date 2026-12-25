@@ -1,11 +1,6 @@
 /** RPC handlers for the model-profile failover pool (`src/actions.ts` model server functions). */
 import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
-import {
-  DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS,
-  type CodeAuditorBackendSettings,
-  type CodeAuditorBackendState,
-} from '../../../shared/code-auditor-settings.ts'
 import type {
   modelSaveInput,
   providerRemoveInput,
@@ -25,11 +20,6 @@ import {
   rotateProviderKeyCheckingKey,
   saveProviderCheckingKey,
 } from '../../runtime/llm/provider-key-check.ts'
-import { writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
-import {
-  CODE_AUDITOR_BACKEND_SETTING,
-  readCodeAuditorBackendSetting,
-} from '../../engine/code-auditor-backend.ts'
 import * as tables from '../../storage/schema.ts'
 import { recordModelConfiguredTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import type { Store } from '../../store.ts'
@@ -136,28 +126,6 @@ function setModelProfilePriorities({ store, execution }: ActionContext, data: { 
   return result
 }
 
-// --- Dual-Role Code Auditor backend (Settings → Code Auditor backend) ---
-
-/** The stored backend; an unreadable / stale value surfaces as an error instead of silently becoming the default. */
-function readCodeAuditorBackend(storage: Store): CodeAuditorBackendSettings {
-  const read = readCodeAuditorBackendSetting(storage)
-  if (read.status === 'absent') return DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS
-  if (read.status === 'invalid') throw new Error('The saved Code Auditor backend is invalid. Choose a backend and save again.')
-  return read.settings
-}
-
-function codeAuditorBackendState({ store }: Pick<ActionContext, 'store'>): CodeAuditorBackendState {
-  return { settings: readCodeAuditorBackend(store()) }
-}
-
-function saveCodeAuditorBackend({ store }: ActionContext, data: CodeAuditorBackendSettings): CodeAuditorBackendState {
-  if (data.kind === 'profile' && !listModelProfiles(store()).some(profile => profile.id === data.profileId)) {
-    throw new Error('That model profile no longer exists. Reload settings and pick another profile.')
-  }
-  writeStoreSetting(store(), CODE_AUDITOR_BACKEND_SETTING, JSON.stringify(data))
-  return codeAuditorBackendState({ store })
-}
-
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const modelsRpc = Object.freeze({
   listModels,
@@ -170,6 +138,4 @@ export const modelsRpc = Object.freeze({
   saveProvider,
   rotateProviderKey,
   removeProvider,
-  codeAuditorBackendState,
-  saveCodeAuditorBackend,
 })

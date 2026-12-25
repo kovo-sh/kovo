@@ -14,6 +14,7 @@ import {
   writeBrowserSessionCredentialFile,
 } from '../custody/vault.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
+import { readContextStorageState } from './context-storage-state.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -285,7 +286,7 @@ export async function refreshBrowserSessionWith(
       },
     })
 
-    const rawFreshState = await context.storageState()
+    const rawFreshState = await readContextStorageState(context)
     throwIfRefreshAborted(signal, 'while reading storage state')
     // A post-liveness same-document history update on the verified origin + pathname (an SDK stripping handshake
     // query params via `replaceState`) keeps the verified document; any new document or route change refuses.

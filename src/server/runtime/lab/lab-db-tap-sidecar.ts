@@ -420,7 +420,6 @@ export async function startLabDbTap(
     await docker(args, input.signal, 'relay')
     await waitForContainerPort(docker, containerName, input.port, {
       kind: null,
-      timeoutMs: 8_000,
       signal: input.signal,
     })
   } catch (err) {

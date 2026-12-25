@@ -183,7 +183,7 @@ describe('AUDIT20 PR3 runtime: composite-key rows are captured, uncovered tables
 
   it('the whole-scope read keys composite-key rows and names the keyless table', async () => {
     const { plant, signal, graph } = await labPlant()
-    const out = await captureDbScopeSnapshot(plant, graph, signal, 'sealed')
+    const out = await captureDbScopeSnapshot(plant, graph, signal)
     assert.equal(out.capture.kind, 'complete', JSON.stringify(out.capture))
     if (out.capture.kind !== 'complete') throw new Error('unreachable')
     assert.ok(out.tables.includes('memberships'), 'a composite-key table is in scope')

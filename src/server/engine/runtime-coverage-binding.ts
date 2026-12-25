@@ -3,7 +3,7 @@
  * (`coding-swarm/seam-runtime-bridge.ts`): ONE wiring of the ledger.
  *
  * Owns the run's `HostCoverageLedger` and feeds it passively from the host ports — no engine ceremony:
- *   - seeds   projected `source-modules.json` (white-box) and every projected wire template, REST and multiplexed
+ *   - seeds   every projected wire template, REST and multiplexed
  *             (`#<protocol>:<opId>`), after every `projectSurface`, or a prior `exportSnapshot()` for `--resume-run`. The
  *             advisory declared-spec `openapi-routes.jsonl` is never seeded: no exchange shows the target serves a spec
  *             row, so an undeployed one would stay owed forever;
@@ -14,8 +14,7 @@
  * Oracle families seeded per surface come from structural facts only (RFC 9110 method safety, guard-chain presence),
  * canonicalised through the prove oracle route table.
  */
-import { readFileSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { posix } from 'node:path'
 import type { CoverageLedgerSnapshot, CoverageSummary } from '../core/coverage/coverage-summary.ts'
 import {
   HostCoverageLedger,
@@ -85,16 +84,15 @@ export interface SandboxPortOf<R extends RuntimeSandboxExecResult> extends Runti
 export interface RuntimeCoverageBinding {
   readonly port: HostedRuntimeCoveragePort
   /**
-   * Seed the ledger from the projected `/surface/` static layers plus the read-back snapshot's wire
-   * templates (`null` = the projection is unreadable: fail closed); returns the projection unchanged.
+   * Seed the ledger from the read-back `/surface/` snapshot's wire templates (`null` = the projection is unreadable: fail closed); returns the projection unchanged.
    */
-  seedFromProjection<R extends CoverageProjectionSeed>(
+  seedFromProjection<R>(
     result: R,
     snapshot: { readonly templates: readonly CoverageWireSeed[] } | null,
   ): R
   /**
    * Seed white-box source modules (`indexSourceModules`) as uninspected modules; idempotent per repo-relative
-   * path, so the live bridge's boot seed and a later `/surface/` projection seed never double-count.
+   * path (the live bridge seeds them at bind time).
    */
   seedSourceModules(modules: readonly SourceModule[]): void
   /** C39-E3: mine one observed response for discovery edges. */
@@ -131,36 +129,8 @@ const structuralFamilies: HostCoverageLedgerPorts['oracleFamiliesFor'] = surface
   ...(surface.guarded ? [ROLE_GUARD] : []),
 ]
 
-// ---- projected static-layer docs (fail closed on malformed rows) ------------------------------------------------
-
-/** Structural slice of the app layer's `/surface/` projection result the ledger seeds from (engine may not import app). */
-export interface CoverageProjectionSeed {
-  /** The projected `/surface/` directory. */
-  readonly dir: string
-  readonly sourceModules: object | null
-}
-
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
-function field<T>(row: unknown, key: string, ok: (v: unknown) => v is T, doc: string): T {
-  const v = isRecord(row) ? row[key] : undefined
-  if (!ok(v)) throw new Error(`coverage seed: ${doc} row has a malformed '${key}'`)
-  return v
-}
-const isStr = (v: unknown): v is string => typeof v === 'string'
-
-function surfaceRows(dir: string, name: string, key: string): readonly unknown[] {
-  const doc: unknown = JSON.parse(readFileSync(join(dir, name), 'utf8'))
-  if (!isRecord(doc) || !Array.isArray(doc[key]))
-    throw new Error(`coverage seed: ${name} has no '${key}' array`)
-  return doc[key]
-}
-
-const moduleSeed = (m: unknown): SourceModule => ({
-  rel: field(m, 'rel', isStr, 'source-modules.json'),
-  ext: field(m, 'ext', isStr, 'source-modules.json'),
-})
-
 /**
  * Ledger path of a wire template: concrete ids collapse through the canonical normalizer and a canonical protocol opId
  * attaches exactly as an attempt signature keys the live exchange (`withOperationSuffix`), so a prove settles on the
@@ -320,8 +290,6 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     port,
     seedSourceModules,
     seedFromProjection(result, snapshot) {
-      if (result.sourceModules !== null)
-        seedSourceModules(surfaceRows(result.dir, 'source-modules.json', 'modules').map(moduleSeed))
       if (snapshot === null)
         throw new Error('coverage seed: projected /surface/ snapshot is unreadable')
       bump('coverage.seeded.wire_templates', seedWireTemplates(snapshot.templates))

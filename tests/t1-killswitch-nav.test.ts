@@ -501,7 +501,7 @@ test('Instant Navigation: createRun returns in < 200ms while slow async discover
   assert.equal(isSubdomainDiscoveryPendingFromEvents(errEvents), false)
 })
 
-test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), keeps default-editable & live discovery banner', () => {
+test('Scope Review consent.tsx: pre-selects live subdomains, keeps default-editable & live discovery banner', () => {
   const consentSrc = readConsentSources()
   assert.match(consentSrc, /Discovering subdomains \(CT logs \+ DNS\)/, 'consent.tsx must render live discovery banner')
   assert.match(consentSrc, /useState\(!discovery\)/, 'ConsentView must default to editable state on phase === review')
@@ -579,8 +579,8 @@ test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), kee
   assert.equal(isSubdomainDiscoveryActive('investigation', true, []), false)
 
   // 2. Subdomain pre-selection: subdomain_discovery & phase0_ct_discovery MUST NOT be excluded by !a.dnsSource,
-  // while bulk DNS zone imports & third-party CNAMEs stay unchecked, and Top-30 signal ranking prioritizes
-  // seeds + unique-shape subdomains over repeated preview-sprawl hosts (structural, no prefix vocabulary).
+  // while bulk DNS zone imports & third-party CNAMEs stay unchecked, and every eligible host is
+  // pre-selected (no count cap).
   const manyCandidates = [
     { id: 'seed', origin: 'https://acme.example', source: 'Project seed', thirdParty: false, dnsSource: null },
     { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS import', thirdParty: false, dnsSource: { zone: 'acme.example' } },
@@ -609,7 +609,7 @@ test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), kee
       rankingDeps,
     ).recommendedScopeAssetIds
   const picked = defaultScopeAssetIds(pendingRun, rankFor(['https://acme.example']))
-  assert.equal(picked.length, 30, 'auto-selected hosts must cap at Top 30')
+  assert.equal(picked.length, 34, 'every first-party discovered host is pre-selected')
   assert.ok(picked.includes('seed'), 'seed must be pre-selected')
   assert.ok(picked.includes('api'), 'high-value subdomain_discovery host must be pre-selected')
   assert.ok(picked.includes('auth'), 'high-value phase0_ct_discovery host must be pre-selected')

@@ -29,7 +29,7 @@ import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostic
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
 import type { LaunchedLabService, StartLabTargetParams } from './lab-runner-types.ts'
 import {
-  LAB_HEALTH_PATH_CANDIDATES,
+  LAB_HEALTH_PATH_DEFAULT,
   discoverLabHttpEndpoint,
   readImageExposedTcpPorts,
 } from './oss-onboarder.ts'
@@ -121,7 +121,7 @@ export async function parseLabCompose(
 
 /**
  * Pre-seed image-agnostic endpoint discovery: configured port/path win, otherwise the `PORT` env default + image
- * `EXPOSE` ports x the path set.
+ * `EXPOSE` ports at the root.
  */
 export async function proveLabRuntime(
   docker: DockerRunner,
@@ -142,7 +142,7 @@ export async function proveLabRuntime(
       : { ports: [], inspectFailed: false }
   const endpoint = await discoverLabHttpEndpoint({
     ports: [...new Set([input.portCandidate, ...exposed.ports])],
-    paths: input.explicitHealthPath ? [input.explicitHealthPath] : LAB_HEALTH_PATH_CANDIDATES,
+    healthPath: input.explicitHealthPath || LAB_HEALTH_PATH_DEFAULT,
     retarget: port => writeLabProxyTarget(input.proxyDir, input.primary.containerName, port),
     probe: (path, timeoutMs, startedAtMs) =>
       waitForHealthCheck(input.origin, path, timeoutMs, startedAtMs, params.signal),

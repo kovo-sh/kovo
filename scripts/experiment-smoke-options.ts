@@ -206,7 +206,6 @@ export interface SmokeOptions {
   repoDir: string | null
   surfaceMode: SurfaceMode
   surfaceDir: string | null
-  variantLeadsPath: string | null
   /** Per-cell coverage ledger snapshot dir: resumed from when present, rewritten after a non-aborted run. */
   coverageDir: string | null
   /** Optional name/model/endpoint narrowing of the `--data-dir` priority pool; `null` = full enabled pool. */
@@ -232,7 +231,6 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     repoDir: null,
     surfaceMode: 'minimal',
     surfaceDir: null,
-    variantLeadsPath: null,
     coverageDir: null,
     profileFilter: null,
   }
@@ -265,7 +263,6 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     else if (a === '--data-dir') opts.dataDir = resolve(value(i++, a))
     else if (a === '--repo-dir') opts.repoDir = resolve(value(i++, a))
     else if (a === '--surface-dir') opts.surfaceDir = resolve(value(i++, a))
-    else if (a === '--variant-leads') opts.variantLeadsPath = resolve(value(i++, a))
     else if (a === '--coverage-dir') opts.coverageDir = resolve(value(i++, a))
     else if (a === '--profile-filter') opts.profileFilter = value(i++, a)
     else if (a === '--surface-mode') {
