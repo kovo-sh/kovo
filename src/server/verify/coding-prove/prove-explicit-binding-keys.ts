@@ -99,3 +99,33 @@ export const isOwnKey = <K extends string>(rec: Readonly<Record<K, true>>, k: un
 /** Script slot tags an exchange cannot silently trade for another slot (the `control` list stays rebindable). */
 export const isExclusiveTag = (t: string): boolean =>
   isOwnKey(SINGLE_SLOT_KEYS, t) || (t !== CONTROL_SLOT && [...ARRAY_SLOTS.values()].includes(t))
+
+/**
+ * The one slot pair that names the SAME owner write twice: the generic `victimSetup` custody tag (what `setup` resolves
+ * to) and the `plant` arm it refines. `plant` is what the settlement reads, so it wins in either order.
+ */
+const SETUP_REFINEMENT = { generic: 'victimSetup', refined: 'plant' } as const
+
+/** The slot an exchange holding `held` keeps once `slot` restates it, or `null` when the two are separate requests. */
+export function restatedSlotOf(held: string, slot: string): string | null {
+  const { generic, refined } = SETUP_REFINEMENT
+  const restates =
+    (held === generic && slot === refined) || (held === refined && slot === generic)
+  return restates ? refined : null
+}
+
+/**
+ * Why `held` and `slot` never share an exchange: the one oracle whose mode orders both, spelled as its host order
+ * (`''` when no oracle, or more than one, names the pair).
+ */
+export function slotOrderHint(held: string, slot: string): string {
+  const { generic, refined } = SETUP_REFINEMENT
+  const pair = [held, slot].map(s => (s === generic ? refined : s))
+  const orders = ORACLE_SPEC_REGISTRY.flatMap(spec => {
+    const mode = spec.modes.find(m =>
+      pair.every(s => m.chronologyGroups.some(g => g.includes(s))),
+    )
+    return mode === undefined ? [] : [mode.chronologyGroups.map(g => g.join(' ')).join(' > ')]
+  })
+  return orders.length === 1 ? ` (host order: ${orders[0]})` : ''
+}
