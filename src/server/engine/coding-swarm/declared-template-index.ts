@@ -7,9 +7,9 @@
  * matches `/users/{id}`), so a match here only joins and annotates; it NEVER retires a template from `unprobedRoutes`.
  * Delete once the runtime's own router table can be introspected.
  */
-import { isPlaceholderSegment } from '../../core/coverage/obligation-priority.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
+import { isPlaceholderSegment } from '../../core/url/route-template.ts'
 
 /** Declared write ops (`METHOD /template`) by `METHOD <segment count>`, and which paths the spec itself declares. */
 export interface DeclaredTemplateIndex {

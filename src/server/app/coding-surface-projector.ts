@@ -84,6 +84,8 @@ export interface RouteIrProjection {
   readonly truncations: number
   /** Spec-marked documents that did not parse (never a silent drop). */
   readonly parseFailures: number
+  /** `$ref`s of those documents that resolved to nothing (operations or parameters may be missing). */
+  readonly unresolvedPathRefs: number
 }
 
 /** Layer 2 projection outcome: framework-independent source-module frontier (`null` unless accelerated + repo). */
@@ -260,6 +262,7 @@ function routeIrProjection(t: SurfaceTopology): RouteIrProjection {
     routeFiles: new Set(ir.records.map(r => r.sourceFile)).size,
     truncations: ir.truncated.length,
     parseFailures: ir.diagnostics.parseFailures,
+    unresolvedPathRefs: ir.diagnostics.unresolvedPathRefs,
   }
 }
 

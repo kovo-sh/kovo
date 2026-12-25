@@ -10,7 +10,7 @@
 import type { BodyParamLocation } from '../../core/http/body-media-location.ts'
 import {
   type DeclaredSpecParam,
-  declaredSpecDocumentOperations,
+  readDeclaredSpecDocument,
   isOpenApiDocument,
 } from '../graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
@@ -111,6 +111,16 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
   const byKey = new Map<string, RouteGuardIRRecord>()
   let dropped = 0
   let parseFailures = 0
+  let unresolvedPathRefs = 0
+  // Documents reached through a relative-file `$ref`, parsed once (`null`: refused, unreadable or unparseable).
+  const referenced = new Map<string, unknown>()
+  const load = (path: string): unknown => {
+    if (!referenced.has(path)) {
+      const text = input.readReferenced(path)
+      referenced.set(path, text === null ? null : parseJsonOrYaml(text))
+    }
+    return referenced.get(path)
+  }
   for (const file of input.files) {
     if (signal?.aborted)
       throw signal.reason ?? new DOMException('declared spec routes aborted', 'AbortError')
@@ -119,7 +129,9 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
       parseFailures++
       continue
     }
-    for (const op of declaredSpecDocumentOperations(doc)) {
+    const read = readDeclaredSpecDocument(doc, { kind: 'repo_file', path: file.path, load })
+    unresolvedPathRefs += read.unresolvedPathRefs
+    for (const op of read.operations) {
       const pathTemplate = routeTemplateOf(op.routePath)
       const opKey = `http:${op.method} ${pathTemplate}`
       const line = keyLine(file.content, op.rawPath)
@@ -157,7 +169,7 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
     records,
     filesScanned: input.files.length,
     truncated,
-    diagnostics: { parseFailures },
+    diagnostics: { parseFailures, unresolvedPathRefs },
     coverage: input.coverage,
   }
 }

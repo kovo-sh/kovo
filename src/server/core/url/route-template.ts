@@ -82,9 +82,11 @@ function nextParamName(segment: string): string | undefined {
   return isParamName(name) ? name : undefined
 }
 
-/** Text between a one-character `open` / `close` delimiter pair spanning the whole segment, else `undefined`. */
+/** Text between an `open` / `close` delimiter pair spanning the whole segment, else `undefined`. */
 function enclosed(segment: string, open: string, close: string): string | undefined {
-  return segment.length >= 2 && segment.startsWith(open) && segment.endsWith(close) ? segment.slice(1, -1) : undefined
+  return segment.length >= open.length + close.length && segment.startsWith(open) && segment.endsWith(close)
+    ? segment.slice(open.length, -close.length)
+    : undefined
 }
 
 /** True when every `}` in `text` closes an earlier `{` and every `{` is closed (`[0-9]{4}`, not `x}-{y`). */
@@ -248,6 +250,30 @@ function frameworkParamName(segment: string): string | undefined {
  */
 export function placeholderName(segment: string): string | undefined {
   return expressParamName(segment) ?? frameworkParamName(segment)
+}
+
+/** `open` ... `close` spanning the segment around a non-empty name that never contains `close`. */
+function isDelimitedParam(segment: string, open: string, close: string): boolean {
+  const inner = enclosed(segment, open, close)
+  return inner !== undefined && inner.length >= 1 && !inner.includes(close)
+}
+
+/**
+ * THE placeholder predicate of one template segment in any syntax, percent-encoded or not: Express `:id` / `:id(\d+)`,
+ * Next.js `[id]` / `[...slug]` / `[[...slug]]`, OpenAPI `{id}` / `{id:constraint}`, Django `<int:id>`, and the
+ * catch-all wildcards `*` / `*rest`. A concrete id is never a placeholder.
+ */
+export function isPlaceholderSegment(segment: string): boolean {
+  const decoded = decodeSegmentSafe(segment)
+  return (
+    decoded.startsWith('*') ||
+    (decoded.startsWith(':') && decoded.length > 1) ||
+    placeholderName(decoded) !== undefined ||
+    isDelimitedParam(decoded, '{', '}') ||
+    isDelimitedParam(decoded, '<', '>') ||
+    isDelimitedParam(decoded, '[', ']') ||
+    isDelimitedParam(decoded, '[[', ']]')
+  )
 }
 
 /** Length of a leading RFC 3986 `scheme://` (`scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`), else `0`. */
