@@ -8,6 +8,8 @@
  * The scoped settlement reads the live denial ledger minus every principal with an open grant epoch
  * (`epochFilteredRoleWitnesses`): a stale pre-grant denial never pairs against an unrestored grantee.
  */
+import type { ProveRoleWitnessPort } from '../../prove-host-ports.ts'
+import { roundRoleWitnessesOf } from '../../prove-fork-round-ledger.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import { isRoleDenialWitness } from '../../../inline/live-dynamic-role-premises-helpers.ts'
 import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
@@ -43,8 +45,12 @@ const SLOT_GAP = 'missing_exchange'
  * The epoch-filtered live ROLE denial witnesses on the probe's origin + tenant (tenant-global dominance / counter-cell
  * input): a `visibility_not_found` witness (per-user ownership 404) never orders the pair.
  */
-export function liveWitnessesOf(core: ProveHostCore, probe: RecordedProveExchange) {
-  const port = epochFilteredRoleWitnesses(core)
+export function liveWitnessesOf(
+  core: ProveHostCore,
+  probe: RecordedProveExchange,
+  roleWitnesses: ProveRoleWitnessPort,
+) {
+  const port = epochFilteredRoleWitnesses(core, roleWitnesses)
   if (port.kind !== 'bound' || !probe.actorTenant) return []
   return port
     .witnesses({ origin: probe.origin, tenant: probe.actorTenant })
@@ -92,7 +98,11 @@ export async function settleResourceScopedRound(
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
     mutationMarker: state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext,
-    tenantGlobalWitnesses: liveWitnessesOf(core, probe),
+    tenantGlobalWitnesses: liveWitnessesOf(
+      core,
+      probe,
+      roundRoleWitnessesOf(state.fork, core.roleWitnesses),
+    ),
     selfTokensOf: (p: string) => [personaInfoOf(core, p).id],
     // Read (and counted) once: the live judgment reuses the window its expected verdict was planned on.
     quiesce: (window: readonly RecordedProveExchange[]) =>

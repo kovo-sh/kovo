@@ -237,7 +237,7 @@ const exploreOnForkScript = (opts: { readonly share: boolean; readonly guest: bo
   });
 `
 
-/** Proof round on the canonical target: owner creates `X` (same PK), outsider reads it (optionally with the link). */
+/** Proof round on its own fork of the same `S_0`: owner creates `X` (same PK), outsider reads it (optionally with the link). */
 const proofOf = (shareQuery: string) => ({
   oracle: 'tenancy_canary',
   mode: 'read',
@@ -282,12 +282,18 @@ async function exploreOnFork(
   return value
 }
 
-/** The proof round reused the fork's primary key on the live target (the HF-1 collision is real, not simulated). */
+/** The proof round reused the explore fork's primary key on its own fork (the HF-1 collision is real, not simulated). */
 function assertPkCollision(r: ReturnType<typeof run>): void {
   assert.ok(
-    r.universes.get('live')?.notes.has(String(FIRST_NOTE_ID)),
-    'proof minted the same PK X live',
+    r.sent.some(
+      h =>
+        h.hopCustody === 'isolated_prove' &&
+        h.universe !== 'live' &&
+        h.path === `/api/v1/accounts/1/notes/${FIRST_NOTE_ID}`,
+    ),
+    'the proof minted the same PK X on its own fork',
   )
+  assert.equal(r.universes.get('live')?.notes.size, 0, 'the live target saw no proof write')
 }
 
 describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across kovo.fork() universes', () => {
@@ -362,14 +368,13 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     })
     assert.equal(plain.ok, true, JSON.stringify(plain.error))
     await r.prover.runProofScript(proofOf(''))
-    const forkHops = r.sent.filter(h => h.universe !== 'live')
-    assert.equal(forkHops.length, 3)
     assert.ok(
-      forkHops.every(h => h.hopCustody === 'isolated_fork_explore'),
-      JSON.stringify(forkHops),
+      r.sent.every(h => h.universe !== 'live'),
+      JSON.stringify(r.sent),
     )
-    assert.deepEqual(r.forks.disposed, r.forks.checkedOut, 'every explore fork was disposed')
-    const proofHops = r.sent.filter(h => h.universe === 'live')
+    assert.equal(r.sent.filter(h => h.hopCustody === 'isolated_fork_explore').length, 3)
+    assert.deepEqual(r.forks.disposed, r.forks.checkedOut, 'every fork was disposed')
+    const proofHops = r.sent.slice(3)
     assert.ok(
       proofHops.length >= 3 && proofHops.every(h => h.hopCustody === 'isolated_prove'),
       JSON.stringify(proofHops),

@@ -25,6 +25,7 @@
  * The host never judges a status, a body or a leaf: the kernel seals the ledger, mints every arm and decides. Each
  * producer miss is a typed `unarmed` reason.
  */
+import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../../kernel/causal/entity-binding.ts'
@@ -268,7 +269,7 @@ async function bindOrThrow(
     return { boundary: await crossTenantBoundary(core, state, probe, victim), disclosure }
   const tenant = personaInfoOf(core, viewer).tenant
   const order = settlementPersonaOrder({
-    roleWitnesses: core.roleWitnesses,
+    roleWitnesses: roundRoleWitnessesOf(state.fork, core.roleWitnesses),
     personaInfoOf: p => personaInfoOf(core, p),
   })
   const cite = { dimension: 'intra_tenant_role', probe: probe.exchangeId } as const

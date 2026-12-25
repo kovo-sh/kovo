@@ -178,13 +178,29 @@ export interface LiveRoleDenialWitness {
   readonly traceBody: string
 }
 
+/** The ledger a hop of `universe` feeds: the canonical one, or its own fork's (`null`: no round opened that one). */
+export function roleDenialLedgerOf(
+  sink: LiveRoleDenialSink,
+  universe: EgressUniverse,
+): LiveRoleDenialLedger | null {
+  switch (universe.kind) {
+    case 'canonical':
+      return sink.ledger
+    case 'fork':
+      return sink.ledger.forks.ledgerOf(universe.forkId)
+    default:
+      return assertNever(universe)
+  }
+}
+
 /**
  * C62: feed one fact-logged exchange to the live role-denial ledger.
  *
  * C2-W0 M1 (E1): the ledger is CANONICAL-universe custody. A prove-host fork-dial hop (`kovo.fork`) reached a lab fork
  * whose grants and denials never happened on the live target, yet its exchange records the canonical origin: it never
- * enters any ledger plane (pairs, liveness windows, identities, soft candidates, veto transcript), so a fork-made
- * refusal or grant never becomes a live RBAC premise. Each excluded hop counts `rbac.live_denial_ledger.fork_excluded`.
+ * enters any canonical ledger plane (pairs, liveness windows, identities, soft candidates, veto transcript), so a
+ * fork-made refusal or grant never becomes a live RBAC premise. Each excluded hop counts
+ * `rbac.live_denial_ledger.fork_excluded`; it feeds only its own fork's ledger, when the proof round on it opened one.
  */
 export function recordLiveRoleDenialWitness(
   sink: LiveRoleDenialSink,
@@ -192,16 +208,9 @@ export function recordLiveRoleDenialWitness(
   trace: { count(counter: SeamCounter): void },
   w: LiveRoleDenialWitness,
 ): void {
-  switch (universe.kind) {
-    case 'fork':
-      return trace.count('rbac.live_denial_ledger.fork_excluded')
-    case 'canonical':
-      break
-    default:
-      return assertNever(universe)
-  }
+  if (universe.kind === 'fork') trace.count('rbac.live_denial_ledger.fork_excluded')
   const { res, sent, actorPersona } = w
-  sink.ledger.recordExchange({
+  roleDenialLedgerOf(sink, universe)?.recordExchange({
     factLogSeq: w.factLogSeq,
     exchangeId: w.exchangeId,
     origin: res.origin,

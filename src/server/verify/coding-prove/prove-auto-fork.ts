@@ -1,0 +1,254 @@
+/**
+ * Proof-round auto-fork (`layer: verify`): every proof round of a forkable lab runs its whole HTTP wire on ONE fresh fork
+ * of `S_0`, so concurrent proofs never see each other's writes. The round's first canonical-origin hop, or an explicit
+ * `kovo.fork(fn)`, whichever comes first, checks the fork out; both reach the same one, so `kovo.fork` is idempotent.
+ * The fork serves the round's DB brackets (`roundDbUniverseOf` = `probe_fork`), role denials (`roundRoleWitnessesOf`) and
+ * settlement, and is disposed when the round drains (`releaseRoundFork`).
+ *
+ * A round stays on the live target only when the fork cannot carry it:
+ *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
+ *     unsettled reading such as a server no container holds): the live-write seal still guards such a round;
+ *   - a plane no fork dial reroutes (`kovo.browser`, `kovo.ws`, `kovo.crossSite`, `user.loginAs`) ran first, the first
+ *     hop left the target origin, or an FS sentinel listing already read the live drop dir. RESIDUAL DEBT: the browser
+ *     planes leave this list once the scoped browser honors a fork dial.
+ * Such a plane used AFTER the auto-fork refuses (one round never observes two universes) and marks the round
+ * {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
+ * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
+ *
+ * Fail closed: a checkout that fails on a target that forked before, or is attested forkable, is `fork_unavailable`,
+ * never a live hop, and an explicit `kovo.fork` never falls back to the live target.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import { checkoutFork, FORK_COUNTER, targetProvenForkable } from './prove-fork-checkout.ts'
+import type { ForkCheckout } from './prove-fork-checkout.ts'
+import { enterForkSentinels } from './prove-fork-sentinel.ts'
+import {
+  CANONICAL_FORK_PLAN,
+  forkHopDialOf,
+  type ForkHopDial,
+  type RoundForkLedger,
+} from './prove-fork-round-ledger.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import type { ProveForkRoleWitnesses, ProveForkUniverse } from './prove-host-ports.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+
+export const KOVO_FORK_USAGE =
+  'await kovo.fork(async () => { ... }) -> the callback result (its hops run on a fresh fork of the booted target)'
+
+const PROVE_FORK_USAGE =
+  'user.fetch(...) in a proof round on a forkable lab dials one disposable fork of the booted target'
+
+export const FORK_OFF_TARGET_HOP =
+  'fork_scope_unsupported — a fork universe serves only the canonical target origin: no hop to another origin inside it'
+const FORK_AFTER_FIRST_HOP =
+  'fork_scope_unsupported — enter the fork before the round sends its first request'
+const FORK_RELEASED = 'fork_unavailable — the round already released its fork universe'
+
+export const forkMisuse = (
+  entry: string,
+  problem: string,
+  usage: string,
+  code = 'sandbox_api_misuse',
+): ProveSandboxApiMisuseError => new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
+
+type AutoForkCore = Pick<
+  ProveHostCore,
+  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'
+>
+type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock'>
+
+/** Whether the round's auto-fork checkout started and no universe was installed from it yet. */
+export const autoForkPending = ({ explore, universe }: RoundForkLedger): boolean =>
+  universe.kind === 'uncommitted' &&
+  explore.kind === 'fork_on_first_hop' &&
+  explore.checkout !== null
+
+/** Pin a round that has not forked to the live target: none of its later hops checks a fork out. */
+export function pinCanonicalRound(ledger: RoundForkLedger): void {
+  if (ledger.explore.kind === 'fork_on_first_hop') ledger.explore = CANONICAL_FORK_PLAN
+}
+
+/** Note that a plane only the live target serves was refused because the host (not the script) forked the round. */
+export function demandCanonical(ledger: RoundForkLedger): void {
+  const { universe } = ledger
+  const hostForked =
+    autoForkPending(ledger) ||
+    ((universe.kind === 'prove_auto_fork' || universe.kind === 'fork_settling') &&
+      universe.entry === 'auto')
+  if (hostForked) ledger.canonicalDemanded = true
+}
+
+function refuseOffTarget(ledger: RoundForkLedger): never {
+  demandCanonical(ledger)
+  throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+}
+
+const unavailable = (entry: string, problem: string, usage: string) =>
+  forkMisuse(entry, problem, usage, 'fork_unavailable')
+
+/** The round's one checkout, started at most once: concurrent first hops and `kovo.fork` entries share it. */
+function roundCheckout(core: AutoForkCore, state: AutoForkRound): Promise<ForkCheckout> {
+  const { explore } = state.fork
+  if (explore.kind === 'fork_on_first_hop' && explore.checkout !== null) return explore.checkout
+  const checkout = checkoutFork(core, state)
+  state.fork.explore = { kind: 'fork_on_first_hop', checkout }
+  return checkout
+}
+
+/** The fork's own role-denial ledger, opened before a hop dials it. */
+function openForkRoles(
+  { forkRoleWitnesses: port }: Pick<ProveHostCore, 'forkRoleWitnesses'>,
+  forkId: string,
+): ProveForkRoleWitnesses {
+  switch (port.kind) {
+    case 'bound':
+      return port.open(forkId)
+    case 'unavailable':
+      return { witnesses: port, close: () => undefined }
+    default:
+      return assertNever(port, 'ProveForkRoleWitnessPort')
+  }
+}
+
+/** Commit the uncommitted round to `fork`. */
+function installProveFork(
+  core: AutoForkCore,
+  ledger: RoundForkLedger,
+  fork: ProveForkUniverse,
+  entry: 'auto' | 'explicit',
+): ForkHopDial {
+  const dial = forkHopDialOf('probe', fork, core.targetOrigin)
+  enterForkSentinels(ledger.sentinels, fork)
+  ledger.universe = {
+    kind: 'prove_auto_fork',
+    entry,
+    fork,
+    dial,
+    roles: openForkRoles(core, fork.forkId),
+  }
+  core.onCounter?.(`${FORK_COUNTER}.checked_out`)
+  if (entry === 'auto') core.onCounter?.(`${FORK_COUNTER}.prove_auto_checked_out`)
+  return dial
+}
+
+/** The fork dial the round is already committed to, if any (`null`: `roundHopDialOf` decides). */
+function committedDialOf(ledger: RoundForkLedger, onTarget: boolean): ForkHopDial | null {
+  const { universe } = ledger
+  switch (universe.kind) {
+    case 'prove_auto_fork':
+    case 'fork_settling':
+      return onTarget ? universe.dial : refuseOffTarget(ledger)
+    case 'uncommitted':
+    case 'live':
+    case 'fork_scope':
+    case 'twins_live':
+    case 'explore_fork':
+    case 'fork_spent':
+      return null
+    default:
+      return assertNever(universe, 'RoundUniverseState')
+  }
+}
+
+/**
+ * The fork dial of a proof-round hop to `origin`, checking the round's fork out on its first canonical-origin hop
+ * (module doc). `null`: the round has no auto-fork for this hop, so `roundHopDialOf` resolves it off the ledger.
+ */
+export async function proveAutoForkDialOf(
+  core: AutoForkCore,
+  state: AutoForkRound,
+  origin: string,
+): Promise<ForkHopDial | null> {
+  const ledger = state.fork
+  const onTarget = origin === new URL(core.targetOrigin).origin
+  if (ledger.universe.kind !== 'uncommitted') return committedDialOf(ledger, onTarget)
+  switch (ledger.explore.kind) {
+    case 'shared_recon_readonly':
+      return null
+    case 'fork_released':
+      throw unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
+    case 'fork_on_first_hop':
+      break
+    default:
+      return assertNever(ledger.explore, 'ExploreForkState')
+  }
+  if (!autoForkPending(ledger)) {
+    // The round already observed the live universe, or its first hop goes where no fork is served.
+    const listedLive = ledger.sentinels.planted.some(tree => tree.snapshots.length > 0)
+    if (!onTarget || listedLive) {
+      pinCanonicalRound(ledger)
+      return null
+    }
+  } else if (!onTarget) refuseOffTarget(ledger)
+  const out = await roundCheckout(core, state)
+  const failsClosed =
+    out.kind !== 'forked' &&
+    (effectiveRoundSignal(state.signal).aborted || (await targetProvenForkable(core, state)))
+  // Re-read: a concurrent hop or `kovo.fork` entry may have committed the round, or its end released it, meanwhile.
+  const now: RoundForkLedger = state.fork
+  if (now.explore.kind === 'fork_released')
+    throw unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
+  if (now.universe.kind !== 'uncommitted') return committedDialOf(now, onTarget)
+  if (out.kind === 'forked') return installProveFork(core, now, out.fork, 'auto')
+  core.onCounter?.(`${FORK_COUNTER}.unavailable`)
+  if (failsClosed)
+    throw unavailable('user.fetch', `fork_unavailable — ${out.reason}`, PROVE_FORK_USAGE)
+  if (now.explore.kind === 'fork_on_first_hop') {
+    // Concurrent first hops share one checkout: the hop that pins the round names the (redacted) cause once.
+    core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_fallback`)
+    if (out.kind === 'failed')
+      console.warn(`[coding-prove] proof round runs live, no fork was ever proven: ${out.reason}`)
+    pinCanonicalRound(now)
+  }
+  return null
+}
+
+/**
+ * An explicit `kovo.fork(fn)` of a proof round: `run` on the round's one fork, checking it out when no hop has yet.
+ * Nested and repeated calls reach the same fork, and hops after the callback stay on it.
+ */
+export async function runInProveFork(
+  core: AutoForkCore,
+  state: AutoForkRound & Pick<RoundState, 'exchanges'>,
+  run: () => Promise<unknown>,
+): Promise<unknown> {
+  const ledger = state.fork
+  if (ledger.universe.kind === 'uncommitted' && state.exchanges.length === 0) {
+    if (ledger.explore.kind === 'fork_released')
+      throw unavailable('kovo.fork', FORK_RELEASED, KOVO_FORK_USAGE)
+    const out = await roundCheckout(core, state)
+    const now: RoundForkLedger = state.fork
+    if (now.explore.kind === 'fork_released')
+      throw unavailable('kovo.fork', FORK_RELEASED, KOVO_FORK_USAGE)
+    if (out.kind !== 'forked') {
+      // The script asked for isolation: no later hop of a round that caught this refusal reaches the live target.
+      if (now.universe.kind === 'uncommitted') now.universe = { kind: 'fork_spent' }
+      core.onCounter?.(`${FORK_COUNTER}.unavailable`)
+      throw unavailable('kovo.fork', `fork_unavailable — ${out.reason}`, KOVO_FORK_USAGE)
+    }
+    if (now.universe.kind === 'uncommitted') installProveFork(core, now, out.fork, 'explicit')
+  }
+  const { universe } = state.fork
+  switch (universe.kind) {
+    case 'prove_auto_fork':
+    case 'fork_settling':
+      state.fork.universe = { ...universe, entry: 'explicit' }
+      return run()
+    case 'fork_scope':
+    case 'twins_live':
+    case 'fork_spent':
+      throw forkMisuse(
+        'kovo.fork',
+        'fork_nested — the round already entered its one fork scope',
+        KOVO_FORK_USAGE,
+      )
+    case 'uncommitted':
+    case 'live':
+    case 'explore_fork':
+      throw forkMisuse('kovo.fork', FORK_AFTER_FIRST_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+    default:
+      return assertNever(universe, 'RoundUniverseState')
+  }
+}

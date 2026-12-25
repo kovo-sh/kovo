@@ -14,6 +14,7 @@
  *    row as the request's `plantedRow` (`plantedSmallDomainRowOf`), judged by the kernel's `host_planted` custody.
  * Every producer miss is an explicit `unarmed` reason (counted by the caller); only the kernel settles a verdict.
  */
+import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { CitedBodyKeyAddressControl } from '../../kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
@@ -349,7 +350,13 @@ async function armSmallDomainTransition(
   claim: CausalDeltaClaim,
 ): Promise<CausalTenancyDelta> {
   const docs = { baseline: docOf(claim.baseline), readback: docOf(claim.readback) }
-  const planned = planSmallDomainTransition(core, state.exchanges, claim, docOf)
+  const roleWitnesses = roundRoleWitnessesOf(state.fork, core.roleWitnesses)
+  const planned = planSmallDomainTransition(
+    { ...core, roleWitnesses },
+    state.exchanges,
+    claim,
+    docOf,
+  )
   if (planned.kind !== 'planned') return planned
   const { plan } = planned
   const cross = plan.custody.kind === 'cross_tenant'

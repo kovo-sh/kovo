@@ -137,6 +137,20 @@ export type ProveRoleWitnessPort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
+/** One proof round's role witnesses on its own fork; `close` drops them with the fork. */
+export interface ProveForkRoleWitnesses {
+  readonly witnesses: ProveRoleWitnessPort
+  readonly close: () => void
+}
+
+/**
+ * The role-denial ledger of a proof round's own fork, opened before the round's first hop there. Denials of the live
+ * target or of another fork are never credited to such a round; `unavailable`: it settles on its declared premise only.
+ */
+export type ProveForkRoleWitnessPort =
+  | { readonly kind: 'bound'; readonly open: (forkId: string) => ProveForkRoleWitnesses }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 /**
  * No live role-denial ledger backs this host: an RBAC round settles only on its declared (persisted) role premise, and
  * without one the kernel's premise gap stays inconclusive (`premise_gap`), never a refutation.

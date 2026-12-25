@@ -19,7 +19,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import {
   assertCanonicalUniverse,
   livePageDialOf,
-  releaseExploreFork,
+  releaseRoundFork,
   runInFork,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
@@ -160,7 +160,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       /fork_scope_unsupported — enter the fork before/,
     )
 
-    await releaseExploreFork(h.state, h.core)
+    await releaseRoundFork(h.state, h.core)
     assert.deepEqual(activeDialOf(h.state.fork), { kind: 'canonical' })
     assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
     assert.throws(() => livePageDialOf(h.state), /fork_scope_unsupported/)

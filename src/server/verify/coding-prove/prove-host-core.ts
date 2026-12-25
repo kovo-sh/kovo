@@ -49,6 +49,7 @@ import type {
   ProveEvidenceBinding,
   ProveFsSentinelPort,
   ProveOobCustodyPort,
+  ProveForkRoleWitnessPort,
   ProveRoleWitnessPort,
   ProveSessionEnd,
   ProveSessionEndingRoundPort,
@@ -160,6 +161,8 @@ export interface CodingProveHostOptions {
   readonly evidence: ProveEvidenceBinding
   /** The run's live role-denial ledger (`unavailable` => RBAC rounds settle on declared premises only). */
   readonly getRoleDenialWitnesses: ProveRoleWitnessPort
+  /** The role-denial ledger of a proof round's own fork (`prove-auto-fork.ts` opens it). */
+  readonly forkRoleWitnesses: ProveForkRoleWitnessPort
   /** The run's bound confirmation kernel (never a silently minted private instance). */
   readonly kernel: BoundKernel
   /** The round / settlement clocks' runtime: the one the `originQuiesce` barrier stamps its hold deadlines on. */
@@ -249,7 +252,9 @@ export interface ProveHostCore {
    */
   readonly hostPersonaSessions: HostPersonaSessions
   readonly evidence: ProveEvidenceBinding
+  /** The live target's role witnesses; a round reads its own universe's (`roundRoleWitnessesOf`). */
   readonly roleWitnesses: ProveRoleWitnessPort
+  readonly forkRoleWitnesses: ProveForkRoleWitnessPort
   readonly kernel: BoundKernel
   /** The registry-derived dialect catalog (`DEFAULT_PROVE_DIALECTS_CATALOG`). */
   readonly catalog: ProveDialectsCatalog
@@ -340,6 +345,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     hostPersonaSessions,
     evidence: opts.evidence,
     roleWitnesses: opts.getRoleDenialWitnesses,
+    forkRoleWitnesses: opts.forkRoleWitnesses,
     // C96 SC-4: tenancy evaluations inside a round's settlement phase feed its quiet-window dry check.
     kernel: tappedSettlementKernel(opts.kernel),
     catalog: DEFAULT_PROVE_DIALECTS_CATALOG,

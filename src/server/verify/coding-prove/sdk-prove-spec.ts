@@ -31,7 +31,7 @@ export const PROVE_MEMBER: SdkMemberSpec = {
     '`setup` state, and reads the raced record around both (or your `observe`). To race on lab copies pass',
     "`twins: 'race' | 'race_mutual' | 'prerequisite'` with thunks only; the host re-runs them on one fresh target copy",
     'per twin (the `kovo.sync` burst twin first, then its serial twins) and stamps every settlement role itself.',
-    'The script runs twice (fresh mints, live target, no reset in between): create the records it probes in the script.',
+    'The script runs twice (fresh mints; a fresh target copy each, or the live target with no reset): create the records it probes in the script.',
   ],
   optional: false,
 }

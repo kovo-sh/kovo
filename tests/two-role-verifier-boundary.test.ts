@@ -321,7 +321,9 @@ describe('(d) clean twins leave zero rows on every tier', () => {
 
   it('CE3: a write the database shows changed nothing is vetoed, whatever its 200 says', async t => {
     const fx = await startTwoRoleFixture(t, 'clean')
-    const run = await openTwoRoleRun(t, host, fx)
+    // The no-op is read off the live target, which a plain proof reaches only on a run that binds no fork universe.
+    const forkUniverse = { kind: 'unavailable', reason: 'test_no_lab_fork' } as const
+    const run = await openTwoRoleRun(t, host, { ...fx, forkUniverse })
     const out = await run.prove('write', unarmedWriteScript('POST', ARCHIVE))
     assert.equal(out.confirmed, false)
     const [sealed] = run.capsules()

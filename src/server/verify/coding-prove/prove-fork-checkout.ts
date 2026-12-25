@@ -129,6 +129,27 @@ export async function targetIsForkable(
 }
 
 /**
+ * Whether the run's target is PROVEN able to fork: it served a fork, or its attestation says `forkable`. The converse of
+ * {@link targetIsForkable}: an unsettled or failed reading proves nothing, so it answers `false`.
+ */
+export async function targetProvenForkable(
+  core: ForkCheckoutCore,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+): Promise<boolean> {
+  if (hasServedFork(core)) return true
+  const universe = core.forkUniverse
+  if (universe.kind !== 'bound') return false
+  const signal = effectiveRoundSignal(state.signal)
+  try {
+    const reading = await heldForForkWait(core, state, () => universe.port.forkability(signal))
+    return reading.kind === 'attested' && reading.value.kind === 'forkable'
+  } catch {
+    core.onCounter?.(`${FORK_COUNTER}.forkability_unread`)
+    return false
+  }
+}
+
+/**
  * Whether a refusal may pass on its own, so a second checkout can answer differently. A standing topology fact or a
  * disposed run answers the same every time.
  */

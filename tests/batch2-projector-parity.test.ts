@@ -31,6 +31,7 @@ import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-e
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   boundKernelSnapshotTestPort,
@@ -347,6 +348,7 @@ async function settleRecorded(
     ...{ canaries: [{ handle: HANDLE, kind: 'victimCanary', plaintext: CANARY }], oobMints: [] },
     ...{ exchanges, seq: 100, notes: new Map(), proveCalls: [] },
     bindings: newProveRoundBindings(args),
+    fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   const result = await settleRound(core, state, { ...input, script: '' }, new Set())
   const dispatched = 'coding_prove.route_settlement.dispatched.'
