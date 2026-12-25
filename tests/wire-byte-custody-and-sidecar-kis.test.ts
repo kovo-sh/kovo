@@ -11,6 +11,9 @@
  *   (each byte value as ONE SHA-256 `blob` body: canonical base64) and replays byte-identically; a tampered or
  *   non-canonical blob refuses the whole capsule. Broker / archival / kernel-leaf pins:
  *   `wire-byte-custody-archival-and-leaves.test.ts`.
+ * - G7: one exchange sanitizer over every capsule arm: a cross-tenant request's run-wide exchanges, a causal arm's binary
+ *   custody and short credential fields of text bodies persist no secret, and the sanitized capsule replays its verdict.
+ * - G8: a repeated query name (`?tag=a&tag=b`) keeps its exchange, every copy and its object identity on read.
  */
 import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
@@ -30,12 +33,29 @@ import {
   witnessedExchangeError,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
-import { sanitizeKisBinaryCustody } from '../src/server/verify/replay/kis-binary-custody.ts'
+import {
+  redactKeepingCanaries,
+  sanitizeKisBinaryCustody,
+} from '../src/server/verify/replay/kis-wire-fidelity.ts'
+import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
+import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import {
+  namesProbedObject,
+  pathAndQueryOf,
+  priorRunExchangesOf,
+  probedObjectServedAnonymously,
+} from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import { toOracleExchange } from '../src/server/verify/replay/kernel-input-snapshot-hydrator.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { createHash } from 'node:crypto'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../src/server/run-safety-budgets.ts'
 import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 import {
+  captureCausalProofSnapshot,
   type KernelInputSnapshotV1,
   type KisStoreLike,
   readKernelInputSnapshot,
@@ -43,6 +63,7 @@ import {
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { tarOf, zipOf } from './fixtures/archive-fixtures.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -165,7 +186,7 @@ const SECRET_ROW = Buffer.from('{"password":"hunter2hunter2"}\n')
 const CLEAN_ROW = Buffer.from('id,name\n1,widget\n'.repeat(8))
 const WITHHELD = { responseBodyBase64: '', responseBodyTruncated: true }
 
-describe('KIS binary custody sanitization (kis-binary-custody.ts)', () => {
+describe('KIS binary custody sanitization (kis-wire-fidelity.ts)', () => {
   it('keeps clean bytes and clean archives byte-identical (CRCs intact)', () => {
     const clean = zipOf([
       { name: 'a.csv', data: CLEAN_ROW, deflate: true },
@@ -335,5 +356,253 @@ describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
     const kept = sanitizeKernelInputSnapshot(binaryCapsule(RAW)).facts[0] as unknown as BinaryFact
     assert.equal(kept.responseBinary.bodyBase64, RAW.toString('base64'))
     assert.ok(Buffer.from(kept.responseJson.rawBytes).equals(RAW))
+  })
+})
+
+const CROSS = 'https://app-a.example.test'
+const ITEM = '/api/items/it-1'
+const key = (k: string): CodecPath => [{ kind: 'key', key: k }]
+type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
+type Step = readonly [id: string, raw: Raw]
+const LIVE_TOKEN = 'live-tok-999-opaque-credential'
+const bearer = (token: string) => ({ authorization: `Bearer ${token}`, origin: CROSS })
+const ROW = { id: 'it-1', tenant_id: 'org-b', archived: false }
+const answer = (status: number, body: unknown) => ({
+  status,
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: JSON.stringify(body),
+})
+const ownerRead = (archived: boolean): Raw => ({
+  method: 'GET',
+  pathAndQuery: ITEM,
+  requestHeaders: bearer('owner-session-credential'),
+  actorPersona: 'owner',
+  ...answer(200, { ...ROW, archived }),
+})
+const archive = (who: string | null, status: number): Raw => ({
+  method: 'PATCH',
+  pathAndQuery: ITEM,
+  requestHeaders: {
+    ...(who === null ? { origin: CROSS } : bearer(who === 'prober' ? LIVE_TOKEN : who)),
+    'content-type': 'application/json',
+  },
+  requestBody: '{"archived":true}',
+  actorPersona: who,
+  ...answer(status, status === 200 ? { ...ROW, archived: true } : { error: 'denied' }),
+})
+const create = (over: Partial<Raw> = {}): Raw => ({
+  method: 'POST',
+  pathAndQuery: '/api/items',
+  requestHeaders: { ...bearer('owner-session-credential'), 'content-type': 'application/json' },
+  requestBody: '{"title":"quarterly"}',
+  actorPersona: 'owner',
+  ...answer(201, ROW),
+  ...over,
+})
+
+/** A cross-tenant `small_domain_transition` round with `prior` run-wide exchanges sealed beside it. */
+function crossTenantRequest(prior: readonly Step[], first: Raw = create()): CausalProofRequest {
+  const steps: readonly Step[] = [
+    ['create', first],
+    ['before', ownerRead(false)],
+    ['anon', archive(null, 401)],
+    ['outsider', archive('outsider-session-credential', 403)],
+    ['check', ownerRead(false)],
+    ['probe', archive('prober', 200)],
+    ['after', ownerRead(true)],
+  ]
+  const ledger = (rows: readonly Step[], from: number): RawFactExchangeInput[] =>
+    rows.map(([exchangeId, r], i) => ({ origin: CROSS, ...r, exchangeId, seq: from + i }))
+  return {
+    family: 'small_domain_transition',
+    ledger: withPeerSelfSuccess(ledger(steps, prior.length + 1)),
+    premises: [],
+    probe: 'probe',
+    crossTenant: {
+      victimTenancy: 'cross_tenant',
+      runWide: { priorRunExchanges: ledger(prior, 1), freshTenant: FRESH_TENANTS_UNATTESTED },
+      entityTenant: {
+        tenantPath: key('tenant_id'),
+        victimTenant: { kind: 'string', value: 'org-b' },
+        actorTenant: { kind: 'string', value: 'org-a' },
+      },
+    },
+    effect: {
+      kind: 'small_domain_transition',
+      create: 'create',
+      entityPath: key('id'),
+      target: { kind: 'field', fieldPath: key('archived'), domain: { kind: 'boolean' } },
+      ownerBefore: 'before',
+      stability: { kind: 're_read', arm: 'check' },
+      ownerAfter: 'after',
+      probeField: { kind: 'request_path', path: key('archived') },
+      anonControl: 'anon',
+      outsiderControl: 'outsider',
+      outsiderTenancy: 'cross_tenant',
+      otherWrites: [],
+    },
+  }
+}
+
+const captured = (request: CausalProofRequest) =>
+  captureCausalProofSnapshot(request, createKernel().evaluateCausalProof(request))
+
+function persistAndRead(s: KernelInputSnapshotV1) {
+  const { saved, inserts } = saveToMemory(s)
+  assert.ok(saved.saved, saved.saved ? '' : saved.reason)
+  const [insert] = inserts
+  const disk = [insert!.snapshotJson, ...insert!.exchanges.map(e => e.body)].join('\n')
+  const read = readKernelInputSnapshot(
+    insert!.snapshotJson,
+    kisInsertExchangeResolver(insert!.exchanges),
+  )
+  assert.ok(read.ok, read.ok ? '' : read.reason)
+  return { disk, snapshot: read.snapshot }
+}
+
+/** The sanitized text of one fact body. */
+function sanitizedBody(requestBody: string, contentType?: string): string {
+  const base = binaryCapsule(RAW)
+  const requestHeaders = {
+    ...(contentType === undefined ? {} : { 'content-type': contentType }),
+    'content-length': String(Buffer.byteLength(requestBody)),
+  }
+  const facts = [{ ...base.facts[0]!, requestHeaders, requestBody }]
+  const once = sanitizeKernelInputSnapshot({ ...base, facts })
+  assert.deepEqual(sanitizeKernelInputSnapshot(once), once, 'idempotent')
+  const [fact] = once.facts
+  const body = String(fact!.requestBody)
+  assert.equal(fact!.requestHeaders!['content-length'], String(Buffer.byteLength(body)))
+  return body
+}
+
+describe('G7: no capsule arm persists a secret', () => {
+  const zip = zipOf([{ name: 'export.json', data: SECRET_ROW, deflate: true }])
+  const responseBinary = { bodyBase64: zip.toString('base64'), truncated: false }
+
+  it('a cross-tenant run-wide exchange and a causal arm with secret bytes persist fingerprinted / withheld', () => {
+    const prior: Step[] = [
+      [
+        'sibling',
+        {
+          method: 'GET',
+          pathAndQuery: '/api/export',
+          requestHeaders: { ...bearer(LIVE_TOKEN), cookie: 'sid=sibling-cookie-secret' },
+          actorPersona: 'prober',
+          ...answer(200, { rows: 1 }),
+          responseBinary,
+        },
+      ],
+    ]
+    const request = crossTenantRequest(prior, create({ responseBinary }))
+    const live = captured(request)
+    const { disk, snapshot } = persistAndRead(live)
+    for (const secret of [LIVE_TOKEN, 'sibling-cookie-secret', responseBinary.bodyBase64])
+      assert.equal(disk.includes(secret), false, `persisted ${secret.slice(0, 12)}`)
+    const causal = snapshot.causal
+    assert.ok(causal?.family === 'small_domain_transition' && 'crossTenant' in causal)
+    const [sibling] = causal.crossTenant!.runWide.priorRunExchanges
+    const probe = causal.ledger.find(e => e.exchangeId === 'probe')
+    const withheld = { bodyBase64: '', truncated: true }
+    assert.deepEqual(sibling!.responseBinary, withheld)
+    assert.deepEqual(causal.ledger[0]!.responseBinary, withheld)
+    // One credential stays one principal across the judged round and the run-wide plane.
+    assert.match(sibling!.requestHeaders!.authorization!, /^kis-fp:/)
+    assert.equal(sibling!.requestHeaders!.authorization, probe!.requestHeaders!.authorization)
+  })
+
+  it('the sanitized capsule replays the live verdict (a confirmed round stays confirmed)', () => {
+    const live = captured(crossTenantRequest([]))
+    assert.equal(live.verdict.confirmed, true, live.verdict.reason)
+    const replayed = evaluateSnapshot(persistAndRead(live).snapshot)
+    assert.equal(replayed?.confirmed, true, replayed?.reason)
+  })
+
+  it('short credential fields of a text body are fingerprinted in place; every other byte is verbatim', () => {
+    const json = sanitizedBody('{ "user":"a","pwd" : "s3cr3t-a", "pass":5, "n":1.0,"x":{"otp":"991823"} }')
+    assert.match(
+      json,
+      /^\{ "user":"a","pwd" : "kis-fp:[0-9a-f]{16}", "pass":5, "n":1\.0,"x":\{"otp":"kis-fp:[0-9a-f]{16}"\} \}$/,
+    )
+    const counters = '{"pass": 5, "fail": 0, "note": "pwd: \\"pass\\""}'
+    assert.equal(sanitizedBody(counters), counters)
+    const form = sanitizedBody('user=a%20b&pwd=s3cr3t-a&keep=%7e', 'application/x-www-form-urlencoded')
+    assert.match(form, /^user=a%20b&pwd=kis-fp%3A[0-9a-f]{16}&keep=%7e$/)
+    assert.equal(
+      new URLSearchParams(form).get('pwd'),
+      (JSON.parse(sanitizedBody('{"pwd":"s3cr3t-a"}')) as { pwd: string }).pwd,
+      'one value, one fingerprint on either body codec',
+    )
+    const prose = 'see a&pwd=visible'
+    assert.equal(sanitizedBody(prose, 'text/plain'), prose, 'declared text is no form')
+  })
+
+  it('a canary beside a named secret survives; one inside a named secret stays redacted', () => {
+    const canary = 'kovo-canary-7f3a9c21d4e8'
+    const named = { value: 'acme-internal-org-77', placeholder: '[REDACTED:org]' }
+    const beside = `{"org":"${named.value}","secret":"${canary}","t":1}`
+    assert.equal(
+      redactKeepingCanaries(beside, [canary], [named]),
+      `{"org":"[REDACTED:org]","secret":"${canary}","t":1}`,
+    )
+    const inside = { value: `acme-${canary}-77`, placeholder: '[REDACTED:org]' }
+    const out = redactKeepingCanaries(`{"org":"acme-${canary}-77","t":1}`, [canary], [inside])
+    assert.equal(out.includes('acme-'), false, out)
+  })
+})
+
+describe('G8: a repeated query name is read losslessly', () => {
+  const read = (who: string | null, query: string): Raw => ({
+    method: 'GET',
+    pathAndQuery: `/api/items?${query}`,
+    requestHeaders: who === null ? { origin: CROSS } : bearer(who),
+    actorPersona: who,
+    ...answer(200, { items: [{ id: 'it-1', title: 'quarterly' }] }),
+  })
+  /** The round's probe and anonymous control replaced by reads, plus one run-wide sibling. */
+  function snapshotOf(probe: string, anon: string): KernelInputSnapshotV1 {
+    const base = crossTenantRequest([['sibling', read('sibling-session', 'tag=a&tag=b')]])
+    const swap: Readonly<Record<string, Raw>> = {
+      probe: read('prober', probe),
+      anon: read(null, anon),
+    }
+    const ledger = base.ledger.map(e => ({ ...e, ...swap[e.exchangeId] }))
+    return persistAndRead(captured({ ...base, ledger } as CausalProofRequest)).snapshot
+  }
+  const factOf = (s: KernelInputSnapshotV1, id: string) => {
+    const f = s.facts.find(x => x.exchangeId === id)
+    assert.ok(f, `${id} dropped from the fact view`)
+    return f
+  }
+
+  it('the anonymous serve of `?tag=a&tag=b` stays in the fact view and vetoes the claim', () => {
+    const s = snapshotOf('tag=a&tag=b', 'tag=a&tag=b')
+    const [probe, anon] = [factOf(s, 'probe'), factOf(s, 'anon')]
+    assert.deepEqual(anon.queryPairs, [
+      ['tag', 'a'],
+      ['tag', 'b'],
+    ])
+    assert.equal(anon.query, undefined)
+    assert.equal(pathAndQueryOf(anon), '/api/items?tag=a&tag=b')
+    assert.equal(toOracleExchange(anon).path, '/api/items?tag=a&tag=b')
+    assert.equal(namesProbedObject(s, anon, probe), true)
+    assert.equal(probedObjectServedAnonymously(s, probe), true)
+  })
+
+  it('every copy is part of the object: neither the last nor the first alone makes two requests one', () => {
+    for (const other of ['tag=a&tag=c', 'tag=x&tag=b', 'tag=b']) {
+      const s = snapshotOf('tag=a&tag=b', other)
+      assert.equal(namesProbedObject(s, factOf(s, 'anon'), factOf(s, 'probe')), false, other)
+    }
+  })
+
+  it('a run-wide exchange is cited as a prior-run one, never as an arm of the judged round', () => {
+    const s = snapshotOf('tag=a&tag=b', 'tag=a&tag=b')
+    assert.deepEqual(s.claims.priorRunGrants, ['sibling'])
+    assert.deepEqual(
+      priorRunExchangesOf(s).unrelated.map(f => f.exchangeId),
+      ['sibling'],
+    )
+    assert.equal(s.facts.at(-1)?.exchangeId, 'sibling', 'the judged round comes first')
   })
 })

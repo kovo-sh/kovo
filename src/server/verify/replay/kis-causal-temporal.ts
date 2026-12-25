@@ -4,12 +4,10 @@
  * `read_replay_post_revoke` effect, every arm a string id. A capsule naming any other shape is refused whole.
  */
 import type { TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 
 type Scope = TemporalRevocationCausalRequest['revocationScope']
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const isStr = (v: unknown): v is string => typeof v === 'string'
 
 /** A closed revocation scope (the kernel's `RevocationScope<ArmId>`). */
 export function isRevocationScope(v: unknown): boolean {
@@ -37,8 +35,7 @@ export const isReadReplayEffect = (v: unknown): boolean =>
   v.kind === 'read_replay_post_revoke' &&
   isStr(v.ownBefore) &&
   isStr(v.replay) &&
-  Array.isArray(v.otherWrites) &&
-  v.otherWrites.every(isStr)
+  isStrList(v.otherWrites)
 
 /** Every arm id a scope cites (the capsule's controls beside the anonymous control). */
 export const scopeArmIds = (s: Scope): readonly string[] =>

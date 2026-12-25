@@ -16,14 +16,12 @@ import type {
 import type {
   QuotientArmName,
   QuotientCanary,
-  StoredStep,
 } from '../../kernel/causal/effects/observational-quotient-effect.ts'
 import { settleQueryDifferentialRound } from '../../kernel/index.ts'
+import { isRec, mapQueryDiffExchanges } from './kis-capsule-arms.ts'
 import type { KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
 import type { KisCanary, KisCaptureMeta, KisKernelResult } from './kernel-input-snapshot.ts'
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
 
 const ARM_NAMES: readonly QuotientArmName[] = [
   'base_1',
@@ -36,43 +34,15 @@ const ARM_NAMES: readonly QuotientArmName[] = [
 const isVulnClass = (v: unknown): v is QueryDiffVulnClass =>
   v === 'sqli_boolean' || v === 'sqli_error' || v === 'nosqli'
 
-type Step = StoredStep<QueryDiffExchange>
-
-/** `round` with every recorded exchange mapped through `f` (the sanitizer's one entry into the round). */
-export function mapQueryDiffExchanges(
-  round: QueryDiffRound,
-  f: (e: QueryDiffExchange) => QueryDiffExchange,
-): QueryDiffRound {
-  if ('arms' in round) {
-    const { arms } = round
-    return {
-      ...round,
-      arms: {
-        base_1: f(arms.base_1),
-        base_2: f(arms.base_2),
-        true_1: f(arms.true_1),
-        false_1: f(arms.false_1),
-        true_2: f(arms.true_2),
-        false_2: f(arms.false_2),
-      },
-    }
-  }
-  if ('kind' in round) return { ...round, probe: f(round.probe), others: round.others.map(f) }
-  const step = <S extends Step>(s: S): S => ({ ...s, store: f(s.store), trigger: f(s.trigger) })
-  const [b1, b2] = round.baselines
-  return { ...round, baselines: [step(b1), step(b2)], injected: round.injected.map(step) }
-}
-
 /**
  * Every recorded exchange of the round, in window order (a stored round: each store, then its trigger; a SQL
  * containment round: its probe, then every other exchange the host dispatched in the mint-to-probe window).
  */
-export const queryDiffExchangesOf = (round: QueryDiffRound): readonly QueryDiffExchange[] =>
-  'arms' in round
-    ? ARM_NAMES.map(n => round.arms[n])
-    : 'kind' in round
-      ? [round.probe, ...round.others]
-      : [...round.baselines, ...round.injected].flatMap(s => [s.store, s.trigger])
+export function queryDiffExchangesOf(round: QueryDiffRound): readonly QueryDiffExchange[] {
+  const out: QueryDiffExchange[] = []
+  mapQueryDiffExchanges(round, e => (out.push(e), e))
+  return out
+}
 
 /** The round's host-minted operand words: each rides the wire on its own, so each is its own shielded canary. */
 function canariesOf(round: QueryDiffRound): KisCanary[] {

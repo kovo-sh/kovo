@@ -23,6 +23,7 @@ import {
   servesAnonymously,
 } from '../policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { kisLosslessPathOf } from '../replay/kis-capsule-arms.ts'
 import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
 
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
@@ -155,7 +156,7 @@ function callsOf(f: KisFact): Pick<ExploreTarget, 'calls' | 'document'> {
   const slots = inspectGraphqlRequestSlots({
     origin: f.origin,
     method: f.method,
-    path: f.path,
+    path: kisLosslessPathOf(f),
     ...(f.query ? { query: f.query } : {}),
     ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
     body: f.requestBody,

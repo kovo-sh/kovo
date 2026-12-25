@@ -25,12 +25,10 @@ import {
   isDbBracket,
   isLedgerFact,
   isMint,
-  isRec,
   isRound,
-  isStr,
-  isStrList,
   isTenancy,
 } from './kis-causal-capsule-upcast.ts'
+import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 

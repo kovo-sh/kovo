@@ -13,7 +13,10 @@
 import {
   createHostVerifiedExchangeWitness,
   type BoundKernel,
+  type CausalProofFacadeResult,
   type EconomicConservationInput,
+  type HeaderContractInput,
+  type HeaderContractVerdict,
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
 import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
@@ -27,12 +30,26 @@ import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
   kisArmIdentityOf,
   kisCapturedArmIdentityOf,
-  withKisArmIdentities,
   withKisArmIdentity,
 } from './kis-arm-identity.ts'
 import type { QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { KisCausalProofInput } from './kis-causal-capsule.ts'
+import {
+  isRec,
+  isStr,
+  kisArmsOf,
+  mapKisArms,
+  type KisArm,
+  type KisArmHolder,
+} from './kis-capsule-arms.ts'
+import {
+  causalCapsuleCanaryValues,
+  causalCapsuleClaimsOf,
+  causalKisVerdictOf,
+  KIS_CAUSAL_ORACLE,
+  KIS_CAUSAL_SCHEMA_VERSION,
+  type KisCausalProofInput,
+} from './kis-causal-capsule.ts'
 import {
   queryDiffRoundParses,
   replayQueryDifferentialRound,
@@ -40,8 +57,11 @@ import {
 import type {
   KisCanary,
   KisCaptureMeta,
+  KisCausalSnapshotV3,
+  KisClaims,
   KisFact,
   KisHeaderContractInput,
+  KisHeaderContractSnapshotV1,
   KisKernelResult,
   KisPersona,
   KisSnapshotEnvelope,
@@ -109,10 +129,6 @@ export type KisScenarioRequest =
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: EconomicConservationInput }
   | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
-
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const isStr = (v: unknown): v is string => typeof v === 'string'
 
 // ------------------------------------------------------------------------------------------------
 // Host witness codec (shared with the `header_contract` capsule)
@@ -330,6 +346,133 @@ export function captureScenarioSnapshot(
   }
 }
 
+/** One `kernel.evaluateCausalProof` evaluation (the exact settled request) + its verdict, as a `schemaVersion: 3` capsule. */
+export function captureCausalProofSnapshot(
+  request: KisCausalProofInput,
+  result: CausalProofFacadeResult,
+  meta: KisCaptureMeta = {},
+): KisCausalSnapshotV3 {
+  const v = causalKisVerdictOf(result)
+  const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
+  for (const { actorPersona: h } of request.ledger) {
+    if (h && !personas.has(h)) personas.set(h, { handle: h, tenantRef: null, role: null })
+  }
+  const canaries = causalCapsuleCanaryValues(request).map((value): KisCanary => ({
+    value,
+    purpose: 'causal_delta_mint',
+    ownerPersona: 'host',
+    ownerTenant: null,
+    mintedInExchangeId: null,
+    mintedSeq: null,
+  }))
+  return {
+    schemaVersion: KIS_CAUSAL_SCHEMA_VERSION,
+    armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
+    oracle: KIS_CAUSAL_ORACLE,
+    opId: meta.opId ?? null,
+    outcome: v.confirmed ? 'confirmed' : 'rejected',
+    reasonCode: v.reasonCode,
+    failedStage: meta.failedStage ?? null,
+    facts: [],
+    personas: [...personas.values()],
+    claims: {
+      ...causalCapsuleClaimsOf(request),
+      transcript: request.ledger.map(e => e.exchangeId),
+    },
+    canaries,
+    policyPremise: null,
+    verdict: {
+      confirmed: v.confirmed,
+      reasonCode: v.reasonCode,
+      rejectedBy: v.reasonCode,
+      reason: v.reason,
+    },
+    // systemic-7f3a7c1298: every ledger arm records its identity explicitly (a live arm with none: `fact_log_unbound`).
+    causal: { ...request, ledger: request.ledger.map(capturedLedgerArm) } as KisCausalProofInput,
+  }
+}
+
+/** One `header_contract` kernel evaluation (the exact evaluated input, browser witness included) + its verdict. */
+export function captureHeaderContractSnapshot(
+  input: HeaderContractInput,
+  verdict: HeaderContractVerdict,
+  meta: KisCaptureMeta = {},
+): KisHeaderContractSnapshotV1 {
+  const cors = input.mode === 'cors_credentialed_read'
+  const headerContract: KisHeaderContractInput = cors
+    ? {
+        mode: input.mode,
+        canaryOrigin: input.canaryOrigin,
+        victimRead: kisWireExchange(input.victimRead),
+        anonControl: kisWireExchange(input.anonControl),
+        browserExecWitness: input.browserExecWitness
+          ? {
+              ...input.browserExecWitness,
+              hostWitness: kisWireWitness(input.browserExecWitness.hostWitness),
+            }
+          : null,
+      }
+    : {
+        mode: input.mode,
+        canaryOrigin: input.canaryOrigin,
+        variantProbe: kisWireExchange(input.variantProbe),
+        benignControl: kisWireExchange(input.benignControl),
+        transcript: input.transcript.map(kisWireExchange),
+        browserNavWitness: input.browserNavWitness
+          ? {
+              ...input.browserNavWitness,
+              hostWitness: kisWireWitness(input.browserNavWitness.hostWitness),
+            }
+          : null,
+      }
+  const arms =
+    headerContract.mode === 'cors_credentialed_read'
+      ? [headerContract.victimRead, headerContract.anonControl]
+      : [headerContract.variantProbe, ...headerContract.transcript]
+  const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
+  for (const { principal: h } of arms) {
+    if (h && h !== 'anonymous' && !personas.has(h))
+      personas.set(h, { handle: h, tenantRef: null, role: null })
+  }
+  const id = (e: KisWireExchange) => e.hostWitness.signedExchangeId
+  return {
+    schemaVersion: 1,
+    armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
+    oracle: 'header_contract',
+    opId: meta.opId ?? null,
+    outcome: verdict.confirmed ? 'confirmed' : 'rejected',
+    reasonCode: verdict.rejectedBy,
+    failedStage: meta.failedStage ?? null,
+    facts: [],
+    personas: [...personas.values()],
+    claims:
+      headerContract.mode === 'cors_credentialed_read'
+        ? {
+            mode: headerContract.mode,
+            probe: id(headerContract.victimRead),
+            controls: [],
+            anonControls: [id(headerContract.anonControl)],
+            transcript: null,
+          }
+        : {
+            mode: headerContract.mode,
+            probe: id(headerContract.variantProbe),
+            controls: [id(headerContract.benignControl)],
+            anonControls: [],
+            transcript: headerContract.transcript.map(id),
+          },
+    canaries: [],
+    policyPremise: null,
+    verdict: {
+      confirmed: verdict.confirmed,
+      reasonCode: verdict.rejectedBy,
+      rejectedBy: verdict.rejectedBy,
+      reason: verdict.reason,
+    },
+    headerContract,
+  }
+}
+
 // ------------------------------------------------------------------------------------------------
 // Parse gate, hydrate, evaluate
 // ------------------------------------------------------------------------------------------------
@@ -453,24 +596,19 @@ type KisRawLedgerFact =
   | RefusedThenDoneInput['transcript'][number]
 
 /**
- * `path` + its decoded query record of a recorded `path?query` request line; `null` when a query name repeats (a
- * record cannot carry both values: the fact stays out of the view, fail closed) or the line is no absolute path.
+ * `path` + its decoded query of a recorded `path?query` request line: a single-value record, or the ordered pairs when a
+ * name repeats (never a dropped or collapsed copy). `null` when the line is no absolute path.
  */
-function splitPathAndQuery(
-  raw: string,
-): { readonly path: string; readonly query?: Readonly<Record<string, string>> } | null {
+function splitPathAndQuery(raw: string): Pick<KisFact, 'path' | 'query' | 'queryPairs'> | null {
   const hash = raw.indexOf('#')
   const line = hash === -1 ? raw : raw.slice(0, hash)
   const at = line.indexOf('?')
   const path = at === -1 ? line : line.slice(0, at)
   if (!path.startsWith('/')) return null
-  if (at === -1 || at === line.length - 1) return { path }
-  const query = new Map<string, string>()
-  for (const [k, v] of new URLSearchParams(line.slice(at + 1))) {
-    if (query.has(k)) return null
-    query.set(k, v)
-  }
-  return { path, query: Object.fromEntries(query) }
+  const pairs = at === -1 ? [] : [...new URLSearchParams(line.slice(at + 1))]
+  if (pairs.length === 0) return { path }
+  const repeats = new Set(pairs.map(([name]) => name)).size < pairs.length
+  return repeats ? { path, queryPairs: pairs } : { path, query: Object.fromEntries(pairs) }
 }
 
 /**
@@ -565,155 +703,79 @@ function wireExchangeFactOf(e: KisWireExchange, schema: ArmIdentitySchema): KisF
   }
 }
 
-/** First-seen per exchange id (kernel input order), unprojectable arms left out. */
-function factsOf<T>(
-  arms: readonly T[],
-  project: (arm: T, schema: ArmIdentitySchema) => KisFact | null,
+/** One walked arm's fact (`null`: unprojectable, or a query-differential arm, which names no actor). */
+function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
+  switch (a.kind) {
+    case 'fact':
+      return a.arm
+    case 'raw':
+      return rawLedgerFactOf(a.arm, schema)
+    case 'wire':
+      return wireExchangeFactOf(a.arm, schema)
+    case 'query_diff':
+      return null
+    default:
+      return assertNever(a, 'KisArm')
+  }
+}
+
+/** The kernel input of a capsule whose `facts` are only a derived view. */
+type CapsuleBody = Pick<KisArmHolder, 'causal' | 'headerContract' | 'scenario'>
+
+/**
+ * The Tier 2 fact view (`facts`) of a capsule whose kernel input is not exchange facts, derived on read from the ONE
+ * persisted copy of each arm (`kis-capsule-arms.ts`: a causal request's sealed ledger and run-wide exchanges, a
+ * header-contract input's wire arms, a scenario's transcript / conservation arms), so the wire selector, thin wire and
+ * case file read the probe the kernel judged. First-seen per exchange id, in kernel input order.
+ * Never persisted (capture writes `facts: []`): two copies of one exchange would drift. `null`: an exchange-fact family
+ * (flow / tenancy / RBAC), whose `facts` ARE its kernel input.
+ */
+export function capsuleFactViewOf(
+  { causal, headerContract, scenario }: CapsuleBody,
   schema: ArmIdentitySchema,
-): KisFact[] {
+): KisFact[] | null {
+  if (causal === undefined && headerContract === undefined && scenario === undefined) return null
   const out = new Map<string, KisFact>()
-  for (const arm of arms) {
-    const f = project(arm, schema)
+  for (const arm of kisArmsOf({
+    ...(causal ? { causal } : {}),
+    ...(headerContract ? { headerContract } : {}),
+    ...(scenario ? { scenario } : {}),
+  })) {
+    const f = factOfArm(arm, schema)
     if (f !== null && !out.has(f.exchangeId)) out.set(f.exchangeId, f)
   }
   return [...out.values()]
 }
 
 /**
- * The Tier 2 fact view (`facts`) of a capsule whose kernel input is not exchange facts, derived on read from the ONE
- * persisted copy of each arm (a causal request's sealed ledger, a header-contract input's wire arms, a scenario's round
- * transcript / conservation arms), so the wire selector, thin wire and case file read the probe the kernel judged.
- * Never persisted (capture writes `facts: []`): two copies of one exchange would drift. `null`: an exchange-fact family
- * (flow / tenancy / RBAC), whose `facts` ARE its kernel input.
+ * The claim half of that view: a causal request's run-wide exchanges are cited as `priorRunGrants`, exactly like an
+ * exchange family's, so no reader takes a sibling exchange of the run for an arm of the judged round.
  */
-export function capsuleFactViewOf(
-  s: {
-    readonly causal?: KisCausalProofInput
-    readonly headerContract?: KisHeaderContractInput
-    readonly scenario?: KisScenarioCapsule
-  },
-  schema: ArmIdentitySchema,
-): KisFact[] | null {
-  if (s.causal !== undefined) return factsOf(s.causal.ledger, rawLedgerFactOf, schema)
-  if (s.headerContract !== undefined) return headerContractFactsOf(s.headerContract, schema)
-  if (s.scenario !== undefined) return scenarioFactsOf(s.scenario, schema)
-  return null
-}
-
-/** Every wire arm of a `header_contract` kernel input (witness ids). */
-function headerContractFactsOf(h: KisHeaderContractInput, schema: ArmIdentitySchema): KisFact[] {
-  const arms =
-    h.mode === 'cors_credentialed_read'
-      ? [h.victimRead, h.anonControl]
-      : [h.variantProbe, h.benignControl, ...h.transcript]
-  return factsOf(arms, wireExchangeFactOf, schema)
-}
-
-/** A scenario capsule's raw round transcript, every conservation wire arm, or none (`query_differential`: no actor). */
-function scenarioFactsOf(c: KisScenarioCapsule, schema: ArmIdentitySchema): KisFact[] {
-  switch (c.family) {
-    case 'same_tenant_refused_then_done':
-      return factsOf(c.input.transcript, rawLedgerFactOf, schema)
-    case 'economic_conservation':
-      return factsOf(
-        [...conservationArms(c.input), ...(c.input.transcript ?? [])],
-        wireExchangeFactOf,
-        schema,
-      )
-    case 'query_differential':
-      return []
-    default:
-      return assertNever(c, 'KisScenarioCapsule')
-  }
-}
-
-// ------------------------------------------------------------------------------------------------
-// Version-gated arm identities of a persisted kernel input (systemic-7f3a7c1298)
-// ------------------------------------------------------------------------------------------------
-
-const twinArms = (t: KisConservationTwin, schema: ArmIdentitySchema): KisConservationTwin => ({
-  ...t,
-  before: withKisArmIdentity(t.before, schema),
-  mutations: withKisArmIdentities(t.mutations, schema),
-  after: withKisArmIdentity(t.after, schema),
-  ...(t.afterConfirm === undefined
-    ? {}
-    : { afterConfirm: withKisArmIdentity(t.afterConfirm, schema) }),
-})
-
-function headerContractArms(
-  h: KisHeaderContractInput,
-  schema: ArmIdentitySchema,
-): KisHeaderContractInput {
-  return h.mode === 'cors_credentialed_read'
-    ? {
-        ...h,
-        victimRead: withKisArmIdentity(h.victimRead, schema),
-        anonControl: withKisArmIdentity(h.anonControl, schema),
-      }
-    : {
-        ...h,
-        variantProbe: withKisArmIdentity(h.variantProbe, schema),
-        benignControl: withKisArmIdentity(h.benignControl, schema),
-        transcript: withKisArmIdentities(h.transcript, schema),
-      }
-}
-
-function scenarioArms(c: KisScenarioCapsule, schema: ArmIdentitySchema): KisScenarioCapsule {
-  switch (c.family) {
-    case 'same_tenant_refused_then_done':
-      return {
-        family: c.family,
-        input: { ...c.input, transcript: withKisArmIdentities(c.input.transcript, schema) },
-      }
-    case 'economic_conservation': {
-      const { transcript } = c.input
-      return {
-        family: c.family,
-        input: {
-          ...c.input,
-          serialTwin: twinArms(c.input.serialTwin, schema),
-          concurrentBurst: {
-            ...twinArms(c.input.concurrentBurst, schema),
-            concurrency: c.input.concurrentBurst.concurrency,
-          },
-          ...(transcript === undefined
-            ? {}
-            : { transcript: withKisArmIdentities(transcript, schema) }),
-        },
-      }
-    }
-    // A query-differential round carries no actor arm: nothing to stamp.
-    case 'query_differential':
-      return c
-    default:
-      return assertNever(c, 'KisScenarioCapsule')
-  }
+export function capsuleRunWideClaimOf({ causal }: CapsuleBody): Pick<KisClaims, 'priorRunGrants'> {
+  if (causal === undefined) return {}
+  const round = new Set(causal.ledger.map(e => e.exchangeId))
+  const runWide = kisArmsOf({ causal }).flatMap(a =>
+    a.kind === 'raw' && a.plane === 'run_wide' && !round.has(a.arm.exchangeId)
+      ? [a.arm.exchangeId]
+      : [],
+  )
+  return runWide.length === 0 ? {} : { priorRunGrants: runWide }
 }
 
 /**
- * Every kernel-input arm of a persisted capsule with its identity explicit under the capsule's schema: the exchange
- * facts, a causal request's ledger, a header-contract input's wire arms, a scenario's transcript / conservation arms.
+ * Every judged arm of a persisted capsule with its identity explicit under the capsule's schema (systemic-7f3a7c1298).
  * The kernel reads these fields directly (not only the derived fact view), so a stamped capsule's stripped identity
- * reads `fact_log_unbound` there too, and only an unstamped one reads `legacy_pre_w1`.
+ * reads `fact_log_unbound` there too, and only an unstamped one reads `legacy_pre_w1`. Two arm kinds stay verbatim: a
+ * run-wide exchange (capture records it exactly as the live kernel read it) and a query-differential arm (no actor).
  */
-export function withCapsuleArmIdentities<
-  S extends {
-    readonly facts: readonly KisFact[]
-    readonly causal?: KisCausalProofInput
-    readonly headerContract?: KisHeaderContractInput
-    readonly scenario?: KisScenarioCapsule
-  },
->(s: S, schema: ArmIdentitySchema): S {
-  return {
-    ...s,
-    facts: withKisArmIdentities(s.facts, schema),
-    ...(s.causal === undefined
-      ? {}
-      : { causal: { ...s.causal, ledger: withKisArmIdentities(s.causal.ledger, schema) } }),
-    ...(s.headerContract === undefined
-      ? {}
-      : { headerContract: headerContractArms(s.headerContract, schema) }),
-    ...(s.scenario === undefined ? {} : { scenario: scenarioArms(s.scenario, schema) }),
-  }
+export function withCapsuleArmIdentities<S extends KisArmHolder>(
+  s: S,
+  schema: ArmIdentitySchema,
+): S {
+  return mapKisArms(s, {
+    fact: f => withKisArmIdentity(f, schema),
+    raw: (e, plane) => (plane === 'round' ? withKisArmIdentity(e, schema) : e),
+    wire: e => withKisArmIdentity(e, schema),
+    queryDiff: e => e,
+  })
 }
