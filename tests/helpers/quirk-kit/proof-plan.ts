@@ -86,7 +86,7 @@ export interface ProofUrl {
 
 export type ProofBody =
   | { readonly kind: 'none' }
-  /** Encoded per `WireSelection.bodyCodec` (JSON object or urlencoded form). */
+  /** Encoded per `WireSelection.bodyCodec` (JSON object, urlencoded form, or RFC 2046 multipart parts). */
   | { readonly kind: 'fields'; readonly fields: readonly FieldPair[] }
   /** Always a JSON `{ query, variables }` envelope over a closed operation document. */
   | {
@@ -133,7 +133,7 @@ export interface WireSelection {
   readonly oracle: string
   readonly mode: string | null
   /** How `fields` bodies are encoded. */
-  readonly bodyCodec: 'json' | 'form'
+  readonly bodyCodec: 'json' | 'form' | 'multipart'
   /** `option`: a `query: {...}` request option (host-encoded); `inline`: encoded into the URL string. */
   readonly queryCarrier: 'option' | 'inline'
 }
@@ -214,14 +214,45 @@ function compileAdoptSource(of: BindingName, s: AdoptSource): string {
   }
 }
 
-function compileFields(fields: readonly FieldPair[], scope: Scope): string {
+function assertDistinct(fields: readonly FieldPair[]): void {
   const seen = new Set<string>()
-  const parts = fields.map(([k, v]) => {
+  for (const [k] of fields) {
     if (seen.has(k)) throw new Error(`proof-plan: duplicate field ${k}`)
     seen.add(k)
-    return `${key(k)}: ${compileExpr(v, scope)}`
+  }
+}
+
+function compileFields(fields: readonly FieldPair[], scope: Scope): string {
+  assertDistinct(fields)
+  return `{ ${fields.map(([k, v]) => `${key(k)}: ${compileExpr(v, scope)}`).join(', ')} }`
+}
+
+/** In-memory text parts in field order; a part value is text, so a number or boolean literal is spelled as a string. */
+function compileParts(fields: readonly FieldPair[], scope: Scope): string {
+  assertDistinct(fields)
+  if (fields.length === 0) throw new Error('proof-plan: multipart body without parts')
+  const parts = fields.map(([k, v]) => {
+    const value = v.kind === 'lit' ? str(String(v.value)) : compileExpr(v, scope)
+    return `{ name: ${str(k)}, value: ${value} }`
   })
-  return `{ ${parts.join(', ')} }`
+  return `[${parts.join(', ')}]`
+}
+
+/** The `fields` body as the request option its codec names. */
+function compileBodyFields(
+  codec: WireSelection['bodyCodec'],
+  fields: readonly FieldPair[],
+  scope: Scope,
+): string {
+  switch (codec) {
+    case 'json':
+    case 'form':
+      return `${codec}: ${compileFields(fields, scope)}`
+    case 'multipart':
+      return `multipart: ${compileParts(fields, scope)}`
+    default:
+      return assertNever(codec)
+  }
 }
 
 /** The URL expression; `inline` query pairs are appended URL-encoded (the option form is in `compileRequestOptions`). */
@@ -249,7 +280,7 @@ function compilePath(url: ProofUrl, scope: Scope, inlineQuery: boolean): string 
   return pieces.join(' + ')
 }
 
-/** The Fetch `init` of one request: `method` plus the host's brokered `query` / `json` / `form` / `csrf` options. */
+/** The Fetch `init` of one request: `method` plus the host's brokered `query` / `json` / `form` / `multipart` / `csrf` options. */
 function compileInit(r: HttpRequest, wire: WireSelection, scope: Scope): string {
   const opts = [`method: ${str(r.method)}`]
   if (wire.queryCarrier === 'option' && r.url.query.length > 0)
@@ -258,7 +289,7 @@ function compileInit(r: HttpRequest, wire: WireSelection, scope: Scope): string 
     case 'none':
       break
     case 'fields':
-      opts.push(`${wire.bodyCodec}: ${compileFields(r.body.fields, scope)}`)
+      opts.push(compileBodyFields(wire.bodyCodec, r.body.fields, scope))
       break
     case 'graphql':
       opts.push(
