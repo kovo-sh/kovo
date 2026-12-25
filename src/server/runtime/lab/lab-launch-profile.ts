@@ -4,7 +4,7 @@
  * it alone ({@link labForkTemplateOf}): a run without a profile has no template.
  */
 import { primaryMountsOfArgs } from './lab-fork-pg-route.ts'
-import type { LabForkPrimaryLaunch, LabForkTemplate } from './lab-fork-router.ts'
+import type { LabForkPrimaryLaunch, LabForkTemplate } from './lab-fork-adapter-booted.ts'
 import type { LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import type { LabPrimaryData } from './lab-runner-base.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
@@ -82,11 +82,12 @@ export function labForkTemplateOf(input: {
   readonly target:
     | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
     | undefined
-  readonly proxyDir: string | undefined
+  /** The active run's proxy container and handshake dir. */
+  readonly proxy: { readonly proxyContainerName: string; readonly proxyDir: string } | undefined
   readonly healthTimeoutMs: number
 }): LabForkTemplate | undefined {
-  const { profile, target, proxyDir } = input
-  if (profile === undefined || target === undefined || proxyDir === undefined) return undefined
+  const { profile, target, proxy } = input
+  if (profile === undefined || target === undefined || proxy === undefined) return undefined
   const { primaryLaunch: launch, primaryData, services } = profile
   if (launch.kind !== 'launched') return undefined
   return {
@@ -94,7 +95,8 @@ export function labForkTemplateOf(input: {
     primaryContainer: launch.container,
     primaryData,
     services: [...services.values()],
-    proxyDir,
+    proxyContainer: proxy.proxyContainerName,
+    proxyDir: proxy.proxyDir,
     liveOrigin: target.origin,
     internalPort: target.internalPort,
     healthPath: target.healthPath,

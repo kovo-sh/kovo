@@ -7,14 +7,14 @@
  *     stdio; a target container is its image's command; `exec` and `run --rm` helpers run their argv;
  *   - a mount is the host directory behind it: the container path is rewritten to that directory in every argument, env
  *     value and stdio line, since a host process has no mount namespace;
- *   - a published port is a loopback listener; the fork ingress relay is a TCP pipe to its target container.
+ *   - a published port is a loopback listener; an attach run's fork proxy serves a real `fork.sock` in its mounted dir,
+ *     and reaches the container that holds the target address on a network the proxy joined.
  *
  * Only fixture code the calling test wrote ever runs here: never point it at a third-party app.
  */
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
-import { connect } from 'node:net'
 import { hostname, release } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -22,12 +22,11 @@ import { fileURLToPath } from 'node:url'
 import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import {
   listenDisposable,
-  listenDisposableStream,
   spawnDisposable,
   type DisposableChild,
-  type DisposableStreamListener,
 } from '../../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './disposable.ts'
+import { loopbackApp, serveForkSocket, type ForkSocketServer } from './fork-ingress-engine.ts'
 import { ATTACH_SCRIPT, DOCKER_SHIM, shimArgv, shimReply } from './process-container-shim.ts'
 
 const WORKER_BRIDGE = fileURLToPath(new URL('../../worker/bridge.ts', import.meta.url))
@@ -59,7 +58,8 @@ interface Container {
   readonly createdAt: string
   state: 'created' | 'running' | 'exited'
   process: DisposableChild | null
-  listener: DisposableStreamListener | null
+  /** What a fork proxy container serves. */
+  ingress: ForkSocketServer | null
   /** The attached `--session` bridge's pid. */
   sessionPid: number | null
 }
@@ -474,7 +474,7 @@ class ProcessContainerEngine implements ContainerEngine {
       createdAt: new Date().toISOString(),
       state: 'created',
       process: null,
-      listener: null,
+      ingress: null,
       sessionPid: null,
     }
     this.#containers.set(container.name, container)
@@ -492,30 +492,23 @@ class ProcessContainerEngine implements ContainerEngine {
       }
     }
     container.state = 'running'
-    const relay = /"targetHost":"([^"]+)","targetPort":(\d+)/.exec(container.cmd.at(-1) ?? '')
-    if (relay) await this.#pipeTo(container, relay[1]!, Number(relay[2]))
+    if (container.name.startsWith('kovo-lab-attachproxy-')) await this.#serveForks(container)
     else await this.#boot(container)
     return { code: 0, stdout: `${container.id}\n`, stderr: '' }
   }
 
-  /** The ingress relay: its published port piped to the target container's. */
-  async #pipeTo(relay: Container, host: string, port: number): Promise<void> {
-    const target = [...this.#containers.values()].find(c => [...c.networks.values()].includes(host))
-    const upstream = target?.ports.get(port)
-    if (upstream === undefined) throw new EngineRefusal(`relay target ${host}:${port} is not up`)
-    const listener = await listenDisposableStream(
-      this.#host,
-      client => {
-        const server = connect(upstream, '127.0.0.1')
-        const drop = (): void => void (client.destroy(), server.destroy())
-        for (const socket of [client, server]) socket.on('error', drop).on('close', drop)
-        client.pipe(server).pipe(client)
-      },
-      {},
-    )
-    if (listener.kind !== 'tcp') throw new Error('the relay listens on a loopback port')
-    relay.listener = listener
-    relay.ports.set(port, listener.port)
+  /** An attach run's proxy: `fork.sock` in its mounted dir, relaying to the containers on the networks it joined. */
+  async #serveForks(proxy: Container): Promise<void> {
+    const dir = proxy.mounts.find(m => m.target === '/kovo-proxy')?.hostDir
+    if (dir === undefined) throw new EngineRefusal(`${proxy.name} mounts no proxy dir`)
+    proxy.ingress = await serveForkSocket(this.#host, dir, target => {
+      const [address, port] = target.split(':')
+      const app = [...this.#containers.values()].find(c =>
+        [...c.networks].some(([net, ip]) => ip === address && proxy.networks.has(net)),
+      )
+      const hostPort = app?.ports.get(Number(port))
+      return hostPort === undefined ? undefined : loopbackApp(hostPort)
+    })
   }
 
   /** Run a target image's command: the fixture app prints its loopback port once it listens. */
@@ -589,7 +582,6 @@ class ProcessContainerEngine implements ContainerEngine {
     extraEnv: readonly string[],
     interactive: boolean,
   ): Promise<EngineReply | AttachReply> {
-    if (container.listener) return { code: 0, stdout: '', stderr: '' } // the relay's readiness probe
     const [bin = '', ...args] = argv.map(a => this.#inHost(container, a))
     const env = { PATH: process.env.PATH ?? '', ...pairsOf(extraEnv) }
     const file = bin === 'node' ? process.execPath : bin
@@ -615,7 +607,8 @@ class ProcessContainerEngine implements ContainerEngine {
 
   async #stop(ref: string, remove: boolean): Promise<void> {
     const container = this.#container(ref)
-    await Promise.all([container.process?.killGroup('SIGKILL'), container.listener?.close()])
+    await container.process?.killGroup('SIGKILL')
+    await container.ingress?.close()
     if (container.sessionPid !== null) {
       try {
         process.kill(container.sessionPid, 'SIGKILL')

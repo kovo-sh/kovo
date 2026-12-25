@@ -146,6 +146,8 @@ const SEAM_COUNTERS = [
   'seam.lead.confirmed_observed',
   'seam.lead.settled',
   'seam.lead.event_dropped',
+  // The run's recorded exchanges decoded once for its close (`run-evidence.ts`).
+  'seam.evidence.index_built',
   // Post-loop review: leads argued per host-sealed effect, and the sandboxes open at once.
   'policy.review.effect.state_delta',
   'policy.review.effect.disclosure',
@@ -157,6 +159,8 @@ const SEAM_COUNTERS = [
   'policy.tier2_live_verified.persisted',
   'policy.tier3_source_evidenced.persisted',
   'policy.review.candidates_argued',
+  'policy.review.witnesses_settled',
+  'policy.review.observed_denials',
   'policy.review.excluded.already_acquitted',
   'policy.review.excluded.refuted_on_wire',
   'policy.review.excluded.verifier_acquitted',

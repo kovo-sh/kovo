@@ -4,8 +4,8 @@
  *   during the run's `FindingSink` reports every committed Tier 1 confirmation into the session's
  *          `ConfirmedOperationLedger` (`run-session.ts`); nothing else about leads happens mid-run.
  *   close  `settleRunSessionLeads` (called by `closeRunSession` after every worker settled and BEFORE the run status /
- *          report is written) streams the run's durable `kernel_input_snapshots` (one capsule at a time) through the
- *          pure wire selector (`verify/leads/lead-admission.ts`, uncapped) and reconciles the finding-free `verification_leads`
+ *          report is written) takes what the run's recorded evidence selects (`run-evidence.ts`: the pure wire selector
+ *          `verify/leads/lead-admission.ts` over the sealed capsules, uncapped, and the explore intake) and reconciles the finding-free `verification_leads`
  *          store with the selection (`reconcileRunLeads`): a lead newer evidence refuted is retracted, and the
  *          reconciled rows are what the post-loop review argues.
  * One secret-free `v9.lead.settled` event closes the funnel (`evaluated -> admitted -> persisted` + drop reasons), so
@@ -21,22 +21,13 @@ import type {
   StoredVerificationLead,
   VerificationLeadInput,
 } from '../storage/repos/verification-leads.ts'
-import {
-  leadOrigin,
-  selectUnprovedExploreLeads,
-  type UnprovedExploreSelection,
-} from '../verify/leads/explore-lead-admission.ts'
+import { leadOrigin } from '../verify/leads/explore-lead-admission.ts'
 import {
   confirmedOperationOfCapsule,
-  createWireLeadAccumulator,
-  type ConfirmedOperationLedger,
   type LedgerOperation,
-  type WireLeadAccumulator,
-  type WireLeadSelection,
-  type WireVetoedOperation,
 } from '../verify/leads/lead-admission.ts'
-import { streamRunWireRows, type WireRowEvent } from '../verify/leads/run-wire-rows.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
+import type { RunEvidence } from './run-evidence.ts'
 
 /** Durable run event; a closed store is surfaced on the `seam.lead.event_dropped` trace counter, never swallowed. */
 function writeLeadEvent(
@@ -52,11 +43,6 @@ function writeLeadEvent(
     graph.trace.count('seam.lead.event_dropped')
   }
 }
-
-const WIRE_ROW_COUNTER = {
-  hydrated: 'seam.lead.wire_rows_decoded',
-  request_unreadable: 'seam.lead.explore_request_unreadable',
-} as const satisfies Record<WireRowEvent, string>
 
 const leadExchangeIds = (lead: VerificationLead): string[] => [
   ...new Set([lead.probeExchangeId, ...lead.witnesses.flatMap(w => w.exchangeIds)]),
@@ -110,48 +96,6 @@ const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, numbe
   Object.fromEntries([...counts].sort(([a], [b]) => a.localeCompare(b)))
 
 /**
- * Stream the run's persisted KIS rows (attempt order) into the selector's accumulator: ONE capsule hydrated at a time
- * (released right after its scalar projection is taken) over a pass-scoped exchange reader, so every shared body is
- * fetched once and peak retained `facts` is one capsule. `unreadable` counts rows that failed to decode.
- */
-function accumulateSealedRows(
-  storage: LiveRunGraph['storage'],
-  runId: string,
-): { accumulator: WireLeadAccumulator; evaluated: number; unreadable: number; hostGaps: number } {
-  const accumulator = createWireLeadAccumulator()
-  let evaluated = 0
-  let unreadable = 0
-  let hostGaps = 0
-  const reader = storage.createKisExchangeReader(runId)
-  try {
-    for (const row of storage.listKernelInputSnapshots(runId)) {
-      const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
-      if (!read.ok) {
-        unreadable += 1
-        continue
-      }
-      if (read.snapshot.outcome === 'rejected') evaluated += 1
-      if (read.snapshot.custody !== undefined) hostGaps += 1
-      accumulator.add({ id: row.id, snapshot: read.snapshot })
-    }
-  } finally {
-    reader.dispose()
-  }
-  return { accumulator, evaluated, unreadable, hostGaps }
-}
-
-/**
- * The strict wire vetoes of the run's sealed attempts, re-read from the durable rows (a resumed run's earlier attempts
- * included). A row that fails to decode names no operation, so it vetoes nothing.
- */
-export const sealedWireVetoesOf = (
-  storage: LiveRunGraph['storage'],
-  runId: string,
-  confirmed: Pick<ConfirmedOperationLedger, 'operations'>,
-): readonly WireVetoedOperation[] =>
-  accumulateSealedRows(storage, runId).accumulator.select(confirmed.operations()).wireVetoes
-
-/**
  * What earlier sessions of a resumed run confirmed (the live ledger is in memory and ended with them): every sealed
  * capsule the kernel confirmed, for its own oracle, plus the operation of every lead a finding superseded, whose own
  * class is not the proved one. A capsule that fails to decode is skipped here: it fails the close's selection closed.
@@ -183,7 +127,7 @@ export function priorConfirmedOperationsOf(
 }
 
 /**
- * Pre-close settlement: select from sealed facts and reconcile `verification_leads` with the selection. A persistence
+ * Pre-close settlement: reconcile `verification_leads` with what `evidence` selects. A persistence
  * failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or an anonymous
  * 2xx on an operation, so it fails the selection closed: zero leads to review (counted on the settled event). It refutes
  * nothing either, so the stored rows are left as they are.
@@ -191,27 +135,10 @@ export function priorConfirmedOperationsOf(
 export function settleRunSessionLeads(
   graph: Pick<LiveRunGraph, 'storage' | 'trace'>,
   run: Pick<Run, 'id'>,
-  confirmed: ConfirmedOperationLedger,
+  evidence: RunEvidence,
 ): RunSessionLeadSettlement {
-  const { accumulator, evaluated, unreadable, hostGaps } = accumulateSealedRows(
-    graph.storage,
-    run.id,
-  )
-  const selection: WireLeadSelection =
-    unreadable > 0
-      ? { leads: [], drops: new Map(), refutingCapsules: 0, wireVetoes: [] }
-      : accumulator.select(confirmed.operations())
-  // An unreadable capsule may hide a sealed attempt on any operation: the explore intake fails closed with it.
-  const explore: UnprovedExploreSelection =
-    unreadable > 0
-      ? { leads: [], drops: new Map() }
-      : selectUnprovedExploreLeads({
-          rows: streamRunWireRows(graph.storage, run.id, event =>
-            graph.trace.count(WIRE_ROW_COUNTER[event]),
-          ),
-          attempted: accumulator.attemptedOperations(),
-          confirmed: confirmed.operations(),
-        })
+  const { selection, evaluated, unreadable, hostGaps } = evidence.sealed()
+  const explore = evidence.explore()
   if (unreadable > 0) graph.trace.count('seam.lead.unreadable', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)
   graph.trace.count('seam.lead.host_gap_evaluated', hostGaps)

@@ -32,7 +32,7 @@ import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../../src/server/orchestration/run-fork-prewarm.ts'
-import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
+import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type { WorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../src/server/store.ts'
 import {

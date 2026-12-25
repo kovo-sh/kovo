@@ -2,21 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import type { Server as TcpServer } from 'node:net'
 import { join } from 'node:path'
-import {
-  ContainerSupervisor,
-  LAB_OWNER_PID_LABEL,
-  bindLabSignalHooks,
-  getSharedContainerSupervisor,
-  labRunRecordPath,
-  labStateDir,
-  readLabRunRecord,
-  removeLabRunRecord,
-  writeLabRunRecord,
-} from './runtime/sandbox/container-supervisor.ts'
-import type {
-  ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabRecoveryResult, LabRunRecord,
-  LabSignalHookOptions, LabSignalHookTarget, PersistedLabContainerRef,
-} from './runtime/sandbox/container-supervisor.ts'
+import { getSharedContainerSupervisor } from './runtime/sandbox/container-supervisor.ts'
 import * as targetLogs from './runtime/lab/target-log-reader.ts'
 import { resolveLiveLabLogContext } from './runtime/lab/target-log-discovery.ts'
 import {
@@ -43,7 +29,7 @@ import {
   writeLabProxyTarget,
 } from './lab-proxy.ts'
 import type { LabConfig, LabContainerRunArgsInput, LabWritableOverlay } from './lab-proxy.ts'
-import { LAB_FORK_SOCKET_FILE } from './runtime/lab/lab-proxy-relay.ts'
+import { LAB_FORK_SOCKET_FILE, LAB_PROXY_SOCKET_WAIT_MS } from './runtime/lab/lab-proxy-relay.ts'
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
 import {
   DEFAULT_LAB_BUILD_TIMEOUT_MS, DEFAULT_LAB_HEALTH_TIMEOUT_MS, labRunEvent, parseLabCompose, primaryDataBacking, proveLabRuntime,
@@ -67,9 +53,10 @@ import { bindLabProxyEgressSink, type LabProxyEgressSink } from './runtime/lab/l
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
-import { LabForkRouter, type LabForkPort } from './runtime/lab/lab-fork-router.ts'
+import { bootedLabForks } from './runtime/lab/lab-fork-adapter-booted.ts'
+import type { LabForkCoordinatorDeps, LabForkPort } from './runtime/lab/lab-fork-coordinator.ts'
 import { discoverLabForkLiveDbs } from './runtime/lab/lab-fork-universe-discovery.ts'
-import { LabAttachForkRouter, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-fork-adapter-attach.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
@@ -94,11 +81,11 @@ import type {
 export {
   ContainerSupervisor, LAB_OWNER_PID_LABEL, bindLabSignalHooks, getSharedContainerSupervisor, labRunRecordPath, labStateDir,
   readLabRunRecord, removeLabRunRecord, writeLabRunRecord,
-}
+} from './runtime/sandbox/container-supervisor.ts'
 export type {
   ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabRecoveryResult, LabRunRecord,
   LabSignalHookOptions, LabSignalHookTarget, PersistedLabContainerRef,
-}
+} from './runtime/sandbox/container-supervisor.ts'
 export {
   LAB_CONTAINER_USER_ENV,
   LAB_DB_VOLUMES_ENV,
@@ -259,35 +246,32 @@ export class LabRunner extends LabRunnerBase {
 
   /** Per-run fork universes (isolated primary + DB fork behind the run's proxy `fork.sock`); torn down on stop/stopAll. */
   private readonly forkExec: DbPlantExecutor = { run: (argv, signal) => this.docker([...argv], signal) }
-  /** Each boot's one frozen `S_0`, whichever of the two routers attests it. */
+  /** Each boot's one frozen `S_0`, whichever of the two fork engines attests it. */
   private readonly s0 = new S0Ledger()
-  private readonly forks = new LabForkRouter({
-    docker: this.docker, s0: this.s0,
-    exec: this.forkExec,
-    discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, { kind: 'kovo_lab', runId }, signal),
-    volumes: this.primaryVolumes,
-    supervisor: this.supervisor,
-    universe: this.universePort,
-    templateFor: runId => labForkTemplateOf({
-      profile: this.launchProfiles.get(runId),
-      target: this.getTarget(runId),
-      proxyDir: this.supervisor.getActiveRun(runId)?.proxyDir,
-      healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS,
-    }), relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
-    dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames), forkResolverFor: id => this.wireSensors.forkResolverFor(id),
+  private readonly forkDeps: LabForkCoordinatorDeps = {
+    docker: this.docker, exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort, s0: this.s0,
+    relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
     watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
+  }
+  private readonly forks = bootedLabForks({
+    ...this.forkDeps,
+    discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, { kind: 'kovo_lab', runId }, signal),
+    templateFor: runId => {
+      const active = this.supervisor.getActiveRun(runId)
+      const healthTimeoutMs = active?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS
+      const profile = this.launchProfiles.get(runId)
+      return labForkTemplateOf({ profile, target: this.getTarget(runId), proxy: active, healthTimeoutMs })
+    },
+    dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames),
+    forkResolverFor: id => this.wireSensors.forkResolverFor(id),
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
-  private readonly attachForks = new LabAttachForkRouter({
-    exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort, s0: this.s0,
+  private readonly attachForks = new AttachLabForks({
+    ...this.forkDeps, env: this.env,
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
-    relayImage: labForkRelayImage(this.env),
-    fsSentinelFor: id => this.fsSentinelMountFor(id),
-    env: this.env,
     discover: (origin, signal, peers) => discoverAttachLiveDbs(this.forkExec, origin, signal, peers),
-    watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
   })
-  /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */
+  /** The run's fork port: its booted / adopted lab's, else (attach scope, no lab booted) the attached stack's. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
     if (scope.kind === 'no_lab') return noLabForkPort()
     const lab = this.forks.portFor(runId)
@@ -558,6 +542,7 @@ export class LabRunner extends LabRunnerBase {
       if (this.supervisor.hasActiveRun(params.runId)) {
         await this.stopActiveStack(params.runId)
       }
+      await this.attachForks.disposeRun(params.runId) // the booted lab replaces an attached target, proxy dir included
       stackStarted = true
       // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
       const implicitStack = !composeDocument && !labConfig.services?.length
@@ -666,7 +651,7 @@ export class LabRunner extends LabRunnerBase {
       }), params.signal, 'relay')
       this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')
       try {
-        await waitForLabProxySocket(proxyDir, [LAB_PROXY_SOCKET_FILE, LAB_FORK_SOCKET_FILE], 15_000, params.signal)
+        await waitForLabProxySocket(proxyDir, [LAB_PROXY_SOCKET_FILE, LAB_FORK_SOCKET_FILE], LAB_PROXY_SOCKET_WAIT_MS, params.signal)
       } catch (err) {
         const status = await this.docker(
           ['inspect', '-f', '{{.State.Status}} exit={{.State.ExitCode}}', proxyContainerName],

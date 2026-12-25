@@ -167,7 +167,7 @@ test('R3-C-1: raw HTTP/1 server emitting reserved prototype-accessor header neve
       assert.strictEqual(await rStream.text(), bodyText);
 
       // 5. createLoopbackProxy (forward HTTP proxy)
-      loopbackProxy = await createLoopbackProxy({ admitForward: async () => undefined, allowLocalLab: true, allowHttp: true });
+      loopbackProxy = await createLoopbackProxy({ targetDial: { kind: 'canonical' }, admitForward: async () => undefined, allowLocalLab: true, allowHttp: true });
       const proxyRes = await new Promise((resolveReq, rejectReq) => {
         const req = httpRequest({
           host: loopbackProxy.host,

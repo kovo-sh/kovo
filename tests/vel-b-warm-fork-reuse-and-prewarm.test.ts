@@ -4,11 +4,11 @@
  *      the fork serves the next round once its DB reads back as exactly the pre-round digest.
  *   2. Anything else still discards the fork as `db_rows_changed`: no port, a refused or hung reset, a reset that left a
  *      row or a table behind, a non-`GET` round.
- *   3. Taking a ready standby boots its replacement at once, beside the re-admission and the round, within the memory
- *      ceiling.
+ *   3. Delivering a ready standby boots its replacement at once, beside the round, within the memory ceiling; until the
+ *      delivery the taken standby still holds its slot, and an aborted caller gives it back.
  *   4. Closing with a fork checked out and a refill (or a checkpoint save) in flight leaves nothing behind.
  * Real seams: `createCodingProveHost` over loopback universes with their own SQLite files, `openForkWarmReset`,
- * `resetWarmPod` and `LabForkRunState`; the container engine and the fork launcher are the scripted edges.
+ * `resetWarmPod` and `LabForkPool`; the container engine and the fork launcher are the scripted edges.
  */
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
@@ -28,12 +28,16 @@ import type {
 import type { ForkReadmission } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { MARIADB_ADAPTER } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
-import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-router.ts'
-import {
-  LabForkRunState,
-  type LabForkLaunchOutcome,
-  type LabForkStarted,
-} from '../src/server/runtime/lab/lab-fork-run-state.ts'
+import type {
+  LabForkOutcome,
+  LaunchedForkUniverse,
+} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
+import type {
+  ForkTemplateKey,
+  PoolLaunchOutcome,
+  StartedUniverse,
+} from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { resetWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
@@ -41,7 +45,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -273,7 +277,7 @@ function pool(t: TestContext, forkMemoryBytes = GIB) {
   const boots: PromiseWithResolvers<void>[] = []
   const resources = new Set<string>()
   let admit: Promise<ForkReadmission> = Promise.resolve({ kind: 'admitted' })
-  const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+  const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
     primaryIdOf: () => undefined,
@@ -284,7 +288,12 @@ function pool(t: TestContext, forkMemoryBytes = GIB) {
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: 'template' }),
     forkMemoryBytes: () => forkMemoryBytes,
-    launch: async (_run, _started, _key, signal): Promise<LabForkLaunchOutcome> => {
+    launch: async (
+      _run,
+      _started,
+      _key,
+      signal,
+    ): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> => {
       const boot = Promise.withResolvers<void>()
       const forkId = `f${boots.push(boot)}`
       // The volume exists from the launch's first step, the container once it booted.
@@ -304,16 +313,15 @@ function pool(t: TestContext, forkMemoryBytes = GIB) {
         signal.removeEventListener('abort', onAbort)
       }
       resources.add(`${forkId}:container`)
-      return {
-        kind: 'forked',
-        fork: {
-          ...{ forkId, backend: 'cloned_server', connections: [] as never, dispose },
+      return pooledLaunch(
+        {
+          ...{ forkId, backend: 'cloned_server', connections: [] as never },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_mounted' },
-          warmReset: NO_WARM_RESET,
         },
-        readmit: () => admit,
-      }
+        dispose,
+        () => admit,
+      )
     },
     dropStarted: async () => {},
   })
@@ -338,15 +346,15 @@ function pool(t: TestContext, forkMemoryBytes = GIB) {
 const forkOf = (outcome: LabForkOutcome) =>
   outcome.kind === 'forked' ? outcome.fork : assert.fail(JSON.stringify(outcome))
 
-describe('taking a ready standby boots its replacement at once', () => {
-  it('the refill is under way before the taken fork is even re-admitted, and arms while it is held', async t => {
+describe('delivering a ready standby boots its replacement at once', () => {
+  it('the refill waits for the taken fork to be re-admitted, and arms while it is held', async t => {
     const p = pool(t)
     await p.prewarm()
     const admission = Promise.withResolvers<ForkReadmission>()
     p.holdReadmission(admission.promise)
     const checkout = p.state.fork(RUN, AbortSignal.timeout(4_000))
     await settle()
-    assert.equal(p.launched(), 2, 'the replacement boots beside the re-admission')
+    assert.equal(p.launched(), 1, 'the taken standby still holds its slot')
     admission.resolve({ kind: 'admitted' })
     const held = forkOf(await checkout)
     assert.equal(held.forkId, 'f1')
@@ -377,7 +385,7 @@ describe('taking a ready standby boots its replacement at once', () => {
     assert.equal(p.launched(), 2, 'teardown refills nothing')
   })
 
-  it('an aborted checkout mid re-admission disposes the taken fork and keeps its refill', async t => {
+  it('an aborted checkout mid re-admission gives the taken fork back: the next one gets it', async t => {
     const p = pool(t)
     await p.prewarm()
     const caller = new AbortController()
@@ -391,7 +399,10 @@ describe('taking a ready standby boots its replacement at once', () => {
     caller.abort(new Error('round over'))
     await assert.rejects(checkout, /round over/)
     await settle()
-    assert.deepEqual([...p.resources], ['f2:volume'])
+    assert.deepEqual([...p.resources].sort(), ['f1:container', 'f1:volume'])
+    p.holdReadmission(Promise.resolve({ kind: 'admitted' }))
+    assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000))).forkId, 'f1')
+    assert.equal(p.launched(), 2, 'its delivery boots the replacement')
     await p.state.disposeRun(RUN)
     assert.deepEqual([...p.resources], [])
   })

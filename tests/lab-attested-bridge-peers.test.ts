@@ -21,19 +21,16 @@ import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import {
   freezeServerS0,
   inspectClonedServerSpec,
+  type ForkLedger,
+  startForkIsolation,
+  stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import {
   admitIsolatedFork,
   readmitIsolatedFork,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import {
-  PG_ADAPTER,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-  type ForkPgLedger,
-  type PgLiveConnection,
-} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import {
   LAB_SENSORS_FILE_ENV,
   LabSensorsHandoffError,
@@ -220,8 +217,8 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
     peers: [{ container: id, name: SIDECAR.container, aliases: ['mailer'] }],
   })
   if (admission.kind !== 'admitted') return
-  const ledger: ForkPgLedger = { runId: RUN_ID, created: [] }
-  const iso = await startForkPgIsolation(
+  const ledger: ForkLedger = { runId: RUN_ID, created: [] }
+  const iso = await startForkIsolation(
     stack.io,
     {
       runId: RUN_ID,
@@ -244,7 +241,7 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
     'nothing is ever connected to the live network',
   )
   for (const argv of stack.calls.filter(a => a[0] === 'network')) assertSandboxRuleArgv(argv, 'lab')
-  await stopForkPgIsolation(stack.io, ledger)
+  await stopForkIsolation(stack.io, ledger)
   assert.deepEqual(stack.engine.disconnects, [
     ['network', 'disconnect', '--force', iso.network, id],
   ])

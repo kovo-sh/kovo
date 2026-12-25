@@ -43,6 +43,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // 1 + 2: distinct-object witnesses and their ranked, intentionally-open-only fallback
@@ -153,11 +154,12 @@ async function pass(
   const summary = await runTier2JudgedPass({
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
     repo: REPO,
     leads: [storedLead],
-    snapshotOf: l => (l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null)),
+    snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
     observedDenialsOf: () => denials,
     personaLabelOf: () => null,
     record: () => undefined,

@@ -381,6 +381,7 @@ interface TipBranch {
   readonly name: string
   readonly sha: string
 }
+type BuiltCandidate = { readonly tip: string; readonly included: readonly TipBranch[] }
 export interface SpeculativeIo {
   readonly runMergeBatch: (
     opts: Record<string, unknown>,
@@ -394,7 +395,7 @@ export interface SpeculativeIo {
     repo: string,
     baseSha: string,
     branches: readonly TipBranch[],
-  ) => { readonly tip: string; readonly included: readonly TipBranch[] }
+  ) => BuiltCandidate | Promise<BuiltCandidate>
   readonly revParse: (repo: string, ref: string) => string
   readonly treeOf: (repo: string, sha: string) => string
   readonly queue: {
@@ -607,7 +608,7 @@ export async function runSpeculativeBatches(
         return null
       }
       try {
-        return gateCandidate(k, stackOn(on, `gate=${k}`, log), claims)
+        return await gateCandidate(k, stackOn(on, `gate=${k}`, log), claims)
       } catch (err) {
         io.queue.releaseClaims(claims, queueOpts) // never leave the dequeued batch claimed by a failed speculation
         throw err
@@ -615,14 +616,14 @@ export async function runSpeculativeBatches(
     }
   }
 
-  function gateCandidate(
+  async function gateCandidate(
     k: number,
     onSha: string,
     claims: readonly QueueClaim[],
     tag = `SPECULATIVE gate=${k}`,
-  ): Speculation {
+  ): Promise<Speculation> {
     const tipBranches = claims.map(c => ({ name: c.branch, sha: c.sha }))
-    const built = io.buildTip(o.repo, onSha, tipBranches)
+    const built = await io.buildTip(o.repo, onSha, tipBranches)
     if (!built.included.length || built.tip === onSha) return unbuilt(k, claims, onSha) // the head pass settles them
     const branches = built.included.map(b => b.name)
     const tree = io.treeOf(o.repo, built.tip)

@@ -1,6 +1,6 @@
 /**
- * The mounts a fork owns in place of the live primary's (`layer: runtime`, shared by `lab-fork-router.ts` and
- * `lab-attach-fork.ts`). A unix socket connects through a read-only mount, and any writer (a container, or a host process
+ * The mounts a fork owns in place of the live primary's (`layer: runtime`, launched by
+ * `lab-fork-coordinator.ts`). A unix socket connects through a read-only mount, and any writer (a container, or a host process
  * behind a bind) can create one at any time, so the fork launches with its own clone of each mount, where a copied socket
  * has no listener and a later one never appears.
  *
@@ -18,7 +18,7 @@
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { createForkCloneVolume, forgetAttachForkArtifact } from './lab-attach-fork-launch.ts'
+import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
 import type {
   AttachForkVolumeClone,
   AttachForkVolumeIo,
@@ -88,19 +88,22 @@ export async function cloneForkAppMounts(
 
 /**
  * Remove a gone fork's clone volumes, each through `step` (one failure never keeps the rest). Every named one is
- * removed, also when its `volume create` rejected: an abort can land after the engine made it.
+ * removed, also when its `volume create` rejected: an abort can land after the engine made it. A removed one leaves
+ * `clones`, so a retry sees only what is left.
  */
 export async function reapForkClones(
   io: AttachForkVolumeIo,
   runId: string,
-  clones: readonly AttachForkVolumeClone[],
+  clones: AttachForkVolumeClone[],
   step: (run: () => Promise<void>) => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
-  for (const { volume } of clones)
+  for (const clone of [...clones])
     await step(async () => {
-      await removeForkVolume(io.docker, volume, signal)
-      const artifact = { kind: 'volume', name: volume.volumeName } as const
-      forgetAttachForkArtifact(io.supervisor, runId, artifact)
+      const { volumeName } = clone.volume
+      await removeForkVolume(io.docker, clone.volume, signal)
+      const artifact = { kind: 'volume', name: volumeName, scope: 'fork' } as const
+      io.supervisor.releaseArtifact(runId, artifact, 'removed')
+      clones.splice(clones.indexOf(clone), 1)
     })
 }

@@ -7,7 +7,8 @@
  * Pure over the decoded run rows; the caller reads whole exchanges.
  */
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
-import { statePollutionOf } from '../policy-corroboration/state-pollution.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
+import { NO_RUN_AUTHORITY, statePollutionOf } from '../policy-corroboration/state-pollution.ts'
 import {
   dominatesOnWire,
   isConfiguredEqual,
@@ -28,7 +29,8 @@ export interface RunWireView {
 }
 
 const isPolicyRefusal = (r: RunWireSummary): boolean =>
-  r.reading === 'refused_document' || (r.reading === 'refused' && r.status === 403)
+  r.reading === 'refused_document' ||
+  (r.reading === 'refused' && foldStatus(r.status).kind === 'forbidden')
 
 /** The run's object-free reads that served `peer` and refused `actor`, never the reverse, one pair per operation. */
 function rankingPairsOf(
@@ -129,7 +131,10 @@ export function withRunDominance(
   const equals = new Set(
     others.flatMap(f => (isConfiguredEqual(snapshot, f, probe) ? (f.actorPersona ?? []) : [])),
   )
-  const pollution = statePollutionOf(snapshot)
+  /** The capsule's own pollution: the run's is settled over the ranked capsule (`settleWitnessEffect`). */
+  const pollutionOf = (s: KernelInputSnapshotV1): string | null =>
+    statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
+  const pollution = pollutionOf(snapshot)
   const read = (ids: readonly string[]): readonly KisFact[] =>
     ids.flatMap(id => readExchange(id) ?? [])
   /** The first of `evidence` that makes `holds` true, left out where it was flipped or costs the capsule its verdict. */
@@ -143,7 +148,7 @@ export function withRunDominance(
       const facts = read(ids)
       if (facts.length < ids.length || isFlipped(facts)) continue
       const next = withRunWideFacts(base, facts)
-      if (statePollutionOf(next) === pollution && holds(next)) return next
+      if (pollutionOf(next) === pollution && holds(next)) return next
     }
     return base
   }

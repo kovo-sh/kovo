@@ -66,6 +66,7 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       kind: 'settled',
       oracle: 'cross_tenant_read',
       candidates: ['cross_tenant_read', 'intra_tenant_rbac'],
+      unsettled: [],
     })
     assert.deepEqual(
       out.receipt?.['exchangeIds'],
@@ -80,11 +81,11 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
   it('round 2 confirming the same kernel under another wrapper is not ambiguous', () => {
     const r1 = {
       ...tenancyRead(['e1']),
-      witness: { kind: 'settled', oracle: 'cross_tenant_read', candidates: [] },
+      witness: { kind: 'settled', oracle: 'cross_tenant_read', candidates: [], unsettled: [] },
     } as const satisfies RoundExecutionResult
     const r2 = {
       ...tenancyRead(['cell9']),
-      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', candidates: ['intra_tenant_rbac'] },
+      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', candidates: [], unsettled: [] },
     } as const satisfies RoundExecutionResult
     const out = universalRoundTwo(r1, r2)
     assert.equal(out.confirmed, true)
@@ -94,11 +95,11 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
   it('round 2 confirming a distinct kernel still rejects ambiguous_multi_oracle', () => {
     const r1 = {
       ...tenancyRead(['e1']),
-      witness: { kind: 'settled', oracle: 'cross_tenant_read', candidates: [] },
+      witness: { kind: 'settled', oracle: 'cross_tenant_read', candidates: [], unsettled: [] },
     } as const satisfies RoundExecutionResult
     const r2 = {
       ...confirmed({ oracle: 'intra_tenant_rbac', causalFamily: 'k6', exchangeIds: ['e9'] }),
-      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', candidates: [] },
+      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', candidates: [], unsettled: [] },
     } as const satisfies RoundExecutionResult
     assert.equal(universalRoundTwo(r1, r2).reasonCode, 'ambiguous_multi_oracle')
   })

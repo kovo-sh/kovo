@@ -88,6 +88,7 @@ import {
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { unsettledCandidatesOf } from './route-settlement-dispatch.ts'
 import { chainBrowserPivotOf, type ChainBrowserPivot } from './prove-chain-ledger.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'
 import { assertNever } from '../../run-status.ts'
@@ -668,6 +669,7 @@ export function settleChainReceipt(
           kind: 'settled',
           oracle: only.c.oracle,
           candidates: classes.candidates,
+          unsettled: unsettledCandidatesOf(singleHop.witness),
         } as const
         return { ...compositeRoundResult(singleHop, only.j.settlement), witness }
       }

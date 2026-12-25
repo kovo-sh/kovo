@@ -46,6 +46,7 @@ import {
   DerivedCustodyError,
   vaultScrubDescriptors,
 } from '../src/server/boundary/custody/derived.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { EgressDeniedError, createLoopbackProxy, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import {
@@ -480,6 +481,7 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     }
 
     const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: true,
       scopePolicy,

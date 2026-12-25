@@ -15,12 +15,12 @@ import { settleRunSessionLeads } from '../src/server/orchestration/run-session-l
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import {
-  selectUnprovedExploreLeads,
   type ExploreExchangeRow,
+  selectUnprovedExploreLeads,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4431'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -70,7 +70,13 @@ const WITNESSED: readonly ExploreExchangeRow[] = [
 const run = (
   rows: readonly ExploreExchangeRow[],
   settled: Partial<Parameters<typeof selectUnprovedExploreLeads>[0]> = {},
-) => selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [], ...settled })
+) =>
+  selectUnprovedExploreLeads({
+    rows,
+    attempted: [],
+    confirmed: [],
+    ...settled,
+  })
 const keysOf = (rows: readonly ExploreExchangeRow[]) => run(rows).leads.map(l => l.operationKey)
 
 describe('TP: distinct operations on one endpoint stay distinct', () => {
@@ -219,7 +225,7 @@ describe('real store: settlement hydrates the recorded request and response bodi
         "UPDATE broker_exchanges SET req_body_artifact_id = 'gone' WHERE persona_handle IS NULL",
       )
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, approved, createConfirmedOperationLedger())
+    settleRunSessionLeads({ storage, trace }, approved, evidenceOf({ storage, trace }, approved.id))
     return {
       keys: storage.listVerificationLeadsForRun(approved.id).map(l => l.operationKey),
       unreadable: trace.get('seam.lead.explore_request_unreadable'),

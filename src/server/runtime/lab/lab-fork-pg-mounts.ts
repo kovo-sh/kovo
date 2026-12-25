@@ -283,12 +283,6 @@ const sharedBy = (
   unattestable: containersOf(unattestable),
 })
 
-/**
- * {@link hasSharedPgMount} for any cloned-server engine: the caller passes every registered adapter's packaged socket
- * dirs (`lab-fork-pg-route.ts`).
- */
-export const hasSharedServerMount = hasSharedPgMount
-
 /** One mount of another container, and whether that container may vanish (`protected`: a live server or the primary). */
 export interface OtherContainerMount extends SurveyedContainer {
   readonly owner: 'protected' | 'unprotected'
@@ -409,7 +403,7 @@ const volumeGone = (err: unknown): boolean => /no such volume/i.test(errDetail(e
  * The mounts of every container, running or stopped, but the fork's live `primary` (which every fork already shares) and this run's
  * own host-stamped forks and their helpers (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, a `dev.kovo.role` in
  * `ownForkRoles`: a fork sits on its own `--internal` bridge with clones, never a live server; an `S_0` init, a cloned
- * server and an ingress relay mount at most their own `S_0` / clone volume and staged files; one booting or being reaped
+ * server and an attach proxy mount at most their own `S_0` / clone volume and staged files; one booting or being reaped
  * beside this admission must not refuse the fork). Env and network never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *

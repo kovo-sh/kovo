@@ -58,6 +58,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const KEYS_JS = [
   'export function rotateKeys(req, res) {',
@@ -174,6 +175,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   const pass = runTier2JudgedPass({
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
     repo,
@@ -445,7 +447,11 @@ const rotateLead = {
 } as StoredVerificationLead
 
 test('6. observed denials: actor + same-tenant peers of every rank, one per route, neutral claim tokens, P2 byte-identity', () => {
-  const denialsOf = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas: PERSONAS })
+  const denialsOf = observedDenialIndexOf({
+    rows: BROKER_ROWS,
+    routes: ROUTES,
+    personas: PERSONAS,
+  })
   const facts = denialsOf(rotateLead)
   assert.deepEqual(
     facts.map(
@@ -622,7 +628,11 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
     ],
     ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
   ])
-  const [fact] = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas })(rotateLead)
+  const [fact] = observedDenialIndexOf({
+    rows: BROKER_ROWS,
+    routes: ROUTES,
+    personas,
+  })(rotateLead)
   assert.equal(
     fact?.refused.persona.role,
     'member',

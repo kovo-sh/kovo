@@ -17,7 +17,7 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -80,9 +80,10 @@ async function forkReason(
   const { docker } = engine(topology)
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker,
     exec: { run: (argv, s) => docker([...argv], s) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),

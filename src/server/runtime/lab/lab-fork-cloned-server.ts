@@ -1,6 +1,6 @@
 /**
  * Engine-agnostic per-fork cloned database servers on per-fork `--internal` networks (`layer: runtime`, shared by
- * `lab-fork-router.ts` and `lab-attach-fork.ts` through `lab-fork-pg-route.ts`). A fork never shares a network, a
+ * `lab-fork-coordinator.ts` through `lab-fork-pg-route.ts`). A fork never shares a network, a
  * server, a role or a socket with a live database server: it runs on its own bridge, where its own server answers every
  * name the live one answers, so no DNS spelling, IP format, config file or role change can reach the live one. Each
  * engine plugs in one {@link ClonedServerAdapter} (`lab-fork-pg-server.ts`: PostgreSQL) for what only it knows: its
@@ -17,9 +17,6 @@
  *     attested live name with `--network-alias`; a booted lab's fork gets its own `kovo-net-sinkhole` there, and every
  *     attested bridgeable live peer (never a live server or a front of one) is dual-homed onto it
  *     (`lab-fork-pg-bridge.ts`).
- *   - {@link startForkIngressRelay}: ONE hardened `role=relay` TCP forwarder on the live network (optionally publishing a
- *     loopback port), listening only on the addresses it held BEFORE it joins the fork bridge, dialing only the fork
- *     app's attested address there: ingress is one-way (zero listeners on the fork bridge, zero egress to the live one).
  *   - Every container and volume is named in the run's write-ahead record before it is created; the bridge carries the
  *     run's `dev.kovo.lab` / `dev.kovo.run` labels from its atomic creation (`ContainerSupervisor.recover` reaps it by
  *     label). {@link stopForkIsolation} reaps every resource the ledger holds, whatever step failed.
@@ -28,7 +25,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { DEFAULT_UNPRIVILEGED_LAB_USER, LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
@@ -39,10 +36,8 @@ import {
 } from './lab-fork-pg-bridge.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
-import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import type { ClonedServerWarmReset } from './lab-fork-warm-reset.ts'
-import type { LoopbackBind } from './lab-fork-origin.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import { shortId } from './lab-db-anchor.ts'
 import {
@@ -60,7 +55,7 @@ import {
   assertValidNonRootNumericUser,
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { isPlainHostAlias, isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
+import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** A live server-backed connection (the server's admitted client identity): every engine but SQLite. */
@@ -252,7 +247,11 @@ async function inspectDoc(
 }
 
 /** The ONE endpoint on `networkName` (by name or id) of a networks map; anything else throws. */
-function endpointOn(networks: unknown, networkName: string, who: string): Record<string, unknown> {
+export function endpointOn(
+  networks: unknown,
+  networkName: string,
+  who: string,
+): Record<string, unknown> {
   const matches = Object.entries(asRecord(networks))
     .filter(([key, ep]) => key === networkName || asRecord(ep).NetworkID === networkName)
     .map(([, ep]) => asRecord(ep))
@@ -392,12 +391,12 @@ function labelArgs(io: ForkIo, runId: string, role: string): string[] {
 async function removeContainer(io: ForkIo, runId: string, name: string): Promise<void> {
   const removed = await io.supervisor.removeContainerOutcome(undefined, runId, name)
   if (removed === 'retained') throw new Error(`lab fork server: container ${name} was not removed`)
-  forgetAttachForkArtifact(io.supervisor, runId, { kind: 'container', name })
+  io.supervisor.releaseArtifact(runId, { kind: 'container', name, scope: 'fork' }, removed)
 }
 
 async function removeVolume(io: ForkIo, runId: string, name: string): Promise<void> {
   await removeForkVolume(io.docker, { volumeName: name }, new AbortController().signal)
-  forgetAttachForkArtifact(io.supervisor, runId, { kind: 'volume', name })
+  io.supervisor.releaseArtifact(runId, { kind: 'volume', name, scope: 'fork' }, 'removed')
 }
 
 const throwAll = (failures: readonly unknown[], message: string): void => {
@@ -436,7 +435,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
       signal,
     })
     const labels = labelArgs(io, runId, names.s0Role)
-    writeAheadAttachFork(io.supervisor, runId, { kind: 'volume', name: volume })
+    io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
     volumeNamed = true
     await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
     const binds = restore.files.flatMap(({ source, target }) => [
@@ -452,10 +451,14 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
       ...['--entrypoint', 'sh', '--', spec.image, '-c', restore.script],
     ]
     assertSandboxRuleArgv(argv, 'lab')
-    writeAheadAttachFork(io.supervisor, runId, { kind: 'container', name: init })
+    io.supervisor.claimArtifact(runId, { kind: 'container', name: init, scope: 'fork' })
     initNamed = true
     await io.docker(argv, signal)
-    forgetAttachForkArtifact(io.supervisor, runId, { kind: 'container', name: init })
+    io.supervisor.releaseArtifact(
+      runId,
+      { kind: 'container', name: init, scope: 'fork' },
+      'removed',
+    )
     return { spec, volume, adapter }
   } catch (err) {
     const failures: unknown[] = [err]
@@ -476,7 +479,7 @@ export async function dropServerS0(io: ForkIo, runId: string, s0: ClonedServerS0
 }
 
 /**
- * One resource a fork's isolation created, in creation order: an engine object, a live peer's or the relay's endpoint
+ * One resource a fork's isolation created, in creation order: an engine object, a live peer's or the run proxy's endpoint
  * on the fork bridge (`attachment`, named before it connects), or the fork sinkhole's private sensor dir and host stream.
  */
 type ForkResource =
@@ -568,10 +571,10 @@ export async function startForkIsolation(
   const { runId, signal } = input
   const network = `kovo-lab-forknet-${hex()}`
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
-  // The bridge holds the fork app, one clone per server and each bridged peer (relay + sinkhole ride the infra headroom).
+  // The bridge holds the fork app, one clone per server and each bridged peer (run proxy + sinkhole ride the infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
   // Claimed and ledgered before it is created: an aborted `network create` may still leave the bridge to remove.
-  writeAheadAttachFork(io.supervisor, runId, { kind: 'fork_network', name: network })
+  io.supervisor.claimArtifact(runId, { kind: 'fork_network', name: network, scope: 'fork' })
   ledger.created.push({ kind: 'network', name: network })
   const { subnet } = await createLabNetworkOnSubnetSlot({
     docker: io.docker,
@@ -598,7 +601,7 @@ export async function startForkIsolation(
     const { spec, adapter } = s0
     const volume = `${adapter.names.cloneVolume}${hex()}`
     const labels = labelArgs(io, runId, adapter.names.cloneRole)
-    writeAheadAttachFork(io.supervisor, runId, { kind: 'volume', name: volume })
+    io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
     ledger.created.push({ kind: 'volume', name: volume })
     await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
     const into = {
@@ -612,7 +615,7 @@ export async function startForkIsolation(
     const name = `${adapter.names.clone}${hex()}`
     const argv = clonedServerRunArgs(io, { runId, name, network, volume, s0 })
     assertSandboxRuleArgv(argv, 'lab')
-    writeAheadAttachFork(io.supervisor, runId, { kind: 'container', name })
+    io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
     ledger.created.push({ kind: 'container', name })
     await io.docker(argv, signal)
     const probe = adapter.readinessProbe(name, spec)
@@ -625,7 +628,7 @@ export async function startForkIsolation(
   return { network, clones, resolver }
 }
 
-/** The relay sidecar's image: the lab proxy's own Node image (the script needs only `node`), or an operator override. */
+/** The image of an attach run's proxy and of the mount copy helper: the lab proxy's own, or an operator override. */
 export type LabForkRelayImage =
   | { readonly kind: 'lab_proxy_default' }
   | { readonly kind: 'override'; readonly image: string }
@@ -641,95 +644,6 @@ export function relayImageOf(image: LabForkRelayImage): string {
   }
 }
 
-/** The `dev.kovo.role` of a fork's ingress relay. */
-export const FORK_RELAY_ROLE = 'fork-relay'
-
-/** How the host reaches the relay: by name on the live network (the lab proxy dials it), or a loopback port. */
-export type ForkIngressExposure =
-  | { readonly kind: 'live_network' }
-  | { readonly kind: 'loopback_publish'; readonly bind: LoopbackBind }
-
-/**
- * The relay script: it snapshots its IPv4 addresses at start (only the live network's and loopback: it joins the fork
- * bridge after it listens), listens on each, and pipes every connection to the fork app's attested address.
- */
-const FORK_INGRESS_RELAY_SCRIPT = [
-  "'use strict'",
-  "const net=require('net'),os=require('os')",
-  'const cfg=JSON.parse(process.argv[1])',
-  'const hosts=[...new Set(Object.values(os.networkInterfaces()).flat()',
-  "  .filter(a=>a.family==='IPv4'||a.family===4).map(a=>a.address))]",
-  'for(const h of hosts)net.createServer(c=>{const u=net.connect(cfg.targetPort,cfg.targetHost)',
-  '  const kill=()=>{c.destroy();u.destroy()}',
-  "  c.on('error',kill);u.on('error',kill);c.on('close',kill);u.on('close',kill)",
-  '  c.pipe(u);u.pipe(c)}).listen(cfg.listenPort,h)',
-].join('\n')
-
-/**
- * Start the fork's one-way ingress: the relay runs on `liveNetwork` (publishing `<bind>:0:<port>` for
- * `loopback_publish`), proves it listens, then joins the fork bridge to dial `target`'s attested address there.
- */
-export async function startForkIngressRelay(
-  io: ForkIo,
-  input: {
-    readonly runId: string
-    readonly liveNetwork: string
-    readonly forkNetwork: string
-    readonly target: string
-    readonly port: number
-    readonly exposure: ForkIngressExposure
-    readonly image: LabForkRelayImage
-    readonly readyTimeoutMs: number
-    readonly signal: AbortSignal
-  },
-  ledger: ForkLedger,
-): Promise<{ readonly container: string }> {
-  const { runId, signal, port } = input
-  const raw = await io.docker(
-    [
-      'inspect',
-      '--type',
-      'container',
-      '--format',
-      '{{json .NetworkSettings.Networks}}',
-      input.target,
-    ],
-    signal,
-  )
-  const ep = endpointOn(JSON.parse(raw.trim()) as unknown, input.forkNetwork, input.target)
-  const targetHost = asString(ep.IPAddress)
-  if (!isRfc1918Ipv4(targetHost))
-    throw new Error(`lab fork relay: ${input.target} has no private IPv4 on ${input.forkNetwork}`)
-  const user = assertValidNonRootNumericUser(DEFAULT_UNPRIVILEGED_LAB_USER, 'lab fork relay user')
-  const image = assertSafeLabImageReference(relayImageOf(input.image), 'lab fork relay')
-  const name = `kovo-lab-forkrelay-${hex()}`
-  const publish =
-    input.exposure.kind === 'loopback_publish'
-      ? ['--publish', `${input.exposure.bind === '::1' ? '[::1]' : input.exposure.bind}:0:${port}`]
-      : []
-  const config = JSON.stringify({ listenPort: port, targetHost, targetPort: port })
-  const argv = [
-    ...['run', '-d', '--pull=never', '--name', name, '--network', input.liveNetwork, ...publish],
-    ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
-    ...['--read-only', '--log-driver', 'none', ...labelArgs(io, runId, FORK_RELAY_ROLE)],
-    ...['--', image, 'node', '-e', FORK_INGRESS_RELAY_SCRIPT, config],
-  ]
-  assertSandboxRuleArgv(argv, 'relay')
-  writeAheadAttachFork(io.supervisor, runId, { kind: 'container', name })
-  ledger.created.push({ kind: 'container', name })
-  await io.docker(argv, signal, 'relay')
-  const probeJs =
-    `const s=require('net').connect(${port},'127.0.0.1',()=>{s.end();process.exit(0)});` +
-    "s.on('error',()=>process.exit(1))"
-  const probe = ['exec', name, 'node', '-e', probeJs]
-  const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
-  await requireReady(io, wait, signal)
-  // Ledgered before it connects, after the container: the reaper detaches the relay, then removes it, then the bridge.
-  ledger.created.push({ kind: 'attachment', network: input.forkNetwork, container: name })
-  await io.docker(['network', 'connect', input.forkNetwork, name], signal)
-  return { container: name }
-}
-
 /** The reap order by kind: servers clone side by side, so the ledger's own order says nothing across kinds. */
 const REAP_PHASE: Readonly<Record<ForkResource['kind'], number>> = {
   host_stream: 0,
@@ -742,7 +656,7 @@ const REAP_PHASE: Readonly<Record<ForkResource['kind'], number>> = {
 
 /**
  * Reap every resource `ledger` holds, phase by phase ({@link REAP_PHASE}; newest first within one): the sinkhole's host
- * stream closed, bridged peers and the relay detached, containers through the supervisor, then volumes and the sensor
+ * stream closed, bridged peers and the run's proxy detached, containers through the supervisor, then volumes and the sensor
  * dir, then the bridge, which every endpoint has left by then. Each leaves the ledger and the run record once gone;
  * rejects with every failure (idempotent). A bridge whose peer failed to detach stays ledgered for a retry or recovery.
  */

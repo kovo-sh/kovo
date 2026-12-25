@@ -55,6 +55,8 @@ import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-p
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { leadWitness, evidenceOf } from './helpers/lead-witness.ts'
 
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
 const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
@@ -133,8 +135,12 @@ function besideLead(
   const intake = selectUnifiedReviewCandidates(
     {
       leads: [storedLeadOf('veto', wire!)],
-      witnessesOf: () => ({ readable: [{ kisSnapshotId: 'kis-1', snapshot }], complete: true }),
+      witnessesOf: () => ({
+        readable: [leadWitness(storedLeadOf('veto', wire!), snapshot)],
+        complete: true,
+      }),
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects,
       secrets: [],
       personaLabelOf: () => null,
@@ -206,6 +212,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
         },
         spanClaims: SCRIPTED_SPAN_CLAIMS,
       },
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       personaLabelOf: () => null,
       record: () => assert.fail('nothing convicts'),
@@ -294,7 +301,10 @@ async function liveRun(t: TestContext) {
     }
     const review = startPostLoopReview(
       session,
-      storage.listVerificationLeadsForRun(runId),
+      {
+        leads: storage.listVerificationLeadsForRun(runId),
+        evidence: evidenceOf(session.graph, runId),
+      },
       (s, plan, intake, wall) =>
         startTier2JudgedPass(s, plan, intake, wall, () => ({
           kind: 'bound',

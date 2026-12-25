@@ -1,6 +1,6 @@
 /**
- * A fork's mounts beside its live primary's (`layer: runtime`, read by `lab-fork-router.ts` and
- * `lab-attach-fork.ts`): a fork never reaches anything a live service holds. Both paths admit a fork over the live
+ * A fork's mounts beside its live primary's (`layer: runtime`, read by
+ * `lab-fork-coordinator.ts`): a fork never reaches anything a live service holds. Both paths admit a fork over the live
  * mounts it replaces ({@link admissionMounts}) and launch it with its own copy of each (`lab-fork-app-mounts.ts`), so it
  * shares, `readonly`, only the host-minted read sentinel, one regular file, and a read-only volume nothing can write.
  *

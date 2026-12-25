@@ -79,6 +79,7 @@ import {
   type SeamScanPersonaWire,
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
+import { evidenceOf } from './lead-witness.ts'
 
 export type Twin = 'vulnerable' | 'clean'
 
@@ -544,17 +545,14 @@ export async function openTwoRoleRun(
       }
     },
     counter: (name: Parameters<typeof trace.get>[0]) => trace.get(name),
-    brokerRows: () => [...streamRunWireSummaries(storage, run.id)],
+    brokerRows: () => [...streamRunWireSummaries(storage, run.id, () => undefined)],
     /**
      * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
      * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound).
      */
     close: async (reviewer: ScriptedReviewer): Promise<readonly AttorneyBrief[]> => {
-      const { leads } = settleRunSessionLeads(
-        { storage, trace },
-        run,
-        createConfirmedOperationLedger(),
-      )
+      const evidence = evidenceOf({ storage, trace }, run.id)
+      const { leads } = settleRunSessionLeads({ storage, trace }, run, evidence)
       const briefs: AttorneyBrief[] = []
       const session: Tier2JudgedSession = {
         run: storage.run(run.id),
@@ -578,7 +576,7 @@ export async function openTwoRoleRun(
         },
       }
       const pass = reviewWith(reviewer, briefs, () => undefined)
-      await startPostLoopReview(session, leads, pass, livePhase2Signal())
+      await startPostLoopReview(session, { leads, evidence }, pass, livePhase2Signal())
       return briefs
     },
     /**

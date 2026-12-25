@@ -4,10 +4,12 @@
  * hands every evaluation (confirmed AND rejected) to the run's KIS tap. Pure projection of recorded host facts: no
  * dispatch, no binding decisions (those stay in the settlement choreography).
  */
-import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
-import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
-import type { JudgePort } from './projector/sealed-settlement.ts'
-import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
+import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
+import type {
+  HostCanaryMintRecord,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../../kernel/index.ts'
 import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-canary.ts'
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
 import {
@@ -246,7 +248,11 @@ export interface SealedTenancyCanary {
   readonly bindingLedger: SealedHostBindingLedger
 }
 
-/** Seal a settled round's kernel input through the `tenancy_canary` projector, with the host's own attestations. */
+/**
+ * Seal a settled round's kernel input with the host's own attestations. The transcript holds each exchange once, by id:
+ * a judged exchange it lacks follows it, and a slot reads the transcript's own copy. A sibling worker's prior-run grant
+ * stays in `priorRunGrants` only.
+ */
 export function sealTenancyCanary(
   core: ProveHostCore,
   settled: LedgeredTenancyInput,
@@ -263,44 +269,49 @@ export function sealTenancyCanary(
     beforeReadExchange,
     probeExchange,
     afterReadExchange,
-    controlExchanges,
-    anonExchanges,
-    priorRunGrants,
+    controlExchanges = [],
+    anonExchanges = [],
+    priorRunGrants = [],
     transcript = [],
     victimCanary,
     mutationCanary,
     ...sealed
   } = settled
-  const placed = {
+  const byId = new Map<string, TenancyCanaryExchange>()
+  for (const e of [
+    ...transcript,
     victimSetupExchange,
     attackerBaselineExchange,
     beforeReadExchange,
     probeExchange,
     afterReadExchange,
-    controlExchanges,
-    anonExchanges,
-    priorRunGrants,
-  }
-  const { tenancy_canary: projector } = GENERATED_ORACLE_PROJECTORS
-  // The host's fresh-tenant premise, sealed tenant hierarchy and custody pair override any input key (never script-
-  // or wire-borne).
-  const attested = {
+    ...controlExchanges,
+    ...anonExchanges,
+    ...priorRunGrants,
+  ])
+    if (e && !byId.has(e.exchangeId)) byId.set(e.exchangeId, e)
+  const held = (e: TenancyCanaryExchange): TenancyCanaryExchange => byId.get(e.exchangeId) ?? e
+  const priorRunIds = new Set(priorRunGrants.map(e => e.exchangeId))
+  const input: HostTenancySettlementInput = {
+    ...sealed,
+    // The host's fresh-tenant premise, sealed tenant hierarchy and custody pair override any input key (never script-
+    // or wire-borne).
     freshTenantAttestation: HOST_TENANTS_UNATTESTED,
     tenantHierarchy: tenantHierarchyOf(core),
     runGrantCustody,
-  }
-  const assembled = projector.assemble({
-    facts: slotFactsOf(projector.intentKeys, placed, transcript),
-    custody: {
-      ...sealed,
-      ...attested,
-      canaryClaims: { kind: 'bound', victimCanary, ...(mutationCanary ? { mutationCanary } : {}) },
-    },
-    anonControls: { kind: 'explicit' },
-  })
-  const input: HostTenancySettlementInput = {
-    ...liveInputOf(projector.family, assembled),
-    ...attested,
+    victimCanary,
+    ...(mutationCanary ? { mutationCanary } : {}),
+    ...(victimSetupExchange ? { victimSetupExchange: held(victimSetupExchange) } : {}),
+    ...(attackerBaselineExchange
+      ? { attackerBaselineExchange: held(attackerBaselineExchange) }
+      : {}),
+    ...(beforeReadExchange ? { beforeReadExchange: held(beforeReadExchange) } : {}),
+    probeExchange: held(probeExchange),
+    ...(afterReadExchange ? { afterReadExchange: held(afterReadExchange) } : {}),
+    controlExchanges: controlExchanges.map(held),
+    anonExchanges: anonExchanges.map(held),
+    transcript: [...byId.values()].filter(e => !priorRunIds.has(e.exchangeId)),
+    priorRunGrants: priorRunGrants.map(held),
   }
   return { input, bindingLedger: settled.bindingLedger }
 }
@@ -313,16 +324,16 @@ export function sealTenancyCanary(
 export function judgeTenancyCanary(port: JudgePort, sealed: SealedTenancyCanary) {
   const { input, bindingLedger } = sealed
   port.onCounter?.('coding_prove.projector.pure_settled.tenancy_canary')
-  const verdict = port.kernel.evaluateTenancyCanary(input)
-  if (port.kernelSnapshots.kind === 'bound')
-    port.kernelSnapshots.onTenancyCanaryEvaluated(
-      input,
-      verdict,
-      bindingLedger,
-      input.runGrantCustody,
-    )
-  else port.onCounter?.(`coding_prove.kis_unavailable.${port.kernelSnapshots.reason}`)
-  return verdict
+  return judgeKernelWithKis(port, {
+    family: 'tenancy_canary',
+    evaluate: () => port.kernel.evaluateTenancyCanary(input),
+    veto: () => null,
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: snapshots =>
+        snapshots.onTenancyCanaryEvaluated(input, verdict, bindingLedger, input.runGrantCustody),
+    }),
+  }).verdict
 }
 
 /**

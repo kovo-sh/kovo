@@ -212,6 +212,7 @@ describe('(b) 45s decay-only launch reservation', () => {
       leasedCores: 0,
       gateCoresLeased: 8,
       gateCoresLaunch: 8,
+      cpuFloorJobs: 0,
     })
     assert.equal(at(22_500).cores, 4)
     const settled = at(45_000)

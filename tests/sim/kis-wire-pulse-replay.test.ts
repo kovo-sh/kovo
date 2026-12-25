@@ -52,6 +52,7 @@ import {
   boundRoleWitnessTestPort,
   testProveHostCore,
 } from '../helpers/prove-host-test-ports.ts'
+import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -181,11 +182,13 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     const summary = await runTier2JudgedPass({
       onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       lanes: 4,
       repo: {} as PinnedRepo,
       leads: [aggregateLead],
-      snapshotOf: l => (l.kisSnapshotId === 'kis-aggregate' ? snapshot : null),
+      snapshotOf: (_, w) =>
+        w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
       observedDenialsOf: () => UNRELATED_REFUSALS,
       personaLabelOf: () => null,
       record: l => void recorded.push(l.id),

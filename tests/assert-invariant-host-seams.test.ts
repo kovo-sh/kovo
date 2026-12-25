@@ -9,7 +9,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { requireWireEventSigningKey } from '../src/server/host-fact-hmac.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { forkDbPairs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -22,7 +22,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { boundForkUniverse, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
 
 const LAB = { NODE_ENV: undefined, KOVO_LAB_ASSERT: '1' }
 const TEST = { NODE_ENV: 'test', KOVO_LAB_ASSERT: undefined }
@@ -121,16 +121,17 @@ describe('host seams', () => {
         prewarm: async () => ({ kind: 'ready' }),
         fork: async () => ({
           kind: 'forked',
-          fork: {
-            forkId: 'kovo_fork_1',
-            backend: 'sqlite_tmpfs',
-            origin: forkOrigin,
-            connections: [{ engine: 'sqlite', container: 'c', file: '/d' }],
-            containerName: 'c',
-            fsSentinel: { kind: 'not_mounted' },
-            warmReset: NO_WARM_RESET,
-            dispose: async () => void (seen.disposed += 1),
-          },
+          fork: pooledFork(
+            {
+              forkId: 'kovo_fork_1',
+              backend: 'sqlite_tmpfs',
+              origin: forkOrigin,
+              connections: [{ engine: 'sqlite', container: 'c', file: '/d' }],
+              containerName: 'c',
+              fsSentinel: { kind: 'not_mounted' },
+            },
+            async () => void (seen.disposed += 1),
+          ),
         }),
       }
       const factLog = new HostFactLog({ runId: 'inv', orderClock: processHostOrderClock() })

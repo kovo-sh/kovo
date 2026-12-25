@@ -18,6 +18,7 @@ import type { StoredVerificationLead } from '../src/server/storage/repos/verific
 import { Store } from '../src/server/store.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   selectUnifiedReviewCandidates,
   type BoardLeadPost,
@@ -28,6 +29,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { leadWitness } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -93,10 +95,11 @@ function boardOf(
     {
       leads: refusedLead.length === 0 ? [] : [lead],
       witnessesOf: () => ({
-        readable: refusedLead.map((snapshot, i) => ({ kisSnapshotId: `kis-${i}`, snapshot })),
+        readable: refusedLead.map((snapshot, i) => leadWitness(lead, snapshot, `kis-${i}`)),
         complete: true,
       }),
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
       personaLabelOf: () => null,

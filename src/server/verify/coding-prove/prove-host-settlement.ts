@@ -10,7 +10,7 @@
  * declared path, and `settleUniversalSet` confirms iff exactly one oracle id confirms (fail closed otherwise). A kernel
  * v8 family candidate (`oracles/<family>.candidate.ts`) settles with its marked arms under its kernel role fields
  * (`GENERATED_CANDIDATE_ROLE_SLOTS`, `prove-candidate-role-slots.ts`). Each candidate consumes its own copy of the
- * round's used canary plaintexts; only the one confirmed oracle's additions are merged back.
+ * round's used canary plaintexts and fails alone when its own settlement send does; only the one confirmed oracle's additions are merged back.
  *
  * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`opengoal-tactic-engine.ts`): a pass
  * confirming NOTHING discharges a candidate's open goal through its live broker (`opengoal-settlement-brokers.ts`, each
@@ -40,11 +40,17 @@ import { settleUnderRoleSlots } from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
-import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
+import { settlementTransportRejection } from './prove-transport-error.ts'
 import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import {
   armRouteSettlements,
@@ -115,10 +121,17 @@ export async function settleRound(
         const slots = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
           ? GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!
           : null
-        const settle = () =>
-          slots === null
-            ? declared()
-            : settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared)
+        const settle = async () => {
+          try {
+            return slots === null
+              ? await declared()
+              : await settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared)
+          } catch (err) {
+            // An ended phase aborted the send: it ends the whole set, never one candidate.
+            effectiveRoundSignal(state.signal).throwIfAborted()
+            return settlementTransportRejection(err, inferPathTemplate(input, state), onCounter)
+          }
+        }
         return { oracle, settle }
       })
     // Several `kovo.prove` probes that no candidate admits: name the conflicting steps, never a missing oracle.

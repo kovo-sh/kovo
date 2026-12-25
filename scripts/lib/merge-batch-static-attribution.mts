@@ -55,16 +55,16 @@ export function redGateOf<B>(res: {
 }
 
 /** base + one member as a commit, from merge-batch.mjs `buildTip`: anything but a clean composition is no verdict. */
-export function composedTip(
-  build: () => {
+export async function composedTip(
+  build: () => Promise<{
     readonly tip: string
     readonly generatedReset: { readonly kind: string }
     readonly conflicts: ReadonlyArray<{ readonly reason: string }>
     readonly faults: ReadonlyArray<{ readonly detail: string }>
-  },
-): InfraVerdict<string> {
+  }>,
+): Promise<InfraVerdict<string>> {
   try {
-    const built = build()
+    const built = await build()
     const why = [...built.conflicts.map(c => c.reason), ...built.faults.map(f => f.detail)]
     const reset = built.generatedReset.kind
     if (reset === 'infra_fault' || reset === 'branch_defect') why.push(`generated reset: ${reset}`)
@@ -78,7 +78,10 @@ export interface StaticAttributionIo<B> {
   readonly git: GitRunner
   readonly repo: string
   /** base + this member alone, as a commit of `repo`. */
-  readonly compose: (baseSha: string, member: B) => InfraVerdict<string>
+  readonly compose: (
+    baseSha: string,
+    member: B,
+  ) => InfraVerdict<string> | Promise<InfraVerdict<string>>
   readonly rerun: RerunChecksAtCommits
   readonly say: (line: string) => void
   /** Decision-ledger sink (merge-batch-decision-ledger `static_attributed`). */
@@ -106,7 +109,7 @@ async function rerunCulprits<B extends OwnedBranch>(
   if (members.length < 2) return none('a lone member settles on its own gate')
   const tips: Array<{ readonly member: B; readonly tip: string }> = []
   for (const member of members) {
-    const tip = io.compose(baseSha, member)
+    const tip = await io.compose(baseSha, member)
     if (tip.kind === 'inconclusive')
       return none(`${member.name} does not compose on the base: ${tip.detail}`)
     tips.push({ member, tip: tip.value })

@@ -85,7 +85,7 @@ export interface CriticalLaneIo<C extends Claim, S extends PassSummary, K> {
   /** Claim exactly one emergency critical ticket (`dequeueReadyBatch({ criticalOnly: 'emergency', max: 1 })`). */
   readonly claimCritical: () => readonly C[]
   /** Start the claims' gate stacked on the head's composed candidate (runs beside the head's gate). */
-  readonly stack: (claims: readonly C[]) => K
+  readonly stack: (claims: readonly C[]) => K | Promise<K>
   /**
    * One merge-batch pass pinned to the claims (the head pass's own `runMergeBatch`), run after the head settled;
    * it reuses the `stacked` verdict for an exact base + tree match, else gates the claims solo on the actual main.
@@ -178,7 +178,7 @@ async function laneLoop<C extends Claim, S extends PassSummary, K>(
     const start = { branch: claim.branch, sha: claim.sha, behind, at: new Date(t0).toISOString() }
     io.log(criticalLaneStartLine(start))
     io.record({ schema: RECORD_SCHEMA, start, land: null, fault: null })
-    const stacked = io.stack(claims) // gates beside the head on its candidate
+    const stacked = await io.stack(claims) // gates beside the head on its candidate
     await ended // land strictly after the head: it never sees this landing as an external base move
     const { s, gate } = await io.runPass(claims, stacked)
     io.settle(claims, s)

@@ -50,8 +50,8 @@
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
  */
 import { spawnSync } from 'node:child_process'
-import { isTrainSpecialPath } from './lib/kovo-dispatch-kernel-review.mjs'
-import { reviewCandidateRange } from './lib/merge-train-kernel-review.mts'
+import { TRAIN_KERNEL_REVIEW_CLI, reviewRangeInChild } from './lib/merge-train-kernel-review-child.mts'
+import { buildTipInChild, resolveManifestConflictInChild } from './lib/merge-train-compose-child.mts'
 import { landingReviewDecision } from './lib/merge-batch-kernel-isolation.mts'
 import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOutcome, infraFaultLine, reviewOutcome }
   from './lib/merge-infra-verdict.mts'
@@ -61,8 +61,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { clearOwnedRedLock, clearRedLockById, readRedLock } from './lib/main-red-lock-ownership.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { loadPoolConfig, runRemoteJob } from './pool-scheduler.mjs'
 import { applyBatchResults, claimableCount, criticalClaimable, dequeueReadyBatch, describeRedLock, markFailed, markLanded,
   queuePath, readQueue, releaseClaims, verifyPremergeReview, withQueue } from './lib/merge-train-queue.mjs'
@@ -88,7 +88,7 @@ import { createGateHealthRecorder } from './lib/gate-worker-health-evidence.mts'
 import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
 import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
 import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
-import { runBinarySplit, runBlameEjection, runSoloFanout, serialLanding } from './lib/merge-batch-solo-fanout.mts'
+import { landingTurns, runBinarySplit, runBlameEjection, runSoloFanout, serialLanding } from './lib/merge-batch-solo-fanout.mts'
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
@@ -102,7 +102,7 @@ import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, ceilingSoloSlots, firstTryPassRate } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
-import { regenStaleMergeDetached, resolveManifestConflict } from './lib/merge-train-manifest-conflict.mts'
+import { regenStaleMergeDetached } from './lib/merge-train-manifest-conflict.mts'
 import { composeMergeStep, preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { resolvePending } from './lib/merge-batch-pin.mts'
@@ -116,7 +116,6 @@ export { HEADLESS_RESCUE_MIN_RATIO, REMOTE_UNREACHABLE, defaultBisectHosts, defa
   localGateState, pickBisectNodes, pickPoolHost, pickSoloFanoutNodes, placeHeadlessRescue, releasePoolLease,
   resolveBisectHosts, selectHeadlessRescue } from './lib/merge-batch-default-gate.mts'
 
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 // Every sharded gate's lane + start placement feed the speculative overlap guard (no speculation beside a full-lane
 // pool gate, or beside any gate still placing its shard nodes). Its default gates share one tip plan per (base, tip).
 const planned = plannedShardedGate() // one sharded gate + the tip plans it selects from, shared by every default gate
@@ -138,10 +137,10 @@ const landingCommitOf = (repo, sha, ref) =>
 const short = (sha) => (sha ? sha.slice(0, 8) : '-')
 const slug = (s) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
 
-/** Ephemeral merge tip of `branches` on `baseSha` without touching any worktree (merge-tree + commit-tree). */
-export function buildTip(repo, baseSha, branches, baseIdEnv = identityEnv(repo, process.env)) {
+/** Ephemeral merge tip (merge-tree + commit-tree, no worktree touched). Blocks: the train awaits it as `buildTipInChild`. */
+export function buildTip(repo, baseSha, branches) {
   // Pinned commit dates (merge-batch-landing.mts tipDateEnv): identical base + branch SHAs build the identical tip SHA.
-  const idEnv = { ...baseIdEnv, ...tipDateEnv(repo, [baseSha, ...branches.map((b) => b.sha)]) }
+  const idEnv = { ...identityEnv(repo, process.env), ...tipDateEnv(repo, [baseSha, ...branches.map((b) => b.sha)]) }
   let head = baseSha, tipOwner = 'branch' // 'train' once head is a merge commit composed here (re-issuable)
   const included = [], conflicts = [], faults = [], env = { ...process.env, ...idEnv }
   for (const b of branches) {
@@ -172,12 +171,12 @@ export function buildTip(repo, baseSha, branches, baseIdEnv = identityEnv(repo, 
  * R3-05 kernel review: the ONE entry point for every merge-batch run (merge train, CLI, --fast-lane, repair
  * merges). Kernel-lane paths of pre-merge..merge (`isTrainSpecialPath`: manifest-unlisted `src/server/kernel/**`
  * files and the manifest itself) go to `trainKernelReview`, which re-runs the trusted checker from this checkout
- * (never the candidate's copy) in a fresh child with a widened manifest. Fails closed when the diff is unreadable
- * or the checker is missing. A direct run used to call the checker with the plain manifest and so passed a new
+ * (never the candidate's copy) with a widened manifest. The whole review is an awaited child (the range CLI `cli`), so a
+ * pool wait never blocks this event loop. Fails closed when the child names no verdict. A direct run used to call the checker with the plain manifest and so passed a new
  * unlisted kernel file the train blocked; `tests/merge-batch-kernel-lane-unmanifested-file.test.ts` pins parity.
  */
-export function defaultKernelReview({ worktree, base }, script = join(SCRIPT_DIR, 'check-kernel-review.ts')) {
-  return reviewCandidateRange({ worktree, base, isSpecial: isTrainSpecialPath, script })
+export function defaultKernelReview({ worktree, base }, cli = TRAIN_KERNEL_REVIEW_CLI) {
+  return reviewRangeInChild({ worktree, base, cli })
 }
 
 /** Solo fan-out pool picker. Injected gates (tests) never probe the real pool unless a picker is injected too. */
@@ -284,7 +283,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     now, say, dispatch: { ...defaultFlakyDispatchDeps(say), ...deps.flakyDispatch } })
   const smartTriage = createSmartTriage({ git, repo, opts, say, model: deps.smartTriageModel }) // SMART-TRIAGE: model names culprits
   const statics = createStaticAttribution({ git, repo, say, record: (d, baseSha) => ledger.staticAttributed(d, baseSha),
-    compose: (baseSha, b) => composedTip(() => buildTip(repo, baseSha, [b], idEnv)),
+    compose: (baseSha, b) => composedTip(() => buildTipInChild(repo, baseSha, [b])),
     rerun: deps.rerunChecksAtCommits || rerunChecksAtCommits })
   const postMergeReview = deps.postMergeReview || startPostMergeReview
   const opusCleared = new Map() // branch sha -> 'PREMERGE_NOTE' (a bound premerge note; the range review may skip)
@@ -395,8 +394,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       git(repo, ['worktree', 'add', '--quiet', '--detach', wt, startBase])
       for (const b of pending) {
         const pre = git(wt, ['rev-parse', 'HEAD']).out
-        const pm = preflightMergeStep({ worktree: wt, base: pre, branch: b, depsSource: repo, env: idEnv,
-          resolve: resolveManifestConflict })
+        const pm = await preflightMergeStep({ worktree: wt, base: pre, branch: b, depsSource: repo, env: idEnv,
+          resolve: resolveManifestConflictInChild })
         if (pm.kind === 'fault') { fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`); continue }
         if (pm.kind === 'conflict') {
           set(b.name, 'CONFLICT_DEFERRED', b.sha, `conflicts with an earlier batch branch (${pm.reason}); re-queue after this batch`)
@@ -441,11 +440,12 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const state = { base: startBase }
   const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
   const label = (group) => `merge-batch-${group.length}-${slug(group[0].name)}`
+  const composeTurn = landingTurns() // one compose at a time, in call order: gates start in the order their groups were formed
   /** `regate` (lib/merge-batch-regate.mts): earlier gate runs' wall -> LANDING_TIMING `regate`, worker-gate cmd override. */
   async function test(group, hint, host, regate = null) {
-    const baseSha = state.base
     const rec = regate ? { regate: regate.priorMs } : {} // LANDING_TIMING compose + gate of this group
-    const built = timing.time(rec, 'compose', () => buildTip(repo, baseSha, group, idEnv))
+    let baseSha // read on this group's turn: an earlier group may have landed while it waited
+    const built = await composeTurn(() => timing.timeAsync(rec, 'compose', () => buildTipInChild(repo, baseSha = state.base, group)))
     for (const c of built.conflicts)
       set(c.name, 'CONFLICT_DEFERRED', c.sha, `conflicts on ${short(baseSha)}: ${c.reason}`)
     for (const c of built.faults) fault([c], 'compose', c.fault, `compose on ${short(baseSha)} faulted: ${c.detail}`)
@@ -771,7 +771,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const checks = createTipChecks({ repo, integration: !!o.integration, stateDir, landingChecks: deps.landingChecks || runLandingChecks,
     kernelReview: deps.kernelReview || defaultKernelReview })
   const candidateGate = withSpecChecks(gate, checks, settle.log) // a candidate's tip checks start beside its gate
-  const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip, revParse, treeOf, queue,
+  const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)

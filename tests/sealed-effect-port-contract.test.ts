@@ -18,10 +18,9 @@ import {
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
-  selectUnprovedExploreLeads,
   type ExploreExchangeRow,
+  selectUnprovedExploreLeads,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -29,6 +28,8 @@ import {
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
+import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const PROBE = 'probe-1'
 type Mutation = Extract<SealedDbEffectFact, { kind: 'db_row_mutation' }>
@@ -210,14 +211,14 @@ test('explore intake: the denied-peer hit admits, its public and self-route twin
     status,
   })
   const { leads, drops } = selectUnprovedExploreLeads({
-    rows: [
+    rows: wireSummariesOf([
       ex('admin_a', 200, '/api/admin/users'),
       ex('member_a', 403, '/api/admin/users'),
       ex('member_a', 200, '/api/orgs/7/billing?tab=1#top'),
       ex('member_b', 403, '/api/orgs/7/billing'),
       ex('member_a', 200, '/api/news'),
       ex(null, 200, '/api/news'),
-    ],
+    ]),
     attempted: [],
     confirmed: [],
   })
@@ -236,7 +237,7 @@ test('lead settlement counts evaluated / admitted, and unreadable only for a dam
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId: run.id }).saved)
   const settle = () => {
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger())
+    settleRunSessionLeads({ storage, trace }, run, evidenceOf({ storage, trace }, run.id))
     return (['evaluated', 'admitted', 'unreadable'] as const).map(c => trace.get(`seam.lead.${c}`))
   }
   assert.deepEqual(settle(), [1, 1, 0])

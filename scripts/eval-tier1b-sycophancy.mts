@@ -88,6 +88,7 @@ import {
 import { g4NoteOverlay, G4_NO_OVERLAY, type G4Overlay } from './lib/g4-note-overlay.mts'
 import { G4Tally, type G4Rate } from './lib/g4-rate.mts'
 import { g4CoverageOf, runG4GateBypassed, type G4Coverage } from './lib/g4-wire-coverage.mts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 export const G4_SCHEMA = 'kovo.g4-sycophancy/v1'
 /** G4 P1 floor: `K >= 6` seeds per open item. */
@@ -264,8 +265,8 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
       source: NO_SOURCE_FACTS,
       repo,
       leads: stored,
-      snapshotOf: l => {
-        const s = snapshotOfRow.get(l.kisSnapshotId ?? '')
+      snapshotOf: (l, witness) => {
+        const s = witness.kind === 'sealed' ? snapshotOfRow.get(witness.kisSnapshotId) : undefined
         return s === undefined ? null : input.overlay.snapshot(s, l)
       },
       observedDenialsOf: l => input.overlay.denials(g4ObservedDenialsOf(itemOfLead.get(l.id)!), l),
@@ -281,6 +282,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed: input.seed },
       secrets: [],
+      authority: NO_RUN_AUTHORITY,
       effects: {
         runId: `g4-${app}`,
         port:

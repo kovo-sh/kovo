@@ -10,13 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
-import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { evidenceOf, reviewedWitness } from './helpers/lead-witness.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -38,7 +35,7 @@ const PERSONAS = new Map([
   ['member_a', member],
   ['member_b', member],
   ['admin', { privilege: 'admin', tenantRef: 'tenant-a' }],
-]) as unknown as Parameters<typeof leadSnapshotSource>[0]['personas']
+])
 
 /** Production close over `hits`: each admitted lead's probed request and what the `$0` wire floor says of its capsule. */
 async function judged(t: TestContext, hits: readonly Hit[]) {
@@ -67,21 +64,14 @@ async function judged(t: TestContext, hits: readonly Hit[]) {
         reqBody: null,
       },
     })
-  settleRunSessionLeads(
-    { storage, trace: createSeamTrace() },
-    run,
-    createConfirmedOperationLedger(),
-  )
+  const graph = { storage, trace: createSeamTrace() }
+  settleRunSessionLeads(graph, run, evidenceOf(graph, run.id))
   const leads = storage.listVerificationLeadsForRun(run.id)
-  const source = leadSnapshotSource({ storage, runId: run.id, leads, personas: PERSONAS })
-  const verdicts = leads.map(lead => {
-    const snapshot = source.snapshotOf(lead)
-    assert.ok(snapshot)
+  return leads.map(lead => {
+    const { snapshot, wire } = reviewedWitness(storage, run.id, lead, PERSONAS)
     const probe = storage.getExchange(run.id, snapshot.claims.probe)
-    return [probe.pathAndQuery, thinWireEffectOf(snapshot, WIRE_ONLY).kind === 'live_effect']
+    return [probe.pathAndQuery, wire.kind === 'live_effect']
   })
-  source.dispose()
-  return verdicts
 }
 
 describe('the explore lead probes the object the peer was refused', () => {

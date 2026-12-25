@@ -1,18 +1,22 @@
 /**
- * Warm standby depth of the shared fork run state (`lab-fork-run-state.ts`): a run keeps one standby fork per live
+ * Warm standby depth of the lab fork pool (`lab-fork-pool.ts`): a run keeps one standby fork per live
  * checkout (held or waiting), one more once its latest fork boot measured slow (`LAB_FORK_STANDBY_BUDGET`), and never
- * more idle fork memory than `MAX_LAB_CONTAINER_MEMORY_BYTES`. The REAL `LabForkRunState` drives a scripted
+ * more idle fork memory than `MAX_LAB_CONTAINER_MEMORY_BYTES`. The REAL `LabForkPool` drives a scripted
  * engine edge: each launch parks until the test boots it, and the engine's monotonic clock advances by that boot's cost.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-router.ts'
-import {
-  LabForkRunState,
-  type LabForkLaunchOutcome,
-  type LabForkStarted,
-} from '../src/server/runtime/lab/lab-fork-run-state.ts'
+import type {
+  LabForkOutcome,
+  LaunchedForkUniverse,
+} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
+import type {
+  ForkTemplateKey,
+  PoolLaunchOutcome,
+  StartedUniverse,
+} from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import {
   LAB_FORK_STANDBY_BUDGET,
   LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
@@ -20,7 +24,7 @@ import {
   resolveLabForkStandbyDepth,
 } from '../src/server/run-safety-budgets.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { pooledLaunch } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-depth-a'
 const FAST_MS = LAB_FORK_STANDBY_BUDGET.slowBootMs
@@ -43,7 +47,7 @@ function harness(t: TestContext, forkMemoryBytes = GIB) {
   const cancelled: string[] = []
   /** Forks still running when the engine dropped the run's start (must always be none). */
   const droppedWith: string[][] = []
-  const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+  const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
     primaryIdOf: () => undefined,
@@ -54,7 +58,12 @@ function harness(t: TestContext, forkMemoryBytes = GIB) {
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: template }),
     forkMemoryBytes: () => forkMemoryBytes,
-    launch: async (_runId, _started, _key, signal): Promise<LabForkLaunchOutcome> => {
+    launch: async (
+      _runId,
+      _started,
+      _key,
+      signal,
+    ): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> => {
       if (poolDrained) {
         refused++
         return { kind: 'unavailable', reason: 'pool_exhausted' }
@@ -75,16 +84,14 @@ function harness(t: TestContext, forkMemoryBytes = GIB) {
       const dispose = async (): Promise<void> => {
         assert.ok(running.delete(forkId), `${forkId} disposed once`)
       }
-      return {
-        kind: 'forked',
-        fork: {
-          ...{ forkId, backend: 'cloned_server', connections: [] as never, dispose },
+      return pooledLaunch(
+        {
+          ...{ forkId, backend: 'cloned_server', connections: [] as never },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_mounted' },
-          warmReset: NO_WARM_RESET,
         },
-        readmit: async () => ({ kind: 'admitted' }),
-      }
+        dispose,
+      )
     },
     dropStarted: async () => void droppedWith.push([...running]),
   })

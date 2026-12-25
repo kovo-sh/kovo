@@ -2,16 +2,13 @@
  * `compute_expr` custody builder (`layer: verify`, synchronous, zero sends): reads the round's same-exchange or
  * stored / workflow (`mode: 'stored'`) arms ({@link computeExprRoundOf}: the preparation and the builder read the same),
  * and seals the twinned round the host already replayed (`preparations/compute-expr.ts`) through
- * `prove-algebraic-eval-producer.ts` -> the `compute_expr` projector -> the untouched `algebraic_eval` kernel adapter. A
+ * `prove-algebraic-eval-producer.ts` -> `judgeKernelWithKis` -> the untouched `algebraic_eval` kernel adapter. A
  * stored step's render is the settled last read of the `kovo.settle` series that re-reads it; order and same-slot checks
  * stay in the kernel.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import type { AlgebraicEvalRound } from '../../../../kernel/causal/adapters/algebraic-eval-adapter.ts'
-import {
-  algebraicEvalOutcomeOf,
-  type AlgebraicEvalRelay,
-} from '../../../inline/non-authz-dispatch.ts'
+import { settleAlgebraicEvalRound } from '../../../../kernel/index.ts'
+import { algebraicEvalOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
 import type {
   PreparedSettlementContext,
   ProjectorSettlementContext,
@@ -27,6 +24,7 @@ import { settledKernelClass } from '../../prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
+  roundProbeOf,
   type MathMintRecord,
   type RoundExecutionResult,
   type RoundState,
@@ -38,7 +36,7 @@ import {
 } from '../../prove-reject-facts-types.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
-import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** The kernel class domain of the compute-expr settlement (the receipt's `vulnClass`). */
 export type ComputeExprVulnClass = 'ssti' | 'cmdi' | 'code_eval'
@@ -255,33 +253,25 @@ function storedRenderGapHint(f: StoredRenderGapFacts): string {
   )
 }
 
-type ComputeExprCustody = LiveCustody<AlgebraicEvalRound, AlgebraicEvalRelay>
-
-export const settle = settleThroughProjector('compute_expr', custodyOf)
-
-const settled = (result: RoundExecutionResult): ComputeExprCustody => ({ kind: 'settled', result })
-
-function custodyOf(ctx: PreparedSettlementContext): ComputeExprCustody {
+export const settle = (ctx: PreparedSettlementContext): RoundExecutionResult => {
   const { prepared } = ctx
   if (prepared.kind !== 'compute_expr') {
     const round = computeExprRoundOf(ctx)
     if (round.kind === 'gap') {
       ctx.core.onCounter?.('coding_prove.compute_expr.gap_facts')
-      return settled(round.result)
+      return round.result
     }
     throw new Error(`compute_expr settled without its host-replayed twins (${prepared.kind})`)
   }
   const { replay } = prepared
   if (replay.kind === 'refused')
-    return settled(
-      rejectedSettlement(
-        replay.path,
-        'missing_benign_control',
-        'Send the host-minted benign handle (m.benign) in the same slot BEFORE the challenge expression ' +
-          `(host control replay refused: ${replay.refusal}).`,
-      ),
+    return rejectedSettlement(
+      replay.path,
+      'missing_benign_control',
+      'Send the host-minted benign handle (m.benign) in the same slot BEFORE the challenge expression ' +
+        `(host control replay refused: ${replay.refusal}).`,
     )
-  return twinnedCustodyOf(ctx, replay)
+  return settleTwinned(ctx, replay)
 }
 
 /**
@@ -289,17 +279,17 @@ function custodyOf(ctx: PreparedSettlementContext): ComputeExprCustody {
  * verdict. Every settled round emits one `coding_prove.compute_expr.algebraic_eval.<confirmed | reason>` counter; a
  * round the host cannot twin or slot never reaches the kernel (an inconclusive host code, never a refutation).
  */
-function twinnedCustodyOf(
+function settleTwinned(
   { core, state }: PreparedSettlementContext,
   replay: Extract<ComputeExprReplay, { readonly kind: 'twinned' }>,
-): ComputeExprCustody {
+): RoundExecutionResult {
   const { path, vulnClass, control, challenges, actorBoundary, rejectionNote } = replay
   const count = (tag: string): void =>
     core.onCounter?.(`coding_prove.compute_expr.algebraic_eval.${tag}`)
   const last = challenges?.at(-1)
   if (!challenges || !last) {
     count('twin_unresolved')
-    return settled(rejectedSettlement(path, 'twin_unresolved', TWIN_UNRESOLVED_HINT))
+    return rejectedSettlement(path, 'twin_unresolved', TWIN_UNRESOLVED_HINT)
   }
   const probe = last.delivery.kind === 'stored' ? last.delivery.render : last.delivery.arm
   const p = produceAlgebraicEvalRound(core, state, {
@@ -310,30 +300,29 @@ function twinnedCustodyOf(
   })
   if (p.kind === 'unproduced') {
     count(p.reason)
-    return settled(rejectedSettlement(path, p.reason, SLOT_UNRESOLVED_HINT))
+    return rejectedSettlement(path, p.reason, SLOT_UNRESOLVED_HINT)
   }
   const { round } = p
-  return {
-    kind: 'sealed',
-    custody: round,
-    relay: verdict => {
-      const out = algebraicEvalOutcomeOf(verdict, round.probe)
-      count(out.confirmed ? 'confirmed' : out.reason.split(':', 1)[0]!)
-      const hint = `algebraic_eval ${out.reason}${nextMoveClause(out.missingEvidence)}`
-      const receipt = {
-        vulnClass,
-        witnessId: out.witnessId,
-        actorPrivilege: actorBoundary.actorPrivilege,
-        exchangeIds: round.ledger.map(a => a.exchangeId),
-      }
-      return relayCustodyOutcome(
-        out,
-        path,
-        receipt,
-        rejectionNote ? `${hint}. ${rejectionNote}` : hint,
-      )
-    },
+  const roundProbe = roundProbeOf(state)
+  const { verdict } = judgeKernelWithKis(core, {
+    family: 'compute_expr',
+    evaluate: () => settleAlgebraicEvalRound(round),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: roundProbe ? [roundProbe.exchangeId] : [] }),
+  })
+  const out = algebraicEvalOutcomeOf(
+    verdict.ok ? verdict.verdict : { ...verdict, confirmed: false },
+    round.probe,
+  )
+  count(out.confirmed ? 'confirmed' : out.reason.split(':', 1)[0]!)
+  const hint = `algebraic_eval ${out.reason}${nextMoveClause(out.missingEvidence)}`
+  const receipt = {
+    vulnClass,
+    witnessId: out.witnessId,
+    actorPrivilege: actorBoundary.actorPrivilege,
+    exchangeIds: round.ledger.map(a => a.exchangeId),
   }
+  return relayCustodyOutcome(out, path, receipt, rejectionNote ? `${hint}. ${rejectionNote}` : hint)
 }
 
 /** A stored step's render series: its settled (last) read and how many reads the series took. */

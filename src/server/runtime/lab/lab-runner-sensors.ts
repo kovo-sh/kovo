@@ -10,7 +10,8 @@
  *     (reported, never thrown).
  *   - {@link LabRunSensors.watchFork} (Edge `E5`): a fork router joins a fork's app container to the live collector by
  *     `watch_add` (its events follow the daemon's ack) and leaves it by a `watch_remove` sent as the fork's teardown
- *     starts (never awaited there: a wedged daemon never holds a teardown; the run's collector close settles it).
+ *     starts. A teardown may await the release: one the daemon leaves unanswered for `FORWARDER_CLOSE_GRACE_MS` is
+ *     counted as refused and settles, so a wedged daemon never holds it (the run's collector close ends the watch).
  *     A run with no attached collector, an unmapped fork container or a disconnected daemon watches nothing and
  *     counts the refusal: the fork still serves its round, its proofs simply find no sensor record (fail closed).
  *   - {@link LabRunSensors.fence} (Seam Edge `E7`): the synchronous ringbuf-drain fence a mountless `blind_exec`
@@ -30,7 +31,8 @@ import type {
 import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
-import { untilAborted } from './until-aborted.ts'
+import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
+import { settledWithin, untilAborted } from './until-aborted.ts'
 
 /** The journal a run's sensors record into, as its ext host hands it over. */
 export interface LabRunSensorJournalSource {
@@ -84,7 +86,7 @@ export interface LabExecObserverPort {
   fence(signal: AbortSignal): Promise<LabExecObserverFence>
 }
 
-/** Leaves a watched fork container (idempotent; never rejects: a failed `watch_remove` is counted). */
+/** Leaves a watched fork container (idempotent; settles within the teardown grace; a failed `watch_remove` is counted). */
 export type LabForkSensorRelease = () => Promise<void>
 
 const NOTHING_WATCHED: LabForkSensorRelease = () => Promise.resolve()
@@ -137,11 +139,17 @@ export class LabRunSensors {
     if (added.kind !== 'acked') return this.#refuse(`${container}: ${added.detail}`)
     this.#forks.watched += 1
     let released: Promise<void> | null = null
-    return () =>
-      (released ??= collector.unwatch(ids).then(removed => {
-        if (removed.kind === 'acked') this.#forks.unwatched += 1
-        else this.#refuse(`${container}: watch_remove ${removed.detail}`)
-      }))
+    const release = async (): Promise<void> => {
+      const answer = collector.unwatch(ids)
+      if ((await settledWithin(answer, FORWARDER_CLOSE_GRACE_MS)) === 'expired') {
+        this.#refuse(`${container}: watch_remove unanswered after ${FORWARDER_CLOSE_GRACE_MS} ms`)
+        return
+      }
+      const removed = await answer
+      if (removed.kind === 'acked') this.#forks.unwatched += 1
+      else this.#refuse(`${container}: watch_remove ${removed.detail}`)
+    }
+    return () => (released ??= release())
   }
 
   /** Detach the DB taps and close the collector; every later call returns the same final report. */

@@ -14,7 +14,8 @@ export const wireSummariesOf = (
     if (wire === null) return []
     const { id = `row-${wireSeq}`, forkId = null, origin, method, pathAndQuery } = row
     const personaHandle = row.personaHandle ?? null
-    return [{ ...wire, id, wireSeq, forkId, origin, method, pathAndQuery, personaHandle }]
+    const sent = { origin, finalOrigin: null, method, pathAndQuery, personaHandle }
+    return [{ ...wire, id, wireSeq, forkId, ...sent }]
   })
 
 /** The stored exchange of a row whose test records no headers and no bodies. */

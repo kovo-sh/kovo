@@ -11,21 +11,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import {
-  selectUnprovedExploreLeads,
   type ExploreExchangeRow,
+  selectUnprovedExploreLeads,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
-import {
-  createConfirmedOperationLedger,
-  selectWireLeads,
-  type SealedKisRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { reviewedWitness, evidenceOf } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4432'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -180,11 +176,9 @@ describe('real store: settlement and the judged capsule', () => {
       })
     }
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, approved, createConfirmedOperationLedger())
+    settleRunSessionLeads({ storage, trace }, approved, evidenceOf({ storage, trace }, approved.id))
     const leads = storage.listVerificationLeadsForRun(approved.id)
-    const source = leadSnapshotSource({ storage, runId: approved.id, leads, personas: new Map() })
-    const opIds = leads.map(l => source.snapshotOf(l)?.opId)
-    source.dispose()
+    const opIds = leads.map(l => reviewedWitness(storage, approved.id, l).snapshot.opId)
     return { leads, opIds, admitted: trace.get('seam.lead.explore_admitted') }
   }
 

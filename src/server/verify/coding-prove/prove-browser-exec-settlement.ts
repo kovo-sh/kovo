@@ -66,6 +66,7 @@ import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import { phaseRemainingMs } from './prove-settlement-clock.ts'
 import {
   capturePrewriteTwins,
   failedManualNavigationUrls,
@@ -201,7 +202,8 @@ export function roundBrowserCustody(
     },
     resolveText: (text: string) => replaceHandlesRaw(text, state.mints),
     exchangeCount: () => state.exchanges.length,
-    remainingRoundMs: () => state.clock.drainTimeoutMs() ?? null,
+    remainingRoundMs: () =>
+      phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? null,
     recordNavigation: ({ subresources, ...nav }: ProveBrowserNavigation) => {
       const rec = recordBrowserAttestation(state, nav)
       if (subresources !== null) navigationSubresources.set(rec, subresources)
@@ -464,7 +466,7 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
         port: scopedRenderSweepPort(runtime, signal, emitCounter),
         personas: roundPersonasOf(core, state).map(p => p.id),
         credentialOf: persona => credentialFingerprintOf(core, persona),
-        budget: { remainingMs: () => state.clock.drainTimeoutMs() ?? null },
+        budget: { remainingMs: () => phaseRemainingMs(state.clock, signal) ?? null },
         openWriteSeal: () => openLivePageWriteSeal(core, state),
         emitCounter,
       }

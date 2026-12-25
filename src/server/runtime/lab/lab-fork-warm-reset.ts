@@ -1,6 +1,6 @@
 /**
- * The warm-pod reset port of one launched fork (`layer: runtime`; built by `lab-fork-router.ts` and
- * `lab-attach-fork.ts`, read by `prove-explore-fork-warm.ts` through `resetWarmPod`): a round that drifted the fork's DB
+ * The warm-pod reset port of one launched fork (`layer: runtime`; built by
+ * `lab-fork-coordinator.ts` on an executor that ends with the fork, read by `prove-explore-fork-warm.ts` through `resetWarmPod`): a round that drifted the fork's DB
  * can be put back to `S_0` under the running app instead of costing a cold fork.
  *
  *   - What a reset replays was staged offline while `S_0` froze and rode the clone's own data volume, so a healthy fork

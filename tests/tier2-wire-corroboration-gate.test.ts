@@ -18,7 +18,6 @@ import { after, test } from 'node:test'
 import { bothRoles, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import {
   parseProveHeader,
   renderProveRunPlainText,
@@ -62,6 +61,8 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { bodylessExchange } from './helpers/run-wire-summaries.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { reviewedWitness } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -124,10 +125,9 @@ const snapshotOf = (
   verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'kernel rejected' },
 })
 
-const kindOf = (s: KernelInputSnapshotV1): string => {
-  const settled = thinWireEffectOf(s, WIRE_ONLY)
-  return settled.kind === 'refused' ? settled.reason : settled.kind
-}
+const settledKindOf = (settled: ThinWireSettlement): string =>
+  settled.kind === 'refused' ? settled.reason : settled.kind
+const kindOf = (s: KernelInputSnapshotV1): string => settledKindOf(thinWireEffectOf(s, WIRE_ONLY))
 const POLLUTED = 'intervening_state_pollution'
 
 // A cross-tenant read carrying the victim's canary: a live effect.
@@ -292,6 +292,7 @@ async function passOf(
   const summary = await runTier2JudgedPass({
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
     repo: await stageAppRepo(item.app, SCRATCH),
@@ -300,7 +301,8 @@ async function passOf(
       pathTemplate: item.pathTemplate,
       ...(alternate === null ? {} : { evidence: { alternateKisSnapshotIds: ['alternate'] } }),
     })),
-    snapshotOf: lead => (lead.kisSnapshotId === 'alternate' ? alternate : (argued ?? snapshot)),
+    snapshotOf: (_, w) =>
+      w.kind === 'sealed' && w.kisSnapshotId === 'alternate' ? alternate : (argued ?? snapshot),
     observedDenialsOf: () => [],
     personaLabelOf: () => null,
     record: () => undefined,
@@ -448,22 +450,15 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
       personaHandle,
       status,
     }))
-    const lead = { kisSnapshotId: 'kis-1', admitClass: 'premise_gap', evidence: {} }
-    const source = leadSnapshotSource({
-      runId: 'run-1',
-      leads: [lead],
-      personas: new Map(),
-      storage: {
-        findingsRepo: { listRunBrokerOriginRows: () => rows },
-        getExchange: bodylessExchange,
-        listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
-        createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-      },
-    } as unknown as Parameters<typeof leadSnapshotSource>[0])
-    const snapshot = source.snapshotOf(lead as unknown as Parameters<typeof source.snapshotOf>[0])
-    source.dispose()
-    assert.ok(snapshot)
-    return kindOf(snapshot)
+    const storage = {
+      findingsRepo: { listRunBrokerOriginRows: () => rows },
+      getExchange: bodylessExchange,
+      listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
+      createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+    }
+    return settledKindOf(
+      reviewedWitness(storage, 'run-1', { kisSnapshotId: 'kis-1', admitClass: 'premise_gap' }).wire,
+    )
   }
   const WRITE: Row = ['victim', 'POST', '/api/v1/anything', 200]
   const flip = (from: number, path = DOC, who = 'attacker'): readonly Row[] => [
@@ -649,14 +644,8 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
       ...{ admitClass: 'explore_unproved', kisSnapshotId: null, evidence: {} },
       exchangeIds: READS.map(h => at(h).exchangeId),
     } as unknown as StoredVerificationLead
-    const personas = new Map(
-      handles.map(h => [h, { privilege: 'member', tenantRef: tenantOf(h) }]),
-    ) as unknown as Parameters<typeof leadSnapshotSource>[0]['personas']
-    const source = leadSnapshotSource({ storage, runId: run.id, leads: [lead], personas })
-    const snapshot = source.snapshotOf(lead)
-    source.dispose()
-    assert.ok(snapshot)
-    return [verdict.reason, kindOf(snapshot)]
+    const personas = new Map(handles.map(h => [h, { privilege: 'member', tenantRef: tenantOf(h) }]))
+    return [verdict.reason, settledKindOf(reviewedWitness(storage, run.id, lead, personas).wire)]
   }
 
   let activated = 0

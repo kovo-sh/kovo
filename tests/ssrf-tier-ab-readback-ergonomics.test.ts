@@ -65,7 +65,10 @@ describe('CanaryBroker JSON readback endpoint and content negotiation', () => {
 
 describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody kernel', () => {
   test('(c) 2-step control readback echoing the same secret trips oob_readback_echo_not_isolated (0 FP)', async t => {
-    const broker = new CanaryBroker()
+    // ONE host clock stamps the exchanges, the broker's receipts and the watch close: scheduling delay never enters it.
+    let hostMs = Date.now()
+    const hostNow = (): number => ++hostMs
+    const broker = new CanaryBroker({ now: hostNow })
     t.after(async () => {
       await broker.stopListener()
       broker.closeOob()
@@ -75,13 +78,14 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
     const target = 'http://127.0.0.1:4999'
     const control = broker.issueInertToken(runId, 'isolation-control', target)
     const probe = broker.issueReadbackToken(runId, 'isolation-probe', target)
-    const t0 = Date.now()
+    const t0 = hostNow()
     // The target's full-read fetch of the live JSON readback URL: the broker records the readback_served receipt.
     const fetched = await fetch(`${probe.httpUrl}.json`, { signal: AbortSignal.timeout(4_000) })
     assert.equal(fetched.status, 200)
     const secret = (JSON.parse(await fetched.text()) as { kovo_readback: string }).kovo_readback
     assert.equal(secret, probe.responseSecret)
-    const t1 = Date.now()
+    const t1 = hostNow()
+    const probeSpanMs = t1 - t0 + 1
     const log = new HostFactLog({ runId })
     log.recordExchange({
       exchangeId: 'ex-control',
@@ -94,9 +98,9 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
       rawRequestBody: JSON.stringify({ url: control.url }),
       responseHeaders: { 'content-type': 'application/json' },
       rawResponseBody: '{"id":"c1"}',
-      // The inert twin is watched as long as the probe's span, so it covers the real callback latency.
-      startedAt: t0 - 2 * (t1 - t0) - 1_000,
-      durationMs: t1 - t0 + 1,
+      // The inert twin runs for the probe's own span and ends one span before the probe is sent.
+      startedAt: t0 - 2 * probeSpanMs,
+      durationMs: probeSpanMs,
     })
     log.recordExchange({
       exchangeId: 'ex-probe',
@@ -110,13 +114,17 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
       responseHeaders: { 'content-type': 'application/json' },
       rawResponseBody: '{"id":"p1"}',
       startedAt: t0,
-      durationMs: t1 - t0 + 1,
+      durationMs: probeSpanMs,
     })
+    // The kernel needs the watch to outlive the callback by the callback's own latency. The callback landed inside the
+    // recorded probe span, so a watch that closes one more span after the probe ended always covers it.
+    hostMs = t1 + probeSpanMs
     const collector = hostOobCollectorFromBroker(
       broker,
       runId,
       () => log.orderedExchanges(),
       OOB_DIRECT_TARGET,
+      hostNow,
     )
     const assembled = assembleOobCustodyFromTrace(
       'ssrf',

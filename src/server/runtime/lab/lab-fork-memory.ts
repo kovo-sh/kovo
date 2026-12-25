@@ -10,6 +10,7 @@
  *     its own `--memory` limit, each cloned server at the sidecar default), the conservative bound it replaces.
  */
 import { MAX_LAB_CONTAINER_MEMORY_BYTES } from '../../run-safety-budgets.ts'
+import type { ForkLifetime } from './lab-fork-pool-types.ts'
 import type { PgForkRunServers } from './lab-fork-pg-route.ts'
 import { parseDockerMemoryLimitMb } from './lab-proxy-compose.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
@@ -108,8 +109,21 @@ export class LabForkRssLedger {
   readonly #unmeasured = new Map<string, string>()
   readonly #inflight = new Map<string, Set<Promise<void>>>()
 
-  /** Start one sample of the run's latest fork set. */
-  sample(runId: string, measure: () => Promise<LabForkRssReading>): void {
+  /**
+   * Start one sample of a pooled fork's set: the fork's teardown aborts it and waits for it, so no `docker stats` reads
+   * a container that is being removed.
+   */
+  sampleWithin(
+    runId: string,
+    lifetime: ForkLifetime,
+    measure: (signal: AbortSignal) => Promise<LabForkRssReading>,
+  ): void {
+    const sampled = this.sample(runId, () => measure(lifetime.signal))
+    lifetime.onBeforeTeardown(() => sampled)
+  }
+
+  /** Start one sample of the run's latest fork set; settles (never rejects) once it is recorded. */
+  sample(runId: string, measure: () => Promise<LabForkRssReading>): Promise<void> {
     const pending = this.#inflight.get(runId) ?? new Set<Promise<void>>()
     this.#inflight.set(runId, pending)
     const done = measure().then(
@@ -123,6 +137,7 @@ export class LabForkRssLedger {
     )
     pending.add(done)
     void done.finally(() => pending.delete(done))
+    return done
   }
 
   /** The run's reading: its peak measured set, else why none was measured. */

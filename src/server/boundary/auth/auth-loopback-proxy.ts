@@ -4,6 +4,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { CANONICAL_TARGET_DIAL } from '../../core/ports/universe-dial.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { UNRECORDED_WS_TAP, type BrowserWsRelay } from '../browser/scoped-browser-ws-tap.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
@@ -126,6 +127,8 @@ export async function createAuthLoopbackProxy(
 ): Promise<EgressLoopbackProxy> {
   const policy = cell.current
   const shared = {
+    // A login inside a lab fork re-dials it there (`forkLoginEgress`).
+    targetDial: CANONICAL_TARGET_DIAL,
     allowConnectPort: (port: number, hostname: string) =>
       cell.current.connectAllowed(hostname, port),
     allowOrigin: (origin: string, method: string, url: URL) =>

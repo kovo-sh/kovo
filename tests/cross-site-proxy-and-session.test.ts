@@ -34,6 +34,7 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserSeedCookie } from '../src/server/boundary/browser/scoped-browser.ts'
 import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 
 // ---------------------------------------------------------------------------------------------
@@ -296,12 +297,15 @@ describe('loopback proxy virtual upstreams', () => {
     const host = mintCrossSiteVirtualHost()
     const proxy = await createCrossSiteLoopbackProxy(
       new URL(target.origin),
-      new Map([
-        [
-          `http://${host}:80`,
-          { host: '127.0.0.1' as const, port: virtualPort, allowConnect: false },
-        ],
-      ]),
+      {
+        targetDial: CANONICAL_TARGET_DIAL,
+        virtualUpstreams: new Map([
+          [
+            `http://${host}:80`,
+            { host: '127.0.0.1' as const, port: virtualPort, allowConnect: false },
+          ],
+        ]),
+      },
       { kind: 'unobserved' },
       { kind: 'read_only' },
     )

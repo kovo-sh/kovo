@@ -52,11 +52,13 @@ export const windowStamps = ({
   evidenceInvalid: t,
   attestedAuthHeaders: h,
   jarLineage: j,
+  stateUniverse: u,
 }: KisWindowStamps & Pick<KisFact, 'exchangeId'>) => ({
   ...(s !== undefined ? { factLogSeq: s } : {}),
   ...(t !== undefined ? { evidenceInvalid: t } : {}),
   ...(h !== undefined ? { attestedAuthHeaders: h } : {}),
   ...(j !== undefined ? { jarLineage: freezeJarLineage(j) } : {}),
+  ...(u !== undefined ? { stateUniverse: u } : {}),
 })
 
 export function headerMapToLines(

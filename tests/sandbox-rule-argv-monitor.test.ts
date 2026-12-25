@@ -246,7 +246,7 @@ describe('SANDBOX-RULE argv monitor: network connect', () => {
       'network',
       'connect',
       'kovo-lab-forknet-0011aabbccdd',
-      'kovo-lab-forkrelay-1',
+      'kovo-lab-attachproxy-1',
     ])
     admits('network', [
       'network',
@@ -278,7 +278,7 @@ describe('SANDBOX-RULE argv monitor: network connect', () => {
       [['network', 'connect', fork, '--privileged'], /flag_not_allowlisted|malformed/],
       // Any network that is not a Kovo lab bridge (a live compose network, a bare name).
       [
-        ['network', 'connect', 'app-a_default', 'kovo-lab-forkrelay-1'],
+        ['network', 'connect', 'app-a_default', 'kovo-lab-attachproxy-1'],
         /forbidden_value.*lab network/,
       ],
       [['network', 'connect', 'bridge', 'c'.repeat(64)], /forbidden_value/],
@@ -384,6 +384,9 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
     ['-p8080:80'],
     ['--publish', '80'],
     ['--publish=127.0.0.1:80:80'],
+    // A fork is reached through its run's `fork.sock`: not even an ephemeral loopback port is ever published.
+    ['--publish', '127.0.0.1:0:3000'],
+    ['--publish', '[::1]:0:3000'],
     ['-P'],
     ['--publish-all'],
     ['-itp', '80:80'],

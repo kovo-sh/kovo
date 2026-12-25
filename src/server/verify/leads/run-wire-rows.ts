@@ -3,8 +3,7 @@
  * and the authority flips all read a row through one decoder (`decodedWireOf`), so they never disagree on which operation
  * or object an exchange names, or on what it answered.
  *
- *   - `streamRunWireRows` hydrates ONE row's bodies at a time and keeps none; `streamRunWireSummaries` yields only what
- *     each row decoded to;
+ *   - `streamRunWireSummaries` hydrates ONE row's bodies at a time, keeps none, and yields only what each row decoded to;
  *   - `hydrateWireFact` / `priorRunGrantsOf` re-read whole bodies only for the exchanges an admitted `explore_unproved`
  *     lead cites, and for the earlier writes of the same universe that touch its probe;
  *   - `sealedAuthorityTaintsOf` streams the run's sealed attempts over its own reader, released on every path.
@@ -44,7 +43,6 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import type { ExploreExchangeRow } from './explore-lead-admission.ts'
 
 /** What one recorded request names: its concrete path and, on a multiplexed endpoint, its calls and their object. */
 export interface WireTarget {
@@ -121,6 +119,8 @@ export interface RunWireSummary extends DecodedWire, WirePosition {
   readonly origin: string
   readonly method: string
   readonly pathAndQuery: string
+  /** The origin that answered (`null`: the request's own). */
+  readonly finalOrigin: string | null
   readonly personaHandle: string | null
 }
 
@@ -260,6 +260,13 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
   }
 }
 
+/**
+ * What a recorded row says, whichever form its reader was handed: a close's rows are decoded once for every reader
+ * (`run-evidence.ts`), an offline replay hands them as recorded.
+ */
+export const readWireOf = (row: WireRow | RunWireSummary): DecodedWire | null =>
+  'reading' in row ? row : decodedWireOf(row)
+
 /** One stored exchange with its hash-checked response body. */
 interface StoredWireExchange {
   readonly id: string
@@ -318,11 +325,11 @@ export type WireRowEvent = 'hydrated' | 'request_unreadable'
  * fails its hash check rides under the broker cut mark (served, content unknown); an unreadable request body is reported
  * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve.
  */
-export function* streamRunWireRows(
+function* streamRunWireRows(
   store: RunWireStore,
   runId: string,
   report: (event: WireRowEvent) => void,
-): Generator<ExploreExchangeRow & WirePosition> {
+): Generator<WireRow & Omit<RunWireSummary, keyof DecodedWire>> {
   for (const [wireSeq, r] of store.findingsRepo.listRunBrokerOriginRows(runId).entries()) {
     if (r.status === null) continue
     const x = store.getExchange(runId, r.id)
@@ -353,13 +360,16 @@ export function* streamRunWireRows(
 export function* streamRunWireSummaries(
   store: RunWireStore,
   runId: string,
+  report: (event: WireRowEvent) => void,
 ): Generator<RunWireSummary> {
-  // The run's settlement streamed the same rows and already counted them, unreadable request bodies included.
-  for (const row of streamRunWireRows(store, runId, () => undefined)) {
+  for (const row of streamRunWireRows(store, runId, report)) {
     const wire = decodedWireOf(row)
     if (wire === null) continue
-    const { id, wireSeq, forkId, origin, method, pathAndQuery, personaHandle } = row
-    yield { ...wire, id, wireSeq, forkId, origin, method, pathAndQuery, personaHandle }
+    const { id, wireSeq, forkId, origin, finalOrigin, method, pathAndQuery, personaHandle } = row
+    yield {
+      ...{ ...wire, id, wireSeq, forkId },
+      ...{ origin, finalOrigin, method, pathAndQuery, personaHandle },
+    }
   }
 }
 

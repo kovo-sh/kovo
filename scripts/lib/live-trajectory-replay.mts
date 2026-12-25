@@ -51,6 +51,7 @@ import {
 } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
 import { runDirOf, SQLITE_NAME } from '../bench-trajectory-digest.mts'
 import { parseProofGtCassette, PROOF_GT_CASSETTE_SCHEMA } from './proof-gt-cassette.mts'
+import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
 
 export const LIVE_TRAJECTORY_REPLAY_SCHEMA = 'kovo.live-trajectory-replay/v1'
 const KIS_REPLAY_ROW_SCHEMA = 'kovo.kis-replay-row/v1'
@@ -471,8 +472,8 @@ async function judgeRun(
     source: NO_SOURCE_FACTS,
     repo: judge.repo,
     leads: leads.map(l => storedLeadOf(run.runId, l)),
-    snapshotOf: lead =>
-      lead.kisSnapshotId === null ? null : (snapshots.get(lead.kisSnapshotId) ?? null),
+    snapshotOf: (_lead, witness) =>
+      witness.kind === 'sealed' ? (snapshots.get(witness.kisSnapshotId) ?? null) : null,
     observedDenialsOf: () => [], // replayed capsules carry no run broker exchanges
     personaLabelOf: () => null, // replayed capsules carry no operator persona labels
     record: () => undefined, // replay is read-only: the summary carries every judged count
@@ -480,6 +481,7 @@ async function judgeRun(
     liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 0 },
     secrets: [],
+    authority: NO_RUN_AUTHORITY,
     effects: { runId: run.runId, port: { kind: 'wire_only' } }, // recorded runs carry no sensor facts
     lanes: leads.length,
     signal: new AbortController().signal,

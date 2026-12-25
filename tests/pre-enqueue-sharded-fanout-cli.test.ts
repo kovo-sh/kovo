@@ -33,7 +33,15 @@ const SHA = (c: string) => c.repeat(40)
 const FILES = ['tests/a.test.ts', 'tests/b.test.ts']
 const PHASES = { plan: 0, setup: 0, tsc: 5, static: 3, tests: 7 }
 const primary = { node: 'primary', host: 'primary.invalid' }
-const range = { repo: REPO, main: SHA('a'), tip: SHA('b'), merged: SHA('c'), primary }
+const gateFailures = { kind: 'sent', overlap: [], recent: [], unreadable: 0 } as const
+const range = {
+  repo: REPO,
+  main: SHA('a'),
+  tip: SHA('b'),
+  merged: SHA('c'),
+  primary,
+  gateFailures,
+}
 
 /** An environment where fanout may start: a peer beside the primary, leases on (outside the test runner). */
 function fanoutEnv(): NodeJS.ProcessEnv {

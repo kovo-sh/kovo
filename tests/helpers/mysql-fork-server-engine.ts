@@ -2,7 +2,7 @@
  * The container engine boundary as a MySQL / MariaDB fork's isolation sees it (test helper, no Docker): it answers what
  * a real `mariadb:11.4` / `mysql:8.4.2` container answers to the adapter's argvs (`lab-fork-mysql-server.ts`) and
  * delegates every engine-generic verb (container / volume / network inspect + create + rm, `stat`, the volume-clone
- * `cp`, relay, sinkhole, fork app runs) to {@link pgForkEngine}, with each server's data volume at `/var/lib/mysql`.
+ * `cp`, sinkhole, fork app runs) to {@link pgForkEngine}, with each server's data volume at `/var/lib/mysql`.
  *
  *   - `inspect` of the admin-login format answers the server's env (`<PREFIX>_ROOT_PASSWORD` when `rootPassword`);
  *   - `<bin> --version` answers only the flavor's own binaries (`mariadb*` / `mysql*`), `cat /proc/1/cmdline` the

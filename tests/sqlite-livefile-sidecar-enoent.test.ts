@@ -18,36 +18,40 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import {
   EngineArgvExitError,
   runEngineArgv,
 } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
-import { inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
-  PG_ADAPTER,
-  startForkPgIsolation,
-  type ForkPgLedger,
-  type PgLiveConnection,
-} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
-import { LabForkRouter, type LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
+  inspectClonedServerSpec,
+  type ForkLedger,
+  startForkIsolation,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import {
+  bootedLabForks,
+  type LabForkTemplate,
+} from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import {
   copyIntoLabVolumeClone,
   LabVolumeCloneError,
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
-import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
-import { cloneLabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-launch.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
+import {
+  CANNED_OK,
+  serveForkSocket,
+  withForkIngress,
+  loopbackApp,
+} from './helpers/fork-ingress-engine.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -152,7 +156,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
   const ports = (hostPort: string) => ({
     '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: hostPort }],
   })
-  const docker = b.edge(args => {
+  const engineCli = b.edge(args => {
     const answered = engine.answer(args)
     if (answered !== undefined) return answered
     const [verb] = args
@@ -170,14 +174,15 @@ async function attached(t: TestContext, gone: readonly string[]) {
         NetworkSettings: { Ports: ports('18080'), Networks: { [NETWORK]: {} } },
       })
     if (args[4] === '{{json .NetworkSettings.Networks}}') return JSON.stringify({ [NETWORK]: {} })
-    if (args[4] === '{{json .NetworkSettings.Ports}}') return JSON.stringify(ports(String(port)))
     return ''
   })
+  const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker,
     exec: { run: (argv, s) => docker([...argv], s) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid }),
@@ -197,7 +202,11 @@ async function booted(t: TestContext, gone: readonly string[]) {
   const b = bench(t, gone)
   const mountArgs = ['--mount', LIVE_MOUNT]
   const engine = pgForkEngine({ network: NETWORK, servers: [], primary: { ...PRIMARY, mountArgs } })
-  const docker = b.edge(args => engine.answer(args) ?? '')
+  const { docker } = withForkIngress(
+    fromTest(t),
+    b.edge(args => engine.answer(args) ?? ''),
+    CANNED_OK,
+  )
   const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })
   const { server: forwarder } = await listenDisposable(t, (_req, res) => res.end())
   supervisor.registerActiveRun(RUN, {
@@ -215,11 +224,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     proxyDir: '',
   })
   supervisor.persistState(RUN)
-  await listenDisposableStream(
-    fromTest(t),
-    (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
-    { socketPath: join(b.dir, LAB_FORK_SOCKET_FILE) },
-  )
+  await serveForkSocket(fromTest(t), b.dir, CANNED_OK)
   const template: LabForkTemplate = {
     runArgs: {
       ...{ containerName: PRIMARY.name, networkName: NETWORK, runId: RUN, serviceName: 'app' },
@@ -236,6 +241,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     },
     primaryContainer: PRIMARY,
     primaryData: VOLUME,
+    proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir: b.dir,
     services: [],
     liveOrigin: 'http://127.0.0.1:18080',
@@ -245,19 +251,12 @@ async function booted(t: TestContext, gone: readonly string[]) {
   }
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
-  const router = new LabForkRouter({
+  const router = bootedLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec: { run: (argv, s) => docker([...argv], s) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
-    volumes: {
-      clone: (runId, data, fromVolume, imageName, sig, content) =>
-        cloneLabPrimaryVolume(
-          { docker, supervisor },
-          { runId, data, fromVolume, imageName, signal: sig, content },
-        ),
-    },
     supervisor,
     universe,
     templateFor: () => template,
@@ -339,12 +338,8 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
     const servers = [{ spec, volume: 'kovo-lab-pgs0-0011aabbccdd', adapter: PG_ADAPTER }]
     const resolver = { kind: 'engine_internal' } as const
     const input = { runId: RUN, servers, peers: [], resolver, readyTimeoutMs: 3_000 }
-    const ledger: ForkPgLedger = { runId: RUN, created: [] }
-    return startForkPgIsolation(
-      { docker, exec, supervisor },
-      { ...input, signal: signal() },
-      ledger,
-    )
+    const ledger: ForkLedger = { runId: RUN, created: [] }
+    return startForkIsolation({ docker, exec, supervisor }, { ...input, signal: signal() }, ledger)
   }
   assert.equal((await start([])).clones.length, 1, 'an undisturbed clone starts')
   for (const file of SIDECARS) await assert.rejects(start([file]), LabVolumeCloneError, file)

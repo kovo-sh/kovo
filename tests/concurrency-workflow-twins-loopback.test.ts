@@ -22,10 +22,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
-import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
 
 type Handler = (
   req: IncomingMessage,
@@ -81,16 +81,17 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
       }
       return {
         kind: 'forked',
-        fork: {
-          forkId,
-          backend: 'sqlite_tmpfs',
-          origin: server.origin,
-          containerName: connection.container,
-          fsSentinel: { kind: 'not_mounted' },
-          warmReset: NO_WARM_RESET,
-          connections: [connection],
+        fork: pooledFork(
+          {
+            forkId,
+            backend: 'sqlite_tmpfs',
+            origin: server.origin,
+            containerName: connection.container,
+            fsSentinel: { kind: 'not_mounted' },
+            connections: [connection],
+          },
           dispose,
-        },
+        ),
       }
     },
   }

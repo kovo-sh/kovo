@@ -21,6 +21,7 @@ import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-m
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'https://app-a.example'
 
@@ -124,6 +125,7 @@ describe('Tier 3 intake', () => {
         leads: [],
         witnessesOf: () => ({ readable: [], complete: true }),
         observedDenialsOf: () => [],
+        authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         secrets: [],
         personaLabelOf: () => null,

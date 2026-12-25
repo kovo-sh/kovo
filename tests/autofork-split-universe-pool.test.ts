@@ -12,10 +12,12 @@ import { describe, it, type TestContext } from 'node:test'
 import { recordingForkUniverse } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
-import {
-  LabForkRunState,
-  type LabForkStarted,
-} from '../src/server/runtime/lab/lab-fork-run-state.ts'
+import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
+import type {
+  ForkTemplateKey,
+  StartedUniverse,
+} from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { checkoutFaultOf, S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-port-seams.ts'
@@ -27,7 +29,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { NO_FORK_DB, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -218,13 +220,13 @@ describe('lab universe pool: a failed refill never latches the pool shut', () =>
   })
 })
 
-describe('lab fork run state: a claimed standby launch that fails is retried cold and refill unlatches', () => {
+describe('lab fork pool: a claimed standby launch that fails is retried cold and refill unlatches', () => {
   /** The real run state over the real pool; `launch` checks a pool fork out, failing its first `failures` calls. */
   function runState(t: TestContext, failures: number) {
     const { live, exec, universe } = sqliteLab(t)
     const gate = Promise.withResolvers<void>()
     const count = { launches: 0 }
-    const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+    const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       s0: new S0Ledger(),
       originOf: () => 'http://127.0.0.1:3000',
       primaryIdOf: () => undefined,
@@ -247,20 +249,14 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
         if (out.kind === 'unsupported')
           return { kind: 'unavailable', reason: checkoutFaultOf(out.reason) }
         const { handle } = out
-        return {
-          kind: 'forked',
-          fork: {
-            ...{ forkId: handle.forkId, backend: handle.backend, connections: handle.connections },
-            ...{
-              origin: ORIGIN,
-              containerName: `c-${at}`,
-              fsSentinel: { kind: 'not_mounted' },
-              warmReset: NO_WARM_RESET,
-            },
-            dispose: () => handle.dispose(),
+        const { forkId, backend, connections } = handle
+        return pooledLaunch(
+          {
+            ...{ forkId, backend, connections, origin: ORIGIN, containerName: `c-${at}` },
+            fsSentinel: { kind: 'not_mounted' },
           },
-          readmit: async () => ({ kind: 'admitted' }),
-        }
+          () => handle.dispose(),
+        )
       },
       dropStarted: runId => universe.disposeRun(runId),
     })

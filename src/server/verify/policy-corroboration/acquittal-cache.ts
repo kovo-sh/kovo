@@ -9,6 +9,7 @@
  * span, a failed conversation) carries a key, and a lead the operator asked to re-verify is always argued again.
  */
 import { createHash } from 'node:crypto'
+import { alternateWitnessRefsOf } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
@@ -24,15 +25,18 @@ import {
   type ReviewedQuestion,
 } from './verdict-facts-shared.ts'
 
-/** What an acquittal was decided over besides the case itself. */
-export interface AcquittalScope {
-  readonly intakeHeadSha: string
-  /** Every recorded witness a lead is argued from, in any order. */
-  readonly witnessIdsOf: (lead: StoredVerificationLead) => readonly string[]
+/** Every recorded witness a lead is argued from (an explore lead seals no capsule: its exchanges are). */
+function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
+  if (lead.kisSnapshotId === null) return lead.exchangeIds
+  const alternates = alternateWitnessRefsOf(lead) ?? []
+  return [
+    lead.kisSnapshotId,
+    ...alternates.flatMap(r => ('kisSnapshotId' in r ? r.kisSnapshotId : [])),
+  ]
 }
 
 const keyOf = (
-  { intakeHeadSha }: AcquittalScope,
+  intakeHeadSha: string,
   { origin, operationKey }: ReviewedOperationRef,
   { contract, actor }: ReviewedQuestion,
   kind: 'sealed_effect' | SourceOnlyCase['origin']['kind'],
@@ -54,22 +58,22 @@ const keyOf = (
 
 /** The key of a sealed live effect argued for `question`. */
 export const sealedAcquittalKeyOf = (
-  scope: AcquittalScope,
+  intakeHeadSha: string,
   lead: StoredVerificationLead,
   question: ReviewedQuestion,
-): string => keyOf(scope, lead, question, 'sealed_effect', scope.witnessIdsOf(lead))
+): string => keyOf(intakeHeadSha, lead, question, 'sealed_effect', witnessIdsOf(lead))
 
 /** The key of a source-only case. */
 export function sourceAcquittalKeyOf(
-  scope: AcquittalScope,
+  intakeHeadSha: string,
   { subject, vulnClass, origin }: SourceOnlyCase,
 ): string {
   const question = reviewedQuestionOf(vulnClass)
   switch (origin.kind) {
     case 'board_lead':
-      return keyOf(scope, subject, question, origin.kind, origin.claims)
+      return keyOf(intakeHeadSha, subject, question, origin.kind, origin.claims)
     case 'kernel_reject':
-      return keyOf(scope, subject, question, origin.kind, scope.witnessIdsOf(origin.lead))
+      return keyOf(intakeHeadSha, subject, question, origin.kind, witnessIdsOf(origin.lead))
     default:
       return assertNever(origin, 'SourceOnlyOrigin')
   }
@@ -84,7 +88,7 @@ const reverifyRequested = (lead: StoredVerificationLead): boolean =>
  */
 export function withoutAcquitted(
   intake: readonly ReviewIntake[],
-  scope: AcquittalScope,
+  intakeHeadSha: string,
   acquitted: ReadonlySet<string>,
 ): readonly ReviewIntake[] {
   const answered: { readonly lead: StoredVerificationLead; readonly question: ReviewedQuestion }[] =
@@ -93,7 +97,7 @@ export function withoutAcquitted(
     if (
       entry.kind !== 'review' ||
       reverifyRequested(entry.lead) ||
-      !acquitted.has(sealedAcquittalKeyOf(scope, entry.lead, entry.question))
+      !acquitted.has(sealedAcquittalKeyOf(intakeHeadSha, entry.lead, entry.question))
     )
       return entry
     answered.push(entry)
@@ -104,7 +108,7 @@ export function withoutAcquitted(
     const { subject, vulnClass, origin } = entry.case
     if (origin.kind === 'kernel_reject' && reverifyRequested(origin.lead)) return entry
     const { sourceLeadRef } = subject
-    if (acquitted.has(sourceAcquittalKeyOf(scope, entry.case)))
+    if (acquitted.has(sourceAcquittalKeyOf(intakeHeadSha, entry.case)))
       return { kind: 'excluded', sourceLeadRef, reason: 'already_acquitted' }
     const question = reviewedQuestionOf(vulnClass)
     return answered.some(

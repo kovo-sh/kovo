@@ -40,7 +40,7 @@
  * GATE_FAILED / FAIL verdict; a flake re-arm or an infra retry does not count) is isolated exactly like an unverified
  * one, and merge-train-speculative.mts never stacks a candidate on a head holding one: a branch that keeps failing the
  * same tests no longer ejects its riders, or releases a speculative batch, on every repair. Critical tickets are exempt,
- * except that one whose last gate reached no verdict gates without riders until a gate decides (`soloReason`).
+ * except that one whose last gate reached no verdict leads without riders until a gate decides (`leadSoloReason`).
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
@@ -695,7 +695,7 @@ export function isRearmedAfterGateFailure(t: {
 /**
  * Did the current head's last settled gate end without a verdict (its newest re-queue, speculative releases and dead
  * claims skipped, is an `infra_retry`)? A shared fault marks every member of its batch, so only a critical lead, the
- * one ticket that heads batch after batch, is isolated for it (`soloReason`).
+ * one ticket that heads batch after batch, is isolated for it (`leadSoloReason`).
  */
 function lastGateHadNoVerdict(t: { readonly requeues?: unknown }): boolean {
   const rows = Array.isArray(t.requeues) ? (t.requeues as readonly unknown[]) : []
@@ -710,20 +710,27 @@ type SoloReason =
   | { readonly kind: 'critical_gate_no_verdict' }
   | Extract<GateFailureStanding, { readonly kind: 'rearmed_after_failure' }>
 
-/**
- * Why a claim isolates `t` (null: it groups): no pre-enqueue verdict, a critical ticket whose last gate reached none
- * (FIRST-P90-1225-10 a: it keeps its lane, but takes no riders until a gate decides), or re-armed after a gate failure.
- */
+/** Why a claim isolates `t` wherever it stands (null: it groups): no pre-enqueue verdict, or re-armed after a failure. */
 function soloReason(t: {
   readonly preEnqueue?: unknown
   readonly requeues?: unknown
   readonly priority?: unknown
 }): SoloReason | null {
   if (isUnverifiedTicket(t)) return { kind: 'pre_enqueue_no_verdict' }
-  if (entryPriority(t) === 'critical')
-    return lastGateHadNoVerdict(t) ? { kind: 'critical_gate_no_verdict' } : null
+  if (entryPriority(t) === 'critical') return null
   const g = gateFailureStanding(t)
   return g.kind === 'rearmed_after_failure' ? g : null
+}
+
+/**
+ * Why the claim's lead `t` gates alone: `soloReason`, or it is a critical ticket whose last gate reached no verdict
+ * (FIRST-P90-1225-10 a). Lead only: behind another critical lead such a ticket still groups, because leaving it queued
+ * would let the batch's normal riders gate ahead of it.
+ */
+function leadSoloReason(t: Parameters<typeof soloReason>[0]): SoloReason | null {
+  const why = soloReason(t)
+  if (why !== null || entryPriority(t) !== 'critical' || !lastGateHadNoVerdict(t)) return why
+  return { kind: 'critical_gate_no_verdict' }
 }
 
 function soloDetail(r: SoloReason): string {
@@ -745,7 +752,8 @@ function soloDetail(r: SoloReason): string {
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:
  * an unverified ticket, or one re-armed after a deterministic gate failure (`isRearmedAfterGateFailure`), so a
- * repeatedly red branch never ejects riders from its batch again.
+ * repeatedly red branch never ejects riders from its batch again; as lead only, a critical one whose last gate reached
+ * no verdict (`leadSoloReason`).
  */
 export function isolateUnverified<
   T extends {
@@ -756,7 +764,7 @@ export function isolateUnverified<
   },
 >(tickets: readonly T[]): { readonly tickets: readonly T[]; readonly line: string | null } {
   const lead = tickets[0]
-  const why = lead ? soloReason(lead) : null
+  const why = lead ? leadSoloReason(lead) : null
   if (lead && why !== null)
     return {
       tickets: [lead],

@@ -35,6 +35,7 @@ import {
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { openExactOriginProxy } from './helpers/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -205,6 +206,7 @@ const browserOver = (
 })
 
 const NO_UPSTREAMS: VirtualUpstreamMap = new Map()
+const LIVE_ROUTES = { targetDial: CANONICAL_TARGET_DIAL, virtualUpstreams: NO_UPSTREAMS }
 
 /** One plain-HTTP request over a real proxy: its status, `null` when the proxy severed it unanswered. */
 const sendVia = (
@@ -313,7 +315,7 @@ async function crossSiteRound(t: TestContext, reason: ProveForkRefusal) {
   const browser = browserOver(async req => {
     const wsCookies = { kind: 'unobserved' } as const
     const target = new URL(req.targetOrigin)
-    const opened = await createCrossSiteLoopbackProxy(target, NO_UPSTREAMS, wsCookies, req.custody)
+    const opened = await createCrossSiteLoopbackProxy(target, LIVE_ROUTES, wsCookies, req.custody)
     proxy = opened
     t.after(() => opened.close())
     return {
@@ -698,7 +700,7 @@ describe('a read-only cross-site session admits reads alone', () => {
     const live = await serveLive(t)
     const proxy = await createCrossSiteLoopbackProxy(
       new URL(live.origin),
-      NO_UPSTREAMS,
+      LIVE_ROUTES,
       { kind: 'unobserved' },
       { kind: 'read_only' },
     )

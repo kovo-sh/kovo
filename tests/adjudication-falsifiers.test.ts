@@ -76,6 +76,7 @@ import {
   WIRE_ONLY,
   WRITE_PREMISE,
 } from './helpers/review-offer.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 // ------------------------------------------------------------------------------------------------
 // Waves
@@ -373,6 +374,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
   const briefs: AttorneyBrief[] = []
   const pass = {
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 1,
     repo,

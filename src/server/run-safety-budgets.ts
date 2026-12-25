@@ -469,7 +469,7 @@ export function resolveOriginRestartGraceMs(
 export const LAB_COLD_BOOT_DISCOVERY_MAX_MS = 300_000
 /** Lines of a lab container's log tail folded into an HTTP discovery timeout (byte-bounded by the exit diagnostic). */
 export const LAB_BOOT_LOG_TAIL_LINES = 40 // kovo-cap: physical: boot-failure diagnostic excerpt, byte-bounded downstream
-// ---- Lab warm fork standby depth (`runtime/lab/lab-fork-run-state.ts`) ----
+// ---- Lab warm fork standby depth (`runtime/lab/lab-fork-pool.ts`) ----
 /**
  * Idle warm fork universes one run keeps booted: `defaultDepth` before any demand. A fork boot past `slowBootMs` outlasts
  * a round, so such a run keeps one standby beyond its demand and back-to-back rounds overlap the refill.

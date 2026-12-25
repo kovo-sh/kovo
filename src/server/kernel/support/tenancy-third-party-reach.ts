@@ -8,6 +8,7 @@
  * read the whole run shows cannot have handed the prober anything (`unreaching_safe_read`): an exploratory
  * `GET /roles/<id>/permissions` by an unrelated tenant reads, it grants nothing.
  */
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import {
   parseWireJsonText,
   readSpelledLeaf,
@@ -59,6 +60,16 @@ import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
 import { freshSeat, proberIdSighting } from './tenancy-grant-seat-bounce.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
+
+/**
+ * P46: the state universe the host's dispatch ledger attests a hop reached (the live target or one lab fork). Absent =
+ * unattested: the hop may have touched any universe, so nothing is isolated (fail closed).
+ */
+export interface HostUniverseStamp {
+  readonly stateUniverse?: EgressUniverse
+}
+const universeOf = (x: OracleExchangeLike & HostUniverseStamp): EgressUniverse | null =>
+  x.stateUniverse ?? null
 
 /** Every raw path segment is canonical (letters, digits, `_`, `-`: no percent-encoding, matrix or dot segment). */
 export const canonSegments = (raw: readonly string[]): boolean =>
@@ -629,6 +640,8 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
     )
   )
     return true
+  // P46: the read reached only a fork no proof hop touched, so its route id names no state the proof reads.
+  if (onForeignFork(g, ctx)) return false
   const run = new Set(ctx.run.filter(y => y !== g))
   // `ctx.proberSide` reads exactly `ctx.proof` + `ctx.proberLike`; a third tenant's side drops `g` alone.
   const exs = [...ctx.proof, ...(third ? ctx.proberLike.filter(y => run.has(y)) : ctx.proberLike)]
@@ -638,6 +651,20 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   // a digit in JSON prose or a timestamp never links. A cut side links everything.
   const sighted = proberIdSighting([ctx.proofSide, proberSide], exs, ctx.cv)
   return segsOf(g.path).some(s => allDigits(s) && !echo.has(s) && sighted(s))
+}
+
+/**
+ * P46: `g` ran on a lab fork while the probe and EVERY proof hop ran on other host-attested universes. State only: a value
+ * `g` displayed still travels between forks, so `handsOverValue` never reads this. A live-target `g` (a later fork may
+ * copy its state) or any unattested hop isolates nothing.
+ */
+function onForeignFork(g: OracleExchangeLike, ctx: ScopeCtx): boolean {
+  const at = universeOf(g)
+  if (at?.kind !== 'fork' || at.forkId === '') return false
+  return [ctx.probe, ...ctx.proof].every(y => {
+    const u = universeOf(y)
+    return u !== null && (u.kind === 'canonical' || (u.forkId !== '' && u.forkId !== at.forkId))
+  })
 }
 
 /** The whitespace-free runs of `t` (`String.prototype.trim` whitespace separates; zero regexes). */
@@ -781,6 +808,36 @@ function handoverCarriers(g: OracleExchangeLike, ctx: ScopeCtx): OracleExchangeL
   })
 }
 
+/** A credential-free hop of an explicitly anonymous actor (a named hop with no known tenant is unattributed, never this). */
+const attestedAnon = (y: OracleExchangeLike, f: FactExchange): boolean =>
+  [y.actorPersona, y.actorTenant, y.actorRole].every(v => PUBLIC_TENANTS.has(normStr(v))) &&
+  f.isAnonymous &&
+  !normStr(y.credentialFingerprint)
+
+/**
+ * P46: the exact-case wire runs the prober's own principal or an anonymous actor already held before read `g` was sent, so
+ * `g` cannot have handed them over. Only non-grant REST safe reads that surely completed before `g` on the run-wide host
+ * axis (both stamped) count: every run their complete response served, and every run their target sent unless it is
+ * capability-shaped (a sent code may be a redemption, so it must have been received). Request headers never count.
+ */
+function heldBefore(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
+  const held = new Set<string>()
+  if (ctx.cv.fact(g).hostOrder === null) return held
+  const own = proberOwnOf(ctx.probe)
+  for (const y of new Set([ctx.probe, ...ctx.proof, ...ctx.run])) {
+    const fy = ctx.cv.fact(y)
+    if (y === g || fy.hostOrder === null || !(own(y) || attestedAnon(y, fy))) continue
+    if (!nonGrantRead(y, ctx) || detectShareOrGrantSignals(fy).length > 0) continue
+    if (!ctx.cv.before(y, g)) continue
+    // `t.includes(v)`: `capabilityTokens` also yields case-folded percent-decodings, never an exact wire spelling.
+    const runs = (t: string): string[] => capabilityTokens(t).filter(v => t.includes(v))
+    for (const v of [y.path, fy.pathAndQuery].flatMap(runs))
+      if (!isWireCapabilityToken(v, CAPABILITY_FLOOR_CHARS)) held.add(v)
+    for (const v of runs(ctx.cv.response(y) ?? '')) held.add(v)
+  }
+  return held
+}
+
 /**
  * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value a `handoverCarriers` hop then carried on
  * ANY request plane (path, query, body, every non-transport header: credential headers and `Bearer` included). Every
@@ -788,7 +845,7 @@ function handoverCarriers(g: OracleExchangeLike, ctx: ScopeCtx): OracleExchangeL
  * folded double; never raw JSON punctuation such as the `:1` of `"id":1`), object keys, non-transport headers, or a
  * non-JSON body counts except a canonical short decimal id
  * (the enumerable id the inert-read exemption rests on), so an opaque access token or long code a read hands over keeps
- * the veto whoever issued it. A cut response, a malformed header plane or a lossy / unobserved request fails closed.
+ * the veto whoever issued it, unless the prober side held that exact run before `g` (`heldBefore`). A cut response, a malformed header plane or a lossy / unobserved request fails closed.
  */
 function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const body = ctx.cv.response(g),
@@ -814,15 +871,22 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
   // QA lossy-identity-keys: a decoded number the double may have folded (`12345678901234567890123`) counts only by its
   // wire spelling; with no wire numeral of that value (a lossy / duplicate-key body) it fails closed.
   if (json.unread || json.inexact.some(n => !json.wireNumbers.has(n))) return true
-  const handed = [...identityRuns(json.keys)].filter(v => !shortItemId(v))
+  // Exact wire spellings (matched case-folded below, compared exact-case with `heldBefore`).
+  const handed = new Set(
+    json.keys.flatMap(capabilityTokens).filter(v => {
+      const n = normStr(v)
+      return identityToken(n) && !shortItemId(n)
+    }),
+  )
   // R3-05 review: a digit-free run under 16 chars is still a capability whatever its case (`QwErTyUiOpAsDfG`, a lower-case
   // invite code `xkqvbnmwzr`): EVERY value / header run at the shared issued-capability floor counts. A word and a code
   // are indistinguishable on the wire, so the ambiguity fails closed (FIX-INERT-READ-LOWERCASE-CODE).
   for (const t of [...json.vals, ...shown, wj.kind === 'invalid_or_truncated' ? body : ''])
-    for (const v of capabilityTokens(t).map(normStr))
-      if (!shortItemId(v) && (identityToken(v) || v.length >= CAPABILITY_FLOOR_CHARS))
-        handed.push(v)
-  if (handed.length === 0) return false
+    for (const v of capabilityTokens(t)) {
+      const n = normStr(v)
+      if (!shortItemId(n) && (identityToken(n) || n.length >= CAPABILITY_FLOOR_CHARS)) handed.add(v)
+    }
+  if (handed.size === 0) return false
   const carried: string[] = []
   for (const y of handoverCarriers(g, ctx)) {
     const fy = ctx.cv.fact(y),
@@ -844,7 +908,10 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
     for (const t of [...planes, ...(req.form ?? []).flat()])
       if (t) carried.push(t.toLowerCase(), percentDecode(t).toLowerCase())
   }
-  return handed.some(v => carried.some(t => boundedContains(t, v)))
+  const sent = [...handed].filter(v => carried.some(t => boundedContains(t, normStr(v))))
+  if (sent.length === 0) return false
+  const held = heldBefore(g, ctx)
+  return sent.some(v => !held.has(v))
 }
 
 /**

@@ -33,6 +33,7 @@ import {
   withContainerReservations,
 } from './pool-leases.mjs'
 import { leaseTtlMs } from './pool-profiles.mjs'
+import { placeOnBestNode } from './pool-cpu-floor.mts'
 import { formatHang, jobHangVerdict } from './lease-hang-policy.mts'
 import { CAPACITY_WAIT_REASONS, resolveProfile, selectNode } from '../pool-scheduler.mjs'
 
@@ -67,15 +68,7 @@ export function guardedPoolWrite(stderr, tag, what, job, fn) {
 function floorDecision(decision, nodes, localDisabled) {
   const node = nodes.find(n => n.name === decision.bestNode)
   if (!node || (node.local && localDisabled)) return decision
-  return {
-    ...decision,
-    action: 'place',
-    node: node.name,
-    local: !!node.local,
-    ...(node.host ? { host: node.host } : {}),
-    effectiveFreeRatio: decision.bestHeadroom,
-    floor: true,
-  }
+  return { ...placeOnBestNode(decision, node, decision.bestHeadroom), floor: true }
 }
 
 /** Decision forced onto one node (REMOTE_FALLBACK_LOCAL / lost-lease re-record). */

@@ -8,7 +8,14 @@
 import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts'
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
-import { decodedWireOf, namesObjectOf, type WireRow, type WireTarget } from './run-wire-rows.ts'
+import { mayNameSameObject } from '../policy-corroboration/wire-facts.ts'
+import {
+  namesObjectOf,
+  readWireOf,
+  type RunWireSummary,
+  type WireRow,
+  type WireTarget,
+} from './run-wire-rows.ts'
 
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
@@ -31,8 +38,8 @@ export interface ExploreExchangeRow extends WireRow {
   readonly personaHandle: string | null
 }
 export interface UnprovedExploreSelectionInput {
-  /** Read once, in record order: the caller may hydrate each row's bodies lazily (none is retained). */
-  readonly rows: Iterable<ExploreExchangeRow>
+  /** Read once, in record order. */
+  readonly rows: Iterable<ExploreExchangeRow | RunWireSummary>
   /** Operations a sealed prove attempt already settled (`WireLeadAccumulator.attemptedOperations`). */
   readonly attempted: readonly LeadOperation[]
   readonly confirmed: readonly ConfirmedLeadOperation[]
@@ -84,20 +91,6 @@ interface ExploreOperation extends LeadOperation {
 const originOrNull = (raw: string | null): string | null =>
   raw !== null && URL.canParse(raw) ? leadOrigin(new URL(raw).origin) : null
 
-/**
- * The anonymous serve may have read the hit's object. Two requests on one path are different only when they share no
- * call, or when each names an argument value the other does not: one object spelled as an inline literal, a variable or
- * under an alias stays one object, and a request the host cannot decode stands for the whole path (fail closed).
- */
-function mayServeSameObject(anon: WireTarget, hit: WireTarget): boolean {
-  if (anon.path !== hit.path) return false
-  if (anon.calls.length > 0 && hit.calls.length > 0 && !anon.calls.some(c => hit.calls.includes(c)))
-    return false
-  const [a, h] = [anon.values, hit.values]
-  if (a === null || h === null) return true
-  return [...a].every(v => h.has(v)) || [...h].every(v => a.has(v))
-}
-
 /** The refusal speaks about what `served` asked. */
 const refusesAskOf = (refusal: ExploreHit, served: ExploreHit): boolean =>
   refusal.scope === 'operation' || refusal.target.document === served.target.document
@@ -117,7 +110,9 @@ function keepHit(hits: Map<string, ExploreHit[]>, persona: string, hit: ExploreH
     kept.push(hit)
 }
 
-function exploreOperationsOf(rows: Iterable<ExploreExchangeRow>): ExploreOperation[] {
+function exploreOperationsOf(
+  rows: Iterable<ExploreExchangeRow | RunWireSummary>,
+): ExploreOperation[] {
   const ops = new Map<string, ExploreOperation>()
   const anonServedOn = new Map<string, WireTarget[]>()
   const challenges: LoginChallenge[] = []
@@ -131,7 +126,7 @@ function exploreOperationsOf(rows: Iterable<ExploreExchangeRow>): ExploreOperati
     const origin = originOrNull(row.origin)
     if (origin === null) continue
     if (row.finalOrigin !== null && originOrNull(row.finalOrigin) !== origin) continue
-    const wire = decodedWireOf(row)
+    const wire = readWireOf(row)
     if (wire === null) continue
     const { reading, target, endpointKey, operationKey } = wire
     if (reading === 'other' || reading === 'unanswered') continue
@@ -212,7 +207,7 @@ function isRefusedOnSibling(
  * Phase-1-close intake of live authenticated 2xx explore hits no prove round sealed (a worker that skipped `--prove`).
  * An operation is keyed by its decoded protocol call (`operationKeyOf`), so the calls of one `/graphql` endpoint are
  * siblings, never one operation. It admits iff a host-credentialed persona was served 2xx on a concrete object no
- * anonymous exchange may have been served (`mayServeSameObject`; a template-erased sibling object never vetoes), and both
+ * anonymous exchange may have been served (`mayNameSameObject`; a template-erased sibling object never vetoes), and both
  * principal-differentiating witnesses hold: ANOTHER authenticated persona was refused on the same operation (the
  * app enforces per-principal authorization there), and the served persona itself was refused on a sibling operation
  * another persona was served (it is a restricted principal). An anonymous refusal alone proves authentication, never
@@ -235,7 +230,7 @@ export function selectUnprovedExploreLeads(
     if (o.served.size === 0) continue
     const nonPublic = [...o.served].flatMap(([persona, hits]) =>
       hits
-        .filter(hit => !o.anonServed.some(anon => mayServeSameObject(anon, hit.target)))
+        .filter(hit => !o.anonServed.some(anon => mayNameSameObject(anon, hit.target)))
         .map(hit => ({ persona, hit })),
     )
     if (nonPublic.length === 0) {

@@ -14,6 +14,7 @@ import { connect as netConnect, createServer as createTcpServer } from 'node:net
 import type { AddressInfo, Server as NetServer, Socket } from 'node:net'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { createLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
 import type { EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -104,6 +105,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const ks = new GlobalKillSwitch()
     const denials: EgressDenialEvent[] = []
     const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
@@ -149,6 +151,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const ks = new GlobalKillSwitch()
     const denials: EgressDenialEvent[] = []
     const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
@@ -188,6 +191,7 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
     let clientClosed = false
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
@@ -225,9 +229,14 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
 describe('loopback proxy per-binding socket isolation', () => {
   test('A.severAll() closes A tunnels within 100ms while B keeps echoing; unregister severs too', async t => {
     const echo = await startRecordingEcho(t)
-    const proxy = await createLoopbackProxy({ admitForward: admitAnyForward, allowLocalLab: false })
+    const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
+      admitForward: admitAnyForward,
+      allowLocalLab: false,
+    })
     t.after(() => proxy.close())
     const ctxPolicy = {
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly

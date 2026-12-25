@@ -47,8 +47,8 @@ export type RunTipChecks = (
 const untimed: TimeCheck = (_phase, run) => run()
 
 /**
- * The tip check runner: the parity lanes start first (an async child), then the R3-05 review (its checker is a
- * blocking spawnSync); both only read the tip.
+ * The tip check runner: the parity lanes start first, then the R3-05 review; each is an awaited child and both only
+ * read the tip.
  */
 export function createTipChecks(d: TipCheckDeps): RunTipChecks {
   return async (baseSha, tip, refs, time) => {

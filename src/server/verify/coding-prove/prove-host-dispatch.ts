@@ -91,7 +91,10 @@ import {
   roundEphemeralJarSessionKey,
   type RoundEphemeralJarClass,
 } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
-import { runIsolatedAnonControl } from './tactics/anon-control.tactic.ts'
+import {
+  closeCredentialFreeRedirect,
+  runIsolatedAnonControl,
+} from './tactics/anon-control.tactic.ts'
 import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
 import { acquireSurfaceCsrfPreWindow, anonControlJarOf } from './auto-armer/csrf-surface.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
@@ -671,14 +674,26 @@ const hostArmDispatch =
 /**
  * An anonymous causal arm's send on the round's isolated `control` jar (C105): an unsafe arm's foreign anti-forgery
  * carriers (`withoutForeignAntiForgery`) are stripped once that jar holds the anonymous principal's own pair, so the
- * broker binds that pair and a token refusal is never credited as an anonymous denial.
+ * broker binds that pair and a token refusal is never credited as an anonymous denial. A delete's pre-probe control
+ * (`delete_anon_control`) answered by a redirect is then closed like a settlement-time control's
+ * (`closeCredentialFreeRedirect`), before the probe: no later replay can witness the object.
  */
 function hostAnonControlArmDispatch(
   core: ProveHostCore,
   state: RoundState,
   dialSource: HopDialSource,
 ): ArmDispatch<CausalArm> {
-  const send = hostArmDispatch(core, state, 'control', dialSource)
+  const sendArm = hostArmDispatch(core, state, 'control', dialSource)
+  const send = async (arm: CausalArm): Promise<RecordedRoundExchange> => {
+    const control = await sendArm(arm)
+    if (arm.code === 'delete_anon_control') {
+      const read = isReplaySafeReadMethod(arm.request.method ?? 'GET')
+      await closeCredentialFreeRedirect(core, control, arm.request, read, (req, jar) =>
+        sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar, dialSource),
+      )
+    }
+    return control
+  }
   return async arm => {
     const { request } = arm
     if (isReplaySafeReadMethod(request.method ?? 'GET') || !URL.canParse(request.url))

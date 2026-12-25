@@ -15,7 +15,11 @@
  * A non-zero exit always yields a diagnosable `note` (violations, else rc + stderr tail) so
  * `BLOCKED_KERNEL_REVIEW` never reaches the queue with an empty reason.
  *
- * Range CLI (merge-stream.sh run_kernel_review; same diff + filter as merge-batch `defaultKernelReview`):
+ * Every wait here blocks this process (pool capacity, post-job lock, the checker's spawnSync), so the merge-train
+ * consumer never calls it in-process: merge-batch `defaultKernelReview` awaits the range CLI below in a child
+ * (merge-train-kernel-review-child.mts `reviewRangeInChild`).
+ *
+ * Range CLI (merge-stream.sh run_kernel_review + merge-batch `defaultKernelReview`):
  *   node scripts/lib/merge-train-kernel-review.mts --root <worktree> --base <sha> [--json]
  *   Exit 0 only on an ok verdict; otherwise the reason is printed and the exit code comes from the fault-kind table
  *   (merge-infra-verdict outcomeExitCode): 1 on a violation, INFRA_FAULT_EXIT (75) when the review never ran.
@@ -39,8 +43,8 @@ const SELF = fileURLToPath(import.meta.url)
 /** Repo-relative checker path for pool workers. */
 const CHECKER_REL = 'scripts/check-kernel-review.ts'
 /**
- * Wall-clock ceiling for one checker child (bls-04 C-7, operator-approved BL-R3-SCRIPTS-B). The child runs
- * under the merge-train consumer lock, so a hung checker (stuck git/oxfmt) would stall every queued ticket;
+ * Wall-clock ceiling for one checker child (bls-04 C-7, operator-approved BL-R3-SCRIPTS-B). The merge train awaits it
+ * under its consumer lock, so a hung checker (stuck git/oxfmt) would stall every queued ticket;
  * on expiry the child is SIGKILLed and the review fails closed as `infra_fault` (retried, never a violation).
  * A healthy check takes ~1s; 10 min leaves ample headroom. Operator override:
  * KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS (positive integer ms; anything else fails the review closed).
@@ -210,7 +214,7 @@ export function trainKernelReview(opts: {
 }
 
 /**
- * The one candidate-range R3-05 entry (merge-batch `defaultKernelReview` + the range CLI): diffs `<base>..HEAD`
+ * The one candidate-range R3-05 entry, run by the range CLI: diffs `<base>..HEAD`
  * in `worktree`, keeps the kernel-lane paths (`isSpecial` = kovo-dispatch-kernel-review `isTrainSpecialPath`),
  * and delegates to `trainKernelReview`. A missing checker or unreadable diff fails closed (`infra_fault`).
  */
