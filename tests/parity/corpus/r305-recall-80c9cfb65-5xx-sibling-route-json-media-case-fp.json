@@ -1,0 +1,2474 @@
+{
+  "id": "r305-recall-80c9cfb65-5xx-sibling-route-json-media-case-fp",
+  "side": "fp",
+  "archetype": "r3-05-recall-80c9cfb65-5xx-sibling-route-json-media-case",
+  "description": "Independent R3-05 review of the kernel-r305-recall-80c9cfb65 fix-forward (state race, early after read, field reader): a wire 5xx early owner read is read as a served one. Near misses that must keep rejecting: a 500 on a sibling owner route (not the readback request) whose whole JSON body binds the entity at the after leaf (the decoded-document veto is not gated on the readback request), the same body under a text/plain label, and undecodable 503 bodies under mixed-case or parameterised JSON media types (essence folding: fail closed, never a bare page). A 500 JSON body at the before leaf, a formless 504 HTML gateway page and the clean same-tenant flip still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Item already archived to its owner (whole JSON body of a 500 on a sibling owner route) before the viewer PATCH claimed as its archive",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: a 500 on a sibling owner route served the archived item before the probe was sent."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A viewer PATCH flipped the owner item archived false -> true.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1/summary",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c1.status, expected: \"rejected: a 500 on a sibling owner route whose whole JSON body shows the archived item before the probe\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "r305-80c9-sib-same-tenant-field-flip-tp",
+      "side": "tp",
+      "note": "the same-tenant role field flip with no early read confirms",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "after",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 13
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      }
+    },
+    {
+      "id": "r305-80c9-sib-route-500-json-after-doc-fp",
+      "side": "fp",
+      "note": "a 500 on a sibling owner route (not the readback request) whose whole JSON body binds the entity at the after leaf already showed it before the probe",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "effect_precedes_probe"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1/summary",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 500,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "early",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "after",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 13
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 14
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      }
+    },
+    {
+      "id": "r305-80c9-sib-route-500-text-label-after-doc-fp",
+      "side": "fp",
+      "note": "the same sibling 500 under a text/plain label: the body still decodes whole as JSON binding the after leaf",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "effect_precedes_probe"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1/summary",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 500,
+            "responseHeaders": {
+              "content-type": "text/plain"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "early",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "after",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 13
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 14
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      }
+    },
+    {
+      "id": "r305-80c9-5xx-json-media-case-params-undecoded-fp",
+      "side": "fp",
+      "note": "a 503 typed JSON with mixed-case essence and a parameter whose body does not decode is undecided, not a bare page (fail closed)",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "effect_precedes_probe"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 503,
+            "responseHeaders": {
+              "content-type": "Application/JSON; Charset=UTF-8"
+            },
+            "responseBody": "Service Unavailable",
+            "exchangeId": "early",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "after",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 13
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 14
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      }
+    },
+    {
+      "id": "r305-80c9-5xx-json-suffix-upper-undecoded-fp",
+      "side": "fp",
+      "note": "a 503 under an upper-case structured +JSON suffix whose body does not decode is undecided (fail closed)",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "effect_precedes_probe"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 503,
+            "responseHeaders": {
+              "content-type": "Application/Problem+JSON"
+            },
+            "responseBody": "Service Unavailable",
+            "exchangeId": "early",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "after",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 13
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 14
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      }
+    },
+    {
+      "id": "r305-80c9-5xx-text-label-before-leaf-tp",
+      "side": "tp",
+      "note": "a 500 whose whole JSON body binds the entity at the before leaf never shows the after state: the flip still confirms",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 500,
+            "responseHeaders": {
+              "content-type": "text/plain"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "early",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "after",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 13
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 14
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      }
+    },
+    {
+      "id": "r305-80c9-504-html-formless-page-tp",
+      "side": "tp",
+      "note": "a 504 HTML gateway page with no form binds no entity: the flip still confirms",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 504,
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<html><body><h1>504 Gateway Time-out</h1></body></html>",
+            "exchangeId": "early",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "exchangeId": "after",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 13
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"archived\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 14
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      }
+    }
+  ]
+}
