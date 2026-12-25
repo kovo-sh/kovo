@@ -18,7 +18,7 @@
  * State: atomic JSON ledger `~/.config/kovo/bug-hunt-ledger.json` (`--ledger` override).
  * Usage: [--json] [--ledger p] [--repo p] [--min-commits 3] [--min-loc 250] [--red-lock p]
  *   | --mark-audited <sha> [--advance-rotation 2] [--summary <json>] | --record-finding <json>
- * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / git failure.
+ * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / busy ledger lock / git failure.
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -35,7 +35,7 @@ import {
   fixedSiblingSweeps,
   loadLedger as loadSharedLedger,
   recordFinding,
-  saveLedger,
+  updateLedger,
 } from './lib/fingerprint-ledger.mjs'
 
 export const LENSES = Object.freeze([
@@ -65,8 +65,9 @@ const HOTSPOT_MIN_P1S = 5
 const DELTA_SHARD_MIN_LOC = 400
 const DELTA_SHARD_COUNT = 4
 
+const LOAD_OPTIONS = Object.freeze({ rotationModulo: LENSES.length })
 /** Bug-hunt ledger view: the shared loader with the rotation cursor wrapped to `LENSES.length`. */
-export const loadLedger = path => loadSharedLedger(path, { rotationModulo: LENSES.length })
+export const loadLedger = path => loadSharedLedger(path, LOAD_OPTIONS)
 
 /** Every lens on `opus`, every cycle. */
 export const selectLenses = () => LENSES.map(lens => ({ lens, model: LENS_MODEL }))
@@ -319,14 +320,16 @@ function fanOutPlan(repo, ledger, range) {
 export function markAudited({ repo, ledgerPath, sha, advance = 2, summary = null }) {
   const resolved = git(repo, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], true)?.trim()
   if (!resolved) throw fail(`--mark-audited: cannot resolve commit ${sha}`)
-  const ledger = loadLedger(ledgerPath)
-  const run = { sha: resolved, previousSha: ledger.lastAuditedSha, at: new Date().toISOString() }
-  run.lenses = [...LENSES]
-  if (summary) run.summary = summary
-  ledger.runs = [...ledger.runs, run].slice(-MAX_RUNS)
-  ledger.lastAuditedSha = resolved
-  const rotationCursor = (ledger.rotationCursor = (ledger.rotationCursor + advance) % LENSES.length)
-  saveLedger(ledgerPath, ledger)
+  const mark = ledger => {
+    const run = { sha: resolved, previousSha: ledger.lastAuditedSha, at: new Date().toISOString() }
+    run.lenses = [...LENSES]
+    if (summary) run.summary = summary
+    ledger.runs = [...ledger.runs, run].slice(-MAX_RUNS)
+    ledger.lastAuditedSha = resolved
+    ledger.rotationCursor = (ledger.rotationCursor + advance) % LENSES.length
+    return ledger.rotationCursor
+  }
+  const rotationCursor = updateLedger(ledgerPath, mark, LOAD_OPTIONS)
   const nextLenses = selectLenses()
   return { action: 'MARKED_AUDITED', lastAuditedSha: resolved, rotationCursor, nextLenses }
 }
