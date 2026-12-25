@@ -52,8 +52,10 @@ import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
 import {
   errorSummary,
+  finderLeasesOf,
   hostOnlyPlaneOf,
   openSwarmWorkspace,
+  type FinderLeases,
   type SwarmWorkspace,
 } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
@@ -374,6 +376,15 @@ export class SwarmWorkerPool {
   /** Running sub-workers by mode (the Root's `active_finders` / `active_provers`). */
   activeModes(): WorkerModeCounts {
     return countWorkerModes([...this.running].map(w => w.spec.mode))
+  }
+
+  /** The running finders without a container of their own (a prover is charged one from its launch on). */
+  finderLeases(): FinderLeases {
+    const finders = [...this.running].filter(w => w.spec.mode === 'finder')
+    return finderLeasesOf(
+      this.o.rt.workspaces,
+      finders.map(w => w.spec.workerId),
+    )
   }
 
   /** Settled sub-worker reports the next `wait()` delivers (the Root's `uncollected_reports`). */

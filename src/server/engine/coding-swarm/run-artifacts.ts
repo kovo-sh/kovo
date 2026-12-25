@@ -84,12 +84,22 @@ export interface SwarmWorkspace {
   release(): Promise<void>
 }
 
+/**
+ * Where a workspace runs its commands: over the shared pool until one needs private state, or in its own container. A
+ * lazy workspace moves to `sticky_workspace` once and never back.
+ */
+export type WorkspaceLeaseMode = 'lazy_shared_pool' | 'sticky_workspace'
+
 /** Whether the run provisions per-worker workspaces, or names why every worker runs on host-only scratch. */
 export type SwarmWorkspaceProvider =
   | {
       readonly kind: 'provisioned'
       /** Open one worker's dedicated container + `/kovo-scratch` mount. */
       readonly open: (workerId: string, signal: AbortSignal) => Promise<SwarmWorkspace>
+      /** The mode a new workspace opens in. */
+      readonly opensIn: WorkspaceLeaseMode
+      /** The mode a worker's workspace is in now (`opensIn` until it is promoted). */
+      readonly leaseModeOf: (workerId: string) => WorkspaceLeaseMode
     }
   | { readonly kind: 'host_only'; readonly reason: string }
 
@@ -104,6 +114,29 @@ export async function openSwarmWorkspace(
       return await provider.open(workerId, signal)
     case 'host_only':
       return undefined
+    default:
+      return assertNever(provider, 'SwarmWorkspaceProvider')
+  }
+}
+
+/** The running finders that own no container, and the mode the next finder opens in. */
+export interface FinderLeases {
+  readonly containerless: number
+  readonly opensIn: WorkspaceLeaseMode
+}
+
+/** Finder leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge. */
+export function finderLeasesOf(
+  provider: SwarmWorkspaceProvider,
+  finderIds: readonly string[],
+): FinderLeases {
+  switch (provider.kind) {
+    case 'provisioned': {
+      const lazy = finderIds.filter(id => provider.leaseModeOf(id) === 'lazy_shared_pool')
+      return { containerless: lazy.length, opensIn: provider.opensIn }
+    }
+    case 'host_only':
+      return { containerless: 0, opensIn: 'sticky_workspace' }
     default:
       return assertNever(provider, 'SwarmWorkspaceProvider')
   }
