@@ -23,7 +23,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import { resolveQueryDifferentialArms } from '../src/server/verify/coding-prove/prove-query-diff-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { assertQdiffPin, settleQueryDiffFixture, type QdiffPin } from './helpers/query-diff-canaries.ts'
+import {
+  assertQdiffPin,
+  settleQueryDiffFixture,
+  type QdiffPin,
+} from './helpers/query-diff-canaries.ts'
 
 interface SqlPin {
   readonly id: string
@@ -200,7 +204,9 @@ async function app(t: TestContext, mode: 'interpolated' | 'parsed') {
     const found = Number.parseInt(id, 10) === 1 && (mode === 'parsed' || holds)
     n += 1
     res.writeHead(seg ? 200 : 404, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ item: found ? { id: 1, name: 'alpha' } : null, request_id: `rq-${n}` }))
+    res.end(
+      JSON.stringify({ item: found ? { id: 1, name: 'alpha' } : null, request_id: `rq-${n}` }),
+    )
   })
   const rt = await createSeamScanRuntime({ target: origin })
   t.after(() => rt.dispose())
