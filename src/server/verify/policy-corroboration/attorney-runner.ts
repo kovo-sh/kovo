@@ -44,6 +44,7 @@ import type { CitedSpan, PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
 import {
   spanClaimProbeOf,
+  unwiredSpanClaimOf,
   type SpanClaimCheck,
   type SpanClaimFinding,
   type SpanClaimProbe,
@@ -456,8 +457,10 @@ async function checkSpanClaims(
   verified: readonly CitedSpan[],
   probe: SpanClaimProbe | null,
 ): Promise<SpanClaimFinding> {
+  const { spanClaims } = pass.attorney
+  if (!('verify' in spanClaims)) return unwiredSpanClaimOf(spanClaims, review)
   try {
-    return await pass.attorney.spanClaims.verify(
+    return await spanClaims.verify(
       {
         review,
         scope,
