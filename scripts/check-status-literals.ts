@@ -3,7 +3,7 @@
  * C8-S1 (R3-05) — raw HTTP status-literal ratchet for the confirmation kernel.
  *
  * Kernel oracles / receipts / floor recipes must classify exchanges through the pure `TypedOutcome` ADT
- * (`src/server/kernel/support/typed-outcome.ts`: `foldOutcome` / `foldStatus` + `outcomeIs*` predicates) instead of
+ * (`src/server/protocol/wire-outcome.ts`: `foldOutcome` / `foldStatus` + `outcomeIs*` predicates) instead of
  * raw status integers. This TypeScript-AST scan counts the remaining raw status heuristics in every kernel-manifest
  * file (`scripts/kernel-manifest.json`, loaded fail-closed) so the count can only go down:
  *
@@ -13,7 +13,7 @@
  *                        (`new Set([401, 403])`, `[409, 422].includes(st)`);
  *   - `status-case`      a `case <100..599>:` clause in a `switch` over a status-named expression.
  *
- * `typed-outcome.ts` is the one authoritative fold and is exempt.
+ * `wire-outcome.ts` is the one authoritative fold and is exempt.
  *
  * Modes:
  *   node scripts/check-status-literals.ts                       # baseline mode: report per-file counts, exit 0
@@ -50,7 +50,9 @@ export interface StatusLiteralReport {
   readonly growth: ReadonlyArray<{ file: string; baseline: number; current: number }>
 }
 
-export const STATUS_LITERAL_EXEMPT_FILES: ReadonlySet<string> = new Set(['src/server/kernel/support/typed-outcome.ts'])
+export const STATUS_LITERAL_EXEMPT_FILES: ReadonlySet<string> = new Set([
+  'src/server/protocol/wire-outcome.ts',
+])
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const COMPARE_OPS: ReadonlySet<ts.SyntaxKind> = new Set([

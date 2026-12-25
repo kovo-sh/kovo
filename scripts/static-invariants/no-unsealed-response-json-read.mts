@@ -132,7 +132,7 @@ const LEGACY_REC_HELPER_ALLOWLIST: ReadonlySet<string> = new Set<string>([])
 /**
  * Shrink-only: untouched legacy `step.json` readers that route through no seal primitive. c60-9115017b76: the
  * step-bound receiver match (`st.json`, `s.json`, a `(s: ImpactStep)` parameter) surfaced pre-existing reads in
- * `anon-read-entitlement.ts`, `oracle-invariants-3.ts`, `readback-record-binding.ts` and `typed-outcome.ts`; they are
+ * `anon-read-entitlement.ts`, `oracle-invariants-3.ts` and `readback-record-binding.ts`; they are
  * listed as debt (each a follow-up stream), never a new reader.
  */
 const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
@@ -165,7 +165,6 @@ const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/support/hydrate-5.ts',
   'src/server/kernel/support/stale-privilege-guard.ts',
   'src/server/kernel/support/transcript-host-view.ts',
-  'src/server/kernel/support/typed-outcome.ts',
 ])
 
 const isWriteTarget = (n: ts.Node): boolean =>
