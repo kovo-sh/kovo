@@ -76,7 +76,7 @@ import {
   type JudgedAssessment,
 } from './verdict.ts'
 import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
-import type { RunAuthority } from './state-pollution.ts'
+import { NO_RUN_AUTHORITY, type RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
 import {
   answersQuestion,
@@ -366,7 +366,8 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       },
       observedDenialsOf: pass.observedDenialsOf,
       effects: pass.effects,
-      authority: pass.authority,
+      // Required of every caller; a base-pinned replay grader older than the field replays capsules with no run around.
+      authority: pass.authority ?? NO_RUN_AUTHORITY,
       secrets,
       personaLabelOf,
       source: pass.source,

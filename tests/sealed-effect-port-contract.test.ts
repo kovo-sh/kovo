@@ -17,7 +17,7 @@ import {
 } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { type ExploreExchangeRow, selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
