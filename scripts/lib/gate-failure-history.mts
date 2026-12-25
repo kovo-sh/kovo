@@ -18,14 +18,25 @@
  * or re-queued ticket's failure would otherwise force its once-failing tests to must-run forever; closed tickets are
  * skipped before their `git diff` runs.
  *
+ * Recent failures of other branches (`recent`): the test files that failed ANY branch's merge gate in the last 24h, from
+ * the failure-class ledger (merge-train-failure-ledger.mts, in the same dir), which a later landing does not erase.
+ * They carry no overlap key: the selector promotes one only when the failing branch is another stream than the one being
+ * checked (`recentFailuresElsewhere`) and the change can affect the test. The checked tree's own branches (`ownBranches`)
+ * are HEAD's branch plus every local branch HEAD contains and main does not: the pre-enqueue scratch tree is a detached
+ * merge of the branch, so its tip is found through the refs the worktree shares. When git names none, every recent
+ * failure counts as another branch's, which can only run more tests.
+ *
  * No queue file (a pool worker running worker-self-check.sh has no train state) is an empty history: selection is
  * exactly the budgeted one. A ticket whose changed files cannot be resolved (unknown objects, no failed main sha) is
- * counted as `unreadable` and shown in the selection summary, never guessed.
+ * counted as `unreadable` and shown in the selection summary, never guessed; so is a malformed ledger, while a missing
+ * one is empty.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
+import { readRecentTestFailures, type RecentTestFailure } from './merge-train-failure-ledger.mts'
+import { streamFamilyOf } from './merge-train-operator.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -39,12 +50,18 @@ export interface RecordedGateFailure {
 
 export interface GateFailureHistory {
   readonly records: readonly RecordedGateFailure[]
-  /** GATE_FAILED tickets (or an unparseable queue file) whose record could not be resolved. */
+  /** Test failures of every branch's gate in the last 24h (landed branches included). */
+  readonly recent: readonly RecentTestFailure[]
+  /** Branches of the checked tree (read only when `recent` is not empty). */
+  readonly ownBranches: readonly string[]
+  /** GATE_FAILED tickets (or an unparseable queue file / failure-class ledger) whose record could not be resolved. */
   readonly unreadable: number
 }
 
 export const NO_GATE_FAILURE_HISTORY: GateFailureHistory = Object.freeze({
   records: [],
+  recent: [],
+  ownBranches: [],
   unreadable: 0,
 })
 
@@ -103,14 +120,52 @@ function isOpenFailure(e: Record<string, unknown>, landedAt: ReadonlyMap<string,
   return !Number.isNaN(failed) && landed < failed
 }
 
-/** The recorded GATE_FAILED tickets of the merge-train queue `env` resolves (module doc). */
+/** HEAD's branch and every local branch HEAD contains but main does not (module doc). */
+function branchesUnderCheck(root: string): string[] {
+  const lines = (args: string[]): string[] => {
+    const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
+    return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : []
+  }
+  const contained = ['--merged', 'HEAD', '--no-merged', 'refs/heads/main', 'refs/heads']
+  const names = [
+    ...lines(['symbolic-ref', '--quiet', '--short', 'HEAD']),
+    ...lines(['for-each-ref', '--format=%(refname:lstrip=2)', ...contained]),
+  ]
+  return [...new Set(names)].sort()
+}
+
+type RecentFailures = Pick<GateFailureHistory, 'recent' | 'ownBranches' | 'unreadable'>
+
+/** The failure-class ledger's test failures in `stateDir` (missing: none; malformed: one unreadable record). */
+function recentFailures(root: string, stateDir: string): RecentFailures {
+  let recent: RecentTestFailure[]
+  try {
+    recent = readRecentTestFailures(stateDir, Date.now())
+  } catch {
+    return { recent: [], ownBranches: [], unreadable: 1 } // counted: the selection stays the budgeted one
+  }
+  return { recent, ownBranches: recent.length > 0 ? branchesUnderCheck(root) : [], unreadable: 0 }
+}
+
+/** The recorded gate failures of the merge-train state dir `env` resolves (module doc). */
 export function readGateFailureHistory(
   root: string,
   env: Env,
   changedFilesOf: ChangedFilesOf = gitChangedFiles,
 ): GateFailureHistory {
-  const file = join(resolveMergeTrainQueueDir({ ...env }), 'merge-train-queue.json')
-  if (!existsSync(file)) return NO_GATE_FAILURE_HISTORY
+  const stateDir = resolveMergeTrainQueueDir({ ...env })
+  const open = openFailures(root, join(stateDir, 'merge-train-queue.json'), changedFilesOf)
+  const others = recentFailures(root, stateDir)
+  return { ...others, records: open.records, unreadable: open.unreadable + others.unreadable }
+}
+
+/** The queue's OPEN GATE_FAILED tickets, each keyed by its own changed files. */
+function openFailures(
+  root: string,
+  file: string,
+  changedFilesOf: ChangedFilesOf,
+): Pick<GateFailureHistory, 'records' | 'unreadable'> {
+  if (!existsSync(file)) return { records: [], unreadable: 0 }
   let entries: unknown
   try {
     entries = (JSON.parse(readFileSync(file, 'utf8')) as { entries?: unknown })?.entries
@@ -154,4 +209,13 @@ export function promotedGateFailures(
   for (const r of history.records)
     if (r.changedFiles.some(f => mine.has(f))) for (const t of r.failedTests) out.add(t)
   return [...out].sort()
+}
+
+const familyOf = (branch: string): string => streamFamilyOf(streamKeyOf(branch))
+
+/** Sorted recent failing tests of another stream; a `-r<N>` / `-v<N>` rebuild is the same stream. Pure. */
+export function recentFailuresElsewhere(history: GateFailureHistory): string[] {
+  const own = new Set(history.ownBranches.map(familyOf))
+  const others = history.recent.filter(f => !own.has(familyOf(f.branch)))
+  return [...new Set(others.map(f => f.test))].sort()
 }

@@ -12,7 +12,8 @@
  * one class (status + phases + check names + conflict files + message).
  *
  * The queue keeps only a branch's latest state (a later landing erases the failure), so each classification is
- * appended to `<state>/merge-train-failure-classes.json`, pruned to the 24h window. When one class has failed 3+
+ * appended to `<state>/merge-train-failure-classes.json` (rows and readers: merge-train-failure-ledger.mts; the
+ * pre-enqueue selection reads the failing tests from it too), pruned to the 24h window. When one class has failed 3+
  * distinct branches in the window and the coordinator backlog has no open/claimed item for it (`ref`
  * `merge-train-failure-class:<key>`), a brief is written to `<state>/failure-classes/<key>.md` and the class is
  * filed as a `coord-backlog` `pull` item (lib addItem, the CLI's own path), then recorded under `filed`. A filed class whose backlog item is
@@ -33,6 +34,13 @@ import {
 import { withFileLockSync } from './file-lock.mts'
 import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
+import {
+  inRepeatWindow,
+  LEDGER_FILE,
+  readLedger,
+  type FailureClass,
+  type Observation,
+} from './merge-train-failure-ledger.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
 import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { neutralizeBriefWording } from './worker-brief-neutral.mts'
@@ -40,11 +48,8 @@ import { writeGeneratedBrief } from './log-redact.mts'
 
 type Env = Record<string, string | undefined>
 
-/** The look-back window of TRAIN-SPEED-2: classes are counted over failures settled in the last 24h. */
-const REPEAT_WINDOW_MS = 24 * 60 * 60 * 1000
 /** Distinct failing branches in the window that make a class systemic (TRAIN-SPEED-2). */
 const REPEAT_BRANCHES = 3
-const LEDGER_FILE = 'merge-train-failure-classes.json'
 const BRIEF_DIR = 'failure-classes'
 const REF_PREFIX = 'merge-train-failure-class:'
 const LOCK_OPTS = {
@@ -53,30 +58,6 @@ const LOCK_OPTS = {
   retryMs: 5,
   label: 'merge-train-failure-classes',
   busyCode: 'FAILURE_CLASS_LEDGER_BUSY',
-}
-
-interface FailureClass {
-  readonly key: string
-  readonly label: string
-  readonly files: readonly string[]
-}
-interface Observation {
-  readonly branch: string
-  readonly sha: string
-  readonly status: string
-  /** The ticket's settlement time (`updatedAt`). */
-  readonly at: string
-  readonly logPath: string | null
-  readonly classes: readonly FailureClass[]
-}
-interface FiledClass {
-  readonly key: string
-  readonly backlogId: string
-  readonly filedAt: string
-}
-interface Ledger {
-  observations: Observation[]
-  filed: FiledClass[]
 }
 
 const sortedUnique = (xs: Iterable<string>): string[] => [...new Set(xs)].filter(Boolean).sort()
@@ -102,14 +83,23 @@ function checkScripts(repo: string, checks: readonly string[]): string[] {
   )
 }
 
-function failureClass(parts: Record<string, unknown>, files: readonly string[]): FailureClass {
+function failureClass(
+  parts: Record<string, unknown>,
+  files: readonly string[],
+  test: string | null,
+): FailureClass {
   const key = createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 12)
   const label = Object.entries(parts)
     .filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== ''))
     .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : JSON.stringify(v)}`)
     .join(' ')
   // No named file: the gate that reported the phase is the file involved.
-  return { key, label, files: files.length ? sortedUnique(files) : ['scripts/worker-gate.sh'] }
+  return {
+    key,
+    label,
+    files: files.length ? sortedUnique(files) : ['scripts/worker-gate.sh'],
+    test,
+  }
 }
 
 /** Classes of one failed ticket (see the module doc) from its summary and gate log text. */
@@ -126,9 +116,9 @@ function classify(entry: QueueEntry, log: string, repo: string): FailureClass[] 
     phases: sortedUnique(phases.map(p => p.label)),
     message: normalizeMessage(summary),
   }
-  if (fp.tests.length) return fp.tests.map(test => failureClass({ ...base, test }, [test]))
+  if (fp.tests.length) return fp.tests.map(test => failureClass({ ...base, test }, [test], test))
   const parts = { ...base, checks: fp.checks, conflicts: fp.conflicts }
-  return [failureClass(parts, [...fp.conflicts, ...checkScripts(repo, fp.checks)])]
+  return [failureClass(parts, [...fp.conflicts, ...checkScripts(repo, fp.checks)], null)]
 }
 
 /** The gate log text ('' when none is recorded or it was rotated away); other read errors are reported. */
@@ -142,20 +132,6 @@ function readGateLog(logPath: string | null, say: (line: string) => void): strin
       say(`merge-train: FAILURE_CLASS_LOG_UNREADABLE log=${logPath} error=${code ?? errText(err)}`)
     return ''
   }
-}
-
-function readLedger(file: string): Ledger {
-  let text: string
-  try {
-    text = readFileSync(file, 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { observations: [], filed: [] }
-    throw err
-  }
-  const raw = JSON.parse(text) as Partial<Ledger>
-  if (!Array.isArray(raw.observations) || !Array.isArray(raw.filed))
-    throw new Error(`${file}: malformed failure-class ledger (observations/filed must be arrays)`)
-  return { observations: raw.observations, filed: raw.filed }
 }
 
 function briefText(cls: FailureClass, examples: readonly Observation[], branches: number): string {
@@ -229,7 +205,7 @@ export interface FailureClassSweep {
 /** Record this sweep's newly settled failures and file every class that has turned systemic (module doc). */
 export function fileRepeatFailureClasses(o: FailureClassSweep): void {
   const { queue, repo, stateDir, env, nowMs, say } = o
-  const inWindow = (at: string) => nowMs - Date.parse(at) < REPEAT_WINDOW_MS
+  const inWindow = (at: string) => inRepeatWindow(at, nowMs)
   const ledgerFile = join(stateDir, LEDGER_FILE)
   withFileLockSync(
     ledgerFile,

@@ -382,8 +382,8 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
 
   // The suite the budget defers (tests/b.test.ts, 2 hops from a.mts) already failed a merge gate.
   const failedFor = (changedFiles: string[]): GateFailureHistory => ({
+    ...NO_GATE_FAILURE_HISTORY,
     records: [{ changedFiles, failedTests: ['tests/b.test.ts', 'tests/gone.test.ts'] }],
-    unreadable: 0,
   })
 
   test('a recorded gate failure for an overlapping change is must-run, never deferred', () => {
@@ -391,7 +391,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
     assert.deepEqual(pick.tests, ['tests/b.test.ts', 'tests/a.test.ts', 'tests/bundle.test.ts'])
     assert.match(
       pick.selection,
-      /3\/3 affected .*0 deferred.*; 1 promoted from recorded gate failures$/,
+      /3\/3 affected .*0 deferred.*; 1 promoted from recorded gate failures, 0 from recent failures of other branches$/,
     )
     // Even a 1 ms budget never defers it (a test absent from the inventory is never run).
     const tight = scope(
@@ -409,7 +409,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
     assert.deepEqual(pick.tests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
     assert.match(
       pick.selection,
-      /1 deferred.*; 0 promoted from recorded gate failures \(2 unreadable record\(s\)\)$/,
+      /1 deferred.*; 0 promoted from recorded gate failures, 0 from recent failures of other branches \(2 unreadable record\(s\)\)$/,
     )
   })
 
@@ -455,6 +455,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
       }),
     )
     assert.deepEqual(readGateFailureHistory(repo, { KOVO_STATE_DIR: state }), {
+      ...NO_GATE_FAILURE_HISTORY,
       records: [{ changedFiles: ['scripts/lib/a.mts'], failedTests: ['tests/b.test.ts'] }],
       unreadable: 1,
     })
@@ -516,6 +517,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
       )
       assert.deepEqual(diffed, [sha('1'), sha('6')])
       assert.deepEqual(history, {
+        ...NO_GATE_FAILURE_HISTORY,
         records: [
           { changedFiles: ['src/1.ts'], failedTests: ['tests/open.test.ts'] },
           { changedFiles: ['src/6.ts'], failedTests: ['tests/again.test.ts'] },
