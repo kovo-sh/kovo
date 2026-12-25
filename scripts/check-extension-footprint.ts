@@ -10,7 +10,7 @@
  *       Validate `layer-map.json` structure: `version === 1`, layers (globs, ranks, flags), the
  *       `allow` matrix (known layers, own-layer value edge, strictly-decreasing ranks => DAG,
  *       isolated layers admit no cross-layer edges), `legacyAssign`, `workerProtocol`, `fileCaps`,
- *       `maxFlatServerFiles`, and the five required extension seams
+ *       `maxFlatServerFiles`, and the four required extension seams
  *       (`discovery`, `verification`, `sandbox`, `provider`): non-empty `files` globs,
  *       non-empty `registry` path, positive-integer `maxRegistryLines`.
  *
