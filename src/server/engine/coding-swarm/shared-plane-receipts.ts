@@ -32,10 +32,11 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import type { PersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import type { ConfirmedFindingRef } from '../../verify/finding-sink.ts'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import type {
-  ProveDisposition,
-  ProveDispositionKind,
-  ProveDispositionScope,
+import {
+  dispositionKeyOf,
+  type ProveDisposition,
+  type ProveDispositionKind,
+  type ProveDispositionScope,
 } from './prove-rejection-disposition.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
@@ -152,7 +153,7 @@ export function rejectedProveOf(
   workerId: string,
 ): SwarmRejectedProve | null {
   if (outcome.confirmed) return null
-  const { kind, reasonCode, operationKey, scope } = disposition
+  const { kind, reasonCode, scope } = disposition
   switch (kind) {
     case 'confirmed':
       return null
@@ -166,7 +167,7 @@ export function rejectedProveOf(
         oracle: input.oracle,
         disposition: kind,
         reasonCode,
-        operationKey,
+        operationKey: dispositionKeyOf(disposition),
         targetPath: input.targetPath ?? null,
         scope,
       }

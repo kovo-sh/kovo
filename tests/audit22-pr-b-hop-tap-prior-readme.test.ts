@@ -116,10 +116,23 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
     assert.deepEqual(hop, {
       lane: { kind: 'settled', workerId: 'root', roundId: 'prove-r1' },
       ...{ origin: APP, fork: { kind: 'fork', forkId: 'f1' }, method: 'GET' },
-      ...{ wireRoute: '/api/notes/:id', routeTemplate: '/api/notes/:id' },
+      wireRoute: '/api/notes/:id',
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
       redirectLocationTemplate: null,
     })
+  })
+
+  test('a hop names the very template the ledger keys it under', () => {
+    const ledger = ledgerOn(APP)
+    const paths = ['/api/items/7', '/api/users/usr_1a2b3c4d5e6f7a8b', '/api/oauth2callback']
+    const hops = paths.map((path, i) =>
+      tappedHop({ url: `${APP}${path}`, persona: 'alice', status: 200, exchangeId: `x${i}` }),
+    )
+    for (const hop of hops) ledger.recordHop(hop)
+    assert.deepEqual(
+      ledger.coverage().sentRoutes.map(r => r.op),
+      hops.map(h => h.opId),
+    )
   })
 
   test('an unscrubbable route is dropped and counted; host-internal legs are dropped', () => {

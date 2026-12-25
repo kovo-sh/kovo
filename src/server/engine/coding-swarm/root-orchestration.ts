@@ -42,11 +42,7 @@ import {
   type LiveMaxSubWorkers,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
-import type {
-  KovoEngineConfig,
-  ObligationOutcome,
-  TerminalDisposition,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { KovoEngineConfig, TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
@@ -54,7 +50,6 @@ import {
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import { spawnClaimFact, verifierBoardLines, type LeadWireRead } from './board-lead-lifecycle.ts'
-import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
   boardLeadRows,
   isDisposition,
@@ -64,15 +59,18 @@ import {
   writeFinishFacts,
   writeRouteCoverage,
   type FinishFacts,
-  type ForbiddenShare,
-  type OracleClassSplit,
   type RejectClassCount,
-  type ProveRejectFacts,
   type RootFooterFacts,
   type RootFooterSegment,
-  type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
-import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
+import {
+  rootFooterFactsOf,
+  rootHostSummaryOf,
+  type RootFrontierLead,
+  type RootHostSummary,
+  type RootSurface,
+  type RootSurfaceHost,
+} from './root-surface-facts.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
@@ -102,10 +100,9 @@ import type { SourceDirCoverage } from './root-session.ts'
 import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import type { RouteLedgerTally } from './swarm-route-ledger.ts'
-import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
-import type { WorkerMode, WorkerModeCounts } from './worker-mode.ts'
+import type { WorkerMode } from './worker-mode.ts'
 
 // ---- Root orchestration port ----
 
@@ -121,18 +118,12 @@ export interface RootWorkerSpec {
 }
 
 /** Host capabilities behind the Root's control tools (bound by `coordinator-engine.ts` over the worker pool). */
-export interface RootOrchestrationHost {
+export interface RootOrchestrationHost extends RootSurfaceHost {
   /** Start one sub-worker session; a throw releases its attempt slot and propagates (never swallowed). */
   launch(spec: RootWorkerSpec): void
   isRunning(workerId: string): boolean
   /** Abort one running sub-worker's own signal (`stop_requested`), or report why it cannot be stopped. */
   stopWorker(workerId: string, reason: string): RootStopWorkerOutcome
-  /** Running + queued sub-workers. */
-  activeChildren(): number
-  /** The same running sub-workers, by mode. */
-  activeModes(): WorkerModeCounts
-  /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
-  uncollectedReports(): number
   /**
    * Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts; `hostSummary` is read
    * once the wait wakes.
@@ -141,50 +132,11 @@ export interface RootOrchestrationHost {
     waitSec: number | undefined,
     hostSummary: () => RootHostSummary,
   ): Promise<RootWaitDelivery>
-  /** Kernel prove calls the run has made so far (any worker, any verdict). */
-  provesRun(): OracleClassSplit
-  /** Kernel-confirmed findings on the run board so far (Root + sub-workers). */
-  confirmed(): OracleClassSplit
-  /** Prove keys whose latest verdict is still a brokered-send transport failure (`ProveTransportErrorLedger`). */
-  unresolvedTransportErrorProves(): number
   /** Reject codes more than one settled non-dry-run prove ended on, most frequent first (`ProveRejectTally`). */
   repeatedRejectClasses(): readonly RejectClassCount[]
-  /** Settled non-dry-run prove rejects by disposition (`ProveRejectTally.facts`). */
-  proveRejects(): ProveRejectFacts
-  /** The run ledger's brokered sends and their HTTP 403 answers (`status_403` in `hostFacts`). */
-  forbiddenShare(): ForbiddenShare
-  /** Host-attested authenticated personas' brokered sends and HTTP 401 answers (`persona_401`). */
-  authenticatedPersonaSends(): readonly PersonaSendTally[]
-  /** Every configured persona's brokered sends in roster order, `0`s included (`persona_exchanges`). */
-  personaExchanges(): readonly PersonaExchangeCount[]
-  /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
-  openFrontier(): RootOpenFrontier
-  /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
-  sourceModulesProgress(): SourceModulesProgress
-  /** Raw live, sent and discovered route lists and the untouched source directories (`route-coverage.json`). */
-  routeCoverage(): RouteCoverageFacts
-  spendUsd(): number
-  elapsedSec(): number
-  counter(name: string): void
 }
 
 export type { OracleClassSplit } from './root-finish-telemetry.ts'
-
-/** The raw host summary on every `wait_for_workers` result (counts and a path; the lists stay on disk). */
-export interface RootHostSummary {
-  readonly activeChildren: number
-  readonly maxChildren: number
-  /** Board leads neither claimed nor settled. */
-  readonly unassignedLeads: number
-  /** `RouteCoverageFacts.liveRoutes` rows. */
-  readonly liveRoutes: number
-  /** Path the latest `route-coverage.json` spill is read at (`null`: none written yet). */
-  readonly routeCoverageFile: string | null
-  readonly spendUsd: number
-  readonly budgetUsd: number
-  /** Seconds to the run deadline (`null`: no deadline). */
-  readonly secondsLeft: number | null
-}
 
 /** One `wait_for_workers` result: its raw JSON facts text and the new results it delivered into the Root's turn. */
 export interface RootWaitDelivery {
@@ -206,38 +158,6 @@ const NOTHING_UNREAD: UnreadDelivery = { reports: 0, openLeads: 0, toolResults: 
 
 /** `stopWorker` result: the abort was raised now, was already raised earlier, or the worker is not running. */
 export type RootStopWorkerOutcome = 'stop_requested' | 'already_stopping' | 'not_running'
-
-/** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
-export interface RootFrontierLead {
-  /** Ledger obligation key (`coverageObligationKey`). */
-  readonly key: string
-  /** Confirmed obligation key that minted this `variant_sweep` row (`null`: not a post-confirm sweep). */
-  readonly parentKey: string | null
-  readonly method: string
-  readonly pathTemplate: string
-  readonly oracleFamily: string
-  /** Repo-relative handler / entrypoint file (`null` for black-box surfaces). */
-  readonly handlerRef: string | null
-  /** Settled attempts on the obligation (`0`: no prove ever attempted it; a transient error still counts one). */
-  readonly attempts: number
-  /** Ledger outcome (`open` / `transient_error` on the pending frontier). */
-  readonly outcome: ObligationOutcome
-}
-
-/** The open frontier the Root's facts read (every tier, best tier first). */
-export interface RootOpenFrontier {
-  /** Every obligation still owed an attempt, whatever its tier. */
-  readonly tier0Open: readonly RootFrontierLead[]
-}
-
-/** Inspected vs seeded source modules (the white-box untouched-surface fact). */
-export interface SourceModulesProgress {
-  readonly inspected: number
-  readonly total: number
-  /** Directories holding >= 1 inspected module out of every directory holding one (`dirs_touched`). */
-  readonly dirsTouched: number
-  readonly dirsTotal: number
-}
 
 export interface RootOrchestratorOptions {
   /** The engine config: its `deadlineMs` is re-read on every fact (a live, stall-credited read on the live seam). */
@@ -416,10 +336,6 @@ export class RootOrchestrator {
     return this.footerFacts(this.o.board.readDeltaSince(0).events)
   }
 
-  private unassignedLeads(): number {
-    return this.o.board.leads.openRows().length
-  }
-
   /** The run's wire record (before a run plane is bound no round has written a row). */
   private readWire(cursor: number): LeadWireRead {
     const { host } = this.o
@@ -448,47 +364,21 @@ export class RootOrchestrator {
     return { kind: 'continue', notice }
   }
 
-  private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
-    const { host, board } = this.o
+  /** The Root's live surface as its fact projections read it (`root-surface-facts.ts`). */
+  private surface(): RootSurface {
+    const { board, cfg, host } = this.o
     return {
-      budgetUsd: this.o.cfg.budgetUsd,
-      spendUsd: host.spendUsd(),
-      secondsLeft: this.secondsLeft(),
-      activeChildren: host.activeChildren(),
-      activeModes: host.activeModes(),
-      unassignedLeads: this.unassignedLeads(),
+      host,
+      board,
+      budgetUsd: cfg.budgetUsd,
       maxChildren: this.liveMaxChildren().maxChildren,
-      uncollectedReports: host.uncollectedReports(),
-      provesRun: host.provesRun(),
-      confirmed: host.confirmed(),
-      transportErrorUnresolved: host.unresolvedTransportErrorProves(),
-      rejectSplit: host.proveRejects().split,
-      forbidden: host.forbiddenShare(),
-      personaExchanges: host.personaExchanges(),
-      authenticatedSends: host.authenticatedPersonaSends(),
-      surfaceCollapse: targetSurfaceCollapseFact(board, n => host.counter(n)),
-      boardLeads: boardLeadRows(events).length,
-      tier0Open: host.openFrontier().tier0Open.length,
-      sourceModules: host.sourceModulesProgress(),
-      routeLedger: this.routeLedger === null ? null : this.routeLedger(),
-      liveRoutes: host.routeCoverage().liveRoutes.length,
+      secondsLeft: this.secondsLeft(),
       routeCoverageFile: this.routeCoverageFile,
     }
   }
 
-  /** The raw facts a `wait_for_workers` result closes with. */
-  private hostSummary(): RootHostSummary {
-    const { cfg, host } = this.o
-    return {
-      activeChildren: host.activeChildren(),
-      maxChildren: this.liveMaxChildren().maxChildren,
-      unassignedLeads: this.unassignedLeads(),
-      liveRoutes: host.routeCoverage().liveRoutes.length,
-      routeCoverageFile: this.routeCoverageFile,
-      spendUsd: host.spendUsd(),
-      budgetUsd: cfg.budgetUsd,
-      secondsLeft: this.secondsLeft(),
-    }
+  private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
+    return rootFooterFactsOf(this.surface(), events, this.routeLedger?.() ?? null)
   }
 
   private spawn(args: ToolArgs): string {
@@ -571,7 +461,9 @@ export class RootOrchestrator {
     const waitSec = args.waitSec ?? undefined
     if (waitSec !== undefined && (typeof waitSec !== 'number' || !(waitSec > 0)))
       return 'wait_for_workers: waitSec must be a positive number'
-    const delivery = await this.o.host.waitForWorkers(waitSec, () => this.hostSummary())
+    const delivery = await this.o.host.waitForWorkers(waitSec, () =>
+      rootHostSummaryOf(this.surface()),
+    )
     const { reports, openLeads } = this.unread
     this.unread = {
       ...this.unread,

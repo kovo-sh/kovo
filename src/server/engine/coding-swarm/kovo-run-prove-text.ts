@@ -41,10 +41,11 @@ import {
   type TruncationState,
 } from '../../verify/coding-prove/unsat-diagnostic-ir.ts'
 import { renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
-import type {
-  ProveDisposition,
-  ProveDispositionKind,
-  ProveDispositionScope,
+import {
+  dispositionKeyOf,
+  type ProveDisposition,
+  type ProveDispositionKind,
+  type ProveDispositionScope,
 } from './prove-rejection-disposition.ts'
 import {
   renderProveWireTimelineLines,
@@ -371,7 +372,7 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     disposition: d.kind,
     scope: d.scope,
     reasonCode: d.reasonCode,
-    operationKey: d.operationKey,
+    operationKey: dispositionKeyOf(d),
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,
     kernel: d.kind === 'confirmed' ? null : kernelFieldsOf(o.rejectionFacts, s.text),
     timeline,

@@ -25,6 +25,7 @@ import {
   renderProveRun,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
+  dispositionKeyOf,
   proveDispositionOf,
   settledOracleOf,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
@@ -253,13 +254,13 @@ describe('flagless kovo.prove: proof flags and coverage', () => {
       pathTemplate: '/api/orders/:id',
     }
     const d = proveDispositionOf({ oracle: 'universal' }, confirmed)
-    assert.equal(d.operationKey, 'GET /api/orders/:id bola')
+    assert.equal(dispositionKeyOf(d), 'GET /api/orders/:id bola')
     assert.equal(settledOracleOf('universal', { oracle: 'bola' }), 'bola')
     assert.equal(settledOracleOf('universal', { oracle: 'universal' }), 'universal')
     assert.equal(settledOracleOf('cross_tenant_read', { oracle: 'bola' }), 'cross_tenant_read')
     // A rejection names no attested probe: without --op it keys nothing (fail closed).
     assert.equal(
-      proveDispositionOf({ oracle: 'universal' }, { confirmed: false }).operationKey,
+      dispositionKeyOf(proveDispositionOf({ oracle: 'universal' }, { confirmed: false })),
       null,
     )
   })

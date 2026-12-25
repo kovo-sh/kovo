@@ -13,6 +13,7 @@ import type {
   ProofScriptTimelineExchange,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
+  dispositionKeyOf,
   proveDispositionOf,
   settlesOperation,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
@@ -67,7 +68,7 @@ describe('(b) the attested operation beats a named --op', () => {
     for (const opId of ['GET /api/docs/:id', 'exportDoc', 'GET /api/docs/7/export', undefined])
       for (const outcome of [rejected, receipt]) {
         const input = opId === undefined ? { oracle: TENANCY } : { oracle: TENANCY, opId }
-        assert.equal(proveDispositionOf(input, outcome).operationKey, EXPORT, String(opId))
+        assert.equal(dispositionKeyOf(proveDispositionOf(input, outcome)), EXPORT, String(opId))
       }
   })
 
@@ -77,7 +78,7 @@ describe('(b) the attested operation beats a named --op', () => {
       decisive: { probe: { ...probe, probeAnchor: 'none' } },
     } as const
     const d = proveDispositionOf({ oracle: TENANCY, opId: 'GET /api/docs/7' }, unanchored)
-    assert.equal(d.operationKey, `GET /api/docs/:id ${TENANCY}`)
+    assert.equal(dispositionKeyOf(d), `GET /api/docs/:id ${TENANCY}`)
   })
 })
 

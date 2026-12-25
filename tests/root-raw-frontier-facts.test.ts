@@ -25,10 +25,12 @@ import { FINISH_FACTS_FILE } from '../src/server/engine/coding-swarm/root-finish
 import {
   RootOrchestrator,
   type OracleClassSplit,
-  type RootFrontierLead,
   type RootOrchestrationHost,
-  type SourceModulesProgress,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import type {
+  RootFrontierLead,
+  SourceModulesProgress,
+} from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   MinimalSwarmRuntime,

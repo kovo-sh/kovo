@@ -17,9 +17,9 @@ import { coverageObligationKey } from '../src/server/core/coverage/prove-outcome
 import type { CoverageObligationSignature } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   RootOrchestrator,
-  type RootFrontierLead,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import type { RootFrontierLead } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
 const NOW = 1_000_000

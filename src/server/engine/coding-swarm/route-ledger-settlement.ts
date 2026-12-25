@@ -86,12 +86,9 @@ export class RouteLedgerSettlement {
 
   /** One settled prove: records its operation and retires every handed-off anomaly in its scope. */
   settle(d: ProveDisposition): void {
-    if (d.operationKey === null || !settlesOperation(d)) return
-    // `METHOD /template oracle` (`proveDispositionOf`): the template carries no space.
-    const [method, template, ...rest] = d.operationKey.split(' ') as [string, string, ...string[]]
-    const oracle = rest.join(' ')
+    const { operation: op, oracle } = d
+    if (op === null || !settlesOperation(d)) return
     const verdict: SettledVerdict = d.kind === 'confirmed' ? 'confirmed' : 'not_applicable'
-    const op = `${method} ${template}`
     const oracles = this.settledOps.get(op) ?? new Map<string, SettledVerdict>()
     this.settledOps.set(op, oracles)
     // A later confirmation still upgrades the same oracle's `not_applicable`; it is never downgraded.

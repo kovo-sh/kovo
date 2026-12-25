@@ -17,9 +17,9 @@ import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-reje
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
-  type RootHostSummary,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   SwarmRouteLedger,
