@@ -150,7 +150,14 @@ describe('D1–D7 lead pipeline', () => {
       'owner',
       'check',
     ]
-    const out = runKovoBoardCommand(board, 'w9', argv, undefined, new SourceRouteSink(), boardLeadHost())
+    const out = runKovoBoardCommand(
+      board,
+      'w9',
+      argv,
+      undefined,
+      new SourceRouteSink(),
+      boardLeadHost(),
+    )
     assert.equal(out.exitCode, 0, out.text)
     const lines = board.readDeltaSince(0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(lines, ['#1 lead (w9) -> src/api [PATCH /items/:id bola]: no owner check'])
@@ -160,8 +167,9 @@ describe('D1–D7 lead pipeline', () => {
         'w9',
         ['lead', 'a', '--route', 'items', 'x'],
         undefined,
-        new SourceRouteSink(), boardLeadHost(),
-).exitCode,
+        new SourceRouteSink(),
+        boardLeadHost(),
+      ).exitCode,
       2,
     )
   })

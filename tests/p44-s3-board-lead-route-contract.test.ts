@@ -42,7 +42,8 @@ function harness(t: TestContext) {
   const board = new SwarmBoard(() => undefined)
   return {
     board,
-    run: (...argv: string[]) => runKovoBoardCommand(board, 'w1', argv, undefined, sources, boardLeadHost()),
+    run: (...argv: string[]) =>
+      runKovoBoardCommand(board, 'w1', argv, undefined, sources, boardLeadHost()),
     leadRoutes: () =>
       board
         .readDeltaSince(0)

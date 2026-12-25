@@ -39,7 +39,14 @@ describe('kovo-board: standalone - reads piped stdin', () => {
   it('note / fact / lead take stdin for a sole - word; - without stdin is a usage error', () => {
     const b = new SwarmBoard(() => undefined)
     assert.equal(
-      runKovoBoardCommand(b, 'w1', ['note', '-'], 'piped note\n', new SourceRouteSink(), boardLeadHost()).exitCode,
+      runKovoBoardCommand(
+        b,
+        'w1',
+        ['note', '-'],
+        'piped note\n',
+        new SourceRouteSink(),
+        boardLeadHost(),
+      ).exitCode,
       0,
     )
     assert.equal(
@@ -48,16 +55,25 @@ describe('kovo-board: standalone - reads piped stdin', () => {
         'w1',
         ['lead', 'orders', '--route', 'GET /orders', '-'],
         'piped lead',
-        new SourceRouteSink(), boardLeadHost(),
-).exitCode,
+        new SourceRouteSink(),
+        boardLeadHost(),
+      ).exitCode,
       0,
     )
     assert.equal(
-      runKovoBoardCommand(b, 'w1', ['note', '-'], undefined, new SourceRouteSink(), boardLeadHost()).exitCode,
+      runKovoBoardCommand(b, 'w1', ['note', '-'], undefined, new SourceRouteSink(), boardLeadHost())
+        .exitCode,
       2,
     )
     assert.equal(
-      runKovoBoardCommand(b, 'w1', ['note', 'a', '-'], 'ignored', new SourceRouteSink(), boardLeadHost()).exitCode,
+      runKovoBoardCommand(
+        b,
+        'w1',
+        ['note', 'a', '-'],
+        'ignored',
+        new SourceRouteSink(),
+        boardLeadHost(),
+      ).exitCode,
       0,
     )
     assert.deepEqual(b.readDeltaSince(0).events.map(renderSwarmBoardEvent), [

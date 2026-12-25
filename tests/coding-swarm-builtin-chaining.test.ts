@@ -232,14 +232,15 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
       'w1',
       ['list'],
       undefined,
-      new SourceRouteSink(), boardLeadHost(),
-)
+      new SourceRouteSink(),
+      boardLeadHost(),
+    )
     assert.deepEqual(r, { exitCode: 2, text: `usage: ${KOVO_BOARD_USAGE}` })
   })
 
   it('names exactly the verbs the board command accepts, note included', () => {
     const verbs = [...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
-    assert.deepEqual(verbs, ['note', 'fact', 'lead', 'route'])
+    assert.deepEqual(verbs, ['note', 'fact', 'lead', 'leads', 'claim', 'acquit', 'route'])
     const { board } = factBoundBoard()
     for (const argv of [
       ['note', 'a'],
@@ -247,7 +248,8 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
       ['lead', 'orders', '--route', 'GET /orders', 'c'],
     ])
       assert.equal(
-        runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), boardLeadHost()).exitCode,
+        runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), boardLeadHost())
+          .exitCode,
         0,
         argv.join(' '),
       )

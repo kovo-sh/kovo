@@ -22,16 +22,25 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       'w13',
       ['note', 'billing', 'dry_run_ready on refunds'],
       undefined,
-      new SourceRouteSink(), boardLeadHost(),
-)
+      new SourceRouteSink(),
+      boardLeadHost(),
+    )
     assert.equal(withArea.exitCode, 0, withArea.text)
     assert.match(withArea.text, /^posted note #1 /)
     assert.equal(
-      runKovoBoardCommand(b, 'w13', ['note'], 'from stdin\n', new SourceRouteSink(), boardLeadHost()).exitCode,
+      runKovoBoardCommand(
+        b,
+        'w13',
+        ['note'],
+        'from stdin\n',
+        new SourceRouteSink(),
+        boardLeadHost(),
+      ).exitCode,
       0,
     )
     assert.equal(
-      runKovoBoardCommand(b, 'w13', ['note'], undefined, new SourceRouteSink(), boardLeadHost()).exitCode,
+      runKovoBoardCommand(b, 'w13', ['note'], undefined, new SourceRouteSink(), boardLeadHost())
+        .exitCode,
       2,
       'empty note is a usage error',
     )
@@ -49,16 +58,32 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       ['lead', 'orders', '--route', 'GET /orders', 'z'],
     ])
       assert.equal(
-        runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink(), boardLeadHost()).exitCode,
+        runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink(), boardLeadHost())
+          .exitCode,
         0,
         argv.join(' '),
       )
     const verbs = b.readDeltaSince(0).events.map(e => renderSwarmBoardEvent(e).split(' ')[1]!)
     assert.deepEqual(verbs, ['fact', 'note', 'lead'])
-    const usage = runKovoBoardCommand(b, 'w1', ['list'], undefined, new SourceRouteSink(), boardLeadHost())
+    const usage = runKovoBoardCommand(
+      b,
+      'w1',
+      ['list'],
+      undefined,
+      new SourceRouteSink(),
+      boardLeadHost(),
+    )
     assert.equal(usage.exitCode, 2)
     const usageVerbs = [...usage.text.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
-    assert.deepEqual(usageVerbs.sort(), ['acquit', 'claim', 'fact', 'lead', 'leads', 'note', 'route'])
+    assert.deepEqual(usageVerbs.sort(), [
+      'acquit',
+      'claim',
+      'fact',
+      'lead',
+      'leads',
+      'note',
+      'route',
+    ])
     for (const v of verbs) assert.ok(usageVerbs.includes(v), `rendered verb ${v} is accepted`)
   })
 })
