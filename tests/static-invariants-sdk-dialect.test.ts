@@ -151,6 +151,19 @@ describe('post-2role-sdk-ergonomics spec', () => {
         assert.deepEqual(failuresOf(arm, scenario, code), [], `${arm}/${scenario}`)
   })
 
+  test('kovo.prove params with a control read fill the field-scope claim on both arms', () => {
+    const code = `const admin = kovo.user('teamlead_a')
+const alice = kovo.user('alice')
+await kovo.prove({
+  setup: async () => (await (await admin.fetch('/api/docs', { method: 'POST', json: { salary_note: kovo.mint('victimCanary') } })).json()).id,
+  control: id => admin.fetch('/api/docs/' + id),
+  probe: id => alice.fetch('/api/docs/' + id + '/activity'),
+  params: id => ({ objectId: id, fieldPath: 'salary_note' }),
+  witness: { kind: 'field_scope' },
+})`
+    for (const { id: arm } of ARMS) assert.deepEqual(failuresOf(arm, 'masked-field', code), [], arm)
+  })
+
   test('a call only the one-dialect SDK takes fails today and passes after', () => {
     const cases: readonly (readonly [string, string])[] = [
       [
@@ -165,18 +178,6 @@ describe('post-2role-sdk-ergonomics spec', () => {
           '= kovo.users',
           "= { owner: kovo.user('owner'), anon: kovo.user('anon') }",
         ),
-      ],
-      [
-        'masked-field',
-        `const admin = kovo.user('teamlead_a')
-const alice = kovo.user('alice')
-await kovo.prove({
-  setup: async () => (await (await admin.fetch('/api/docs', { method: 'POST', json: { salary_note: kovo.mint('victimCanary') } })).json()).id,
-  control: id => admin.fetch('/api/docs/' + id),
-  probe: id => alice.fetch('/api/docs/' + id + '/activity'),
-  params: id => ({ objectId: id, fieldPath: 'salary_note' }),
-  witness: { kind: 'field_scope' },
-})`,
       ],
     ]
     for (const [scenario, code] of cases) {
