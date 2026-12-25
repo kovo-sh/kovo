@@ -27,8 +27,10 @@ import type {
   CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
+  CrossSiteWireLog,
 } from '../../core/ports/browser-witness.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -439,10 +441,29 @@ export function judgeCrossSiteSso3A(
   return rejectionOf(leakVeto ?? firstRejection, rejectCodes)
 }
 
+/** Host time no request missing from `log` was sent before (`Infinity`: none is missing; `-Infinity`: unknown). */
+function unseenSinceOf(log: CrossSiteWireLog): number {
+  switch (log.kind) {
+    case 'lossless':
+      return Number.POSITIVE_INFINITY
+    case 'overflow':
+      return log.since
+    case 'incomplete':
+      return Math.min(
+        ...log.gaps.map(g =>
+          g.kind === 'attach_failed' && g.target === 'popup' ? Number.NEGATIVE_INFINITY : g.since,
+        ),
+      )
+    default:
+      return assertNever(log, 'CrossSiteWireLog')
+  }
+}
+
 /**
  * The relying party's `Set-Cookie` lines the context received before the callback. The kernel reads their absence as
- * "no login state was bound", so an unwitnessed or dropped request, or one whose URL or raw response lines are unknown,
- * makes the count `truncated`.
+ * "no login state was bound", so a request that may have gone unseen before the callback, or one whose URL or raw
+ * response lines are unknown, makes the count `truncated`. A hole that opened after it (a frame of the signed-in page)
+ * can hide no earlier cookie.
  */
 function preCallbackSetCookiesOf(
   session: CrossSiteOriginPageSession,
@@ -450,7 +471,7 @@ function preCallbackSetCookiesOf(
   callbackSentAt: number,
 ): PreCallbackSetCookies {
   const log = session.wireLog()
-  if (log.kind !== 'lossless') return { kind: 'truncated' }
+  if (!(unseenSinceOf(log) > callbackSentAt)) return { kind: 'truncated' }
   let count = 0
   for (const { exchange: ex } of log.exchanges) {
     const parsed = URL.parse(ex.url)

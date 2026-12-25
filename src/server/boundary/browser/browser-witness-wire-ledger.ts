@@ -231,7 +231,8 @@ export class CdpWireLedger {
   private readonly committed = new Map<string, string>()
   private readonly loading = new Set<string>()
   private readonly bodyReads = new Set<Promise<void>>()
-  private overflowed = false
+  /** Host time the first record past the ceiling was dropped. */
+  private overflowedAt: number | null = null
   private omittedRequests = 0
 
   private readonly browserContextId: string
@@ -245,7 +246,12 @@ export class CdpWireLedger {
   }
 
   omitted(): number {
-    return this.overflowed ? Math.max(this.omittedRequests, 1) : 0
+    return this.overflowedAt === null ? 0 : Math.max(this.omittedRequests, 1)
+  }
+
+  /** The requests past the ceiling and when the first was dropped (`null`: none was). */
+  overflow(): { readonly omitted: number; readonly since: number } | null {
+    return this.overflowedAt === null ? null : { omitted: this.omitted(), since: this.overflowedAt }
   }
 
   originOf(frameId: string | null): string {
@@ -374,7 +380,7 @@ export class CdpWireLedger {
   private full(): boolean {
     const unissued = [...this.chains.values()].filter(c => c.hops.length === 0).length
     if (this.issued.length + unissued < CROSS_SITE_CDP_MAX_RECORDS) return false
-    this.overflowed = true
+    this.overflowedAt ??= crossSiteHostNow()
     return true
   }
 
@@ -486,7 +492,7 @@ export class CdpWireLedger {
     ]
     const doneAt = hop?.done ?? hop?.answeredAt ?? null
     const complete =
-      !this.overflowed &&
+      this.overflowedAt === null &&
       hop !== null &&
       hop.url !== null &&
       hop.method !== null &&
