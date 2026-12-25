@@ -21,8 +21,8 @@
  *     CSRF broker persona carrier, 302 / 303 PRG hop, parallel admin noise) over a strength-3 covering array: the
  *     vulnerable arm confirms 100% and three clean twins reject 0.0% FP on host-attested persona custody.
  *
- *  13. fork === live universe: the seeded mutations of case 12 record the same facts and verdict in a lab fork; a plane the
- *      fork dial does not reroute (WebSocket, browser, login handshake) refuses with zero hops.
+ *  13. fork === live universe: the seeded mutations of case 12 record the same facts and verdict in a lab fork; the
+ *      other planes (WebSocket, browser, login handshake) take the same dial.
  *
  * Synthetic (labelled) inputs the loopback cannot produce: the Playwright sink navigation custody (cases 2-3), the
  * broker persona wire-auth custody overlay (live anonymous egress carries none) and the OOB broker receipts (cases
@@ -895,7 +895,7 @@ describe('case 12: composable metamorphic loopback transforms over persona egres
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Case 13: fork === live universe. The same seeded round (HTTP writes, viewer page loads, Bearer / cookie + CSRF personas)
-// dials the live target, then its lab fork; planes the fork dial does not reroute refuse before any hop.
+// dials the live target, then its lab fork; every other plane takes the same dial.
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('case 13: fork === live universe under seeded mutations', () => {
@@ -998,33 +998,35 @@ describe('case 13: fork === live universe under seeded mutations', () => {
     {
       plane: 'WebSocket (kovo.ws)',
       protocol: 'WebSocket',
-      liveHops: 1,
+      dialed: 'coding_prove.fork.ws_hop_dialed',
       body: "await call('alice', 'audit.list', {})",
     },
     {
       plane: 'browser (kovo.browser.visit)',
       protocol: 'REST JSON',
-      liveHops: 1,
+      dialed: 'coding_prove.fork.browser_auto_forked',
       body: "await kovo.browser.visit('carol', '/comments/1')",
     },
     {
       plane: 'auth handshake (loginAs)',
       protocol: 'REST JSON',
-      liveHops: 1,
+      dialed: 'coding_prove.fork.checked_out',
       body: "await kovo.users.anon.loginAs({ label: 'idp', steps: [{ request: { method: 'POST', url: '/login' } }] })",
     },
   ] as const
-  for (const { plane, protocol, liveHops, body } of PLANES)
-    test(`${plane}: sends live, refuses fork_scope_unsupported in a fork with zero hops`, async t => {
+  for (const { plane, protocol, dialed, body } of PLANES)
+    test(`${plane}: one hop live, the same hop and answer on the round's fork`, async t => {
       const proof = { oracle: 'universal' }
       const liveRun = await universeProve(t, protocolOf(protocol), LIVE_VULNERABLE, proof, body)
-      assert.notEqual((await liveRun.run()).reasonCode, 'fork_scope_unsupported')
-      assert.equal(liveRun.hops(), liveHops, 'the plane is live outside a fork')
+      const liveOut = await liveRun.run()
+      assert.equal(liveRun.hops(), 1)
+      assert.equal(liveRun.counters.get(dialed), undefined, 'a live run dials no fork')
       const forkRun = await universeProve(t, protocolOf(protocol), FORK_VULNERABLE, proof, body)
       const out = await forkRun.run()
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.equal(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
-      assert.equal(forkRun.hops(), 0, 'no hop reached either universe')
+      assert.equal(out.reasonCode, liveOut.reasonCode, JSON.stringify(out))
+      assert.equal(forkRun.hops(), 1)
+      assert.equal(forkRun.counters.get(dialed), 1)
       assert.deepEqual(forkRun.forks, { checkedOut: 1, disposed: 1 })
     })
 })
