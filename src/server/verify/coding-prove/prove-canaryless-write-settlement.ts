@@ -6,7 +6,7 @@
  * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` whose probe carried a
  * `mutationCanary` keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
  * actionable fault; a mint the probe never sent claims no canary write in either mode), as does an owner `victimCanary`
- * whose setup the app refused (non-2xx); one minted into a served
+ * whose setup the app refused (neither a 2xx nor a PRG bounce); one minted into a served
  * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
  *    script tagged `role: 'victimSetup'` (several: the DB row diff, else `unarmed`; a 4xx attempt beside one the app did
@@ -63,14 +63,15 @@ import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-brack
 import { anonControlOf } from './support/cross-tenant-controls.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { sealJudgment, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
 import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
 import { selectOwnerReadbacks } from './support/settlement-probe.ts'
+import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
@@ -104,18 +105,19 @@ export async function settleCanarylessCausalWrite(
       e.actorPersona !== probe.actorPersona &&
       !isBodilessReadMethod(e.method.toUpperCase()),
   )
-  // 4D-08: only a 4xx is a refusal; a 3xx (PRG) or 5xx attempt may have committed, so it still counts as a setup. A round
+  // 4D-08: only a 4xx or a login bounce is a refusal; a PRG or 5xx attempt may have committed, so it still counts. A round
   // whose every attempt was refused keeps them all, so it stays a named setup miss and never anchors on a seeded entity.
-  const unrefused = attempts.filter(e => e.status < 400 || e.status >= 500)
+  const unrefused = attempts.filter(e => !isWireRefusedWrite(e))
   const setups = unrefused.length > 0 ? unrefused : attempts
   const unarmed = (reason: string): CanarylessWriteSettlement =>
     unarmedSettlement(core, state, probe, pathTemplate, reason)
   // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable
-  // fault), and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`).
+  // fault), and so is an owner `victimCanary` whose setup the app neither served nor
+  // answered with a Post-Redirect-Get bounce (the legacy `setup_rejected_non2xx`).
   // A `mutationCanary` the probe never sent claims no canary write, whatever the mode; an
   // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
   const canaryWrite = carriesMutationCanary(state.canaries, probe.usedHandles)
-  const refusedSetup = minted && setups.some(e => !isHttp2xx(e.status))
+  const refusedSetup = minted && setups.some(e => !isWireOk(e) && !isServedOrPrg(e))
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
   // Judged at most ONCE per round (DJ-DBOP G3b): the peer's own-row run is sent once, every later exit relays it.
@@ -168,7 +170,7 @@ export async function settleCanarylessCausalWrite(
     e.seq < probe.seq &&
     e.actorPersona === create.actorPersona &&
     isBodilessReadMethod(e.method.toUpperCase()) &&
-    !isHttp2xx(e.status)
+    !isWireOk(e)
   const reads = selectOwnerReadbacks(
     state.exchanges.filter(e => !refusedRead(e)),
     probe,
@@ -182,15 +184,16 @@ export async function settleCanarylessCausalWrite(
     beforeRead: reads.beforeRead,
     afterRead: reads.afterRead,
   })
+  // Sealed after the brokered owner arms: one reading of the round picks the baseline.
+  const { exchanges } = sealRoundEnvelope(core, state)
   const readback = brokered.afterRead ?? reads.afterRead
   const mint = probeDeltaMint(state.deltaMints.values(), probe)
   const untagged = setup !== undefined && reads.beforeReadBasis !== 'tagged'
   const baseline =
     planted && reads.beforeRead?.exchangeId === create.exchangeId
-      ? ownerReReadOf(state.exchanges, create, create.seq, probe, mint)
+      ? ownerReReadOf(exchanges, create, create.seq, probe, mint)
       : untagged && reads.beforeRead !== undefined
-        ? (ownerReReadOf(state.exchanges, reads.beforeRead, create.seq, probe, mint) ??
-          reads.beforeRead)
+        ? (ownerReReadOf(exchanges, reads.beforeRead, create.seq, probe, mint) ?? reads.beforeRead)
         : reads.beforeRead
   if (reads.beforeRead === undefined || readback === undefined)
     return (await dbRowDiff()) ?? unarmed('owner_readback_missing')

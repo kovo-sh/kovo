@@ -141,6 +141,7 @@ function hostRound(steps: readonly Step[]) {
   } as unknown as ProveHostCore
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1)),
+    canaries: [],
     ...newRoundExecLedgers(),
   } as unknown as RoundState
   state.deltaMints.set(SECRET_MINT.mintId, SECRET_MINT)

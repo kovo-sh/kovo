@@ -180,7 +180,10 @@ describe('blind_exec_sentinel loopback vulnerable vs clean twins (real runtime, 
   })
 
   it('clean twin storing the expression as data rejects (causal_effect_unwitnessed, never refuted)', async () => {
+    const captured = () => rt.counters()['kis.projector.blind_exec_captured'] ?? 0
+    const before = captured()
     const out = await prove('clean')
+    assert.equal(captured() - before, 2, 'both rejected pairs reach the causal KIS codec')
     assertRefuted(out, 'causal_effect_unwitnessed', 'primitive:blind_exec_not_observed')
     assert.notEqual(classifyKernelRejectCode(out.reasonCode ?? ''), 'refuted')
   })
