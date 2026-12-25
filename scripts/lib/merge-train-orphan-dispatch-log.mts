@@ -4,15 +4,26 @@
  * offset. A startup rejection carries the dispatcher's own `[kovo-dispatch] error: <message>` line (the DAG plan,
  * lease and usage guards print it before `DISPATCH_REJECTED`), so the ledgered failure names the root cause, never
  * only the bare reason code. A `pool_unavailable` placement rejection happens after `DAG_START` and has no such line.
+ * `dispatchEnd` types how the exited dispatch ended; `dispatchFault` names the ends that are infra faults (refunded).
  */
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { clipBytes, LINE_MAX_BYTES } from './kovo-dispatch-compact-output.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 
 /** One exited dispatch's rejection: the dispatcher's reason code and its startup `error:` line (null when none). */
-export interface DispatchRejection {
+interface DispatchRejection {
   readonly reason: string
   readonly error: string | null
 }
+
+/** How one exited dispatch ended, read from its own log slice and the branch head. */
+export type DispatchEnd =
+  | ({ readonly kind: 'rejected' } & DispatchRejection)
+  /** Killed before it wrote a byte (e.g. with the daemon's cgroup), and the branch never moved: it did no work. */
+  | { readonly kind: 'died_before_output' }
+  | { readonly kind: 'log_unreadable'; readonly detail: string }
+  /** It ran: its outcome is whatever head it left. */
+  | { readonly kind: 'ran' }
 
 const ERROR_PREFIX = '[kovo-dispatch] error: '
 const DISPATCHER_PREFIX = '[kovo-dispatch] '
@@ -40,10 +51,7 @@ function* dispatchLogLines(logFile: string, logOffset: number): Generator<string
 }
 
 /** Read the dispatcher's structured rejection. DAG plan and pool config guards can also exit before DAG_START. */
-export function dispatchRejection(
-  logFile: string,
-  logOffset: number,
-): DispatchRejection | undefined {
+function dispatchRejection(logFile: string, logOffset: number): DispatchRejection | undefined {
   let started = false
   let error: string | null = null
   let placementRejected = false
@@ -63,11 +71,40 @@ export function dispatchRejection(
   if (!started && error !== null) return { reason: 'pre_run', error }
 }
 
+/** The end of the exited dispatch whose output starts at `logOffset`; `headUnmoved`: the branch is still at the ticket's sha. */
+export function dispatchEnd(
+  logFile: string,
+  logOffset: number,
+  headUnmoved: () => boolean,
+): DispatchEnd {
+  try {
+    const rejection = dispatchRejection(logFile, logOffset)
+    if (rejection) return { kind: 'rejected', ...rejection }
+    const silent = statSync(logFile).size === logOffset
+    return silent && headUnmoved() ? { kind: 'died_before_output' } : { kind: 'ran' }
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    return { kind: 'log_unreadable', detail: `dispatch_log_unreadable: ${why}` }
+  }
+}
+
 /**
- * The ledgered failure reason (`dispatch_rejected:<reason>[ <error line>]`) and its printed `key=value` form: a reason
- * carrying the dispatcher's `error:` text is JSON-quoted, a bare code prints as is.
+ * The infra fault of a dispatch that never did its repair (null: it ran, or its log names no verdict): the ledgered
+ * reason (`dispatch_rejected:<reason>[ <error line>]`, `dispatch_died_before_output`) and its printed `key=value` form. A
+ * reason carrying the dispatcher's `error:` text is JSON-quoted, a bare code prints as is.
  */
-export function rejectionFailure(r: DispatchRejection): { reason: string; printed: string } {
-  const reason = `dispatch_rejected:${r.reason}${r.error === null ? '' : ` ${r.error}`}`
-  return { reason, printed: r.error === null ? reason : JSON.stringify(reason) }
+export function dispatchFault(end: DispatchEnd): { reason: string; printed: string } | null {
+  switch (end.kind) {
+    case 'rejected': {
+      const reason = `dispatch_rejected:${end.reason}${end.error === null ? '' : ` ${end.error}`}`
+      return { reason, printed: end.error === null ? reason : JSON.stringify(reason) }
+    }
+    case 'died_before_output':
+      return { reason: 'dispatch_died_before_output', printed: 'dispatch_died_before_output' }
+    case 'log_unreadable':
+    case 'ran':
+      return null
+    default:
+      return assertNever(end)
+  }
 }

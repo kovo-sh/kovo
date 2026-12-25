@@ -1,9 +1,10 @@
 /**
  * The orphan-repair dispatch seam (merge-train-orphan-sweep.mts): the one-node `--dag` manifest, the kovo-dispatch
- * argv and the detached spawn that records the starting byte of the dispatch's output in the shared stream log.
+ * argv and the detached spawn that records the starting byte of the dispatch's output in the shared stream log. The
+ * dispatch runs in its own `kovo-orphan-repair-` scope (post-merge-review-spawn.mts): a daemon restart never kills it.
  */
 import { spawn } from 'node:child_process'
-import { closeSync, fstatSync, openSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type GeneratedBrief,
@@ -14,12 +15,16 @@ import { BOUNDED_REPAIR_MODEL } from './kovo-dispatch-gate-repair.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { DISPATCH_SCRIPT_NAME } from './merge-train-dispatch-owners.mts'
 import { leaseOriginOf, type LeaseSource } from './merge-train-lease-source.mts'
+import {
+  defaultScopeProbe,
+  type ScopedSpawnSeams,
+  spawnScopedChild,
+} from './post-merge-review-spawn.mts'
 import { withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 /** A spawned repair dispatch: its pid and the stream log offset its output starts at. */
 export interface DispatchObservation {
@@ -94,6 +99,7 @@ export function orphanDispatchArgs(o: {
 }
 
 export interface DispatchLaunch {
+  readonly stream: string
   readonly repo: string
   readonly args: readonly string[]
   /** The dispatch env, bound to the ticket generation it repairs (merge-train-repair-binding.mts). */
@@ -102,29 +108,33 @@ export interface DispatchLaunch {
   readonly say: Say
 }
 
-/** Detached dispatch with the starting byte of its output in the shared stream log. */
-export function spawnDetachedDispatch({
-  repo,
-  args,
-  env,
-  logFile,
-  say,
-}: DispatchLaunch): DispatchObservation | undefined {
-  const fd = openSync(logFile, 'a')
-  try {
-    const logOffset = fstatSync(fd).size
-    const script = join(repo, 'scripts', DISPATCH_SCRIPT_NAME)
-    const child = spawn(process.execPath, [script, ...args], {
-      cwd: repo,
-      env,
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-    // A failed exec surfaces asynchronously as 'error' (pid undefined, already recorded as a failed attempt).
-    child.once('error', err => say(`merge-train: ORPHAN_REPAIR_SPAWN_ERROR ${errText(err)}`))
-    child.unref()
-    return child.pid === undefined ? undefined : { pid: child.pid, logOffset }
-  } finally {
-    closeSync(fd)
+/**
+ * Detached dispatch in its own scope, with the starting byte of its output in the shared stream log. The pid is the
+ * dispatch's own (`systemd-run --scope` execs it in place), so the sweep finds it in the process table. Throws only when
+ * no child exists.
+ */
+export function spawnDetachedDispatch(
+  { stream, repo, args, env, logFile, say }: DispatchLaunch,
+  { spawnChild = spawn, scopeProbe = defaultScopeProbe(env) }: ScopedSpawnSeams = {},
+): DispatchObservation | undefined {
+  const logOffset = existsSync(logFile) ? statSync(logFile).size : 0
+  const script = join(repo, 'scripts', DISPATCH_SCRIPT_NAME)
+  const name = {
+    unitPrefix: 'kovo-orphan-repair',
+    id: stream,
+    unscopedTag: 'merge-train: ORPHAN_REPAIR_UNSCOPED',
   }
+  const r = spawnScopedChild(name, [script, ...args], {
+    cwd: repo,
+    env,
+    output: { kind: 'append', logPath: logFile },
+    detached: true,
+    spawnChild,
+    scopeProbe,
+    say,
+    // A failed exec surfaces asynchronously (pid undefined, already recorded as a failed attempt).
+    onSpawnError: f => say(`merge-train: ORPHAN_REPAIR_SPAWN_ERROR ${f.reason}`),
+  })
+  if (r.kind === 'spawn_failed') throw new Error(r.reason)
+  return r.child.pid === undefined ? undefined : { pid: r.child.pid, logOffset }
 }

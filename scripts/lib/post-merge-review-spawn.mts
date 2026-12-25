@@ -16,12 +16,17 @@
  * awaited scoped child also carries a start witness (`startWitness`): a preload (`--import`
  * post-merge-review-start-marker.mts) writes a marker file once node runs, so a systemd-run exit before node ever
  * started (a refused unit) is told apart from the review child's own exit code and classified as transport.
+ *
+ * `spawnScopedChild` is the same starter for the merge train's other long-lived children (orphan-repair dispatch,
+ * docs fast lane, pool sync): each names its own unit prefix and unscoped line. `systemd-run --scope` execs the command
+ * in place, so the returned child's pid is the command's own pid, scoped or not.
  */
-import type { ChildProcess, spawn } from 'node:child_process'
+import type { ChildProcess, spawn, StdioOptions } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { assertNever } from './merge-infra-verdict.mts'
 import { describeSpawnFailure } from './reviewer-spawn.mts'
 
 export type SystemRun = (
@@ -108,11 +113,27 @@ export type ScopedSpawnResult =
     }
   | ({ readonly kind: 'spawn_failed' } & ReviewSpawnFailure)
 
-export interface ScopedSpawnDeps {
+/** Host seams of a scoped spawn a caller may inject (tests); omitted ones are the real spawn / systemd probe. */
+export interface ScopedSpawnSeams {
+  readonly spawnChild?: typeof spawn
+  readonly scopeProbe?: ScopeProbe
+}
+
+/** Whose child it is: its unit is `<unitPrefix>-<id>-<attempt>`; an unscoped spawn is announced as `<unscopedTag> id=…`. */
+export interface ScopedChildName {
+  readonly unitPrefix: string
+  readonly id: string
+  readonly unscopedTag: string
+}
+
+/** Child stdout + stderr: appended to a log file, or discarded (the child keeps its own log). */
+export type ScopedChildOutput =
+  | { readonly kind: 'append'; readonly logPath: string }
+  | { readonly kind: 'discard' }
+
+interface ScopedSpawnBase {
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
-  /** Child stdout + stderr are appended here. */
-  readonly logPath: string
   /** true: own process group + unref'd (fire-and-forget); false: the caller awaits the child's `close`. */
   readonly detached: boolean
   readonly spawnChild: typeof spawn
@@ -121,43 +142,84 @@ export interface ScopedSpawnDeps {
   /** The child's async `error` event (spawn failed after `spawnChild` returned). */
   readonly onSpawnError: (failure: ReviewSpawnFailure) => void
 }
+export interface ScopedSpawnDeps extends ScopedSpawnBase {
+  /** Child stdout + stderr are appended here. */
+  readonly logPath: string
+}
+export interface ScopedChildDeps extends ScopedSpawnBase {
+  readonly output: ScopedChildOutput
+}
 
 /** Spawn `node <nodeArgs...>` as review child `reviewId` in its own `kovo-pmr-<reviewId>-<attempt>` scope (module doc). */
 export function spawnScopedReviewChild(
   reviewId: string,
   nodeArgs: readonly string[],
-  deps: ScopedSpawnDeps,
+  { logPath, ...deps }: ScopedSpawnDeps,
+): ScopedSpawnResult {
+  const name = {
+    unitPrefix: 'kovo-pmr',
+    id: reviewId,
+    unscopedTag: 'POST_MERGE_REVIEW_UNSCOPED',
+  }
+  return spawnScopedChild(name, nodeArgs, { ...deps, output: { kind: 'append', logPath } })
+}
+
+/** A systemd unit name word: a branch's `/` (and anything else outside the unit alphabet) becomes `_`. */
+const unitWord = (s: string): string => s.replace(/[^\w.-]+/g, '_')
+
+/** The child's stdio, opened for the spawn and closed in the parent right after it. */
+function openOutput(output: ScopedChildOutput): { stdio: StdioOptions; close: () => void } {
+  switch (output.kind) {
+    case 'discard':
+      return { stdio: 'ignore', close: () => {} }
+    case 'append': {
+      mkdirSync(dirname(output.logPath), { recursive: true })
+      const fd = openSync(output.logPath, 'a', 0o600)
+      return { stdio: ['ignore', fd, fd], close: () => closeSync(fd) }
+    }
+    default:
+      return assertNever(output)
+  }
+}
+
+/** Spawn `node <nodeArgs...>` in its own transient scope `<unitPrefix>-<id>-<attempt>` (module doc). */
+export function spawnScopedChild(
+  name: ScopedChildName,
+  nodeArgs: readonly string[],
+  deps: ScopedChildDeps,
 ): ScopedSpawnResult {
   let cmd = process.execPath
   try {
     const suffix = attemptSuffix()
-    const scope = reviewScopePrefix(`kovo-pmr-${reviewId}-${suffix}`, deps.scopeProbe)
+    const scope = reviewScopePrefix(
+      `${name.unitPrefix}-${unitWord(name.id)}-${suffix}`,
+      deps.scopeProbe,
+    )
     // Every unscoped spawn is announced (disabled AND unavailable): that child dies with the caller's cgroup.
     if (scope.kind !== 'scoped')
-      deps.say(
-        `POST_MERGE_REVIEW_UNSCOPED id=${reviewId} kind=${scope.kind} reason=${scope.reason}`,
-      )
+      deps.say(`${name.unscopedTag} id=${name.id} kind=${scope.kind} reason=${scope.reason}`)
     // Armed only for an awaited scoped child: unscoped, the spawned process is node; detached, nobody reads it.
     const marker =
-      scope.kind === 'scoped' && !deps.detached ? `${deps.logPath}.${suffix}.started` : null
+      scope.kind === 'scoped' && !deps.detached && deps.output.kind === 'append'
+        ? `${deps.output.logPath}.${suffix}.started`
+        : null
     const nodeArgv = marker
       ? [process.execPath, '--import', START_MARKER_MODULE, ...nodeArgs]
       : [process.execPath, ...nodeArgs]
     const argv = scope.kind === 'scoped' ? [...scope.argv, ...nodeArgv] : nodeArgv
     const env = marker ? { ...deps.env, [START_MARKER_ENV]: marker } : deps.env
     cmd = argv[0]!
-    mkdirSync(dirname(deps.logPath), { recursive: true })
-    const fd = openSync(deps.logPath, 'a', 0o600)
+    const { stdio, close } = openOutput(deps.output)
     let child: ChildProcess
     try {
       child = deps.spawnChild(cmd, argv.slice(1), {
         cwd: deps.cwd,
         env,
         detached: deps.detached,
-        stdio: ['ignore', fd, fd],
+        stdio,
       })
     } finally {
-      closeSync(fd)
+      close()
     }
     child.on('error', err =>
       deps.onSpawnError({
