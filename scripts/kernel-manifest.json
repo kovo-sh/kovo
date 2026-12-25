@@ -490,6 +490,7 @@
     "src/server/kernel/support/typed-outcome.ts",
     "src/server/kernel/support/unauth-denial-parity.ts",
     "src/server/kernel/support/uniform-span-bits.ts",
+    "src/server/kernel/support/unsettled-write.ts",
     "src/server/kernel/support/v8-family-evidence.ts",
     "src/server/kernel/support/value-custody.ts",
     "src/server/kernel/support/value-provenance.ts",
@@ -7240,6 +7241,18 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/unsettled-write.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
