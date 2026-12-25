@@ -7,8 +7,9 @@
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
-import { forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
+import { cookieValueStrength, forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { BROKER_SESSION_JAR_CUSTODY_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { browserMirrorCookiesOf, parseCookieHeaderPairs } from './broker-jar-cookies.ts'
 import { BrokerRecordingBase } from './broker-recording.ts'
 import {
@@ -116,6 +117,16 @@ interface CsrfBindOpts {
   wasMutating: boolean
   retiredSecrets: NamedSecret[]
   transientSecrets: NamedSecret[]
+}
+
+/**
+ * How late `entry` leaves a full jar (higher = later): session custody the server or app marks structurally (`HttpOnly`,
+ * a rotation of a persona Vault cookie, a double-submit carrier) outlasts every other cookie, which rank by value shape.
+ */
+function cookieRetentionRank(entry: JarCookieEntry, csrfCarriers: ReadonlySet<string>): number {
+  const sessionCustody =
+    entry.httpOnly || entry.vaultValueAtWrite !== undefined || csrfCarriers.has(entry.name)
+  return sessionCustody ? 4 : cookieValueStrength(entry.value)
 }
 
 /** Cookie-jar layer of `RequestBroker`. */
@@ -444,7 +455,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     )
       return
     const url = new URL(origin)
-    const maxCookies = Math.max(1, Math.min(this.options.maxCookiesPerJar ?? 32, 64))
     // Only the pair's own cookies leave the round: rotations of the persona's Vault session cookie (attested at write)
     // and the carrier cookies of the adopted tokens. Every other round-minted cookie stays round-isolated.
     const carriers = new Set(
@@ -455,19 +465,11 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     for (const [key, entry] of round.cookies) {
       if (CLONED_COOKIES.has(entry) || !storedCookieHostAdmits(entry, url)) continue
       if (entry.vaultValueAtWrite === undefined && !carriers.has(entry.name)) continue
+      this.makeJarCookieRoom(base, key, bindOpts)
       const label = `jar:${base.session}:${entry.name}`
       if (!this.bindJarSecretSlot(base, `cookie:${key}`, label, entry.value, bindOpts)) continue
-      const writes: JarCookieWrite[] = []
-      if (!base.cookies.has(key))
-        for (const oldest of [...base.cookies.keys()].slice(
-          0,
-          Math.max(0, base.cookies.size - maxCookies + 1),
-        )) {
-          this.releaseJarSecretSlot(base, `cookie:${oldest}`, bindOpts.retiredSecrets)
-          writes.push({ kind: 'delete', key: oldest })
-        }
-      writes.push({ kind: 'set', key, entry: { ...entry } })
-      writeJarCookies(this.lineageRegistry, base, writes, 'bump')
+      const write = { kind: 'set', key, entry: { ...entry } } as const
+      writeJarCookies(this.lineageRegistry, base, [write], 'bump')
     }
     const handle = workerCsrfHandle(base, round.assignmentId)
     tokens.sort(([, a], [, b]) => (a.generation ?? 0) - (b.generation ?? 0))
@@ -524,6 +526,68 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     }
   }
 
+  private maxEntriesPerJar(): number {
+    return this.options.maxCookiesPerJar ?? BROKER_SESSION_JAR_CUSTODY_BUDGETS.maxEntriesPerJar
+  }
+
+  /**
+   * Make room for a write of cookie `key` into `jar` (a no-op when the jar already holds it): expired cookies leave
+   * first, then, only past the ceiling, live ones by `cookieRetentionRank` (oldest write first within a rank).
+   */
+  protected makeJarCookieRoom(jar: SessionJar, key: string, bindOpts: CsrfBindOpts): void {
+    if (jar.cookies.has(key)) return
+    const drop = (entries: readonly JarCookieEntry[]): void => {
+      for (const c of entries)
+        this.releaseJarSecretSlot(jar, `cookie:${c.key}`, bindOpts.retiredSecrets)
+      const writes = entries.map(c => ({ kind: 'delete' as const, key: c.key }))
+      writeJarCookies(this.lineageRegistry, jar, writes, 'bump')
+    }
+    const now = Date.now()
+    const expired = [...jar.cookies.values()].filter(
+      c => c.expiresAt !== undefined && c.expiresAt <= now,
+    )
+    drop(expired)
+    const overflow = jar.cookies.size - this.maxEntriesPerJar() + 1
+    if (overflow <= 0) return
+    const carriers = new Set([...jar.browserEchoedCsrfValues.keys()].map(k => k.split('\0')[1] ?? ''))
+    for (const [, tokens] of csrfMapsOf(jar))
+      for (const t of tokens.values())
+        if (t.sourceKind === 'cookie' && t.detectedName) carriers.add(t.detectedName)
+    const evicted = [...jar.cookies.values()]
+      .map(entry => ({ entry, rank: cookieRetentionRank(entry, carriers) }))
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, overflow)
+      .map(v => v.entry)
+    drop(evicted)
+    this.emitCustodyEvicted(jar, bindOpts.storage, {
+      ...{ custody: 'cookie', evicted: evicted.length, expiredPruned: expired.length },
+      names: evicted.map(c => c.name),
+      httpOnlyEvicted: evicted.filter(c => c.httpOnly).length,
+    })
+  }
+
+  /** `broker.session_jar.custody_evicted`: live custody left a full jar (names only; never alters the exchange). */
+  private emitCustodyEvicted(
+    jar: SessionJar,
+    storage: SecondOrderStore | undefined,
+    detail: { readonly custody: 'cookie' | 'csrf'; readonly evicted: number } & Record<
+      string,
+      unknown
+    >,
+  ): void {
+    const { runId, assignmentId, role, session } = jar
+    try {
+      ;(storage ?? this.options.storage)?.event(
+        runId === 'default' ? null : runId,
+        'broker.session_jar.custody_evicted',
+        'A session jar reached its custody ceiling and evicted live entries.',
+        { runId, assignmentId, role, session, ceiling: this.maxEntriesPerJar(), ...detail },
+      )
+    } catch {
+      /* telemetry is best-effort and must never alter the exchange */
+    }
+  }
+
   /**
    * Generation-stamped CSRF jar write: the header-carrier token lands in `mapKey`'s header custody; a body harvest's
    * hidden `<input>` (`formField`) lands separately in the form-field custody of the same key, so a later `<meta>`
@@ -547,7 +611,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   }
 
   /**
-   * Single generation-stamped CSRF slot write (LRU-evicting): redaction-bind the decoded token (and its raw form when
+   * Single generation-stamped CSRF slot write (LRU-evicting, with telemetry): redaction-bind the decoded token (and its raw form when
    * it differs) BEFORE storing it, so a redaction-cap overflow fails closed and never leaves an unredacted jar token.
    * Per-form action slots and page-level (header / form-field) slots evict only within their own class, so a page of many
    * forms never pushes out the header token.
@@ -559,17 +623,21 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     bindOpts: CsrfBindOpts,
     rawValue: string,
   ): StoredCsrfToken | null {
-    const maxTokens = Math.max(1, Math.min(this.options.maxCookiesPerJar ?? 32, 64))
     if (!jar.csrfTokens.delete(mapKey)) {
       // re-inserting an existing key refreshes its LRU slot; otherwise evict the oldest of the key's own class
       const formAction = isFormActionCsrfKey(mapKey)
       const peers = [...jar.csrfTokens.keys()].filter(k => isFormActionCsrfKey(k) === formAction)
-      for (const oldest of peers.slice(0, Math.max(0, peers.length - maxTokens + 1))) {
+      const evictions = peers.slice(0, Math.max(0, peers.length - this.maxEntriesPerJar() + 1))
+      for (const oldest of evictions) {
         const evicted = csrfSlotKey(jar.csrfWorker, oldest)
         this.releaseJarSecretSlot(jar, `csrf:${evicted}`, bindOpts.retiredSecrets)
         this.releaseJarSecretSlot(jar, `csrf_raw:${evicted}`, bindOpts.retiredSecrets)
         jar.csrfTokens.delete(oldest)
       }
+      if (evictions.length > 0)
+        this.emitCustodyEvicted(jar, bindOpts.storage, {
+          ...{ custody: 'csrf', evicted: evictions.length, formAction },
+        })
     }
     const label = (value: string) =>
       brokerCsrfSecretLabel(jar.session, token.detectedName ?? 'token', value)

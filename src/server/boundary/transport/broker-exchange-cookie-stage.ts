@@ -31,7 +31,6 @@ import type { BrowserRequestInitiator, RawHttpResponse } from './broker-types.ts
 import {
   allSetCookiesToleratedForJar,
   bumpJarIncarnation,
-  type JarCookieWrite,
   type PrincipalLineageRegistry,
   writeJarCookies,
 } from './broker-jar-incarnation.ts'
@@ -51,7 +50,6 @@ export type JarCsrfWrite = Omit<StoredCsrfToken, 'updatedAt' | 'generation' | 'p
 
 /** The broker jar layer's secret-slot + CSRF-slot writers this stage drives (all required). */
 export interface JarCaptureHost {
-  readonly maxCookiesPerJar: number
   /** DJ-RCP S2: the incarnation registry every captured `Set-Cookie` write re-stamps the jar from. */
   readonly lineage: PrincipalLineageRegistry
   readonly decodeToken: (raw: string) => string
@@ -63,6 +61,8 @@ export interface JarCaptureHost {
     value: string,
     opts: JarCaptureOpts,
   ) => boolean
+  /** Prune expired cookies, then evict past the jar ceiling (with telemetry), before a write of cookie `key`. */
+  readonly makeCookieRoom: (jar: SessionJar, key: string, opts: JarCaptureOpts) => void
   readonly writeCsrf: (
     jar: SessionJar,
     mapKey: string,
@@ -109,7 +109,6 @@ export function captureJarCookiesAndCsrf(
     url: url.href,
     responseSetCookieHeaderTruncated: response.setCookieLineTruncated === true,
   })
-  const maxCookies = Math.max(1, Math.min(host.maxCookiesPerJar, 64))
   const csrfMapKey = csrfMapKeyOf(url)
   for (const item of parseSetCookieHeaderEntries(response.headers, url)) {
     const cookieSlot = `cookie:${item.entry.key}`
@@ -119,14 +118,7 @@ export function captureJarCookiesAndCsrf(
       continue
     }
     const existing = jar.cookies.get(item.entry.key)
-    if (!existing && jar.cookies.size >= maxCookies) {
-      const evicted: JarCookieWrite[] = []
-      for (const oldest of [...jar.cookies.keys()].slice(0, jar.cookies.size - maxCookies + 1)) {
-        host.releaseSlot(jar, `cookie:${oldest}`, opts.retiredSecrets)
-        evicted.push({ kind: 'delete', key: oldest })
-      }
-      writeJarCookies(host.lineage, jar, evicted, 'bump')
-    }
+    host.makeCookieRoom(jar, item.entry.key, opts)
     // Register/replace secret BEFORE persisting cookie so a redaction-cap overflow fails closed.
     const label = `jar:${jar.session}:${item.entry.name}`
     if (!host.bindSlot(jar, cookieSlot, label, item.entry.value, opts)) continue

@@ -163,12 +163,12 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   /** The jar layer's slot writers the cookie / CSRF capture stage drives (`broker-exchange-cookie-stage.ts`). */
   protected jarCaptureHost(): JarCaptureHost {
     return {
-      maxCookiesPerJar: this.options.maxCookiesPerJar ?? 32,
       lineage: this.lineageRegistry,
       decodeToken: raw => this.decodeCsrfToken(raw),
       releaseSlot: (jar, slot, retired) => this.releaseJarSecretSlot(jar, slot, retired),
       bindSlot: (jar, slot, label, value, opts) =>
         this.bindJarSecretSlot(jar, slot, label, value, opts),
+      makeCookieRoom: (jar, key, opts) => this.makeJarCookieRoom(jar, key, opts),
       writeCsrf: (jar, mapKey, token, opts, raw) =>
         this.writeJarCsrfToken(jar, mapKey, token, opts, raw),
     }
