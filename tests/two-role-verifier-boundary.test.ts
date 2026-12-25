@@ -59,6 +59,7 @@ import {
   type Universe,
 } from './helpers/two-role-verifier-fixture.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
+import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
@@ -159,7 +160,7 @@ function intakeOf(
     operationKey: canonicalLeadOperationKey(probe?.method ?? '', probe?.path ?? ''),
     rejectCode: sealed?.snapshot.reasonCode,
     kisSnapshotId: sealed?.id,
-  } as StoredVerificationLead
+  } as Partial<StoredVerificationLead> as StoredVerificationLead
   return selectUnifiedReviewCandidates(
     {
       leads: sealed === null ? [] : [lead],
@@ -605,10 +606,12 @@ describe('(f) one fork never pollutes another (CE7)', () => {
     { method: 'POST', url: '${INVOICE}/transfer', json: { tenant: 'tenant-b' } });`
   /** The app's own log of one universe as authority rows. */
   const rowsOfUniverse = ({ origin, forkId, hops }: CheckedOutFork) =>
-    hops.map(h => ({
-      ...{ origin, forkId, method: h.method, pathAndQuery: h.path, status: h.status },
-      personaHandle: h.actor === 'anonymous' ? null : h.actor,
-    }))
+    wireSummariesOf(
+      hops.map(h => ({
+        ...{ origin, forkId, method: h.method, pathAndQuery: h.path, status: h.status },
+        personaHandle: h.actor === 'anonymous' ? null : h.actor,
+      })),
+    )
 
   it('concurrent forks hold separate state, and neither writes the live target', async t => {
     const fx = await startTwoRoleFixture(t, 'clean')

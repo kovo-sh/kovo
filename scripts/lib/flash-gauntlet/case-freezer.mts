@@ -26,12 +26,12 @@ import {
   scanTextForFixtureContamination,
 } from '../../check-fixture-contamination.ts'
 import { resolveKovoTmpDir } from '../kovo-tmpdir.mjs'
+import { libSpecifierFrom } from './freeze-paths.mts'
 import { assertNever, type GauntletGateVerdict } from './gate.mts'
 import { DEFAULT_CASES_DIR, runGauntlet } from './runner.mts'
 import type { GauntletCaseKind, GauntletPrincipalSpec, GauntletProvenance } from './types.mts'
 
-const LIB_DIR = dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = resolve(LIB_DIR, '..', '..', '..')
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const OSS_LEAK_SCRIPT = join(REPO_ROOT, 'scripts', 'check-no-oss-vuln-leaks.mts')
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -132,6 +132,12 @@ const methodOf = (op: Operation): string =>
   op.kind === 'read' ? 'GET' : op.kind === 'delete' ? 'DELETE' : op.method
 const heldStatus = (r: Rejection): number => (r.kind === 'deny' ? r.status : 200)
 
+/** SQLite reserves `sqlite_*`, and the shared substrate (`sqlite-fixture.mts`) already owns `principals`. */
+function tableOf(noun: string): string {
+  const name = noun.replaceAll('-', '_')
+  return name === 'principals' || name.startsWith('sqlite_') ? `app_${name}` : name
+}
+
 function routeShape(path: string): RouteShape | string {
   const m = ROUTE_RE.exec(path)
   if (m === null) return `route ${path} must be /<collection>/:<param>[/<action>]`
@@ -146,7 +152,7 @@ function routeShape(path: string): RouteShape | string {
     param,
     suffix,
     noun,
-    table: noun.replaceAll('-', '_'),
+    table: tableOf(noun),
   }
 }
 
@@ -531,12 +537,6 @@ ${probeBody(spec)}
 `
 }
 
-/** POSIX import specifier from `fromDir` to this library dir (`..` for the shipped cases dir). */
-function libSpecifierFrom(fromDir: string): string {
-  const rel = relative(fromDir, LIB_DIR).split(sep).join('/')
-  return rel === '' ? '.' : rel.startsWith('.') ? rel : `./${rel}`
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // hygiene + smoke self-certification
 // ---------------------------------------------------------------------------------------------------------------
@@ -625,7 +625,7 @@ async function smokeOf(spec: FreezeSpec): Promise<SmokeVerdict> {
         dataDir: staging,
         outDir: null,
         inspectMisses: 'zero_confirmed',
-        topologies: ['solo'],
+        topologies: [{ kind: 'solo' }],
       },
       () => staging,
     )

@@ -7,11 +7,12 @@
  * on a scratch root holding only the frozen case, does not pass having scanned exactly that one file.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { resolveKovoTmpDir } from '../kovo-tmpdir.mjs'
 import { freezeCase } from './case-freezer.mts'
+import { realDirOf } from './freeze-paths.mts'
 
 export interface AutoFreezeRequest {
   readonly repoRoot: string
@@ -31,9 +32,7 @@ export type AutoFreezeOutcome =
 
 /** The Kovo checkout (main, a worktree or another clone) holding `dir`, symlinks resolved; `null` when none does. */
 function checkoutHolding(dir: string): string | null {
-  let at = resolve(dir)
-  while (!existsSync(at)) at = dirname(at)
-  for (at = realpathSync(at); ; at = dirname(at)) {
+  for (let at = realDirOf(dir); ; at = dirname(at)) {
     if (existsSync(join(at, 'scripts', 'flash-gauntlet.mts'))) return at
     if (at === dirname(at)) return null
   }

@@ -8,7 +8,8 @@
  *   probe's own operation; a cited exchange of any other operation is left out, since a sibling refusal reaches the
  *   case file only through the run's denial index, with its object relation), with each body resolved through the one
  *   hash-verified sealed-body resolver. A body that cannot be verified rides as its clipped preview under the broker cut mark (the thin wire then shows no disclosure). No model claim, label or prior
- *   judgment enters the capsule (raw wire facts only); the thin wire (`thinWireEffectOf`) decides whether it
+ *   judgment enters the capsule (raw wire facts only, with the recorded request body and the earlier same-universe writes
+ *   that touch the probe, `run-wire-rows.ts`); the thin wire (`thinWireEffectOf`) decides whether it
  *   can reach the attorney at all.
  * No kernel judged an `explore_unproved` read, so its capsule carries the run's own host-attested pollution as its reason
  * code (`underRunPollution`): a sealed attempt carrying a grant / role change that is not provably sent after the cited
@@ -19,17 +20,22 @@
  * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays an internal investigation lead.
  */
 import { assertNever } from '../../shared/run-status.ts'
-import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
-import { tryParseJson } from '../verify/coding-prove/support/json-leaves.ts'
+import {
+  hydrateWireFact,
+  priorRunGrantsOf,
+  sealedAuthorityTaintsOf,
+  streamRunWireSummaries,
+  type PriorRunGrants,
+  type RunWireSummary,
+} from '../verify/leads/run-wire-rows.ts'
 import { alternateWitnessIdsOf } from '../verify/policy-corroboration/attorney-runner.ts'
 import {
   authorityFlipReader,
   authorityTaintReaches,
   RUN_CAPSULE_UNREADABLE,
-  sealedAuthorityTaintOf,
   statePollutionOf,
   withAuthorityFlip,
   type AuthorityFlipReach,
@@ -48,12 +54,15 @@ import {
 import type { RunSession } from './run-session.ts'
 
 type SessionStorage = RunSession['graph']['storage']
-type StoredExchange = ReturnType<SessionStorage['getExchange']>
 
 /** The store reads the source needs (the run session's storage satisfies it). */
 export type LeadSnapshotStore = Pick<
   SessionStorage,
-  'listKernelInputSnapshots' | 'createKisExchangeReader' | 'getExchange' | 'findingsRepo'
+  | 'listKernelInputSnapshots'
+  | 'createKisExchangeReader'
+  | 'getExchange'
+  | 'readBlob'
+  | 'findingsRepo'
 >
 
 /** The pass's lead -> sealed snapshot source; `dispose` releases its exchange reader once the pass ends. */
@@ -74,60 +83,40 @@ export interface LeadSnapshotSourceInput {
 
 const EXPLORE_UNPROVED = 'explore_unproved'
 
-/** One stored broker row as a kernel-shaped wire fact (raw host facts only; unverifiable body => cut-marked). */
-function factOfExchange(x: StoredExchange): KisFact | null {
-  if (!URL.canParse(x.pathAndQuery, x.origin)) return null
-  const url = new URL(x.pathAndQuery, x.origin)
-  const query = Object.fromEntries(url.searchParams)
-  const sealed = x.sealedBody
-  const complete = sealed.kind === 'complete'
-  const body = sealed.kind === 'complete' ? sealed.text : sealed.preview.clippedText
-  const json = complete ? tryParseJson(body) : undefined
-  const handle = x.personaHandle === null || x.personaHandle === '' ? null : x.personaHandle
-  return {
-    exchangeId: x.id,
-    seq: null,
-    origin: x.origin,
-    method: x.method.toUpperCase(),
-    path: url.pathname,
-    ...(Object.keys(query).length > 0 ? { query } : {}),
-    requestHeaders: x.reqHeaders,
-    status: x.status,
-    responseHeaders: complete ? x.respHeaders : { ...x.respHeaders, [BROKER_CUT_MARK_HEADER]: '1' },
-    ...(body === '' ? {} : { responseBody: body }),
-    // A bracketed JSON body rides decoded too, so leaf projection reads its JSON leaves (`{}` / `[]` project none).
-    ...(json === undefined ? {} : { responseJson: json }),
-    actorPersona: handle,
-    actorTenant: null,
-    isAnonymous: handle === null,
-  }
-}
+/** The explore capsule under the run's own host-attested pollution code. */
+const underCode = (explore: KernelInputSnapshotV1, reasonCode: string): KernelInputSnapshotV1 => ({
+  ...explore,
+  reasonCode,
+  verdict: { ...explore.verdict, reasonCode },
+})
 
 /**
  * The in-memory capsule of an `explore_unproved` lead: the served probe (`exchangeIds[0]`) plus every cited refusal
  * of the probe's own operation as a `controls` fact. Its `opId` is the protocol operation the intake keyed the lead by (a
- * label only: no retained request body is read as evidence). `null` when any cited exchange is missing or unparsable (fail closed).
+ * label only). The earlier writes that touch its probe ride as `claims.priorRunGrants`, attached after the run's pollution
+ * settled over the cited reads alone. `null` when any cited exchange is missing or unreadable (fail closed).
  */
 function exploreUnprovedSnapshotOf(
   lead: StoredVerificationLead,
-  readExchange: (id: string) => StoredExchange | null,
+  readExchange: (id: string) => KisFact | null,
   personaOf: (handle: string) => KisPersona,
   underRunPollution: (explore: KernelInputSnapshotV1) => KernelInputSnapshotV1,
+  grantsBefore: (explore: KernelInputSnapshotV1) => PriorRunGrants,
 ): KernelInputSnapshotV1 | null {
   const [probeId, ...witnessIds] = lead.exchangeIds
   if (probeId === undefined) return null
   const opId = splitOperationSuffix(lead.operationKey).opId || null
   const facts: KisFact[] = []
   for (const id of [probeId, ...witnessIds]) {
-    const row = readExchange(id)
-    const fact = row === null ? null : factOfExchange(row)
+    const fact = readExchange(id)
     if (fact === null) return null
     if (facts.length === 0 || isSameOperation(fact, facts[0]!, opId)) facts.push(fact)
   }
-  const handles = [
-    ...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona]))),
-  ]
-  return underRunPollution({
+  const personasOf = (sent: readonly KisFact[]): KisPersona[] =>
+    [...new Set(sent.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona])))].map(
+      personaOf,
+    )
+  const explore = underRunPollution({
     schemaVersion: 1,
     oracle: EXPLORE_UNPROVED,
     opId,
@@ -135,7 +124,7 @@ function exploreUnprovedSnapshotOf(
     reasonCode: null,
     failedStage: null,
     facts,
-    personas: handles.map(personaOf),
+    personas: personasOf(facts),
     claims: {
       probe: probeId,
       anchor: null,
@@ -152,6 +141,18 @@ function exploreUnprovedSnapshotOf(
       reason: 'explore_unproved: no prove round sealed this operation',
     },
   })
+  const prior = grantsBefore(explore)
+  if (prior.kind === 'unreadable')
+    return explore.reasonCode === null ? underCode(explore, RUN_CAPSULE_UNREADABLE) : explore
+  if (prior.facts.length === 0) return explore
+  // The served probe stays the capsule's first fact, as a lead cites it.
+  const all = [...explore.facts, ...prior.facts]
+  return {
+    ...explore,
+    facts: all,
+    personas: personasOf(all),
+    claims: { ...explore.claims, priorRunGrants: prior.facts.map(f => f.exchangeId) },
+  }
 }
 
 /**
@@ -171,27 +172,20 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     const p = input.personas.get(handle)
     return { handle, role: p?.privilege ?? null, tenantRef: p?.tenantRef ?? null }
   }
-  // The run's recorded exchange ids, read once on first explore use: an uncited / absent id resolves `null` (the lead
-  // stays Tier 3), while a genuine store fault from `getExchange` still propagates (the pass settles `failed`).
-  let recorded: ReadonlySet<string> | null = null
+  // The run's recorded exchanges, decoded once on first use: an uncited / absent id resolves `null` (the lead stays
+  // Tier 3), while a genuine store fault from `getExchange` still propagates (the pass settles `failed`).
+  let summaries: readonly RunWireSummary[] | null = null
+  const wireRows = (): readonly RunWireSummary[] =>
+    (summaries ??= [...streamRunWireSummaries(storage, runId)])
   // The run's authority flips (every lead) and its sealed attempts' own authority taints (explore leads), each read once.
   let flipsReaching: ((facts: readonly KisFact[]) => AuthorityFlipReach) | null = null
   const forkScoped = new Set<string>()
   let sealedTaints: readonly SealedAuthorityTaint[] | null = null
-  const readSealedTaints = (): SealedAuthorityTaint[] =>
-    storage.listKernelInputSnapshots(runId).flatMap(row => {
-      reader ??= storage.createKisExchangeReader(runId)
-      const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
-      const taint: SealedAuthorityTaint | null = read.ok
-        ? sealedAuthorityTaintOf(read.snapshot)
-        : { kind: 'run_wide', code: RUN_CAPSULE_UNREADABLE }
-      return taint === null ? [] : [taint]
-    })
   const underFlips = (
     snapshot: KernelInputSnapshotV1,
     facts: readonly KisFact[],
   ): KernelInputSnapshotV1 => {
-    flipsReaching ??= authorityFlipReader(storage.findingsRepo.listRunBrokerOriginRows(runId))
+    flipsReaching ??= authorityFlipReader(wireRows())
     const reach = flipsReaching(facts)
     switch (reach.kind) {
       case 'flipped':
@@ -206,11 +200,10 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     }
   }
   const underRunPollution = (explore: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
-    sealedTaints ??= readSealedTaints()
+    sealedTaints ??= sealedAuthorityTaintsOf(storage, runId)
     const taint = sealedTaints.find(t => authorityTaintReaches(t, explore))
     if (taint === undefined) return underFlips(explore, explore.facts)
-    const reasonCode = taint.code
-    return { ...explore, reasonCode, verdict: { ...explore.verdict, reasonCode } }
+    return underCode(explore, taint.code)
   }
   /** The sealed capsule, its reason code replaced by the run flip that reaches its probe or a credited peer denial. */
   const scanned = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
@@ -218,10 +211,10 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     if (probe === undefined || statePollutionOf(snapshot) !== null) return snapshot
     return underFlips(snapshot, [probe, ...restrictingPeerDenials(snapshot, probe)])
   }
-  const readExchange = (id: string): StoredExchange | null => {
-    recorded ??= new Set(storage.findingsRepo.listRunBrokerOriginRows(runId).map(r => r.id))
-    return recorded.has(id) ? storage.getExchange(runId, id) : null
-  }
+  const readExchange = (id: string): KisFact | null =>
+    wireRows().some(r => r.id === id) ? hydrateWireFact(storage, runId, id) : null
+  const grantsBefore = (explore: KernelInputSnapshotV1): PriorRunGrants =>
+    priorRunGrantsOf(storage, runId, wireRows(), explore)
   const sealedSnapshotOf = (kisSnapshotId: string): KernelInputSnapshotV1 | null => {
     json ??= new Map(
       storage
@@ -239,14 +232,14 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     snapshotOf: lead => {
       if (lead.kisSnapshotId !== null) return sealedSnapshotOf(lead.kisSnapshotId)
       return lead.admitClass === EXPLORE_UNPROVED
-        ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, underRunPollution)
+        ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, underRunPollution, grantsBefore)
         : null
     },
     forkScoped: () => forkScoped.size,
     dispose: () => {
       reader?.dispose()
       json = null
-      recorded = null
+      summaries = null
       flipsReaching = null
       sealedTaints = null
     },
