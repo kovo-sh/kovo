@@ -136,7 +136,9 @@ const upgradeOf = (authority: string): string =>
 
 describe('a loopback proxy that dials a lab fork', () => {
   test('requests and sockets of two forks reach their own fork; the live target gets no connection', async t => {
-    const [live, one, two] = await Promise.all(['live', 'fork-1', 'fork-2'].map(n => startCopy(t, n)))
+    const [live, one, two] = await Promise.all(
+      ['live', 'fork-1', 'fork-2'].map(n => startCopy(t, n)),
+    )
     assert.ok(live && one && two)
     const authority = `127.0.0.1:${live.port}`
     await Promise.all(
@@ -148,10 +150,7 @@ describe('a loopback proxy that dials a lab fork', () => {
         assert.match(got, /101 Switching Protocols/)
         assert.ok(got.endsWith(fork.name))
         // The judge and the fork both see the canonical target, never the forwarder.
-        assert.deepEqual(judged, [
-          `request ${live.origin}/a?b=1`,
-          `ws_upgrade ${live.origin}/ws`,
-        ])
+        assert.deepEqual(judged, [`request ${live.origin}/a?b=1`, `ws_upgrade ${live.origin}/ws`])
         assert.deepEqual(fork.seen, [
           { line: 'GET /a?b=1', host: authority },
           { line: 'UPGRADE /ws', host: authority },
@@ -186,7 +185,10 @@ describe('a loopback proxy that dials a lab fork', () => {
     const { proxy } = await openProxy(t, live.origin, { targetDial, allowOrigin: () => false })
     const authority = `127.0.0.1:${live.port}`
     assert.match(await get(proxy, `${live.origin}/`), /^403 /)
-    assert.match(await throughTunnel(t, proxy, authority, upgradeOf(authority), '101'), /^HTTP\/1\.1 403 /)
+    assert.match(
+      await throughTunnel(t, proxy, authority, upgradeOf(authority), '101'),
+      /^HTTP\/1\.1 403 /,
+    )
     assert.deepEqual([live.connections(), fork.connections()], [0, 0])
   })
 
@@ -200,9 +202,15 @@ describe('a loopback proxy that dials a lab fork', () => {
       // Everything else the policy could refuse is open, so the dial alone decides.
       ...{ allowOrigin: () => true, allowLocalLabOrigin: () => true, allowConnectPort: () => true },
       virtualUpstreams: new Map([
-        ['http://kovo-xs-a.invalid:80', { host: '127.0.0.1', port: host.port, allowConnect: false }],
+        [
+          'http://kovo-xs-a.invalid:80',
+          { host: '127.0.0.1', port: host.port, allowConnect: false },
+        ],
         // An entry on the served origin never shadows the fork.
-        [`http://127.0.0.1:${live.port}`, { host: '127.0.0.1', port: other.port, allowConnect: false }],
+        [
+          `http://127.0.0.1:${live.port}`,
+          { host: '127.0.0.1', port: other.port, allowConnect: false },
+        ],
       ]),
     })
     assert.equal(await get(proxy, 'http://kovo-xs-a.invalid/'), 'host')

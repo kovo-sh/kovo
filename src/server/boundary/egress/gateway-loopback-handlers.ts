@@ -586,10 +586,7 @@ export async function handleLoopbackConnect(
     const httpsOk = checkScope(candidateOrigin)
     const httpAltOk = (allowLocalLab || plaintextLoopbackGranted) && checkScope(httpAltOrigin)
     if (!httpsOk && !httpAltOk)
-      return deny(
-        'scope_denied',
-        `CONNECT origin "${candidateOrigin}" is denied by ScopePolicy.`,
-      )
+      return deny('scope_denied', `CONNECT origin "${candidateOrigin}" is denied by ScopePolicy.`)
   }
 
   // In local-lab mode, Chromium may tunnel `ws://` via CONNECT to a port allowlisted as `http://`.

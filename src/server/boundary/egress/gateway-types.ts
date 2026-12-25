@@ -8,7 +8,12 @@ import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SseCaptureSummary } from '../../core/http/wire-contracts.ts'
 import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
-import type { EgressPolicy, EgressRawHttp1Options, LoopbackProxyPatch, LoopbackProxyPolicy } from './gateway.ts'
+import type {
+  EgressPolicy,
+  EgressRawHttp1Options,
+  LoopbackProxyPatch,
+  LoopbackProxyPolicy,
+} from './gateway.ts'
 import type { WsSocketMessage } from '../../protocol/ws-client-message-proof.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
