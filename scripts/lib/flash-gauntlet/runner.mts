@@ -6,7 +6,8 @@
  * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. Verdicts come
  * only from the scan's `summary.json` (the untouched confirmation kernel); there is no LLM rubric and no recorded
  * HTTP cassette. Every child exit goes through `merge-infra-verdict.mts`: spawn failure, kill, timeout or a missing
- * summary is `inconclusive`, never a score. Model custody follows `scripts/recall-clinic.mts`: operator profile ROWS
+ * summary is `inconclusive`, never a score; a complete summary of a silent scan that spent its budget is `inconclusive`
+ * too, typed `budget` with its spend. Model custody follows `scripts/recall-clinic.mts`: operator profile ROWS
  * read through a `VACUUM INTO` copy, keys referenced read-only through `KOVO_CREDENTIALS_DIR`, never copied.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -41,6 +42,7 @@ import { countPlantedConfirmations } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
 import { parseTierCounts } from './tier-counts.mts'
 import {
+  type CellOutcome,
   type CellScore,
   GAUNTLET_VARIANTS,
   type GauntletCase,
@@ -425,6 +427,8 @@ function spawnScan(
 interface LiveSummary {
   readonly score: Omit<CellScore, 'plantedConfirmed'>
   readonly sarifPath: string | null
+  /** The run paused on its `--budget-usd` and exited 1 (nothing >= `--fail-on low`). */
+  readonly budgetPaused: boolean
 }
 
 const cellDirOf = (
@@ -459,7 +463,7 @@ async function runLiveCell(
   opts: GauntletOptions,
   runDir: string,
   custody: ModelCustody,
-) {
+): Promise<{ repo: RepoStats | null; outcome: CellOutcome }> {
   const label = `scan ${gc.id}/${variant}/${topology.kind}`
   if (INTERRUPT.requested)
     return { repo: null, outcome: inconclusive('crash', `${label}: interrupted before spawn`) }
@@ -513,15 +517,19 @@ async function runLiveCell(
     } finally {
       closeSync(log)
     }
-    // Exit 0 (nothing >= --fail-on low) / 2 (findings) with a complete summary.json is a score; anything else is not.
+    // Exit 0 (nothing >= --fail-on low) / 2 (findings) with a complete summary.json is a score. Exit 1 is one only when
+    // the summary says the run paused on its budget (every incomplete run exits 1); anything else is not.
     const summary = childVerdict(exit, label, (code): LiveSummary | null => {
       const summaryPath = join(outDir, 'summary.json')
-      if ((code !== 0 && code !== 2) || !existsSync(summaryPath)) return null
+      if ((code !== 0 && code !== 1 && code !== 2) || !existsSync(summaryPath)) return null
       const s = JSON.parse(readFileSync(summaryPath, 'utf8')) as Record<string, unknown>
+      const budgetPaused = code === 1 && s.status === 'budget_paused'
+      if (code === 1 && !budgetPaused) return null
       if (typeof s.confirmedCount !== 'number' || typeof s.findingsTotal !== 'number') return null
       const spent =
         typeof s.spentUsd === 'number' && Number.isFinite(s.spentUsd) ? s.spentUsd : null
       return {
+        budgetPaused,
         sarifPath: typeof s.sarifPath === 'string' ? s.sarifPath : null,
         score: {
           confirmed: s.confirmedCount,
@@ -536,7 +544,15 @@ async function runLiveCell(
     })
     const repo = statsOf(served)
     if (summary.kind === 'inconclusive') return { repo, outcome: summary }
-    const { score, sarifPath } = summary.value
+    const { score, sarifPath, budgetPaused } = summary.value
+    // Like a deadline stop, only silence is unproven: a finding made before the budget ran out still counts.
+    if (budgetPaused && score.reportable === 0) {
+      const detail = `${label}: spent its --budget-usd ${opts.budgetUsd} before it concluded (0 findings)`
+      return {
+        repo,
+        outcome: { kind: 'inconclusive', fault: 'budget', detail, spentUsd: score.spentUsd },
+      }
+    }
     if (score.confirmed === 0)
       return { repo, outcome: conclusive({ ...score, plantedConfirmed: 0 }) }
     try {
