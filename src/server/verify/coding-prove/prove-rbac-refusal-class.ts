@@ -6,6 +6,7 @@
  * privileged control) is not a verified denial and keeps the obligation `open` (`intra_tenant_rbac_rejected`).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { ProofDecisiveProbe } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import {
@@ -19,6 +20,7 @@ import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 
 const HTTP_UNAUTHORIZED = 401
 const HTTP_FORBIDDEN = 403
+const HIDDEN_OBJECT_STATUSES: readonly number[] = [404, 410]
 /** The two method-rewriting statuses the kernel reads as a login bounce. */
 const LOGIN_BOUNCE_STATUSES: readonly number[] = [302, 303]
 
@@ -112,6 +114,25 @@ const sessionLiveAfter = (
       !isWrite(e) &&
       isHttp2xx(e.status),
   )
+
+/**
+ * Whether the decisive probe's answer shows the target deciding this actor's access, for a kernel that rejects every
+ * non-ok probe under one code (tenancy). A `403`, a hidden object (`404` / `410`, writes included: another tenant's
+ * object is hidden from both), and a `401` whose credential is served a later read are decisions; any other `4xx` /
+ * `5xx` is none. A `2xx` / `3xx` answer is left to the kernel's own reading of it.
+ */
+export function accessDecisionOf(
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+): ProofDecisiveProbe['accessDecision'] {
+  const { status } = probe
+  const observed =
+    (status >= 200 && status < 400) ||
+    HIDDEN_OBJECT_STATUSES.includes(status) ||
+    status === HTTP_FORBIDDEN ||
+    (status === HTTP_UNAUTHORIZED && sessionLiveAfter(probe, exchanges))
+  return observed ? 'observed' : 'unobserved'
+}
 
 /**
  * Whether a refused tenant-wide probe (`refusalFactOf`: a wire `401` / `403` or a typed denial) is the target's own
