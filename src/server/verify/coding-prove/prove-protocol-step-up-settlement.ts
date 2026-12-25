@@ -29,10 +29,6 @@ import {
   UNTAGGED_STEP_UP_ARM,
   type StepUpFactorTag,
 } from '../inline/step-up-factor-twin.ts'
-import {
-  STEP_UP_IN_SESSION_ARMS,
-  STEP_UP_SESSION_ELEVATION_CONTRACT,
-} from './oracle-spec-authz-rows.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { sealAuthJarTransition, type AuthJarTransitionFact } from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -48,6 +44,37 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
 import { armTargetMismatchOf, type ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import type { RoundState } from './prove-round-state.ts'
+
+/**
+ * The `step_up_bypass` arm contract, as this shaper settles it (`oracles/protocol_state.route.ts` holds the mode card).
+ * Every in-session effect binds the 5 {@link STEP_UP_IN_SESSION_ARMS}.
+ * `session_elevation` (login-stage) binds those 5 plus `enrollmentWitness` (the enrolled persona's own vault-session
+ * read) and `wrongFactorReadback` (the wrong-factor jar's read). It also needs `params.identityPath`, the JSON leaf where
+ * `enrollmentWitness` and `afterRead` serve the enrolled principal id and the credential-free `beforeRead` does not.
+ * Finally, it needs a host-attested `kovo.jar()` transition: `beforeRead -> probe -> afterRead` on ONE jar, with the
+ * probe minting the fresh cookie that `afterRead` carries. A missing piece is named exactly in the rejection.
+ */
+export const STEP_UP_IN_SESSION_ARMS = [
+  'wrongFactor',
+  'unauthControl',
+  'beforeRead',
+  'probe',
+  'afterRead',
+] as const
+export const STEP_UP_SESSION_ELEVATION_CONTRACT = {
+  arms: [
+    'enrollmentWitness',
+    'wrongFactor',
+    'wrongFactorReadback',
+    'unauthControl',
+    'beforeRead',
+    'probe',
+    'afterRead',
+  ],
+  loginRoles: ['enrollmentWitness', 'wrongFactorReadback'],
+  identityParam: 'identityPath',
+  jarTransition: ['beforeRead', 'probe', 'afterRead'],
+} as const
 
 /** The round's `step_up_bypass` params and contract, as the protocol-state settlement parses them. */
 export interface StepUpSettlementParams {

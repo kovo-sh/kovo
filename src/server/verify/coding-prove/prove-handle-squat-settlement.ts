@@ -26,9 +26,6 @@ import { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
 
-/** The route's canonical oracle name (equal to the kernel verdict's `oracleId`). */
-export const HANDLE_SQUAT_ORACLE = 'tenancy_handle_squat'
-
 /** Witness roles in kernel protocol order (the registry mode rows declare the same chronology). */
 const WITNESS_ROLES = {
   sequential_prediction: ['commit', 'victimSetup', 'probe'],
@@ -78,7 +75,7 @@ export async function settleHandleSquat(
     return rejectedSettlement(
       pathTemplate,
       'kernel_class_unresolved',
-      `oracle ${HANDLE_SQUAT_ORACLE} (mode ${witness ?? 'unset'}) names no witness; ` +
+      `oracle tenancy_handle_squat (mode ${witness ?? 'unset'}) names no witness; ` +
         `re-run with --mode ${Object.keys(WITNESS_ROLES).join('|')}`,
     )
   const roles = WITNESS_ROLES[witness]
@@ -94,7 +91,7 @@ export async function settleHandleSquat(
           pathTemplate,
           tagged.length === 0 ? 'missing_witness_role' : 'ambiguous_witness_role',
           `${witness} needs exactly one ${role} exchange (got ${tagged.length}); ` +
-            `witness order: ${roles.join(' > ')} (/kovo-sdk/oracles/${HANDLE_SQUAT_ORACLE}.md shows the runnable round)`,
+            `witness order: ${roles.join(' > ')} (/kovo-sdk/oracles/tenancy_handle_squat.md shows the runnable round)`,
         ),
         roundRoleSlotGap(deps.declaredPersonaIds, state.exchanges, 'role_tag', slots),
       )
@@ -154,7 +151,7 @@ export async function settleHandleSquat(
     return rejectedSettlement(
       pathTemplate,
       'fact_log_unbound',
-      `${HANDLE_SQUAT_ORACLE} orders its witness hops by the run fact log, which is unbound here (${quiesce.reason})`,
+      `tenancy_handle_squat orders its witness hops by the run fact log, which is unbound here (${quiesce.reason})`,
     )
   const control =
     state.exchanges.find(e => e.roleTag === 'control') ??
@@ -198,7 +195,7 @@ export async function settleHandleSquat(
   const exchanges = [...state.exchanges]
   return buffer.settle(port => {
     const { verdict } = judgeKernelWithKis(port, {
-      family: HANDLE_SQUAT_ORACLE,
+      family: 'tenancy_handle_squat',
       evaluate: () => evaluateTenancyHandleSquat(kernelInput),
       veto: () => null,
       capture: () => ({ kind: 'direct', probeIds: [probe.exchangeId] }),

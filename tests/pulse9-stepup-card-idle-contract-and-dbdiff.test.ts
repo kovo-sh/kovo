@@ -28,7 +28,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { STEP_UP_SESSION_ELEVATION_CONTRACT } from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
+import { STEP_UP_SESSION_ELEVATION_CONTRACT } from '../src/server/verify/coding-prove/prove-protocol-step-up-settlement.ts'
 import { isCommandEnvelopeWriteMiss } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -47,10 +47,9 @@ describe('PULSE9 step_up_bypass mode card: in_session AND session_elevation', ()
     for (const word of [
       'in_session',
       'session_elevation',
-      'identityPath',
-      'enrollmentWitness',
-      'wrongFactorReadback',
       'kovo.jar()',
+      STEP_UP_SESSION_ELEVATION_CONTRACT.identityParam,
+      ...STEP_UP_SESSION_ELEVATION_CONTRACT.loginRoles,
       ...STEP_UP_SESSION_ELEVATION_CONTRACT.jarTransition,
     ])
       assert.ok(effect.summary.includes(word), `mode card names ${word}: ${effect.summary}`)

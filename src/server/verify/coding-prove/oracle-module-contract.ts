@@ -13,9 +13,8 @@
  * then its custody builder `projector/builders/<name>.ts` (`export const settle: ProjectorSettle<E>`; `<name>` is
  * `[a-z][a-z0-9_-]*`, its arm key is `<name>` with `-` -> `_`), pure and synchronous, judges on the kernel through
  * `projector/kernel-kis-judge.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`). Either may sit beside `oracles/<name>.variant.ts` and a
- * companion helper directory `oracles/<name>/{*.obligation.ts,*.variant.ts,owner-binding.ts,reject-notes.ts}`. No arm has an
- * async `oracles/<name>.settle.ts` ({@link RouteSettle}, `GENERATED_ROUTE_SETTLEMENTS`) any more: the
- * `no-async-oracle-adapters` invariant rejects one. A
+ * companion helper directory `oracles/<name>/{*.obligation.ts,*.variant.ts,owner-binding.ts,reject-notes.ts}`. A settlement
+ * under `oracles/` is rejected by the generator and the `no-async-oracle-adapters` invariant. A
  * canonical sub-route that orders its own kernel choreography inside a shared kind is a `<name>.variant.ts` its kind's
  * preparation selects on `plan.route.canonical`, never an arm of its own. A settlement settles strictly through the
  * untouched confirmation kernel over the round's recorded exchanges (the script's return value is never consulted).
@@ -39,18 +38,6 @@ export interface RouteSettlementContext {
   readonly usedPlaintexts: Set<string>
   readonly plan: ResolvedAutoArmerPlan
 }
-
-/**
- * A flat route settlement (`oracles/<name>.settle.ts`, `export const settle: RouteSettle = async ctx => ...`): settles a
- * resolved arm through the untouched confirmation kernel over the round's recorded exchanges.
- */
-export type RouteSettle = (ctx: RouteSettlementContext) => Promise<RoundExecutionResult>
-
-/**
- * The generated route-settlement index: the arms still settled by an `oracles/<kind>.settle.ts` (a non-arm key is a tsc
- * error). An absent arm settles through its projector: {@link ArmSettlementTable} is where every arm must have one.
- */
-export type RouteSettlementIndex = Readonly<Partial<Record<SettlementArm, RouteSettle>>>
 
 /** What a projector settlement reads: the finished round alone (no prior confirmations, no plaintexts to consume). */
 export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | 'state' | 'input'>

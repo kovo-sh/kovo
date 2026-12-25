@@ -29,7 +29,6 @@ import '../src/server/storage/oob-relay.ts'
 import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_PROJECTOR_SETTLEMENTS,
-  GENERATED_ROUTE_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import {
@@ -445,7 +444,6 @@ describe('projector settlement structure', () => {
       bindings: { explicit: false, adopted: [], cliArgs: {}, params: new Map() },
     } as unknown as RoundState
     for (const arm of ARMS) {
-      assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       assert.equal(typeof GENERATED_ARM_PREPARATIONS[arm], 'function', arm)
     }
     for (const arm of ['blind_exec_sentinel', 'egress_exfil'] as const) {

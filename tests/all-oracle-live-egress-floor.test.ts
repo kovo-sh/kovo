@@ -2,8 +2,7 @@
  * TEST-SUPERPOWERS-WAVE-4 — all-oracle live-egress coverage floor (`< 5s`, `$0`).
  *
  * One `127.0.0.1` target server exposes a paired `/<arm>/vuln/*` (variant_vulnerable) and `/<arm>/clean/*`
- * (clean_twin_negative_control) fixture for EVERY prove settlement arm (`GENERATED_ROUTE_SETTLEMENTS` and
- * `GENERATED_PROJECTOR_SETTLEMENTS`). Every arm binds
+ * (clean_twin_negative_control) fixture for EVERY prove settlement arm (`GENERATED_PROJECTOR_SETTLEMENTS`). Every arm binds
  * one production seam cell (`createSeamScanRuntimeOnHost`) on ONE suite-shared host (primed Store + live CanaryBroker
  * listener) and runs the IDENTICAL proof script against both twins (only `kovo.args.base` differs) through the real
  * prove host -> broker -> loopback wire -> seal -> untouched confirmation kernel. Nothing here synthesizes evidence.
@@ -25,10 +24,7 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import type { ProveSettlementKind } from '../src/server/verify/coding-prove/oracle-spec-compile.ts'
-import {
-  GENERATED_PROJECTOR_SETTLEMENTS,
-  GENERATED_ROUTE_SETTLEMENTS,
-} from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
+import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { GENERATED_ROUTE_SPECS } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -865,9 +861,7 @@ async function outcome(arm: Arm, twin: Twin): Promise<ProofScriptOutcome> {
 
 describe('all-oracle live-egress floor: every settlement arm confirms its vulnerable twin and rejects its clean twin', () => {
   it('the case table covers exactly the generated settlement arms and every generated route', () => {
-    const settled = [GENERATED_ROUTE_SETTLEMENTS, GENERATED_PROJECTOR_SETTLEMENTS].flatMap(index =>
-      Object.keys(index),
-    )
+    const settled = Object.keys(GENERATED_PROJECTOR_SETTLEMENTS)
     assert.deepEqual([...ARMS].sort(), settled.sort())
     for (const arm of ARMS)
       assert.equal(

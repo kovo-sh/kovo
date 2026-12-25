@@ -15,10 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/no-async-oracle-adapters.mts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  GENERATED_PROJECTOR_SETTLEMENTS,
-  GENERATED_ROUTE_SETTLEMENTS,
-} from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
+import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -175,11 +172,10 @@ describe('live projector settlement', () => {
 })
 
 describe('projector settlement structure', () => {
-  it('both arms left the route settlement index and settle synchronously', () => {
+  it('both arms settle synchronously', () => {
     const core = testProveHostCore()
     const { file_boundary, signed_url_upload_policy } = GENERATED_PROJECTOR_SETTLEMENTS
     for (const [arm, settle] of Object.entries({ file_boundary, signed_url_upload_policy })) {
-      assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       const state = { round: 1, mints: new Map(), exchanges: [], seq: 1 } as unknown as RoundState
       const out = settle({
         core,
