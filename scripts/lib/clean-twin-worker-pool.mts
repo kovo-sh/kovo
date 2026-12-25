@@ -16,6 +16,7 @@
  * hooks run (a terminated worker skips them: the gate unit tracer's exit handshake never lands and the unit that ran
  * the pool is uncacheable, `worker_or_child_no_handshake:exit`).
  */
+import { flushCompileCache } from 'node:module'
 import { availableParallelism } from 'node:os'
 import { Worker } from 'node:worker_threads'
 
@@ -119,6 +120,9 @@ export function createCleanTwinPool(
     for (const w of workers) void w.terminate()
   }
   const start = (): void => {
+    // This thread already compiled the kernel graph a worker loads, but Node persists it only at exit: write it out
+    // before the first worker, or every worker of a cold checkout strips and compiles the same modules again.
+    if (workers.length === 0) flushCompileCache()
     const w = new Worker(WORKER_URL)
     workers.push(w)
     idle.push(w)

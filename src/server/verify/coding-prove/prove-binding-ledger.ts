@@ -31,6 +31,12 @@ import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
 import type { PrincipalCustodyKey } from '../../kernel/support/first-sight.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
+import {
+  compareEntries,
+  comparePrincipals,
+  deepFreeze,
+  resealHostBindingLedger,
+} from './binding-ledger-canonical.ts'
 import { plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -492,36 +498,6 @@ export function recordBindingObservation(
   return { kind: 'recorded', ledger: { ...l, entries: [...l.entries, entry] }, entry }
 }
 
-/** Rank of an observation at one anchor: causes (creates, lineage) before what they justify. */
-const KIND_RANK: Readonly<Record<BindingObservation['kind'], number>> = {
-  owner_create: 0,
-  id_lineage: 1,
-  owner_readback: 2,
-  bracket_span: 3,
-  containment_edge: 4,
-  planted_row_custody: 5,
-  db_create_span: 6,
-}
-
-const compareEntries = (a: BindingLedgerEntry, b: BindingLedgerEntry): number => {
-  const order =
-    a.anchor.doneOrder - b.anchor.doneOrder ||
-    a.anchor.sentOrder - b.anchor.sentOrder ||
-    KIND_RANK[a.observation.kind] - KIND_RANK[b.observation.kind]
-  if (order !== 0) return order
-  const ka = JSON.stringify(a.observation)
-  const kb = JSON.stringify(b.observation)
-  return ka < kb ? -1 : ka > kb ? 1 : 0
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value)
-    for (const v of Object.values(value)) deepFreeze(v)
-  }
-  return value
-}
-
 /** Seal the ledger: entries in deterministic host order (independent of record order), deep-frozen copies. */
 export function sealBindingLedger(l: BindingLedger): SealedBindingLedger {
   const entries = structuredClone([...l.entries]).sort(compareEntries)
@@ -595,11 +571,6 @@ function principalsOf(l: BindingLedger): SealedBindingPrincipal[] {
   })
 }
 
-const comparePrincipals = (a: SealedBindingPrincipal, b: SealedBindingPrincipal): number =>
-  a.span.sentOrder - b.span.sentOrder ||
-  a.span.doneOrder - b.span.doneOrder ||
-  (a.span.exchangeId < b.span.exchangeId ? -1 : a.span.exchangeId > b.span.exchangeId ? 1 : 0)
-
 /**
  * Seal the host binding ledger (OB-W1C): live, every claim is re-checked against host custody in order (refusals kept),
  * and each cited exchange's role tier, broker-attested credential carriers (`brokerCredentialLines`) and credential
@@ -614,14 +585,8 @@ export function sealHostBindingLedger(seal: HostBindingLedgerSeal): SealedHostBi
       const principals = structuredClone(principalsOf(l)).sort(comparePrincipals)
       return deepFreeze({ ...sealBindingLedger(l), principals })
     }
-    case 'replay': {
-      const { entries, refusals, principals } = structuredClone(seal.recorded)
-      return deepFreeze({
-        entries: [...entries].sort(compareEntries),
-        refusals: [...refusals],
-        principals: [...principals].sort(comparePrincipals),
-      })
-    }
+    case 'replay':
+      return resealHostBindingLedger(seal.recorded)
     default:
       return assertNever(seal, 'HostBindingLedgerSeal')
   }
