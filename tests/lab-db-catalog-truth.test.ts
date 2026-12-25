@@ -93,7 +93,8 @@ const PERSONAS = [
 async function frontierOf(plant: DbPlant, table: string, pk: string) {
   const live = await resolveLiveRowOwnership(plant, PERSONAS, signal)
   const owner = { principal: 'bob', tenant: 'tenant_b' }
-  return classifyRowWithFrontier(plant, { table, pk, owner }, live, signal)
+  const read = await classifyRowWithFrontier(plant, { table, pk, owner }, live, signal)
+  return read.kind === 'classified' ? read : assert.fail(`${table}:${pk} is ${read.kind}`)
 }
 
 // ------------------------------------------------------------------------------------------------ G1: cell forms

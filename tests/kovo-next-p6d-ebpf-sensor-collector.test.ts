@@ -179,6 +179,8 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
     foreignCgroupDropped: 1,
     unwatchedDropped: 1,
     unwatchedInodeDropped: 1,
+    sentinelUnreadable: 0,
+    lastSentinelFailure: null,
     pathOnlyOpenDropped: 1,
     nonMetadataDropped: 1,
     malformedFrames: 0,
