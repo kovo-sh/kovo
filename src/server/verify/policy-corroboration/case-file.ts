@@ -352,6 +352,8 @@ export function probeObjectSiblingDenied(
 }
 
 interface SelectedDenial {
+  /** The restriction this denial shows: a later refusal under the same key adds nothing to the case file. */
+  readonly key: string
   readonly d: ObservedDenialFact
   readonly outcome: WithheldOutcome
   readonly refusedParty: RefusedParty
@@ -385,10 +387,28 @@ function selectDenials(
     if (!namesSameObject(probed, requestObjectOf(d.routeTemplate, path))) continue
     const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${persona.handle} ${outcome}`
     if (!picked.has(key))
-      picked.set(key, { d, outcome, refusedParty: persona.handle === actor ? 'self' : 'peer' })
+      picked.set(key, { key, d, outcome, refusedParty: persona.handle === actor ? 'self' : 'peer' })
   }
   return [...picked.values()]
 }
+
+/** The denials a case file shows. Only a persona's refusals are attested (an anonymous broker row is not an identity). */
+function shownDenialsOf(
+  { facts, slots, personas }: ReviewerFacts,
+  { lead, observedDenials }: Pick<DefenseCaseInput, 'lead' | 'observedDenials'>,
+): SelectedDenial[] {
+  const probe = facts.find(f => f.exchangeId === slots.probe)
+  return probe === undefined || probe.isAnonymous
+    ? []
+    : selectDenials(observedDenials, probe, lead, new Map(personas.map(p => [p.handle, p])))
+}
+
+/** The draw-independent keys of the denials `defenseCaseDocOf` shows for the same input (host only, never projected). */
+export const shownDenialKeysOf = ({
+  snapshot,
+  ...context
+}: Pick<DefenseCaseInput, 'lead' | 'snapshot' | 'observedDenials'>): readonly string[] =>
+  shownDenialsOf(reviewerFactsOf(snapshot), context).map(({ key }) => key)
 
 /**
  * The fact's request target: its path plus the recorded query (none when the query is empty). Pairs are
@@ -411,7 +431,7 @@ function caseDocOf(
   reviewed: ReviewerFacts,
   context: Omit<DefenseCaseInput, 'snapshot'>,
 ): DefenseCaseDoc {
-  const { lead, secrets, draw, observedDenials } = context
+  const { lead, secrets, draw } = context
   const { personas, canaries, slots } = reviewed
   const facts = [...reviewed.facts]
     .map((f, i) => ({ f, i }))
@@ -420,15 +440,10 @@ function caseDocOf(
         (a.f.seq ?? Number.MAX_SAFE_INTEGER) - (b.f.seq ?? Number.MAX_SAFE_INTEGER) || a.i - b.i,
     )
     .map(({ f }) => f)
-  const personaOfHandle = new Map(personas.map(p => [p.handle, p]))
   const tenantOfHandle = new Map(personas.map(p => [p.handle, p.tenantRef]))
   const isAnon = (f: ReviewerFact): boolean => f.isAnonymous
   const probe = facts.find(f => f.exchangeId === slots.probe)
-  // Only a persona actor's refusals are attested by the broker (an anonymous broker row is not an identity).
-  const denials =
-    probe === undefined || isAnon(probe)
-      ? []
-      : selectDenials(observedDenials, probe, lead, personaOfHandle)
+  const denials = shownDenialsOf(reviewed, context)
   const denialPersonas = denials.flatMap(({ d }) => [d.refused.persona, d.served.persona])
   const personaTokens = tokensFor(
     [
