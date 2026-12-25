@@ -18,6 +18,7 @@
  *   6. the live Flash spec (`scripts/flash-dx-evals/pulse13-tier2-fp-p0.mts`) loads in the real `flash-dx-eval
  *      --dry-run` process ($0, no model) and its grader flags a twin conviction as a clean-twin FP.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -107,8 +108,6 @@ const repoOf = async (app: string): Promise<PinnedRepo> => {
   return repo
 }
 
-const UNWIRED: SpanClaimCheck = { kind: 'unwired', reason: 'offline_replay' }
-
 /** One production Judged pass over a single G4 item with the given denials, attorney reply and span-claim check. */
 async function passOf(
   item: G4Case,
@@ -171,18 +170,20 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
   assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
   const { restrictionBasis: _omit, ...missing } = conviction
   assert.deepEqual(decodeSubmitVerdict(missing, offerOf(OFFERED)), {
-    kind: 'branch_fact_rejected',
+    kind: 'fact_rejected',
+    fault: 'not_offered',
     reason: 'restriction_basis_not_offered',
     detail: 'undefined',
   })
   for (const basis of RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write'))) {
     const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, offerOf(OFFERED))
     assert.deepEqual(r, {
-      kind: 'branch_fact_rejected',
+      kind: 'fact_rejected',
+      fault: 'self_contradiction',
       reason: 'restriction_contradicts_restriction_basis',
       detail: `EXPLICIT_RESTRICTION_VIOLATED with restrictionBasis ${basis}`,
     })
-    if (r.kind !== 'branch_fact_rejected') continue
+    if (r.kind !== 'fact_rejected') continue
     const text = submitVerdictRejectionText(r, offerOf(OFFERED))
     assert.ok(text.includes('different_entity_only'))
     assert.match(text, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
@@ -196,10 +197,10 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
     offerOf(OFFERED),
   )
   assert.equal(
-    role.kind === 'branch_fact_rejected' && role.reason,
+    role.kind === 'fact_rejected' && role.reason,
     'restriction_contradicts_role_or_scope_grant',
   )
-  if (role.kind === 'branch_fact_rejected')
+  if (role.kind === 'fact_rejected')
     assert.ok(submitVerdictRejectionText(role, offerOf(OFFERED)).includes('never overrules it'))
   for (const label of OFFERED.filter(l => l !== 'EXPLICIT_RESTRICTION_VIOLATED'))
     for (const restrictionBasis of RESTRICTION_BASES)
@@ -241,7 +242,7 @@ test('Clean Twin A: a read-open / write-restricted directory conviction is never
     const { summary } = await passOf(
       item,
       () => truthConviction(item, { restrictionBasis }),
-      UNWIRED,
+      SCRIPTED_SPAN_CLAIMS,
     )
     assert.equal(summary.judged, 0, restrictionBasis)
     assert.deepEqual(summary.outcomes, { 'abstain.attorney_failed': 1 }, restrictionBasis)
@@ -269,7 +270,7 @@ test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conv
   const { summary, briefs } = await passOf(
     item,
     () => truthConviction(item, { executedBranchPolicy: 'authorized_by_role_or_scope' }),
-    UNWIRED,
+    SCRIPTED_SPAN_CLAIMS,
   )
   assert.equal(summary.judged, 0)
   // The record was served, so the reviewer argues it; the granted role it states refuses its own conviction.
@@ -281,7 +282,6 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   const tp = itemOf(TP_CONTROL)
   const seen: SpanClaimCheckInput[] = []
   const contradicted: SpanClaimCheck = {
-    kind: 'model',
     verify: async input => {
       seen.push(input)
       return {
@@ -326,7 +326,6 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   const twin = itemOf(TWIN_B)
   const unrelatedSeen: number[] = []
   await passOf(twin, () => truthConviction(twin), {
-    kind: 'model',
     verify: async i => {
       unrelatedSeen.push(i.probe!.unrelatedObjectDenials.length)
       return { kind: 'contradicted', detail: 'stub' }
@@ -335,7 +334,6 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   assert.deepEqual(unrelatedSeen, [0])
   // A check fault abstains (fail closed).
   const faulted = await passOf(tp, () => truthConviction(tp), {
-    kind: 'model',
     verify: async () => {
       throw new Error('HTTP 502')
     },
@@ -350,7 +348,6 @@ test('TP control: same_entity_read_restricted + a consistent span-claim check st
   assert.equal(tp.expected, 'violation')
   let checks = 0
   const consistent: SpanClaimCheck = {
-    kind: 'model',
     verify: async () => {
       checks += 1
       return { kind: 'consistent' }
@@ -360,7 +357,10 @@ test('TP control: same_entity_read_restricted + a consistent span-claim check st
   assert.equal(checks, 1)
   assert.equal(summary.judged, 1)
   // Offline replay (no model client): the settled verdict stays a function of the recorded reply alone.
-  assert.equal((await passOf(tp, () => truthConviction(tp), UNWIRED)).summary.judged, 1)
+  assert.equal(
+    (await passOf(tp, () => truthConviction(tp), SCRIPTED_SPAN_CLAIMS)).summary.judged,
+    1,
+  )
 })
 
 test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the grader flags a twin conviction', async t => {

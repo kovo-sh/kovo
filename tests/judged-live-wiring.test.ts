@@ -7,6 +7,7 @@
  * `level: 'none'`); the CLI exit stays `0` (an incomplete run stays `1`); the Tier 1 Proven count is unchanged. The live
  * binder never binds without an LLM turn source, a sandbox backend, or a resolvable attorney profile.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -136,7 +137,7 @@ async function fixture(t: TestContext) {
 
 const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2AttorneyBinder => {
   const port: AttorneyPort = {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async brief => {
       cases.push(brief.caseFile)
       return {
@@ -232,7 +233,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
   await runJudgedPass(session, stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }]))
   await runJudgedPass(session, stub([{ path: 'src/keys.js', startLine: 2, endLine: 2 }]))
   assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 1)
-  assert.deepEqual(events.at(-1)!.detail.outcomes, { 'abstain.span_unverified': 1 })
+  assert.deepEqual(events.at(-1)!.detail.outcomes, { 'abstain.no_restriction_span': 1 })
 })
 
 test('the pass seals a .git-less intake lazily, deletes the store when it settles, and an aborted seal skips', async t => {
@@ -298,7 +299,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   const findingsBefore = storage.queryFindings(runId).length
   const citations = bothRoles({ path: 'src/keys.js', startLine: 3, endLine: 3 })
   const port: AttorneyPort = {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => ({
       kind: 'submitted',
       args: {
@@ -346,7 +347,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
  */
 const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2AttorneyBinder => {
   const port: AttorneyPort = {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async brief => {
       let rejected: AttorneyInvocation | null = null
       for (const raw of script) {

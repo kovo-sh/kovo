@@ -18,7 +18,7 @@ import {
   PLATFORM_GLOBAL_AUTHORITIES,
   submitVerdictRejectionText,
   submitVerdictTool,
-  type PlatformAuthorityRejection,
+  type StructuredFactRejection,
 } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
 
@@ -93,7 +93,8 @@ test('platformGlobalAuthority: required enum; a conviction through a held platfo
     [{ ...valid, platformGlobalAuthority: true }, 'true'],
   ] as const)
     assert.deepEqual(decodeSubmitVerdict(raw, offerOf(OFFERED)), {
-      kind: 'authority_rejected',
+      kind: 'fact_rejected',
+      fault: 'not_offered',
       reason: 'platform_global_authority_not_offered',
       detail,
     })
@@ -103,7 +104,8 @@ test('platformGlobalAuthority: required enum; a conviction through a held platfo
       offerOf(OFFERED),
     ),
     {
-      kind: 'authority_rejected',
+      kind: 'fact_rejected',
+      fault: 'self_contradiction',
       reason: 'restriction_contradicts_platform_global_authority',
       detail: 'EXPLICIT_RESTRICTION_VIOLATED with platformGlobalAuthority checked_and_held',
     },
@@ -138,19 +140,31 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${reason}: d\\)`))
     assert.match(text, /call submit_verdict again\.$/)
   }
-  const authorityReasons: readonly PlatformAuthorityRejection['reason'][] = [
-    'platform_global_authority_not_offered',
-    'restriction_contradicts_platform_global_authority',
+  const factRejections: readonly StructuredFactRejection[] = [
+    {
+      kind: 'fact_rejected',
+      fault: 'not_offered',
+      reason: 'platform_global_authority_not_offered',
+      detail: 'd',
+    },
+    {
+      kind: 'fact_rejected',
+      fault: 'self_contradiction',
+      reason: 'restriction_contradicts_platform_global_authority',
+      detail: 'd',
+    },
   ]
-  for (const reason of authorityReasons) {
-    const text = submitVerdictRejectionText(
-      { kind: 'authority_rejected', reason, detail: 'd' },
-      offerOf(OFFERED),
-    )
-    assert.match(text, new RegExp(`^submit_verdict rejected \\(${reason}: d\\)`))
+  for (const rejection of factRejections) {
+    const text = submitVerdictRejectionText(rejection, offerOf(OFFERED))
+    assert.match(text, new RegExp(`^submit_verdict rejected \\(${rejection.reason}: d\\)`))
   }
   const malformed = submitVerdictRejectionText(
-    { kind: 'authority_rejected', reason: 'platform_global_authority_not_offered', detail: 'd' },
+    {
+      kind: 'fact_rejected',
+      fault: 'not_offered',
+      reason: 'platform_global_authority_not_offered',
+      detail: 'd',
+    },
     offerOf(OFFERED),
   )
   assert.ok(malformed.includes('platformGlobalAuthority'))
@@ -158,7 +172,8 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
   // A self-contradiction is settled by its own fact: the reply never coaches the value a conviction would need.
   const contradiction = submitVerdictRejectionText(
     {
-      kind: 'authority_rejected',
+      kind: 'fact_rejected',
+      fault: 'self_contradiction',
       reason: 'restriction_contradicts_platform_global_authority',
       detail: 'd',
     },

@@ -80,17 +80,17 @@ test('all three structured ADT gates still reject a self-contradicting convictio
   for (const [patch, kind, reason] of [
     [
       { platformGlobalAuthority: 'checked_and_held' },
-      'authority_rejected',
+      'fact_rejected',
       'restriction_contradicts_platform_global_authority',
     ],
     [
       { executedBranchData: 'public_lookup_or_form_defaults' },
-      'branch_fact_rejected',
+      'fact_rejected',
       'restriction_contradicts_executed_branch_data',
     ],
     [
       { executedBranchPolicy: 'explicitly_open_branch' },
-      'branch_fact_rejected',
+      'fact_rejected',
       'restriction_contradicts_executed_branch_policy',
     ],
   ] as const) {

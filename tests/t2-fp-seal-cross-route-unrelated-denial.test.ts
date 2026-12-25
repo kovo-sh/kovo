@@ -7,6 +7,7 @@
  *   2. a same-operation authenticated 403 keeps the `OTHER objects` section;
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -174,7 +175,7 @@ async function passOf(
     personaLabelOf: () => null,
     record: l => void recorded.push(l.id),
     attorney: {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         briefs.push(brief)
         return reply(briefs.length, brief)
