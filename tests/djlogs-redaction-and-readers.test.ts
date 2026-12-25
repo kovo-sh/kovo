@@ -478,7 +478,7 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
 describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
   const sanitizer = createTargetLogSanitizer(sources())
 
-  it('server: timestamped tail, sanitized, cursor / grep / inline window, log_driver_none', async () => {
+  it('server: timestamped tail, sanitized, cursor / grep / tail, log_driver_none', async () => {
     let total = 2
     let driver = 'json-file'
     const { engine, calls } = mockEngine(argv => {
@@ -502,7 +502,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.equal(first.lines.length, 2)
     assertNoSecretBytes(first.lines.join('\n'), [COOKIE])
     assert.equal(first.truncated, false)
-    assert.deepEqual(calls.at(-1), ['logs', '--timestamps', '--tail', '41', 'web'])
+    assert.deepEqual(calls.at(-1), ['logs', '--timestamps', '--tail', '4097', 'web'])
     total = 3
     const next = await reader.read({ source: 'server', cursor: first.cursor })
     assert.ok(next.available)
@@ -515,16 +515,15 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     total = 60
     const wide = await reader.read({ tail: 60 })
     assert.ok(wide.available)
-    assert.equal(wide.lines.length, 40)
-    assert.equal(wide.truncated, true)
-    assert.equal(wide.spillBytes?.split('\n').length, 60)
+    assert.equal(wide.lines.length, 60)
+    assert.equal(wide.truncated, false)
     const exact = await reader.read({ tail: 60, grep: 'accounts/60' })
     assert.ok(
       exact.available && exact.lines.length === 1 && !exact.truncated,
       'an exact window is whole',
     )
-    // The default window cut older lines before the grep saw them: the empty answer says so.
-    const cut = await reader.read({ grep: 'accounts/2 ' })
+    // The asked tail cut older lines before the grep saw them: the empty answer says so.
+    const cut = await reader.read({ tail: 10, grep: 'accounts/2 ' })
     assert.ok(cut.available && cut.lines.length === 0 && cut.truncated)
     driver = 'none'
     assert.deepEqual(await reader.read({}), {

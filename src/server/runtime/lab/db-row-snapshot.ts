@@ -16,14 +16,9 @@
  * Every read of one capture rides ONE `REPEATABLE READ READ ONLY` transaction (`DbPlant.readSnapshot`), so a concurrent
  * write is seen by all of its reads or by none.
  * `locateDbCanaries` names the ONE row holding each host canary across every reachable database (`CanaryLocation`).
- * The cell ceiling (`DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW`), a sealed whole-scope read past `DB_ROW_SNAPSHOT_MAX_ROWS` and
- * every read / walk error fail closed to a row-free `truncated` / `refused` capture; a partial read is never `complete`.
- * A keyed capture has no row ceiling: its targets' frontier grows with their owner's rows, not with the bracket.
+ * Every read / walk error fails closed to a row-free `truncated` / `refused` capture; a partial read is never
+ * `complete`, and no row or column count cuts one.
  */
-import {
-  DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW,
-  DB_ROW_SNAPSHOT_MAX_ROWS,
-} from '../../core/budgets/run-safety-budgets-lab.ts'
 import type {
   DbOmittedTable,
   DbRowObservation,
@@ -238,7 +233,6 @@ async function readTargets(
     if (keyed.kind === 'refused') return refused(`${keyed.reason}:${target.table}`)
     const [first, ...rest] = [...t.columns.keys()].sort(byText)
     if (first === undefined) return refused(`no_columns:${target.table}`)
-    if (rest.length + 1 > DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW) return truncated('cell_ceiling')
     specs.push({ ...keyed, target, columns: [first, ...rest] })
   }
   const reqs = specs.map(s => ({
@@ -337,8 +331,6 @@ export async function captureDbRowSnapshot(
       if (read.kind === 'failed') return outcome(catalogDigest, read.capture, digest)
       const located = read.rows
       const c = await classifyLocated(view, located, resolution, signal)
-      if (c.kind === 'truncated')
-        return outcome(catalogDigest, { kind: 'truncated', cause: c.cause }, digest)
       const rows = observationsOf(graph, located, c.custody)
       const complete = {
         kind: 'complete',
@@ -372,16 +364,13 @@ export async function captureDbRowSnapshot(
  * declaring no primary key has no row key, so it is outside the scope and named in `omittedTables`
  * (`no_primary_key`), the same in every read of one catalog. Row custody is not classified (no persona plane is
  * read): every row is `owner_identity_unresolved`; the insert stage never reads custody. A null or repeated key is
- * refused; over `DB_ROW_SNAPSHOT_MAX_ROWS` rows or `DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW` columns the read is `truncated`.
- * `custody`: a `sealed` read rides a signed fact, so the row ceiling bounds it; a `host_only` one is reduced by its
- * caller before anything is signed, so it has none.
+ * refused.
  * Never throws (a `refused` capture naming the read error; an aborted read is `truncated`).
  */
 export async function captureDbScopeSnapshot(
   plant: DbPlant,
   graph: DbSchemaGraph,
   signal: AbortSignal,
-  custody: 'sealed' | 'host_only',
 ): Promise<DbSnapshotReadOutcome> {
   const keyedTable = (t: string): boolean => graph.tables.get(t)!.primaryKey.length !== 0
   const tables = [...graph.tables.keys()].filter(keyedTable).sort(byText)
@@ -402,8 +391,6 @@ export async function captureDbScopeSnapshot(
   for (const table of tables) {
     const [first, ...rest] = [...graph.tables.get(table)!.columns.keys()].sort(byText)
     if (first === undefined) return outcome({ kind: 'refused', reason: `no_columns:${table}` })
-    if (rest.length + 1 > DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW)
-      return outcome({ kind: 'truncated', cause: 'cell_ceiling' })
     scans.push({ table, columns: [first, ...rest] })
   }
   try {
@@ -414,8 +401,6 @@ export async function captureDbScopeSnapshot(
       const out = outs[i]!
       if (out.kind === 'refused')
         return outcome({ kind: 'refused', reason: `${out.reason}:${scan.table}` })
-      if (custody === 'sealed' && rows.length + out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS)
-        return outcome({ kind: 'truncated', cause: 'row_ceiling' })
       const schema = graph.tables.get(scan.table)!
       for (const values of out.rows) {
         const pk = readRowKey(graph, scan.table, scan.columns, values)

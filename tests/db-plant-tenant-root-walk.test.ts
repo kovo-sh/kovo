@@ -303,8 +303,8 @@ async function walked(schema: string, personas: readonly LabPlantPersona[]) {
   return resolved.map(o => (o.kind === 'row' ? o.tenantRoots : o.reason))
 }
 
-describe('child table under an exclusive tenant root is no tenant boundary of its own', () => {
-  test('main tenants with 2 child rows and probe tenants with 1 all resolve their single root', async () => {
+describe('child table under an exclusive tenant root: several child rows fail closed', () => {
+  test('main tenants with 2 child rows refuse; probe tenants with 1 resolve their root', async () => {
     const tasks = [
       [1, 11],
       [1, 12],
@@ -316,8 +316,8 @@ describe('child table under an exclusive tenant root is no tenant boundary of it
     assert.deepEqual(
       await walked(childTableDb(CHILD_MEMBERS, CHILD_PROJECTS, tasks), CHILD_PERSONAS),
       [
-        [{ table: 'mandanten', pk: '1' }],
-        [{ table: 'mandanten', pk: '2' }],
+        'identity_shared',
+        'identity_shared',
         [
           { table: 'mandanten', pk: '3' },
           { table: 'projekte', pk: '31' },

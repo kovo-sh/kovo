@@ -87,7 +87,6 @@ export interface ScopeRankableAsset {
 }
 
 export interface ScopeRankingOptions {
-  maxAssets?: number
   includeThirdParty?: boolean
   includeBulkDns?: boolean
 }
@@ -225,11 +224,7 @@ export function rankScopeAssets<T extends ScopeRankableAsset>(
     return cmp !== 0 ? cmp : a._idx - b._idx
   })
 
-  const limited = options.maxAssets !== undefined
-    ? ranked.slice(0, Math.max(0, Math.floor(options.maxAssets)))
-    : ranked
-
-  return limited.map(({ asset, score, apex, sameApexAsSeed, depth, noisy }) => ({
+  return ranked.map(({ asset, score, apex, sameApexAsSeed, depth, noisy }) => ({
     asset,
     score,
     apex,

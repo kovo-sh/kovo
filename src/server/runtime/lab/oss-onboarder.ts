@@ -1,7 +1,7 @@
 /**
  * Local-lab target primitives shared by `LabRunner`: the per-run out-of-root FS sentinels (256-bit read secret +
- * writable dir, never under `/app`) and the image-agnostic HTTP endpoint discovery that replaces the fixed `:8080` +
- * `/health` assumption. Image builds (sanitized staging, anonymous pulls, `buildEgress` phase separation) are owned by
+ * writable dir, never under `/app`) and the image-agnostic HTTP endpoint discovery that replaces the fixed `:8080`
+ * assumption. Image builds (sanitized staging, anonymous pulls, `buildEgress` phase separation) are owned by
  * `lab-build-executor.ts`; the build exports below delegate to it so existing `LabRunner` callers keep one path.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -25,8 +25,8 @@ export {
 
 /** Fallback container port: the synthetic `PORT` env every lab container receives. */
 export const LAB_PORT_ENV_DEFAULT = 8080
-/** Health paths probed when none is configured (any non-5xx answer is healthy). */
-export const LAB_HEALTH_PATH_CANDIDATES: readonly string[] = ['/health', '/']
+/** Health path probed when none is configured: the root (any non-5xx answer is healthy). */
+export const LAB_HEALTH_PATH_DEFAULT = '/'
 /** Physical bound on one endpoint probe slice inside the overall health deadline. */
 const PROBE_SLICE_MS = 1_000
 const SAFE_CONTAINER_PATH = /^\/[A-Za-z0-9._/-]{1,200}$/
@@ -184,12 +184,12 @@ export async function readImageExposedTcpPorts(
 }
 
 /**
- * Image-agnostic endpoint discovery through the lab proxy: retarget the proxy at each candidate port and probe each
- * candidate path until one answers below 5xx or the deadline expires (throws with the attempt count).
+ * Image-agnostic endpoint discovery through the lab proxy: retarget the proxy at each candidate port and probe
+ * `healthPath` until one answers below 5xx or the deadline expires (throws with the attempt count).
  */
 export async function discoverLabHttpEndpoint(input: {
   ports: readonly number[]
-  paths: readonly string[]
+  healthPath: string
   retarget: (port: number) => void
   /** `startedAtMs` is discovery's first-probe time, so a sliced probe can measure the whole cold boot. */
   probe: (path: string, timeoutMs: number, startedAtMs: number) => Promise<void>
@@ -203,28 +203,22 @@ export async function discoverLabHttpEndpoint(input: {
   while (Date.now() < deadline) {
     for (const port of input.ports) {
       input.retarget(port)
-      for (const healthPath of input.paths) {
-        input.signal?.throwIfAborted()
-        const remaining = deadline - Date.now()
-        if (remaining <= 0) break
-        attempts += 1
-        const single = input.ports.length === 1 && input.paths.length === 1
-        try {
-          await input.probe(
-            healthPath,
-            single ? remaining : Math.min(PROBE_SLICE_MS, remaining),
-            startedAtMs,
-          )
-          return { port, healthPath, attempts }
-        } catch (err) {
-          if (input.signal?.aborted) throw err
-          lastError = err instanceof Error ? err.message : String(err)
-        }
+      input.signal?.throwIfAborted()
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      attempts += 1
+      const sliceMs = input.ports.length === 1 ? remaining : Math.min(PROBE_SLICE_MS, remaining)
+      try {
+        await input.probe(input.healthPath, sliceMs, startedAtMs)
+        return { port, healthPath: input.healthPath, attempts }
+      } catch (err) {
+        if (input.signal?.aborted) throw err
+        lastError = err instanceof Error ? err.message : String(err)
       }
     }
   }
   throw new Error(
-    `Lab HTTP endpoint discovery exhausted ${attempts} probe(s) over ${input.ports.length} port(s) x ` +
-      `${input.paths.length} path(s) (${lastError}).`,
+    `Lab HTTP endpoint discovery exhausted ${attempts} probe(s) over ${input.ports.length} port(s) ` +
+      `at ${input.healthPath} (${lastError}).`,
   )
 }

@@ -23,8 +23,6 @@ import type { StageReposLimits, WorkerHost } from './worker-backend-types.ts'
 
 export const DEFAULT_MAX_STAGE_BYTES = 1024 * 1024 * 1024
 const MAX_STAGE_BYTES_ENV_CEILING = REPO_STAGE_BYTES_ENV_CEILING_BYTES
-// kovo-cap: physical:REPO_STAGING_INODE_GUARD — staged file count bounds scratch-disk inodes per snapshot.
-export const DEFAULT_MAX_STAGE_FILES = 50_000
 
 export class RepoStagingQuotaExceededError extends Error {
   readonly code: 'REPO_STAGING_BYTES_EXCEEDED' | 'REPO_STAGING_FILES_EXCEEDED'
@@ -71,12 +69,13 @@ export function resolveStageLimits(options: StageReposLimits & { env: NodeJS.Pro
     1,
     Math.floor(options.maxBytes ?? cappedEnvMaxBytes ?? DEFAULT_MAX_STAGE_BYTES),
   )
+  // An operator limit only: with none set, the byte ceiling alone bounds the snapshot.
   const maxFiles = Math.max(
     1,
     Math.floor(
       options.maxFiles ??
         parsePositiveStageEnvInt(env, 'KOVO_MAX_STAGE_REPO_FILES') ??
-        DEFAULT_MAX_STAGE_FILES,
+        Number.POSITIVE_INFINITY,
     ),
   )
   const maxInodes = Math.max(maxFiles, Math.floor(options.maxInodes ?? maxFiles * 2))
@@ -155,9 +154,8 @@ export function stageReadableReposTree(
       if (st.isSymbolicLink()) continue
       const relPosix = relative(resolvedRoot, srcChild).split(sep).join('/')
       if (st.isDirectory()) {
-        const nameLower = entry.name.toLowerCase()
         // Skip `.git` directories so multi-hundred-MB git object stores never exhaust scratch disk/inodes.
-        if (nameLower === 'node_modules' || nameLower === '.git') continue
+        if (entry.name.toLowerCase() === '.git') continue
         if (isSensitiveRepoPath(relPosix)) continue
         stagedInodes += 1
         if (stagedInodes > maxInodes) {

@@ -153,7 +153,12 @@ test('compose stack: every service container receives the run sentinel mounts', 
     runId: 'run-fsb-compose',
     environment: 'local-lab',
     repoDir,
-    labConfig: { enabled: true, dockerComposeFile: 'docker-compose.yml', healthTimeoutMs: 5_000 },
+    labConfig: {
+      enabled: true,
+      dockerComposeFile: 'docker-compose.yml',
+      internalPort: 8080,
+      healthTimeoutMs: 5_000,
+    },
     fsSentinelMount: mount,
     signal: AbortSignal.timeout(15_000),
   })

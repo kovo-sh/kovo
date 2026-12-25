@@ -32,13 +32,6 @@ import {
 } from './lab-db-row-ownership.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
-/** A frontier table wider than one signed row holds (`wholeRowColumns`): the caller fails closed (`cell_ceiling`). */
-class FrontierCellCeilingError extends Error {
-  constructor() {
-    super('db row frontier cell_ceiling')
-  }
-}
-
 /** A row key of a table with no primary key at all: its whole cell tuple (column-sorted), never a guess. */
 const tupleKey = (columns: readonly string[], values: readonly (string | null)[]): string =>
   JSON.stringify(columns.map((c, i) => [c, values[i] ?? null]))
@@ -133,17 +126,15 @@ export function canonicalOmitted(omitted: readonly DbOmittedTable[]): DbOmittedT
     .map(([, o]) => ({ table: o.table, reason: o.reason }))
 }
 
-/** A row's live custody and grant frontier, or a ceiling breach (fail closed). */
-export type FrontierClassification =
-  | {
-      readonly kind: 'classified'
-      /** The row's live custody (`owned`: with its `LiveOwnershipProof` lineage). */
-      readonly custody: LiveCustody
-      readonly links: readonly DbRowObservation[]
-      /** The tables a declared FK of the row or its ancestors reaches that the walk could not follow. */
-      readonly omitted: readonly DbOmittedTable[]
-    }
-  | { readonly kind: 'truncated'; readonly cause: 'cell_ceiling' }
+/** A row's live custody and grant frontier. */
+export interface FrontierClassification {
+  readonly kind: 'classified'
+  /** The row's live custody (`owned`: with its `LiveOwnershipProof` lineage). */
+  readonly custody: LiveCustody
+  readonly links: readonly DbRowObservation[]
+  /** The tables a declared FK of the row or its ancestors reaches that the walk could not follow. */
+  readonly omitted: readonly DbOmittedTable[]
+}
 
 export interface FrontierRow {
   readonly key: string
@@ -168,11 +159,7 @@ async function frontierOf(
   const unclassified: RowOwnerCustody = { kind: 'owner_fk_unproven', reason: 'U6' }
   const out = new Map<string, FrontierRow>()
   const visited = new Set([rowKey(ref)])
-  const whole = (table: string): readonly [string, ...string[]] => {
-    const cols = wholeRowColumns(graph.tables.get(table)!)
-    if (cols === null) throw new FrontierCellCeilingError()
-    return cols
-  }
+  const whole = (table: string) => wholeRowColumns(graph.tables.get(table)!)
   const parentsOf = (table: string, cols: readonly string[], vals: readonly (string | null)[]) => {
     const cells = new Map(cols.map((c, i) => [c, vals[i] ?? null] as const))
     omitted.push(...unwalkableOf(graph, table, cells))
@@ -305,7 +292,6 @@ export async function classifyRowWithFrontier(
   if (t === undefined || keyed.kind === 'refused')
     throw new Error(`row ownership: ${target.table} row key unreadable`)
   const columns = wholeRowColumns(t)
-  if (columns === null) return { kind: 'truncated', cause: 'cell_ceiling' }
   const [read] = await selectWhole(
     plant,
     [{ table: target.table, keyColumn: keyed.keyColumn, key: keyed.key, columns }],
@@ -322,27 +308,22 @@ export async function classifyRowWithFrontier(
     }
   const values = rows[0]!
   const cells = new Map(columns.map((c, i) => [c, values[i] ?? null] as const))
-  try {
-    const custody = await custodyOf(plant, resolution, target, cells, signal)
-    const ref = { table: target.table, pk: target.pk }
-    const omitted: DbOmittedTable[] = []
-    const read = await frontierOf(plant, graph, ref, columns, values, signal, omitted)
-    const frontier =
-      custody.kind === 'owned' && target.owner !== null
-        ? await classifyFrontierSiblings(plant, resolution, target, read, signal, custodyOf)
-        : read
-    const links = new Map(frontier.map(f => [f.key, f.row] as const))
-    // A party identity row keeps its party custody even when it is also an FK ancestor of the row.
-    for (const r of resolution.partyIdentityRows)
-      if (rowKey(r) !== rowKey(ref)) links.set(rowKey(r), r)
-    return {
-      kind: 'classified',
-      custody,
-      links: [...links.values()],
-      omitted: canonicalOmitted(omitted),
-    }
-  } catch (err) {
-    if (err instanceof FrontierCellCeilingError) return { kind: 'truncated', cause: 'cell_ceiling' }
-    throw err
+  const custody = await custodyOf(plant, resolution, target, cells, signal)
+  const ref = { table: target.table, pk: target.pk }
+  const omitted: DbOmittedTable[] = []
+  const ancestry = await frontierOf(plant, graph, ref, columns, values, signal, omitted)
+  const frontier =
+    custody.kind === 'owned' && target.owner !== null
+      ? await classifyFrontierSiblings(plant, resolution, target, ancestry, signal, custodyOf)
+      : ancestry
+  const links = new Map(frontier.map(f => [f.key, f.row] as const))
+  // A party identity row keeps its party custody even when it is also an FK ancestor of the row.
+  for (const r of resolution.partyIdentityRows)
+    if (rowKey(r) !== rowKey(ref)) links.set(rowKey(r), r)
+  return {
+    kind: 'classified',
+    custody,
+    links: [...links.values()],
+    omitted: canonicalOmitted(omitted),
   }
 }

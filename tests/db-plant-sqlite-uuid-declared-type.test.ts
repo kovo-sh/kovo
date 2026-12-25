@@ -28,7 +28,6 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ORIGIN = 'http://127.0.0.1:4311'
 const CONTAINER_DB_FILE = '/srv/app/data/app.db'
 const MARKER_SHAPE = /^kovo_tc_[0-9a-f]{32}$/
-const HEX32 = /^[0-9a-f]{32}$/
 const UUID36 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-db-plant-sqlite-uuid-'))
@@ -177,7 +176,7 @@ async function runAuto(t: TestContext, form: KeyForm, withItem: boolean) {
 
 const CASES: readonly { name: string; form: KeyForm; withItem: boolean; shape: RegExp }[] = [
   { name: 'hyphenated existing rows', form: 'uuid36', withItem: true, shape: UUID36 },
-  { name: '32-hex existing rows', form: 'hex32', withItem: true, shape: HEX32 },
+  { name: '32-hex existing rows', form: 'hex32', withItem: true, shape: UUID36 },
   {
     name: 'an empty table (RFC 4122 hyphenated default)',
     form: 'hex32',

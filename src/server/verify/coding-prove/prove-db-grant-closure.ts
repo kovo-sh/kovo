@@ -2,11 +2,9 @@
  * Track D3: the rows of a whole-lab scan the kernel's `actorLinked` can reach from one judged row (`layer: verify`).
  * `actorLinked` reads a row it is given only when `reachableFrontier` reaches it: the row carries a reached row's key, or
  * a reached row carries its key (`carriesToken`, the kernel's own matcher). Every other scanned row is inert, so handing
- * the kernel this closure alone gives the verdict the whole lab would, whatever the lab's size. The closure itself is
- * bounded by the snapshot row ceiling: past it the row's grants are not all read, so nothing is proved (fail closed).
+ * the kernel this closure alone gives the verdict the whole lab would, whatever the lab's size.
  */
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import { foldedId } from '../../kernel/causal/db-row-diff-parties.ts'
 import { carriesToken } from '../../kernel/causal/db-row-ownership.ts'
@@ -14,7 +12,6 @@ import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 
 export type GrantClosure =
   | { readonly kind: 'complete'; readonly rows: readonly DbRowObservation[] }
-  | { readonly kind: 'truncated' }
   | { readonly kind: 'aborted' }
 
 interface Node {
@@ -66,7 +63,6 @@ export async function grantClosureOf(
       }
       queue.push(n)
       if (!n.captured) reached.push(n.row)
-      if (reached.length > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated' }
     }
     pending = rest
   }

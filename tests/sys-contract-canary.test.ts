@@ -2026,7 +2026,10 @@ function envelopeOf(r: { code: number | null; stdout: string; stderr: string }) 
 const suiteTeardown: Pick<TestContext, 'after'> = { after: (fn, options) => after(fn as Parameters<typeof after>[0], options) }
 const agentCliEngine = { engineUp: true }
 const agentCliRuns = Promise.all([
-  runAgentCli(suiteTeardown, ['doctor', '--json'], { engineUp: true, extraEnv: { ANTHROPIC_API_KEY: FAKE_PROVIDER_KEY } }),
+  runAgentCli(suiteTeardown, ['doctor', '--json'], {
+    engineUp: true,
+    extraEnv: { ANTHROPIC_API_KEY: FAKE_PROVIDER_KEY, KOVO_MODEL: 'claude-fixture' },
+  }),
   runAgentCli(suiteTeardown, ['doctor', '--json'], { engineUp: false }),
   runAgentCli(suiteTeardown, ['agent-help'], agentCliEngine),
   runAgentCli(suiteTeardown, ['agent-help', '--json'], agentCliEngine),
@@ -2045,7 +2048,7 @@ test('Check 25: unified agent CLI — doctor/agent-help print one envelope whose
   )
   const model = checks.find(c => c.code === 'model_source')!
   assert.equal(model.status, 'pass')
-  const inMemory = 'env_bootstrap: anthropic key from env, in memory for this invocation only'
+  const inMemory = 'env_override: anthropic key from env, in memory for this invocation only'
   assert.ok(model.detail.startsWith(inMemory), model.detail)
   assert.equal(up.stdout.includes(FAKE_PROVIDER_KEY), false, 'the provider key never reaches stdout')
   assert.equal(existsSync(join(up.home, 'data')), false, 'doctor writes no data dir, store, or credential file')

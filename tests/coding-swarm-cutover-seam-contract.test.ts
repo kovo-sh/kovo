@@ -179,7 +179,6 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
       read: () => ({
         templates: [],
         roleDenials: [],
-        priorityHints: { variantLeads: [] },
         repoTree: whitebox ? REPO_TREE : null,
       }),
     },

@@ -60,7 +60,6 @@ import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
 import {
   createRuntimeCoverageBinding,
-  type CoverageProjectionSeed,
   type CoverageWireSeed,
   type HostedRuntimeCoveragePort,
   type RuntimeCoverageBinding,
@@ -127,7 +126,7 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
    * Seed the ledger from a host-projected `/surface/` (static layers + this runtime's live wire templates), the seam
    * counterpart of the hosted adapter's `projectSurface` seeding; returns the projection unchanged.
    */
-  seedCoverageFromProjection<R extends CoverageProjectionSeed>(projection: R): R
+  seedCoverageFromProjection<R>(projection: R): R
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles(prefix?: string): Promise<readonly string[]>
@@ -404,8 +403,7 @@ function bindSeamCoverage(
     factLog: seam.swarmRuntime!.factLog!,
     bump: st.bump,
   })
-  // White-box: the live scan's source-module frontier (Root `untouchedDirs`) from the SAME walker the `/surface/`
-  // projector uses, seeded at bind time so Turn 0 sees it; a later projection seed is idempotent per module path.
+  // White-box: the live scan's source-module frontier (Root `untouchedDirs`), seeded at bind time so Turn 0 sees it.
   const repoRoot = targetModeRepoRoot(contract.targetMode)
   if (repoRoot !== null)
     coverage.seedSourceModules(indexSourceModules(repoRoot, buildRepoSourceIndex).modules)

@@ -42,7 +42,7 @@ const ENV_PROVIDER_WIRES: { readonly [P in ModelEnvProvider]: EnvProviderWire } 
     name: 'Anthropic (env)',
     endpoint: 'https://api.anthropic.com/v1',
     protocol: 'messages',
-    defaultModel: 'claude-sonnet-5-5',
+    defaultModel: null,
   },
   openai: {
     name: 'OpenAI (env)',

@@ -1,7 +1,7 @@
 /**
  * C57 Rung-3 multi-service lab boot fixes (hermetic, < 5s):
- *  - primary selection is structural (dependency sinks, repo build, HTTP healthcheck, `internalPort` pin), declared
- *    order breaking a tie no structural fact separates;
+ *  - primary selection is structural (dependency sinks, repo build, `internalPort` pin); a tie no structural
+ *    fact separates fails closed;
  *  - boot diagnostics carry the container's stdout AND stderr (the engine runner merges them for `logs`, proven against
  *    a real spawned PATH `docker` shim) plus every crashed / OOM-killed sidecar;
  *  - the primary gets the registered all-in-one memory default; compose `mem_limit` / `deploy.resources.limits` are
@@ -69,58 +69,23 @@ describe('multi-service primary selection is structural (no image / port / name 
     assert.equal(primaryService.name, 'web')
   })
 
-  it('a service whose compose healthcheck probes an HTTP URL wins a port tie', () => {
-    const { primaryService } = stack(
-      [
-        'services:',
-        '  db:',
-        '    image: postgres:16',
-        '    expose: ["5432"]',
-        '  app:',
-        '    image: example/app:1',
-        '    expose: ["3000"]',
-        '    healthcheck:',
-        '      test: ["CMD", "curl", "-f", "http://localhost:3000/healthz"]',
-        '',
-      ].join('\n'),
-    )
-    assert.equal(primaryService.name, 'app')
-  })
-
-  it('among app sinks, the one depending on another service wins a port-less tie', () => {
-    const { primaryService } = stack(
-      [
-        'services:',
-        '  postgres:',
-        '    image: postgres:16',
-        '  helper:',
-        '    image: example/helper:1',
-        '  app:',
-        '    image: example/app:1',
-        '    depends_on: [postgres]',
-        '',
-      ].join('\n'),
-    )
-    assert.equal(primaryService.name, 'app')
-  })
-
-  it('a stack no structural fact separates keeps declared order; the internalPort pin overrides it (clean twin)', () => {
+  it('a tie no structural fact separates fails closed; the internalPort pin resolves it (clean twin)', () => {
     const yaml = [
       'services:',
       '  db:',
       '    image: postgres:16',
       '    expose: ["5432"]',
-      '  cache:',
-      '    image: redis:7',
-      '    expose: ["6379"]',
+      '  app:',
+      '    image: example/app:1',
+      '    expose: ["3000"]',
       '',
     ].join('\n')
-    assert.equal(stack(yaml).primaryService.name, 'db')
+    assert.throws(() => stack(yaml), { code: 'LAB_PRIMARY_SERVICE_AMBIGUOUS' })
     const pinned = resolveLabStackServices({
-      labConfig: { enabled: true, internalPort: 6379 },
+      labConfig: { enabled: true, internalPort: 3000 },
       composeYaml: yaml,
     })
-    assert.equal(pinned.primaryService.name, 'cache')
+    assert.equal(pinned.primaryService.name, 'app')
   })
 })
 

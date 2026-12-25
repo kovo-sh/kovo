@@ -7,7 +7,7 @@
  *   (b) `source: 'sql'` shows the vulnerable unscoped `WHERE id = ?` beside its clean twin's
  *       `WHERE id = ? AND office_id = ?`, with every literal and the principal_b canary redacted;
  *   (c) a `--prove` round answers `{ available: false, reason: 'proof_round' }` and never touches the reader;
- *   (d) a read past the inline window spills every redacted line to `/kovo-scratch/logs/r<N>-<k>.log`.
+ *   (d) a long read returns every redacted line inline.
  * Negative controls: a foreign cursor fails closed (`read_error`), an unknown option is `sandbox_api_misuse`, an
  * unbound port answers the typed `no_lab_target` and renders no hint.
  */
@@ -336,45 +336,24 @@ describe('(c) a --prove round never reads target logs', () => {
   })
 })
 
-describe('(d) an oversized read spills every redacted line to /kovo-scratch/logs/', () => {
-  test('the inline tail is bounded and r<N>-<k>.log holds the full redacted read', async () => {
+describe('(d) a long read returns every redacted line inline', () => {
+  test('no window drops a line the byte bound holds', async () => {
     const ring = createLoopbackLogRing(sanitizer())
     const server = await startTarget(ring, 'vulnerable')
-    const counters: string[] = []
     try {
-      const dir = scratch()
-      const out = await hostFor(
-        originOf(server),
-        { kind: 'bound', reader: ring },
-        counters,
-      ).runExploreScript({
-        script: `
+      const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
+        {
+          script: `
           await kovo.http('alice', '/noise')
-          const first = await kovo.targetLogs({ tail: ${NOISE_LINES} })
-          const second = await kovo.targetLogs({ since: 'round', tail: ${NOISE_LINES} })
-          const facts = { truncated: first.truncated, n: first.lines.length, last: first.lines.at(-1) }
-          console.log(JSON.stringify({ ...facts, first: first.path, second: second.path }))
+          const log = await kovo.targetLogs({ tail: ${NOISE_LINES} })
+          const leaked = log.lines.some(l => l.includes(${JSON.stringify(PRINCIPAL_B_CANARY)}))
+          console.log(JSON.stringify({ truncated: log.truncated, n: log.lines.length, leaked }))
         `,
-        archive: archiveOf(dir, 'r6'),
-      })
-      const doc = printed<{
-        truncated: boolean
-        n: number
-        last: string
-        first: string
-        second: string
-      }>(out)
-      assert.equal(doc.truncated, true)
-      assert.ok(doc.n < NOISE_LINES)
-      assert.equal(doc.first, '/kovo-scratch/logs/r6-1.log')
-      assert.equal(doc.second, '/kovo-scratch/logs/r6-2.log')
-      const host = join(dir, 'logs', 'r6-1.log')
-      assert.ok(existsSync(host))
-      const spilled = readFileSync(host, 'utf8').trimEnd().split('\n')
-      assert.equal(spilled.length, NOISE_LINES)
-      assert.equal(spilled.at(-1), doc.last)
-      assert.ok(!spilled.join('\n').includes(PRINCIPAL_B_CANARY))
-      assert.ok(counters.includes('coding_prove.target_logs.spilled'))
+        },
+      )
+      const doc = printed<{ truncated: boolean; n: number; leaked: boolean }>(out)
+      assert.equal(doc.n, NOISE_LINES)
+      assert.equal(doc.leaked, false)
     } finally {
       stopTarget(server)
     }
@@ -585,7 +564,7 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
     )
     const all = await port_.reader.read({ source: 'all' })
     assert.ok(all.available, JSON.stringify(all))
-    const allText = [...all.lines, all.spillBytes ?? ''].join('\n')
+    const allText = all.lines.join('\n')
     assert.match(
       allText,
       /boot ok mode=production/,
@@ -656,9 +635,9 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
     const all = await port_.reader.read({ source: 'all' })
     assert.ok(all.available, JSON.stringify(all))
     const calls = callsOf(dir).slice(before)
-    assert.ok(calls.some(c => c.join(' ') === 'logs --timestamps --tail 41 web-1-lab'))
+    assert.ok(calls.some(c => c.join(' ') === 'logs --timestamps --tail 4097 web-1-lab'))
     assert.ok(!calls.some(c => c[0] === 'ps'), 'a lab target never runs the attach resolver')
-    const text = [...all.lines, all.spillBytes ?? ''].join('\n')
+    const text = all.lines.join('\n')
     assert.match(text, /Key \(email\)=\? already exists\./)
     for (const value of LIVE_SECRETS) assert.ok(!text.includes(value), `leaked ${value}: ${text}`)
     await dispose()

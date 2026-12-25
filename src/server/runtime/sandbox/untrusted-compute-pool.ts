@@ -32,7 +32,6 @@ export type {
   WorkerTaskResponse,
 } from './untrusted-compute-pool-contract.ts'
 export {
-  DEFAULT_UNTRUSTED_MAX_CONCURRENCY,
   DEFAULT_UNTRUSTED_MAX_PAYLOAD_BYTES,
   DEFAULT_UNTRUSTED_MAX_QUEUE_SIZE,
   DEFAULT_UNTRUSTED_TASK_TIMEOUT_MS,

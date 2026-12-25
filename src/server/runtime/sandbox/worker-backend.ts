@@ -46,7 +46,7 @@ export type {
   WorkerResult, InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget,
 } from './worker-backend-types.ts'
 export type WorkerSessionOptions = BaseWorkerSessionOptions & WorkerScratchMountOptions
-export { DEFAULT_MAX_STAGE_BYTES, DEFAULT_MAX_STAGE_FILES, RepoStagingQuotaExceededError } from './worker-backend-helpers.ts'
+export { DEFAULT_MAX_STAGE_BYTES, RepoStagingQuotaExceededError } from './worker-backend-helpers.ts'
 export { classifyOwnerLiveness, currentPidNamespace, isOwnerPidAlive, readProcStartTicks } from './worker-backend-owner.ts'
 import type * as WorkerProtocol from '../../../../worker/protocol.ts' // compile-time host <-> worker wire parity only (erased at runtime)
 /** JSON wire view: an optional key's explicit `undefined` never reaches the wire, so parity widens optional keys with

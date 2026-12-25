@@ -31,7 +31,6 @@ const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-key-shape-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
-const HEX32 = /^[0-9a-f]{32}$/
 const UUID36 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const GROUP_A = 'aa'.repeat(16)
 const GROUP_B = 'bb'.repeat(16)
@@ -113,7 +112,7 @@ const alice = { table: 'users', pk: ALICE }
 const groupA = { table: 'groups', pk: GROUP_A }
 const groupB = { table: 'groups', pk: GROUP_B }
 
-describe('insertOwned text primary keys take the table key shape', () => {
+describe('insertOwned text primary keys are fresh prefixed keys, whatever the existing ones look like', () => {
   test('undashed-uuid, hyphenated-uuid, other-text and empty CHAR(32) tables', async () => {
     const { file, conn } = lab(
       `INSERT INTO recipes (id, user_id, name) VALUES ('${'d1'.repeat(16)}', '${ALICE}', 'soup');`,
@@ -128,10 +127,7 @@ describe('insertOwned text primary keys take the table key shape', () => {
       signal,
     )
     const pks = out.map(o => (o.kind === 'planted' ? o.canary.cell.pk : `refused:${o.reason}`))
-    assert.match(pks[0]!, HEX32, 'CHAR(32) uuid table: 32-hex key')
-    assert.match(pks[1]!, UUID36, 'hyphenated uuid table: RFC 4122 key')
-    assert.match(pks[2]!, /^kovo_pk_[0-9a-f]{16}$/, 'other text keys keep the prefixed key')
-    assert.match(pks[3]!, HEX32, 'empty CHAR(32) table: shaped by its declared length')
+    for (const pk of pks) assert.match(pk, /^kovo_pk_[0-9a-f]{16}$/)
     const stored = rows(file, `SELECT id FROM recipes WHERE id = '${pks[0]}'`)
     assert.equal(stored.length, 1, 'the planted key is the stored key')
   })
@@ -200,7 +196,7 @@ describe('insertOwned never adds a second row to a 1:1 owner table', () => {
     )
     assert.deepEqual(held, { kind: 'refused', reason: 'unique_fk_1to1' })
     assert.equal(fresh?.kind, 'planted', JSON.stringify(fresh))
-    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, HEX32)
+    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, /^kovo_pk_/)
     const prefs = rows(file, 'SELECT group_id FROM group_preferences ORDER BY group_id')
     assert.deepEqual(
       prefs.map(r => r['group_id']),
@@ -289,7 +285,7 @@ describe('Postgres: pg_index unique keys feed the 1:1 guard and the key shape', 
       assert.ok(sql?.includes(clause), `${clause} in ${sql}`)
     assert.deepEqual(held, { kind: 'refused', reason: 'unique_fk_1to1' })
     assert.equal(fresh?.kind, 'planted', JSON.stringify(fresh))
-    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, HEX32)
+    if (fresh?.kind === 'planted') assert.match(fresh.canary.cell.pk, /^kovo_pk_/)
     assert.equal(rows(file, 'SELECT id FROM group_preferences').length, 2)
   })
 })

@@ -17,9 +17,7 @@
  * refuses the table (wire seeding owns it; the plant never guesses a polarity). Every optional non-key, non-FK,
  * non-UNIQUE, non-integer / uuid column is copied from that sibling too (an app's ORM / response model may default a
  * nullable column it never reads back as NULL); without a sibling it stays engine-filled. A copied text cell that
- * carries an earlier plant's canary takes this row's canary instead. A text primary key takes the shape the table's
- * existing keys share (32-hex or hyphenated uuid, or a 20-char `xid`; with no row, the declared length 32 / 36 names it), else a
- * `kovo_pk_<16hex>`. An owner FK that is alone a UNIQUE key of a table already holding the owner's row refuses the
+ * carries an earlier plant's canary takes this row's canary instead. A text primary key is a fresh `kovo_pk_<16hex>`. An owner FK that is alone a UNIQUE key of a table already holding the owner's row refuses the
  * table as `unique_fk_1to1` (a 1:1 table never gets a second row).
  */
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
@@ -28,7 +26,6 @@ import {
   type Closure,
   DbPlantProtocolError,
   existingRoots,
-  type KeyBoundsRead,
   type ReadMany,
   rowKey,
   scopeVerdict,
@@ -38,7 +35,6 @@ import {
 } from './db-plant-reads.ts'
 import { defaultAttachedKeys, holdsKey } from './db-plant-default-keys.ts'
 import { referencingRows, siblingRows } from './db-plant-siblings.ts'
-import { keyLength, mintTextKey, type TextKeyShape, textKeyShapesOf } from './db-plant-text-key.ts'
 import type {
   DbCellRef,
   DbColumnSchema,
@@ -53,6 +49,8 @@ import type {
 type Dialect = ReturnType<typeof dialectOf>
 
 const CANARY_PREFIX = 'kovo_tc_'
+/** A fresh text primary key `kovo_pk_<16hex>`: a key column never holds the canary, and a shorter column refuses. */
+const mintTextKey = (): string => `kovo_pk_${randomBytes(8).toString('hex')}`
 /** Reserved never-deliverable domain of an `email` canary: the kernel mint grammar's own (`formatted-canary-custody`). */
 const MINT_DOMAIN = 'kovo-mint.invalid'
 
@@ -210,9 +208,7 @@ type NonKeyRole = 'unique' | 'plain'
 function fillOf(
   d: Dialect,
   c: DbColumnSchema,
-  key:
-    | { readonly kind: 'key'; readonly textShape: TextKeyShape | null }
-    | { readonly kind: 'non_key'; readonly role: NonKeyRole },
+  key: { readonly kind: 'key' } | { readonly kind: 'non_key'; readonly role: NonKeyRole },
   plaintext: string,
 ): ColumnFill {
   const fits = (length: number): boolean => c.maxLength === null || c.maxLength >= length
@@ -221,13 +217,11 @@ function fillOf(
       case 'signed_int':
         return value(negativeInt())
       case 'uuid':
-        if (key.textShape === null) throw new Error('lab db plant: a uuid key was never shaped')
-        return value(d.typed('UUID', mintTextKey(key.textShape)))
-      case 'text':
-        if (key.textShape === null) throw new Error('lab db plant: a text key was never shaped')
-        return fits(keyLength(key.textShape))
-          ? value(d.text(mintTextKey(key.textShape)))
-          : UNSATISFIABLE
+        return value(d.typed('UUID', randomUUID()))
+      case 'text': {
+        const textKey = mintTextKey()
+        return fits(textKey.length) ? value(d.text(textKey)) : UNSATISFIABLE
+      }
       default:
         return UNSATISFIABLE
     }
@@ -266,8 +260,6 @@ export interface InsertOwnedHost {
   readonly d: Dialect
   readonly graph: DbSchemaGraph
   readonly read: ReadMany
-  /** Batched smallest / largest text-form key reads (the fresh text primary key's shape). */
-  readonly keyBounds: KeyBoundsRead
   /** Runs `statements` as ONE fail-stop engine exec (rejects when any statement fails). */
   readonly write: (statements: readonly string[], signal: AbortSignal) => Promise<void>
   /** Records the read-back canary in the port's planted-cell ledger. */
@@ -330,7 +322,6 @@ export async function insertOwnedBatch(
       out.set(s.i, refuse('unique_fk_1to1'))
       staged.splice(at, 1)
     }
-  const keyShapes = await textKeyShapes(host, staged, signal)
   const owners = await walkClosures(
     graph,
     staged.filter(s => needsOwnerClosure(graph, s.req)).map(s => s.req.owner),
@@ -352,7 +343,7 @@ export async function insertOwnedBatch(
   }[] = []
   for (const { i, req, ownerPk } of staged) {
     const formats = canaryFormatsOf(graph.tables.get(req.table)!.columns.get(req.column)!)
-    const plan = planOf(d, graph, req, owners, keyShapes, formats[0]!)
+    const plan = planOf(d, graph, req, owners, formats[0]!)
     if (typeof plan === 'string') {
       out.set(i, refuse(plan))
       continue
@@ -380,7 +371,7 @@ export async function insertOwnedBatch(
     // sibling row; a cell a re-plan cannot fill refuses that layout (`insert_unsatisfiable`), never a guess.
     const later = (rest: readonly ColumnCanaryFormat[]): Planned['next'] =>
       rest.map((format, k) => () => {
-        const again = planOf(d, graph, req, owners, keyShapes, format)
+        const again = planOf(d, graph, req, owners, format)
         return typeof again === 'string' ? again : statementOf(again, later(rest.slice(k + 1)))
       })
     const first = statementOf(plan, later(formats.slice(1)))
@@ -410,25 +401,6 @@ const uniqueOwnerFks = (graph: DbSchemaGraph, req: DbInsertRequest): DbForeignKe
   )
 }
 
-/**
- * Per distinct table of `staged` whose single primary key is a required text / uuid column, the fresh key's shape
- * (`textKeyShapesOf`); every other table needs none.
- */
-async function textKeyShapes(
-  host: InsertOwnedHost,
-  staged: readonly { readonly req: DbInsertRequest }[],
-  signal: AbortSignal,
-): Promise<Map<string, TextKeyShape>> {
-  const columns = new Map<string, DbColumnSchema & { readonly name: string }>()
-  for (const { req } of staged) {
-    const pk = singlePkOf(host.graph, req.table)!
-    const c = host.graph.tables.get(req.table)!.columns.get(pk)
-    if (c?.fill === 'required' && (c.valueClass === 'text' || c.valueClass === 'uuid'))
-      columns.set(req.table, { ...c, name: pk })
-  }
-  return textKeyShapesOf(host.graph, columns, host.keyBounds, signal)
-}
-
 /** The owner's closure is walked only when another FK needs pinning or the scope is cross-tenant. */
 const needsOwnerClosure = (graph: DbSchemaGraph, req: DbInsertRequest): boolean =>
   otherForeignKeys(graph, req).length > 0 || req.scope.kind === 'cross_tenant'
@@ -455,7 +427,6 @@ function planOf(
   graph: DbSchemaGraph,
   req: DbInsertRequest,
   owners: ReadonlyMap<string, Closure>,
-  keyShapes: ReadonlyMap<string, TextKeyShape>,
   format: ColumnCanaryFormat,
 ): InsertPlan | DbPlantRefusal {
   const table = graph.tables.get(req.table)!
@@ -483,7 +454,7 @@ function planOf(
     if (table.foreignKeys.some(f => f.column === name)) return 'insert_unsatisfiable'
     const role: NonKeyRole = unique.has(name) ? 'unique' : 'plain'
     const key = table.primaryKey.includes(name)
-      ? ({ kind: 'key', textShape: keyShapes.get(req.table) ?? null } as const)
+      ? ({ kind: 'key' } as const)
       : ({ kind: 'non_key', role } as const)
     const fill = fillOf(d, c, key, plaintext)
     switch (fill.kind) {

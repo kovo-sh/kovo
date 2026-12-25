@@ -108,7 +108,7 @@ function previewRow(secretOffset: number): typeof brokerExchanges.$inferSelect {
   } as typeof brokerExchanges.$inferSelect
 }
 
-test('transcript-slice bodyPreview redacts the full stored preview before clipping', () => {
+test('transcript-slice bodyPreview redacts and ships the full stored preview', () => {
   const exchangesById = new Map([['ex-preview', previewRow(2030)]])
   const slices = [
     buildFindingTranscript(['ex-preview'], exchangesById, [KEYRING_ONLY], false)
@@ -124,16 +124,15 @@ test('transcript-slice bodyPreview redacts the full stored preview before clippi
     ).transcriptSlices[0]!,
   ]
   for (const slice of slices) {
-    // A value straddling the 2048 clip must leave no prefix fragment behind.
     assert.ok(
       !slice.bodyPreview.includes(KEYRING_ONLY.value.slice(0, 8)),
       slice.bodyPreview.slice(2000),
     )
-    assert.ok(slice.bodyPreview.length <= 2048)
+    assert.ok(slice.bodyPreview.endsWith('z'.repeat(4096)), 'nothing is cut')
   }
 })
 
-test('transcript-slice bodyPreview clean twin keeps benign text and redacts an in-window value', () => {
+test('transcript-slice bodyPreview clean twin keeps benign text and redacts the value', () => {
   const exchangesById = new Map([['ex-preview', previewRow(100)]])
   const [slice] = buildFindingTranscript(
     ['ex-preview'],
@@ -143,6 +142,5 @@ test('transcript-slice bodyPreview clean twin keeps benign text and redacts an i
   ).transcriptSlices
   assert.ok(slice!.bodyPreview.startsWith('a'.repeat(100) + KEYRING_ONLY.placeholder))
   assert.ok(!slice!.bodyPreview.includes(KEYRING_ONLY.value))
-  assert.equal(slice!.bodyPreview.length, 2048)
-  assert.ok(slice!.bodyPreview.endsWith('z'), 'benign tail survives up to the clip')
+  assert.ok(slice!.bodyPreview.endsWith('z'.repeat(4096)), 'the benign tail survives whole')
 })

@@ -40,6 +40,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -331,6 +332,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
   const factLog = new HostFactLog()
+  // Each persona's attested login identifier, which its users row is keyed by.
+  bindProberIdentityPort(factLog, new Map(IDS.map(id => [id, [id]])))
   const recordedIds = new Set<string>()
   let seq = 0
   const counters = new Map<string, number>()

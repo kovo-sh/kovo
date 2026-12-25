@@ -840,7 +840,7 @@ describe('immutable repo snapshots', () => {
     return { runner, createMounts, calls }
   }
 
-  test('prepareReposMount ALWAYS stages an isolated snapshot even on clean 0o755/0o644 repos and strips .git, .env, node_modules, and symlinks', t => {
+  test('prepareReposMount ALWAYS stages an isolated snapshot even on clean 0o755/0o644 repos and strips .git, .env, and symlinks (dependency source stays)', t => {
     assert.equal(DEFAULT_MAX_STAGE_BYTES, 1024 * 1024 * 1024)
 
     const work = makeTempDir(t, 'kovo-snap-always-')
@@ -869,7 +869,7 @@ describe('immutable repo snapshots', () => {
     assert.equal(existsSync(cleanMountDir), false, 'cleanup must remove staged snapshot')
     assert.equal(existsSync(srcFile), true, 'cleanup must never modify or remove host repo')
 
-    // 2. World-readable repo with .git, .env, node_modules, and symlinks strips all of them while preserving source + .env.example.
+    // 2. World-readable repo with .git, .env, and symlinks strips all of them while preserving source, dependencies + .env.example.
     const mixedRepo = join(work, 'mixed-world-readable')
     mkdirSync(join(mixedRepo, 'acme', 'app', '.git', 'hooks'), { recursive: true, mode: 0o755 })
     mkdirSync(join(mixedRepo, 'acme', 'app', 'node_modules', 'dep'), { recursive: true, mode: 0o755 })
@@ -888,7 +888,7 @@ describe('immutable repo snapshots', () => {
       assert.equal(readFileSync(join(preparedMixed.mountDir, 'acme', 'app', '.env.example'), 'utf8'), 'SECRET_KEY=placeholder\n')
       assert.equal(existsSync(join(preparedMixed.mountDir, 'acme', 'app', '.git')), false)
       assert.equal(existsSync(join(preparedMixed.mountDir, 'acme', 'app', '.env')), false)
-      assert.equal(existsSync(join(preparedMixed.mountDir, 'acme', 'app', 'node_modules')), false)
+      assert.equal(existsSync(join(preparedMixed.mountDir, 'acme', 'app', 'node_modules', 'dep', 'index.js')), true)
       assert.equal(existsSync(join(preparedMixed.mountDir, 'acme', 'app', 'sym-escape')), false)
     } finally {
       preparedMixed.cleanup()

@@ -26,7 +26,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import { POST_RUN_SEALED_EVENT } from '../src/server/core/ports/post-worker-adjudicator.ts'
 import { ADJUDICATOR_CLOSED_EVENT } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -47,7 +46,7 @@ const HARDENED_NODE_FLAGS = [
   '--regexp-backtracks-before-fallback=10000',
 ]
 const APP_IMAGE = `sha256:${'a'.repeat(64)}`
-const REPORT_ROWS = DB_ROW_SNAPSHOT_MAX_ROWS + 128
+const REPORT_ROWS = 640
 
 // ---- the app --------------------------------------------------------------------------------------------------------
 

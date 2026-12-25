@@ -316,18 +316,11 @@ export function assertLabNamedVolumesUnshared(services: readonly LabServiceSpec[
   }
 }
 
-/** A service that declares an HTTP surface: a pinned health path or a compose healthcheck that probes an HTTP URL. */
-const declaresHttpSurface = (service: LabServiceSpec): boolean =>
-  service.healthPath !== undefined ||
-  deriveHealthPathFromHealthcheck(service.healthcheck) !== undefined
-
 /**
  * Structural primary-service choice (no image, port or service-name tables): the only service, else the one listening
- * on the operator-pinned `internalPort`. Otherwise the candidates are the dependency sinks (no other service
- * `depends_on` them, so a depended-on backing store is never the target), narrowed to the unique sink built from the
- * repo, then to the one declaring an HTTP surface (`healthPath` / HTTP compose healthcheck), then to the one depending
- * on another service, then to the one listening on a port; a tie that survives every structural fact resolves to
- * the first declared candidate (the operator `internalPort` pin overrides it).
+ * on the operator-pinned `internalPort`. Otherwise the dependency sinks (no other service `depends_on` them, so a
+ * depended-on backing store is never the target): the only one, else the only one built from the repo, else the only
+ * one listening on a port. A surviving tie fails closed: the operator pins `internalPort`, the lab never guesses.
  */
 export function choosePrimaryService(
   services: readonly LabServiceSpec[],
@@ -351,9 +344,13 @@ export function choosePrimaryService(
   const chosen =
     unique(pool, () => true) ??
     unique(pool, s => s.dockerfile !== undefined || s.image === undefined) ??
-    unique(pool, declaresHttpSurface) ??
-    unique(pool, s => (s.dependsOn ?? []).length > 0) ??
     unique(pool, s => s.internalPort !== undefined)
-  // Declared order is the last structural fact; a wrong pick fails the primary's HTTP health wait, never a probe.
-  return chosen ?? pool[0] ?? first
+  if (chosen === undefined) {
+    throw new LabBootError(
+      'LAB_PRIMARY_SERVICE_AMBIGUOUS',
+      `lab services ${pool.map(s => `"${s.name}"`).join(', ')} could each be the target: set labConfig.internalPort ` +
+        'to the port the application listens on.',
+    )
+  }
+  return chosen
 }

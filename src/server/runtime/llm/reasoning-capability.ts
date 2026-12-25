@@ -6,9 +6,9 @@
  * is not supported with this model.`, or reject the effort VALUE we sent (`Unsupported value: 'medium'`,
  * `error.code: 'unsupported_value'`, `error.param: 'reasoning.effort'`). The provider transport (`makeFetch`
  * in `provider.ts`) uses this module to:
- *   1. detect that 400 class (`isUnsupportedReasoningParam400`, plus the structured value rejection bound to
- *      the request's own reasoning knob: the error envelope's `param`, or the quoted token after the
- *      protocol's `Unsupported value:` prefix naming a reasoning knob / the exact effort value sent),
+ *   1. detect that 400 class from the error's protocol structure, bound to the request's own reasoning knob: the
+ *      error envelope's `param`, or the quoted token after the protocol's `Unsupported parameter:` /
+ *      `Unsupported value:` prefix naming a reasoning knob / the exact effort value sent,
  *   2. cache the `(endpoint, model)` pair as reasoning-unsupported for the process, and
  *   3. retry the identical request ONCE without the reasoning knobs (`reasoningUnsupportedRetryBody`).
  * Every later request to the same pair is stripped before egress (`withReasoningCapability`), so the
@@ -29,11 +29,6 @@ export const MAX_REASONING_CAPABILITY_ENTRIES = 256
 
 const reasoningUnsupportedPairs = new Set<string>()
 
-/** `Unsupported parameter: 'reasoning.effort'`, `Unrecognized request argument supplied: reasoning_effort`, ... */
-const UNSUPPORTED_PARAM_NAMING_REASONING_RE = /\b(?:unsupported|unrecognized|unknown)\s+(?:request\s+)?(?:parameter|argument|field)s?\b[^\n]{0,80}?\breasoning(?:[._](?:effort|summary))?\b/i
-/** `'reasoning.effort' is not supported with this model`, `reasoning_effort is not supported`, ... */
-const REASONING_NOT_SUPPORTED_RE = /\breasoning(?:[._](?:effort|summary))?['"`]?\s+(?:is\s+)?(?:not\s+supported|unsupported|not\s+allowed)\b/i
-
 /** The `(endpoint, model)` pair a wire capability is remembered under. */
 export function capabilityKey(settings: Pick<CapabilitySettings, 'endpoint' | 'model'>): string {
   return `${settings.endpoint.trim().replace(/\/+$/, '').toLowerCase()}\u0000${settings.model.trim()}`
@@ -45,8 +40,6 @@ function appliesTo(settings: CapabilitySettings): boolean {
 
 /** Top-level reasoning request knobs: stripped on a capability mismatch, and (with `reasoning.*`) matched in errors. */
 const REASONING_BODY_KNOBS: readonly string[] = ['reasoning', 'reasoning_effort']
-/** The OpenAI-compatible error grammar's value-rejection prefix (`Unsupported value: '<token>' ...`). */
-const UNSUPPORTED_VALUE_PREFIX = 'unsupported value:'
 
 function namesReasoningKnob(param: string): boolean {
   const name = param.trim()
@@ -78,11 +71,11 @@ function sentReasoningEfforts(rawBody: string): string[] {
   return [nested, rec.reasoning_effort].filter((v): v is string => typeof v === 'string' && v.length > 0)
 }
 
-/** The quoted token right after `Unsupported value:` (`'medium'`, `"reasoning_effort"`), else `null`. */
-function unsupportedValueToken(message: string): string | null {
-  const at = message.toLowerCase().indexOf(UNSUPPORTED_VALUE_PREFIX)
+/** The quoted token right after `prefix` (`'medium'`, `"reasoning_effort"`), else `null`. */
+function quotedTokenAfter(message: string, prefix: string): string | null {
+  const at = message.toLowerCase().indexOf(prefix)
   if (at < 0) return null
-  const rest = message.slice(at + UNSUPPORTED_VALUE_PREFIX.length).trimStart()
+  const rest = message.slice(at + prefix.length).trimStart()
   const quote = rest[0]
   if (quote !== "'" && quote !== '"' && quote !== '`') return null
   const end = rest.indexOf(quote, 1)
@@ -91,21 +84,16 @@ function unsupportedValueToken(message: string): string | null {
 
 /**
  * HTTP 400 that rejects a reasoning knob the request actually carries, read from the error's protocol structure: the
- * envelope's `param` names a reasoning knob, or its `Unsupported value:` token is a reasoning knob name or the exact
+ * envelope's `param` names a reasoning knob, or its `Unsupported parameter:` / `Unsupported value:` token is a reasoning knob name or the exact
  * effort value this body sent (Azure: `Unsupported value: 'medium'`).
  */
 function rejectsSentReasoningKnob(errText: string, rawBody: string): boolean {
   const envelope = errorEnvelope(errText)
   if (envelope?.param && namesReasoningKnob(envelope.param)) return true
-  const token = unsupportedValueToken(envelope?.message || errText)
+  const message = envelope?.message || errText
+  const token = quotedTokenAfter(message, 'unsupported parameter:') ?? quotedTokenAfter(message, 'unsupported value:')
   if (token === null) return false
   return namesReasoningKnob(token) || sentReasoningEfforts(rawBody).includes(token)
-}
-
-/** True when a provider HTTP 400 body says the reasoning request parameter is unsupported. */
-export function isUnsupportedReasoningParam400(errText: string): boolean {
-  if (!errText) return false
-  return UNSUPPORTED_PARAM_NAMING_REASONING_RE.test(errText) || REASONING_NOT_SUPPORTED_RE.test(errText)
 }
 
 export function isReasoningUnsupported(settings: CapabilitySettings): boolean {
@@ -164,7 +152,7 @@ export function reasoningUnsupportedRetryBody(
   errText: string,
 ): string | null {
   if (status !== 400 || !appliesTo(settings)) return null
-  if (!isUnsupportedReasoningParam400(errText) && !rejectsSentReasoningKnob(errText, rawBody)) return null
+  if (!rejectsSentReasoningKnob(errText, rawBody)) return null
   const stripped = stripReasoningParams(rawBody)
   if (stripped === null) return null
   noteReasoningUnsupported(settings)

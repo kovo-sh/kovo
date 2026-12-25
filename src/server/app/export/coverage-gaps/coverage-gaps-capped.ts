@@ -42,18 +42,14 @@ export type GapScope = Pick<
 export interface GapBucket {
   readonly scope: GapScope
   count: number
-  readonly exchangeIds: string[]
   readonly eventIds: number[]
-  readonly statuses: Set<number>
   readonly reasons: Set<string>
 }
 
 /** One piece of telemetry evidence noted into a bucket. */
 export interface GapCitation {
   readonly count: number
-  readonly exchangeId?: string | undefined
   readonly eventId?: number | undefined
-  readonly status?: number | undefined
   readonly reason?: string | undefined
 }
 
@@ -66,7 +62,7 @@ export interface GapBuckets {
   ) => CoverageGapEntry[]
 }
 
-/** The single bucket builder behind every coverage-gap classifier (scrubbed reasons, bounded render citations). */
+/** The single bucket builder behind every coverage-gap classifier (scrubbed reasons, every citation). */
 export function createGapBuckets(secrets: readonly NamedSecret[], zdr: boolean): GapBuckets {
   const byKey = new Map<string, GapBucket>()
   const note = (key: string, scope: GapScope, cite: GapCitation): void => {
@@ -75,34 +71,25 @@ export function createGapBuckets(secrets: readonly NamedSecret[], zdr: boolean):
       b = {
         scope,
         count: 0,
-        exchangeIds: [],
         eventIds: [],
-        statuses: new Set(),
         reasons: new Set(),
       }
       byKey.set(key, b)
     }
     b.count += cite.count
-    if (cite.exchangeId !== undefined) b.exchangeIds.push(cite.exchangeId)
     if (cite.eventId !== undefined) b.eventIds.push(cite.eventId)
-    if (cite.status !== undefined) b.statuses.add(cite.status)
-    // kovo-cap: render:gap-reason-chars
-    if (cite.reason) b.reasons.add(scrub(cite.reason, secrets, zdr).slice(0, 180))
+    if (cite.reason) b.reasons.add(scrub(cite.reason, secrets, zdr))
   }
   const emit: GapBuckets['emit'] = (kind, summary) =>
     [...byKey.values()].map(b => {
-      // kovo-cap: render:gap-summary-reasons
-      const reasons = [...b.reasons].slice(0, 2).join('; ')
+      const reasons = [...b.reasons].join('; ')
       return {
         kind,
         ...b.scope,
         count: b.count,
         summary: scrub(summary(b, reasons ? `: ${reasons}` : ''), secrets, zdr),
-        // kovo-cap: render:gap-exchange-id-citations
-        exchangeIds: [...new Set(b.exchangeIds)].slice(0, 25),
-        // kovo-cap: render:gap-event-id-citations
-        eventIds: [...new Set(b.eventIds)].slice(0, 25),
-        ...(b.statuses.size ? { sampleStatuses: [...b.statuses].sort((x, y) => x - y) } : {}),
+        exchangeIds: [],
+        eventIds: [...new Set(b.eventIds)],
       }
     })
   return { note, emit }

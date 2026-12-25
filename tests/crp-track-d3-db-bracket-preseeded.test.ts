@@ -23,6 +23,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import type { DbRowTarget } from '../src/server/runtime/lab/db-row-snapshot.ts'
@@ -282,6 +283,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
   const factLog = new HostFactLog()
+  // Each persona's attested login identifier, which its users row is keyed by.
+  bindProberIdentityPort(factLog, new Map(IDS.map(id => [id, [id]])))
   const recordedIds = new Set<string>()
   let seq = 0
   const counters = new Map<string, number>()
@@ -483,7 +486,7 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
     assertNeverBracketed(r, 'frontier.db_row_diff_snapshot_truncated')
   })
 
-  /** 600 more records of an uninvolved user: the table alone is past the snapshot row ceiling. */
+  /** 600 more records of an uninvolved user: a table hundreds of rows deep. */
   const CROWD = `
     INSERT INTO orgs (id, name) VALUES ('org-crowd', 'Crowd');
     INSERT INTO users (id, handle, org_id) VALUES ('user-crowd', 'crowd', 'org-crowd');
@@ -491,7 +494,7 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
       INSERT INTO records (id, owner_id, title)
       SELECT 'crowd-' || i || '-row', 'user-crowd', 'Crowd entry' FROM n;`
 
-  describe('a table past the snapshot row ceiling', () => {
+  describe('a table hundreds of rows deep', () => {
     it("TP: alice's PATCH of bob's seeded record confirms", async t => {
       const r = await prove(t, { app: 'vulnerable', seed: CROWD })
       assert.equal(r.out.confirmed, true, r.dump)
@@ -516,12 +519,12 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
         assert.ok(r.probed.length >= 1 && r.probed.every(e => e.status === 200), r.dump)
       })
 
-    it('grants past the ceiling are never read in part: refused', async t => {
+    it('TP: hundreds of grants to an uninvolved user are all read, and none names alice', async t => {
       const seed = `${CROWD}
         INSERT INTO soft_shares SELECT 'share-' || id, '${bob.record}', 'user-crowd'
         FROM records WHERE owner_id = 'user-crowd'`
       const r = await prove(t, { app: 'vulnerable', seed })
-      assertNeverBracketed(r, 'grant_closure_truncated')
+      assert.equal(r.out.confirmed, true, r.dump)
     })
   })
 

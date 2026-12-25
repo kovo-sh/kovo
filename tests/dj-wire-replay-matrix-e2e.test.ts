@@ -57,6 +57,7 @@ import type {
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
+import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -317,6 +318,8 @@ async function rig(
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
   const factLog = new HostFactLog()
+  // Each persona's attested login identifier, which its users row is keyed by.
+  bindProberIdentityPort(factLog, new Map(IDS.map(id => [id, [id]])))
   const recordedIds = new Set<string>()
   const counters = new Map<string, number>()
   const lab = bindLabDbSnapshotPort({

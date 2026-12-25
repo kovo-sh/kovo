@@ -12,12 +12,11 @@
  *      only once the engine catalog introspects. A Postgres server whose `POSTGRES_DB` plants no row is planted in its
  *      other catalog databases. Identity lookups and owned inserts are batched (`lab-db-plant-identity.ts`).
  *   2. A persona's identity row is the ONE row of an FK-referenced table whose text cell (or primary key) exactly equals
- *      one of the persona's own attested values (login email, verified principal id, handle); an ambiguous value is
+ *      one of the persona's own attested values (login email, verified principal id); an ambiguous value is
  *      discarded, disagreeing values refuse the persona; the operator-chosen handle never names a row. A row personas
  *      of one declared tenant share is planted once for all of them; a row shared across tenants (or tenant-less
  *      personas) refuses every holder.
- *   3. Every table with a declared FK to the identity row's table (never one whose rows hold a persona's attested login
- *      value: `attestedIdentityTables`) gets ONE fresh row through `DbPlant.insertOwned`
+ *   3. Every table with a declared FK to the identity row's table gets ONE fresh row through `DbPlant.insertOwned`
  *      (`cross_tenant` scope rooted at the identity row): its FKs reference the identity row, the marker sits in its
  *      plantable text cell, and a table whose other required columns the catalog cannot satisfy is refused. No
  *      pre-existing row (a live session, a recipe canary, seeded app state) is ever written (QA c3ffae4ca n2).
@@ -76,12 +75,7 @@ import {
   identityRefusalOf,
   resolveIdentities,
 } from './lab-db-plant-identity.ts'
-import {
-  anchorTargets,
-  attestedIdentityTables,
-  plantableTables,
-  plantOwnedWaves,
-} from './lab-db-plant-targets.ts'
+import { anchorTargets, plantOwnedWaves } from './lab-db-plant-targets.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** Container engine whose compose labels name the lab project (both reached through the docker-compatible CLI). */
@@ -97,8 +91,8 @@ export type LabDbScope =
   | { readonly kind: 'outside_lab'; readonly reason: string }
 
 /**
- * One authenticated persona; `identities` are its own attested values (never guessed from column names): a string is
- * an exact value, a `CredentialPrincipal` a wire-accepted credential-derived key matched on catalog keys only.
+ * One authenticated persona; `identities` are its own attested values (never its operator-chosen handle, never guessed
+ * from column names): a string is an exact value, a `CredentialPrincipal` a wire-accepted credential-derived key matched on catalog keys only.
  */
 export interface LabPlantPersona {
   readonly handle: string
@@ -149,8 +143,6 @@ export interface LabDbPlantReport {
   /** Planted rows handed to their owners as full `PlantedRowCustody` (`{ table, pkCol, markerCol, pk, fkParents }`). */
   readonly rowsWithCustody: number
   readonly identityRefusals: readonly LabPlantIdentityRefusal[]
-  /** Persona-attested FK-reachable plantable tables no anchor planted into (`attestedIdentityTables`). */
-  readonly attestedTablesSkipped: readonly string[]
   /** The DB's integer key counters raised to their high-entropy floor before planting (upward only). */
   readonly sequenceFloor: SequenceFloorReport
 }
@@ -431,11 +423,8 @@ async function plantDatabase(
       identityRefusals.push(identityRefusalOf(persona.handle, outcome))
     else identities.set(persona, outcome)
   }
-  const anchorTables = [...identities.values()].flatMap(o => [o.row, ...o.tenantRoots])
-  const candidates = plantableTables(graph, new Set(anchorTables.map(r => r.table)))
-  const attested = await attestedIdentityTables(plant, graph, personas, candidates, signal)
   // Wave 1 under every anchor, then each planted row's FK children: one batched `insertOwned` per wave.
-  const wave1 = anchorTargets(graph, identities, identityRefusals, attested)
+  const wave1 = anchorTargets(graph, identities, identityRefusals)
   const attempts = await plantOwnedWaves(plant, graph, wave1, signal)
   const rows: PlantedRowSummary[] = []
   let wave2RowsPlanted = 0
@@ -474,7 +463,6 @@ async function plantDatabase(
     wave2RowsPlanted,
     rowsWithCustody,
     identityRefusals,
-    attestedTablesSkipped: [...attested].sort(),
     sequenceFloor,
   }
 }

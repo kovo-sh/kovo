@@ -55,19 +55,19 @@ describe('retest prober identity port: the one identity channel', () => {
     assert.deepEqual(
       personas.map(p => [p.handle, [...p.identities].sort()]),
       [
-        ['alice', ['alice', 'alice@org-a.test']],
-        ['bob', ['bob', 'bob@org-b.test']],
+        ['alice', ['alice@org-a.test']],
+        ['bob', ['bob@org-b.test']],
       ],
     )
     assert.ok(!JSON.stringify(personas).includes(SECRET))
   })
 
-  it('the grant persona projection carries no identity side channel: an unbound log stays handle-only', () => {
+  it('the grant persona projection carries no identity side channel: an unbound log attests no one', () => {
     for (const p of provePersonasOfGrant(grant)) assert.ok(!('dbIdentities' in p), p.id)
     const personas = roundLabPersonasOf(coreOf({ kind: 'unbound', reason: 'test' }))
     assert.deepEqual(
       personas.map(p => p.identities),
-      [['alice'], ['bob']],
+      [[], []],
     )
   })
 })

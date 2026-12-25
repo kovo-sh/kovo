@@ -213,7 +213,6 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       deniedPersona: p.memberCredKey,
       deniedStatus: p.memberStatus,
     })),
-    priorityHints: { variantLeads: [] },
     repoTree: topology?.digest.repoTree ?? null,
   })
   const builds = new Set<Promise<void>>() // in-flight code-graph builds (run-scoped; emptied as each settles)

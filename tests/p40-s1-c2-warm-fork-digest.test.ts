@@ -16,7 +16,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -31,7 +30,7 @@ const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ])
-const WIDE_ROWS = DB_ROW_SNAPSHOT_MAX_ROWS + 88
+const WIDE_ROWS = 600
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-p40-s1-db-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -190,13 +189,12 @@ describe('P40 S1: a read-only round keeps its warm fork past the sealed-capture 
       assert.equal(l.forks.checkedOut.length, 1)
       assert.deepEqual(l.forks.disposed, [])
       assert.ok(!l.counters.some(c => c.includes('db_unattested')), String(l.counters))
-      // The regression class: the sealed one-database capture of this very fork refuses it.
+      // The sealed capture reads the wide lab whole and still refuses to choose between two databases.
       const sealed = await boundPort(l.ports[0]).captureScope(new AbortController().signal)
-      const expected =
-        stack === 'wide'
-          ? { kind: 'truncated', cause: 'row_ceiling' }
-          : { kind: 'refused', reason: 'lab_db_ambiguous' }
-      assert.deepEqual(sealed.capture, expected)
+      if (stack === 'wide') {
+        assert.equal(sealed.capture.kind, 'complete')
+        assert.ok(sealed.capture.kind === 'complete' && sealed.capture.rows.length >= WIDE_ROWS)
+      } else assert.deepEqual(sealed.capture, { kind: 'refused', reason: 'lab_db_ambiguous' })
       await l.host.closeExploreForks()
       assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
     })

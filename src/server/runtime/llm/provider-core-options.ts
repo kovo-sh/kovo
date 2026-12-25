@@ -1,10 +1,11 @@
 /**
- * Provider option/config types, transport tunables, cost + transcript-token estimation, and the
+ * Provider option/config types, transport tunables, cost estimation, and the
  * telemetry / proactive-cooldown helpers shared by the facade, stream, and pool modules.
  */
 import { createHash } from 'node:crypto'
 import type { ProviderSettings, RoleAffinity, ThinkingLevel } from '../../../domain.ts'
 import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
+import { LLM_CHARS_PER_TOKEN } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProviderFailureKind, UsageCallback } from '../../core/ports/llm-judge.ts'
 import type { ProviderCircuitBreakerRouter } from '../../engine/provider-circuit-breaker.ts'
@@ -44,8 +45,6 @@ export const defaultFirstEventTimeoutMs = 45_000
 export const defaultIdleTimeoutMs = 60_000
 
 export const defaultTotalTimeoutMs = 600_000
-
-export const defaultMaxCalls = 220
 
 export const defaultMaxTransportRetries = 2
 
@@ -260,109 +259,20 @@ export function estimateCostUsd(
 }
 
 /**
- * Usage of an attempt aborted / stalled before a usage frame: the outbound request bytes (~4 bytes/token) are the
- * prompt, of which the caller's served-prefix hint (clamped to the prompt) bills as cached input.
- * Residual Heuristic (Debt): bytes/4 (and the stream's `deltaChars / 4` output estimate) are not tokenizer counts;
- * telemetry tags every such attempt `usageProvenance: 'estimated'` so it never enters measured cache-rate math.
+ * Usage of an attempt aborted / stalled before a usage frame: the outbound request bytes at the registered
+ * `LLM_CHARS_PER_TOKEN` are the prompt, of which the caller's served-prefix hint (clamped to the prompt) bills as cached
+ * input. Telemetry tags every such attempt `usageProvenance: 'estimated'` (never measured cache-rate math).
  */
 export function estimateAbortUsage(
   requestBytes: number,
   estimatedCachedInputTokens: number | undefined,
 ): { inputTokens: number; cachedInputTokens: number; outputTokens: number } {
-  const inputTokens = Math.max(1, Math.ceil(nonNegativeTokens(requestBytes) / 4))
+  const inputTokens = Math.max(1, Math.ceil(nonNegativeTokens(requestBytes) / LLM_CHARS_PER_TOKEN))
   const cachedInputTokens = Math.min(
     inputTokens,
     Math.floor(nonNegativeTokens(estimatedCachedInputTokens)),
   )
   return { inputTokens, cachedInputTokens, outputTokens: 0 }
-}
-
-function estimateValueChars(
-  value: unknown,
-  cache: WeakMap<object, number>,
-  cacheObjects: boolean,
-  depth = 0,
-): number {
-  if (typeof value === 'string') return value.length + 2
-  if (typeof value === 'number' || typeof value === 'boolean') return 8
-  if (value === null || value === undefined) return 4
-  if (typeof value !== 'object' || depth > 16) return 8
-
-  if (cacheObjects) {
-    const cached = cache.get(value)
-    if (cached !== undefined) return cached
-  }
-
-  let total = 2
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      total += estimateValueChars(value[i], cache, true, depth + 1) + 1
-    }
-  } else {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      total += k.length + 4 + estimateValueChars(v, cache, true, depth + 1)
-    }
-  }
-  if (cacheObjects) {
-    cache.set(value, total)
-  }
-  return total
-}
-
-/**
- * Incremental transcript token estimator backed by a per-session `WeakMap` cache.
- * Avoids synchronous full-transcript serialization on every LLM turn:
- * previously seen message & tool objects hit the cache in O(1), measuring only new turns.
- */
-export function createTranscriptTokenEstimator(): {
-  estimate(transcript: unknown): number
-  readonly cacheHits: number
-  readonly cacheMisses: number
-} {
-  const cache = new WeakMap<object, number>()
-  let hits = 0
-  let misses = 0
-
-  const measureEntry = (entry: unknown): number => {
-    if (entry && typeof entry === 'object') {
-      const cached = cache.get(entry)
-      if (cached !== undefined) {
-        hits += 1
-        return cached
-      }
-      misses += 1
-      return estimateValueChars(entry, cache, true, 0)
-    }
-    return estimateValueChars(entry, cache, false, 0)
-  }
-
-  return {
-    get cacheHits() {
-      return hits
-    },
-    get cacheMisses() {
-      return misses
-    },
-    estimate(transcript: unknown): number {
-      if (!transcript || typeof transcript !== 'object') {
-        return Math.ceil(estimateValueChars(transcript, cache, false, 0) / 3.5)
-      }
-      const rec = transcript as Record<string, unknown>
-      let chars = 2
-      for (const [k, v] of Object.entries(rec)) {
-        chars += k.length + 4
-        if (Array.isArray(v)) {
-          chars += 2
-          for (let i = 0; i < v.length; i++) {
-            chars += measureEntry(v[i]) + 1
-          }
-        } else {
-          chars += estimateValueChars(v, cache, false, 1)
-        }
-      }
-      return Math.ceil(chars / 3.5)
-    },
-  }
 }
 
 export interface ResolvedSessionAffinity {

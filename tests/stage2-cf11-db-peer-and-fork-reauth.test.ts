@@ -2,7 +2,7 @@
  * STAGE-2 CF-11 (<5s, `$0`, Rung 1), no internal mocks:
  *  - Lab DB peer rows (a real SQLite file through the production `createDbPlant` / `bindLabDbSnapshotPort`; `node:sqlite`
  *    stands in for `docker exec <db> sqlite3`): a table keyed by `(workspace_id, item_id)` with more rows under one
- *    workspace than `DB_ROW_SNAPSHOT_MAX_ROWS` still locates every row a persona live-owns, captures one of them
+ *    workspace of hundreds of rows still locates every row a persona live-owns, captures one of them
  *    complete, and gives the write bracket its third-tenant peer row. A stranger's rows never become one.
  *  - Fork re-auth (two real 127.0.0.1 servers, the production service composition, broker, persona auth manager and
  *    vault): a session that expires inside a lab fork is replaced by a login on that fork alone. The live target is
@@ -24,7 +24,6 @@ import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import { compositeRowPk } from '../src/server/core/ids/custody-ids.ts'
 import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
@@ -54,7 +53,7 @@ const PLANE: readonly LabPlantPersona[] = [
   { handle: 'carol', tenant: 'tenant_c', identities: ['carol'] },
 ]
 const USER_ID = { alice: 101, bob: 102, carol: 103, stranger: 104 } as const
-const PEER_ROWS = DB_ROW_SNAPSHOT_MAX_ROWS + 100
+const PEER_ROWS = 612
 const itemKey = (id: number): string =>
   compositeRowPk([
     ['workspace_id', '1'],

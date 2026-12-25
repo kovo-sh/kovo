@@ -2,9 +2,9 @@
  * PULSE26-5 W2 (Rung 1, hermetic, `$0`, synthetic `app-a` names only):
  *
  *   (a) live white-box scans populate `sourceModules` at bridge bind time (`bindSeamCoverage` -> the binding's
- *       `seedSourceModules`), idempotent with a later `/surface/` projection seed (`seedFromProjection`);
+ *       `seedSourceModules`), idempotent per module path;
  *   (b) `route-coverage.json` carries real `untouchedDirs` before the Root's Turn 0, and the host sends nothing first;
- *   (c) an ATTACHED stack (no lab booted) records its health pathname from its container's declared raw-HTTP
+ *   (c) an ATTACHED stack (no lab booted) records its health pathname from its container's declared exec-form
  *       healthcheck (`Config.Healthcheck.Test`, read through the container-engine argv edge).
  */
 import assert from 'node:assert/strict'
@@ -88,7 +88,7 @@ describe('live source modules: seeded at bind time, idempotent with the projecti
     assert.equal(bridge.snapshot().counters['coverage.seeded.source_modules'], 3)
   })
 
-  it('seedSourceModules then seedFromProjection of the same modules never double-counts', () => {
+  it('seeding the same modules twice never double-counts', () => {
     const counters = new Map<string, number>()
     const binding = createRuntimeCoverageBinding({
       personas: [{ id: 'alice', authenticated: true }],
@@ -101,9 +101,6 @@ describe('live source modules: seeded at bind time, idempotent with the projecti
     const modules = [mod('src/routes/items.ts'), mod('src/lib/db.ts')]
     binding.seedSourceModules(modules)
     binding.seedSourceModules(modules)
-    const surface = tmp('surface')
-    writeFileSync(join(surface, 'source-modules.json'), JSON.stringify({ modules }))
-    binding.seedFromProjection({ dir: surface, sourceModules: {} }, { templates: [] })
     const total = (binding.port.getSummary() as unknown as { sourceModules: { total: number } })
       .sourceModules.total
     assert.equal(total, 2)
@@ -217,38 +214,24 @@ function attachedEngine(origin: string, test: readonly string[], argvs: string[]
 }
 
 describe('attach health path: the declared container healthcheck yields the context mount', () => {
-  it('deriveHealthPathFromHealthcheck reads raw HTTP request lines and URLs, never a bare TCP check', () => {
+  it('deriveHealthPathFromHealthcheck reads the final URL argument of the exec form, never shell text', () => {
     const derive = (test: string[]) => deriveHealthPathFromHealthcheck({ test })
-    const raw =
-      'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /app-ctx/actuator/health HTTP/1.0\\r\\n\\r\\n" >&3'
-    assert.equal(derive(['CMD-SHELL', raw]), '/app-ctx/actuator/health')
-    assert.equal(
-      derive(['CMD', 'curl', '-fsS', 'http://localhost:8080/app-ctx/health?full=1']),
-      '/app-ctx/health',
-    )
-    assert.equal(
-      derive(['CMD-SHELL', "wget -qO- 'http://localhost:${PORT}/app-ctx/ready' || exit 1"]),
-      '/app-ctx/ready',
-    )
-    assert.equal(derive(['CMD-SHELL', 'curl -f http://localhost:8080 || exit 1']), '/')
-    assert.equal(derive(['CMD-SHELL', 'nc -z 127.0.0.1 8080']), undefined)
-    assert.equal(
-      deriveHealthPathFromHealthcheck({ test: ['CMD-SHELL', raw], disabled: true }),
-      undefined,
-    )
+    const exec = ['CMD', 'curl', '-fsS', 'http://localhost:8080/app-ctx/health?full=1']
+    assert.equal(derive(exec), '/app-ctx/health')
+    assert.equal(derive(['CMD', 'curl', '-e', 'http://ref.test/x', 'http://localhost:8080']), '/')
+    assert.equal(derive(['CMD', 'nc', '-z', '127.0.0.1', '8080']), undefined)
+    assert.equal(derive(['CMD-SHELL', 'curl -f http://localhost:8080/app-ctx/health']), undefined)
+    assert.equal(deriveHealthPathFromHealthcheck({ test: exec, disabled: true }), undefined)
   })
 })
 
 describe('attach mode boot facts', () => {
-  it("the attached container's raw-HTTP healthcheck records its health pathname", async () => {
+  it("the attached container's exec-form healthcheck records its health pathname", async () => {
     const origin = 'http://127.0.0.1:18089'
     assert.equal(originBootFactsOf(origin), null, 'nothing recorded before the attach step')
     const argvs: string[][] = []
     const events: string[] = []
-    const test = [
-      'CMD-SHELL',
-      'printf "GET /app-ctx/actuator/health HTTP/1.0\\r\\n\\r\\n" | nc 127.0.0.1 8080',
-    ]
+    const test = ['CMD', 'curl', '-f', 'http://127.0.0.1:8080/app-ctx/actuator/health']
     const outcome = await seedAttachBootFacts({
       runId: 'run-p26w2-attach',
       primaryOrigin: origin,
