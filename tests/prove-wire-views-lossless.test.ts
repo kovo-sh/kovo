@@ -6,9 +6,13 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
+  kernelBodySourceOf,
+  kernelOrderOf,
+  kernelWireCoreOf,
   queryPairsOf,
   queryPairsOfPathAndQuery,
   queryRecordOf,
+  roundFactOf,
   toRbacExchange,
   toTenancyExchange,
 } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
@@ -92,5 +96,44 @@ describe('c60 H0a lossless wire views', () => {
     // Pre-round shift keeps the real stamps' order; an undispatched exchange stays unstamped.
     assert.deepEqual(afterPreRound(roundHostOrder(state, 'x7'), 1), { sentOrder: 4, doneOrder: 10 })
     assert.deepEqual(roundHostOrder(state, 'x8'), { sentOrder: null, doneOrder: null })
+  })
+
+  test('the wire core reads the fact log raw wire when recorded, else the masked recording', () => {
+    const ex = recorded({ requestBody: '{"t":"<masked>"}', responseBody: '<masked>' })
+    const masked = kernelWireCoreOf(ex, kernelBodySourceOf(undefined))
+    assert.deepEqual([masked.requestBody, masked.responseBody], ['{"t":"<masked>"}', '<masked>'])
+    const fact = {
+      requestHeaders: { 'x-raw': '1' },
+      responseHeaders: { 'x-raw': '2' },
+      rawRequestBody: '',
+      rawResponseBody: null,
+    } as unknown as Parameters<typeof kernelBodySourceOf>[0]
+    const raw = kernelWireCoreOf(ex, kernelBodySourceOf(fact))
+    assert.deepEqual(
+      [raw.requestHeaders, raw.responseHeaders],
+      [{ 'x-raw': '1' }, { 'x-raw': '2' }],
+    )
+    // An empty raw body is a real recording; only an absent plane falls back to the recorded exchange.
+    assert.deepEqual([raw.requestBody, raw.responseBody], ['', '<masked>'])
+    assert.deepEqual([raw.exchangeId, raw.seq, raw.status], ['x7', 7, 200])
+  })
+
+  test('each order axis yields its own stamps and an undispatched hop stays unstamped', () => {
+    const state = {} as RoundState
+    recordHostOrder(state, 'x7', 3, 9)
+    const unstamped = { sentOrder: null, doneOrder: null }
+    const shifted = (id: string) =>
+      kernelOrderOf({ kind: 'shifted_witness', order: roundHostOrder(state, id), shift: 5 }, id)
+    assert.deepEqual(kernelOrderOf({ kind: 'round_tick', state }, 'x7'), {
+      sentOrder: 3,
+      doneOrder: 9,
+    })
+    assert.deepEqual(kernelOrderOf({ kind: 'round_tick', state }, 'x8'), unstamped)
+    assert.deepEqual(shifted('x7'), { sentOrder: 8, doneOrder: 14 })
+    assert.deepEqual(shifted('x8'), unstamped)
+    const stamps = { seq: 100, factLogSeq: 100, sentOrder: 399, doneOrder: 400 }
+    assert.deepEqual(kernelOrderOf({ kind: 'run_axis', stamps }, 'x7'), stamps)
+    // @ts-expect-error a run-wide stamp never enters a single-round fact view
+    assert.equal(roundFactOf(recorded(), { kind: 'run_axis', stamps }).doneOrder, 400)
   })
 })
