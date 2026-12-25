@@ -178,7 +178,12 @@ test('a 4D-14: control and probe query keys read one decoded plane (percent-enco
   const run = (ctlQuery: string, prbQuery: string) => {
     const prb = ex('prb', `${FILE}?sig=validsig0001&${prbQuery}`, 200, { timestampMs: 3000 })
     const ctl = ex('ctl', `${FILE}?sig=tampered01&${ctlQuery}`, 403)
-    return assertLegitimateControl({ spec: scopeSpec, control: ctl, probe: prb, allEntries: [ctl, prb] })
+    return assertLegitimateControl({
+      spec: scopeSpec,
+      control: ctl,
+      probe: prb,
+      allEntries: [ctl, prb],
+    })
   }
   for (const [ctlQuery, prbQuery] of [
     ['filter%5Bid%5D=1', 'filter[id]=1'],
