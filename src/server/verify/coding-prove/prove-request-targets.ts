@@ -20,7 +20,6 @@ import {
   walkJsonBfs,
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
-import { withParentCollectionQuery } from './parent-collection-query.ts'
 import { requestJsonOf } from './prove-csrf-token-carrier.ts'
 import { queryPairsOfPathAndQuery, wireRequestBodyOf } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -203,15 +202,4 @@ export function requestScalarLeaves(ex: RecordedProveExchange): string[] {
     if (walk.exhausted) return []
   }
   return [...requestStringLeaves(ex), ...ints]
-}
-
-/** `<collection>` of a REST item `<collection>/<item>`, its scoping query kept; null for a root / single-segment path. */
-export function parentCollectionOf(pathAndQuery: string): string | null {
-  if (pathAndQuery.includes('#')) return null
-  const at = pathAndQuery.indexOf('?')
-  const segs = (at < 0 ? pathAndQuery : pathAndQuery.slice(0, at)).replace(/\/+$/, '').split('/')
-  const item = segs.at(-1) ?? ''
-  if (segs.length <= 2 || item === '') return null
-  const query = at < 0 ? '' : pathAndQuery.slice(at + 1)
-  return withParentCollectionQuery(segs.slice(0, -1).join('/'), query, item)
 }
