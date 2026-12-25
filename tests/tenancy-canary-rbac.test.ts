@@ -744,7 +744,7 @@ test('v10 intra-tenant RBAC: operation-bound premise, privileged control, marker
     anonExchanges: [toRbac(await anonCall(origin, 'POST', '/api/orgs/org-a/settings'), 2)],
     controlExchanges: [toRbac(crossDenied, 3)], transcript: [],
   })
-  assert.equal(crossOnly.rejectedBy, 'cross_tenant_denial_not_role_premise')
+  assert.equal(crossOnly.rejectedBy, 'missing_role_restriction_premise')
 })
 
 test('v10 intra-tenant RBAC R3-05 B6-B8: operation binding, privileged control, marker attribution', async t => {

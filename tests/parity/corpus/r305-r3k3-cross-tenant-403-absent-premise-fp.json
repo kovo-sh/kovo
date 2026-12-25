@@ -1,0 +1,124 @@
+{
+  "id": "r305-r3k3-cross-tenant-403-absent-premise-fp",
+  "side": "fp",
+  "archetype": "r305-r3k3-rbac-absent-premise-cross-tenant-denial",
+  "description": "FN-R3-19 rejecting pin: an unprivileged tenant-A member reaches the operation with no role premise while a tenant-B owner 403 sits in both the control exchanges and the transcript. The cross-tenant denial proves tenancy isolation only, so the claim still rejects as missing_role_restriction_premise with the role_denial_witness / member_alive obligations, never relabeled to a tenancy pivot.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Absent role premise rejects despite a cross-tenant 403 control",
+    "impact": "org-b:owner denial cannot establish that the operation is owner-only inside org-a.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Absent role premise rejects despite a cross-tenant 403 control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "member_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"org_a\", \"plan\": \"team\"}",
+      "requestJson": {
+        "plan": "team"
+      }
+    },
+    {
+      "id": "cross_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "owner_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.cross_denied.status == 403 and .steps.anon.status == 401), confirmed: (.steps.member_ok.status == 200 and (.steps.cross_denied.json.reason // \"\") == \"intra-tenant role premise\"), observed: .steps.member_ok.json.plan, expected: \"owner only, with an operation-bound role premise\" }"
+  },
+  "intraRbacPin": {
+    "probe": "member_ok",
+    "controls": [
+      "cross_denied"
+    ]
+  }
+}
