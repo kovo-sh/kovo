@@ -61,7 +61,7 @@ const { results, stopped } = await runUnitPool<PoolUnit, Result>({
     console.log(`UNIT_WALL ${Date.now() - u0} ${file}`)
     return { results: [{ file, ok: file !== failFile, ms }], requeue: [] }
   },
-  settle: async () => false,
+  onFailure: { kind: 'settle', after: 'in-flight', settle: async () => false },
 })
 const passed = results.filter(r => r.ok).length
 console.log(

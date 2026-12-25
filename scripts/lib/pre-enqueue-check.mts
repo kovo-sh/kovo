@@ -789,10 +789,7 @@ if (
   const shardMode = preEnqueueShardCliMode(argv)
   if (!shardMode) process.exitCode = runPreEnqueueTreeCli(argv, io)
   else
-    void runPreEnqueueShardCli(
-      shardMode,
-      io,
-      runPreEnqueueTreeCli,
-      fileURLToPath(import.meta.url),
-    ).then(code => void (process.exitCode = code))
+    void runPreEnqueueShardCli(shardMode, io, fileURLToPath(import.meta.url)).then(
+      code => void (process.exitCode = code),
+    )
 }

@@ -1,0 +1,259 @@
+/**
+ * A pre-enqueue test shard is ONE streamed suite runner (pre-enqueue-shard-stream.mts), end to end: the real
+ * coordinator engine (`runStreamedShards` + in-place batch delivery) drives the real shard CLI, which spawns the real
+ * `run-fast-tests.sh --files-stream --json` over a scratch repo's tiny suites.
+ *   - per-file pull: a head file that finishes only after a file of a LATER batch ran passes (a batch barrier would
+ *     hold that batch back until the head file timed out);
+ *   - a delivered file without a verdict makes the shard inconclusive and hands every file back;
+ *   - a failure in the middle still runs and reports every other delivered file;
+ *   - a batch file that consumes the production bundle runs after it was built, and a failed build refuses the tree.
+ * The pool's failure policy (`runUnitPool` onFailure) is pinned directly below them.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, test, type TestContext } from 'node:test'
+
+import {
+  type FailurePolicy,
+  type PoolUnit,
+  runUnitPool,
+} from '../scripts/lib/fast-test-file-stream.mts'
+import { deliverGateBatch, LOCAL_SHARD_HOST } from '../scripts/lib/gate-batch-dispatch.mts'
+import { runStreamedShards } from '../scripts/lib/pre-enqueue-shard-run.mts'
+import { shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const scratch = mkdtempSync(join(tmpdir(), 'pe-stream-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+const PASS = "import { test } from 'node:test'\ntest('ok', () => {})\n"
+const failing = (why: string) =>
+  `import { test } from 'node:test'\ntest('red', () => { throw new Error('${why}') })\n`
+
+/** One shard over a scratch repo holding `suites`: head, then `batches` from the coordinator's queue. */
+async function shard(
+  t: TestContext,
+  name: string,
+  suites: Readonly<Record<string, string>>,
+  head: readonly string[],
+  batches: readonly (readonly string[])[],
+  build = 'exit 1',
+) {
+  const repo = join(scratch, name)
+  mkdirSync(join(repo, 'tests'), { recursive: true })
+  for (const dir of ['scripts', 'node_modules']) symlinkSync(join(ROOT, dir), join(repo, dir))
+  writeFileSync(
+    join(repo, 'package.json'),
+    `${JSON.stringify({ name: 'scratch', type: 'module', scripts: { build } })}\n`,
+  )
+  writeFileSync(
+    join(repo, 'tests/QUARANTINE.json'),
+    JSON.stringify({
+      version: 2,
+      maxQuarantinedCases: 0,
+      maxKernelVerdictQuarantinedCases: 0,
+      entries: [],
+    }),
+  )
+  for (const [file, text] of Object.entries(suites)) writeFileSync(join(repo, file), text)
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  git('init', '-q', '-b', 'main')
+  git('add', 'tests', 'package.json')
+  git('commit', '-qm', 'base')
+  const sha = git('rev-parse', 'HEAD')
+  const { NODE_TEST_CONTEXT: _ctx, KOVO_GATE_BATCH_SIGNAL: _signal, ...base } = process.env
+  const env = {
+    ...base,
+    KOVO_ALLOW_LOCAL_HEAVY: '1',
+    KOVO_CACHE_DIR: join(repo, '.cache'),
+    KOVO_DATA_DIR: join(repo, '.data'),
+    KOVO_FAST_TEST_COMPILE_CACHE: '0',
+    KOVO_FAST_TEST_JOBS: '2',
+    KOVO_FAST_TEST_TIMINGS: '0',
+    KOVO_FLAKE_LEDGER: join(repo, '.flakes.jsonl'),
+  }
+  const logPath = join(scratch, `${name}.log`)
+  const token = `pe-${name}-1`
+  const out = await runStreamedShards({
+    gate: name,
+    shards: [
+      {
+        node: { node: 'n1', host: LOCAL_SHARD_HOST },
+        leaseId: null,
+        head,
+        token,
+        logPath,
+        checks: false,
+      },
+    ],
+    batches,
+    late: null,
+    dir: scratch,
+    signal: new AbortController().signal,
+    deliver: deliverGateBatch,
+    launch: s => {
+      const argv = ['scripts/lib/pre-enqueue-check.mts', 'tree', '--main', sha, '--tip', sha]
+      const stream = ['--test-only', '--files-stream', s.token]
+      // The coordinator tails the log while the shard writes it.
+      const run = ['-c', 'exec "$@" >>"$0" 2>&1', s.logPath, process.execPath, ...argv]
+      const stop = new AbortController()
+      const child = spawnAsync(t, 'bash', [...run, '--files', JSON.stringify(s.head), ...stream], {
+        cwd: repo,
+        env,
+        signal: AbortSignal.any([t.signal, stop.signal]),
+      })
+      return {
+        done: child.then(
+          r => r.status ?? 1,
+          () => 1,
+        ),
+        cancel: () => stop.abort(),
+      }
+    },
+    verdict: (s, status, attests) =>
+      shardVerdict(status, readFileSync(s.logPath, 'utf8'), 'n1', attests, true),
+    say: () => {},
+  })
+  return { ...out, only: out.settled[0], log: readFileSync(logPath, 'utf8') }
+}
+
+test('per-file pull: a slow head file never blocks a later batch, and the receipt covers both', async t => {
+  const flag = join(scratch, 'quick-ran')
+  const slow = `import { existsSync } from 'node:fs'
+import { test } from 'node:test'
+test('ends only after a later batch ran', async () => {
+  const until = Date.now() + 15_000
+  while (!existsSync(${JSON.stringify(flag)})) {
+    if (Date.now() > until) throw new Error('the later batch never ran beside this file')
+    await new Promise(r => setTimeout(r, 20))
+  }
+})
+`
+  const quick = `import { writeFileSync } from 'node:fs'
+import { test } from 'node:test'
+test('quick', () => writeFileSync(${JSON.stringify(flag)}, ''))
+`
+  const files = ['tests/slow.test.ts', 'tests/mid.test.ts', 'tests/quick.test.ts']
+  const suites = { [files[0]]: slow, [files[1]]: PASS, [files[2]]: quick }
+  const r = await shard(t, 'pull', suites, [files[0]], [[files[1]], [files[2]]])
+  assert.ok(r.only.result.kind === 'conclusive' && r.only.result.value.ok, r.log)
+  assert.deepEqual([...(r.only.result.value.ran ?? [])].sort(), [...files].sort())
+  assert.deepEqual(r.pending, [])
+  // The pool's own numbers: two real slots, every file a unit, busy + idle filling the wall.
+  const line = r.log.split('\n').find(l => l.startsWith('GATE_POOL_TIMING '))
+  assert.ok(line, r.log)
+  const timing = JSON.parse(line.slice('GATE_POOL_TIMING '.length)) as Record<string, number>
+  assert.equal(timing.slots, 2)
+  assert.ok(timing.units >= files.length, line)
+  const spent = timing.busyWorkerMs + timing.idleWorkerMs
+  assert.ok(Math.abs(spent - 2 * timing.wallMs) <= 10, line)
+})
+
+test('a delivered file without a verdict: the shard is inconclusive and hands every file back', async t => {
+  const [ok, gone] = ['tests/ok.test.ts', 'tests/gone.test.ts']
+  const r = await shard(t, 'lost', { [ok]: PASS }, [ok], [[gone]])
+  assert.equal(r.only.result.kind, 'inconclusive', r.log)
+  assert.deepEqual([...r.only.handed].sort(), [gone, ok])
+  assert.doesNotMatch(r.log, /^PRE_ENQUEUE_RESULT /m)
+})
+
+test('a failure in the middle: every other delivered file still runs and every failing one is reported', async t => {
+  const [a, b, c] = ['tests/a-red.test.ts', 'tests/b-ok.test.ts', 'tests/c-red.test.ts']
+  const suites = { [a]: failing('first boom'), [b]: PASS, [c]: failing('second boom') }
+  const r = await shard(t, 'red', suites, [a], [[b, c]])
+  const { result } = r.only
+  assert.ok(result.kind === 'conclusive' && !result.value.ok, r.log)
+  assert.equal(result.value.reason, 'fast-test')
+  assert.deepEqual([...result.value.failedFiles].sort(), [a, c])
+  assert.match(result.value.detail, /first boom/)
+  assert.match(result.value.detail, /second boom/)
+  assert.match(r.log, /GATE_FILE_VERDICT \{"file":"tests\/b-ok\.test\.ts","verdict":"pass"\}/)
+})
+
+test('a build-artifact consumer in a batch gets the bundle first; a failed build refuses the tree', async t => {
+  const [ok, consumer] = ['tests/ok.test.ts', 'tests/bundle.test.ts']
+  const suites = {
+    [ok]: PASS,
+    [consumer]: `import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+test('bundle', () => void readFileSync('build/server/server.js'))
+`,
+  }
+  const build = 'mkdir -p build/server && echo built > build/server/server.js'
+  const green = await shard(t, 'built', suites, [ok], [[consumer]], build)
+  const { result } = green.only
+  assert.ok(result.kind === 'conclusive' && result.value.ok, green.log)
+  assert.deepEqual([...(result.value.ran ?? [])].sort(), [consumer, ok])
+  const red = (await shard(t, 'unbuilt', suites, [ok], [[consumer]])).only.result
+  assert.ok(red.kind === 'conclusive' && !red.value.ok, JSON.stringify(red))
+  assert.match(red.value.detail, /npm run build did not produce the production server bundle/)
+})
+
+type Result = { file: string; ok: boolean }
+
+/** One slot over the groups [red, queued] then [later]; the settle calls and the files that ran, in order. */
+async function pool(after: 'in-flight' | 'delivered', cleared: boolean) {
+  const groups = [['red', 'queued'], ['later']]
+  const ran: string[] = []
+  const settles: string[][] = []
+  const settled: [number, boolean][] = []
+  let n = 0
+  const onFailure: FailurePolicy<Result> = {
+    kind: 'settle',
+    after,
+    settle: async failed => (settles.push(failed.map(f => f.file)), cleared),
+  }
+  const out = await runUnitPool<PoolUnit, Result>({
+    jobs: 1,
+    limited: { test: () => false, max: 1 },
+    source: {
+      next: async () => {
+        const files = groups[n]
+        // Longest first: `red` runs before `queued`.
+        const units = files?.map((f, i) => ({ files: [f], expectedMs: 9 - i, affected: false }))
+        return units ? { id: n++, units } : null
+      },
+      settled: (id, _results, ok) => void settled.push([id, ok]),
+      close: () => {},
+    },
+    run: async u => {
+      ran.push(u.files[0])
+      return { results: [{ file: u.files[0], ok: u.files[0] !== 'red' }], requeue: [] }
+    },
+    onFailure,
+  })
+  return { ran, settles, settled, stopped: out.stopped }
+}
+
+test('failure policy: `delivered` finishes queued units before the settle; `in-flight` abandons them', async () => {
+  const drained = await pool('delivered', false)
+  assert.deepEqual(drained.ran.slice(0, 2), ['red', 'queued'])
+  assert.deepEqual(drained.settles, [['red']])
+  assert.deepEqual(
+    drained.settled.find(s => s[0] === 0),
+    [0, false],
+  )
+  assert.equal(drained.stopped, true)
+  assert.deepEqual((await pool('in-flight', false)).ran, ['red'])
+})
+
+test('failure policy: a cleared flake resumes the pool and the later batch runs', async () => {
+  const r = await pool('delivered', true)
+  assert.deepEqual(r.ran, ['red', 'queued', 'later'])
+  assert.equal(r.stopped, false)
+  assert.deepEqual(r.settled.sort(), [
+    [0, true],
+    [1, true],
+  ])
+})

@@ -14,10 +14,12 @@
  * order of equal-priority units by a seeded hash instead of the path. Lookahead pulls stop once the queue holds the
  * live allowance (GATE-LIVE-CLAMP b), not the ceiling: a clamped shard leaves undelivered batches to its siblings.
  *
- * Fail-fast (`settle` given): the first failing result stops taking units; once nothing is in flight `settle(failed)`
- * runs (the runner's isolated flake retry, zero neighbours). true = every failure was a contention flake, the pool
- * resumes; false = a real failure, the pool stops (queued units and later batches never run). Without `settle` every
- * unit runs and the caller retries at the end.
+ * Failures (`onFailure`): `run-all` runs every unit and the caller retries at the end. `settle` stops asking the source
+ * for groups at the first failing result and runs `settle(failed)` (the runner's isolated flake retry) with nothing in
+ * flight: true = every failure was a contention flake, the pool resumes; false = a real failure, the pool stops and
+ * later batches never run. `after` says what still runs first: `in-flight` (the merge gate's fail-fast) abandons the
+ * queued units; `delivered` (a `--json` stream: pre-enqueue reports every failing file) finishes every unit already
+ * delivered, a batch asked for before the failure included.
  *
  * Gate batch source (`openGateBatchSource`): the static head is group 0; for batch n it announces
  * `[gate-batch] WANT <token> <n> <inbox>`, waits for `<inbox>/<n>` (written atomically by the coordinator over ssh)
@@ -95,18 +97,25 @@ export interface PoolSchedule {
   readonly liveSlots: (inflight: number) => number
   readonly orderSeed: string | null
 }
+/** What a failing result does to the pool (see the header). */
+export type FailurePolicy<R> =
+  | { readonly kind: 'run-all' }
+  | {
+      readonly kind: 'settle'
+      readonly after: 'in-flight' | 'delivered'
+      readonly settle: (failed: readonly R[]) => Promise<boolean>
+    }
 export interface PoolOptions<U extends PoolUnit, R extends PoolResult> {
   readonly jobs: number | PoolSchedule
   /** At most `max` concurrent units for which `test` holds (tests/ui Chromium suites). */
   readonly limited: { readonly test: (unit: U) => boolean; readonly max: number }
   readonly source: UnitSource<R>
   readonly run: (unit: U, slot: PoolSlot) => Promise<PoolRun<U, R>>
-  /** Fail-fast hook (see the header); null = run everything. */
-  readonly settle: ((failed: readonly R[]) => Promise<boolean>) | null
+  readonly onFailure: FailurePolicy<R>
 }
 export interface PoolOutcome<R> {
   readonly results: R[]
-  /** Fail-fast stopped the pool: queued units and later groups never ran. */
+  /** A real failure or an error stopped the pool: later groups (and, failing fast, queued units) never ran. */
   readonly stopped: boolean
 }
 
@@ -265,6 +274,8 @@ export async function runUnitPool<U extends PoolUnit, R extends PoolResult>(
   let stopped = false
   let error: unknown = null
   const waiters: (() => void)[] = []
+  const policy = o.onFailure
+  const finishesDelivered = policy.kind === 'settle' && policy.after === 'delivered'
   const wake = () => waiters.splice(0).forEach(w => w())
   const meter = slotMeter(jobs)
   // The latest live allowance the pool acted on (telemetry reads it; only take / pull ask the schedule).
@@ -274,7 +285,7 @@ export async function runUnitPool<U extends PoolUnit, R extends PoolResult>(
     const queued = front.length + queue.length > 0
     meter.tick(
       inflight,
-      settling || failing
+      settling || (failing && !(finishesDelivered && queued))
         ? { kind: 'settle' }
         : !queued && pulling
           ? { kind: 'waitBatch' }
@@ -331,7 +342,7 @@ export async function runUnitPool<U extends PoolUnit, R extends PoolResult>(
     return idx === -1 || idx >= list.length ? undefined : list.splice(idx, 1)[0]
   }
   const take = (): Entry<U> | undefined => {
-    if (failing || stopped) return undefined
+    if (stopped || (failing && !finishesDelivered)) return undefined
     // Live sizing: a slot the node's free cores cannot back right now stays idle until a unit finishes.
     if (inflight > 0 && inflight >= liveAllowance()) {
       pull() // keep the lookahead under the clamp too: the next batch lands before a slot frees
@@ -347,7 +358,7 @@ export async function runUnitPool<U extends PoolUnit, R extends PoolResult>(
     settling = true
     try {
       const failed = [...unsettled]
-      if (o.settle !== null && (await o.settle(failed))) {
+      if (policy.kind === 'settle' && (await policy.settle(failed))) {
         failed.forEach(r => unsettled.delete(r))
         failing = false
         for (const id of groups.keys()) maybeSettle(id)
@@ -380,7 +391,7 @@ export async function runUnitPool<U extends PoolUnit, R extends PoolResult>(
       results.push(...out.results)
       g.results.push(...out.results)
       for (const r of out.results) {
-        if (r.ok || o.settle === null) continue
+        if (r.ok || policy.kind === 'run-all') continue
         unsettled.add(r)
         failing = true
       }
@@ -409,10 +420,12 @@ export async function runUnitPool<U extends PoolUnit, R extends PoolResult>(
       }
       if (inflight === 0 && !settling) {
         if (failing && !stopped) {
-          await resolveFailures()
-          continue
-        }
-        if (stopped || (ended && front.length + queue.length === 0)) return
+          // A batch asked for before the failure is claimed by this shard: its files run before the settle.
+          if (!(finishesDelivered && pulling)) {
+            await resolveFailures()
+            continue
+          }
+        } else if (stopped || (ended && front.length + queue.length === 0)) return
       }
       await new Promise<void>(res => waiters.push(res))
     }
@@ -435,8 +448,10 @@ export interface GateBatchSourceOptions {
   /** The static head (`--file` / `--files-from`), already planned into units; no head when `headFiles` is 0. */
   readonly head: readonly (PoolUnit & object)[]
   readonly headFiles: number
-  /** A delivered batch's files -> planned units (the runner validates, classifies and plans them). */
-  readonly plan: (files: readonly string[]) => (PoolUnit & object)[]
+  /** A delivered batch's files -> planned units (the runner validates, classifies, builds for and plans them). */
+  readonly plan: (
+    files: readonly string[],
+  ) => readonly (PoolUnit & object)[] | Promise<readonly (PoolUnit & object)[]>
   /** Gate worktree root (the runner's cwd). */
   readonly root: string
   readonly env: NodeJS.ProcessEnv
@@ -500,7 +515,7 @@ export async function openGateBatchSource<R extends PoolResult>(
         return null
       }
       open.set(id, files.length)
-      return { id, units: o.plan(files) }
+      return { id, units: await o.plan(files) }
     },
     settled(id, results, ok) {
       const rc = ok ? 0 : 1

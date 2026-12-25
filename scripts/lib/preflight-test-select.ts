@@ -111,6 +111,14 @@ export function needsBuild(root: string, file: string): boolean {
   return BUILD_SUITE_TEXT.some(re => re.test(text))
 }
 
+/** The production server bundle a build-artifact consumer reads. */
+export const PRODUCTION_BUNDLE = 'build/server/server.js'
+
+/** True when `root` lacks the production bundle and a file of `tests` may consume it: build it before they run. */
+export const bundleMissingFor = (root: string, tests: readonly string[]): boolean =>
+  !existsSync(resolve(root, PRODUCTION_BUNDLE)) &&
+  tests.some(t => existsSync(resolve(root, t)) && needsBuild(root, t))
+
 /** Select suites for the advisory enqueue check: the graph selection, plus every build consumer when a build input changed. */
 export function selectPreEnqueueTests(
   root: string,
