@@ -14,6 +14,10 @@ import {
 } from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import {
+  evaluateBrowserClickjacking,
+  type BrowserClickjackingInput,
+} from '../../src/server/kernel/oracles/browser-clickjacking.ts'
+import {
   evaluateBrowserCswsh,
   type BrowserCswshInput,
 } from '../../src/server/kernel/oracles/browser-cswsh.ts'
@@ -103,6 +107,10 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const input = subject.input as Req['input']
       const v = evaluateProtocolStateOracle({ oracle: 'csrf_bypass', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
+    case 'browser_clickjacking': {
+      const v = evaluateBrowserClickjacking(subject.input as BrowserClickjackingInput)
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
     case 'browser_cswsh': {
       const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
@@ -299,6 +307,7 @@ export function fuzzScopedSeeds(
     | 'multipartCsrf'
     | 'roleOrder'
     | 'wireRbac'
+    | 'clickjacking'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -397,6 +406,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.wireRbac,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bi_wire_rbac_binding',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'clickjacking',
+      fixtures: corpus.clickjacking,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bk_root_path_bounce',
       ),
       evaluate: evaluateFuzzSubject,
     },

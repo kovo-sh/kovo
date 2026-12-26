@@ -38,6 +38,10 @@ import {
   row,
 } from '../../tests/helpers/dj-dbop-bracket.ts'
 import { baselineCellOf, type ModelEvaluator, type ModelSeed } from './clean-twin-model-cells.mts'
+import {
+  CLICKJACKING_PIN_KEY,
+  clickjackingSeedsOf,
+} from './clean-twin-corpus-clickjacking-seeds.mts'
 import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
 import {
   SQL_CONTAINMENT_PIN_KEY,
@@ -288,6 +292,8 @@ export interface CorpusSeeds {
   readonly prerequisite: FuzzFixture[]
   /** Every confirming TP `browserCswshPins` input (`clean-twin-corpus-cswsh-seeds.mts`): Family Q's seeds. */
   readonly cswsh: FuzzFixture[]
+  /** Every confirming TP `browserClickjackingPins` input (`clean-twin-corpus-clickjacking-seeds.mts`): Family BK's seeds. */
+  readonly clickjacking: FuzzFixture[]
   /** Every confirming TP `write_field_mask` `c32Pins` input (`clean-twin-corpus-field-mask-seeds.mts`): Family X's seeds. */
   readonly fieldMask: FuzzFixture[]
   /** Every confirming TP capability-readback `bh83Pins` input (`clean-twin-corpus-owner-demotion-seeds.mts`): Family AF's seeds. */
@@ -347,6 +353,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const besideError: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
+  const clickjacking: FuzzFixture[] = []
   const fieldMask: FuzzFixture[] = []
   const ownerDemotion: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
@@ -376,6 +383,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     if (text.includes(PREREQUISITE_PIN_KEY))
       prerequisite.push(...prerequisiteSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CSWSH_PIN_KEY)) cswsh.push(...cswshSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(CLICKJACKING_PIN_KEY))
+      clickjacking.push(...clickjackingSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(FIELD_MASK_PIN_KEY))
       fieldMask.push(...fieldMaskSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(OWNER_DEMOTION_PIN_KEY))
@@ -431,6 +440,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     besideError,
     prerequisite,
     cswsh,
+    clickjacking,
     fieldMask,
     ownerDemotion,
     sqlContainment,
