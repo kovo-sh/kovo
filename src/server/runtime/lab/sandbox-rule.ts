@@ -335,6 +335,8 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--cap-drop', CAP_DROP_ALL],
   ['--security-opt', SECURITY_OPT],
   ['--read-only', BOOL],
+  // The engine's own init as PID 1 (signals reach a Node child); `--init-path` stays refused.
+  ['--init', BOOL],
   ['--tmpfs', ANY],
   ['--memory', ANY, 'm'],
   ['--memory-swap', ANY],
