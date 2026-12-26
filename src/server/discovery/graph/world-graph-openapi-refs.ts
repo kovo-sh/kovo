@@ -77,7 +77,7 @@ const pointerKey = (token: string): string => token.replaceAll('~1', '/').replac
  */
 function pointerStep(container: unknown, key: string): { readonly value: unknown } | null {
   if (Array.isArray(container)) {
-    // @syntactic-regex: RFC 6901 array-index grammar
+    // @syntactic-regex: rfc RFC 6901 §4 array-index
     return /^(?:0|[1-9][0-9]*)$/.test(key) && Object.hasOwn(container, key)
       ? { value: container[Number(key)] }
       : null
