@@ -606,6 +606,10 @@ export interface ServerSiblingExpansion {
   readonly gaps: readonly LabDbGap[]
 }
 
+/** The `gaps` of a server that could not be listed; an `app_login_only` listing answered, for that login. */
+export const unlistedGaps = (gaps: readonly LabDbGap[]): readonly LabDbGap[] =>
+  gaps.filter(g => g.reason !== 'app_login_only')
+
 /** The `(container, database)` identity of a connection. */
 export const connKey = (conn: DbConnection): string =>
   `${conn.engine}\u0000${conn.container}\u0000${conn.engine === 'sqlite' ? conn.file : conn.database}`

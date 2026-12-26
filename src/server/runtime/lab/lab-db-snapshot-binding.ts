@@ -58,6 +58,7 @@ import {
   expandServerSiblingDatabases,
   type LabDbGap,
   redactSecrets,
+  unlistedGaps,
 } from './lab-db-anchor.ts'
 import type { KovoLabDbDiscovery } from './lab-db-scope-kovo.ts'
 import {
@@ -146,9 +147,8 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     // One listed by its app login only still answers what that login sees, beside a gap that refuses whole-lab reads.
     const servers = candidates.flatMap(c => (c.kind === 'verified' ? [c.conn] : []))
     const expanded = await expandServerSiblingDatabases(servers, args.exec, signal)
-    const partial = expanded.gaps.filter(g => g.reason === 'app_login_only')
-    if (partial.length < expanded.gaps.length)
-      throw new Error(expanded.gaps.map(g => g.detail).join('; '))
+    const unlisted = unlistedGaps(expanded.gaps)
+    if (unlisted.length > 0) throw new Error(unlisted.map(g => g.detail).join('; '))
     const surveyed = new Set(candidates.map(c => connKey(c.conn)))
     const siblings = await Promise.all(
       expanded.conns
@@ -161,7 +161,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     for (const c of all)
       if (c.kind === 'verified' && !verified.has(connKey(c.conn))) verified.set(connKey(c.conn), c)
     const silent = all.flatMap(c => (c.kind === 'skipped' ? [c.gap] : []))
-    const named = [...found.gaps, ...partial]
+    const named = [...found.gaps, ...expanded.gaps]
     const isTransient = (gap: LabDbGap): boolean => gap.permanence === 'transient'
     return {
       kind: [...named, ...silent].some(isTransient) ? 'provisional' : 'settled',

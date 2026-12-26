@@ -34,7 +34,11 @@ import { chmodSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { passwordEnv } from './db-engine/stream.ts'
-import { expandServerSiblingDatabases, resolveAdminDbConnection } from './lab-db-anchor.ts'
+import {
+  expandServerSiblingDatabases,
+  resolveAdminDbConnection,
+  unlistedGaps,
+} from './lab-db-anchor.ts'
 import { resolveMysqlFamilyBin } from './db-engine/mysql-mariadb.ts'
 import { snapshotLivePrimary, type LivePrimarySnapshot } from './lab-fork-live-primary.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
@@ -374,8 +378,8 @@ async function runningWriteRefusals(
 }
 
 /**
- * The login the server's settings are read through. An app login is no admin: the server itself refuses it each
- * privileged read (which throws), and its partial database listing refuses the fork (`userDatabases`).
+ * The login the server's settings are read through. An app login is no admin: the clone then holds only what it sees,
+ * and a privileged read the server refuses it is handled where it is made.
  */
 async function engineLogin(
   exec: DbPlantExecutor,
@@ -466,8 +470,10 @@ async function userDatabases(
   signal: AbortSignal,
 ): Promise<string[]> {
   const { conns, gaps } = await expandServerSiblingDatabases(members, exec, signal)
-  if (gaps.length > 0) {
-    const details = gaps.map(g => g.detail).join('; ')
+  // Without an attested root the clone holds what the app login sees (the attested-identities fallback).
+  const unlisted = unlistedGaps(gaps)
+  if (unlisted.length > 0) {
+    const details = unlisted.map(g => g.detail).join('; ')
     throw new Error(`lab fork mysql: database listing gaps: ${details}`)
   }
   const names = new Set<string>()

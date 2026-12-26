@@ -145,11 +145,11 @@ describe('introspect-first lab DB discovery', () => {
     assert.equal(fork.kind === 'gaps' && fork.reason, 'db_sibling_discovery_gap')
   })
 
-  test('a server only its app login lists refuses whole-lab reads and forks, naming why', async () => {
+  test('a server only its app login lists refuses whole-lab reads naming why; its whole-server clone still forks', async () => {
     const { exec } = lab({ rootAttested: false })
     assert.match(await reasonOf(exec), /^database_unverified; app_login_only: mysql@/)
     const fork = await discoverLabForkLiveDbs(exec, SCOPE, signal)
-    assert.equal(fork.kind === 'gaps' && fork.reason, 'db_sibling_discovery_gap')
+    assert.equal(fork.kind, 'discovered', JSON.stringify(fork))
   })
 
   for (const [what, options] of [
