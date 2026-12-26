@@ -12,7 +12,9 @@ import {
   type TenancyCanaryInput,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
+import type { PersonaPlantedRow } from '../src/domain.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { pinRunGrantCustody, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
 
 interface PinExchange {
@@ -47,7 +49,55 @@ const PAGE = 'r305-t1cplanted-small-int-query-page-fp'
 const load = (id: string): PinCase =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
 
-function verdict(c: PinCase): string {
+type LedgerOf = (c: PinCase, xs: readonly TenancyCanaryExchange[]) => SealedHostBindingLedger
+
+const recordedLedger: LedgerOf = c =>
+  sealHostBindingLedger({
+    kind: 'replay',
+    recorded: resolveTenancyPin(c).bindingLedger as SealedHostBindingLedger,
+  })
+
+/** The ledger the live producer seals for the same round when `holders` vault the planted row. */
+const liveLedger =
+  (holders: readonly string[]): LedgerOf =>
+  (c, xs) => {
+    const { row, readback } = custody(c)
+    const planted = row as unknown as PersonaPlantedRow
+    const exchanges = xs.map(
+      x =>
+        ({
+          ...x,
+          pathAndQuery: x.path,
+          rawRequestUrl: x.path,
+          rawRequestHeaders: {},
+          credentialFingerprint: x.credentialFingerprint ?? null,
+        }) as unknown as RecordedProveExchange,
+    )
+    return sealHostBindingLedger({
+      kind: 'live',
+      source: {
+        round: {
+          exchanges,
+          factExchanges: xs.map((x, i) => ({
+            exchangeId: x.exchangeId,
+            sentOrder: 2 * i + 1,
+            doneOrder: 2 * i + 2,
+          })),
+        },
+        personas: c.personas.map(p => ({
+          id: p.handle,
+          tenant: p.tenant,
+          role: p.role,
+          authenticated: true,
+          routingHeaders: {},
+          ...(holders.includes(p.handle) ? { seedRows: [planted] } : {}),
+        })),
+      },
+      claims: [{ kind: 'planted_row_custody', plaintext: planted.plaintext, readback }],
+    })
+  }
+
+function verdict(c: PinCase, ledgerOf: LedgerOf = recordedLedger): string {
   const pin = resolveTenancyPin(c)
   const xs = c.exchanges.map((e, i): TenancyCanaryExchange => {
     const who = c.personas.find(p => p.handle === e.persona)
@@ -89,10 +139,7 @@ function verdict(c: PinCase): string {
     controlExchanges: xs.filter(x => !['seed', 'prb', 'anon_same_object'].includes(x.exchangeId)),
     transcript: xs.filter(x => !['seed', 'prb'].includes(x.exchangeId)),
     priorRunGrants: [],
-    bindingLedger: sealHostBindingLedger({
-      kind: 'replay',
-      recorded: pin.bindingLedger as SealedHostBindingLedger,
-    }),
+    bindingLedger: ledgerOf(c, xs),
   } as unknown as TenancyCanaryInput
   const v = evaluateTenancyCanary(input as Parameters<typeof evaluateTenancyCanary>[0])
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
@@ -169,4 +216,25 @@ test('a small-int planted key binds only as a proven object slot', () => {
     exchange(c, 'seed').pathAndQuery = '/memos/2'
   }
   assert.equal(replay(PAGE, otherSlot), UNBOUND, 'owner readback in another slot')
+})
+
+test('the ledger the live producer seals credits the owner and still vetoes a prober who holds the row', () => {
+  const c = load(TP)
+  const seen: string[][] = []
+  const live =
+    (holders: readonly string[]): LedgerOf =>
+    (pin, xs) => {
+      const sealed = liveLedger(holders)(pin, xs)
+      assert.deepEqual(sealed.refusals, [])
+      for (const { observation: o } of sealed.entries)
+        if (o.kind === 'planted_row_custody') seen.push([...o.holders])
+      return sealed
+    }
+  assert.equal(verdict(c, live(['owner_a'])), 'confirmed', 'owner alone holds the row')
+  assert.equal(verdict(c, live(['owner_a', 'member_b'])), UNBOUND, 'the prober holds it too')
+  // The host persona key form (persona id, NUL, tenant): never the bare handle the kernel names a principal by.
+  assert.deepEqual(seen, [
+    ['owner_a\u0000tenant-a'],
+    ['member_b\u0000tenant-b', 'owner_a\u0000tenant-a'],
+  ])
 })
