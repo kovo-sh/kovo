@@ -254,6 +254,12 @@ describe('read_disclosure secret_mint', () => {
     )
   })
 
+  test('FP: a self-planted secret is named before any write inside the window', () => {
+    const plant = write('viewer', NOTE, { memo: SECRET })
+    const between = [write('owner', '/api/shares', { note: 'n-1', with: 'viewer' })]
+    rejects(secretCase({ plant, between }).run(), 'secret_self_planted')
+  })
+
   test('FP: a plant that never sent the secret', () => {
     rejects(
       secretCase({ plant: write('owner', NOTE, { memo: 'other' }) }).run(),

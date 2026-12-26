@@ -197,7 +197,10 @@ const PLANT_CONTRAST = need(
   { kind: 'neg_control', a: 'exposure', ctrl: 'plant', dimension: 'principal' },
   'secret_self_planted',
 )
-/** The obligations both baselines owe: the plant, then the viewer's readback and the anonymous control, all quiet. */
+/**
+ * What both baselines owe before any quiet window is judged: the plant is another principal's, then the viewer's
+ * readback and the anonymous control follow it. A self-planted secret is named as such, never as a window intrusion.
+ */
 const PLANTED_ROUND = [
   need({ kind: 'before', a: 'plant', b: 'exposure' }, 'secret_exposure_before_plant'),
   PLANT_CONTRAST,
@@ -205,22 +208,24 @@ const PLANTED_ROUND = [
   need({ kind: 'same', a: 'exposure', b: 'anon', axis: TARGET }, 'secret_anon_unbound'),
   need({ kind: 'whole', a: 'exposure' }, 'secret_exposure_not_whole'),
   need({ kind: 'whole', a: 'anon' }, 'secret_anon_not_whole'),
-  quiet('plant', 'anon', 'otherWrites', 'secret_anon_window_intruded'),
 ] as const
+const ANON_WINDOW = quiet('plant', 'anon', 'otherWrites', 'secret_anon_window_intruded')
 const OBSERVED_ROUND = all(
   need({ kind: 'before', a: 'lowBefore', b: 'plant' }, 'secret_baseline_after_plant'),
   need(
     { kind: 'same', a: 'lowBefore', b: 'exposure', axis: VIEWER_REQUEST },
     'secret_readback_unbound',
   ),
+  ...PLANTED_ROUND,
   need({ kind: 'whole', a: 'lowBefore' }, 'secret_baseline_not_whole'),
   quiet('lowBefore', 'exposure', 'otherWrites', 'secret_window_intruded'),
-  ...PLANTED_ROUND,
+  ANON_WINDOW,
 )
 const CREATED_ROUND = all(
+  ...PLANTED_ROUND,
   need({ kind: 'whole', a: 'plant' }, 'secret_plant_not_whole'),
   quiet('plant', 'exposure', 'otherWrites', 'secret_window_intruded'),
-  ...PLANTED_ROUND,
+  ANON_WINDOW,
 )
 const PROJECTION_TARGET = all(
   need({ kind: 'before', a: 'privileged', b: 'exposure' }, 'projection_exposure_unordered'),
