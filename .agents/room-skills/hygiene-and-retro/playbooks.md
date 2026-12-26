@@ -145,7 +145,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, last merge-gate PASS).
 
 1. **Dispatch 8–16 parallel read-only Opus slices** (`--mode research`, one `kovo-dispatch.mjs --dag`; split large slices; add `foundry` slice via `"targetMirror"`):
-   - `engine`: `src/server/engine*/`, planners, hunters
+   - `engine`: `src/server/engine/`, `src/server/runtime/`
    - `verify`: `src/server/verify/`, oracles, choreography (kernel files **report-only**)
    - `core/discovery`: discovery, surface / route enrichment, protocol codecs
    - `orchestration/ui`: `src/server/orchestration/` (telemetry **excluded**), `src/components/`, RPC
