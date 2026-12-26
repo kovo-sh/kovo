@@ -25,12 +25,11 @@ interface ChaosWorld {
   run: ChaosRun | null
 }
 
-/** What the planted bug needs, among faults that do not matter to it. */
+/** What the planted bug needs (a rate limit and a reset), and one fault that does not matter to it. */
 const PLANTED: readonly Fault[] = [
   { kind: 'http', fault: { kind: 'http_429', retryAfter: 'numeric', seconds: 7 } },
   { kind: 'sse', fault: { kind: 'keepalive_comments' } },
   { kind: 'target', fault: 'reset' },
-  { kind: 'target', fault: 'throttled', retryAfterS: 1 },
 ]
 const PLANTED_ID = 'inv:planted_reset_meets_rate_limit'
 
@@ -50,11 +49,18 @@ const chaosModel: StatefulModel<ChaosWorld> = {
         // Each recorded choice is one the shrinker tests with whole scans, so none may be a no-op.
         const chosen = overridesOf(tapes).filter(o => siteOf(o.key).startsWith('fault.'))
         assert.equal(chosen.length, world.run.landed.length, 'every recorded fault choice landed')
+        assert.equal(overridesOf(tapes).length, chosen.length, 'only faults are chosen')
       },
     },
   ],
+  // Each shrink candidate is a whole scan. Seeded latencies would add one choice per request the scan makes, so only the
+  // planted faults are chosen: the shrink costs what `PLANTED` does, however much the product asks.
   setup: replay => ({
-    tapes: createSimTapes(CHAOS.seed, { ...replay, canonicalDefault: replay !== undefined }),
+    tapes: createSimTapes(CHAOS.seed, {
+      ...replay,
+      canonicalDefault: replay !== undefined,
+      steadyLatency: true,
+    }),
     run: null,
   }),
   teardown: () => {},

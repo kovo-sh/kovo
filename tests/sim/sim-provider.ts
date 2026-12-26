@@ -40,14 +40,28 @@ export interface SimTapeOptions {
   readonly forced?: ReadonlyMap<string, number>
   /** Every choice not forced is `0` instead of the seed's (replay and shrinking). */
   readonly canonicalDefault?: boolean
+  /** Every reply takes the canonical latency: only faults are chosen, so a shrink never grows with the scan's traffic. */
+  readonly steadyLatency?: boolean
+}
+
+/** A tape whose `latency` sites have one option, the canonical one. */
+class SteadyLatencyTape extends ChoiceTape {
+  override draw(...[at, n, weights]: Parameters<ChoiceTape['draw']>): number {
+    return super.draw(at, at.site === 'latency' ? 1 : n, weights)
+  }
 }
 
 export function createSimTapes(seed: number, options: SimTapeOptions = {}): SimTapes {
-  const { forced = new Map<string, number>(), canonicalDefault = false } = options
+  const {
+    forced = new Map<string, number>(),
+    canonicalDefault = false,
+    steadyLatency = false,
+  } = options
+  const Tape = steadyLatency ? SteadyLatencyTape : ChoiceTape
   const tape = (name: keyof SimTapes): ChoiceTape => {
     const prefix = `${name}\0`
     const own = [...forced].filter(([key]) => key.startsWith(prefix))
-    return new ChoiceTape(`${name}:${seed}`, {
+    return new Tape(`${name}:${seed}`, {
       forced: new Map(own.map(([key, value]) => [key.slice(prefix.length), value])),
       canonicalDefault,
     })
