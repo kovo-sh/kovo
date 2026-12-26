@@ -87,6 +87,7 @@ function parkedPool(deadline: number | null) {
     toolOutputMaxBytes: 64_000,
     scratchRoot: dir,
     counter: name => void counters.push(name),
+    wakeDispatch: () => undefined,
     failRun: err => {
       throw err
     },

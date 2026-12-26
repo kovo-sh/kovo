@@ -50,6 +50,7 @@ function idlePool() {
     toolOutputMaxBytes: 64_000,
     scratchRoot: '/nonexistent',
     counter: name => void counters.push(name),
+    wakeDispatch: () => undefined,
     failRun: err => {
       throw err
     },

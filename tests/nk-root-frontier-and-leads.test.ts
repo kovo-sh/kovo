@@ -1,5 +1,5 @@
 /**
- * A lead is off `unassigned_leads` only while a worker holds its claim, or once its exact route and oracle is confirmed on
+ * A lead is off `open_leads` only while a worker holds its claim, or once its exact route and oracle is confirmed on
  * the board. A holder that stops without that gives the lead back (`$0`, no LLM).
  */
 import assert from 'node:assert/strict'
@@ -57,9 +57,10 @@ function rootHarness() {
     const out = await root.dispatch({ id: 'c', type: 'function', function: call })
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w\d+ /)
   }
-  /** The footer's `unassigned_leads` count (the segment is elided at 0). */
-  const unassigned = (): number =>
-    Number(/ unassigned_leads=(\d+)/.exec(root.hostFacts())?.[1] ?? '0')
+  /** The engine's wake: the host starts a prover on every queued lead. */
+  const prove = (): void => root.dispatchQueued()
+  /** The footer's `open_leads` count (the segment is elided at 0). */
+  const open = (): number => Number(/ open_leads=(\d+)/.exec(root.hostFacts())?.[1] ?? '0')
   const confirm = (receiptId: string, oracle: string, op: string): void => {
     const proof = { kind: 'worker_script', scriptSource: 'return 1' } as const
     const base = { kind: 'agentic', workerId: 'w1', receiptId, proof } as const
@@ -71,45 +72,45 @@ function rootHarness() {
     running.delete(id)
     board.recordWorkerLifecycle(id, { phase: 'stopped', reason: 'finished' })
   }
-  return { board, spawn, unassigned, confirm, stop }
+  return { board, spawn, prove, open, confirm, stop }
 }
 
 describe('a lead is hidden by its holder or its own confirmation only', () => {
-  test('a worker that stops unconfirmed gives its lead back', async () => {
+  test('a worker that stops unconfirmed gives its lead back', () => {
     const h = rootHarness()
     h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
-    assert.equal(h.unassigned(), 1)
-    await h.spawn({ lead: 1 })
-    assert.equal(h.unassigned(), 0, 'its worker runs')
+    assert.equal(h.open(), 1)
+    h.prove()
+    assert.equal(h.open(), 0, 'its prover runs')
     h.stop('w1')
-    assert.equal(h.unassigned(), 1)
-    await h.spawn({ lead: 1 })
-    assert.equal(h.unassigned(), 0, 'a respawn takes it again')
+    assert.equal(h.open(), 1)
+    h.prove()
+    assert.equal(h.open(), 1, "one prover per lead: what it left open is the Root's")
   })
 
-  test('only a confirmation of the exact route and oracle keeps it hidden after the stop', async () => {
+  test('only a confirmation of the exact route and oracle keeps it hidden after the stop', () => {
     const h = rootHarness()
     h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
-    await h.spawn({ lead: 1 })
+    h.prove()
     h.stop('w1')
     h.confirm('r1', 'cross_tenant_read', 'GET /api/notes/:id')
     h.confirm('r2', 'cross_tenant_read', 'DELETE /api/invoices/:id')
     h.confirm('r3', 'mass_assignment', 'GET /api/invoices/:id')
-    assert.equal(h.unassigned(), 1, 'another route, method or oracle settles nothing')
+    assert.equal(h.open(), 1, 'another route, method or oracle settles nothing')
     h.confirm('r4', 'cross_tenant_read', 'GET /api/invoices/:id')
-    assert.equal(h.unassigned(), 0)
+    assert.equal(h.open(), 0)
   })
 
-  test('pass@k: the first sibling holds the lead, and it is back once that one stopped unconfirmed', async () => {
+  test('a finder spawned around a lead leaves it to its prover', async () => {
     const h = rootHarness()
     h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
     const attempt = { group: 'g1', k: 2 }
     await h.spawn({ lead: 1, attempt })
     await h.spawn({ lead: 1, attempt })
-    assert.equal(h.unassigned(), 0)
-    h.stop('w2')
-    assert.equal(h.unassigned(), 0, 'w1 still holds it')
+    assert.equal(h.open(), 1)
+    h.prove()
+    assert.equal(h.open(), 0)
     h.stop('w1')
-    assert.equal(h.unassigned(), 1)
+    assert.equal(h.open(), 0, 'a finder that stops gives back nothing')
   })
 })

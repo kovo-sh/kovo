@@ -115,6 +115,7 @@ describe('coding-swarm source leads persist at emission time', () => {
           }
           return reply(FINAL_TEXT)
         }
+        if (id !== 'coordinator') return reply('left open') // the prover the host starts on that lead
         if (turn === 0) {
           return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
         }
@@ -148,6 +149,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         runExploreScript: async () => assert.fail('this child never explores'),
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: lead => {
+          if (lead.workerId !== 'w1') return
           leads.push(lead)
           if (lead.source === 'final_reply') finalPersisted()
         },

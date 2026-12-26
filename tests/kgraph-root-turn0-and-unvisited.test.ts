@@ -20,7 +20,13 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { CODE_GRAPH_SUMMARY_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { CODE_GRAPH_CORPUS, writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
-import { bash, ORIGIN, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
+import {
+  bash,
+  ORIGIN,
+  progressOf,
+  type RootCall,
+  runRootOverCorpus,
+} from './helpers/code-graph-root-run.ts'
 
 const FILES = Object.keys(CODE_GRAPH_CORPUS).sort()
 const DIRS = [...new Set(FILES.map(f => `${dirname(f)}/`))].sort()
@@ -37,12 +43,19 @@ const corpus = (): string => {
 
 describe('the Root over a real code graph', () => {
   it('opens with code-graph.md inline and sees the unvisited surface shrink on an append-only tail', async () => {
-    const { seen, coverage, summary } = await runRootOverCorpus(corpus(), [
+    const turns: readonly RootCall[] = [
       bash("kovo-board route - <<'EOF'\nGET /admin app/views.py:14\nEOF"),
       bash('kovo-board lead go --at go/server.go:7 the export handler checks nothing'),
       bash("kovo-board route - <<'EOF'\nGET /users/:id web/api.ts:4\nEOF"),
       ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
-    ])
+    ]
+    const solo = { explicitOverride: 1 }
+    const { seen, coverage, summary } = await runRootOverCorpus(
+      corpus(),
+      turns,
+      UNRECORDED_TURN0,
+      solo,
+    )
     assert.equal(
       seen.length,
       4,

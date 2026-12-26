@@ -58,6 +58,8 @@ async function runEngine(o: {
   readonly runId: string
   readonly root: readonly Turn[]
   readonly child?: readonly Turn[]
+  /** Total agents (`1`: a solo Root, which settles its own leads). */
+  readonly agents: number
   readonly kernel?: Partial<KovoScanRuntime['kernel']>
 }) {
   const monitor = new PrefixMonitor()
@@ -89,7 +91,7 @@ async function runEngine(o: {
   await codingSwarmEngine.run(rt, {
     target: TARGET,
     budgetUsd: 50,
-    concurrencyTopology: { explicitOverride: 2 },
+    concurrencyTopology: { explicitOverride: o.agents },
     signal: AbortSignal.timeout(4_000),
     deadlineMs: undefined,
   })
@@ -101,6 +103,7 @@ describe('Root [host progress] raw facts', () => {
     const finderHeld = Promise.withResolvers<void>()
     const { rootText, kvPrefixDriftCount } = await runEngine({
       runId: 'p46-root-facts',
+      agents: 2,
       root: [
         () => reply(['spawn_worker', { area: 'src', brief: 'sweep' }]),
         () => reply(bash('kovo-board note one')),
@@ -117,7 +120,7 @@ describe('Root [host progress] raw facts', () => {
       / active_provers=0 .* anchored_dirs=0\/\S+ .* unsent_operations=0 /,
     )
     const withFinder = lines.findIndex(l => l.includes(' active_finders=1 '))
-    const finderGone = lines.findIndex(l => l.includes('active_finders=none'))
+    const finderGone = lines.findLastIndex(l => l.includes(' active_finders=0'))
     assert.ok(withFinder >= 0 && finderGone > withFinder, lines.join('\n'))
     assert.equal(kvPrefixDriftCount, 0)
   })
@@ -136,6 +139,7 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
     const explore = bash("kovo-run -e \"await kovo.as('bob').fetch('/api/bills/7')\"")
     const { c, rootText } = await runEngine({
       runId: 'p46-wire-acquit',
+      agents: 1,
       root: [
         () => reply(bash(`kovo-board lead src --route '${ROUTE}' --oracle cross_tenant_read thin`)),
         () => reply(bash('kovo-board claim 1')),

@@ -1,9 +1,10 @@
 /**
  * Sub-workers of the Universal Root Agent (C43 W1 pool; C47-MWPI W1-S4 fused cutover, `coding-swarm-coordinator`): a
- * host-owned pool of the shared production coding sessions (`runMinimalCodingWorker`, role `subworker`) the Root launches
- * through `RootOrchestrator` (`spawn_worker`). The orchestrator owns admission: the run's resolved `max_children`
- * ceiling and a pass@k attempt's group slot are checked (and the slot
- * claimed + `spawned` recorded on the board) BEFORE `launch()`, so the pool never queues, ramps or re-admits.
+ * host-owned pool of the shared production coding sessions (`runMinimalCodingWorker`, role `subworker`), all launched
+ * through `RootOrchestrator`: the Root's finders (`spawn_worker`) and the host's provers (`worker-dispatch-queue.ts`).
+ * The orchestrator owns admission: the run's resolved `max_children` ceiling and a pass@k attempt's group slot are checked (and the slot
+ * claimed + `spawned` recorded on the board) BEFORE `launch()`, so the pool never queues, ramps or re-admits; it only
+ * calls `wakeDispatch` whenever a slot, a lead or the realized burn may have changed.
  *
  *   - `launch()` hands the FULL, untruncated Root brief straight into the child session (`renderRootWorkerBrief`,
  *     appended after its opening facts; never cut at the board entry ceiling); every child runs the
@@ -309,6 +310,8 @@ export interface SwarmWorkerPoolOptions {
   readonly counter: (name: string, delta?: number) => void
   /** A non-isolatable typed provider failure of a child: the engine records it and aborts the run (fail closed). */
   readonly failRun: (err: unknown) => void
+  /** A board event, a settled worker, a served turn or a finished wait: queued sub-workers may start now. */
+  readonly wakeDispatch: () => void
 }
 
 interface PoolWorker {
@@ -365,6 +368,7 @@ export class SwarmWorkerPool {
       }
       const reason = boardWake(e)
       if (reason !== null) this.notify(reason, e.seq)
+      this.o.wakeDispatch()
     })
   }
 
@@ -503,6 +507,7 @@ export class SwarmWorkerPool {
       })
       if (heartbeat) break
     }
+    this.o.wakeDispatch()
     const wokeOn = [...this.unreadWakes(), ...(heartbeat ? ['heartbeat' as const] : [])]
     this.wakes.clear()
     const reports = this.unreported
@@ -709,6 +714,7 @@ export class SwarmWorkerPool {
     w.endedMs = this.runtime.wallNow()
     o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
     this.running.delete(w)
+    o.wakeDispatch()
     o.counter(`worker.stop.${w.status}`)
     if (w.spec.mode === 'prover') o.counter('worker.prover_settled')
     this.noteUndeliveredMessages(w)
@@ -772,7 +778,7 @@ export class SwarmWorkerPool {
 
   /** The worker's LLM port: every served turn counted. */
   private meteredLlm(w: PoolWorker): SwarmLlmPort {
-    const { llm } = this.o
+    const { llm, wakeDispatch } = this.o
     const forks = this.forks
     return {
       model: llm.model,
@@ -781,6 +787,7 @@ export class SwarmWorkerPool {
         forks.observeRequest(w.spec.workerId, req.messages) // attempt siblings: byte-identical KV prefix or throw
         const res = await llm.complete(req)
         w.turns += 1
+        wakeDispatch()
         return res
       },
       calls: () => llm.calls(),

@@ -316,6 +316,12 @@ before(async () => {
     return opened
   }
 
+  /** A solo Root: the host would start a prover on its own wire fact, a second session this script does not play. */
+  const solo = (cfg: Parameters<KovoEngine['run']>[1]): typeof cfg => ({
+    ...cfg,
+    concurrencyTopology: { explicitOverride: 1 },
+  })
+
   // Run 1: the engine finishes while a proof on `side` is still waiting for its answer. The target answers only once the
   // engine's own drain began, so nothing but that drain can bring the verdict in before the last spill.
   let late: Promise<ProofScriptOutcome> | null = null
@@ -344,7 +350,7 @@ before(async () => {
       },
     }
     try {
-      return await codingSwarmEngine.run({ ...rt, kernel }, cfg)
+      return await codingSwarmEngine.run({ ...rt, kernel }, solo(cfg))
     } finally {
       gate.held?.open()
     }
@@ -355,7 +361,7 @@ before(async () => {
   const secondId = approvedRun()
   hydrateCliResumeRun(storage, secondId, loadCliResumeRun(storage, firstId))
   resuming = true
-  const secondOpened = await session(secondId, codingSwarmEngine.run)
+  const secondOpened = await session(secondId, (rt, cfg) => codingSwarmEngine.run(rt, solo(cfg)))
   fx = {
     storage,
     app: app.origin,

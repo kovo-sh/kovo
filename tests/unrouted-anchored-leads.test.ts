@@ -11,7 +11,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import { verifierBoardLines } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+import { heldLeadLine } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   ROUTE_LEDGER_FILE,
@@ -158,10 +158,9 @@ describe('an unrouted anchored lead', () => {
   it('a spawned prover holding one is told how to move it on', async t => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
-    const claim = h.board.leads.claim(1, 'w2', { readWire: cursor => ({ rows: [], cursor }) })
     assert.match(
-      verifierBoardLines({ mode: 'prover' }, claim)[0]!,
-      /^\[board\] You hold the claim on lead #1\. #1 names no route yet: .*attach 1 .*`kovo-board leads --open`/,
+      heldLeadLine(h.board.leads.rows()[0]!.lead),
+      /^\[board\] You hold the claim on lead #1\. #1 names no route yet: .*attach 1 .*your one lead/,
     )
   })
 })

@@ -35,7 +35,7 @@ const TARGET = 'http://127.0.0.1:9'
 const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
 
 describe('deleted spawn cages', () => {
-  it('spawn_worker offers no lens or lease; a stale lens and a foreign lead area parse, an unknown mode is refused', () => {
+  it('spawn_worker offers no lens or lease; a stale lens and a foreign lead area parse, a prover mode is refused', () => {
     const schema = JSON.stringify(SPAWN_WORKER_PI_TOOL)
     for (const token of ['lens', 'audit', 'lease', 'overlapping a running'])
       assert.equal(schema.includes(token), false, token)
@@ -44,8 +44,11 @@ describe('deleted spawn cages', () => {
     const parse = (args: Readonly<Record<string, unknown>>) =>
       parseSpawnFocus(args, board, () => null)
     const focus = parse({ lens: 'nope', lead: lead.seq })
-    assert.deepEqual(focus, { mode: 'prover', attempt: null, lead, packet: null })
-    assert.match(String(parse({ mode: 'audit', lead: lead.seq })), /'finder' \| 'prover'/)
+    assert.deepEqual(focus, { mode: 'finder', attempt: null, lead, packet: null })
+    assert.match(
+      String(parse({ mode: 'prover', lead: lead.seq })),
+      /the host itself starts one prover/,
+    )
   })
 })
 

@@ -191,6 +191,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       toolOutputMaxBytes: 64_000,
       scratchRoot: tempDir('kovo-c46-pool-'),
       counter: swarmCounter,
+      wakeDispatch: () => undefined,
       failRun: err => assert.fail(String(err)),
     })
     // Admitted the way the Root's orchestrator admits it: lease + `spawned` first, then the launch.

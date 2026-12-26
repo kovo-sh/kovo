@@ -3,8 +3,8 @@
  * by the real `scripts/cli.ts scan` process (4 spawns in all, `helpers/e2e-7family-helpers.ts`), and one in-process
  * `browser_exec` group on the real settlement and kernel (`helpers/live-witness-round.ts`).
  *
- *   1. FN-R3-08: a prover that dies on empty turns gives its lead back (`unassigned_leads`); the scripted Root spawns a
- *      second prover only when the host says so, and that one settles the lead.
+ *   1. FN-R3-08: a prover that dies on empty turns gives its lead back (`open_leads`); the host starts no
+ *      second one, and the scripted Root claims and settles the lead itself once the host lists it as open.
  *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect is proved by the owner's readback
  *      (FN-R3-20); a prober that first made its own team and added a teammate still proves the foreign read (FN-R3-16).
  *      The clean twin answers the same `204` / `303` and drops the write, so its commit signal alone must prove nothing.
@@ -21,7 +21,7 @@ import {
   scanFamily,
   SILENT_ABSTAINS,
   TENANT_CAST,
-  unassignedLeadsOf,
+  openLeadsOf,
   type Family,
   type Scan,
 } from './helpers/e2e-7family-helpers.ts'
@@ -81,12 +81,9 @@ await kovo.prove({
   },
   probe: id => outsider.fetch('/api/docs/' + id),
 })`,
-  provers: 2,
-  // The first prover's model answers nothing (no text, no tool call) until the host ends the session.
-  proverTurns: nth =>
-    nth === 0
-      ? []
-      : [bashReply('prove', 'kovo-run', CRASHED_PROVER.prove), textReply('report', 'done')],
+  rootSettles: true,
+  // The prover's model answers nothing (no text, no tool call) until the host ends the session.
+  proverTurns: () => [],
   violation: 'A document belongs to one org, and the handler never compares it with the caller.',
   reviewRead: null,
 }
@@ -208,28 +205,19 @@ const isProjectRead = (r: Scan['wire'][number]): boolean =>
   r.method === 'GET' && /^\/api\/projects\/[^/]+$/.test(r.path)
 
 describe('round-3 audit seams', { concurrency: 3 }, () => {
-  it('a prover that dies unconfirmed gives its lead back, and a second prover settles it', async t => {
+  it('a prover that dies unconfirmed gives its lead back, and the Root settles it', async t => {
     const { vulnerable, clean } = await scanTwins(t, CRASHED_PROVER, { cross_tenant_read: 1 })
     for (const s of [vulnerable, clean]) {
       const root = s.outputs.root.join('\n')
-      const spawns = [
-        ...root.matchAll(/spawned (w\d+) area='server\.js' lead=(#\d+); mode=prover/g),
-      ]
-      assert.deepEqual(
-        spawns.map(m => m[1]),
-        ['w2', 'w3'],
-        s.report,
-      )
-      assert.equal(spawns[0]![2], spawns[1]![2], 'both provers were sent on the one lead')
       assert.match(root, /"workerId": "w2"[^}]*"status": "empty_response"[^}]*"confirmed": 0/)
-      // Posted, taken by w2, given back, taken by w3; then settled by its confirmation or given back again.
-      const states = unassignedLeadsOf(s.outputs.progress)
+      assert.doesNotMatch(root, /"workerId": "w3"/, 'one lead, one prover')
+      // Posted, taken by w2, given back, then held by the Root to the end.
+      const states = openLeadsOf(s.outputs.progress)
       const changes = states.filter((n, i) => n !== states[i - 1])
-      const settled = s === vulnerable ? [] : ['1']
-      assert.deepEqual(changes, ['1', 'none', '1', 'none', ...settled], s.report)
+      assert.deepEqual(changes, ['1', 'none', '1', 'none'], s.report)
     }
-    assert.match(vulnerable.outputs.prover[0]!, /CONFIRMED cross_tenant_read\b/)
-    assert.match(clean.outputs.prover[0]!, /REJECTED \[/)
+    assert.match(vulnerable.outputs.root.join('\n'), /CONFIRMED cross_tenant_read\b/)
+    assert.match(clean.outputs.root.join('\n'), /REJECTED \[/)
     assertRefused(clean, 'ben', r => r.path.startsWith('/api/docs/'), 404)
   })
 
