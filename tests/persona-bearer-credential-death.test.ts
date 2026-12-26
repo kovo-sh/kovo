@@ -21,6 +21,7 @@ import type { SecondOrderStore } from '../src/server/boundary/transport/canary-b
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { NON_DESTRUCTIVE_SAFETY_RULES } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.bearer-death.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -78,7 +79,7 @@ function harness(
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
-    mintIsolatedSession: async ({ personaHandle }) => ({
+    mintIsolatedSession: async ({ personaHandle }) => mintedLogin({
       headers: { Authorization: `Bearer iso-${personaHandle}` },
     }),
     transport: async (url, _address, _signal, options) => {

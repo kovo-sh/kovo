@@ -24,12 +24,15 @@ const KERNEL = 'src/server/kernel/'
 const REPLAY = 'src/server/verify/replay/'
 const CLASSIFIER = 'src/server/boundary/transport/broker-denial.ts'
 const DENIED = 'BrokerDenied'
-/** Modules whose exported unions are closed vocabularies: the kernel, its replay gate, and the role-premise ledger. */
+/** Modules whose exported unions are closed vocabularies: the kernel, its replay gate, the role-premise ledger, and
+ * what a persona session file or an isolated login answers. */
 const CLOSED_MODULES = [
   KERNEL,
   REPLAY,
   'src/server/verify/inline/live-dynamic-role-premises',
   'src/server/engine/live-role-denial-',
+  'src/server/boundary/custody/vault-credential-files.ts',
+  'src/server/boundary/auth/isolated-mint-target.ts',
 ] as const
 
 /** A closed union: the property its arms are told apart by (`null`: a union of string literals) and every tag. */

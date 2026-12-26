@@ -24,6 +24,7 @@ import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 type Twin = 'vuln' | 'clean'
 interface Hit {
@@ -64,7 +65,7 @@ async function runtimeOver(
     personas,
     ...(login
       ? {
-          mintIsolatedSession: async (input: { personaHandle: string }) => ({
+          mintIsolatedSession: async (input: { personaHandle: string }) => mintedLogin({
             headers: { Authorization: `Bearer ${login(input.personaHandle)}` },
           }),
         }

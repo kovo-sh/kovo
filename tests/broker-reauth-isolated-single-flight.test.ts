@@ -19,6 +19,7 @@ import {
   resolveIsolatedSessionKey,
 } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const APP_ORIGIN = 'https://app.reauth-isolated-flight.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -96,10 +97,10 @@ test(
       },
       mintIsolatedSession: async () => {
         mintCalls += 1
-        if (mintCalls === 1) return { headers: { Authorization: `Bearer ${ISO_MINT1}` } }
+        if (mintCalls === 1) return mintedLogin({ headers: { Authorization: `Bearer ${ISO_MINT1}` } })
         remintStarted.resolve()
         await waitOrTimeout(reauthStarted.promise)
-        return { headers: { Authorization: `Bearer ${ISO_MINT2}` } }
+        return mintedLogin({ headers: { Authorization: `Bearer ${ISO_MINT2}` } })
       },
       transport: async (url, _address, _signal, options) => {
         const auth = options?.headers?.Authorization ?? ''

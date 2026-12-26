@@ -1,4 +1,5 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { accessSync, constants, readFileSync, type Stats, statSync } from 'node:fs'
 import {
   CUSTODY_MANIFEST,
@@ -48,11 +49,32 @@ type SessionPayload = Partial<MintedPersonaSession> & {
   }
 }
 
+/** Which write of a file was read. */
+export interface FileStamp {
+  readonly mtimeMs: number
+  readonly ino: number
+}
+
 /** A session file of either version, unvalidated for a legacy one. */
-export type SessionFileRead = { readonly mtimeMs: number; readonly ino: number } & (
+export type SessionFileRead = { readonly stamp: FileStamp } & (
   | { readonly kind: 'v3'; readonly file: StoredSessionFile }
   | { readonly kind: 'legacy'; readonly parsed: SessionPayload }
 )
+
+/**
+ * What a persona's session file says about its session. `absent` (no file, or an empty one) says nothing; `signed_out`
+ * and `drained_legacy` (a legacy file that holds no session this version trusts) say there is none, so a holder drops
+ * the one it cached. `needles`: the secrets a drained file recorded, all primary.
+ */
+export type SessionFileState =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'signed_out'; readonly stamp: FileStamp }
+  | {
+      readonly kind: 'drained_legacy'
+      readonly needles: readonly string[]
+      readonly stamp: FileStamp
+    }
+  | { readonly kind: 'held'; readonly session: MintedPersonaSession; readonly stamp: FileStamp }
 
 export const SESSION_SNAPSHOT_SUFFIX = '.v3.session'
 export const LEGACY_SESSION_SUFFIX = '.session'
@@ -98,10 +120,10 @@ export function readSessionFile(sessionPath: string): SessionFileRead | null {
   const raw = readFileSync(path, 'utf8').trim()
   if (!raw) return null
   const parsed = JSON.parse(raw) as SessionPayload & { readonly v?: unknown }
-  const at = { mtimeMs: stat.mtimeMs, ino: stat.ino }
+  const stamp = { mtimeMs: stat.mtimeMs, ino: stat.ino }
   return parsed.v === 3
-    ? { kind: 'v3', file: parseStoredSessionFile(parsed), ...at }
-    : { kind: 'legacy', parsed, ...at }
+    ? { kind: 'v3', file: parseStoredSessionFile(parsed), stamp }
+    : { kind: 'legacy', parsed, stamp }
 }
 
 /** A legacy bundle; one written before per-origin storage keyed its one snapshot by `storageOrigins`. */
@@ -137,10 +159,7 @@ function headerCustodyOf(parsed: SessionPayload): MintedPersonaSession['headerCu
  * value was a selector, so none is left out. Empty for every other file. A `Cookie` value is not repeated whole: the
  * writer already put the cookie values worth scrubbing among `scrubTokens`.
  */
-export function readLegacyIssuedHeaderNeedles(path: string): string[] {
-  const read = readSessionFile(path)
-  if (read?.kind !== 'legacy') return []
-  const { parsed } = read
+function legacyIssuedHeaderNeedles(parsed: SessionPayload): string[] {
   if (!isUntrustedHeaderSession(parsed)) return []
   const recorded = ISSUED_HEADERS.safeParse(parsed.issuedHeaders)
   if (!recorded.success) throw new Error('Invalid persona session issued headers.')
@@ -157,18 +176,19 @@ export function readLegacyIssuedHeaderNeedles(path: string): string[] {
   return [...new Set(values.filter(Boolean))]
 }
 
-/** The persona's session; null when the file is absent, holds none, or holds one this version does not trust. */
-export function readVerifiedSessionFile(
-  path: string,
-): { session: MintedPersonaSession; mtimeMs: number; ino: number } | null {
-  const read = readSessionFile(path)
-  if (read === null) return null
-  const { mtimeMs, ino } = read
+/** {@link SessionFileState} of the session file at `path`. */
+export const readSessionFileState = (path: string): SessionFileState =>
+  sessionFileStateOf(readSessionFile(path))
+
+/** {@link SessionFileState} of a file already read ({@link readSessionFile}; null: there is none). */
+export function sessionFileStateOf(read: SessionFileRead | null): SessionFileState {
+  if (read === null) return { kind: 'absent' }
+  const { stamp } = read
   if (read.kind === 'v3') {
     const { session, scrubTokens, updatedAt } = read.file
-    if (session === null) return null
+    if (session === null) return { kind: 'signed_out', stamp }
     const minted = { ...sessionOfSnapshot(session), scrubTokens: [...scrubTokens], updatedAt }
-    return { session: minted, mtimeMs, ino }
+    return { kind: 'held', session: minted, stamp }
   }
   const { parsed } = read
   if (
@@ -179,7 +199,7 @@ export function readVerifiedSessionFile(
     !parsed.value ||
     isUntrustedHeaderSession(parsed)
   ) {
-    return null
+    return { kind: 'drained_legacy', needles: legacyIssuedHeaderNeedles(parsed), stamp }
   }
   const bundle = legacyBundleOf(parsed)
   const custody =
@@ -202,7 +222,7 @@ export function readVerifiedSessionFile(
     ...(headerCustody ? { headerCustody } : {}),
     ...(typeof parsed.updatedAt === 'number' ? { updatedAt: parsed.updatedAt } : {}),
   }
-  return { session, mtimeMs, ino }
+  return { kind: 'held', session, stamp }
 }
 
 /**
@@ -248,7 +268,7 @@ export function readLoginCredentialFile(
 }
 
 /** The current stamp of the file `refreshPersonaSession` compares against. */
-export function sessionFileStamp(sessionPath: string): { mtimeMs: number; ino: number } | null {
+export function sessionFileStamp(sessionPath: string): FileStamp | null {
   const stat = activeSessionFile(sessionPath)?.stat
   return stat === undefined ? null : { mtimeMs: stat.mtimeMs, ino: stat.ino }
 }
@@ -298,25 +318,51 @@ export function refreshPersonaSession(persona: ResolvedPersona): MintedPersonaSe
   if ((stat.mode & 0o077) !== 0)
     throw new Error('Persona session file must have owner-only permissions.')
   if (!stat.isFile() || stat.size === 0) return persona.session ?? null
-  if (
-    stat.mtimeMs !== persona.sessionMtimeMs ||
-    stat.ino !== persona.sessionIno ||
-    !persona.session
-  ) {
-    const read = readVerifiedSessionFile(persona.sessionPath)
-    if (read) {
+  if (stat.mtimeMs === persona.sessionMtimeMs && stat.ino === persona.sessionIno)
+    return persona.session ?? null
+  const state: SessionFileState = readSessionFileState(persona.sessionPath)
+  switch (state.kind) {
+    case 'absent':
+      return persona.session ?? null
+    case 'signed_out':
+      return dropCachedSession(persona, [], state.stamp)
+    case 'drained_legacy':
+      return dropCachedSession(persona, state.needles, state.stamp)
+    case 'held': {
+      const { session, stamp } = state
       appendHistory(persona, [
         persona.session?.value,
         ...(persona.session?.scrubTokens ?? []),
-        read.session.value,
-        ...(read.session.scrubTokens ?? []),
+        session.value,
+        ...(session.scrubTokens ?? []),
       ])
-      persona.session = read.session
-      persona.sessionMtimeMs = read.mtimeMs
-      persona.sessionIno = read.ino
+      persona.session = session
+      persona.sessionMtimeMs = stamp.mtimeMs
+      persona.sessionIno = stamp.ino
+      return session
     }
+    default:
+      return assertNever(state, 'SessionFileState')
   }
-  return persona.session ?? null
+}
+
+/** The file at `stamp` says the persona holds no session: stop sending the cached one, keep redacting all it held. */
+function dropCachedSession(
+  persona: ResolvedPersona,
+  needles: readonly string[],
+  stamp: FileStamp,
+): null {
+  const cached = persona.session
+  const issued = [...needles, ...(cached ? issuedHeaderValues(cached) : [])]
+  if (cached && cached.headerType !== 'cookie') issued.push(cached.value)
+  appendHistory(persona, [cached?.value, ...(cached?.scrubTokens ?? []), ...issued])
+  // A token or issued header is a primary needle whatever its shape; a login persona's history is shape-gated.
+  if (issued.length > 0)
+    persona.retiredNeedles = [...new Set([...(persona.retiredNeedles ?? []), ...issued])]
+  persona.session = undefined
+  persona.sessionMtimeMs = stamp.mtimeMs
+  persona.sessionIno = stamp.ino
+  return null
 }
 
 export function buildPersonaHeader(

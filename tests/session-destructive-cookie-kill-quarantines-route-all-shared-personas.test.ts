@@ -18,6 +18,7 @@ import {
   personaBrokerLab,
   tick,
 } from './helpers/persona-broker-lab.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const CLEARED = { 'set-cookie': 'sid=; Max-Age=0; Path=/' }
 
@@ -34,7 +35,7 @@ function sessionApp(t: TestContext, killPath: string) {
   return personaBrokerLab(t, {
     personas: [labPersona('alice', 'cookie', 'sid=a1'), labPersona('bob', 'cookie', 'sid=b1')],
     route,
-    mintIsolatedSession: async () => ({ headers: { Cookie: 'sid=iso1' } }),
+    mintIsolatedSession: async () => mintedLogin({ headers: { Cookie: 'sid=iso1' } }),
   })
 }
 

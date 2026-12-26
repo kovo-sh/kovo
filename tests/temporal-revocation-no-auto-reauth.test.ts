@@ -25,6 +25,7 @@ import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/p
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.temporal-revocation.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -214,7 +215,7 @@ async function runTwin(revokedStillAccepted: boolean, path: 'seam' | 'gate6') {
       token = relogin('reauth')
       return { kind: 'refreshed' } as const
     },
-    mintIsolatedSession: async () => ({
+    mintIsolatedSession: async () => mintedLogin({
       headers: { Authorization: `Bearer ${relogin('mint')}` },
     }),
     transport: target.transport as never,

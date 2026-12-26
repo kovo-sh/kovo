@@ -39,6 +39,7 @@ import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.t
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -101,7 +102,7 @@ async function openRun(t: Pick<TestContext, 'after'>) {
       const res = await fetch(`${at}/login/${personaHandle}`)
       if (!res.ok) throw new Error(`login answered ${res.status}`)
       const { token } = (await res.json()) as { token: string }
-      return { headers: { Authorization: `Bearer ${token}` } }
+      return mintedLogin({ headers: { Authorization: `Bearer ${token}` } })
     },
   })
   t.after(async () => {

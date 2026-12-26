@@ -24,6 +24,7 @@ import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ABSENT: WireCredential = { kind: 'absent' }
 const digest = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -159,7 +160,7 @@ describe('IsolatedSessionCache principal binding', () => {
 
   it('refuses an isolated session that reuses another persona credential', async () => {
     const cache = new IsolatedSessionCache()
-    const mint = async () => ({ headers: { Authorization: 'Bearer shared_iso_token_123' } })
+    const mint = async () => mintedLogin({ headers: { Authorization: 'Bearer shared_iso_token_123' } })
     const alice = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'alice', origin },
       mint,
@@ -182,12 +183,13 @@ describe('IsolatedSessionCache principal binding', () => {
 
   it('an unauthenticated persona label never yields an isolated session', async () => {
     const cache = new IsolatedSessionCache()
-    const mint = async () => ({ headers: { Authorization: 'Bearer anon_iso_token_456' } })
+    const mint = async () => mintedLogin({ headers: { Authorization: 'Bearer anon_iso_token_456' } })
     const out = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'anonymous', origin },
       mint,
     )
-    assert.equal(out.kind, 'unisolatable')
+    assert.ok(out.kind === 'mint_failed')
+    assert.match(out.error, /^PrincipalBindingError: .*no authenticated principal/)
     assert.equal(cache.countForRun('r'), 0)
   })
 })

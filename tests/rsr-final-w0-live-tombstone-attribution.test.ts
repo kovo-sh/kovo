@@ -44,6 +44,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const brokerStore = primedEventStore('rsr-final-w0-live-tombstone-attribution', after)
 
@@ -148,7 +149,7 @@ function liveProveCore() {
         body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
       })
       const sid = /sid=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1] ?? ''
-      return { headers: { Cookie: `sid=${sid}` } }
+      return mintedLogin({ headers: { Cookie: `sid=${sid}` } })
     },
   })
   const factLog = new HostFactLog()

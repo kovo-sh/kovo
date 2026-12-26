@@ -40,7 +40,7 @@ import {
 } from './vault-types.ts'
 import {
   normalizeImportedSecret, readLoginCredentialFile, readVerifiedSecretFile,
-  readVerifiedSessionFile,
+  readSessionFileState,
 } from './vault-credential-files.ts'
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
 import { mergeEditedLoginConfig } from './vault-login-config-merge.ts'
@@ -623,7 +623,8 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
 
     if (row.authKind === 'login') {
       const sessionPath = sessionPathOf(path)
-      const sessionRead = readVerifiedSessionFile(sessionPath)
+      const sessionState = readSessionFileState(sessionPath)
+      const sessionRead = sessionState.kind === 'held' ? sessionState : null
       if (isBrowserSessionConfig(row.loginConfig as { adapter?: string } | null)) {
         const { capture, mtimeMs, ino } = readPersonaCapture(path)
         const history: string[] = captureSecrets(capture)
@@ -662,8 +663,8 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
           secretIno: ino,
           secretHistory: history,
           sessionPath,
-          sessionMtimeMs: sessionRead?.mtimeMs,
-          sessionIno: sessionRead?.ino,
+          sessionMtimeMs: sessionRead?.stamp.mtimeMs,
+          sessionIno: sessionRead?.stamp.ino,
           session: sessionRead?.session ?? null,
           ...sidecars,
         })
@@ -708,8 +709,8 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
         secretIno: ino,
         secretHistory: history,
         sessionPath,
-        sessionMtimeMs: sessionRead?.mtimeMs,
-        sessionIno: sessionRead?.ino,
+        sessionMtimeMs: sessionRead?.stamp.mtimeMs,
+        sessionIno: sessionRead?.stamp.ino,
         session: sessionRead?.session ?? null,
         ...(extraHeaders ? { extraHeaders } : {}),
         ...sidecars,

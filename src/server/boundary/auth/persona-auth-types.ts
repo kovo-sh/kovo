@@ -10,7 +10,7 @@ import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import type { IsolatedPersonaTarget } from '../../broker-session-isolation.ts'
+import type { IsolatedPersonaTarget } from './isolated-mint-target.ts'
 import type {
   MintedPersonaSession,
   PersonaCookieRecord,

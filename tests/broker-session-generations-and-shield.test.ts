@@ -21,6 +21,7 @@ import {
   resolveIsolatedSessionKey,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const values = (headers: Record<string, string>): string[] =>
   sessionOwnSecrets('t', headers).map(secret => secret.value)
@@ -74,7 +75,7 @@ describe('frozen per-login generations', () => {
   test('cache: first login is G0, a re-mint after eviction is G1, run disposal restarts at G0', async () => {
     const cache = new IsolatedSessionCache()
     let n = 0
-    const mint = async () => ({ headers: { Authorization: `Bearer login-${++n}-token` } })
+    const mint = async () => mintedLogin({ headers: { Authorization: `Bearer login-${++n}-token` } })
     const key = {
       runId: 'run-gen',
       sessionKey: 'session:a1:x',

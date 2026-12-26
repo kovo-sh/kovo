@@ -20,12 +20,11 @@ import type { MintedPersonaSession } from './vault-bundle.ts'
 import {
   credentialPathOf,
   LEGACY_SESSION_SUFFIX,
-  readLegacyIssuedHeaderNeedles,
   readSessionFile,
   readVerifiedSecretFile,
-  readVerifiedSessionFile,
   SESSION_SNAPSHOT_SUFFIX,
   sessionFileStamp,
+  sessionFileStateOf,
   statIfPresent,
 } from './vault-credential-files.ts'
 import { issuedHeaderValues, rollHeaderCustody } from './vault-header-custody.ts'
@@ -73,7 +72,8 @@ function commit(
 ): MintedPersonaSession {
   // An unreadable or corrupt prior file fails closed: overwriting it would silently drop its needles.
   const prior = readSessionFile(sessionPath)
-  const priorSession = readVerifiedSessionFile(sessionPath)?.session ?? null
+  const state = sessionFileStateOf(prior)
+  const priorSession = state.kind === 'held' ? state.session : null
   const needles = createSecretNeedleBuilder()
   const addToken = (token: string, isCookieHeader: boolean) => {
     if (!token) return
@@ -94,10 +94,10 @@ function commit(
   const scrubTokens = needles.values()
   // Issued headers keep their tier across rotations: the shape gate above would drop a short retired token. A file this
   // version drains is no session, but all it recorded is retired the same way.
-  const drained = priorSession === null ? readLegacyIssuedHeaderNeedles(sessionPath) : []
+  const drained = state.kind === 'drained_legacy' ? state.needles : []
   const headerCustody = rollHeaderCustody(
     drained.length > 0
-      ? { headerCustody: { minted: {}, companions: {}, retired: drained } }
+      ? { headerCustody: { minted: {}, companions: {}, retired: [...drained] } }
       : priorSession,
     session,
   )

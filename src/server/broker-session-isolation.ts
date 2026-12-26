@@ -1,15 +1,15 @@
 import { toCanonicalOrigin } from './core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
-import { frameForSessionOrigin, resolveRunPersonas } from './boundary/custody/vault.ts'
+import { frameForSessionOrigin } from './boundary/custody/vault.ts'
 import type { MintedPersonaSession } from './boundary/custody/vault.ts'
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
 import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
 import { assertNever } from '../shared/run-status.ts'
 import type { ForkLoginLatches, SessionIntent } from './boundary/auth/fork-session-contracts.ts'
+import type { IsolatedMintResult } from './boundary/auth/isolated-mint-target.ts'
 import type { S0SessionVault } from './boundary/auth/s0-session-vault.ts'
 import type { RuntimeHopRound } from './core/ports/kovo-scan-runtime-http.ts'
-import type { BoundaryStore as Store } from './core/ports/boundary-storage.ts'
 import type { RuntimeForkDial } from './core/ports/kovo-scan-runtime-http.ts'
 import { classifyPrincipalBinding, samePrincipal, sessionScopeKey, sessionScopeOf } from './core/auth/principal-binding.ts'
 import type { PrincipalBinding } from './core/auth/principal-binding.ts'
@@ -51,7 +51,7 @@ export interface MintIsolatedSessionInput {
 
 export type MintIsolatedSessionHandler = (
   input: MintIsolatedSessionInput,
-) => Promise<IsolatedPersonaSession | null>
+) => Promise<IsolatedMintResult>
 
 export interface CachedIsolatedSession {
   headers: Record<string, string>
@@ -68,7 +68,7 @@ export interface ServedIsolatedLogin {
 }
 
 /** One keyed login as the cache runs it: a {@link MintIsolatedSessionHandler} bound to its universe (`loginIn`). */
-type IsolatedLogin = (key: IsolatedMintKey) => Promise<IsolatedPersonaSession | null>
+type IsolatedLogin = (key: IsolatedMintKey) => Promise<IsolatedMintResult>
 
 export const loginIn =
   (mint: MintIsolatedSessionHandler, universe: LoginUniverse): IsolatedLogin =>
@@ -93,8 +93,8 @@ export type IsolatedSessionLookup = CachedIsolatedSession & {
 
 /**
  * Outcome of one isolated-session mint: a usable `session`, a persona the handler `unisolatable` declares it cannot
- * isolate (it returned no usable credential: the shared session stays authoritative), or a login that THREW
- * (`mint_failed`, with its error class) and must never be confused with the shared session.
+ * isolate (a static credential has no login to replay: the shared session stays authoritative), or a login that THREW,
+ * faulted or yielded no usable credential (`mint_failed`, with its error class): never confused with the shared session.
  */
 export type IsolatedSessionMintOutcome =
   | { readonly kind: 'session'; readonly lookup: IsolatedSessionLookup }
@@ -129,12 +129,6 @@ export interface IsolatedFreshMint {
   readonly origin: string
   readonly startedAt: number
   readonly headers: Record<string, string>
-}
-
-export interface IsolatedPersonaTarget {
-  storage: Store
-  projectId: string
-  personaId: string
 }
 
 const DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN = 64
@@ -383,29 +377,6 @@ export function mintedSessionToIsolatedResult(
   }
 }
 
-/** Locate `{ storage, projectId, personaId }` for isolated minting from run registry or store fallback. */
-export function resolveIsolatedPersonaTarget(
-  personaHandle: string,
-  runId: string | undefined,
-  registered: IsolatedPersonaTarget | undefined,
-  options: { storage?: Store; projectId?: string; personaId?: string },
-): IsolatedPersonaTarget | null {
-  if (registered) return registered
-  if (!options.storage) return null
-  if (options.projectId && options.personaId) {
-    return { storage: options.storage, projectId: options.projectId, personaId: options.personaId }
-  }
-  if (!runId) return null
-  try {
-    const run = options.storage.run(runId)
-    const found = resolveRunPersonas(options.storage, run.projectId, run.approvedPersonaIds).get(personaHandle)
-    if (!found) return null
-    return { storage: options.storage, projectId: run.projectId, personaId: found.id }
-  } catch {
-    return null
-  }
-}
-
 /** Apply persona headers (excluding cross-origin sensitive headers on redirect hops) and extract vault Cookie header + names. */
 export function injectPersonaHeadersOntoOutbound(params: {
   includePersona: boolean
@@ -454,7 +425,7 @@ export class IsolatedSessionCache {
 
   /**
    * Cached / joined / freshly minted isolated session; `fresh` only for the caller whose call ran the mint. A mint that
-   * throws settles `mint_failed` with its error class (never cached, never erased into the `unisolatable` outcome).
+   * throws or faults settles `mint_failed` with its error class (never cached, never erased into `unisolatable`).
    */
   async getOrMint(
     input: IsolatedMintKey,
@@ -480,15 +451,29 @@ export class IsolatedSessionCache {
     let task!: Promise<SettledIsolatedMint>
     task = (async (): Promise<SettledIsolatedMint> => {
       try {
-        const raw = await mint({
+        const minted: IsolatedMintResult = await mint({
           runId: input.runId,
           personaHandle: input.personaHandle,
           sessionKey: input.sessionKey,
           origin: input.origin,
         })
+        switch (minted.kind) {
+          case 'unisolatable':
+            return { kind: 'unisolatable' }
+          case 'fault':
+            return { kind: 'mint_failed', error: `IsolatedMintFault: ${minted.why}: ${minted.detail}` }
+          case 'minted':
+            break
+          default:
+            return assertNever(minted, 'IsolatedMintResult')
+        }
+        const raw = minted.session
         const headers = isolatedSessionToPersonaHeaders(raw)
         const principal = isolatedSessionPrincipal(input.personaHandle, headers)
-        if (!headers || principal.kind !== 'authenticated') return { kind: 'unisolatable' }
+        if (!headers || principal.kind !== 'authenticated') {
+          const reason = `isolated login of ${input.personaHandle} yielded no authenticated principal`
+          return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
+        }
         const sharedWith = this.principalSharingCredential(input.runId, key, principal)
         if (sharedWith !== null) {
           const reason = `isolated session of ${input.personaHandle} reuses the credential of ${sharedWith}`
@@ -499,9 +484,9 @@ export class IsolatedSessionCache {
         const prior = logins.get(key) ?? { count: 0, mintedAt: 0 }
         const ordinal = prior.count, mintedAt = Math.max(Date.now(), prior.mintedAt + 1)
         logins.set(key, { count: ordinal + 1, mintedAt })
-        const { personaHandle } = input, loginObserved = raw?.loginResponseValues ?? []
+        const { personaHandle } = input, loginObserved = raw.loginResponseValues ?? []
         const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt, headers, loginObserved })
-        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes: raw?.cookieScopes ?? [], principal, generation }
+        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes: raw.cookieScopes ?? [], principal, generation }
         // Guard against race with `disposeRun` while mint was in flight.
         if (this.inFlightByRun.get(input.runId)?.get(key) === task) {
           this.storeEntry(input.runId, key, entry)
@@ -790,7 +775,5 @@ export async function mintRoundPersonaLogin(
   if (mint === undefined) return { kind: 'mint_unbound' }
   const outcome = await cache.getOrMint(input, loginIn(mint, universe))
   if (outcome.kind !== 'session') return outcome
-  const principal = isolatedSessionPrincipal(input.personaHandle, outcome.lookup.headers)
-  if (principal.kind !== 'authenticated') return { kind: 'unisolatable' }
   return { kind: 'minted', headers: outcome.lookup.headers }
 }
