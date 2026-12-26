@@ -477,7 +477,7 @@ const CLEAN_ORACLE = [
   '',
 ].join('\n')
 /** A general-debt file (1 bare call allowed) whose one call re-parses a body field: the body ban still trips. */
-const DEBT_FILE = `${ROOT}/receipts/proof-receipt-3.ts`
+const DEBT_FILE = `${ROOT}/receipts/proof-receipt-4.ts`
 const CLEAN_DEBT_FILE = [
   'export function requestParams(req) {',
   '  try {',
