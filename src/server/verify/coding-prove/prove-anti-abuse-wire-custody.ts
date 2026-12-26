@@ -17,13 +17,30 @@
  *    arms); an unwindowed one never proves exclusivity (fail closed).
  */
 import { computeNonCookieContextHeaderDigest } from '../../boundary/transport/broker-jar-incarnation.ts'
-import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import type {
+  SetCookieTransition,
+  WireBindingHmac,
+  WireCsrfBinding,
+} from '../../core/ports/kernel-host-ports.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type {
   AntiAbuseArmWireCustody,
   AntiAbuseWireParityFacts,
 } from '../../kernel/support/anti-abuse-wire-parity.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+
+/**
+ * The binding the parity oracle compares: `null` when the binder touched nothing. The explicit empty record reads as
+ * `null`, so it never equals a hop whose only custody is a literal placeholder.
+ */
+const boundCsrfOf = (b: Readonly<WireCsrfBinding> | undefined): Readonly<WireCsrfBinding> | null =>
+  b === undefined ||
+  (b.headerName === null &&
+    b.mirroredCookie === null &&
+    b.bodyFields.length === 0 &&
+    !b.literalPlaceholderCarriers?.length)
+    ? null
+    : b
 
 /** One host-driven parity arm: its recorded exchange id and the host drive jar label it rode. */
 export interface AntiAbuseDriveArm {
@@ -83,13 +100,13 @@ export function projectAntiAbuseWireParityFacts(
       setCookieTransitions: wire.setCookieTransitions,
       responseSetCookieHeaderTruncated: truncated,
       nonCookieContextHeaderDigest: computeNonCookieContextHeaderDigest({
-        headers: fact.requestHeaders,
+        headers: Object.entries(fact.requestHeaders),
         requestOrigin: fact.origin,
         browserOriginated: false,
         injectedCsrfHeaderName: fact.csrfWireBinding?.headerName ?? undefined,
         hmac,
       }),
-      csrfWireBinding: fact.csrfWireBinding ?? null,
+      csrfWireBinding: boundCsrfOf(fact.csrfWireBinding),
       jarId: jar,
       incarnationAtSend: atSend,
       hostPersonaBindingKind: wire.hostPersonaBinding.kind === 'persona' ? 'bound' : 'unbound',

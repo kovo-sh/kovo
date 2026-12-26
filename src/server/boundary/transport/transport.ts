@@ -97,7 +97,7 @@ export function resolveTransportConfig(
     if (crlf.test(env.KOVO_USER_AGENT)) {
       throw new TransportConfigError('KOVO_USER_AGENT contains CR/LF/NUL')
     }
-    headerProfile = { ...(headerProfile ?? { headers: {} }), userAgent: env.KOVO_USER_AGENT }
+    headerProfile = { ...(headerProfile ?? { headers: new Map<string, string>() }), userAgent: env.KOVO_USER_AGENT }
   }
   if (env.KOVO_AUTHORIZED_HEADERS) {
     let parsed: unknown
@@ -109,7 +109,7 @@ export function resolveTransportConfig(
     const fromEnv = normalizeHeaderProfile(parsed, 'KOVO_AUTHORIZED_HEADERS')
     headerProfile = {
       ...(headerProfile?.userAgent ? { userAgent: headerProfile.userAgent } : {}),
-      headers: { ...(headerProfile?.headers ?? {}), ...fromEnv.headers },
+      headers: new Map([...(headerProfile?.headers ?? []), ...fromEnv.headers]),
     }
     if (!headerProfile.userAgent && fromEnv.userAgent) headerProfile.userAgent = fromEnv.userAgent
   }
@@ -132,12 +132,12 @@ export function resolveTransportConfig(
 
 export function certObjectToRecord(obj: unknown): Record<string, string> {
   if (!obj || typeof obj !== 'object') return {}
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v.slice(0, 256)
-    else if (Array.isArray(v)) out[k] = v.map(String).join(', ').slice(0, 256)
+    if (typeof v === 'string') out.set(k, v.slice(0, 256))
+    else if (Array.isArray(v)) out.set(k, v.map(String).join(', ').slice(0, 256))
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 export function hostnameMatchesPattern(hostname: string, pattern: string): boolean {

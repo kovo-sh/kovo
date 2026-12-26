@@ -20,10 +20,7 @@ type SameShape<A, B> = [A, keyof B] extends [B, keyof A]
     ? true
     : false
   : false
-type SignedEntryContract = Assert<SameShape<Omit<FactLogEntry, 'sessionCustody'>, CompositeEntry>>
-// L9-05 Wave 0: only the fact log entry carries `sessionCustody`. Wave 1 adds it to the composite entry, which breaks
-// this assertion on purpose: delete it and the `Omit` above then.
-type Wave0CustodyGap = Assert<'sessionCustody' extends keyof CompositeEntry ? false : true>
+type SignedEntryContract = Assert<SameShape<FactLogEntry, CompositeEntry>>
 type HydratableRoleContract = Assert<
   SameShape<NonNullable<HydratableEntry['actorPrivilege']>, RoleName>
 >

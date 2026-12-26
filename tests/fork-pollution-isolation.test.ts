@@ -5,7 +5,8 @@
  *   2. the same holds for what a sealed attempt taints in the run's unproved explore reads;
  *   3. an exchange of another fork neither witnesses a probe nor spoils its witness;
  *   4. two roles and no third: the admin's own body served to the member is a witness, own rows and shared pages are not;
- *   5. the production close over a real store argues exactly the vulnerable twin, and its activation counters read it.
+ *   5. a rank read on another fork holds for the probe, unless a role change reached the reads behind it;
+ *   6. the production close over a real store argues exactly the vulnerable twin, and its activation counters read it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -64,15 +65,17 @@ const hop = (
   ...(body === undefined ? {} : { responseBody: JSON.stringify(body), responseJson: body }),
   ...over,
 })
-/** The wire ranks `admin` above `member_a`. */
-const RANKED = [
-  hop('rank-served', 'admin', 'GET', '/api/admin/keys', 200, { body: { keys: 3 } }),
-  hop('rank-refused', 'member_a', 'GET', '/api/admin/keys', 403),
+/** The wire of one universe ranks `admin` above `member_a`. */
+const rankedOn = (stateUniverse: Universe): readonly KisFact[] => [
+  hop('rank-served', 'admin', 'GET', '/api/admin/keys', 200, { body: { keys: 3 }, stateUniverse }),
+  hop('rank-refused', 'member_a', 'GET', '/api/admin/keys', 403, { stateUniverse }),
 ]
+const RANKED = rankedOn(B)
 const capsule = (
   facts: readonly KisFact[],
   runWide: readonly KisFact[] = [],
   over: Partial<Pick<KernelInputSnapshotV1, 'oracle' | 'reasonCode' | 'verdict'>> = {},
+  rank: readonly KisFact[] = RANKED,
 ): KernelInputSnapshotV1 =>
   ({
     schemaVersion: 1,
@@ -81,7 +84,7 @@ const capsule = (
     outcome: 'rejected',
     reasonCode: 'missing_role_restriction_premise',
     failedStage: null,
-    facts: [...facts, ...RANKED, ...runWide],
+    facts: [...facts, ...rank, ...runWide],
     personas: [],
     claims: {
       probe: 'p',
@@ -332,7 +335,43 @@ describe('4. admin_equals_member_identical_body', () => {
   })
 })
 
-describe('5. the production close', () => {
+describe('5. a rank holds unless its own fork changed', () => {
+  const ANON = hop('anon', null, 'GET', CONFIG, 401)
+  const ROUND = [ANON, config('ctl', 'admin', BILLING), config('p', 'member_a', BILLING)]
+  /** A role change that names the actor. */
+  const demotionOn = (stateUniverse: Universe): KisFact =>
+    hop('demote', 'admin', 'PATCH', '/api/members/9', 200, {
+      requestBody: { user: 'member_a' },
+      body: { ok: true },
+      stateUniverse,
+    })
+  const settledWith = (rank: Universe, demotion: Universe): readonly string[] =>
+    [ROUND, [PROBE, DENIED]].map(facts =>
+      settle(capsule(facts, [demotionOn(demotion)], {}, rankedOn(rank))),
+    )
+
+  test('TP: a rank read on the probed fork, the live target or a third fork no role changed on', () => {
+    for (const rank of [B, LIVE, fork('fork-c')])
+      assert.deepEqual(settledWith(rank, A), ['live_effect', 'live_effect'], rank.kind)
+  })
+
+  test("CLEAN: a role change on the rank's own fork, or beside a rank of no attested one, pollutes", () => {
+    const polluted = 'intervening_state_pollution'
+    for (const rank of [A, UNATTESTED])
+      assert.deepEqual(settledWith(rank, A), [polluted, polluted], rank.kind)
+  })
+
+  test("CLEAN: so does one on the fork of the refusal that proves an equal's actor restricted", () => {
+    const role = { actorRole: 'member' }
+    const equals = [PROBE, DENIED].map(f => ({ ...f, ...role }))
+    const settledOn = (at: Universe): string =>
+      settle(capsule(equals, [demotionOn(A)], {}, [{ ...rankedOn(at)[1]!, ...role }]))
+    assert.equal(settledOn(fork('fork-c')), 'live_effect')
+    assert.equal(settledOn(A), 'intervening_state_pollution')
+  })
+})
+
+describe('6. the production close', () => {
   const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPersona => ({
     ...{ handle, roleLabel: privilege, privilege, tenantRef: TENANT },
     ...{ authKind: 'bearer', secret: `synthetic-credential-of-${handle}` },
@@ -358,25 +397,43 @@ describe('5. the production close', () => {
   }
   const GRANT = { method: 'PATCH', path: '/api/members/9', request: '{"user":"member_a"}' }
 
-  for (const [name, memberBody, grantFork, tier2, identical, forkScoped] of [
-    ["TP: a sibling fork's role change", BILLING, 'fork-a', 1, 1, 1],
-    ['CLEAN: the role changed on the fork that was read', BILLING, 'fork-b', 0, 0, 0],
-    ['CLEAN: a role change of no attested universe', BILLING, null, 0, 0, 0],
-    ['CLEAN: each caller is served its own rows', { plan: 'Personal' }, 'fork-a', 0, 0, 1],
+  for (const [name, memberBody, grantFork, rankForks, tier2, identical, forkScoped] of [
+    ["TP: a sibling fork's role change", BILLING, 'fork-a', ['fork-b'], 1, 1, 1],
+    ['TP: ranked on a third fork', BILLING, 'fork-a', ['fork-c'], 1, 1, 1],
+    ['TP: ranked on both forks', BILLING, 'fork-a', ['fork-a', 'fork-b'], 1, 1, 1],
+    ['CLEAN: ranked on the fork of the role change alone', BILLING, 'fork-a', ['fork-a'], 0, 0, 1],
+    ['CLEAN: the role changed on the fork that was read', BILLING, 'fork-b', ['fork-b'], 0, 0, 0],
+    ['CLEAN: a role change of no attested universe', BILLING, null, ['fork-b'], 0, 0, 0],
+    [
+      'CLEAN: each caller is served its own rows',
+      { plan: 'Personal' },
+      'fork-a',
+      ['fork-b'],
+      0,
+      0,
+      1,
+    ],
   ] as const)
     test(name, async t => {
       const s = await closeScan(t, { personas: PERSONAS })
       const steps: readonly RecordedHit[] = [
         { who: 'admin', ...GRANT, status: 200, response: '{"ok":true}', forkId: grantFork },
         ...[
-          { who: 'admin', status: 200, path: '/api/admin/keys', response: '{"keys":3}' },
-          { who: 'member_a', status: 403, path: '/api/admin/keys', response: '{}' },
           { who: null, status: 401, path: CONFIG, response: '{}' },
           { who: 'admin', status: 200, path: CONFIG, response: JSON.stringify(BILLING) },
           { who: 'member_a', status: 200, path: CONFIG, response: JSON.stringify(memberBody) },
         ].map(h => ({ ...h, method: 'GET', forkId: 'fork-b' })),
       ]
       const ids = s.record(steps)
+      // The ranking reads sit elsewhere in the run: the close attaches the pair that holds where the probe ran.
+      s.record(
+        rankForks.flatMap(forkId =>
+          [
+            { who: 'admin', status: 200, response: '{"keys":3}' },
+            { who: 'member_a', status: 403, response: '{}' },
+          ].map(h => ({ ...h, method: 'GET', path: '/api/admin/keys', forkId })),
+        ),
+      )
       // An RBAC round is sealed on its own ticks, so its facts name no universe: the close reads it off the broker rows.
       const facts = steps.map(({ who, method, path, status, response, request }, i) => {
         const { stateUniverse: _unstated, ...f } = hop(ids[i]!, who, method, path, status, {
@@ -385,7 +442,7 @@ describe('5. the production close', () => {
         })
         return f
       })
-      const [grant, , , anon, control, probe] = ids
+      const [grant, anon, control, probe] = ids
       const base = capsule([])
       s.seal({
         ...base,
@@ -395,7 +452,7 @@ describe('5. the production close', () => {
           probe: probe!,
           privilegedControl: control!,
           anonControls: [anon!],
-          transcript: ids.slice(3),
+          transcript: ids.slice(1),
           priorRunGrants: [grant!],
         },
       } as KernelInputSnapshotV1)

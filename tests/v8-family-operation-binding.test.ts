@@ -38,6 +38,7 @@ import {
   extractLedgerBalanceMap,
   type HydratableEntry,
 } from '../src/server/v8-oracle-hydrate.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const T0 = 1_760_000_000_000
@@ -173,6 +174,7 @@ const preMutationControl = (ablationQuery: string, midQuery: string): string | n
       sameCredIdentity: () => true,
       isLoginCap: () => false,
       canonicalNonAuthQuery,
+      custodyOf: LEGACY_UNSTAMPED,
     })?.exchangeId ?? null
   )
 }

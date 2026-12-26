@@ -23,6 +23,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
 const SENT_REF = 'ref-canary-5d2b9e71'
@@ -34,10 +35,13 @@ function echoResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
+    requestHeaders: recordedWsHeaders({
+      ...req.headers,
+      ...(req.originHeader ? { origin: req.originHeader } : {}),
+    }),
     connected: true,
     upgradeStatus: 101,
-    upgradeHeaders: {},
+    upgradeHeaders: recordedWsHeaders(),
     subprotocol: null,
     sentFrames: 0,
     receivedFrames: 1,
@@ -125,7 +129,7 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
     const { core, state } = proofRound(req => {
       const res = echoResult(req)
       const { 'x-client-ref': _dropped, ...wire } = res.requestHeaders
-      return { ...res, requestHeaders: { ...wire, cookie: '[REDACTED]' } }
+      return { ...res, requestHeaders: recordedWsHeaders({ ...wire, cookie: 'sid=broker-owned' }) }
     })
     await runProveWebsocket(
       core,
@@ -142,7 +146,7 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
     assert.equal(probe.requestHeaders['x-client-ref'], undefined, 'never the planned request')
     assert.equal(
       probe.requestHeaders['cookie'],
-      '[REDACTED]',
+      '[redacted]',
       'the broker-injected persona credential',
     )
     assert.equal(probe.rawRequestHeaders['x-client-ref'], SENT_REF, 'the script view keeps it')

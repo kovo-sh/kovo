@@ -6,7 +6,10 @@
  *   - A run is one {@link RunPoolPhase}. Leaving `ready` always goes through `retiring` or `disposing`, whose `done`
  *     includes the engine's `dropStarted`: a started universe is never merely forgotten.
  */
-import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
+import type {
+  ForkServedFrom,
+  StandingUnforkableReason,
+} from '../../core/ports/target-forkability.ts'
 import type { LabForkStandbyLoad, LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
@@ -69,6 +72,8 @@ export interface PooledUniverse {
 
 /** A fork as its caller holds it. */
 export type PooledFork<F extends PooledUniverse> = F & {
+  /** What its checkout was served from. */
+  readonly servedFrom: ForkServedFrom
   readonly lifetime: ForkLifetime
   /** Ask before reusing a fork that idled between rounds: its containers may have died since. */
   isAlive(signal: AbortSignal): Promise<ForkVitality>
@@ -203,6 +208,8 @@ export type ForkHandOver<F extends PooledUniverse> =
 export interface ForkWaiter<K extends ForkTemplateKey, F extends PooledUniverse> {
   /** Its place among every launch and checkout of the queue: a boot numbered below it was not launched for it. */
   readonly askedAt: number
+  /** The launch numbers of the forks that had booted for stock when it asked. */
+  readonly bootedStock: ReadonlySet<number>
   readonly key: K
   readonly signal: AbortSignal
   /** What boots launched before it asked threw while it waited. */

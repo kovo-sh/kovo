@@ -101,25 +101,25 @@ export function attestedAnonReplayHeaders(
     if (isVaultRedactedWireValue(value) || needles.some(n => value.includes(n))) continue
     routing.set(name, value)
   }
-  const headers: Record<string, string> = {}
+  const headers = new Map<string, string>()
   for (const [name, value] of Object.entries(probeHeaders ?? {})) {
     const lower = name.toLowerCase()
     if (REPLAY_REWRITTEN.has(lower)) continue
     if (injected.has(lower)) {
       // The broker's persona value is what reached the wire: the routing value replaces the script's copy.
       const routed = routing.get(lower)
-      if (routed !== undefined) headers[name] = routed
+      if (routed !== undefined) headers.set(name, routed)
       routing.delete(lower)
       continue
     }
     if (credentialHeaderRe.test(lower)) continue
     if (wire.get(lower)?.some(w => w !== value)) continue
     if (needles.some(n => value.includes(n))) continue
-    headers[name] = value
+    headers.set(name, value)
   }
-  for (const [name, value] of routing) headers[name] = value
+  for (const [name, value] of routing) headers.set(name, value)
   return {
-    headers: asRawCallerHeaders(headers),
+    headers: asRawCallerHeaders(Object.fromEntries(headers)),
     attested: wireFact?.wireCredentialProvenance !== undefined,
   }
 }
@@ -179,15 +179,15 @@ export function preWireAnonReplayHeaders(
   routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>,
 ): RawCallerHeaders {
   const attested = new Set(Object.keys(routingHeaders).map(k => k.toLowerCase()))
-  const headers: Record<string, string> = {}
+  const headers = new Map<string, string>()
   for (const [name, value] of Object.entries(probeHeaders ?? {})) {
     const lower = name.toLowerCase()
     if (REPLAY_REWRITTEN.has(lower) || credentialHeaderRe.test(lower) || attested.has(lower))
       continue
-    headers[name] = value
+    headers.set(name, value)
   }
-  for (const [name, value] of declaredReplayRouting(routingHeaders)) headers[name] = value
-  return asRawCallerHeaders(headers)
+  for (const [name, value] of declaredReplayRouting(routingHeaders)) headers.set(name, value)
+  return asRawCallerHeaders(Object.fromEntries(headers))
 }
 
 /**

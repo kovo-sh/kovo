@@ -193,10 +193,14 @@ export class NodeStart {
     this.#deps = deps
   }
 
-  /** The repo context a plan of this node is cut from: the start base until every upstream landed. */
-  context<C extends { readonly headSha: string }>(ctx: C): C {
+  /**
+   * The repo context a plan of this node is cut from: the start base until every upstream landed. The start base is
+   * also what the branch lands on (main plus the upstream heads), so upstream files never read as its own diff.
+   */
+  context<C extends { readonly headSha: string; readonly landingSha: string | null }>(ctx: C): C {
     const rec = this.#rec
-    return rec && rec.outcome?.kind !== 'landed' ? { ...ctx, headSha: rec.startBase } : ctx
+    if (!rec || rec.outcome?.kind === 'landed') return ctx
+    return { ...ctx, headSha: rec.startBase, landingSha: rec.startBase }
   }
 
   /** The node's plan with the base its branch really has (the main its own change was replayed onto). */

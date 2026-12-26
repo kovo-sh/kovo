@@ -428,7 +428,7 @@ export async function refreshBrowserSession(
       session,
       capture,
       cookiesCount: capture.cookies.length,
-      observedHeaders: mergedHeaders,
+      observedHeaders: capture.observedHeaders,
       ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
     }
   } catch (err) {

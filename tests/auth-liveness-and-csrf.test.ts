@@ -8,6 +8,7 @@
  *   credential observed on one origin never binds to a sibling origin.
  * - `revokePersona` fails closed synchronously.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
@@ -340,7 +341,7 @@ test('interactive capture produces an exact-route calibration used by scoped ref
 test('refresh keeps a prior wire-observed opaque bearer over a storage id_token; storage-derived bearers still rotate', async () => {
   const withIdToken: PlaywrightStorageState = { ...STATE, origins: [{ origin: APP, localStorage: [{ name: 'oidc.user', value: JSON.stringify({ id_token: ID_JWT }) }] }] }
   const kept = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }, undefined, withIdToken), {
-    priorObservedHeaders: { Authorization: `Bearer ${OPAQUE}` },
+    priorObservedHeaders: custodyHeaderMap({ Authorization: `Bearer ${OPAQUE}` }),
   })
   assert.equal(kept.observedHeaders.Authorization, `Bearer ${OPAQUE}`, 'wire opaque bearer is never overwritten by a storage id_token')
 
@@ -354,7 +355,7 @@ test('refresh keeps a prior wire-observed opaque bearer over a storage id_token;
   const freshStorage: PlaywrightStorageState = { ...STATE, origins: [{ origin: APP, localStorage: [{ name: 'id_token', value: ID_JWT }, { name: 'access_token', value: rotatedAccess }] }] }
   const rotated = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }, undefined, freshStorage), {
     storageState: priorStorage,
-    priorObservedHeaders: { Authorization: `Bearer ${ACCESS_JWT}` },
+    priorObservedHeaders: custodyHeaderMap({ Authorization: `Bearer ${ACCESS_JWT}` }),
   })
   assert.equal(rotated.observedHeaders.Authorization, `Bearer ${rotatedAccess}`)
 })

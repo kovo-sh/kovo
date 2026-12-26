@@ -155,6 +155,7 @@ import { normalizeExtraRefs } from './pool-scheduler.mjs'
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { TARGET_REF_NOT_FF_DETAIL } from './lib/kovo-dispatch-target-ref.mts'
+import { landingBaseShellLines, mainLandingSha } from './lib/landing-base.mts'
 import { ALREADY_ON_MAIN_DETAIL } from './lib/no-commits-outcome.mts'
 import { HANDOFF_OVERRIDE_DETAIL, gateOverrideMarkerLine } from './lib/gate-override.mts'
 import { OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields, opsLocalPin } from './lib/dispatch-ops-mode.mjs'
@@ -900,6 +901,7 @@ export function resolveRepoContext(cwd = process.cwd(), { git = defaultGit, env 
     mainRepo,
     worktreesDir,
     headSha: head.stdout,
+    landingSha: mainLandingSha(git, repoRoot), // what an implement branch lands on (landing-base.mts); headSha = where it starts
     worktreeByBranch: parseWorktreeList(wtList.stdout),
     branchExists,
     branchTip,
@@ -971,6 +973,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
   effort = null, timeoutSec = null, external = false, auditBranch = null, attach = [], gateFailureLines = [],
+  landingLines = [],
 }) {
   const args = [
     'worker-exec',
@@ -997,6 +1000,7 @@ export function buildJobCommand({
     // The resume tip rides a local-only env var, never a CLI flag: a remote worktree is a fresh checkout of the
     // branch tip whose (possibly older) worker-exec rejects unknown flags, and it never needs re-attaching.
     ...(timeoutSec ? [deadlineEnvShellLine(timeoutSec)] : []), // dispatch-worker checkpoints WIP before the kill
+    ...landingLines, // the landing base replaces the job script's session-start pin (landing-base.mts)
     ...gateFailureLines, // the train's failure history for the worker's self-check (worker-self-check-select.mts)
     ...(resumeTip ? [`if [ "\${KOVO_POOL_REMOTE:-0}" != 1 ]; then ${RESUME_TIP_ENV}=${resumeTip}; export ${RESUME_TIP_ENV}; fi`] : []),
     'if [ -z "${KOVO_DISPATCH_CLAUDE_BIN:-}" ]; then KOVO_DISPATCH_CLAUDE_BIN="$(command -v claude || echo claude)"; export KOVO_DISPATCH_CLAUDE_BIN; fi',
@@ -1121,6 +1125,9 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const mirror = ext?.kind === 'mirrored' && remoteEligible ? ext : null
   const resume = resumeFor(branch, ctx, remoteEligible)
   const remoteBaseRef = resume?.branchTipSha ?? ctx.headSha
+  // The landing base rides the bundle, so its merge-base with the branch resolves on the node.
+  const landingRef = implement && ctx.landingSha && ctx.landingSha !== remoteBaseRef ? [ctx.landingSha] : []
+  const extraRefs = [...(job.extraRef ?? []), ...landingRef]
   const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
   const labels = normalizeLabels(job, job.stream, KovoDispatchUsageError)
   const cmdArgs = {
@@ -1128,6 +1135,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
     effort, timeoutSec, external: Boolean(ctx.external), auditBranch: job.auditBranch ?? null, attach: job.attach ?? [],
     gateFailureLines: opts.gateFailureLines ?? [],
+    landingLines: implement ? landingBaseShellLines(ctx.landingSha) : [],
   }
   const cmd = buildJobCommand(cmdArgs)
   // Remote codex: Opus-medium overflow variant on the non-attested workers (lib/codex-headroom-spill.mts), never built
@@ -1183,7 +1191,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
           transport: 'scripts/pool-scheduler.mjs remote-exec (git bundle + scp, BatchMode ssh)',
           ship: {
             from: resume ? branch : 'HEAD', sha: remoteBaseRef, into: 'isolated remote worktree at that sha (remote branches untouched)',
-            ...(job.extraRef ? { extraRefs: job.extraRef } : {}),
+            ...(extraRefs.length ? { extraRefs } : {}),
             ...(job.attach ? { attach: job.attach.map((p) => `$REMOTE_TMP/attachments/${basename(p)}`) } : {}),
           },
           symlinks: ['node_modules', 'worker/node_modules'],
@@ -1232,7 +1240,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       repoDir: ctx.repoRoot,
       remoteBaseRef,
       remoteBundle: remoteEligible,
-      ...(job.extraRef && remoteEligible ? { remoteExtraRefs: job.extraRef } : {}),
+      ...(extraRefs.length && remoteEligible ? { remoteExtraRefs: extraRefs } : {}),
       ...(job.attach && remoteEligible ? { remoteAttach: job.attach } : {}), // remote-exec --attach
       ...(mirror ? { remoteRepoDir: mirror.remoteRepoDir } : {}), // remote-exec maps it to the node's mirror path
       ...(implement && remoteEligible ? { remoteBranch: branch } : {}), ...(job.mode === OPS_MODE ? { lightweight: true } : {}),
@@ -1251,7 +1259,7 @@ export function targetContext(ctx, ref, git = defaultGit) {
   const base = tip ?? ctx.branchTip('main')
   if (!base) throw new KovoDispatchUsageError(`--target-branch ${ref}: neither ${ref} nor main resolves to a commit`)
   const selfInHead = git(ctx.repoRoot, ['cat-file', '-e', `${base}:${SELF_REL}`]).code === 0
-  return { ...ctx, headSha: base, selfInHead, targetFrom: tip ? ref : 'main' }
+  return { ...ctx, headSha: base, landingSha: base, selfInHead, targetFrom: tip ? ref : 'main' }
 }
 
 /** Add path and file-size notes within the space left after selecting rules. */

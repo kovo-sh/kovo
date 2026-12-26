@@ -477,7 +477,7 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
 /** Run `body` on one checked-out fork as `role`, disposed with the scope (a teardown failure surfaces). */
 async function onFork<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
   entry: string,
   usage: string,
   role: ForkScopeRole,

@@ -50,6 +50,7 @@ import {
   maskJsonLeaf,
   parseIndexedJsonPath,
 } from '../src/server/proof-kernel/json-leaf-path.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const ORIGIN = 'http://chatapp.local'
 const ROUTE = '/api/v1/auth/sign_in'
@@ -565,6 +566,7 @@ describe('fresh_clean_replay: host-stamped single-hop differential POST arms', (
         isCross: false,
         isPrivEsc: false,
         opt: {},
+        custodyOf: LEGACY_UNSTAMPED,
         execItems: [{ id: 'p1', e }],
         exOf: id => (id === 'p1' ? e : undefined),
         ...over,

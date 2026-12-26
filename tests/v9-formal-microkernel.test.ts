@@ -48,6 +48,7 @@ import {
 } from '../src/server/kernel/invariants/index.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 type E = HostTranscriptEntry
 const ORIGIN = 'https://api.v9fm.example.test'
@@ -269,6 +270,7 @@ function stParams(entries: E[], o: Partial<StateTransitionWitnessParams> = {}): 
     edge: STB, fromHop: { hopId: 'h1', exchangeIds: ['mut'] }, toHop: { hopId: 'h2', exchangeIds: ['use'] }, termHopId: 'h2',
     entriesById: byId(...entries), dagDerivedCaps: new Set(), actorOf: e => e.actorPersona ?? e.step.actor.handle ?? null,
     probeTenantOf: () => 'org_a', resolveCapActor: () => null, isLoginCap: () => false,
+    custodyOf: LEGACY_UNSTAMPED,
     sameCredIdentity: (a, b) => (a.actorPersona ?? null) === (b.actorPersona ?? null), sameAccount: () => false,
     normRouteFam: p => (p ?? '').split('?')[0]!.replace(/\/doc_\d+/g, '/:id'), ...o,
   }

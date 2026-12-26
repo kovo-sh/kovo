@@ -22,7 +22,8 @@ export type { EgressProxy, MtlsMaterial } from '../egress/wire-stream.ts'
 
 export type HeaderProfile = {
   userAgent?: string
-  headers: Record<string, string>
+  /** Operator display-case name to value; a map, so no name can collide with an object member. */
+  readonly headers: ReadonlyMap<string, string>
 }
 
 export type TransportConfig = {
@@ -94,15 +95,15 @@ export function normalizeHeaderProfile(value: unknown, source: string): HeaderPr
     throw new TransportConfigError(`${source} must be an object`)
   }
   const record = value as Record<string, unknown>
-  const profile: HeaderProfile = { headers: {} }
-  let headerDisplayNames: Record<string, string> | undefined
+  const profileHeaders = new Map<string, string>()
+  let userAgent: string | undefined
   if (record.userAgent !== undefined) {
     if (typeof record.userAgent !== 'string' || record.userAgent.trim() === '') {
       throw new TransportConfigError(`${source}.userAgent must be a non-empty string`)
     }
     if (hasFieldValueCtl(record.userAgent))
       throw new TransportConfigError(`${source}.userAgent contains CR/LF/NUL`)
-    profile.userAgent = record.userAgent
+    userAgent = record.userAgent
   }
   const headers = record.headers === undefined ? {} : record.headers
   if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
@@ -112,8 +113,7 @@ export function normalizeHeaderProfile(value: unknown, source: string): HeaderPr
     if (typeof raw !== 'string')
       throw new TransportConfigError(`${source}.headers.${name} must be a string`)
     assertHeaderValue(name, raw)
-    profile.headers[name] = raw
-    ;(headerDisplayNames ??= {})[name.toLowerCase()] = name
+    profileHeaders.set(name, raw)
   }
   // Flat profile files are also accepted (e.g. { "userAgent": "...", "Accept-Language": "en" }).
   for (const [name, raw] of Object.entries(record)) {
@@ -121,15 +121,10 @@ export function normalizeHeaderProfile(value: unknown, source: string): HeaderPr
     if (typeof raw !== 'string')
       throw new TransportConfigError(`${source}.${name} must be a string`)
     assertHeaderValue(name, raw)
-    profile.headers[name] = raw
-    ;(headerDisplayNames ??= {})[name.toLowerCase()] = name
+    profileHeaders.set(name, raw)
   }
-  const canonical = canonicalizeUniqueHeaders(profile.headers, source)
-  if (headerDisplayNames) {
-    for (const [lower, display] of Object.entries(headerDisplayNames))
-      profile.headers[display] = canonical[lower]!
-  }
-  return profile
+  canonicalizeUniqueHeaders(Object.fromEntries(profileHeaders), source) // refuses case-variant repeats
+  return { ...(userAgent === undefined ? {} : { userAgent }), headers: profileHeaders }
 }
 
 export function normalizeProxy(raw: string): EgressProxy {
@@ -278,7 +273,7 @@ export function fillHeaderProfileGaps(
   headers: LowerCaseHeaders,
   profile: HeaderProfile | undefined,
 ): void {
-  for (const [name, value] of Object.entries(profile?.headers ?? {})) {
+  for (const [name, value] of profile?.headers ?? []) {
     const lower = name.toLowerCase()
     if (headers[lower] === undefined) headers[lower] = value
   }

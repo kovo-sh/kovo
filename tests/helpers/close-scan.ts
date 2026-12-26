@@ -2,6 +2,7 @@
  * A run closed for real, for the lead pipeline tests: the production `closeRunSession` over a composed run session, the
  * real `Store`, sealed capsules, recorded exchanges and a git intake. Only the attorney (the external model edge) is scripted.
  */
+import { brokerHeaderFields } from '../../src/server/boundary/transport/broker-types.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -94,7 +95,7 @@ export interface RecordedHit {
   /** Absent: the live target; `null`: no attested universe. */
   readonly forkId?: string | null
 }
-const JSON_TYPE = { 'content-type': 'application/json' }
+const JSON_TYPE = brokerHeaderFields({ 'content-type': 'application/json' })
 
 /** The committed source: an unguarded handler (line 1) and a sibling that restricts the same entity (line 2). */
 const SOURCE =

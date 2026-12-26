@@ -4,7 +4,7 @@
  *   - STALE_REVERT (the real scripts/lib/stale-revert-guard.mts CLI, exit 75 = INCONCLUSIVE, never a pass);
  *   - the per-commit Parity-case / Contract-change trailer (the real scripts/self-check-kernel-parity.sh -> the real
  *     scripts/check-contract-change.ts, always run: the checker alone decides kernel membership);
- *   - the zero-contention registries / generated-index ratchet, run with `--base <base>`.
+ *   - the zero-contention registries / generated-index ratchet, run with `--base <fork point>`.
  * The real self-check runs in a temp git checkout; only tsc, oxfmt, test selection, the static ratchets and the
  * kernel purity / manifest freshness and the zero-contention checker are stubs (its own behavior is pinned by its suites; here: wiring + base + failure surfacing).
  */
@@ -99,14 +99,14 @@ const failedSteps = (out: string) => /^worker-self-check: FAILED_STEPS=(.*)$/m.e
 const HYGIENE = 'merge-enqueue hygiene (stale-revert, zero-contention registries)'
 const TRAILERS = 'per-commit Parity-case / Contract-change trailers'
 
-test('real process: a clean branch passes all three hygiene guards (zero-contention gets --base)', t => {
+test('real process: a clean branch passes all three hygiene guards (zero-contention gets the fork point)', t => {
   const { dir, commit } = checkout(t)
   commit({ 'src/a.ts': 'export const a = 1\n' }, 'feat: a')
   const r = selfCheck(dir)
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^stale-revert: PASS \(no superseded content restored vs main\)$/m)
   assert.match(r.stdout, /^contract-change \[.*\]: PASS \(no confirmation-kernel files changed/m)
-  assert.match(r.stdout, /^zero-contention argv: --root .+ --base main$/m)
+  assert.match(r.stdout, /^zero-contention argv: --root .+ --base [0-9a-f]{40}$/m)
   assert.match(r.stdout, /worker-self-check: OK in \d+s\s*$/)
 })
 

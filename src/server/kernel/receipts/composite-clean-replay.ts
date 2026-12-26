@@ -25,6 +25,7 @@ import { stepMutatesState } from '../../oracle-invariants.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import type { ReceiptVerification } from '../../proof-receipt.ts'
+import { type CustodyOf, creditsClean } from '../support/session-custody.ts'
 import { isEntryReadOperation, isProtocolSucceedingEntry } from '../invariants/victim-setup-idor.ts'
 
 /** Single-hop rules whose arms are host-minted differential stamps (never AuthZ rules). */
@@ -50,6 +51,8 @@ export interface CleanReplayScope {
   isCross: boolean
   isPrivEsc: boolean
   opt: { requireCleanSessionFlag?: boolean }
+  /** L9-05 K1: verified session custody of an exchange. */
+  custodyOf: CustodyOf
   execItems: readonly { id: string; e: HostTranscriptEntry }[]
   exOf: (id: string) => HostTranscriptEntry | undefined
 }
@@ -71,6 +74,10 @@ const stampIdOf = (
   (kind === 'pair' ? e?.hostBooleanPair?.challengeId : e?.hostTimingChallenge?.challengeId) ||
   undefined
 
+/** No host taint, and the arm's stamp alone (legacy flag aside) is neither poisoned nor unattested. */
+const isUntainted = (e: HostTranscriptEntry, custodyOf: CustodyOf): boolean =>
+  e.cleanSession !== false && creditsClean({ ...e, cleanSession: true }, custodyOf)
+
 /** Pre-terminal `fresh_clean_replay` check; dirty arms are deferred only under the narrow differential scope. */
 export function verifyFreshCleanReplay(c: CleanReplayScope): ReplayGate {
   // Only an accepted, clean write opens the post-mutation window: a refused or dirty write never launders later arms.
@@ -81,7 +88,9 @@ export function verifyFreshCleanReplay(c: CleanReplayScope): ReplayGate {
       stepMutatesState(e.step) && // credit: an `unknown` effect never opens the post-mutation window
       isFiniteTs(e.timestampMs) &&
       e.timestampMs < minMutTs &&
-      (c.opt.requireCleanSessionFlag ? e.cleanSession === true : e.cleanSession !== false) &&
+      (c.opt.requireCleanSessionFlag
+        ? creditsClean(e, c.custodyOf)
+        : isUntainted(e, c.custodyOf)) &&
       isProtocolSucceedingEntry(e)
     )
       minMutTs = e.timestampMs
@@ -93,7 +102,7 @@ export function verifyFreshCleanReplay(c: CleanReplayScope): ReplayGate {
     const reason =
       e.cleanSession === false
         ? `Clean host replay rejected exchange "${id}" marked cleanSession=false.`
-        : c.opt.requireCleanSessionFlag && e.cleanSession !== true
+        : c.opt.requireCleanSessionFlag && !creditsClean(e, c.custodyOf)
           ? `Clean host replay requires cleanSession=true on "${id}".`
           : null
     if (!reason) continue

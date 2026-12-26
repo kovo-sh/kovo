@@ -17,6 +17,7 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { asThrown, forksIn, LabForkLaunchQueue, standbyLive } from './lab-fork-launch-queue.ts'
 import { hold } from './lab-fork-lifetime.ts'
@@ -103,7 +104,7 @@ export class LabForkPool<
     this.#engine = engine
     this.#queue = new LabForkLaunchQueue(engine, {
       holds: (runId, life) => this.#holds(runId, life),
-      handOver: (runId, run, id, fork, signal) => this.#handOver(runId, run, id, fork, signal),
+      handOver: (...delivery) => this.#handOver(...delivery),
       discard: (runId, run, lease) => this.#discard(runId, run, lease),
     })
   }
@@ -568,6 +569,7 @@ export class LabForkPool<
     run: ReadyRun<S, K, F>,
     id: number,
     { key, lease }: BootedFork<K, F>,
+    servedFrom: ForkServedFrom,
     signal: AbortSignal,
   ): Promise<ForkHandOver<F>> {
     const { life } = run
@@ -589,6 +591,7 @@ export class LabForkPool<
     handoverAlive.publish({ runId, forkId })
     const fork: PooledFork<F> = {
       ...universe,
+      servedFrom,
       lifetime,
       isAlive: lease.vitality,
       markReclaimable: evict => this.#queue.offer(run, id, evict),

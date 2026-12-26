@@ -25,6 +25,7 @@ import {
 } from '../../boundary/transport/broker-exact-wire-view.ts'
 import {
   capturedBodyText,
+  hopJarLineageOf,
   octetFaithfulResponseBody,
   readCompleteBrokerBody,
   responseBinaryCustodyOf,
@@ -42,7 +43,7 @@ import {
 } from '../../boundary/transport/broker-wire-body.ts'
 import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
-import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
+import { NO_CSRF_BOUND, personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import {
@@ -203,6 +204,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     hop.scriptRequest.roundMints ?? [],
   )
   const provenance = personaHopWireProvenance(Boolean(req.persona), res.wireCredentialProvenance)
+  const jarLineage = hopJarLineageOf(res)
   const fact = hop.factLog.recordExchange({
     exchangeId: hop.exchangeId,
     op: 'http',
@@ -226,7 +228,9 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     ...(res.secretMatches?.length
       ? { secretMatches: res.secretMatches.map(m => m.sha256Prefix) }
       : {}),
-    ...(res.jarLineage ? { jarLineage: res.jarLineage } : {}),
+    // L9-05 K1: one lineage / framing stamp rule with the live seam (`factActorWitnessOf`).
+    ...(jarLineage ? { jarLineage } : {}),
+    ...(res.wireFraming ? { wireFraming: res.wireFraming } : {}),
     ...(res.responseSetCookieHeaderTruncated === true
       ? { responseSetCookieHeaderTruncated: true }
       : {}),
@@ -240,7 +244,9 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
         }
       : {}),
     // ABN R7: the binder's names-only CSRF wire binding (Verify-Fix retest and Gate-6 hops keep it).
-    ...(res.csrfWireBinding ? { csrfWireBinding: res.csrfWireBinding } : {}),
+    ...(res.csrfWireBinding === undefined
+      ? {}
+      : { csrfWireBinding: res.csrfWireBinding ?? NO_CSRF_BOUND }),
     // COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity (one stamp rule with the live seam).
     ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
   })

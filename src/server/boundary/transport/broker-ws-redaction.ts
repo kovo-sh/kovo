@@ -3,8 +3,10 @@
  * `broker-recording.ts`). Persona + grant + request secrets plus run-registered secrets (jar cookie / CSRF
  * slots, adopted or re-minted persona tokens, jwt original/mutated values) bound via `redactedSecretsByRun`.
  */
-import type { NamedSecret } from '../../redact.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
+import { type NamedSecret, redactHeaders } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
+import type { LowerCaseHeaders } from '../egress/wire-header-value.ts'
 import type { Grant } from './broker.ts'
 
 export function wsRedactionSecrets(
@@ -19,3 +21,18 @@ export function wsRedactionSecrets(
     ...registered,
   ]
 }
+
+declare const redactedWsHeadersBrand: unique symbol
+
+/**
+ * A recorded upgrade header section: lower-cased, ceiling-bounded and redacted. Minted only by {@link redactWsHeaders},
+ * so the pre-redaction wire section (or a caller's planned headers) cannot be recorded as a WebSocket result.
+ */
+export type RedactedWsHeaders = NonNullable<HeaderBag> & {
+  readonly [redactedWsHeadersBrand]: true
+}
+
+export const redactWsHeaders = (
+  headers: Readonly<LowerCaseHeaders>,
+  secrets: readonly NamedSecret[],
+): RedactedWsHeaders => redactHeaders(headers, secrets) as RedactedWsHeaders

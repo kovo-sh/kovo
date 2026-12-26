@@ -148,13 +148,16 @@ function normalizeBody(
   raw: Record<string, unknown>,
   headers: Record<string, string>,
 ): { readonly body?: string; readonly wire?: ProveWireBody } {
-  return asMisuse(() =>
-    encodeRequestBody(realmBodyCarrierOf(raw, headers), headers, {
+  return asMisuse(() => {
+    const carrier = realmBodyCarrierOf(raw)
+    if (carrier.kind === 'typed_bytes' && headerKeyOf(headers, 'content-type') === undefined)
+      headers['content-type'] = carrier.contentType
+    return encodeRequestBody(carrier.raw, headers, {
       binary: binaryCarrierBodyOf,
       searchParams: carrierSearchParamsOf,
       serializeJson: false,
-    }),
-  )
+    })
+  })
 }
 
 /** `'METHOD /path'` url-string sugar folded with optional 3rd-argument options; the url is passed exactly once. */

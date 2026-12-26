@@ -126,4 +126,10 @@ export type ForkabilityReading =
       readonly detail?: string
     }
 
+/**
+ * What a checkout's fork came from: a standby that had booted when the checkout asked, one still booting then, or a
+ * launch started after it asked.
+ */
+export type ForkServedFrom = 'ready_standby' | 'booting_standby' | 'cold_launch'
+
 export type ForkabilityResolver = (signal: AbortSignal) => Promise<ForkabilityReading>

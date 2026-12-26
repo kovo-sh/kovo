@@ -30,13 +30,6 @@ export type ProveLogsPort =
   | { readonly kind: 'bound'; readonly reader: TargetLogReaderPort }
   | { readonly kind: 'unavailable'; readonly reason: TargetLogUnavailableReason }
 
-declare module '../../core/ports/kovo-scan-runtime-proof.ts' {
-  interface ExploreScriptOutcome {
-    /** The round's `kovo.targetLogs` was bound (absent: unavailable); the opaque 5xx / 422 explore hint reads it. */
-    readonly targetLogs?: 'bound'
-  }
-}
-
 /** Host-clock lead before an exchange's send its log window opens at (request lines stamped just before the send). */
 const TARGET_LOG_EXCHANGE_LEAD_MS = 100
 /** Wait past an exchange's response before reading, so the target's lines for that request are flushed. */

@@ -198,7 +198,7 @@ const RUN_MS = 1_800_000
 function gated(bootMs: number) {
   const clock = virtualHostRuntime(T0)
   const signal = new AbortController().signal
-  const boots = new ForkBootMeter(clock)
+  const boots = new ForkBootMeter(clock, () => {})
   const universe = boots.metered({
     kind: 'bound',
     port: {
@@ -218,7 +218,7 @@ function gated(bootMs: number) {
     kernel: {
       observedForkBootMs: () => boots.latestMs(),
       runExploreScript: async () => {
-        await port.fork(signal)
+        await port.fork(signal, 'explore')
         const round = Promise.withResolvers<void>()
         rounds.push(round)
         await round.promise

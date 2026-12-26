@@ -10,6 +10,11 @@ import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/f
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
+import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
+import {
+  type CapturedResponseBody,
+  readCompleteBrokerBody,
+} from '../transport/broker-response-custody.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
 import {
   recordPersonaSignInCheck,
@@ -19,7 +24,6 @@ import {
 } from '../custody/persona-sign-in-check.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import { accountKeysOf, checkWire, namedCheckRequest } from './persona-check-request.ts'
-import type { RawCheckBody } from './persona-check-request.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import {
   describeHeldSession,
@@ -550,10 +554,10 @@ async function checkSession(
   const { secrets } = grant
 
   // The projected headers scrub `WWW-Authenticate`; the expiry classifier reads its Bearer challenge from this capture.
-  type RawCheck = RawCheckBody & { readonly headers: Record<string, string> }
-  const raw: { body: RawCheck | null } = { body: null }
-  const onRawResponse = (capture: RawCheck) => {
-    raw.body = capture
+  type RawCheck = Pick<BrokerRawCapture, 'headers'> & { readonly body: CapturedResponseBody }
+  const raw: { check: RawCheck | null } = { check: null }
+  const onRawResponse = (capture: BrokerRawCapture) => {
+    raw.check = { headers: capture.headers, body: readCompleteBrokerBody(capture) }
   }
   const loginUrl = recordedLoginUrl(storage, project.id, persona.loginConfig?.loginUrl, origin)
   const firstAuthRes = await broker.executeHttp(
@@ -580,7 +584,7 @@ async function checkSession(
       request.method === 'GET'
         ? { method, pathAndQuery: initialPath }
         : { method, pathAndQuery: initialPath, headers: sent.headers, body: request.body },
-    headers: raw.body?.headers ?? firstAuthRes.respHeaders,
+    headers: raw.check?.headers ?? firstAuthRes.respHeaders,
     body: firstAuthRes.body,
     bodyIncomplete: firstAuthRes.bodyTruncated,
     requestOrigin: origin,
@@ -621,7 +625,7 @@ async function checkSession(
     new URL(origin),
     { ...request, path: effectivePath },
     res,
-    raw.body,
+    raw.check?.body ?? null,
   )
 
   const finalExpiry =
@@ -635,7 +639,7 @@ async function checkSession(
           ),
           status: res.status,
           request: { method: 'GET', pathAndQuery: effectivePath },
-          headers: raw.body?.headers ?? res.respHeaders,
+          headers: raw.check?.headers ?? res.respHeaders,
           body: res.body,
           bodyIncomplete: res.bodyTruncated,
           requestOrigin: origin,

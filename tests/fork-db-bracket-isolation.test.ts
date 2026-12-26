@@ -321,7 +321,7 @@ async function checkout(...answers: Answer[]) {
       targetOrigin: 'http://127.0.0.1:4201',
       onCounter: name => void counters.push(name),
     },
-    { signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
+    { explore: false, signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
   )
   const retried = counters.filter(c => c === 'coding_prove.fork.checkout_retried').length
   return { out, calls, retried }
