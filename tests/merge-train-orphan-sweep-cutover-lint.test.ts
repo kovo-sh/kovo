@@ -192,7 +192,7 @@ test('a non-kernel orphan repair omits model; a kernel one pins opus with allowK
 })
 
 test('the repair of an open post-merge P0 fix names its repeat-patch exemption; a review id alone never does', t => {
-  const finding = (status: 'open' | 'closed'): LedgerRecord => ({
+  const finding = (status: 'open' | 'overridden'): LedgerRecord => ({
     kind: 'finding',
     id: 'pmr-1',
     reviewId: 'rv-1',
@@ -210,7 +210,7 @@ test('the repair of an open post-merge P0 fix names its repeat-patch exemption; 
     status,
     ts: '2026-12-26T02:00:00.000Z',
   })
-  const exemption = (claimed: readonly string[], status: 'open' | 'closed') => {
+  const exemption = (claimed: readonly string[], status: 'open' | 'overridden') => {
     const f = fixture(t, claimed)
     appendLedger(ledgerPath(f.state), [finding(status)])
     assert.equal(f.sweep([]).length, 1, f.says.join('\n'))
@@ -218,6 +218,6 @@ test('the repair of an open post-merge P0 fix names its repeat-patch exemption; 
     return [job.emergency, job.emergencyRef]
   }
   assert.deepEqual(exemption(['rv-1', 'pmr-1'], 'open'), ['post-merge-p0', 'pmr-1'])
-  assert.deepEqual(exemption(['pmr-1'], 'closed'), [undefined, undefined])
+  assert.deepEqual(exemption(['pmr-1'], 'overridden'), [undefined, undefined])
   assert.deepEqual(exemption(['rv-1'], 'open'), [undefined, undefined])
 })
