@@ -356,3 +356,20 @@ describe('seed adoption over an FK-dominance identity', () => {
     })
   })
 })
+
+test('credential control frame: only the carrier is removed, an Object.prototype-named header survives', () => {
+  const jwt = [{ alg: 'none' }, { sub: 'anna' }, {}]
+    .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .join('.')
+  const carrier = credentialCarrierOf({
+    authorization: `Bearer ${jwt}`,
+    cookie: `sid=${jwt}; theme=dark`,
+    ['__proto__']: 'kept',
+  })
+  if (carrier.kind !== 'carrier') throw new Error(`no carrier: ${carrier.kind}`)
+  assert.equal(carrier.value, 'anna')
+  assert.deepEqual(Object.entries(carrier.controlHeaders), [
+    ['cookie', 'theme=dark'],
+    ['__proto__', 'kept'],
+  ])
+})

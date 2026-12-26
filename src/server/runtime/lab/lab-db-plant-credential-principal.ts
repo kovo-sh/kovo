@@ -184,15 +184,20 @@ export function credentialCarrierOf(headers: Readonly<Record<string, string>>): 
   if (first === undefined) return { kind: 'none' }
   if (found.some(f => f.scheme !== first.scheme || f.value !== first.value))
     return { kind: 'ambiguous' }
-  const controlHeaders: Record<string, string> = {}
+  const controlHeaders = new Map<string, string>()
   for (const [header, raw] of Object.entries(headers)) {
     const carried = found.filter(f => f.header === header)
-    if (carried.length === 0) controlHeaders[header] = raw
+    if (carried.length === 0) controlHeaders.set(header, raw)
     else if (carried.every(f => f.cookie !== null)) {
       const dropped = new Set(carried.map(f => f.cookie))
       const kept = cookiePairs(raw).filter(c => !dropped.has(c.name))
-      if (kept.length > 0) controlHeaders[header] = kept.map(c => c.pair).join('; ')
+      if (kept.length > 0) controlHeaders.set(header, kept.map(c => c.pair).join('; '))
     }
   }
-  return { kind: 'carrier', scheme: first.scheme, value: first.value, controlHeaders }
+  return {
+    kind: 'carrier',
+    scheme: first.scheme,
+    value: first.value,
+    controlHeaders: Object.fromEntries(controlHeaders),
+  }
 }

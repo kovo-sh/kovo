@@ -55,7 +55,7 @@ export function resolveLabBootEnv(
   env: Readonly<Record<string, string>>,
   origins: ReadonlyMap<string, string>,
 ): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [key, value] of Object.entries(env)) {
     const path = `$boot.env.${key}`
     let resolved = value
@@ -70,9 +70,9 @@ export function resolveLabBootEnv(
         )
       resolved = resolved.split(ref.raw).join(origin)
     }
-    out[key] = resolved
+    out.set(key, resolved)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /** Read + parse the Compose file; required `${VAR}`s with no value get `.env.example` values or synthesized secrets. */

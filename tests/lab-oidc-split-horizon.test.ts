@@ -6,8 +6,9 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -362,4 +363,40 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
       rmSync(runDir, { recursive: true, force: true })
     }
   })
+})
+
+test('LabExtResolverMap.fetch sends every request header, including one named after an Object.prototype member', async () => {
+  let rawHeaders: string[] = []
+  const server = createServer((req, res) => {
+    rawHeaders = req.rawHeaders
+    res.end('ok')
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  try {
+    const { port } = server.address() as AddressInfo
+    const echo = new LabExtResolverMap([
+      {
+        alias: 'kovo-ext',
+        service: 'http',
+        protocol: 'http:',
+        canonicalPort: 8081,
+        address: '127.0.0.1',
+        loopbackPort: port,
+      },
+    ])
+    const headers = new Headers([['__proto__', 'kept']])
+    const res = await echo.fetch(
+      new URL(EXT_ORIGIN),
+      { method: 'POST', headers, body: 'abc' },
+      LIMITS,
+    )
+    assert.equal(await res.text(), 'ok')
+    const valuesOf = (name: string): string[] =>
+      rawHeaders.filter((_, i) => i % 2 === 1 && rawHeaders[i - 1]?.toLowerCase() === name)
+    assert.deepEqual(valuesOf('__proto__'), ['kept'])
+    assert.deepEqual(valuesOf('host'), ['kovo-ext:8081'])
+    assert.deepEqual(valuesOf('content-length'), ['3'])
+  } finally {
+    await new Promise(done => server.close(done))
+  }
 })

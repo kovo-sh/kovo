@@ -148,3 +148,15 @@ test('resolveLabBootEnv: byte-identical passthrough, unknown origin fails closed
     /not resolvable at lab boot/,
   )
 })
+
+test('resolveLabBootEnv: an env key named after an Object.prototype member stays an own entry', () => {
+  const origins = new Map([['primary', 'http://127.0.0.1:4100']])
+  const out = resolveLabBootEnv(
+    { ['__proto__']: '$ref(origin:primary)', constructor: 'literal' },
+    origins,
+  )
+  assert.deepEqual(Object.entries(out), [
+    ['__proto__', 'http://127.0.0.1:4100'],
+    ['constructor', 'literal'],
+  ])
+})
