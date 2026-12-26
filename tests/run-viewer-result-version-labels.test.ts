@@ -315,6 +315,25 @@ test('--reindex fills in the list from the copies, leaves them alone, and change
   assert.equal(cli(t, ['--reindex', '--dest', join(dest, 'runs')]).status, 1)
 })
 
+test('--reindex words an outdated result anew and keeps what only the list knows', t => {
+  const dest = tempDir(t)
+  const { runId, dir } = addCopy(dest)
+  writeSummary(dir, { runId, tierCounts: { tier1Proved: 0, tier2LiveVerified: 1 } })
+  const kept = { kovoVersion: 'f226b2e', costUsd: 0.08, plantedFlawFound: true }
+  const outdated = listed(runId, { ...kept, result: 'complete · 1 in Tier 2' })
+  recordRun(dest, outdated)
+
+  const reindex = () => {
+    const { status, stdout, stderr } = cli(t, ['--reindex', '--dest', dest, '--json'])
+    assert.equal(status, 0, stderr)
+    return JSON.parse(stdout)
+  }
+  assert.deepEqual(reindex(), { updated: 1, unchanged: 0, unreadable: [] })
+  const result = 'complete · 0 confirmed · 1 flaw seen live (advisory)'
+  assert.deepEqual(readManifest(dest).runs[runId], { ...outdated, result })
+  assert.deepEqual(reindex(), { updated: 0, unchanged: 1, unreadable: [] })
+})
+
 test("a benchmark's verdict is kept in the viewer's list only, out of every scan's reach", t => {
   const dir = tempDir(t)
   const source = join(dir, 'cell')

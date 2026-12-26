@@ -3,8 +3,8 @@
  * Copy one finished benchmark run into the folder the run viewer reads. Exits 0 when the run is there (now or already),
  * 1 when it was not copied, 2 on wrong usage.
  *
- * With `--reindex`, copy nothing: fill in the results and versions the list in `--dest` lacks from the copies there. Exits
- * 1 when a copy could not be read.
+ * With `--reindex`, copy nothing: refresh the results in the list in `--dest` from the copies there, and fill in the
+ * versions it lacks. A result given with `--result` stays. Exits 1 when a copy could not be read.
  */
 import { existsSync } from 'node:fs'
 import { parseArgs } from 'node:util'
