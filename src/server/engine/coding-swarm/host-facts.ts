@@ -16,6 +16,9 @@ export type RootFooterKey =
   | 'unproved_source_routes'
   | 'unproved_cross_persona_2xx'
   | 'unproved_delete_beside_collection_403'
+  | 'unsent_mutating_ops'
+  | 'get_only_paths'
+  | 'unsent_allowed_methods'
   | 'idle_worker_slots'
   | 'max_children'
   | 'uncollected_reports'
@@ -55,6 +58,10 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'operations with no kernel prove yet that answered two or more personas 2xx',
   unproved_delete_beside_collection_403:
     'item DELETE operations with no kernel prove yet whose parent collection answered a persona 403',
+  unsent_mutating_ops: 'discovered state-changing operations no request has reached',
+  get_only_paths: 'paths GET was sent to and no state-changing method was, as <path> [<GET statuses>]',
+  unsent_allowed_methods:
+    'paths whose 405 / OPTIONS Allow header named methods no request used there, as <path> [<methods>]',
   idle_worker_slots: 'finders you can still spawn (provers never take these)',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'reports wait_for_workers has not delivered',
@@ -98,7 +105,8 @@ export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, non-zero ' +
-    'open_leads, unproved_* and idle_worker_slots, and changed facts ' +
+    'open_leads, unproved_*, unsent_mutating_ops, get_only_paths, unsent_allowed_methods and idle_worker_slots, ' +
+    'and changed facts ' +
     '(one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )

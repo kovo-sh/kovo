@@ -22,6 +22,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   verbsSent: {},
   getOnlyPaths: 0,
   unsentAllowedPaths: 0,
+  siblings: { unsentMutating: [], getOnlyPaths: [], unsentAllowed: [] },
   declaredSpecOps: 0,
   unanchoredSiblingFiles: 0,
   codeGraph: null,

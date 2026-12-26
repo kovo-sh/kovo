@@ -28,6 +28,7 @@ import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
+import type { MethodSiblings } from './method-sibling-frontier.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type {
   RouteLedgerTally,
@@ -250,7 +251,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
 /** ` (<origin>: <row>, <row>; <origin>: ...)`: every row in full, each origin named once, first-seen order. */
-function rowsByOrigin<R extends UnprovedOperationRow>(
+function rowsByOrigin<R extends Pick<UnprovedOperationRow, 'origin'>>(
   rows: readonly R[],
   render: (row: R) => string,
 ): string {
@@ -263,12 +264,14 @@ function rowsByOrigin<R extends UnprovedOperationRow>(
   return ` (${[...byOrigin].map(([origin, shown]) => `${origin}: ${shown.join(', ')}`).join('; ')})`
 }
 
+/** `key=<n>` and the rows it counts, elided (lossless) at zero. */
+const named = (key: RootFooterKey, n: number, detail: () => string): RootFooterSegment[] =>
+  n === 0 ? [] : [{ key, text: `${key}=${n}${detail()}` }]
+
 /** The `unproved_*` segments, each its count and the rows it counts, elided (lossless) at zero. */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
   const { sourceRoutes, crossPersona2xx, deleteBesideCollection403 } = u.rows
-  const named = (key: RootFooterKey, n: number, detail: () => string): RootFooterSegment[] =>
-    n === 0 ? [] : [{ key, text: `${key}=${n}${detail()}` }]
   return [
     ...named('unproved_source_routes', u.sourceRoutes, () => rowsByOrigin(sourceRoutes, r => r.op)),
     ...named(
@@ -287,6 +290,19 @@ function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   ]
 }
 
+/** The method-sibling segments: operations and paths a state-changing or server-declared method was never sent to. */
+const siblingSegments = (m: MethodSiblings): RootFooterSegment[] => [
+  ...named('unsent_mutating_ops', m.unsentMutating.length, () =>
+    rowsByOrigin(m.unsentMutating, r => r.op),
+  ),
+  ...named('get_only_paths', m.getOnlyPaths.length, () =>
+    rowsByOrigin(m.getOnlyPaths, r => `${r.path} [${r.statuses.join(',')}]`),
+  ),
+  ...named('unsent_allowed_methods', m.unsentAllowed.length, () =>
+    rowsByOrigin(m.unsentAllowed, r => `${r.path} [${r.methods.join(',')}]`),
+  ),
+]
+
 /** `unvisited_graph_dirs=<n>/<indexed> unvisited_graph_files=<n>/<indexed>`, zeros included; elided without a graph. */
 const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
   g === null
@@ -303,7 +319,8 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
       ]
 
 /**
- * The footer's segments in render order. Elided segments (`queued_finders`, `open_leads`, `unproved_*`, `uncollected_reports`,
+ * The footer's segments in render order. Elided segments (`queued_finders`, `open_leads`, `unproved_*`, `unsent_mutating_ops`,
+ * `get_only_paths`, `unsent_allowed_methods`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
  * `unvisited_graph_*` on a run without a code graph). `active_finders`, `active_provers`, `queued_provers`, `proves_run`,
@@ -323,6 +340,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'queued_provers', text: `queued_provers=${f.queuedProvers}` },
     ...openLeadSegment(f.openLeads),
     ...unprovedSegments(f.surface.unproved),
+    ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
     ...counted('uncollected_reports', f.uncollectedReports),
@@ -381,6 +399,9 @@ function standsOpen({ key, text }: RootFooterSegment): boolean {
     case 'unproved_source_routes':
     case 'unproved_cross_persona_2xx':
     case 'unproved_delete_beside_collection_403':
+    case 'unsent_mutating_ops':
+    case 'get_only_paths':
+    case 'unsent_allowed_methods':
       return true
     case 'idle_worker_slots':
       return text !== 'idle_worker_slots=0'

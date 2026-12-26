@@ -178,8 +178,13 @@ const fullFacts: RootFooterFacts = {
     unsent: 1,
     live: 5,
     verbsSent: { GET: 4, POST: 1 },
-    getOnlyPaths: 0,
-    unsentAllowedPaths: 0,
+    getOnlyPaths: 1,
+    unsentAllowedPaths: 1,
+    siblings: {
+      unsentMutating: [{ op: 'POST /e', origin }],
+      getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],
+      unsentAllowed: [{ path: '/b', origin, methods: ['PUT', 'DELETE'], exchangeId: 'x1' }],
+    },
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
     codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },
@@ -210,7 +215,9 @@ describe('typed Root footer legend + delta footer', () => {
       `unproved_source_routes=4 (${origin}: GET /a, GET /b, POST /c, DELETE /d/:id) ` +
       `unproved_cross_persona_2xx=3 (reads=2 writes=1) (${origin}: GET /a read [alice,bob], ` +
       'GET /b read [alice,bob], POST /c write [alice,bob]) ' +
-      `unproved_delete_beside_collection_403=1 (${origin}: DELETE /d/:id [/d 403: bob])`
+      `unproved_delete_beside_collection_403=1 (${origin}: DELETE /d/:id [/d 403: bob]) ` +
+      `unsent_mutating_ops=1 (${origin}: POST /e) get_only_paths=1 (${origin}: /a [200,404]) ` +
+      `unsent_allowed_methods=1 (${origin}: /b [PUT,DELETE])`
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(

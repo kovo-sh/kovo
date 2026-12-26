@@ -244,7 +244,9 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.root.host_facts_injected') ?? 0) > 0)
     assert.ok(
       appended(rootTurns, 1).includes(
-        'active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
+        'active_children=0 active_finders=0 active_provers=0 queued_provers=0 ' +
+          `get_only_paths=1 (${ORIGIN}: /api/items/:id [200]) ` +
+          'idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
           'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ' +
           'route_ledger=0d/1s unsent_operations=0 live_routes=1 ' +
           'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0 route_coverage=',
@@ -361,9 +363,12 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       `verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=${n} route_coverage=`
     assert.ok(appended(rootTurns, 1).includes(footer(3)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
-    // After a session's first footer only the runway and changed facts ride the line (DJ-BL5 delta footer).
+    // After a session's first footer only the runway, standing open work and changed facts ride the line (delta footer).
+    const delta = appended(rootTurns, 2)
+    const standing = ` get_only_paths=1 (${ORIGIN}: /api/items/:id [200])`
+    assert.ok(delta.includes(standing), delta)
     assert.match(
-      appended(rootTurns, 2),
+      delta.replace(standing, ''),
       / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4$/,
     )
     assertRootKvPrefix(seen)

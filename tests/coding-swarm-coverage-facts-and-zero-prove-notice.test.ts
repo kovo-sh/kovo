@@ -104,6 +104,7 @@ describe('Root untouched-surface raw facts', () => {
           getOnlyPaths: 0,
           unsentAllowedPaths: 0,
           routeCoverageFile: null,
+          verbsSent: {},
           spendUsd: 0.25,
           budgetUsd: 2,
           secondsLeft: 600,

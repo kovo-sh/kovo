@@ -1,6 +1,7 @@
 /**
- * The run's method siblings as two raw reads of the surface ledger, spec or no spec: the paths `GET` was sent to and no
- * state-changing method was, and the methods a `405` / `OPTIONS` answer's `Allow` header declared that no request used.
+ * The run's method siblings as three raw reads of the surface ledger, spec or no spec: the state-changing operations no
+ * request reached, the paths `GET` was sent to and no state-changing method was, and the methods a `405` / `OPTIONS`
+ * answer's `Allow` header declared that no request used.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
  * Nothing is ranked, clipped or gated. Declarations are this session's only: a resumed run hears them again.
  */
@@ -17,6 +18,12 @@ interface SurfacePath {
   readonly origin: CanonicalOrigin
 }
 
+/** A state-changing operation something named and no request reached, spelled as its `operations` row spells it. */
+export interface UnsentMutatingRow {
+  readonly op: string
+  readonly origin: CanonicalOrigin
+}
+
 /** A path `GET` reached and no state-changing method did. */
 export interface GetOnlyPathRow extends SurfacePath {
   /** Each distinct status `GET` drew there, first-seen order. */
@@ -30,8 +37,9 @@ export interface UnsentAllowedRow extends SurfacePath {
   readonly exchangeId: string
 }
 
-/** Both lists, each in first-seen path order. */
+/** The three lists, each in first-seen order. */
 export interface MethodSiblings {
+  readonly unsentMutating: readonly UnsentMutatingRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
 }
@@ -84,14 +92,19 @@ export class MethodSiblingFrontier {
     })
   }
 
-  /** Both lists over the ledger's operations; the operations multiplexed on one path count as that path. */
+  /** The three lists over the ledger's operations; the operations multiplexed on one path count as that path. */
   read(operations: readonly SurfaceOperationRecord[]): MethodSiblings {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
+    const unsentMutating: UnsentMutatingRow[] = []
     for (const o of operations) {
-      if (!wasSent(o)) continue
-      const place = placeOf(o.identity)
       const { origin, operation } = o.identity
+      if (!wasSent(o)) {
+        if (isStateChangingMethod(operation.method))
+          unsentMutating.push({ op: operation.key, origin })
+        continue
+      }
+      const place = placeOf(o.identity)
       sent.set(place, (sent.get(place) ?? new Set()).add(operation.method))
       if (operation.method !== 'GET') continue
       const row = gets.get(place) ?? { path: operation.template, origin, statuses: new Set() }
@@ -107,6 +120,6 @@ export class MethodSiblingFrontier {
       const unsent = [...methods].filter(m => sent.get(place)?.has(m) !== true)
       return unsent.length === 0 ? [] : [{ ...at, methods: unsent }]
     })
-    return { getOnlyPaths, unsentAllowed }
+    return { unsentMutating, getOnlyPaths, unsentAllowed }
   }
 }

@@ -61,6 +61,7 @@ import {
   MethodSiblingFrontier,
   wasSent,
   type GetOnlyPathRow,
+  type MethodSiblings,
   type UnsentAllowedRow,
 } from './method-sibling-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
@@ -139,7 +140,7 @@ export interface SurfaceCoverage {
   readonly unvisited_graph_files: readonly string[] | null
 }
 
-/** Raw surface counts (the footer's `unproved_*`, and `route_ledger` through `unvisited_graph_files`). */
+/** Raw surface counts (the footer's `unproved_*`, `siblings`, and `route_ledger` through `unvisited_graph_files`). */
 export interface RouteLedgerTally {
   /** Operations no kernel round has judged yet, by what is known of them. */
   readonly unproved: UnprovedTally
@@ -157,6 +158,8 @@ export interface RouteLedgerTally {
   readonly getOnlyPaths: number
   /** Paths whose server declared a method in `Allow` that no request used there. */
   readonly unsentAllowedPaths: number
+  /** The rows behind `unsent_mutating_ops`, `get_only_paths` and `unsent_allowed_methods`. */
+  readonly siblings: MethodSiblings
   /** Distinct operations a declared or served spec names, the unplaced GraphQL ones included. */
   readonly declaredSpecOps: number
   /** Files beside a route's handler file that hold no registered route. */
@@ -507,7 +510,7 @@ export class RunSurfaceAdapter {
     const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
       operations.filter(is).length
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
-    const { getOnlyPaths, unsentAllowed } = this.siblings.read(operations)
+    const siblings = this.siblings.read(operations)
     return {
       unproved: unprovedTallyOf(unprovedOperationsOf(operations)),
       discovered: count(o => o.sources.length > 0),
@@ -515,8 +518,9 @@ export class RunSurfaceAdapter {
       unsent: count(o => !wasSent(o)),
       live: count(o => o.answers.some(a => a.status >= 200 && a.status < 400)),
       verbsSent: Object.fromEntries(this.verbsSent),
-      getOnlyPaths: getOnlyPaths.length,
-      unsentAllowedPaths: unsentAllowed.length,
+      getOnlyPaths: siblings.getOnlyPaths.length,
+      unsentAllowedPaths: siblings.unsentAllowed.length,
+      siblings,
       declaredSpecOps: declaredSpecOps + this.graphql.unplaced().length,
       unanchoredSiblingFiles: unanchoredSiblingFiles.length,
       codeGraph:
