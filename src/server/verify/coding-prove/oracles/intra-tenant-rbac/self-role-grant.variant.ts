@@ -143,7 +143,7 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
   )
   if (w.kind === 'single_worker_transcript') return { kind: 'unattested', reason: w.reason }
   const reject = quiesceWindowReject(w, 'write')
-  noteQuietWindowRace(core, state.session, reject)
+  noteQuietWindowRace(core, state.session, reject, 'host_window')
   if (reject !== null) return { kind: 'unattested', reason: reject }
   const seqs = state.exchanges.map(e => e.seq)
   return { kind: 'transcript_complete', fromSeq: Math.min(...seqs), toSeq: Math.max(...seqs) }

@@ -20,7 +20,10 @@ import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   dryQuiesceEligibilityOf,
+  noteQuietWindowRace,
   QUIET_WINDOW_RACE_REJECT,
+  type QuietWindowRace,
+  takeQuietWindowRace,
 } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import {
   tappedSettlementKernel,
@@ -178,7 +181,10 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
   it('replays when a quiet wire would flip the race reject to confirmed (eligible)', () => {
     const { kernel, judged } = windowKernel(true)
     const evaluations = settleTapped(kernel, racedInput(2))
-    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }), 'eligible')
+    assert.equal(
+      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'),
+      'eligible',
+    )
     const quiet = judged.at(-1)!.originQuiesceProof
     assert.deepEqual(quiet, {
       ...racedInput(2).originQuiesceProof,
@@ -191,7 +197,7 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
     const { kernel } = windowKernel(false)
     const evaluations = settleTapped(kernel, racedInput(1))
     assert.equal(
-      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }),
+      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'),
       'ineligible',
     )
   })
@@ -200,10 +206,36 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
     const { kernel } = windowKernel(false)
     const evaluations = settleTapped(kernel, racedInput(0))
     assert.equal(
-      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }),
+      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'),
       'unprobed',
       'non-race rejects never probe',
     )
-    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: [], causal: [] }), 'unprobed')
+    assert.equal(
+      dryQuiesceEligibilityOf(kernel, { tenancy: [], causal: [] }, 'kernel_input'),
+      'unprobed',
+    )
+  })
+
+  it('a host-window race beside a re-judged tenancy reject still replays (never ineligible)', () => {
+    const evaluations = settleTapped(windowKernel(false).kernel, racedInput(1))
+    const core = { quietWindowRaces: new Map<string, QuietWindowRace>() }
+    const raceOf = (...sources: readonly QuietWindowRace[]) => {
+      for (const source of sources)
+        noteQuietWindowRace(core, 'round', QUIET_WINDOW_RACE_REJECT, source)
+      const race = takeQuietWindowRace(core, 'round')
+      assert.ok(race !== null)
+      const tap = { tenancy: evaluations, causal: [] }
+      return dryQuiesceEligibilityOf(windowKernel(false).kernel, tap, race)
+    }
+    assert.equal(raceOf('kernel_input', 'host_window'), 'unprobed')
+    assert.equal(raceOf('host_window', 'kernel_input'), 'unprobed')
+    assert.equal(raceOf('kernel_input'), 'ineligible', 'the mark never outlives its round')
+  })
+
+  it('a reject that is no race leaves no mark', () => {
+    const core = { quietWindowRaces: new Map<string, QuietWindowRace>() }
+    noteQuietWindowRace(core, 'round', 'uncertain_epoch', 'host_window')
+    noteQuietWindowRace(core, 'round', null, 'kernel_input')
+    assert.equal(takeQuietWindowRace(core, 'round'), null)
   })
 })

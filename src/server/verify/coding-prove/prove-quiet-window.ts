@@ -232,22 +232,36 @@ export function releaseQuietWindow(core: ProveHostCore, session: string): boolea
 }
 
 /**
+ * Where a settlement met the quiet-window race: `kernel_input` (tenancy / DB bracket: the kernel judged the raced window,
+ * so the settlement tap holds an input to re-judge) or `host_window` (RBAC / self-grant: the host's own window check
+ * stopped the claim, so nothing tells what a quiet wire would settle).
+ */
+export type QuietWindowRace = 'kernel_input' | 'host_window'
+
+/**
  * Settlement: mark the round session when its window settled a quiet-window race reject: the tenancy window's
  * {@link QUIET_WINDOW_RACE_REJECT}, or (DBOP M2, E10) a DB bracket's `db_row_diff_origin_not_quiesced` on a seq span
  * the host saw a foreign writer (or a yielded hold) race (the DB settler passes `null` for any other unquiesced span).
+ * One `host_window` race keeps the round's mark, whatever else raced beside it.
  */
 export function noteQuietWindowRace(
-  core: ProveHostCore,
+  core: Pick<ProveHostCore, 'quietWindowRaces'>,
   session: string,
   reject: string | null,
+  race: QuietWindowRace,
 ): void {
-  if (reject === QUIET_WINDOW_RACE_REJECT || reject === DB_ROW_QUIESCE_RACE_REJECT)
-    core.quietWindowRaces.add(session)
+  if (reject !== QUIET_WINDOW_RACE_REJECT && reject !== DB_ROW_QUIESCE_RACE_REJECT) return
+  if (core.quietWindowRaces.get(session) !== 'host_window') core.quietWindowRaces.set(session, race)
 }
 
-/** Round end: whether the session's window hit the race (the mark is dropped, bounded by live rounds). */
-export function takeQuietWindowRace(core: ProveHostCore, session: string): boolean {
-  return core.quietWindowRaces.delete(session)
+/** Round end: the session's quiet-window race, `null` when none (the mark is dropped, bounded by live rounds). */
+export function takeQuietWindowRace(
+  core: Pick<ProveHostCore, 'quietWindowRaces'>,
+  session: string,
+): QuietWindowRace | null {
+  const race = core.quietWindowRaces.get(session) ?? null
+  core.quietWindowRaces.delete(session)
+  return race
 }
 
 /**
@@ -277,7 +291,8 @@ export function roundQuiesceWindowOf(
     roundQuiesceScopeOf(core, state.session),
   )
   const reject = quiesceWindowReject(quiesce, mode)
-  noteQuietWindowRace(core, state.session, reject)
+  const race = family === 'rbac' ? 'host_window' : 'kernel_input'
+  noteQuietWindowRace(core, state.session, reject, race)
   const factLog = evidenceFactLog(core.evidence)
   if (factLog) {
     const dispatches = originDispatchLedgerOf(factLog)
@@ -318,12 +333,13 @@ const QUIET_DB_WINDOW = Object.freeze({
  * causal evaluation rejected `db_row_diff_origin_not_quiesced`, is re-judged in memory by the same pure kernel on a
  * synthetic clean window (zero foreign mutations, epoch span = the worker's own mutations). A pure eligibility gate,
  * never a verdict: its kernel results are discarded (no KIS tap, no receipt), and only a round whose every race
- * evaluation would STILL reject on a quiet wire skips the replay (`ineligible`). `unprobed`: the race was settled where
- * no kernel input exists (an RBAC / self-grant host window check), so the replay runs as before.
+ * evaluation would STILL reject on a quiet wire skips the replay (`ineligible`). `unprobed`: some race of the round was
+ * settled where no kernel input exists (`host_window`), so no re-judged sibling candidate can rule the replay out.
  */
 export function dryQuiesceEligibilityOf(
   kernel: BoundKernel,
   tap: Pick<SettlementTap, 'tenancy' | 'causal'>,
+  race: QuietWindowRace,
 ): 'eligible' | 'ineligible' | 'unprobed' {
   let raced = 0
   for (const { request } of dbRowQuiesceRacesOf({ tenancy: [], causal: tap.causal })) {
@@ -342,5 +358,5 @@ export function dryQuiesceEligibilityOf(
     if (kernel.evaluateTenancyCanary({ ...input, originQuiesceProof: quiet }).confirmed)
       return 'eligible'
   }
-  return raced === 0 ? 'unprobed' : 'ineligible'
+  return raced === 0 || race === 'host_window' ? 'unprobed' : 'ineligible'
 }
