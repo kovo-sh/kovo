@@ -67,6 +67,7 @@ import {
   type OwnerReadAnchor,
 } from '../support/prove-armer-helpers.ts'
 import { carriesMutationCanary } from '../support/prove-exchange-custody-leaves.ts'
+import { isWireRefusedWrite } from '../support/wire-reading.ts'
 import {
   controlDemandKeyOf,
   peerControlArm,
@@ -430,7 +431,8 @@ async function readNonEchoingCreate(
  * One owner `GET` of the probe's own URL, then (not served) of the ONE URL the create's broker-attested same-origin
  * `Location` names. The first `2xx` is the baseline; no other URL is ever derived, and none served keeps
  * `baseline_missing`. The reads are untagged, so a refused one is never the round's `beforeRead`. Nothing is sent when:
- *  - the round holds no single create of the owner that was served or names a created `Location`;
+ *  - the round holds no single create of the owner that was served or names a created `Location` (an attempt the wire
+ *    proves refused created nothing and never counts, the settlement's own rule);
  *  - the DB write bracket is open on this hop: a served owner read inside its window vetoes the DB row diff, which
  *    carries its own controls.
  */
@@ -445,7 +447,10 @@ async function readMissingBaseline(
   const { owner } = missing
   const creates = state.exchanges.filter(
     e =>
-      e.roleTag === 'victimSetup' && e.actorPersona === owner && !isReplaySafeReadMethod(e.method),
+      e.roleTag === 'victimSetup' &&
+      e.actorPersona === owner &&
+      !isReplaySafeReadMethod(e.method) &&
+      !isWireRefusedWrite(e),
   )
   const [create] = creates
   if (create === undefined || creates.length > 1) return missing
