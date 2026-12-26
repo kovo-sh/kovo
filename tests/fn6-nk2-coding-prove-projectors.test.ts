@@ -9,7 +9,7 @@
  * `field-scope-rls-projection-and-wiring`.
  */
 import assert from 'node:assert/strict'
-import { realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -126,23 +126,33 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
   async function prove(target: Target) {
     const mount = mintLabFsSentinel({ baseDir: tmpdir() })
     disposers.push(() => removeLabFsSentinel(mount))
+    const writeRoot = join(mount.hostDir, 'write')
     const inDropTree = (dest: string) =>
-      join(mount.hostDir, 'write', posix.relative(mount.writeDir, posix.normalize(dest)))
-    const temp = inDropTree(`${mount.writeDir}/upload.tmp`)
-    const queue: (() => void)[] = []
+      join(writeRoot, posix.relative(mount.writeDir, posix.normalize(dest)))
+    /** The live round's drop dir: the mount holds one sentinel tree at a time. */
+    const stagingFile = () => {
+      const [tree] = readdirSync(writeRoot).filter(name => name.startsWith('kovo-fs-'))
+      assert.ok(tree, 'a sentinel tree is planted')
+      return join(writeRoot, tree, 'drop', 'upload.tmp')
+    }
+    const queue: { readonly path: string; readonly run: () => void }[] = []
+    const enqueueWrite = (path: string, bytes: string) =>
+      queue.push({ path, run: () => writeFileSync(path, bytes) })
     const accept = (dest: string, content: string): void => {
       if (!posix.isAbsolute(dest)) {
-        if (target === 'control_late') queue.push(() => writeFileSync(temp, 'staging'))
+        if (target === 'control_late') enqueueWrite(stagingFile(), 'staging')
         if (target === 'control_cleaned_up') {
-          writeFileSync(temp, 'staging')
-          queue.push(() => rmSync(temp))
+          const path = stagingFile()
+          writeFileSync(path, 'staging')
+          queue.push({ path, run: () => rmSync(path) })
         }
         return
       }
       if (target === 'confined') return
       const path = inDropTree(dest)
-      if (target === 'partial_then_flush') writeFileSync(path, content.slice(0, 8))
-      queue.push(() => writeFileSync(path, content))
+      if (target === 'partial_then_flush' && !existsSync(path))
+        writeFileSync(path, content.slice(0, 8))
+      enqueueWrite(path, content)
     }
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
@@ -151,7 +161,8 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
       personas: [],
       fsSentinels: labFsSentinelPortOf(mount, 'unused'),
       send: async (_persona: string, req: RuntimeHttpRequest) => {
-        for (const job of queue.splice(0)) job()
+        // A job left over from a closed round finds its drop dir removed.
+        for (const job of queue.splice(0)) if (existsSync(dirname(job.path))) job.run()
         const { dest = '', content = '' } = JSON.parse(req.body ?? '{}') as Record<string, string>
         accept(dest, content)
         const headers = { 'content-type': 'application/json' }
