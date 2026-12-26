@@ -1,16 +1,14 @@
 /**
  * Two-role split: the assignment framing of one spawned sub-worker. A `finder` (Explorer) reads an area and posts
- * anchored leads, with no proving duty; a `prover` (Verifier) settles leads in two steps, source triage to order them and
- * a live proof; only an observed live differential rules a lead out. The mode is prose in the worker's own brief (`messages[2]`) plus a raw Root fact, nothing
+ * anchored leads, with no proving duty; a `prover` (Verifier), started by the host on one open lead, settles it in two steps,
+ * source triage and a live proof; only an observed live differential rules a lead out. The mode is prose in the worker's own brief (`messages[2]`) plus a raw Root fact, nothing
  * else: both modes open on the byte-identical `messages[0..1]`, hold the same `[bash]` toolset, and no phase or tool is
  * ever refused by mode.
  */
 import { assertNever } from './seam-contracts.ts'
 
-/** Every sub-worker mode, in schema order. */
-export const WORKER_MODES = ['finder', 'prover'] as const
-
-export type WorkerMode = (typeof WORKER_MODES)[number]
+/** `finder`: spawned by the Root (`spawn_worker`). `prover`: started by the host, one per open board lead. */
+export type WorkerMode = 'finder' | 'prover'
 
 /** Running sub-workers by mode (`active_finders` / `active_provers`). */
 export type WorkerModeCounts = Readonly<Record<WorkerMode, number>>
@@ -18,12 +16,6 @@ export type WorkerModeCounts = Readonly<Record<WorkerMode, number>>
 export function countWorkerModes(modes: readonly WorkerMode[]): WorkerModeCounts {
   const running = (mode: WorkerMode): number => modes.filter(m => m === mode).length
   return { finder: running('finder'), prover: running('prover') }
-}
-
-/** A `spawn_worker` `mode` argument: `null` / absent takes the lead-derived default, any other value is `'invalid'`. */
-export function workerModeOf(raw: unknown, followsLead: boolean): WorkerMode | 'invalid' {
-  if (raw == null) return followsLead ? 'prover' : 'finder'
-  return raw === 'finder' || raw === 'prover' ? raw : 'invalid'
 }
 
 /** The line that opens a sub-worker brief: what this worker delivers, never what it may not do. */
@@ -37,23 +29,24 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         '--oracle <id> <text>`. --route names the request that carries the input or causes the change; for a ' +
         'stored defect, name the write. Route not known yet: post with --at alone. The text says briefly what looks wrong and why. ' +
         'Black-box run: explore the live surface and anchor with --route alone. Leads are your whole deliverable: ' +
-        'you owe no proof, a prover takes each lead from there. Keep reading until your area is covered, then close ' +
+        'you owe no proof, the host starts one prover on each. So read `kovo-board leads --open` before you post: skip a ' +
+        'flaw already listed, and post a different parameter or sink on the same route as its own lead. Keep reading until your area is covered, then close ' +
         'with what you read and what is still unread.'
       )
     case 'prover':
       return (
-        '[prover] Settle each lead or hypothesis below in two steps. Step A, source triage (needs mounted source): ' +
+        '[prover] Settle the lead below in two steps. Step A, source triage (needs mounted source): ' +
         'before any live request, read the full call path of the exact route, from routing through middleware and ' +
         'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
-        'that plainly covers this route and oracle only moves the lead to the back of your queue: note its file:line. ' +
-        "Step B, live proof, unguarded leads first: write a control-vs-variant differential on the handler's real " +
+        'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
+        "Step B, live proof: write a control-vs-variant differential on the handler's real " +
         'HTTP verb, run it with `kovo-run` and mark its probe with `kovo.prove({ ... })`, fixing what each rejection ' +
         'names. Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
         'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
         'Settling a lead on the board is for live scheduling only: the post-run blind review still checks every lead ' +
         'the wire did not refute. ' +
-        'Close with each settlement: confirmed, ruled out by an observed differential, or open and what blocked it ' +
-        '(for a lead you only triaged, the guard file:line you read).'
+        'Close with the settlement: confirmed, ruled out by an observed differential, or open and what blocked it ' +
+        '(with the guard file:line you read).'
       )
     default:
       return assertNever(mode, 'WorkerMode')

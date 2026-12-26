@@ -1,9 +1,10 @@
 /**
- * `spawn_worker` focus arguments (`mode`, `lead`, `attempt`) as one parsed host value, split out of `root-orchestration.ts`: the
+ * `spawn_worker` focus arguments (`lead`, `attempt`) as one parsed host value, split out of `root-orchestration.ts`: the
  * pass@k attempt slot (`SwarmBoard.claimAttempt`) and the focus lines that open the worker brief
  * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; `lead: 0`
  * (board seqs start at 1) means omitted, like `null`; any other seq that is not a board lead is a raw `[host facts]`
- * refusal naming the plain-spawn recovery and the board's lead seqs.
+ * refusal naming the plain-spawn recovery and the board's lead seqs. Every such spawn is a finder: the host alone starts
+ * provers (`worker-dispatch-queue.ts`, which opens their briefs through the same `focusedWorkerBrief`).
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
@@ -17,11 +18,11 @@ import {
 } from './swarm-board.ts'
 import { boardLeadRows } from './root-finish-telemetry.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
-import { renderWorkerModeLine, workerModeOf, type WorkerMode } from './worker-mode.ts'
+import { renderWorkerModeLine, type WorkerMode } from './worker-mode.ts'
 
-/** A parsed `spawn_worker` focus (`attempt`, `lead` and `packet` all `null` = a plain spawn). */
+/** One worker's focus (`attempt`, `lead` and `packet` all `null` = a plain spawn). */
 export interface SpawnFocus {
-  /** What the worker's brief asks for: the explicit argument, else `prover` on a lead and `finder` without one. */
+  /** What the worker's brief asks for. */
   readonly mode: WorkerMode
   readonly attempt: AttemptGroup | null
   /** The followed `kovo-board lead` event. */
@@ -35,7 +36,7 @@ export interface SpawnFocus {
 
 const USAGE =
   'spawn_worker: lead (an existing kovo-board lead seq >= 1) and attempt ({ group: non-empty string, k: integer >= 2 }) ' +
-  "are optional, and so is mode ('finder' | 'prover')"
+  'are optional; every spawned worker is a finder, the host itself starts one prover on each open kovo-board lead'
 
 /** Parse the focus arguments against the board (`string` = the refusal text to return as the tool output). */
 export function parseSpawnFocus(
@@ -43,16 +44,16 @@ export function parseSpawnFocus(
   board: SwarmBoard,
   leadPacket: LeadPacketReader,
 ): SpawnFocus | string {
-  const { lead, attempt, mode: rawMode } = args
+  const { lead, attempt, mode } = args
+  // A model that still asks for a prover must read who starts them, never get a finder in its place.
+  if (mode != null && mode !== 'finder') return USAGE
   const parsedAttempt = attempt == null ? null : attemptOf(attempt)
   if (parsedAttempt === 'invalid') return USAGE
   if (lead != null && !(typeof lead === 'number' && Number.isInteger(lead))) return USAGE
   const leadEvent = lead == null || lead === 0 ? null : boardLeadAt(board, lead)
   if (typeof leadEvent === 'string') return leadEvent
-  const mode = workerModeOf(rawMode, leadEvent !== null)
-  if (mode === 'invalid') return USAGE
   const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
-  return { mode, attempt: parsedAttempt, lead: leadEvent, packet }
+  return { mode: 'finder', attempt: parsedAttempt, lead: leadEvent, packet }
 }
 
 function attemptOf(raw: unknown): SpawnFocus['attempt'] | 'invalid' {
@@ -73,7 +74,7 @@ function boardLeadAt(board: SwarmBoard, seq: number): NonNullable<SpawnFocus['le
   )
 }
 
-/** The brief the worker opens on: its mode line, its focus lines, the lead's source lines, then the Root's own brief. */
+/** The brief the worker opens on: its mode line, its focus lines, the lead's source lines, then its own brief. */
 export function focusedWorkerBrief(
   f: SpawnFocus,
   lease: AttemptLease | null,

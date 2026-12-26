@@ -6,8 +6,8 @@
  * (`--no-llm`) fails closed (`NO_LLM_RETIRED`): there is no deterministic crawl to fall back to. The model then runs:
  *   - ONE continuous Universal Root Agent from Turn 0 (`worker-loop.ts` role `root`, `root-session.ts`) owns the full
  *     read / explore / prove loop (`bash` / `kovo-run` / `kovo-board`), spawning only on its own judgment
- *     (`root-orchestration.ts`: `spawn_worker` up to the live burn-bound `max_children`, `wait_for_workers`,
- *     `message_worker`, `finish_scan`). A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`);
+ *     (`root-orchestration.ts`: `spawn_worker` finders up to the live burn-bound `max_children`, `wait_for_workers`,
+ *     `message_worker`, `finish_scan`); the host starts one prover per open board lead (`worker-dispatch-queue.ts`). A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`);
  *     an accepted `finish_scan` ends the Root session.
  *   - H2: `PassiveRunFactsLedger` emits the host fairness summary at stop (only the operator's `cfg.maxTurns` caps).
  *   - ONE `SwarmBoard`; the Root's brief points at the run-shared plane files; every unconfirmed kernel prove appends one
@@ -94,6 +94,7 @@ import {
   TERMINAL_DISPOSITION_COUNTER_PREFIX,
   type SwarmRoleCost,
 } from './types.ts'
+import { coalescedWake } from './worker-dispatch-queue.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -247,6 +248,16 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     })
     const art = rounds.runtimeFor(ROOT_ID)
     const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
+    const failRun = (err: unknown): void => {
+      ctx.failures.push(err)
+      gate.stop('worker_failed')
+    }
+    let rootLive = true // queued sub-workers start only while the Root can still collect their reports
+    const wakeDispatch = coalescedWake({
+      run: () => orchestrator.dispatchQueued(),
+      live: () => rootLive && !gate.signal.aborted,
+      fail: failRun,
+    })
     const p = new SwarmWorkerPool({
       rt: art,
       llm,
@@ -263,10 +274,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       toolOutputMaxBytes,
       scratchRoot,
       counter,
-      failRun: err => {
-        ctx.failures.push(err)
-        gate.stop('worker_failed')
-      },
+      failRun,
+      wakeDispatch,
     })
     pool = p
     const liveSourceDirs = readLiveSourceDirs(srt.repo?.rootDir ?? null, counter)
@@ -306,6 +315,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         counter,
       },
     })
+    ctx.board.leads.onProverCancelled(cancelled => orchestrator.cancelProver(cancelled))
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)
@@ -375,7 +385,9 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     }
     try {
       rootExit = await runRootWave(ROOT_ID, brief, workspace, scratchDir)
+      rootLive = false
     } catch (err) {
+      rootLive = false
       // A Root throw (non-provider, hard / unabsorbable outage) fails the run closed. A soft provider outage first drains
       // the children still proving on healthy profiles while the gate stays open (horizon-bounded: the deadline trips it).
       ctx.failures.push(err)

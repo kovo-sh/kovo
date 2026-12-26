@@ -3,16 +3,20 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ area, brief, mode?, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a full
- *     Script API worker on a canonical path-prefix area (`root-spawn-focus.ts`); running workers' areas may overlap.
- *     When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant schema) or a
- *     pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
+ *   - `spawn_worker({ area, brief, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a finder
+ *     with the full Script API on a canonical path-prefix area (`root-spawn-focus.ts`); running workers' areas may overlap.
+ *     When finders hold every sub-worker slot (`max_children === 0` included: the tool stays in the run-constant schema)
+ *     or a pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
+ *     With provers in the slots it is queued ahead of them instead.
+ *   - Provers are the host's alone: `dispatchQueued` (`worker-dispatch-queue.ts`, woken by the engine on every board
+ *     event and worker exit) starts one per open board lead in the slots no finder waits for, under the same live ceiling,
+ *     burn meter, budget and deadline. An accepted finish, a spent budget or a passed deadline starts nothing more.
  *   - Board leads are raw `kovo-board lead` notes (`boardLeadRows`): `board_leads` on the footer and `openLeads`
  *     (the live open leads: each one's board-bounded text, route and oracle) on every `wait_for_workers` result.
  *     `max_children` is live (Harness Law #2): the opening topology, re-sized at every turn and spawn by the run's
  *     realized USD per agent-second once the burn meter is warm (`resolveBurnBoundMaxSubWorkers`), so an expensive
  *     model funds fewer, deeper workers and a cheap one widens up to the host-memory agent ceiling. Only agents with a
- *     container of their own take host memory: full slots refuse a prover, never a finder on the shared pool.
+ *     container of their own take host memory: full slots hold back a prover, never a finder on the shared pool.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
  *   - `stop_worker({ workerId, reason })`: aborts that ONE child's own signal (`SwarmWorkerPool.stop`); siblings and
@@ -29,10 +33,9 @@
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
- *     (never a prefix rewrite). `unassigned_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither
- *     claimed nor settled; never forces a spawn) and rides every delta while non-zero, as `idle_worker_slots` does.
- *     A prover spawned on a lead holds its claim from the spawn on, and every prover pulls further open leads itself (`BoardLeadLifecycle.claimForSpawn`); a Root with no sub-worker
- *     claims and settles them itself.
+ *     (never a prefix rewrite). `open_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither claimed
+ *     nor settled), `queued_provers` the ones still waiting for their prover; a Root with no sub-worker claims and
+ *     settles them itself.
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
 import {
@@ -50,7 +53,7 @@ import {
 } from '../../run-safety-budgets.ts'
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
-import { spawnClaimFact, verifierBoardLines, type LeadWireRead } from './board-lead-lifecycle.ts'
+import type { LeadProverCancellation, LeadWireRead } from './board-lead-lifecycle.ts'
 import {
   boardLeadRows,
   isDisposition,
@@ -99,6 +102,7 @@ import {
 import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
+import { WorkerDispatchQueue } from './worker-dispatch-queue.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 import type { WorkerMode } from './worker-mode.ts'
 
@@ -214,6 +218,8 @@ export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
   private readonly bootTopology: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
+  /** Every sub-worker start of the run: the Root's finders, then the host's provers. */
+  private readonly queue: WorkerDispatchQueue
   private spawned = 0
   private finished: TerminalDisposition | null = null
   /** Results appended since the last served turn that read them (`acknowledgeDeliveries`). */
@@ -227,6 +233,31 @@ export class RootOrchestrator {
     this.o = o
     this.bootTopology = this.topologyFor('finder')
     this.burnMeter = new AgentBurnMeter(o.host, RUN_WORKER_CONCURRENCY_DEFAULTS.burnWarmupAgentSec)
+    this.queue = new WorkerDispatchQueue({
+      board: o.board,
+      host: o.host,
+      leadPacket: o.leadPacket,
+      readWire: cursor => this.readWire(cursor),
+      nextWorkerId: () => this.nextWorkerId(),
+      liveMaxChildren: mode => this.liveMaxChildren(mode),
+      admitting: () => this.finished === null && !this.runwaySpent(),
+    })
+  }
+
+  /** Start queued finders, then one prover per open lead, in the slots free right now. */
+  dispatchQueued(): void {
+    this.burnMeter.sample()
+    this.queue.drain()
+  }
+
+  /** A lead closed with its prover queued or running. */
+  cancelProver(cancelled: LeadProverCancellation): void {
+    this.queue.cancelProver(cancelled)
+  }
+
+  private nextWorkerId(): string {
+    this.spawned += 1
+    return `w${this.spawned}`
   }
 
   /**
@@ -327,11 +358,12 @@ export class RootOrchestrator {
     const notice = renderNarrationOnlyNotice({
       activeWorkers: active,
       activeModes: o.host.activeModes(),
-      idleSlots: Math.max(0, this.liveMaxChildren('finder').maxChildren - active),
+      queuedProvers: this.queue.queuedProvers,
+      idleSlots: Math.max(0, this.liveMaxChildren('finder').maxChildren - this.queue.finderLoad()),
       spendUsd: o.host.spendUsd(),
       budgetUsd: o.cfg.budgetUsd,
       elapsedSec,
-      windowSec: coordinatorWindowSec(elapsedSec, o.cfg.deadlineMs ?? null, o.now()),
+      windowSec: this.windowSec(),
     })
     return { kind: 'continue', notice }
   }
@@ -343,9 +375,12 @@ export class RootOrchestrator {
       host,
       board,
       budgetUsd: cfg.budgetUsd,
-      // The widest spawn still open: a finder's, which full container slots do not refuse.
+      // The Root's own ceiling: a finder's, which full container slots do not refuse.
       maxChildren: this.liveMaxChildren('finder').maxChildren,
+      finderLoad: this.queue.finderLoad(),
+      queuedFinders: this.queue.queuedFinders,
       secondsLeft: this.secondsLeft(),
+      windowSec: this.windowSec(),
       routeCoverageFile: this.routeCoverageFile,
     }
   }
@@ -366,34 +401,30 @@ export class RootOrchestrator {
     const focus = parseSpawnFocus(args, board, this.o.leadPacket)
     if (typeof focus === 'string') return focus
     const active = host.activeChildren()
-    const live = this.liveMaxChildren(focus.mode)
-    if (active >= live.maxChildren) return this.refuseSpawn(active, live, focus.mode)
-    const openingWave = this.topologyFor(focus.mode).maxChildren
-    const workerId = `w${this.spawned + 1}`
+    const live = this.liveMaxChildren('finder')
+    if (this.queue.finderLoad() >= live.maxChildren) return this.refuseSpawn(active, live)
+    const openingWave = this.topologyFor('finder').maxChildren
+    const workerId = this.nextWorkerId()
     const lease = this.claimAttempt(workerId, area, focus)
-    if (typeof lease === 'string') return lease
-    this.spawned += 1
-    board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
-    // A failed launch records `stopped`, which reopens the claim.
-    const claim = board.leads.claimForSpawn(workerId, focus, { readWire: c => this.readWire(c) })
-    try {
-      const lead: LeadAnchor =
-        focus.lead === null
-          ? UNANCHORED_LEAD
-          : { origin: focus.lead.origin, route: focus.lead.route, oracle: focus.lead.oracle }
-      const { mode } = focus
-      const opening = focusedWorkerBrief(focus, lease, brief)
-      const lines = [opening, ...verifierBoardLines(focus, claim)]
-      host.launch({ workerId, area, mode, brief: lines.join('\n'), lead })
-    } catch (err) {
-      board.releaseAttempt(workerId)
-      board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
-      throw err
+    if (typeof lease === 'string') {
+      this.spawned -= 1
+      return lease
     }
-    host.counter('root.spawn')
-    host.counter(`root.spawn.${focus.mode}`)
+    const lead: LeadAnchor =
+      focus.lead === null
+        ? UNANCHORED_LEAD
+        : { origin: focus.lead.origin, route: focus.lead.route, oracle: focus.lead.oracle }
+    const opening = focusedWorkerBrief(focus, lease, brief)
+    const started = this.queue.offerFinder({
+      workerId,
+      area,
+      mode: 'finder',
+      brief: opening,
+      lead,
+    })
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
-    if (active >= openingWave) host.counter('root.spawn.burn_widened')
+    if (started && active >= openingWave) host.counter('root.spawn.burn_widened')
+    if (!started) host.counter('root.spawn.queued_finder')
     const forkRoom =
       focus.attempt === null
         ? ''
@@ -401,9 +432,12 @@ export class RootOrchestrator {
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
     if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
+    const queued = started
+      ? ''
+      : ` queued_finders=${this.queue.queuedFinders} (starts in the next free slot, ahead of every queued prover)`
     return (
-      `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
-      `mode=${focus.mode} active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}${spawnClaimFact(claim)}`
+      `${started ? 'spawned' : 'queued'} ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
+      `mode=finder active_children=${host.activeChildren()} max_children=${live.maxChildren}${forkRoom}${queued}`
     )
   }
 
@@ -468,6 +502,8 @@ export class RootOrchestrator {
     const reason = nonEmpty(args.reason)
     if (workerId === null || reason === null)
       return 'stop_worker: workerId and reason must be non-empty strings'
+    if (this.queue.withdrawFinder(workerId))
+      return `withdrew queued finder ${workerId}: it never started, so no report follows`
     const outcome = host.stopWorker(workerId, reason)
     switch (outcome) {
       case 'stop_requested':
@@ -493,7 +529,7 @@ export class RootOrchestrator {
       )
     const { disposition } = args
     const { host } = this.o
-    const spent = !this.budgetLeft(host.spendUsd()) || this.secondsLeft() === 0
+    const spent = this.runwaySpent()
     const held = spent ? null : await this.joinChildrenInFlight()
     const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
@@ -566,20 +602,12 @@ export class RootOrchestrator {
     })
   }
 
-  /** Raw `[host facts]` refusal for a spawn past the live sub-worker bound (counted per bound). */
-  private refuseSpawn(
-    active: number,
-    { maxChildren, bound }: LiveMaxSubWorkers,
-    mode: WorkerMode,
-  ): string {
+  /** Raw `[host facts]` refusal for a finder past the live sub-worker bound (counted per bound). */
+  private refuseSpawn(active: number, { maxChildren, bound }: LiveMaxSubWorkers): string {
     const { host } = this.o
     host.counter('root.spawn.refused_full')
-    const topology = this.topologyFor(mode)
+    const topology = this.topologyFor('finder')
     const head = `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren}`
-    if (active < this.liveMaxChildren('finder').maxChildren) {
-      host.counter('root.spawn.refused_container_memory')
-      return `${head} (host container memory full for mode=${mode}; a finder opens no container of its own)`
-    }
     switch (bound) {
       case 'topology':
         return head
@@ -608,6 +636,17 @@ export class RootOrchestrator {
     return deadlineMs === undefined
       ? null
       : Math.max(0, Math.round((deadlineMs - this.o.now()) / 1000))
+  }
+
+  /** The run window in seconds, elapsed time included (`null`: no deadline). */
+  private windowSec(): number | null {
+    const { cfg, host, now } = this.o
+    return coordinatorWindowSec(host.elapsedSec(), cfg.deadlineMs ?? null, now())
+  }
+
+  /** The budget is spent or the deadline passed: queued work never starts, and `finish_scan` accepts at once. */
+  private runwaySpent(): boolean {
+    return !this.budgetLeft(this.o.host.spendUsd()) || this.secondsLeft() === 0
   }
 
   /** Any spend budget is left (always `true` on an unbounded budget). */

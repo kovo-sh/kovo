@@ -26,8 +26,10 @@ import type { WorkerModeCounts } from './worker-mode.ts'
 export interface RootHostSummary {
   readonly activeChildren: number
   readonly maxChildren: number
-  /** Board leads neither claimed nor settled. */
-  readonly unassignedLeads: number
+  /** Finders the Root spawned that still wait for a slot. */
+  readonly queuedFinders: number
+  /** Open board leads still waiting for the prover the host starts on each. */
+  readonly queuedProvers: number
   /** Distinct operations the wire answered `2xx` / `3xx` (`RouteLedgerTally.live`). */
   readonly liveRoutes: number
   /** Path the latest `route-coverage.json` spill is read at (`null`: none written yet). */
@@ -40,7 +42,7 @@ export interface RootHostSummary {
 
 /** The live host facts behind the Root's footer and wait summary (reads only). */
 export interface RootSurfaceHost {
-  /** Running + queued sub-workers. */
+  /** Running sub-workers. */
   activeChildren(): number
   /** The same running sub-workers, by mode. */
   activeModes(): WorkerModeCounts
@@ -84,8 +86,13 @@ export interface RootSurface {
   readonly budgetUsd: number
   /** Live sub-worker ceiling (`LiveMaxSubWorkers.maxChildren`). */
   readonly maxChildren: number
+  /** Finders holding or waiting for a slot: provers never count against the Root's own spawns. */
+  readonly finderLoad: number
+  readonly queuedFinders: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
+  /** The whole run window in seconds, elapsed time included (`null`: no deadline). */
+  readonly windowSec: number | null
   /** Path of the latest `route-coverage.json` spill (`null`: none written yet). */
   readonly routeCoverageFile: string | null
 }
@@ -99,11 +106,15 @@ export function rootFooterFactsOf(
   return {
     budgetUsd: s.budgetUsd,
     spendUsd: host.spendUsd(),
-    secondsLeft: s.secondsLeft,
+    elapsedSec: host.elapsedSec(),
+    windowSec: s.windowSec,
     activeChildren: host.activeChildren(),
     activeModes: host.activeModes(),
-    unassignedLeads: openLeadSplitOf(board.leads.openRows().map(r => r.lead.oracle)),
+    queuedFinders: s.queuedFinders,
+    queuedProvers: board.leads.proverQueue().length,
+    openLeads: openLeadSplitOf(board.leads.openRows().map(r => r.lead.oracle)),
     maxChildren: s.maxChildren,
+    idleSlots: Math.max(0, s.maxChildren - s.finderLoad),
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),
     confirmed: host.confirmed(),
@@ -127,7 +138,8 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
   return {
     activeChildren: host.activeChildren(),
     maxChildren: s.maxChildren,
-    unassignedLeads: s.board.leads.openRows().length,
+    queuedFinders: s.queuedFinders,
+    queuedProvers: s.board.leads.proverQueue().length,
     liveRoutes: host.surfaceTally().live,
     routeCoverageFile: s.routeCoverageFile,
     spendUsd: host.spendUsd(),

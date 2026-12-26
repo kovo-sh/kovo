@@ -28,8 +28,9 @@
  * lists the waiting leads, `claimForSpawn` takes one, and `onProverCancelled` reports each lead that closed with its slot
  * queued or held.
  *
- * A spawned Verifier (`prover`) holds its spawn lead through the same claim, and its brief names the verbs that pull the
- * next one; an Explorer (`finder`) settles no lead, so it never holds one.
+ * A prover holds its one lead through the same claim from its start on (`worker-dispatch-queue.ts`); an Explorer
+ * (`finder`) settles no lead, so it never holds one. Any session may still `claim` a queued lead: that takes it off the
+ * queue, which is how the Root retires a duplicate or takes a lead itself.
  */
 import {
   classifyProveOutcome,
@@ -40,7 +41,6 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
-import type { SpawnFocus } from './root-spawn-focus.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
@@ -165,9 +165,6 @@ interface OpenLeadSnapshot {
 export type LeadClaimResult =
   | { readonly kind: 'claimed'; readonly row: BoardLeadRow; readonly wire: readonly LeadWireRow[] }
   | { readonly kind: 'refused'; readonly reason: string }
-
-/** A spawn's claim (`null`: no lead was named, or the worker is an Explorer). */
-type SpawnLeadClaim = LeadClaimResult | null
 
 type LeadAcquitResult =
   | { readonly kind: 'acquitted'; readonly acquittal: LeadAcquittal }
@@ -344,14 +341,13 @@ export class BoardLeadLifecycle {
     return { openLeadCount: rows.length, opened }
   }
 
-  /** Claim a spawn's lead for its worker, as the lead's Prover. A refusal never holds the spawn (pass@k siblings share one lead). */
+  /** Claim a queued lead for the Prover the host is starting on it. */
   claimForSpawn(
     workerId: string,
-    { mode, lead }: Pick<SpawnFocus, 'mode' | 'lead'>,
+    seq: number,
     host: Pick<BoardLeadHost, 'readWire'>,
-  ): SpawnLeadClaim {
-    if (lead === null || mode === 'finder') return null
-    const claim = this.claim(lead.seq, workerId, host)
+  ): LeadClaimResult {
+    const claim = this.claim(seq, workerId, host)
     if (claim.kind === 'refused' || claim.row.state.kind !== 'claimed') return claim
     return { ...claim, row: this.move(claim.row, { ...claim.row.state, prover: 'held' }) }
   }
@@ -606,31 +602,13 @@ export const unroutedLeadHint = ({ seq, route }: Pick<BoardLeadEvent, 'seq' | 'r
       `kovo-board attach ${seq} --route 'METHOD /path'.`
     : ''
 
-const PULL_NEXT_LEAD =
-  '`kovo-board leads --open` lists every open lead of the run; take one with `kovo-board claim <lead#>`, settle it, ' +
-  'then take the next until none is open. Claims you still hold when you stop reopen.'
-
-/** The line closing a Verifier's brief (none for an Explorer). */
-export function verifierBoardLines(
-  { mode }: Pick<SpawnFocus, 'mode'>,
-  claim: SpawnLeadClaim,
-): string[] {
-  switch (mode) {
-    case 'finder':
-      return []
-    case 'prover': {
-      if (claim === null) return [`[board] ${PULL_NEXT_LEAD}`]
-      const held =
-        claim.kind === 'claimed'
-          ? [`You hold the claim on lead #${claim.row.lead.seq}.`, unroutedLeadHint(claim.row.lead)]
-          : [`You hold no claim: ${claim.reason}.`]
-      return [`[board] ${[...held, PULL_NEXT_LEAD].filter(Boolean).join(' ')}`]
-    }
-    default:
-      return assertNever(mode, 'WorkerMode')
-  }
-}
-
-/** ` lead_claim_refused="..."` suffix of the spawn result (empty when the worker holds its lead or named none). */
-export const spawnClaimFact = (claim: SpawnLeadClaim): string =>
-  claim?.kind === 'refused' ? ` lead_claim_refused="${claim.reason}"` : ''
+/** The line closing a prover's brief: its claim, and that every other lead has a prover of its own. */
+export const heldLeadLine = (lead: Pick<BoardLeadEvent, 'seq' | 'route'>): string =>
+  [
+    `[board] You hold the claim on lead #${lead.seq}.`,
+    unroutedLeadHint(lead),
+    'It is your one lead: the host starts another prover on every other open lead. A claim you still hold when you stop ' +
+      'reopens the lead for the Root.',
+  ]
+    .filter(Boolean)
+    .join(' ')

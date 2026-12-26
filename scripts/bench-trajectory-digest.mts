@@ -120,7 +120,7 @@ const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
 const RUN_STAMP_RE = /^\d{8}T\d{6}Z$/
 const RUN_STAMP_SUFFIX_RE = /-\d{8}T\d{6}Z$/
 /** Host `spawn_worker` acknowledgement (`root-orchestration.ts`). */
-const SPAWNED_RE = /^spawned (\S+) (?:mode=\S+ )?area=/
+const SPAWNED_RE = /^(?:spawned|queued) (\S+) (?:mode=\S+ )?area=/
 
 export const USAGE = `Usage:
   node scripts/bench-trajectory-digest.mts --runs-dir <dir> [--out-dir <dir>] [--json]

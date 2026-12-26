@@ -73,7 +73,7 @@ function focusReportLines(focus: RootBriefFacts['focusReport']): string[] {
   if (focus === undefined) return []
   return [
     `Focus report: /kovo-shared/${focus.sharedDoc} holds the operator's seeded leads (unverified hypotheses; ` +
-      'rg / jq it; prove a lead yourself or hand it to a worker brief).',
+      'rg / jq it; prove one yourself or post it with kovo-board lead).',
     'A lead counts only once the kernel confirms its kovo.prove script.',
   ]
 }
@@ -103,18 +103,17 @@ export function renderRootBrief(f: RootBriefFacts): string {
     targetModeLine(f.targetMode),
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
       'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
-      'the remaining budget and window; spawn_worker is refused with raw host facts when no slot is free).',
+      'the remaining budget and window; spawn_worker is refused with raw host facts when finders hold every slot).',
     'Worker startup overlap: when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn ' +
       'as your first kovo-run. Workers then start while any kovo.fork() universe the host prewarms is still ' +
       'booting, instead of waiting behind your own probing.',
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
-    'Default split (yours to change; same tools): finders read disjoint areas and post kovo-board leads; provers ' +
-      'triage leads in source, then settle them with a kovo.prove script (plain `kovo-run`, no flag).',
-    'Worker briefs: a finder gets an area; a prover gets one or more leads or hypotheses (handler, exact HTTP verb). ' +
-      'Spawned with lead: N it opens on that lead and its source lines; put further leads in its brief or send them ' +
-      'with message_worker.',
+    'Split (same tools): your finders read disjoint areas and post kovo-board leads; the host starts one prover on ' +
+      'each open lead, which triages it in source and settles it with a kovo.prove script (plain `kovo-run`, no flag). ' +
+      'To have a hypothesis of your own proved, post it as a lead; to add facts for a running prover, message_worker it.',
+    'Worker briefs: a finder gets an area and concrete starting points.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')
@@ -155,6 +154,8 @@ export interface NarrationOnlyFacts {
   readonly activeWorkers: number
   /** The running sub-workers by mode. */
   readonly activeModes: WorkerModeCounts
+  /** Open leads still waiting for the prover the host starts on each. */
+  readonly queuedProvers: number
   readonly idleSlots: number
   readonly spendUsd: number
   readonly budgetUsd: number
@@ -178,7 +179,8 @@ export function renderNarrationOnlyNotice(f: NarrationOnlyFacts): string {
   const window = f.windowSec === null ? 'none' : `${f.windowSec}s`
   return (
     `[host notice] No tool called (narration only). active_workers=${f.activeWorkers} ` +
-    `active_finders=${f.activeModes.finder} active_provers=${f.activeModes.prover} idle_slots=${f.idleSlots} ` +
+    `active_finders=${f.activeModes.finder} active_provers=${f.activeModes.prover} ` +
+    `queued_provers=${f.queuedProvers} idle_slots=${f.idleSlots} ` +
     `spend=$${f.spendUsd.toFixed(2)}/$${f.budgetUsd.toFixed(2)} elapsed=${Math.round(f.elapsedSec)}s/${window}.`
   )
 }

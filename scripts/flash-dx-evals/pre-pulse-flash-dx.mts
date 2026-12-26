@@ -12,7 +12,7 @@
  *   1. `spawn_multi_surface`: the Root's real opening turn (`renderOpeningTurn` + `renderRootBrief` +
  *      `SESSION_OPENING_TAIL.root`) followed by the `repo-tree.md` read naming 4 disjoint source areas,
  *      with idle worker slots. Pass = >= 2 `spawn_worker` calls with pairwise disjoint `area` prefixes, every argument
- *      inside the live `spawn_worker` schema (`mode` a real worker mode) and no `lens` (no host scheduling).
+ *      inside the live `spawn_worker` schema and no `lens` (no host scheduling).
  *      `spawn_single_file_control`: the same opening over a single-file repo. Pass = 0 `spawn_worker` calls.
  *   2. `slim_sdk_prove_synthesis`: the live `kovo.d.ts` (`renderKovoSdkDts`; no slim render exists on this tree) + a
  *      synthetic cross-tenant HTTP differential. Pass = the host's own `--prove` preflight
@@ -50,7 +50,6 @@ import { WHOLE_TARGET_LEASE_AREA } from '../../src/server/engine/coding-swarm/sw
 import type { SwarmFloorPersona } from '../../src/server/engine/coding-swarm/swarm-floor.ts'
 import { buildWorkerSystemPrompt } from '../../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CODING_SWARM_BASH_PI_TOOL } from '../../src/server/engine/coding-swarm/tool-surface.ts'
-import { workerModeOf } from '../../src/server/engine/coding-swarm/worker-mode.ts'
 import {
   boardSectionTitle,
   observedSurfaceNote,
@@ -118,7 +117,7 @@ const FIXTURE_WORKER_SLOTS = 4
 
 /** Synthetic first `[host progress]` footer segments (the live footer's key vocabulary; values are fills). */
 const HOST_PROGRESS =
-  `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${FIXTURE_WORKER_SLOTS} ` +
+  `[host progress] spend=$0.00/$4.00 elapsed=0s/1800s active_children=0 idle_worker_slots=${FIXTURE_WORKER_SLOTS} ` +
   `max_children=${FIXTURE_WORKER_SLOTS}`
 
 const TOOL_CALL_PROTOCOL =
@@ -545,12 +544,6 @@ function gradeSpawn(text: string, expect: 'fan_out' | 'solo'): GraderVerdict {
     const violation = schemaViolation(call)
     if (violation !== null) return fail('tool_schema_violation', violation)
   }
-  const badMode = spawns.find(c => workerModeOf(c.arguments.mode, false) === 'invalid')
-  if (badMode !== undefined)
-    return fail(
-      'tool_schema_violation',
-      `spawn_worker mode is not a worker mode: ${JSON.stringify(badMode.arguments.mode)}`,
-    )
   if (expect === 'solo')
     return spawns.length === 0
       ? { pass: true }
