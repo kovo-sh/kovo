@@ -150,7 +150,8 @@ test('a finished run is copied clean, listed, and its folder is left exactly as 
   const writer = new DatabaseSync(live)
   writer.exec('PRAGMA journal_mode = WAL')
   writer.prepare("UPDATE runs SET goal = 'from the wal'").run()
-  for (const part of ['', '-wal', '-shm']) copyFileSync(live + part, join(f.data, `kovo.sqlite${part}`))
+  for (const part of ['', '-wal', '-shm'])
+    copyFileSync(live + part, join(f.data, `kovo.sqlite${part}`))
   writer.close()
   for (const name of filesUnder(f.source)) utimesSync(join(f.source, name), 1_000, 1_000)
   const before = snapshot(f.source)
@@ -221,7 +222,9 @@ test('a copy whose collection died before listing it is listed by the next one',
 test('a run whose logins cannot be loaded is listed as not copied, then copied once they can be', t => {
   const f = fixture(t)
   const logins = join(f.data, 'credentials')
-  const [name] = readdirSync(logins).filter(file => readFileSync(join(logins, file), 'utf8') === LOGIN)
+  const [name] = readdirSync(logins).filter(
+    file => readFileSync(join(logins, file), 'utf8') === LOGIN,
+  )
   rmSync(join(logins, name!))
   assert.equal(collectRun(f.request).status, 'not_copied')
   assertNoneCopied(f)
@@ -270,14 +273,25 @@ test('logins, checkouts, lab data, lock files, links and non-text files stay beh
   assert.deepEqual(result.omittedFiles, [`scratch/${f.runId}/image.png`])
   const copied = filesUnder(join(f.dest, 'runs', f.runId))
   assert.deepEqual(
-    copied.filter(name => name.startsWith('scratch') && lstatSync(join(f.dest, 'runs', f.runId, name)).isFile()),
+    copied.filter(
+      name => name.startsWith('scratch') && lstatSync(join(f.dest, 'runs', f.runId, name)).isFile(),
+    ),
     ['shared/facts.jsonl', 'ws-1/scratch/r1.call.json', 'ws-1/scratch/r1.js'].map(
       name => `scratch/${f.runId}/${name}`,
     ),
   )
   assert.deepEqual(
-    readdirSync(join(f.dest, 'runs', f.runId)).filter(name => !name.startsWith('kovo-report-')).sort(),
-    ['.viewer-cleaned.json', 'agent-sessions', 'artifacts', 'kovo.sqlite', 'scratch', 'summary.json'],
+    readdirSync(join(f.dest, 'runs', f.runId))
+      .filter(name => !name.startsWith('kovo-report-'))
+      .sort(),
+    [
+      '.viewer-cleaned.json',
+      'agent-sessions',
+      'artifacts',
+      'kovo.sqlite',
+      'scratch',
+      'summary.json',
+    ],
   )
 })
 
