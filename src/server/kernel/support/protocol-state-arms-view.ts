@@ -512,30 +512,41 @@ export function decodeReadArm<X extends ProtocolStateSealExchange>(
     : { kind: 'rpc_read', transport, data: payload(x) }
 }
 
-/** Some leaf below `v` is a non-null scalar (explicit stack: a parsed document is finite, so no depth ceiling). */
+/** GraphQL's own type-name field: served whether or not a session is live, so it is no data. */
+const isMetaField = (k: string): boolean => k === '__typename'
+/**
+ * Some leaf below `v` is data: a scalar other than `null`, `false`, `0` and `''` (what a dead session's defaults read
+ * as) outside a meta field. Explicit stack: a parsed document is finite, so no depth ceiling.
+ */
 function holdsLeaf(v: unknown): boolean {
   const stack: unknown[] = [v]
   while (stack.length > 0) {
     const at = stack.pop()
-    if (at === null || at === undefined) continue
+    if (!at) continue
     if (typeof at !== 'object') return true
-    for (const c of Object.values(at)) stack.push(c)
+    for (const [k, c] of Object.entries(at)) if (!isMetaField(k)) stack.push(c)
   }
   return false
+}
+/** At least one root beside the meta field, and every such root holds data. */
+const everyRootServes = (data: unknown): boolean => {
+  if (typeof data !== 'object' || data === null) return false
+  const roots = Object.entries(data).filter(([k]) => !isMetaField(k))
+  return roots.length > 0 && roots.every(([, v]) => holdsLeaf(v))
 }
 /**
  * The read served its reader everything it selected. An RPC query answers `200` with null roots to a dead or anonymous
  * session (`{"data":{"me":null}}`), and a public root beside the viewer root stays served
  * (`{"data":{"me":null,"posts":[..]}}`). No root (a tRPC payload member) is known to be the viewer's, so one holding no
- * data (`null`, `[]`, `{}`, all-null) refuses the whole read; a null field beside data inside a root does not. A REST
- * read's status already says so.
+ * data (`null`, `[]`, `{}`, all-null, or only `__typename` and default scalars: `{"session":{"active":false,"user":null}}`)
+ * refuses the whole read; an empty field beside data inside a root does not. A REST read's status already says so.
  */
 export function readArmServes(d: ReadArmDecode): boolean {
   switch (d.kind) {
     case 'rest_read':
       return true
     case 'rpc_read':
-      return servesStructure(d.data) && Object.values(d.data as object).every(holdsLeaf)
+      return everyRootServes(d.data)
     case 'not_a_read':
       return false
     default:

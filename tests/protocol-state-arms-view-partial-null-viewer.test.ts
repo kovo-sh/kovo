@@ -21,17 +21,17 @@ interface Pin {
   readonly expectedRejectedBy: string | null
   readonly input: Record<string, unknown>
 }
-const PINS = (
-  JSON.parse(
-    readFileSync(
-      new URL(
-        './parity/corpus/r305-fsi-partial-null-viewer-root-7ac5730ac93d-fp.json',
-        import.meta.url,
-      ),
-      'utf8',
-    ),
-  ) as { partialViewerPins: readonly Pin[] }
-).partialViewerPins
+const PINS = [
+  'r305-fsi-partial-null-viewer-root-7ac5730ac93d-fp',
+  'r305-fsi-typename-default-viewer-root-review-fp',
+].flatMap(
+  id =>
+    (
+      JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as {
+        partialViewerPins: readonly Pin[]
+      }
+    ).partialViewerPins,
+)
 const judge = (input: unknown) => {
   const v = evaluateProtocolStateOracle({ oracle: FSI, input } as never)
   return { confirmed: v.confirmed, rejectedBy: v.rejectedBy ?? null }
@@ -39,6 +39,11 @@ const judge = (input: unknown) => {
 
 test('the case pins both sides of the boundary', () => {
   assert.deepEqual([...new Set(PINS.map(p => p.side))].sort(), ['fp', 'tp'])
+})
+test('TP twin: a live bystander viewer beside type names, null fields and a public root confirms', () => {
+  const tps = PINS.filter(p => p.side === 'tp')
+  assert.ok(tps.length >= 3)
+  for (const p of tps) assert.equal(judge(p.input).confirmed, true, p.id)
 })
 for (const p of PINS)
   test(`corpus pin (${p.side}): ${p.id}`, () => {
@@ -62,7 +67,11 @@ test('an RPC read serves only when every selected root holds data', () => {
   for (const data of [
     { me: { id: 'carol' } },
     { me: { id: 'carol', avatar: null, orders: [] }, posts },
-    { unread: 0, muted: false, posts },
+    {
+      __typename: 'Query',
+      me: { __typename: 'User', id: 'carol', muted: false, unread: 0 },
+      posts,
+    },
   ])
     assert.equal(serves(data), true, JSON.stringify(data))
   for (const data of [
@@ -75,6 +84,11 @@ test('an RPC read serves only when every selected root holds data', () => {
     { viewer: { user: null }, posts },
     { viewer: { session: { user: null } }, posts },
     { myOrders: [], posts },
+    { __typename: 'Query' },
+    { viewer: { __typename: 'Viewer', user: null }, posts },
+    { viewer: { __typename: 'Viewer', orders: [] }, posts },
+    { session: { active: false, user: null }, posts },
+    { unread: 0, posts },
   ])
     assert.equal(serves(data), false, JSON.stringify(data))
 })

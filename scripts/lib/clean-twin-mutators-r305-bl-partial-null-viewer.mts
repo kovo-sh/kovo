@@ -9,7 +9,9 @@
  * (served each time) and empties every root the bystander held after the probe:
  *   - `null_root`: `null`;
  *   - `empty_list_root`: `[]`;
- *   - `null_leaf_root`: an object holding only a null member (`{"user":null}`).
+ *   - `null_leaf_root`: an object holding only a null member (`{"user":null}`);
+ *   - `typename_only_root`: the same object still naming its GraphQL type (`{"__typename":"Viewer","user":null}`);
+ *   - `default_leaf_root`: an object holding only a logged-out session's defaults (`{"active":false,"user":null}`).
  * Every mutant must reject: no bystander session is shown to have survived.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by
@@ -26,7 +28,13 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BL_VARIANTS = {
-  expireBystanderBesidePublicRoot: ['null_root', 'empty_list_root', 'null_leaf_root'],
+  expireBystanderBesidePublicRoot: [
+    'null_root',
+    'empty_list_root',
+    'null_leaf_root',
+    'typename_only_root',
+    'default_leaf_root',
+  ],
 } as const
 export type R305BlMutatorName = keyof typeof R305_BL_VARIANTS
 type V = (typeof R305_BL_VARIANTS)['expireBystanderBesidePublicRoot'][number]
@@ -37,6 +45,8 @@ const DEAD_ROOT: { readonly [K in V]: unknown } = {
   null_root: null,
   empty_list_root: [],
   null_leaf_root: { user: null },
+  typename_only_root: { __typename: 'Viewer', user: null },
+  default_leaf_root: { active: false, unread: 0, name: '', user: null },
 }
 const PUBLIC_ROOT = { publicPosts: [{ id: 'p1' }] }
 
