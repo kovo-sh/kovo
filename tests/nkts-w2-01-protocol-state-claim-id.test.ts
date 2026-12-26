@@ -175,9 +175,13 @@ async function sealedBy(calls: readonly { readonly oracle: string; readonly mode
 test('live: alias and mode seal the sub-oracle, and each keeps its lead on one endpoint', async () => {
   const run = await sealedBy([
     { oracle: 'protocol_state', mode: 'step_up_bypass' },
-    { oracle: 'csrf_bypass' },
+    { oracle: 'prerequisite_omission' },
     { oracle: 'step_up_bypass' },
   ])
-  assert.deepEqual(run.sealed.toSorted(), ['csrf_bypass', 'step_up_bypass', 'step_up_bypass'])
-  assert.deepEqual(run.leads.toSorted(), ['csrf_bypass', 'step_up_bypass'])
+  assert.deepEqual(run.sealed.toSorted(), [
+    'prerequisite_omission',
+    'step_up_bypass',
+    'step_up_bypass',
+  ])
+  assert.deepEqual(run.leads.toSorted(), ['prerequisite_omission', 'step_up_bypass'])
 })
