@@ -391,8 +391,7 @@ export function renderRootFooterDelta(
 
 /**
  * One `kovo-board lead` note (the `board_leads` footer count + `wait_for_workers.openLeads` row): its exact route /
- * oracle anchor and its text (bounded at the board entry ceiling, `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`), readable without
- * the board history. The row is the note as posted: its state (open, claimed, acquitted, confirmed) lives in
+ * oracle anchor and its whole text, readable without the board history. The row is the note as posted: its state (open, claimed, acquitted, confirmed) lives in
  * `BoardLeadLifecycle`, where workers claim leads themselves.
  */
 export interface OpenBoardLead extends LeadAnchor {
