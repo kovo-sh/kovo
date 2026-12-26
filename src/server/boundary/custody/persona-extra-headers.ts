@@ -66,7 +66,7 @@ export function normalizePersonaExtraHeaders(
   const entries = Object.entries(input as Record<string, unknown>)
   // Login personas resolve primary-credential collisions at frame time (vault-login-headers.ts), not here.
   const primaryNames = primaryCredentialHeaderNames(primary.authKind, primary.headerName)
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   const seen = new Set<string>()
   for (const [rawName, rawValue] of entries) {
     const name = rawName.trim()
@@ -86,9 +86,9 @@ export function normalizePersonaExtraHeaders(
       throw new Error(`Persona header "${name}" has an invalid value (contains control characters).`)
     }
     seen.add(lower)
-    out[name] = rawValue.trim()
+    out.set(name, rawValue.trim())
   }
-  return admitSessionSnapshot('extra_headers', custodyHeaderMap(out))
+  return admitSessionSnapshot('extra_headers', custodyHeaderMap(Object.fromEntries(out)))
 }
 
 /** Persist the extra-header sidecar (owner-only). No-op for an empty map. */
@@ -125,11 +125,11 @@ export function staticPersonaFrame(persona: ResolvedPersona, secret: string): Pe
   const primaryName = persona.authKind === 'bearer'
     ? 'Authorization'
     : persona.authKind === 'cookie' ? 'Cookie' : (persona.headerName ?? 'X-Api-Key')
-  const headers: Record<string, string> = {}
+  const headers = new Map<string, string>()
   for (const [name, value] of Object.entries(persona.extraHeaders ?? {})) {
-    if (name.toLowerCase() !== primaryName.toLowerCase()) headers[name] = value
+    if (name.toLowerCase() !== primaryName.toLowerCase()) headers.set(name, value)
   }
-  headers[primaryName] = persona.authKind === 'bearer' ? 'Bearer ' + secret : secret
-  return { headers, cookies: [], storage: null }
+  headers.set(primaryName, persona.authKind === 'bearer' ? 'Bearer ' + secret : secret)
+  return { headers: Object.fromEntries(headers), cookies: [], storage: null }
 }
 

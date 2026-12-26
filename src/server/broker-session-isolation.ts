@@ -339,22 +339,22 @@ function isolatedKeyAssignment(assignmentId: string): string {
 /** Normalize an `IsolatedPersonaSession` into canonical persona headers preserving Cookie pairs. */
 export function isolatedSessionToPersonaHeaders(session: IsolatedPersonaSession | null | undefined): Record<string, string> | null {
   if (!session || typeof session !== 'object') return null
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   let cookieKey: string | null = null
   for (const [k, v] of Object.entries(session.headers ?? {})) {
     if (typeof v !== 'string' || !v.trim()) continue
-    out[k] = v
+    out.set(k, v)
     if (k.toLowerCase() === 'cookie') cookieKey = k
   }
   // The header stays verbatim (a name repeated at several paths included, most specific first); only absent names join.
-  const headerCookie = cookieKey === null ? '' : (out[cookieKey] ?? '')
+  const headerCookie = cookieKey === null ? '' : (out.get(cookieKey) ?? '')
   const held = new Set(cookieHeaderPairs(headerCookie).map(([name]) => name))
   const extra = Object.entries(session.cookies ?? {}).filter(([k, v]) => k && typeof v === 'string' && v.length > 0 && !held.has(k))
   if (extra.length > 0) {
-    if (cookieKey !== null) delete out[cookieKey]
-    out.Cookie = [...(headerCookie ? [headerCookie] : []), ...extra.map(([k, v]) => `${k}=${v}`)].join('; ')
+    if (cookieKey !== null) out.delete(cookieKey)
+    out.set('Cookie', [...(headerCookie ? [headerCookie] : []), ...extra.map(([k, v]) => `${k}=${v}`)].join('; '))
   }
-  return Object.keys(out).length > 0 ? out : null
+  return out.size > 0 ? Object.fromEntries(out) : null
 }
 
 /** Project a newly minted `MintedPersonaSession` to `{ headers, cookies? }` for `origin` without persisting. */
@@ -367,16 +367,16 @@ export function mintedSessionToIsolatedResult(
   const target = toCanonicalOrigin(origin)
   const frame = target && frameForSessionOrigin(session, allowlist, target, headerName)
   if (!frame || Object.keys(frame.headers).length === 0) return null
-  const cookies: Record<string, string> = {}
+  const cookies = new Map<string, string>()
   // Most specific path first: the first record of a name is the one a server reads.
   for (const c of frame.cookies) {
-    if (c.name && c.value && !Object.hasOwn(cookies, c.name)) cookies[c.name] = c.value
+    if (c.name && c.value && !cookies.has(c.name)) cookies.set(c.name, c.value)
   }
   const cookieScopes = frame.cookies.map(({ name, value, path }) => ({ name, value, path }))
   const loginResponseValues = session.scrubTokens ?? []
   return {
     headers: { ...frame.headers },
-    ...(Object.keys(cookies).length > 0 ? { cookies, cookieScopes } : {}),
+    ...(cookies.size > 0 ? { cookies: Object.fromEntries(cookies), cookieScopes } : {}),
     ...(loginResponseValues.length > 0 ? { loginResponseValues: [...loginResponseValues] } : {}),
   }
 }
