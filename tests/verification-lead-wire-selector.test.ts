@@ -284,7 +284,9 @@ test('predicate 3: a refutation in the same oracle, or a provenance taint in ANY
   }
   // A refuted probe that never served (403) still suppresses the same persona on the same path...
   const denied = (persona: string) =>
-    row('d', [{ id: 'd-prb', status: 403, persona }], { reasonCode: 'actor_role_not_below_required' })
+    row('d', [{ id: 'd-prb', status: 403, persona }], {
+      reasonCode: 'actor_role_not_below_required',
+    })
   assert.equal(dropsOf([denied('member_a'), admissible()]).operation_kernel_refuted, 1)
   assert.equal(select([denied('member_a'), admissible()]).refutingCapsules, 1)
   // ...but never another persona's lead on it.
