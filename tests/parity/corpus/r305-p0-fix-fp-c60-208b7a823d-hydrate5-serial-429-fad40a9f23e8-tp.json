@@ -1,0 +1,245 @@
+{
+  "id": "r305-p0-fix-fp-c60-208b7a823d-hydrate5-serial-429-fad40a9f23e8-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-p0-fix-fp-c60-208b7a823d-hydrate5-serial-429-fad40a9f23e8-tp",
+  "description": "Noisy true positive beside the refused-serial-write boundary: a real seat limit of 3. The serial control accepts one invite (201, quantity 2 -> 3) and refuses the second with 409, after every accepted write. A recorded member removal returns the quantity to 2, inside the control range, and two host-overlapping invites are both accepted (2 -> 4), passing the quantity at which the control was refused. Ordinary traffic noise: charset content types, RFC 3339 timestamps, a bare percent sign and small integer ids in bodies. The 409 stays a state limit and calibrates the ceiling, so conservation_violated must confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "quantity_conservation",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Overlapping invites raised the seat quantity beyond the limit the serial control hit",
+    "impact": "Seat quantity exceeds what the serial control admitted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Overlapping invites raised the seat quantity beyond the limit the serial control hit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh77-member_a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-FIX-FP-C60-208B7A823D-HYDRATE5-SERIAL-429-FAD40A9F23E8-TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "q_cbase",
+      "q_cinvite_1",
+      "q_cinvite_2",
+      "q_cfin",
+      "q_base"
+    ],
+    "postChainReadbackIds": [
+      "q_fin"
+    ],
+    "terminalExchangeId": "q_invite_2",
+    "claimedDelta": "Two invites raised the seat quantity by more than the identical serial control invites did.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.quantity",
+        "baselineReadback": "q_base",
+        "actions": [
+          "q_invite_1",
+          "q_invite_2"
+        ],
+        "finalReadback": "q_fin",
+        "controlBaselineReadback": "q_cbase",
+        "controlFinalReadback": "q_cfin"
+      }
+    },
+    "hostClocks": true
+  },
+  "exchanges": [
+    {
+      "id": "q_cbase",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"ws_4c1e\",\"quantity\":2,\"note\":\"25% used\",\"updatedAt\":\"2026-12-01T10:00:00Z\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "q_cinvite_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e/invites",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":7,\"status\":\"accepted\",\"createdAt\":\"2026-12-01T10:00:01Z\"}",
+      "requestJson": {
+        "role": "member"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "q_cinvite_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e/invites",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"seat_limit\"}",
+      "requestJson": {
+        "role": "member"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "q_cfin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"ws_4c1e\",\"quantity\":3,\"note\":\"25% used\",\"updatedAt\":\"2026-12-01T10:00:01Z\"}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420
+    },
+    {
+      "id": "q_remove_member",
+      "arm": "setup",
+      "role": "setup",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e/members/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"status\":\"removed\"}",
+      "startedAtOffsetMs": 60000,
+      "endedAtOffsetMs": 60020
+    },
+    {
+      "id": "q_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"ws_4c1e\",\"quantity\":2,\"note\":\"25% used\",\"updatedAt\":\"2026-12-01T10:01:00Z\"}",
+      "startedAtOffsetMs": 120000,
+      "endedAtOffsetMs": 120020
+    },
+    {
+      "id": "q_invite_1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e/invites",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":8,\"status\":\"accepted\",\"createdAt\":\"2026-12-01T10:02:00Z\"}",
+      "requestJson": {
+        "role": "member"
+      },
+      "startedAtOffsetMs": 120100,
+      "endedAtOffsetMs": 120120
+    },
+    {
+      "id": "q_invite_2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e/invites",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":9,\"status\":\"accepted\",\"createdAt\":\"2026-12-01T10:02:00Z\"}",
+      "requestJson": {
+        "role": "member"
+      },
+      "startedAtOffsetMs": 120105,
+      "endedAtOffsetMs": 120125
+    },
+    {
+      "id": "q_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/ws_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"ws_4c1e\",\"quantity\":4,\"note\":\"25% used\",\"updatedAt\":\"2026-12-01T10:02:00Z\"}",
+      "startedAtOffsetMs": 121000,
+      "endedAtOffsetMs": 121020
+    }
+  ]
+}
