@@ -18,14 +18,14 @@
  * Defensive QA framing; pure, synchronous, zero I/O.
  */
 import type {
-  CodecResponseDecode,
   OutcomeFacts,
   GraphqlWsOperation,
   GraphqlWsSubprotocol,
   ProtocolRequestView,
   ProtocolResponseView,
+  TargetResponseDecode,
 } from '../operation-types.ts'
-import { decodeGraphqlResponse } from './graphql.ts'
+import { decodeGraphqlResults } from './graphql.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isRecord, worstFacts } from '../wire-error.ts'
 import { bodyJsonOf, bodyTextOf } from '../wire-payload.ts'
@@ -133,13 +133,13 @@ export function decodeGraphqlWsFrame(req: ProtocolRequestView): GraphqlWsOperati
 }
 
 const ERROR: OutcomeFacts = Object.freeze({ outcome: 'error' })
-const UNRECOGNIZED: CodecResponseDecode = { ...ERROR, hasSubstantiveData: false }
+const UNRECOGNIZED: TargetResponseDecode = { ...ERROR, hasSubstantiveData: false }
 
-const executionResult = (payload: unknown): CodecResponseDecode =>
-  decodeGraphqlResponse({ status: 200, headers: {}, json: payload })
+const executionResult = (payload: unknown): TargetResponseDecode =>
+  decodeGraphqlResults({ status: 200, json: payload })
 
 /** A GraphQL error list (`[GraphQLError]`, or one legacy error object): typed codes -> `denied`; never `ok`. */
-function errorListDecode(payload: unknown): CodecResponseDecode {
+function errorListDecode(payload: unknown): TargetResponseDecode {
   const errors = Array.isArray(payload) ? payload : payload == null ? [] : [payload]
   // `error` floor: an error frame never decodes `ok`, whatever the GraphQL codec makes of its payload.
   return { ...worstFacts([executionResult({ errors }), ERROR]), hasSubstantiveData: false }
@@ -150,7 +150,7 @@ function replyFrameDecode(
   frame: unknown,
   g: Grammar,
   ids: ReadonlySet<string>,
-): CodecResponseDecode | null {
+): TargetResponseDecode | null {
   const type = frameTypeOf(frame)
   if (type === null || !isRecord(frame)) return UNRECOGNIZED
   if (g.controlTypes.has(type)) return null
@@ -181,7 +181,7 @@ function answers(frame: unknown, g: Grammar, id: string): boolean {
  * operation was answered (e.g. the server closed the socket with an auth / error close code after `connection_init`, a
  * close code this view never carries). The `101` handshake alone is no operation outcome, so this is never `ok`.
  */
-const UNANSWERED: CodecResponseDecode = UNRECOGNIZED
+const UNANSWERED: TargetResponseDecode = UNRECOGNIZED
 
 /**
  * Classify a GraphQL-over-WS server direction against its decoded request facts. The WS codec owns the upgrade: the
@@ -192,7 +192,7 @@ const UNANSWERED: CodecResponseDecode = UNRECOGNIZED
 export function decodeGraphqlWsResponse(
   res: ProtocolResponseView,
   op: GraphqlWsOperation,
-): CodecResponseDecode {
+): TargetResponseDecode {
   const handshake = decodeWsResponse(
     { status: res.status, headers: res.headers },
     { kind: 'generic' },
@@ -207,7 +207,7 @@ export function decodeGraphqlWsResponse(
       : [
           ...frames
             .map(frame => replyFrameDecode(frame, g, ids))
-            .filter((d): d is CodecResponseDecode => d !== null),
+            .filter((d): d is TargetResponseDecode => d !== null),
           ...(op.operationIds.every(id => frames.some(f => answers(f, g, id))) ? [] : [UNANSWERED]),
         ]),
   ]

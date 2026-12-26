@@ -4,7 +4,7 @@
  * below instead of raw HTTP status integers, ad-hoc status sets, or prose-regex reason heuristics.
  *
  *   ok{substantive} | unauthenticated | forbidden | not_found{gone} | refused{conflict|precondition|validation}
- *   | throttled | redirect{auth_sink|canonical|other} | error | ambiguous{informational|client|unknown}
+ *   | throttled | redirect{auth_sink|canonical|other} | error | ambiguous{informational|client|unknown|host_ceiling}
  *
  * Trust boundary: {@link foldOutcome} ALWAYS re-folds from the raw wire fields of the exchange (status, response
  * headers/body/json and, for envelope decoding, the recorded request). It never reads a caller-supplied outcome tag
@@ -31,7 +31,8 @@ import {
 
 export type RefusalKind = 'conflict' | 'precondition' | 'validation'
 export type RedirectKind = 'auth_sink' | 'canonical' | 'other'
-export type AmbiguousBand = 'informational' | 'client' | 'unknown'
+/** `host_ceiling` (L1-06): a `2xx` whose JSON body the host refused to read past its own size ceiling. */
+export type AmbiguousBand = 'informational' | 'client' | 'unknown' | 'host_ceiling'
 export type OutcomeSource = 'wire' | 'envelope'
 /** The refusal kind a served-record REST 2xx envelope decode read (veto polarity only; see `TypedOutcome` `error`). */
 export type ServedRefusalVeto = 'none' | 'unauthenticated' | 'forbidden' | 'not_found'
@@ -87,6 +88,10 @@ export interface FoldContext {
   readonly envelope?: boolean
   /** Pre-decoded REQUEST (operation identity only — never an outcome) to skip re-decoding the request plane. */
   readonly decodedRequest?: DecodedRequest
+}
+
+function assertNever(outcome: never): never {
+  throw new TypeError(`unhandled wire outcome ${JSON.stringify(outcome)}`)
 }
 
 const WIRE_ONLY: FoldContext = Object.freeze({ envelope: false })
@@ -246,6 +251,10 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
       }
     case 'error':
       return { kind: 'error', servedRefusal: 'none', status, source: 'envelope' }
+    case 'host_ceiling':
+      return { kind: 'ambiguous', band: 'host_ceiling', status, source: 'envelope' }
+    default:
+      return assertNever(decoded)
   }
 }
 
@@ -547,7 +556,8 @@ export const outcomeIsAblationDenial = (o: TypedOutcome): boolean =>
 
 /**
  * HTTP-status equivalent of a typed outcome for status-keyed consumers (hints, negative cache, control views):
- * an envelope-refined `2xx` reads as 401 / 403 / 404 / 400 / 500; every wire outcome returns its wire status.
+ * an envelope-refined `2xx` reads as 401 / 403 / 404 / 400 / 500; every wire outcome returns its wire status. A `2xx` the
+ * host could not read (`ambiguous`) has no equivalent (`null`): its wire `200` never stands in for a read success.
  */
 export function outcomeHttpStatus(o: TypedOutcome): number | null {
   if (o.source !== 'envelope') return o.status
@@ -562,8 +572,14 @@ export function outcomeHttpStatus(o: TypedOutcome): number | null {
       return 400
     case 'error':
       return 500
-    default:
+    case 'ambiguous':
+      return null
+    case 'ok':
+    case 'redirect':
+    case 'throttled':
       return o.status
+    default:
+      return assertNever(o)
   }
 }
 
