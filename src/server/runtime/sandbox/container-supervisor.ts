@@ -148,17 +148,6 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     this.foreignOwnerTtlMs = Math.max(0, options.foreignOwnerTtlMs ?? DEFAULT_LAB_FOREIGN_OWNER_TTL_MS)
   }
 
-  /**
-   * Label scan. A docker-proxy 403 (verb outside the compose allowlist) is recorded in `denied`
-   * when supplied, so recovery reports it instead of silently looking like "nothing to reap".
-   */
-  async listByLabel(kind: LabLabelKind, runId: string, denied?: Set<string>): Promise<string[]> {
-    const listing = await this.labelListing(kind, runId)
-    if (listing.failure === 'denied') denied?.add(`${kind} ls`)
-    return listing.ids
-  }
-
-
   deleteContainerRow(
     storage: LabContainerStore | undefined,
     runId: string,
@@ -216,11 +205,13 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
     const denied = new Set<string>()
     let listingIncomplete = false
-    const listOwned = async (kind: LabLabelKind): Promise<string[]> => {
+    // A docker-proxy 403 (verb outside the compose allowlist) is reported in `proxyDenied`, never as "nothing to reap".
+    const listOwned = async (kind: LabLabelKind): Promise<readonly string[]> => {
       const listing = await this.labelListing(kind, runId)
+      if (listing.kind === 'listed') return listing.ids
       if (listing.failure === 'denied') denied.add(`${kind} ls`)
-      if (listing.failure !== null) listingIncomplete = true
-      return listing.ids
+      listingIncomplete = true
+      return []
     }
     const residualContainers: string[] = []
     const processedContainers = new Set<string>()
