@@ -214,7 +214,7 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
       // Posted, taken by w2, given back, then held by the Root to the end.
       const states = openLeadsOf(s.outputs.progress)
       const changes = states.filter((n, i) => n !== states[i - 1])
-      assert.deepEqual(changes, ['1', 'none'], s.report)
+      assert.deepEqual(changes, ['1', 'none', '1', 'none'], s.report)
     }
     assert.match(vulnerable.outputs.root.join('\n'), /CONFIRMED cross_tenant_read\b/)
     assert.match(clean.outputs.root.join('\n'), /REJECTED \[/)

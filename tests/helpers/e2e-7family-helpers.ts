@@ -341,7 +341,7 @@ const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
   verdict: 'consistent',
 })
 
-/** The tool results each scripted session read (its newest request's view; `prover`: the last spawned one's). */
+/** The tool results each scripted session read (its newest request's view; `prover`: the one on the finder's lead). */
 type Outputs = Record<'root' | 'finder' | 'prover' | 'reviewer', readonly string[]> & {
   /** The host's `[host progress]` line of each Root turn (a user message, so no tool result carries it). */
   progress: readonly string[]
@@ -363,13 +363,20 @@ function castOf(family: Family) {
       return root(view, family, outputs.progress)
     }
     if (!workers.includes(view.sessionKey)) workers.push(view.sessionKey)
-    const role = workers.indexOf(view.sessionKey) === 0 ? 'finder' : 'prover'
-    outputs[role] = seen
-    const prover = family.proverTurns ?? (() => [bashReply('prove', 'kovo-run', family.prove)])
-    const turns = role === 'finder' ? finder(family) : prover()
+    if (workers.indexOf(view.sessionKey) === 0) {
+      outputs.finder = seen
+      return finder(family)[seen.length] ?? textReply('report', 'finder done')
+    }
+    // The host starts a prover on every open lead, its own wire facts included: only the finder's lead is scripted.
+    const [board, ...proved] = seen
+    if (board === undefined) return bashReply('leads', 'kovo-board leads')
+    const id = view.sessionKey.split(':').at(-1)
+    if (!new RegExp(`\\[claimed by ${id}\\] #\\d+ lead \\(w1\\)`).test(board))
+      return textReply('report', 'wire fact left open')
+    outputs.prover = proved
+    const turns = family.proverTurns?.() ?? [bashReply('prove', 'kovo-run', family.prove)]
     // A `proverTurns` script that ran out says nothing: the host sees an empty model reply.
-    const done = role === 'prover' && family.proverTurns ? '' : `${role} done`
-    return turns[seen.length] ?? textReply('report', done)
+    return turns[proved.length] ?? textReply('report', family.proverTurns ? '' : 'prover done')
   }
   return { plan, outputs }
 }
