@@ -18,6 +18,7 @@ import type {
   SettlementPass,
 } from './choreography/spine.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
+import type { AliveProbeUnavailableReason } from './prove-rbac-replay-peers.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 
 /** Where a settlement slot (role / persona) was filled: a script role tag, `kovo.bind`, a host arm, or navigation. */
@@ -42,7 +43,7 @@ export type RbacAliveProbeFact =
   | { readonly kind: 'not_alive'; readonly status: number; readonly exchangeId: string }
   | {
       readonly kind: 'unavailable'
-      readonly reason: 'no_live_role_denial_ledger' | 'no_alive_probe_target' | 'invalid_budget'
+      readonly reason: AliveProbeUnavailableReason
     }
   | { readonly kind: 'seam_unavailable'; readonly reason: string }
   | { readonly kind: 'budget_exhausted' }

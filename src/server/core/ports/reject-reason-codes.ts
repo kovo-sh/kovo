@@ -99,6 +99,8 @@ export function isRejectReasonCode(v: string): v is RejectReasonCode {
  *   - `premise_absent`             the kernel judged the round and found no host-verified role restriction
  *   - `premise_unobserved`         the kernel's miss, but the host never checked restriction evidence (zero denial
  *                                  witnesses): retryable, never settled
+ *   - `premise_evidence_malformed` the kernel's miss, but the round's recorded denial witness count is unreadable: never
+ *                                  settled
  *   - `anchor_candidate_rejected`  a white-box guard-anchor candidate was offered and rejected (`guard_anchor_*`)
  *   - `slot_unbound`               a premise-bearing slot the round does not carry (re-tag / re-supply it): retryable
  *   - `citation_unresolved`        the cited premise failed host resolution (re-cite it, re-mint the twin): retryable
@@ -112,6 +114,7 @@ export type RolePremiseGap =
       readonly kind: 'premise_unobserved'
       readonly denialWitnessCount: number
     }
+  | { readonly kind: 'premise_evidence_malformed' }
   | { readonly kind: 'anchor_candidate_rejected'; readonly stage: string }
   | { readonly kind: HostRolePremiseGapKind; readonly stage: string }
 

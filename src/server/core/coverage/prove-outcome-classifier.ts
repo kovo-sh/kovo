@@ -22,6 +22,7 @@ import {
   type RejectReasonCode,
   type RolePremiseGap,
 } from '../ports/reject-reason-codes.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 /** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
 export interface ProveOutcomeEvidence {
@@ -232,8 +233,20 @@ const reasonClassOf = (code: unknown): ReasonClass =>
 
 function codeClass(code: unknown): SettledClass | null {
   const cls = reasonClassOf(code)
-  if (cls === 'probe_refusal') return 'enforced_control'
-  return cls === 'open' || cls === 'host_unarmed' ? null : cls
+  switch (cls) {
+    case 'probe_refusal':
+      return 'enforced_control'
+    case 'enforced_control':
+    case 'not_applicable':
+    case 'blocked_missing_prereq':
+    case 'transient_error':
+      return cls
+    case 'open':
+    case 'host_unarmed':
+      return null
+    default:
+      return assertNever(cls, 'ReasonClass')
+  }
 }
 
 /**
@@ -287,25 +300,47 @@ export type RolePremiseGapStageOf<S extends string> = RolePremiseGapStage extend
     : never
   : never
 
-/** The denial witness count of the host's `role_premise_gap` rejection fact (`null`: the round attached none). */
-function denialWitnessCountOf(outcome: ProveOutcomeEvidence): number | null {
+/**
+ * The denial witness count of the round's `role_premise_gap` rejection fact. `not_attached`: the round carries no such
+ * fact; `malformed`: it carries one whose count is no count, so how much restriction evidence was checked is unknown.
+ */
+type DenialWitnessReading =
+  | { readonly kind: 'not_attached' }
+  | { readonly kind: 'counted'; readonly count: number }
+  | { readonly kind: 'malformed' }
+
+function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessReading {
   const witness: unknown = outcome.rejectionFacts?.witness
-  if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
+  if (typeof witness !== 'object' || witness === null || !('fact' in witness))
+    return { kind: 'not_attached' }
   const fact: unknown = witness.fact
-  if (typeof fact !== 'object' || fact === null) return null
+  if (typeof fact !== 'object' || fact === null) return { kind: 'not_attached' }
   const f = fact as { kind?: unknown; denialWitnessCount?: unknown }
-  if (f.kind !== 'role_premise_gap' || typeof f.denialWitnessCount !== 'number') return null
-  return f.denialWitnessCount
+  if (f.kind !== 'role_premise_gap') return { kind: 'not_attached' }
+  const count = f.denialWitnessCount
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
+    ? { kind: 'counted', count }
+    : { kind: 'malformed' }
 }
 
 /**
  * The kernel's own premise miss: `premise_absent` only when the host actually checked restriction evidence (>= 1
- * denial witness); zero witnesses leave it `premise_unobserved`.
+ * denial witness); zero witnesses leave it `premise_unobserved`, an unreadable count `premise_evidence_malformed`.
  */
 function kernelPremiseMissOf(outcome: ProveOutcomeEvidence): RolePremiseGap {
-  const denialWitnessCount = denialWitnessCountOf(outcome)
-  if (denialWitnessCount === null || denialWitnessCount > 0) return { kind: 'premise_absent' }
-  return { kind: 'premise_unobserved', denialWitnessCount }
+  const reading = denialWitnessReadingOf(outcome)
+  switch (reading.kind) {
+    case 'not_attached':
+      return { kind: 'premise_absent' }
+    case 'counted':
+      return reading.count > 0
+        ? { kind: 'premise_absent' }
+        : { kind: 'premise_unobserved', denialWitnessCount: reading.count }
+    case 'malformed':
+      return { kind: 'premise_evidence_malformed' }
+    default:
+      return assertNever(reading, 'DenialWitnessReading')
+  }
 }
 
 /**
@@ -332,6 +367,7 @@ const ROLE_PREMISE_GAP_CLASS: Readonly<Record<RolePremiseGap['kind'], 'not_appli
   Object.freeze({
     premise_absent: 'not_applicable',
     premise_unobserved: 'open',
+    premise_evidence_malformed: 'open',
     writer_elevated: 'not_applicable',
     anchor_candidate_rejected: 'open',
     slot_unbound: 'open',
