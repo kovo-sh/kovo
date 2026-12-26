@@ -75,6 +75,7 @@ import {
 } from './post-merge-review-p0.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { VERBOSE_ENV } from './kovo-dispatch-compact-output.mts'
+import { NO_APPEND_ARGV } from './kovo-dispatch-dag-room.mts'
 import { gitOut } from './merge-infra-git.mts'
 import { isTrainSpecialPath } from './kernel-lane.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
@@ -250,10 +251,9 @@ export function p0DispatchArgv(
 ): string[] {
   return [
     // The one-node DAG carries stream, prompt, opus/implement and the finding-scoped lease (post-merge-review-p0.mts).
-    ...['scripts/kovo-dispatch.mjs', '--dag', dagFile],
-    ...['--pool', 'auto', '--auto-merge', '--auto-repair', '1'],
+    ...['scripts/kovo-dispatch.mjs', '--dag', dagFile, ...NO_APPEND_ARGV],
     // A post-merge P0 is not an emergency (STRICT-CRITICAL): `high` lane; `fix-p0-*` still skips dispatch pressure.
-    ...['--merge-priority', 'high'],
+    ...['--pool', 'auto', '--auto-merge', '--auto-repair', '1', '--merge-priority', 'high'],
     // Kernel: the one sync R3-05 review (+ at most one in-branch revision) settles pre-merge (REVIEW-LIMIT-2).
     ...(kernel ? ['--sync-kernel-review-reason', P0_SYNC_REVIEW_REASON] : []),
     ...(kernel ? ['--allow-kernel', '--kernel-review', '--sync-kernel-review'] : []),
