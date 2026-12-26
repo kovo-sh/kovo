@@ -504,6 +504,19 @@ describe('content-type framing of a write', () => {
     assert.equal(judge(hops, claim), 'semantic_delta_requires_policy')
   })
 
+  it('FP: a form that repeats a field, or breaks an escape, has no one reading', () => {
+    for (const tail of ['&title=other', '&note=%zz']) {
+      const odd = (title: string): Partial<Hop> => ({ body: `title=${title}${tail}` })
+      const hops = edit(
+        WRITE,
+        ['control', odd(WRITTEN)],
+        ['probe', odd(WRITTEN)],
+        ['anon', odd(ANON)],
+      )
+      assert.notEqual(judge(hops, claim), 'confirmed', tail)
+    }
+  })
+
   it('FP: a refused write says nothing about reading the note', () => {
     const shown = edit(WRITE, ['probe', { json: { title: CANARY } }])
     const read = shown.filter(h => !['before', 'after', 'last'].includes(h.id))

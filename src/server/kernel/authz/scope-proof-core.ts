@@ -10,6 +10,7 @@
  * no refusal (a lagging replica or a deleted object answers it too), and a refused write says nothing about reading.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeProtocolResponse, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { foldStatus, isWholeOkStatus, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
@@ -17,6 +18,7 @@ import { hostDraw } from '../causal/db-row-create-binding.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import type { SightingExchange } from '../support/first-sight.ts'
+import { foldUnreservedEscapes } from '../support/request-plane-diffs.ts'
 import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzEffectInput, AuthzEffectResult } from './authz-effect-witness.ts'
@@ -56,14 +58,6 @@ const sameHeaders = (a: Hop, b: Hop, skip: string | null = null): boolean =>
 const wire = ({ request: r }: Hop): string => JSON.stringify([r.method, r.target, r.body])
 const sameRequest = (a: Hop, b: Hop): boolean => wire(a) === wire(b) && sameHeaders(a, b)
 
-/** RFC 3986 6.2.2 escape normalization of a path (a dot segment never gets here: universe isolation refuses it). */
-const normalPath = (path: string): string =>
-  // @syntactic-regex: wire-grammar RFC 3986 §2.1 percent-encoding, §2.3 unreserved characters
-  path.replace(/%[0-9a-f]{2}/gi, escape => {
-    const char = String.fromCharCode(Number.parseInt(escape.slice(1), 16))
-    return /[\w.~-]/.test(char) ? char : escape.toUpperCase()
-  })
-
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 function jsonBody(x: Hop): unknown {
@@ -93,11 +87,15 @@ function flatFields(x: Hop): { media: string; key: string } | null {
   if (headers.kind === 'duplicate_key' || typeof body !== 'string') return null
   const media = (headers.entries.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
   const json = media === 'application/json' ? jsonBody(x) : null
-  if (media !== 'application/x-www-form-urlencoded' && !isRecord(json)) return null
-  const fields = isRecord(json) ? Object.entries(json) : [...new URLSearchParams(body)]
-  const unique = new Set(fields.map(([name]) => name)).size === fields.length
-  if (!unique || fields.some(([, value]) => typeof value !== 'string')) return null
-  return { media, key: JSON.stringify(fields.sort()) }
+  const isForm = media === 'application/x-www-form-urlencoded'
+  const form = isForm ? parseDecodedFormUrlEncodedPlane(body) : null
+  const fields = isRecord(json)
+    ? Object.entries(json)
+    : form?.kind === 'unique'
+      ? form.entries
+      : null
+  if (fields === null || fields.some(([, value]) => typeof value !== 'string')) return null
+  return { media, key: JSON.stringify([...fields].sort()) }
 }
 
 /** Whether `framed` is the canonical request `plain` in another framing of `kind`: one decoded operation, spelled twice. */
@@ -107,7 +105,8 @@ function isFraming(round: Round, kind: FramingDeltaKind, plain: Hop, framed: Hop
   switch (kind) {
     case 'path_normalization': {
       const [[p = '', ...pq], [f = '', ...fq]] = [a.target.split('?'), b.target.split('?')]
-      const respelled = normalPath(p) === p && f !== p && normalPath(f) === p
+      // Every decoder reads an escaped unreserved character as that character (RFC 3986 6.2.2.2).
+      const respelled = foldUnreservedEscapes(p) === p && f !== p && foldUnreservedEscapes(f) === p
       const sameRest = a.method === b.method && a.body === b.body && sameHeaders(plain, framed)
       return respelled && sameRest && JSON.stringify(pq) === JSON.stringify(fq)
     }
@@ -226,7 +225,8 @@ function scopeMiss({ round, claim }: AuthzEffectInput, s: ScopeProofMode): Scope
   const plane = view.bind(probe.ref, anon.ref, ['origin', 'requestPlane'], { baseline: null })
   const isCopy = anon.principal === null && wire(anon) === copy && !('kind' in plane)
   if (!isCopy || !inOrder(round, [since, anon])) return refuse('anon_variant_unbound')
-  if (!['denied', 'login'].includes(reading(round, anon, canaries)))
+  const unauthenticated = reading(round, anon, canaries)
+  if (unauthenticated !== 'denied' && unauthenticated !== 'login')
     return refuse('anon_variant_not_refused')
 
   if (sameRequest(first, probe)) return refuse('framing_delta_absent')
