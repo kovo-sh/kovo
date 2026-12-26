@@ -106,3 +106,33 @@ describe('an owner-planted control whose request headers the host never recorded
     assert.deepEqual(read(['hop2_ctl']), [null, false])
   })
 })
+
+describe("an owner-planted control on another credential plane than the terminal's", () => {
+  const COOKIE = caseOf('r305-owner-planted-control-selector-cookie-4fd13ef73f11-fp')
+  const cookie = 'current_workspace=ws_own'
+
+  it('rejects a selector cookie swapped, added or dropped, and a junk credential', () => {
+    assert.equal(replayCase(COOKIE).confirmed, false)
+    const others = [
+      { cookie: `${cookie}; team=t_other` },
+      {},
+      { cookie, authorization: 'Bearer junk' },
+      { cookie: '[redacted]' },
+    ]
+    for (const headers of others)
+      assert.equal(
+        confirms(withControlHeaders(COOKIE, headers), []),
+        false,
+        JSON.stringify(headers),
+      )
+  })
+
+  it('TP twins: the same jar binds beside content negotiation, and an anonymous control may shed it', () => {
+    const noise = { cookie, accept: 'application/json', 'user-agent': 'qa/1.0' }
+    assert.equal(confirms(withControlHeaders(COOKIE, noise), []), true)
+    const exchanges = ANONYMOUS.exchanges.map(e =>
+      e.id === 'hop2_prb' ? { ...e, requestHeaders: { cookie } } : e,
+    )
+    assert.equal(confirms({ ...ANONYMOUS, exchanges }, []), true)
+  })
+})

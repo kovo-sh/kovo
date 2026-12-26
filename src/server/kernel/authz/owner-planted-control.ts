@@ -27,7 +27,7 @@ import {
   toEntryResInput,
 } from '../support/protocol-entry-codec.ts'
 import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import { credentialHeaderEntries, credentialPlaneMatch } from '../support/request-credentials.ts'
 import { readResponseJson } from '../support/response-json.ts'
 import { classifySessionBoundary, type SessionBoundary } from '../support/session-boundary.ts'
 import {
@@ -79,8 +79,10 @@ export interface ControlChain<E extends Entry> {
  * One origin and one plane of headers that may select an object or a tenant. A client's content negotiation (`accept`, a
  * user agent) selects neither, so it may differ between a control and the terminal; `host` and a sent body's type may not.
  * An unrecorded plane stays unrecorded, so it binds to nothing: it may have carried the very selector that was refused.
+ * A selector cookie rides the credential plane, so a named principal's control re-carries the terminal's; only a control
+ * of no principal may shed it.
  */
-const onSameControlPlane = (a: Entry, b: Entry): boolean => {
+const onSameControlPlane = (control: Entry, term: Entry): boolean => {
   const planeOf = (e: Entry): ReturnType<typeof headerPlaneOf> => {
     const plane = headerPlaneOf(e)
     if (plane === null) return null
@@ -94,9 +96,17 @@ const onSameControlPlane = (a: Entry, b: Entry): boolean => {
     )
     return { ...plane, requestHeaders }
   }
+  const [asked, probed] = [planeOf(control), planeOf(term)]
   return (
-    onSameOrigin(a, b) &&
-    bindEvidence([{ dimension: 'requestPlane', claim: planeOf(a), citation: planeOf(b) }]).bound
+    asked !== null &&
+    probed !== null &&
+    onSameOrigin(control, term) &&
+    bindEvidence([{ dimension: 'requestPlane', claim: asked, citation: probed }]).bound &&
+    credentialPlaneMatch(
+      probed,
+      asked,
+      hopActor(control) === null ? 'control_subset' : 'principal_subset',
+    )
   )
 }
 
