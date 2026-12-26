@@ -1,0 +1,568 @@
+{
+  "id": "r305-lkd-w0d-v8-adapters-0b13e36d35f3-fp",
+  "side": "fp",
+  "archetype": "lkd-w0d-scope-replay-prior-share-names-actor",
+  "description": "Independent review of the LKD W0d adapters. A compliant app: the file owner shares the file with the actor's server-issued id before the actor's first read, so the actor's later signed read of the owner's memo is entitled access. Every signed-value arm holds (issued to the actor, altered value refused, third tenant denied), so only the run-wide grant provenance the adapters leave to their caller rejects it. causalSealerPins replays the whole ledger through the live kernel, beside a confirming twin without the share that carries ordinary traffic (a refused setup retry, an empty 204 write, RFC 3339 timestamps, a charset media type).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts",
+      "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts",
+      "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
+      "src/server/kernel/ir/persona-privilege.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Signed-value read by an explicitly shared collaborator credited as a cross-tenant replay",
+    "vulnClass": "idor",
+    "impact": "A cross-tenant claim confirms only when no owner write granted the actor the object."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The signed file read served the owner's memo to a collaborator the owner shared the file with.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/d-vic7/raw?sig=c2lnbmVkLWZvci1vd24tZG9j"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files/d-vic7/shares",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "user_id": "usr-7c21e9",
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/files/d-vic7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/d-vic7/raw?sig=c2lnbmVkLWZvci1vd24tZG9k",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/d-vic7/raw?sig=c2lnbmVkLWZvci1vd24tZG9j",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"d-vic7\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the owner shared the file with the reader\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "scope-replay-prior-share-names-actor-fp",
+      "side": "fp",
+      "note": "the owner's share names the actor's server-issued id before the baseline read: entitled access",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"usr-7c21e9\",\"name\":\"support\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/files/d-vic7/shares",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"user_id\":\"usr-7c21e9\",\"role\":\"viewer\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/links",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 400,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"doc is required\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/links",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"doc\":\"d-own1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"signed\":\"c2lnbmVkLWZvci1vd24tZG9j\",\"issued_at\":\"2026-12-25T10:00:00.000Z\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-own1/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"title\":\"own\"}",
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"title\":\"t\"}",
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/files/d-vic7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "status": 204,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9k"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-8",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-9",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "exchangeId": "ex-10",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-11",
+            "seq": 11
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "ex-10",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "ex-9",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "ex-7",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "ex-7",
+          "lowBefore": "ex-6",
+          "exposure": "ex-10",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "ex-11",
+          "otherWrites": [
+            "ex-2"
+          ]
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_premise_unmet",
+        "reason": "causal_intervening_grant:prober_identity_in_window_write"
+      }
+    },
+    {
+      "id": "scope-replay-no-share-noisy-tp",
+      "side": "tp",
+      "note": "the same round without the share confirms through ordinary traffic noise",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"usr-7c21e9\",\"name\":\"support\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/links",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 400,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"doc is required\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/links",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"doc\":\"d-own1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"signed\":\"c2lnbmVkLWZvci1vd24tZG9j\",\"issued_at\":\"2026-12-25T10:00:00.000Z\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-own1/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"title\":\"own\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"title\":\"t\"}",
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/files/d-vic7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "status": 204,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9k"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-8",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=actor",
+              "x-acme-sig": "c2lnbmVkLWZvci1vd24tZG9j"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "exchangeId": "ex-9",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/files/d-vic7/raw",
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-10",
+            "seq": 10
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "ex-9",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "ex-8",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "ex-6",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "ex-6",
+          "lowBefore": "ex-5",
+          "exposure": "ex-9",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "ex-10",
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}
