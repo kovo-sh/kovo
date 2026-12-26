@@ -36,7 +36,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { ensureAnonControl } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
@@ -105,7 +105,7 @@ async function harness(t: TestContext) {
         kind: 'forked',
         fork: {
           ...{ forkId: FORK_ID, origin: fork.origin, dbSnapshots: unavailable },
-          ...{ warmReset: NO_WARM_RESET, fsSentinel: { kind: 'not_mounted' } },
+          ...{ ...FRESH_FORK_POD, fsSentinel: { kind: 'not_mounted' } },
           isAlive: FORK_ALIVE,
           dispose: async () => undefined,
         },

@@ -304,7 +304,7 @@ async function prepareHop(
   }
   // The hop's universe, captured now: an auto-forked explore round checks its fork out on its first canonical hop; a
   // hop the fork does not serve re-checks its persona on the shared recon lane (`canonical_only`).
-  const dial = await hopDialOf(core, state, resolvedUrl.origin, dialSource, method)
+  const dial = await hopDialOf(core, state, resolvedUrl.origin, dialSource)
   if (state.explore && dial.kind === 'canonical')
     dispatchPersonaOf(core, state, persona, 'canonical_only')
   await assertNoLivePrincipalWrite(core, state, { dial, method, url: resolvedUrl })

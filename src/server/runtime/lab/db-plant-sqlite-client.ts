@@ -227,6 +227,61 @@ export function sqliteSessionArgv(conn: SqliteConnection, client: SqliteClient):
   }
 }
 
+/** How long an online backup waits for a lock another connection holds before the reset is refused. */
+export const SQLITE_RESET_BUSY_MS = 1_000
+
+/** A `sqlite3` dot-command argument: its double-quoted form resolves backslash escapes. */
+const dotArgument = (text: string): string =>
+  `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+
+/**
+ * Rung 2's online backup: `backup` alone retries a busy file without end, so its progress callback ends it on the first
+ * step (after the connection's own `timeout`) answering `SQLITE_BUSY` (5) or `SQLITE_LOCKED` (6).
+ */
+const PYTHON_BACKUP_SCRIPT = [
+  'import sqlite3, sys',
+  'from urllib.parse import quote',
+  'f, s, t = sys.argv[1:4]',
+  "o = lambda p, m: sqlite3.connect('file:' + quote(p) + '?mode=' + m, uri=True, isolation_level=None, timeout=int(t) / 1000)",
+  'def busy(status, remaining, total):',
+  '    if status in (5, 6):',
+  "        raise sqlite3.OperationalError('SQLITE_BUSY')",
+  "o(s, 'ro').backup(o(f, 'rw'), progress=busy)",
+].join('\n')
+
+/** The argv writing `s0File` over `conn.file` in place, or the rung that has no bounded backup. */
+export type SqliteBackup =
+  | { readonly kind: 'argv'; readonly argv: string[] }
+  | { readonly kind: 'unsupported'; readonly rung: SqliteClientRung }
+
+/** SQLite's online backup of `s0File` onto `conn.file` through `client`: same inode, under SQLite's own locks. */
+export function sqliteBackupArgv(
+  conn: SqliteConnection,
+  client: SqliteClient,
+  s0File: string,
+): SqliteBackup {
+  switch (client.kind) {
+    case 'sqlite3_cli': {
+      const flags = ['-batch', '-bail', '-cmd', `.timeout ${SQLITE_RESET_BUSY_MS}`]
+      const restore = `.restore main ${dotArgument(s0File)}`
+      return {
+        kind: 'argv',
+        argv: ['exec', conn.container, 'sqlite3', ...flags, conn.file, restore],
+      }
+    }
+    case 'python3_stdlib': {
+      const python = ['python3', '-I', '-c', PYTHON_BACKUP_SCRIPT]
+      const args = [conn.file, s0File, String(SQLITE_RESET_BUSY_MS)]
+      return { kind: 'argv', argv: ['exec', conn.container, ...python, ...args] }
+    }
+    case 'node_sqlite':
+    case 'helper_container':
+      return { kind: 'unsupported', rung: client.kind }
+    default:
+      return assertNever(client)
+  }
+}
+
 /** One statement for a rung 2-4 session: a single JSON line, so no byte of `sql` can end the frame early. */
 export const sqliteScriptFrame = (sql: string, sentinel: string): string =>
   `${JSON.stringify({ sql, end: sentinel })}\n`

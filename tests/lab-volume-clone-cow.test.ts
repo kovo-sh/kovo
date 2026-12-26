@@ -82,7 +82,8 @@ const cpShim = (dir: string, reflink: boolean, then: string): string =>
     'PATH=${PATH#*:}',
     'cp "$@"',
     'status=$?',
-    then,
+    // Only the walk of the whole source meets a vanishing file, never the install of `S_0` after it.
+    `case "$*" in *'/. '*) ${then || ':'} ;; esac`,
     'exit "$status"',
   ].join('\n')
 
@@ -147,7 +148,8 @@ for (const reflink of [true, false])
       'type=volume,source=app-a-data,target=/kovo-baseline,readonly',
       'type=volume,source=app-a-fork,target=/app/data',
     ])
-    assert.deepEqual(readdirSync(b.fork).sort(), ['app.db', 'upload.txt'])
+    // `S_0` stays beside the file it was installed over: a warm reset goes back to it.
+    assert.deepEqual(readdirSync(b.fork).sort(), ['app.db', FORK_FILE, 'upload.txt'])
     assert.equal(readFileSync(join(b.fork, 'app.db'), 'utf8'), 's0')
     assert.deepEqual(readdirSync(b.live).sort(), before, 'the live volume never changes')
     assert.equal(readFileSync(join(b.live, 'app.db'), 'utf8'), 'live')
@@ -162,7 +164,7 @@ const complain = (path: string): string =>
 test('a tolerated partial copy still installs S_0; a vanished app file or S_0 itself fails the clone', async t => {
   const journal = sqliteBench(t, { reflink: true, then: complain('./app.db-wal') })
   await journal.clone()
-  assert.deepEqual(readdirSync(journal.fork).sort(), ['app.db', 'upload.txt'])
+  assert.deepEqual(readdirSync(journal.fork).sort(), ['app.db', FORK_FILE, 'upload.txt'])
   assert.equal(readFileSync(join(journal.fork, 'app.db'), 'utf8'), 's0')
 
   const upload = sqliteBench(t, { reflink: true, then: complain('./upload.txt') })
@@ -351,7 +353,6 @@ test('one failed server clone leaves no sibling still booting, and everything is
 
 test('a MySQL-family reset replays the staged S_0 dump, and refuses an empty one', async t => {
   const { warmReset } = MARIADB_ADAPTER
-  assert.ok(warmReset.kind === 's0_replay')
   const dataDirectory = scratch(t)
   type Spec = Parameters<typeof warmReset.replay>[0]['spec']
   const spec = {

@@ -66,6 +66,7 @@ import { disposeExploreFork } from './prove-explore-fork-warm.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import type { ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -197,17 +198,16 @@ function servedDialOf(dial: HopDial, origin: string): HopDial {
   throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
-/** The dial of a `method` hop to `origin` under its {@link HopDialSource} (an explore-fork hop is noted on its lease). */
+/** The dial of a hop to `origin` under its {@link HopDialSource} (an explore-fork hop is noted on its lease). */
 export async function hopDialOf(
   core: ExploreForkCore,
   state: ExploreForkRound,
   origin: string,
   source: HopDialSource,
-  method: string,
 ): Promise<HopDial> {
   const dial = await sourcedDialOf(core, state, origin, source)
   if (dial.kind === 'fork' && dial.role === 'explore')
-    core.warmExploreForks.noteHop(dial.fork.forkId, method)
+    core.warmExploreForks.noteHop(dial.fork.forkId)
   if (dial.kind === 'fork' && state.fork.universe.kind === 'fork_settling')
     core.onCounter?.(`${FORK_COUNTER}.settlement_hop_dialed`)
   return dial
@@ -360,7 +360,7 @@ async function exploreHopDialOf(
 async function checkoutExploreFork(
   core: ExploreForkCore,
   state: ExploreForkRound,
-): Promise<ForkCheckout> {
+): Promise<ForkCheckout<ProveForkUniverse>> {
   const signal = effectiveRoundSignal(state.signal)
   const idle = await heldForForkWait(core, state, () =>
     core.warmExploreForks.take(state.caller, signal),
@@ -475,7 +475,7 @@ async function onFork<T>(
   usage: string,
   role: ForkScopeRole,
   body: (forkId: string) => Promise<T>,
-  checkedOut: ForkCheckout | null,
+  checkedOut: ForkCheckout<ProveForkUniverse> | null,
 ): Promise<T> {
   const checkout = checkedOut ?? (await checkoutFork(core, state))
   if (checkout.kind !== 'forked') {

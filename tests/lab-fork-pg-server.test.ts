@@ -66,6 +66,7 @@ import {
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
+import { PG_STAGE_RESET_SCRIPT } from '../src/server/runtime/lab/lab-fork-pg-warm-reset.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   pgJournalRoleFenceSql,
@@ -289,6 +290,7 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
     'KOVO_PGPORT=5432',
     'KOVO_PGSU=postgres',
     "KOVO_PGOPTIONS='-c' 'default_transaction_read_only=off'",
+    `KOVO_PGRESET=${PG_STAGE_RESET_SCRIPT}`,
   ])
   assert.equal(init[init.indexOf('--') + 1], PG_FORK_ENGINE_IMAGE)
   const script = init.at(-1) ?? ''

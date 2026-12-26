@@ -17,7 +17,7 @@
  * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
  * every verified database holding a table (`everyPlant`), so a multi-database lab answers them; a skipped candidate
  * refuses both, since the second addressed row, or the grant, may sit there.
- * P40: the warm explore fork's read-back (`digestScope`) digests every tabled verified database host-side only (never
+ * P40: the warm explore fork's read-back (`digestScope`) digests every verified database host-side only (never
  * sealed, so neither the row ceiling nor the ONE-database rule applies; `db-row-digest-stream.ts`).
  *
  * `prewarmSignal` (the run's lifetime) starts that discovery eagerly, so it overlaps the prove script instead of
@@ -33,7 +33,7 @@ import {
   captureCreatePreSnapshot,
   type CreatePlant,
 } from './db-row-create-scan.ts'
-import { digestDbScope, unattestedDigest, type DbScopeDigest } from './db-row-digest-stream.ts'
+import { scopeDigester, unattestedDigest } from './db-row-digest-stream.ts'
 import { locateAddressedRow, locateOwnedRowKeys, scanGrantRowsOf } from './db-row-locate.ts'
 import { locateDbCanaries } from './db-row-canary-locate.ts'
 import {
@@ -196,6 +196,19 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       return { kind: 'refused', reason: unverifiedReason(r.resolved.skipped) }
     return createPlantsOf(signal)
   }
+  // P40: host-only, never sealed, so EVERY verified database is digested (no row ceiling, no ONE-DB rule); a skipped
+  // candidate (it may be the one the app writes) still attests nothing. The discovery is the digest's own, never the
+  // run's: a table or database a round created is a change too, never one hidden behind the first read's catalog.
+  const digestScope = scopeDigester(async signal => {
+    const r = await resolvedUnder(signal, discover)
+    if (r.kind === 'aborted') return unattestedDigest('read_aborted', 'lab_db_discovery')
+    if (r.kind === 'refused') return unattestedDigest('lab_db_discovery_failed', r.reason)
+    const { skipped, plants } = r.resolved
+    if (skipped.length > 0) return unattestedDigest('database_unverified', skipped.join('; '))
+    if (tabledPlants(r.resolved).length === 0)
+      return unattestedDigest('lab_db_tables_unmatched', '')
+    return plants.map(({ plant, graph }, plantIndex) => ({ plantIndex, plant, graph }))
+  })
   return {
     kind: 'bound',
     capture: async (targets, ownership, signal): Promise<DbSnapshotReadOutcome> => {
@@ -222,20 +235,8 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       }
       return { kind: 'complete', byPlant }
     },
-    // P40: host-only, never sealed, so EVERY tabled verified database is digested (no row ceiling, no ONE-DB rule); a
-    // skipped candidate (it may be the one the app writes) still attests nothing. The catalog is read afresh every time:
-    // a table or database a round created is a change too, never one hidden behind the first read's catalog.
-    digestScope: async (signal): Promise<DbScopeDigest> => {
-      const r = await resolvedUnder(signal, discover)
-      if (r.kind === 'aborted') return unattestedDigest('read_aborted', 'lab_db_discovery')
-      if (r.kind === 'refused') return unattestedDigest('lab_db_discovery_failed', r.reason)
-      const { skipped } = r.resolved
-      if (skipped.length > 0) return unattestedDigest('database_unverified', skipped.join('; '))
-      const plants = tabledPlants(r.resolved)
-      if (plants.length === 0) return unattestedDigest('lab_db_tables_unmatched', '')
-      return digestDbScope(plants, signal)
-    },
-    drainSessions: () => drainReadSessions(args.exec),
+    digestScope,
+    drainSessions: scope => drainReadSessions(args.exec, scope),
     locateAddressedRows: async (pks, signal): Promise<AddressedRowLocation> => {
       const r = await everyPlant(signal)
       return r.kind === 'plants' ? locateAddressedRow(r.plants, pks, signal) : failedRead(r)
