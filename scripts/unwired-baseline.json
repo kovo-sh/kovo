@@ -58,6 +58,7 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
     "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
+    "src/server/kernel/authz/wire-rbac-core.ts::evaluateWireRbac",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
@@ -196,6 +197,12 @@
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
       "owner": "c104a-w0-c2-webauthn-mint",
       "ticket": "C104A-W1-WEBAUTHN-MINT-WIRING",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/authz/wire-rbac-core.ts::evaluateWireRbac",
+      "owner": "aks-w1c-wire-rbac-core",
+      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
       "expires": "2027-01-31"
     }
   ]
