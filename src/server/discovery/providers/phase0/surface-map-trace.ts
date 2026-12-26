@@ -117,7 +117,7 @@ export async function traceOriginProbe(
   origin: string,
   probe: () => Promise<Phase0OriginProbeOutcome>,
 ): Promise<Phase0OriginProbeOutcome> {
-  let probed: Phase0OriginProbeOutcome | null = null
+  let settled: Phase0OriginProbeOutcome | null = null
   const detailOf = (outcome: Phase0OriginProbeOutcome) => ({
     kind: 'origin_probed' as const,
     origin,
@@ -129,13 +129,16 @@ export async function traceOriginProbe(
       atom: { kind: 'origin_probed', origin },
       run: async () => {
         const outcome = await probe()
-        probed = outcome
+        settled = outcome
         const result = probeResult(outcome)
         if (result.kind === 'answered') return outcome
-        throw new OriginNotProbed(outcome, `The origin was not probed (${result.kind}): ${result.reason}.`)
+        throw new OriginNotProbed(
+          outcome,
+          `The origin was not probed (${result.kind}): ${result.reason}.`,
+        )
       },
       succeeded: detailOf,
-      failed: () => (probed ? detailOf(probed) : null),
+      failed: () => (settled ? detailOf(settled) : null),
       scrub,
     })
   } catch (error) {

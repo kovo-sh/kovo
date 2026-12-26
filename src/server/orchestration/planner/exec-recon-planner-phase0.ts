@@ -148,7 +148,8 @@ function servedSpecsDetail(served: ServedSpecs) {
       stops: served.stops.map(({ origin, reason }) => ({ origin, reason })),
       warnings: [
         ...served.truncations.map(
-          t => `${t.category} limit ${t.cap} reached on ${t.origin ?? 'the run'} (needed ${t.observed})`,
+          t =>
+            `${t.category} limit ${t.cap} reached on ${t.origin ?? 'the run'} (needed ${t.observed})`,
         ),
         ...served.specs.flatMap(s =>
           s.truncations.length > 0
@@ -179,7 +180,9 @@ export async function runPhase0InWorker(
   // Zero-LLM Phase-0 deterministic surface mapper (runs before LLM Turn 1)
   const phase0RootExchanges = new Map<string, BrokerExchangeResult>()
   if (!freshRun.phase0CompletedAt && approvedOrigins.size > 0 && host.authorize(job)) {
-    const timeline = openSurfaceMapTimeline(host.storage, freshRun.id, text => redact(text, secrets))
+    const timeline = openSurfaceMapTimeline(host.storage, freshRun.id, text =>
+      redact(text, secrets),
+    )
     // Passive CT-log + live DNS subdomain discovery for public origins. `discoverSubdomainsForOrigins` (seeds) and
     // `applyDiscoveredSubdomainsToRun` (admission) own the PSL / shared-PaaS / SaaS / CNAME scope boundary; the
     // planner only withholds assets already attested third-party (operator flag or recorded external DNS alias).
@@ -201,7 +204,12 @@ export async function runPhase0InWorker(
             })
             const applied =
               subResult.queriedApexes.length > 0
-                ? applyDiscoveredSubdomainsToRun(host.storage, freshRun.id, subResult, approvedOrigins)
+                ? applyDiscoveredSubdomainsToRun(
+                    host.storage,
+                    freshRun.id,
+                    subResult,
+                    approvedOrigins,
+                  )
                 : { admitted: [] }
             if (applied.admitted.length > 0) {
               for (const cand of applied.admitted) {
@@ -314,23 +322,24 @@ export async function runPhase0InWorker(
       if (!task.controller.signal.aborted) {
         await timeline.attempt.trace({
           atom: { kind: 'served_specs_checked' },
-          run: () => runRuntimeDeclaredSpecDiscovery({
-            storage: host.storage,
-            runId: freshRun.id,
-            scopeRevision: freshRun.scopeRevision,
-            tier: freshRun.capabilityTier,
-            budgetRequests: freshRun.budgetRequests,
-            broker: host.broker,
-            grant,
-            signal: task.controller.signal,
-            assignmentId: claimed.id,
-            onExchange,
-            handoff: withObservedMountEvidence(
-              reconResult.activeDiscovery,
-              [...(grant.personas?.values() ?? [])],
-              getRunWireCatalog(freshRun.id),
-            ),
-          }),
+          run: () =>
+            runRuntimeDeclaredSpecDiscovery({
+              storage: host.storage,
+              runId: freshRun.id,
+              scopeRevision: freshRun.scopeRevision,
+              tier: freshRun.capabilityTier,
+              budgetRequests: freshRun.budgetRequests,
+              broker: host.broker,
+              grant,
+              signal: task.controller.signal,
+              assignmentId: claimed.id,
+              onExchange,
+              handoff: withObservedMountEvidence(
+                reconResult.activeDiscovery,
+                [...(grant.personas?.values() ?? [])],
+                getRunWireCatalog(freshRun.id),
+              ),
+            }),
           succeeded: servedSpecsDetail,
           failed: () => null,
           scrub: timeline.scrub,

@@ -165,7 +165,10 @@ export async function probeOriginLiveness(
     } catch (err) {
       const failure = classifyBrokerFailure(err)
       // A refusal or an open circuit sent nothing, unless the origin had already answered a redirect hop.
-      if (status === null && (failure.kind === 'other' || (failure.kind === 'denied' && failure.denial.answered)))
+      if (
+        status === null &&
+        (failure.kind === 'other' || (failure.kind === 'denied' && failure.denial.answered))
+      )
         noteRequest()
       if (params.signal.aborted) return stopped('aborted')
       switch (failure.kind) {
