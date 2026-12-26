@@ -1,3 +1,4 @@
+// @closed-union
 import type { JsonTokenCarrier } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isAuthRedirectTarget } from '../../core/http/next-flight.ts'

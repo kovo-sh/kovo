@@ -1,3 +1,4 @@
+// @closed-union
 /** KovoScanRuntime port shapes: rendered-browser steps, attestation, visit results, and source leads (re-exported by `kovo-scan-runtime.ts`). */
 import type { PageBundleArchive, RuntimeSharedPlaneBinding } from './kovo-scan-runtime-proof.ts'
 

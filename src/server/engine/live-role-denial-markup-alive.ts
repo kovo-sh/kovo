@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * C68 W1-LEDGER custody-anchored 2-read HTML `memberAlive` (`layer: engine`, run-scoped) for the live role-denial ledger.
  *
