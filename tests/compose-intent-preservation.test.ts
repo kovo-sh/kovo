@@ -49,6 +49,16 @@ test('environment beyond 64 entries is preserved; the shared collection ceiling 
   )
 })
 
+test('a list-form environment variable named __proto__ survives normalization as an own key', () => {
+  const app = service(
+    `services:\n  app:\n    image: node:24\n    environment:\n      - __proto__=x\n      - A=1\n      - A=2\n`,
+  )
+  assert.deepEqual(Object.entries(app.normalized.environment ?? {}), [
+    ['__proto__', 'x'],
+    ['A', '2'],
+  ])
+})
+
 test('env_file, tmpfs, deploy, profiles, secrets and configs parse and stay on the raw config', () => {
   const app = service(`services:
   app:

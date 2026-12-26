@@ -237,13 +237,13 @@ const numericRecord = (v: unknown): Record<string, number> =>
 function decodeRoleBreakdown(v: unknown): SwarmRoleBreakdown | null {
   if (!v || typeof v !== 'object') return null
   const rec = v as Record<string, unknown>
-  const out: Record<string, number> = {}
+  const fields = new Map<string, number>()
   for (const key of Object.keys(EMPTY_SWARM_ROLE_BREAKDOWN)) {
     const n = rec[key]
     if (!isFiniteNumber(n)) return null
-    out[key] = n
+    fields.set(key, n)
   }
-  return { ...EMPTY_SWARM_ROLE_BREAKDOWN, ...out }
+  return { ...EMPTY_SWARM_ROLE_BREAKDOWN, ...Object.fromEntries(fields) }
 }
 
 function decodeDurability(v: unknown): TranscriptDurability | null {
