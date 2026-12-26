@@ -84,3 +84,48 @@ test('@kernel FP: the same members inside the record are its own state', () => {
       assert.equal(replayCase(c).confirmed, false, JSON.stringify(now))
     }
 })
+
+test('@kernel FP: a revision tag that moves with each read refuses, whatever volatile name it bears', () => {
+  const [was, now] = ['rv_8fK2mQ7x', 'rv_3nT9vB4c']
+  for (const k of ['revision', 'rev', 'version', 'etag', 'nonce', 'last_seen', 'last_seen_id'])
+    for (const wrap of [(m: object) => m, (m: object) => ({ meta: m })]) {
+      const c = reread(
+        { data: NOTE, request_id: REQ_A, ...wrap({ [k]: was }) },
+        { data: NOTE, request_id: REQ_B, ...wrap({ [k]: now }) },
+      )
+      assert.equal(read(c), DELETE_REFUSED, k)
+      assert.equal(replayCase(c).confirmed, false, k)
+    }
+  // TP twin: a tag that stays put says the record did.
+  const kept = reread(
+    { data: NOTE, revision: was, request_id: REQ_A },
+    { data: NOTE, revision: was, request_id: REQ_B },
+  )
+  assert.equal(read(kept), 'qualified')
+  assert.equal(replayCase(kept).confirmed, true)
+})
+
+test('@kernel FP: a revision spelled as an instant is no clock', () => {
+  const [isoA, isoB] = ['2026-03-01T10:00:00Z', '2026-03-01T10:00:05Z']
+  const moves: readonly (readonly [unknown, unknown])[] = [
+    [NOW, NOW + 1],
+    [isoA, isoB],
+    [{ at: NOW }, { at: NOW + 1 }],
+  ]
+  for (const k of ['revision', 'rev', 'version', 'etag', 'nonce'])
+    for (const [was, now] of moves)
+      for (const wrap of [(m: object) => m, (m: object) => ({ meta: m })]) {
+        const c = reread(
+          { data: NOTE, ...wrap({ [k]: was }) },
+          { data: NOTE, ...wrap({ [k]: now }) },
+        )
+        assert.equal(read(c), DELETE_REFUSED, `${k} ${JSON.stringify(now)}`)
+        assert.equal(replayCase(c).confirmed, false, `${k} ${JSON.stringify(now)}`)
+      }
+  // TP twin: a clock that runs on under a clock's name says nothing of the record.
+  for (const k of ['timestamp', 'ts', 'now', 'server_time', 'generatedAt'])
+    for (const [was, now] of moves) {
+      const c = reread({ data: NOTE, [k]: was }, { data: NOTE, [k]: now })
+      assert.equal(read(c), 'qualified', `${k} ${JSON.stringify(now)}`)
+    }
+})

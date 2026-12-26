@@ -28,6 +28,7 @@ import {
 import { hostPartFields } from '../support/object-binding-prg-mention.ts'
 import { jsonText, readResponseJson, walkJson } from '../support/response-json.ts'
 import { freshLeaves, setupAuthoredValues } from '../support/value-provenance.ts'
+import { isVolatileStateKey, snakeKey } from '../support/volatile-state-keys.ts'
 
 /** One host transcript entry, on the k0 types (a composite receipt's entry is assignable). */
 export type Entry = ReceiptTranscriptEntry &
@@ -166,21 +167,39 @@ const isIsoInstant = (v: string): boolean => {
 /** Seconds since 1970 reached this in 2001: no counter, quota or lifetime does. */
 const EPOCH_FLOOR_SEC = 1_000_000_000
 const hasSpace = (v: string): boolean => [...v].some(ch => ch.trim() === '')
-/** Whether a value moved as one only a response carries: a clock that ran on, or one minted id in another's place. */
-function isPerResponse(a: unknown, b: unknown): boolean {
+/**
+ * Whether member `k` names the exchange itself (`request_id`, `traceId`): volatile only as an id, for its stem alone is not.
+ * A revision tag, a nonce or a `last_seen_id` is what a read may have moved.
+ */
+function isExchangeIdKey(k: string): boolean {
+  const key = snakeKey(k)
+  return key.endsWith('_id') && isVolatileStateKey(key) && !isVolatileStateKey(key.slice(0, -3))
+}
+/**
+ * Whether member `k` names a revision (`version`, `etag`, `nonce`): volatile only as the whole name, where a clock's stays
+ * volatile at the end of a longer one (`server_time`). It says the record moved, though it is spelled as an instant.
+ */
+function isRevisionKey(k: string): boolean {
+  const key = snakeKey(k)
+  return isVolatileStateKey(key) && !isVolatileStateKey(`of_${key}`)
+}
+/** Whether member `k` moved as one only a response carries: a clock that ran on, or one minted exchange id in another's place. */
+function isPerResponse(a: unknown, b: unknown, k: string): boolean {
   if (typeof a === 'number' && typeof b === 'number') return a >= EPOCH_FLOOR_SEC && a < b
+  if (!isExchangeIdKey(k)) return false
   const isMinted = (v: unknown): boolean =>
     typeof v === 'string' && !hasSpace(v) && contentOf([v]).size > 0
   return isMinted(a) && isMinted(b)
 }
 type RecordTest = (o: Record<string, unknown>) => boolean
-/** `isOwn`: which object is the record itself; `null`: `a` and `b` are the record, or lie inside it. */
-function alike(a: unknown, b: unknown, isOwn: RecordTest | null): boolean {
+/** `isOwn`: which object is the record itself; `null`: `a` and `b` are the record, or lie inside it. `key`: their member. */
+function alike(a: unknown, b: unknown, isOwn: RecordTest | null, key = ''): boolean {
   if (a === b) return true
+  if (isRevisionKey(key)) return JSON.stringify(a) === JSON.stringify(b)
   if (typeof a === 'string' && typeof b === 'string' && isIsoInstant(a) && isIsoInstant(b))
     return Date.parse(a) < Date.parse(b)
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
-    return isOwn !== null && isPerResponse(a, b)
+    return isOwn !== null && isPerResponse(a, b, key)
   const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>]
   const inside = isOwn === null || isOwn(x) || isOwn(y) ? null : isOwn
   const members = new Map<string, unknown>(Object.entries(y))
@@ -188,7 +207,7 @@ function alike(a: unknown, b: unknown, isOwn: RecordTest | null): boolean {
   return (
     Array.isArray(a) === Array.isArray(b) &&
     was.length === members.size &&
-    was.every(([k, v]) => members.has(k) && alike(v, members.get(k), inside))
+    was.every(([k, v]) => members.has(k) && alike(v, members.get(k), inside, k))
   )
 }
 /**
@@ -453,10 +472,27 @@ function shownText(e: Entry): string {
   return walk === 'complete' ? leaves.join('\n') : (e.step.body ?? '')
 }
 
+/** Fewer letters than this say nothing of a value (the floor `setupAuthoredValues` sets for an authored word). */
+const EXCERPT_FLOOR_CHARS = 4
+/**
+ * Whether the page words `shown` hold `v` or an excerpt of it: all its words, or enough of them to tell it by. A cut may
+ * end inside a word. A letter outside ASCII may be escaped in any way, so a value that holds one counts as shown.
+ */
+function showsExcerpt(shown: ReadonlySet<string>, v: string): boolean {
+  const words = [...new Set(wordsIn(v.toLowerCase()))]
+  // @syntactic-regex: wire-grammar Unicode general categories L and N, less the ASCII ones `wordsIn` reads
+  const isBeyondAscii = /[^\P{L}a-z]|[^\P{N}0-9]/u.test(v.toLowerCase())
+  const cut = [...shown].filter(w => w.length >= EXCERPT_FLOOR_CHARS)
+  const seen = words.filter(word => shown.has(word) || cut.some(w => word.startsWith(w)))
+  const letters = seen.reduce((n, word) => n + word.length, 0)
+  return isBeyondAscii || seen.length === words.length || letters >= EXCERPT_FLOOR_CHARS
+}
+
 /**
  * Whether `e` only hands back a link its own request sent (a login page and its return address): the request names no
  * object, for each of `ids` sits inside a link it passes along, and the answer shows neither a record of the object nor
- * what the owner wrote. Each word of a value is sought on its own, for a page may escape what stands between them.
+ * any of what the owner wrote, a cut excerpt too (a public link preview). Each word of a value is sought on its own, for a
+ * page may escape what stands between them; so a page that shares a longer word with the object is no pure echo either.
  */
 export function echoesOwnLink(e: Entry, ids: readonly string[], setup: Entry): boolean {
   const asked = askedBy(e)
@@ -471,18 +507,25 @@ export function echoesOwnLink(e: Entry, ids: readonly string[], setup: Entry): b
   const written = [...plantedContentOf(setup), ...answeredProseOf(setup)]
   if (written.some(v => wordsIn(v).every(word => shown.includes(word)))) return false
   // A short word or an amount the owner sent, or a value the create minted, is the object's too, wherever it stands as words
-  // of its own beside the link. A value with no such word cannot be sought, so it counts as shown.
+  // of its own beside the link. A value with no such word cannot be sought, so it counts as shown. A minted id is no text to
+  // excerpt: it counts whole.
   const sent = askedBy(setup)?.args ?? documentLeaves(setup)
   if (sent === null) return false
   const minted = [...contentOf([...(responseLeaves(setup) ?? [])])]
   const beside = carriers
     .flatMap(v => [v, encodeURIComponent(v)])
     .reduce((text, link) => text.replaceAll(link.toLowerCase(), ' '), shownText(e).toLowerCase())
-  const words = new Set(wordsIn(beside))
+  // An amount may be grouped, or its cents set off: `48,200.00`, `48.200,00`, `482.00`.
+  const [noComma, noPoint] = [beside.replaceAll(',', ''), beside.replaceAll('.', '')]
+  const texted = [beside, noComma, noPoint, noComma.replaceAll('.', '')]
+  const words = new Set(texted.flatMap(wordsIn))
   const isFlag = (v: string): boolean =>
     v.trim() === '' || v === 'true' || v === 'false' || v === 'null'
   const isOwnId = (v: string): boolean => ids.some(id => v.includes(id.toLowerCase()))
-  return ![...sent.filter(v => !isFlag(v)), ...minted.filter(v => !isOwnId(v))].some(v =>
-    wordsIn(v.toLowerCase()).every(word => words.has(word)),
+  const texts = [...sent.filter(v => !isFlag(v)), ...minted.filter(hasSpace)]
+  const mintedIds = minted.filter(v => !hasSpace(v) && !isOwnId(v))
+  return !(
+    texts.some(v => showsExcerpt(words, v)) ||
+    mintedIds.some(v => wordsIn(v).every(word => words.has(word)))
   )
 }
