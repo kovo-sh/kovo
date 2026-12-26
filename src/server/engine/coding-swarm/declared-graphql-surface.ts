@@ -10,10 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
-import {
-  parseRepoRelativePath,
-  type RepoRelativePath,
-} from '../../core/path/repo-relative-path.ts'
+import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import {
@@ -70,10 +67,7 @@ export function declaredGraphqlRowsOf(
   return { rows, unread, withheldDocuments }
 }
 
-export function writeDeclaredGraphqlDoc(
-  rows: readonly DeclaredGraphqlRow[],
-  outDir: string,
-): void {
+export function writeDeclaredGraphqlDoc(rows: readonly DeclaredGraphqlRow[], outDir: string): void {
   const body = rows.map(r => `${JSON.stringify(r)}\n`).join('')
   writeFileAtomic(join(outDir, GRAPHQL_OPERATIONS_DOC), body, SHARED_FILE_MODE)
 }

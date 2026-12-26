@@ -202,7 +202,5 @@ test('SDL in a directory the digest withholds yields its operations; its path st
   assert.doesNotMatch(digest.repoTree, /credentials/)
   const rows = extractStaticSdlRoutes(root).routes.map(r => [r.pathTemplate, r.codeLocation.file])
   const file = 'services/credentials/schema.graphql'
-  assert.deepEqual(rows, [
-    ['#gql:mutation:rotateKey', file],
-  ])
+  assert.deepEqual(rows, [['#gql:mutation:rotateKey', file]])
 })

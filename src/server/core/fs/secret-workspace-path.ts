@@ -68,18 +68,13 @@ const UNCONDITIONAL_SECRET_DIRS: Readonly<Record<string, true>> = {
   '.terraform': true,
 }
 
-/** Directories that may hold credential data or a first-party module: only program source below one is admitted. */
-const DATA_ONLY_SECRET_DIRS: Readonly<Record<string, true>> = { credentials: true }
-
 /** Why a path is withheld. Safe to count and publish; the path itself never is. */
-export const WITHHELD_CAUSES = [
-  'secret_dot_dir',
-  'secret_data_in_credentials_dir',
-  'secret_filename',
-  'secret_extension',
-  'malformed',
-] as const
-export type WithheldCause = (typeof WITHHELD_CAUSES)[number]
+export type WithheldCause =
+  | 'secret_dot_dir'
+  | 'secret_data_in_credentials_dir'
+  | 'secret_filename'
+  | 'secret_extension'
+  | 'malformed'
 
 /** Whether a repo walk may read, list or stage a path. */
 export type WorkspacePathCustody =
@@ -102,8 +97,7 @@ export function bumpWithheld(
   prefix: string,
   tally: WithheldTally,
 ): void {
-  for (const cause of WITHHELD_CAUSES)
-    if (tally[cause] > 0) bump(`${prefix}.${cause}`, tally[cause])
+  for (const [cause, files] of Object.entries(tally)) if (files > 0) bump(`${prefix}.${cause}`, files)
 }
 
 /** Config-file extensions a `credentials` stem may carry (`credentials.json`, `aws-credentials.ini`, ...). */
@@ -122,6 +116,8 @@ const CREDENTIAL_FILE_EXTENSIONS: Readonly<Record<string, true>> = {
   bak: true,
 }
 const CREDENTIAL_STEM = 'credentials'
+/** The directory that may hold credential data or a first-party module: only program source below one is admitted. */
+const DATA_ONLY_SECRET_DIR = 'credentials'
 /** Leaf suffixes that always name a secret file (`app.credentials`, `db.secret`, `prod.secrets`). */
 const SECRET_LEAF_SUFFIXES = ['.credentials', '.secret', '.secrets'] as const
 /** SSH identity key algorithms (`id_rsa`, `id_ed25519`, ...). */
@@ -199,7 +195,7 @@ export function workspacePathCustodyOf(filePath: string): WorkspacePathCustody {
   if (segments.some(isSecretWorkspaceDirSegment)) return withheld('secret_dot_dir')
   const leaf = secretLeafCause(base)
   if (leaf !== null) return withheld(leaf)
-  const inDataOnlyDir = segments.slice(0, -1).some(s => tableHas(DATA_ONLY_SECRET_DIRS, s))
+  const inDataOnlyDir = segments.slice(0, -1).includes(DATA_ONLY_SECRET_DIR)
   return inDataOnlyDir && !isSourceCodeExtension(extname(base))
     ? withheld('secret_data_in_credentials_dir')
     : ADMITTED
@@ -214,7 +210,7 @@ export function isSecretWorkspaceDir(dirPath: string): boolean {
   if (segments === null || segments.some(isSecretWorkspaceDirSegment)) return true
   const base = segments.at(-1)
   return (
-    base !== undefined && !tableHas(DATA_ONLY_SECRET_DIRS, base) && secretLeafCause(base) !== null
+    base !== undefined && base !== DATA_ONLY_SECRET_DIR && secretLeafCause(base) !== null
   )
 }
 

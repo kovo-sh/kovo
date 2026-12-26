@@ -201,7 +201,10 @@ export function readCodeGraphIndex(
       case 'failed':
         return { kind: 'none' }
       case 'ready':
-        return { kind: 'ready', files: readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE)) }
+        return {
+          kind: 'ready',
+          files: readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE)),
+        }
       default:
         return assertNever(status, 'code graph status')
     }
