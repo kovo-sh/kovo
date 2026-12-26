@@ -39,7 +39,13 @@ const fact = (request: Partial<KisFact>, body: unknown, over: Partial<KisFact> =
   ...request,
   ...over,
 })
-const ANON = { exchangeId: 'anon', seq: 1, actorPersona: null, actorTenant: null, isAnonymous: true }
+const ANON = {
+  exchangeId: 'anon',
+  seq: 1,
+  actorPersona: null,
+  actorTenant: null,
+  isAnonymous: true,
+}
 
 const servingOf = (f: KisFact) =>
   replyServingOf(
