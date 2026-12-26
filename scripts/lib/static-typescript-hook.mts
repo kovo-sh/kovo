@@ -146,6 +146,7 @@ export function installSharedTypescript(
   const source =
     `const t = globalThis[Symbol.for(${JSON.stringify(SHARED_TS_KEY.description)})];\n` +
     `export default t;\n` +
+    `export { t as 'module.exports' };\n` + // `require()` hands out the same object as `import`, as for the real CJS package
     `export const { ${names.join(', ')} } = t;\n`
   registerHooks({
     resolve(specifier, context, nextResolve) {
