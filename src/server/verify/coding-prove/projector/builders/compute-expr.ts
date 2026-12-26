@@ -7,6 +7,7 @@
  * stay in the kernel.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
+import type { AlgebraicEvalRound } from '../../../../kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { settleAlgebraicEvalRound } from '../../../../kernel/index.ts'
 import { algebraicEvalOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
@@ -255,6 +256,33 @@ function storedRenderGapHint(f: StoredRenderGapFacts): string {
   )
 }
 
+/**
+ * The sealed round's facts the script can change, beside the relayed leaf cause: text it sent around the expression in
+ * the slot leaf (`separator_twin_framed`), and a benign control the target did not serve OK (`control_not_ok`).
+ */
+function sealedRoundNotes(
+  { frame, slot, ledger }: AlgebraicEvalRound,
+  control: HostEvalDelivery,
+): string[] {
+  const notes: string[] = []
+  if (frame !== undefined && frame.before.length + frame.after.length > 0)
+    notes.push(
+      `Slot ${slot} holds ${frame.before.length} characters before and ${frame.after.length} after m.expr. Send ` +
+        'm.expr unframed, as the whole decoded value (m.benign too); put needed syntax inside ' +
+        "kovo.mint('mathChallenge', { template }) around {a}*{b}. If the response does not reflect the unframed " +
+        'result, use oracle blind_exec_sentinel',
+    )
+  const served = control.kind === 'stored' ? control.render : control.arm
+  const at = control.kind === 'stored' ? ' on its render read' : ''
+  const response = ledger.find(a => a.exchangeId === served.exchangeId)?.response
+  if (response?.kind === 'whole' && response.outcome !== 'ok')
+    notes.push(
+      `The host-minted benign control (m.benign) response did not return an OK outcome (HTTP ${served.status}, ` +
+        `${response.outcome}${at}). Fix the request until m.benign is served OK in the same slot, then send m.expr`,
+    )
+  return notes
+}
+
 export const settle: ProjectorSettle<ComputeExprEvidence> = ctx => {
   const { prepared: replay } = ctx
   if (replay.kind === 'gap') {
@@ -312,14 +340,18 @@ function settleTwinned(
     round.probe,
   )
   count(out.confirmed ? 'confirmed' : out.reason.split(':', 1)[0]!)
-  const hint = `algebraic_eval ${out.reason}${nextMoveClause(out.missingEvidence)}`
+  const hint = [
+    `algebraic_eval ${out.reason}${nextMoveClause(out.missingEvidence)}`,
+    ...sealedRoundNotes(round, control),
+    ...(rejectionNote ? [rejectionNote] : []),
+  ].join('. ')
   const receipt = {
     vulnClass,
     witnessId: out.witnessId,
     actorPrivilege: actorBoundary.actorPrivilege,
     exchangeIds: round.ledger.map(a => a.exchangeId),
   }
-  return relayCustodyOutcome(out, path, receipt, rejectionNote ? `${hint}. ${rejectionNote}` : hint)
+  return relayCustodyOutcome(out, path, receipt, hint)
 }
 
 /** A stored step's render series: its settled (last) read and how many reads the series took. */
