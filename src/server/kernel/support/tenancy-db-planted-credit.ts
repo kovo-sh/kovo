@@ -11,9 +11,9 @@
  *   - no FK parent of the row carries the row's own key (`foldedId`): `/orgs/7` and `/notes/7` are then distinct ids;
  *   - the owner readback holds pk and marker in ONE record (`ownerRecordHolds` over the row's column custody);
  *   - the probe addresses the pk directly, in exactly one slot (`resolveScopedAddress`; a body reference never does);
- *   - a per-role integer pk (`role_scoped`) also needs the readback to carry it in the SAME slot role, no 2xx response
- *     to the prober's tenant showing it (`perTenantCollision`), and the prober's same operation on a never-issued
- *     integer refused (`unissuedIntRefusal`): `?page=2` serves any integer, an object id does not.
+ *   - the pk is run-unique by its own spelling (`isRunUniqueKey`). No sealed fact says which table a route resolves, so
+ *     an integer (`/projects/2`, `?page=2`) or a natural text key (`?period=2026-2027`) may name another object or a
+ *     shared view, and a refused never-issued value proves neither (a container route and a paginator refuse it too).
  * Every later tenancy gate (target, controls, share vetoes, graph refutation) still runs on the credited id.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
@@ -25,15 +25,27 @@ import type { EvidenceFactGraph } from '../fact-graph/types.ts'
 import { dbPlantedObjectHandle, foldIdentityText, objectBindingKey } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { ownerRecordHolds } from './object-binding-id-plane.ts'
-import {
-  perTenantCollision,
-  resolveScopedAddress,
-  unissuedIntRefusal,
-} from './object-binding-scope.ts'
+import { resolveScopedAddress } from './object-binding-scope.ts'
 import type { ColumnName } from './object-binding-types.ts'
 import type { VictimClaimShape, VictimNodeCase } from './tenancy-graph-binding.ts'
 import { factIdsByHostId, sealedRun, type TranscriptSealPort } from './tenancy-sealed-run.ts'
 import type { TenancyCanaryInput } from './tenancy-types.ts'
+import { isHighEntropyTenancyCanary } from './value-provenance.ts'
+
+/** A 128-bit hex key: a UUID, hyphenated or not. */
+// @syntactic-regex: wire-grammar RFC 9562 section 4 UUID text, or its 32 hex digits undashed
+const HEX128_KEY_RE = /^[0-9a-f]{8}(-?)[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{12}$/
+/** The key the host mints for a text-keyed table without a published key grammar (`db-plant-text-key.ts`). */
+// @syntactic-regex: wire-grammar `mintTextKey` `prefixed` key: `kovo_pk_` + 16 hex digits
+const HOST_MINTED_KEY_RE = /^kovo_pk_[0-9a-f]{16}$/
+
+/**
+ * The case-folded key names one row of the whole run by value alone: a host-minted key, or 128 bits of hex that also pass the
+ * canary entropy floor (a hand-numbered fixture UUID such as `00000000-…-000000000001` repeats across tables).
+ */
+const isRunUniqueKey = (key: string): boolean =>
+  HOST_MINTED_KEY_RE.test(key) ||
+  (HEX128_KEY_RE.test(key) && isHighEntropyTenancyCanary(`kovo_tc_${key.replaceAll('-', '')}`))
 
 /**
  * The kernel principal (`factPrincipalKey`: the folded persona handle) a sealed holder names. The host seals a holder as
@@ -69,23 +81,18 @@ export function dbPlantedCreditedId(
   if (c.mintedFactKey !== anchorKey) return null
   if (factIdsByHostId(c.pending).get(custody.readback) !== anchorKey) return null
   const key = objectBindingKey(dbPlantedObjectHandle(row.pk))
-  const run = key === null ? null : sealedRun(graph, input, c.mintedFactKey, c.pending, seal)
-  if (key === null || run === null) return null
-  const { view, ledger, owner, probeRow: probe, mintRow: readback } = run
+  if (key === null || !isRunUniqueKey(key)) return null
+  const run = sealedRun(graph, input, c.mintedFactKey, c.pending, seal)
+  if (run === null) return null
+  const { view, owner, probeRow: probe, mintRow: readback } = run
   if (!holders.includes(owner) || probe.principal === null || holders.includes(probe.principal))
     return null
   if (!isReplaySafeReadMethod(readback.request.method)) return null
   const columns = { pkCol: row.pkCol as ColumnName, markerCol: row.markerCol as ColumnName }
   if (ownerRecordHolds(view, readback, key, input.victimCanary, columns) !== 'held') return null
   const at = resolveScopedAddress(probe.request, key, [])
-  if (at.kind !== 'scoped' || at.shape !== 'direct') return null
-  if (at.identity.kind === 'role_scoped') {
-    const read = resolveScopedAddress(readback.request, key, [])
-    const sameSlot =
-      read.kind === 'scoped' && JSON.stringify(read.target) === JSON.stringify(at.target)
-    if (!sameSlot || perTenantCollision(view, ledger, probe, key) !== null) return null
-    if (unissuedIntRefusal(view, ledger, probe, key) !== null) return null
-  }
+  if (at.kind !== 'scoped' || at.shape !== 'direct' || at.identity.kind !== 'run_unique')
+    return null
   const [slot, ...more] = at.slots.filter(s => s.folded === key)
   return slot !== undefined && more.length === 0 ? slot.exact : null
 }
