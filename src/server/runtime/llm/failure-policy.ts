@@ -92,6 +92,7 @@ export const FAILURE_POLICY: FailurePolicy = Object.freeze({
     stall: Object.freeze({ retryable: true, hard: false, failover: true }),
     stream_drop: Object.freeze({ retryable: true, hard: false, failover: true }),
     context_overflow: Object.freeze({ retryable: false, hard: false, failover: false }),
+    request_rejected: Object.freeze({ retryable: false, hard: false, failover: false }),
   }),
   statuses: Object.freeze([
     Object.freeze({ statuses: Object.freeze([402]), kind: 'quota', retryable: false, hard: true, carriesRetryAfter: false, message: 'The provider quota or credit balance was exhausted.' }),
