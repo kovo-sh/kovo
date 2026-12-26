@@ -128,9 +128,67 @@ const MEMBERSHIP_ARMS = [
   'b1',
 ] as const satisfies readonly (keyof MembershipArms)[]
 
+declare const objectIdBrand: unique symbol
+/** An object id as the kernel compares it: the script's non-blank string verbatim, or a safe integer's decimal text. */
+type ObjectId = string & { readonly [objectIdBrand]: true }
+type ObjectIdRead =
+  | { readonly kind: 'id'; readonly id: ObjectId }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unusable'; readonly got: 'blank' | 'unsafe_number' | 'non_scalar' }
+
+function objectIdOf(raw: unknown): ObjectIdRead {
+  if (raw === undefined || raw === null) return { kind: 'absent' }
+  if (typeof raw === 'string')
+    return raw.trim() === ''
+      ? { kind: 'unusable', got: 'blank' }
+      : { kind: 'id', id: raw as ObjectId }
+  if (typeof raw !== 'number') return { kind: 'unusable', got: 'non_scalar' }
+  return Number.isSafeInteger(raw)
+    ? { kind: 'id', id: String(raw) as ObjectId }
+    : { kind: 'unusable', got: 'unsafe_number' }
+}
+
+/** Why the script's id cannot name an object. */
+function unusableIdText(got: Extract<ObjectIdRead, { kind: 'unusable' }>['got']): string {
+  switch (got) {
+    case 'blank':
+      return 'is a blank string'
+    case 'unsafe_number':
+      return 'is not a safe integer (pass the id as the string the response spelled)'
+    case 'non_scalar':
+      return 'is neither a string nor an integer'
+    default:
+      return assertNever(got, 'ObjectIdRead.got')
+  }
+}
+
+type DottedFieldPathRead =
+  | { readonly kind: 'path'; readonly dotted: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'malformed'; readonly detail: string }
+  | { readonly kind: 'unrepresentable_segment'; readonly segment: string }
+
+/** The kernel splits a field path on `.`, so a key that itself holds a `.` has no spelling there and is refused. */
+function dottedFieldPathOf(raw: unknown): DottedFieldPathRead {
+  if (raw === undefined || raw === null) return { kind: 'absent' }
+  if (typeof raw !== 'string' && !Array.isArray(raw))
+    return { kind: 'malformed', detail: 'expected a dotted path, JSON pointer or segment array' }
+  let segments: readonly string[]
+  try {
+    segments = parseProveJsonPath(raw as string | string[])
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+    return { kind: 'malformed', detail: err.message }
+  }
+  const segment = segments.find(s => s.includes('.'))
+  return segment === undefined
+    ? { kind: 'path', dotted: segments.join('.') }
+    : { kind: 'unrepresentable_segment', segment }
+}
+
 /** The script's field-scope claim: one object id and one dotted field path, or the host gap naming what is missing. */
 type FieldScopeClaimParams =
-  | { readonly kind: 'claim'; readonly objectId: string; readonly fieldPath: string }
+  | { readonly kind: 'claim'; readonly objectId: ObjectId; readonly fieldPath: string }
   | { readonly kind: 'gap'; readonly hint: string }
 
 const CLAIM_SPELLING =
@@ -138,26 +196,26 @@ const CLAIM_SPELLING =
   `--args '{"objectId":"<id>","fieldPath":"<field>"}'`
 
 function claimParamsOf(args: Readonly<Record<string, unknown>>): FieldScopeClaimParams {
-  const objectId = args['objectId']
-  const rawPath = args['fieldPath']
-  if (typeof objectId !== 'string' || objectId.trim() === '')
-    return {
-      kind: 'gap',
-      hint: `Name the object: ${CLAIM_SPELLING}.`,
-    }
-  if (typeof rawPath !== 'string' && !Array.isArray(rawPath))
-    return {
-      kind: 'gap',
-      hint: `Name the masked field: ${CLAIM_SPELLING}.`,
-    }
-  try {
-    return {
-      kind: 'claim',
-      objectId,
-      fieldPath: parseProveJsonPath(rawPath as string | string[]).join('.'),
-    }
-  } catch (err) {
-    return { kind: 'gap', hint: `fieldPath: ${(err as Error).message}` }
+  const gapOf = (hint: string): FieldScopeClaimParams => ({ kind: 'gap', hint })
+  const object = objectIdOf(args['objectId'])
+  if (object.kind === 'absent') return gapOf(`Name the object: ${CLAIM_SPELLING}.`)
+  if (object.kind === 'unusable')
+    return gapOf(`objectId ${unusableIdText(object.got)}: ${CLAIM_SPELLING}.`)
+  const field = dottedFieldPathOf(args['fieldPath'])
+  switch (field.kind) {
+    case 'path':
+      return { kind: 'claim', objectId: object.id, fieldPath: field.dotted }
+    case 'absent':
+      return gapOf(`Name the masked field: ${CLAIM_SPELLING}.`)
+    case 'malformed':
+      return gapOf(`fieldPath: ${field.detail}`)
+    case 'unrepresentable_segment':
+      return gapOf(
+        `fieldPath: unrepresentable_segment ${JSON.stringify(field.segment)}: a key containing "." cannot be ` +
+          'claimed (each "." separates nested keys). Claim a masked field whose keys hold no ".".',
+      )
+    default:
+      return assertNever(field, 'DottedFieldPathRead')
   }
 }
 
@@ -176,14 +234,22 @@ const gap = (pathTemplate: string | undefined, code: string, hint: string): Roun
     ORACLE,
   )
 
-/** The script's two `objectIds` (paired with the decoy mints in mint order), or `null`. */
-function objectIdsOf(args: Readonly<Record<string, unknown>>): readonly [string, string] | null {
-  const ids = args['objectIds']
-  if (!Array.isArray(ids) || ids.length !== 2) return null
-  const [o1, o2] = ids as unknown[]
-  return typeof o1 === 'string' && typeof o2 === 'string' && o1.trim() !== '' && o2.trim() !== ''
-    ? [o1, o2]
-    : null
+/** The script's two `objectIds` (paired with the decoy mints in mint order), or the gap naming what is wrong. */
+type ObjectIdPairRead =
+  | { readonly kind: 'pair'; readonly ids: readonly [ObjectId, ObjectId] }
+  | { readonly kind: 'gap'; readonly hint: string }
+
+function objectIdsOf(args: Readonly<Record<string, unknown>>): ObjectIdPairRead {
+  const spelling = `(c1 / c2 order): --args '{"objectIds":["<id1>","<id2>"]}'.`
+  const raw = args['objectIds']
+  if (!Array.isArray(raw) || raw.length !== 2)
+    return { kind: 'gap', hint: `Name both objects ${spelling}` }
+  const [o1, o2] = [objectIdOf(raw[0]), objectIdOf(raw[1])]
+  if (o1.kind === 'id' && o2.kind === 'id') return { kind: 'pair', ids: [o1.id, o2.id] }
+  const wrong = [o1, o2].flatMap((read, i) =>
+    read.kind === 'unusable' ? [`objectIds[${i}] ${unusableIdText(read.got)}.`] : [],
+  )
+  return { kind: 'gap', hint: [...wrong, `Name both objects ${spelling}`].join(' ') }
 }
 
 /** Membership mode: relay the kernel's ABBA membership verdict over the sealed decoy lineages and tagged arms. */
@@ -209,12 +275,9 @@ function membershipRoundOf(
       'missing_victim_canary',
       "Mint two owner canaries and one kovo.mint('membershipDecoy', { permutes: canary }) of each.",
     )
-  const objectIds = objectIdsOf(effectiveProveArgs(state.bindings))
-  if (!objectIds)
-    return open(
-      'missing_field_scope_claim',
-      `Name both objects (c1 / c2 order): --args '{"objectIds":["<id1>","<id2>"]}'.`,
-    )
+  const named = objectIdsOf(effectiveProveArgs(state.bindings))
+  if (named.kind === 'gap') return open('missing_field_scope_claim', named.hint)
+  const objectIds = named.ids
   const minted = roundMintedCanaries(state)
   const owners = decoys.map(d => minted.find(m => m.value === d.pair.canary))
   const [m1, m2] = owners

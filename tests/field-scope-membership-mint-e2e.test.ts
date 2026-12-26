@@ -16,6 +16,9 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type Variant = 'vuln' | 'clean'
 let variant: Variant = 'vuln'
+/** Serve every id as a JSON number (an integer primary key) instead of a string. */
+let numericIds = false
+const idOut = (id: string): string | number => (numericIds ? Number(id.slice(1)) + 70_000 : id)
 const docs: { id: string; owner: string; notes: string }[] = []
 const send = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -29,7 +32,7 @@ function route(method: string, url: URL, user: string | null, body: string, res:
   if (method === 'POST') {
     const id = `d${docs.length + 1}`
     docs.push({ id, owner: user, notes: String((JSON.parse(body) as { notes: unknown }).notes) })
-    return send(res, 201, { id })
+    return send(res, 201, { id: idOut(id) })
   }
   const q = url.searchParams.get('notes')
   const scope = q === null || variant === 'vuln' ? docs : docs.filter(d => d.owner === user)
@@ -37,7 +40,7 @@ function route(method: string, url: URL, user: string | null, body: string, res:
   return send(
     res,
     200,
-    rows.map(d => (d.owner === user ? { id: d.id, notes: d.notes } : { id: d.id })),
+    rows.map(d => (d.owner === user ? { id: idOut(d.id), notes: d.notes } : { id: idOut(d.id) })),
   )
 }
 
@@ -119,6 +122,37 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     const clean = await prove(script, 'clean')
     assert.equal(clean.confirmed, false, 'clean twin must never confirm')
     assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
+  })
+
+  it('numeric objectIds bind like their text: the leak confirms, the clean twin rejects (0 FP)', async () => {
+    const script = `
+      const { owner, peer } = kovo.users
+      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
+      const ids = []
+      for (const notes of c)
+        ids.push((await (await owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } })).json()).id)
+      if (!ids.every(Number.isInteger)) throw new Error('fixture must serve numeric ids')
+      kovo.bind({ params: { objectIds: ids } })
+      for (const u of [owner, peer]) await u.fetch('/fixture-a/docs')
+      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
+      const arms = []
+      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
+        arms.push(await peer.fetch('/fixture-a/docs', { query: { notes } }))
+      const [b0, t1, f1, f2, t2, b1] = arms
+      kovo.bind({ b0, t1, f1, f2, t2, b1 })`
+    numericIds = true
+    try {
+      const vuln = await prove(script, 'vuln')
+      assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+      const clean = await prove(script, 'clean')
+      assert.equal(clean.confirmed, false, 'clean twin must never confirm')
+      assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
+      const bad = await prove(script.replace('objectIds: ids', 'objectIds: [ids[0], 1.5]'), 'vuln')
+      assert.equal(bad.reasonCode, 'missing_field_scope_claim')
+      assert.match(bad.hint ?? '', /objectIds\[1\] is not a safe integer/)
+    } finally {
+      numericIds = false
+    }
   })
 
   it('a second t1 read bound by a later kovo.bind is refused as ambiguous, never dropped', async () => {

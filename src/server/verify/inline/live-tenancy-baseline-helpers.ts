@@ -87,27 +87,41 @@ export const MAX_BASELINE_ID_SCAN = 4096
 // kovo-cap: physical:BASELINE_WALK_OOM_GUARD
 export const MAX_JSON_WALK_NODES = 50_000
 
+/** How a {@link walkJsonBfs} ended: only `complete` proves a value absent; `clipped` names the ceiling that hid nodes. */
+export type JsonWalkOutcome =
+  | { readonly kind: 'complete'; readonly visited: number }
+  | { readonly kind: 'stopped_by_visitor'; readonly visited: number }
+  | { readonly kind: 'clipped'; readonly by: 'depth' | 'nodes'; readonly visited: number }
+
 /**
  * Visited-set BFS over a parsed JSON value: every object/array node is visited at most once (cycle-safe even for
  * host-built object graphs), depth-bounded, and governed by an OOM node budget instead of a flat iteration cap.
- * `visit` returns `true` to stop early. Returns how many nodes were visited and whether the node budget ran out.
+ * `visit` returns `true` to stop early. The outcome is `clipped: 'depth'` only when a node at the depth ceiling holds an
+ * object / array no visit reaches: a document whose deepest nodes hold only scalars is `complete`.
  */
-export function walkJsonBfs(root: unknown, visit: (node: object, depth: number) => boolean | void, opts: { readonly maxDepth?: number; readonly maxNodes?: number } = {}): { visited: number; exhausted: boolean } {
+export function walkJsonBfs(
+  root: unknown, visit: (node: object, depth: number) => boolean | void,
+  opts: { readonly maxDepth?: number; readonly maxNodes?: number } = {},
+): JsonWalkOutcome {
   const maxDepth = opts.maxDepth ?? 8, maxNodes = opts.maxNodes ?? MAX_JSON_WALK_NODES
-  if (!root || typeof root !== 'object') return { visited: 0, exhausted: false }
+  if (!root || typeof root !== 'object') return { kind: 'complete', visited: 0 }
   const seen = new WeakSet<object>(), queue: Array<[object, number]> = [[root, 0]]
   seen.add(root)
-  let visited = 0
+  let visited = 0, depthClipped = false
   for (let head = 0; head < queue.length; head += 1) {
-    if (visited >= maxNodes) return { visited, exhausted: true }
+    if (visited >= maxNodes) return { kind: 'clipped', by: 'nodes', visited }
     const [node, depth] = queue[head]!
     visited += 1
-    if (visit(node, depth) === true) return { visited, exhausted: false }
-    if (depth >= maxDepth) continue
+    if (visit(node, depth) === true) return { kind: 'stopped_by_visitor', visited }
     const children = Array.isArray(node) ? node : Object.values(node as Record<string, unknown>)
+    if (depth >= maxDepth) {
+      // BFS queued every node within the ceiling before this one, so an unseen child here is never visited.
+      depthClipped ||= children.some(child => child && typeof child === 'object' && !seen.has(child))
+      continue
+    }
     for (const child of children) if (child && typeof child === 'object' && !seen.has(child)) { seen.add(child); queue.push([child, depth + 1]) }
   }
-  return { visited, exhausted: false }
+  return depthClipped ? { kind: 'clipped', by: 'depth', visited } : { kind: 'complete', visited }
 }
 
 /**
@@ -385,7 +399,7 @@ function admitsNumericArgCollection(
       if ((typeof v === 'number' || typeof v === 'string') && nums.has(String(v).trim())) echoed = true
     return echoed
   }, { maxDepth: Number.POSITIVE_INFINITY })
-  return hasArray && !echoed && !walked.exhausted
+  return hasArray && !echoed && walked.kind === 'complete'
 }
 const BAD_PCT_RE = /%(?![0-9a-fA-F]{2})/
 

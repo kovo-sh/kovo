@@ -107,7 +107,7 @@ function tokenCarriersOf(ex: RecordedProveExchange): string[] {
         }
       }
     })
-    if (walk.exhausted) out.push('…walk_exhausted')
+    if (walk.kind === 'clipped') out.push('…walk_clipped')
   } else if (typeof ex.requestBody === 'string') {
     const shape = tokenShapeOf(ex.requestBody.trim())
     if (shape) out.push(`body=${shape}`)

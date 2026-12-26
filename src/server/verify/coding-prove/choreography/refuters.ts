@@ -38,7 +38,7 @@ import {
   isHttp2xx,
   pathSegmentsOf,
   requestStringLeaves,
-  requestTargetsOf,
+  requestTargetsReading,
   decodedRequestOf,
 } from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
@@ -356,7 +356,9 @@ function sourceItemPathOf(
   if (/[?#]/.test(owner.pathAndQuery)) return null
   const ownerPath = owner.pathAndQuery.replace(/\/+$/, '')
   const ownerSegs = new Set(pathSegmentsOf(ownerPath))
-  const addressed = new Set(requestTargetsOf(probe))
+  // A clipped probe body still names every id the walk saw: dropping them would drop this refuter.
+  const sent = requestTargetsReading(probe)
+  const addressed = new Set(sent.kind === 'complete' ? sent.targets : sent.seen)
   if (owner.method.toUpperCase() !== 'POST') {
     const last = pathSegmentsOf(ownerPath).at(-1) ?? ''
     return ownerPath.length > 1 && addressed.has(last) ? ownerPath : null

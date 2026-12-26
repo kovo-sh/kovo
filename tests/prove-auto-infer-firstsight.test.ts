@@ -202,6 +202,21 @@ describe('firstSight auto-binding (pure)', () => {
     assert.deepEqual(infer([multiSlot, probeOf()]), { status: 'ambiguous', reason: 'multi_slot' })
   })
 
+  it('a probe body nested past the walk ceiling may name a second candidate: nothing binds', () => {
+    const probeWith = (depth: number) => {
+      let requestJson: object = { note: 'x' }
+      for (let i = 0; i < depth; i += 1) requestJson = { d: requestJson }
+      const body = JSON.stringify(requestJson)
+      const over = { method: 'POST', requestJson, requestBody: body, rawRequestBody: body }
+      return { ...probeOf(), ...over }
+    }
+    assert.equal(infer([ownerCreate(), probeWith(8)]).status, 'bound')
+    assert.deepEqual(infer([ownerCreate(), probeWith(9)]), {
+      status: 'none',
+      reason: 'unreadable_plane',
+    })
+  })
+
   it('A1: two distinct owner-minted ids on one probe collide (no unique match)', () => {
     const second = ex({
       exchangeId: 'create2',

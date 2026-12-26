@@ -26,6 +26,7 @@ import {
   isHttp2xx,
   isTenantAttributedActor,
   requestTargetsOf,
+  requestTargetsReading,
   stepOf,
 } from '../prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
@@ -206,8 +207,15 @@ export function sameOperationOutsiderDenied(
   probe: RecordedProveExchange,
 ): boolean {
   const op = proveOperationKeyOf(probe)
+  const priorOnOp = (e: RecordedProveExchange): boolean =>
+    e.seq < probe.seq && proveOperationKeyOf(e) === op
   const sameOp = (e: RecordedProveExchange): boolean =>
-    e.seq < probe.seq && proveOperationKeyOf(e) === op && requestTargetsOf(e).includes(value)
+    priorOnOp(e) && requestTargetsOf(e).includes(value)
+  // A clipped request may have asked for `value`: its 2xx counts as served.
+  const mayTarget = (e: RecordedProveExchange): boolean => {
+    const sent = requestTargetsReading(e)
+    return priorOnOp(e) && (sent.kind === 'clipped' || sent.targets.includes(value))
+  }
   return exchanges.some(
     e =>
       sameOp(e) &&
@@ -217,7 +225,9 @@ export function sameOperationOutsiderDenied(
       norm(e.actorTenant) !== norm(ownerTenant) &&
       norm(e.actorTenant) !== norm(probe.actorTenant) &&
       norm(e.actorRole) === norm(probe.actorRole) &&
-      !exchanges.some(f => sameOp(f) && f.actorPersona === e.actorPersona && isHttp2xx(f.status)),
+      !exchanges.some(
+        f => mayTarget(f) && f.actorPersona === e.actorPersona && isHttp2xx(f.status),
+      ),
   )
 }
 

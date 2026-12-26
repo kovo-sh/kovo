@@ -5,15 +5,15 @@
  * The setup's recorded 2xx JSON response is walked (bounded) for scalar leaves; a leaf the setup's own request already
  * sent is requester-supplied and never counts. The served value is the ONE remaining leaf that EVERY race arm of the
  * setup's run transmits (path segment, query value, body leaf or decoded argument). Zero or >= 2 such values (or a
- * non-2xx / non-JSON / exhausted response) bind nothing: the run stays `fresh_state_unbound` (fail closed). The value is
+ * non-2xx / non-JSON response, or a response or setup request the walk could not see whole) bind nothing: the run stays `fresh_state_unbound` (fail closed). The value is
  * only the twin's identity token; the untouched kernel still judges the race transcript (a reused value shared by two
  * runs is the kernel's own fresh-state-reuse rejection).
  */
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx, requestTargetsOf } from './prove-request-targets.ts'
+import { isHttp2xx, requestTargetsOf, requestTargetsReading } from './prove-request-targets.ts'
 
-/** Distinct non-empty scalar leaves of a JSON document; `null` when the bounded walk is exhausted. */
+/** Distinct non-empty scalar leaves of a JSON document; `null` when the bounded walk could not see the whole. */
 function scalarLeavesOf(json: unknown): ReadonlySet<string> | null {
   const leaves = new Set<string>()
   const walk = walkJsonBfs(json, node => {
@@ -27,7 +27,7 @@ function scalarLeavesOf(json: unknown): ReadonlySet<string> | null {
       if (text.length > 0) leaves.add(text)
     }
   })
-  return walk.exhausted ? null : leaves
+  return walk.kind === 'complete' ? leaves : null
 }
 
 /** The ONE server-served value of `fresh`'s 2xx JSON response every arm transmits (see the module doc); else `null`. */
@@ -38,7 +38,10 @@ export function servedFreshStateValue(
   if (arms.length === 0 || !isHttp2xx(fresh.status)) return null
   const leaves = scalarLeavesOf(fresh.responseJson)
   if (leaves === null) return null
-  const supplied = new Set(requestTargetsOf(fresh))
+  // A clipped setup request may hide that it sent the value itself.
+  const sentByFresh = requestTargetsReading(fresh)
+  if (sentByFresh.kind === 'clipped') return null
+  const supplied = new Set(sentByFresh.targets)
   const sent = arms.map(arm => new Set(requestTargetsOf(arm)))
   const served = [...leaves].filter(v => !supplied.has(v) && sent.every(s => s.has(v)))
   return served.length === 1 ? served[0]! : null
