@@ -353,7 +353,8 @@ function effectInputOf(
 function judgedEffect(exchanges: readonly RawFactExchangeInput[], shape: EffectShape = {}): Judged {
   const input = effectInputOf(exchanges, shape)
   const outcome = settleAuthzEffect(input)
-  const captured = captureAuthzEffectSnapshot(input, outcome, { exchanges, opId: 'op_aks_w2d2' })
+  const meta = { exchanges, priorRunGrants: [], opId: 'op_aks_w2d2' }
+  const captured = captureAuthzEffectSnapshot(input, outcome, meta)
   return { outcome, captured }
 }
 
@@ -409,7 +410,8 @@ function judgedRbac(hops: readonly Hop[], claimOf: (r: Refs) => WireRbacClaim): 
     claim: claimOf(r),
   }
   const outcome = settleWireRbac(input)
-  return { outcome, captured: captureWireRbacSnapshot(input, outcome, { exchanges }) }
+  const captured = captureWireRbacSnapshot(input, outcome, { exchanges, priorRunGrants: [] })
+  return { outcome, captured }
 }
 
 // ---- persistence ----
@@ -589,6 +591,8 @@ describe('fail closed: a forged capsule never reads', () => {
   type Json = Record<string, any>
   const jsonOf = (j: Judged): Json =>
     JSON.parse(JSON.stringify(sanitizeKernelInputSnapshot(j.captured))) as Json
+  /** The round's last fact, claimed to have run outside it. */
+  const relabel = (v: Json) => v.claims.priorRunGrants.push(v.facts.at(-1).exchangeId)
   const FORGERIES: readonly (readonly [string, Judged, (v: Json) => void])[] = [
     ['a fork that served an earlier round', refused, v => (v.authzCore.universe.heapEpoch = 1)],
     ['a live session custody', refused, v => (v.authzCore.universe.sessionCustody = 'live_jar')],
@@ -600,6 +604,9 @@ describe('fail closed: a forged capsule never reads', () => {
     ['a repeated ledger id', refused, v => v.authzCore.ledger.push(v.authzCore.ledger[0])],
     ['a ledger row no fact records', refused, v => v.facts.pop()],
     ['a fact the ledger hides', refused, v => v.authzCore.ledger.pop()],
+    ['a round fact relabelled as an earlier one', refused, v => relabel(v)],
+    ['an earlier exchange no fact records', refused, v => v.claims.priorRunGrants.push('ghost')],
+    ['an earlier exchange cited by the core', refused, v => (relabel(v), v.authzCore.ledger.pop())],
     ['the other family as oracle', refused, v => (v.oracle = 'wire_rbac')],
     ['the other family as input', rbacRefused, v => (v.oracle = 'authz_effect')],
     ['a legacy oracle over a core input', refused, v => (v.oracle = 'tenancy_canary')],
@@ -643,7 +650,7 @@ describe('fail closed: a forged capsule never reads', () => {
     const input = effectInputOf(exchanges, {})
     const outcome = settleAuthzEffect(input)
     const capture = (raw: readonly RawFactExchangeInput[]) => () =>
-      captureAuthzEffectSnapshot(input, outcome, { exchanges: raw })
+      captureAuthzEffectSnapshot(input, outcome, { exchanges: raw, priorRunGrants: [] })
     assert.doesNotThrow(capture(exchanges))
     assert.throws(capture(exchanges.slice(1)), TypeError)
     assert.throws(capture(exchanges.map(x => ({ ...x, isMasked: true }))), TypeError)

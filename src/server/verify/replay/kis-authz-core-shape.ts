@@ -7,7 +7,7 @@
  * kernel fails to compile here until all three carry it.
  *
  * Fail closed ({@link authzCoreParses}): an unknown tag, a fork that served an earlier round, a live session custody, a
- * repeated ledger id, a ledger that is not exactly the recorded facts, or a citation outside them refuses the capsule
+ * repeated ledger id, a ledger that is not exactly the round's facts, or a citation outside them refuses the capsule
  * whole. Pure, zero I/O.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -167,7 +167,7 @@ export interface KisAuthzSighting {
 export const KIS_AUTHZ_CORE_VERSION = 1 as const
 interface Recorded {
   readonly version: typeof KIS_AUTHZ_CORE_VERSION
-  /** Exactly the capsule's facts, in host order. */
+  /** Exactly the round's facts (never a `claims.priorRunGrants` one: no core judged it), in host order. */
   readonly ledger: readonly KisAuthzSighting[]
 }
 /** The persisted kernel input of one AuthZ core (`oracle` = its `family`). */
@@ -651,18 +651,24 @@ const isCore = (v: unknown, family: Family): v is KisAuthzCoreCapsule =>
 
 /**
  * Parse gate of a capsule's `authzCore`: an AuthZ core oracle carries exactly its own family's well-formed input, and no
- * other oracle carries one. The ledger is exactly the facts, each once, and every citation names one of them.
+ * other oracle carries one. The ledger is exactly the round's facts, each once, and every citation names one of them. The
+ * run's earlier exchanges (`claims.priorRunGrants`) ride beside the round, and only there: no citation may name one.
  */
 export function authzCoreParses(v: Readonly<Record<string, unknown>>): boolean {
-  const { authzCore: c, facts } = v
+  const { authzCore: c, claims, facts } = v
   const family = closedTagOf(FAMILIES, v.oracle)
   if (c === undefined) return family === 'unrecognized'
   if (family === 'unrecognized' || !isCore(c, family)) return false
-  if (!Array.isArray(facts) || !facts.every(f => isRec(f) && typeof f.seq === 'number'))
-    return false
+  if (!Array.isArray(facts) || !facts.every(isRec) || !isRec(claims)) return false
+  const { priorRunGrants = [] } = claims
+  if (!isStrList(priorRunGrants)) return false
+  const prior = new Set<unknown>(priorRunGrants)
   const recorded = new Set<unknown>(facts.map(f => f.exchangeId))
+  const round = facts.filter(f => !prior.has(f.exchangeId))
+  if (!round.every(f => typeof f.seq === 'number')) return false
   const listed = new Set<unknown>(c.ledger.map(x => x.exchangeId))
   if (recorded.size !== facts.length || listed.size !== c.ledger.length) return false
-  if (listed.size !== recorded.size || ![...listed].every(id => recorded.has(id))) return false
+  if (round.length + prior.size !== recorded.size) return false
+  if (listed.size !== round.length || !round.every(f => listed.has(f.exchangeId))) return false
   return citedIdsOf(c).every(id => listed.has(id))
 }

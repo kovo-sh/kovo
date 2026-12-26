@@ -67,6 +67,7 @@ import { roundRoleWitnessesOf, type RoundForkLedger } from '../../prove-fork-rou
 import {
   credentialFingerprintOf,
   personaInfoOf,
+  priorRunGrantsOf,
   type ProveHostCore,
   type ProveKernelSnapshotPort,
 } from '../../prove-host-core.ts'
@@ -167,7 +168,8 @@ export const choreography: JudgedChoreography = {
     await reconfirmRefusal(core, state)
     const pass = openJudgeBuffer(core)
     const standing = await settleTenantWideRbac(pass, core, state, input)
-    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing)
+    const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
+    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun)
   },
 }
 

@@ -183,7 +183,8 @@ export const choreography: JudgedChoreography = {
     const policy = { kind: 'enabled', usedPlaintexts } as const
     const pass = openJudgeBuffer(core)
     const standing = await settleTenancy(pass, core, state, input, policy)
-    return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing)
+    const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
+    return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing, priorRun)
   },
 }
 

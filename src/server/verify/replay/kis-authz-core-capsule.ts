@@ -95,6 +95,12 @@ function factOf(e: RawFactExchangeInput): KisFact {
   }
 }
 
+/**
+ * An earlier exchange of the run beside the round. Its host span is on the run-wide axis and the round's facts keep the
+ * round ticks the core judged, so the two never compare: unstamped, it is never read as provably after the probe.
+ */
+const besideRound = ({ sentOrder: _sent, doneOrder: _done, ...fact }: KisFact): KisFact => fact
+
 /** The exact inverse of {@link factOf}. */
 const rawOf = (f: KisFact, seq: number): RawFactExchangeInput => ({
   exchangeId: f.exchangeId,
@@ -121,9 +127,15 @@ const rawOf = (f: KisFact, seq: number): RawFactExchangeInput => ({
 
 // ---- capture ----
 
-/** The capture metadata, plus the raw exchanges the round's view was sealed over. */
+/** The capture metadata, plus the exchanges the capsule records. */
 export interface KisAuthzCaptureMeta extends KisCaptureMeta {
+  /** The raw exchanges the round's view was sealed over. */
   readonly exchanges: readonly RawFactExchangeInput[]
+  /**
+   * The run's exchanges outside the round. No core judges them, but a grant among them may explain the access, so the
+   * capsule carries them for the state-pollution scan like every tenancy capsule does.
+   */
+  readonly priorRunGrants: readonly KisFact[]
 }
 
 const sightingOf = ({ ref, principal, request }: SightingExchange, id: To<Ref, string>) => {
@@ -197,10 +209,11 @@ function captureCore(
     version: KIS_AUTHZ_CORE_VERSION,
     ledger: ledger.map(x => sightingOf(x, id)),
   }
-  const facts = meta.exchanges.map(factOf)
-  const byId = new Map(facts.map(f => [f.exchangeId, f]))
+  const round = meta.exchanges.map(factOf)
+  const prior = meta.priorRunGrants.map(besideRound)
+  const byId = new Map(round.map(f => [f.exchangeId, f]))
   const personas = new Map<string, KisPersona>()
-  for (const { actorPersona: handle, actorTenant, actorRole } of facts)
+  for (const { actorPersona: handle, actorTenant, actorRole } of [...prior, ...round])
     if (handle) personas.set(handle, { handle, tenantRef: actorTenant, role: actorRole ?? null })
   for (const p of meta.personas ?? []) personas.set(p.handle, p)
   const canaries = coreMintsOf(authzCore).map(({ value, purpose, sentBy }): KisCanary => {
@@ -223,9 +236,12 @@ function captureCore(
     outcome: verdict.confirmed ? 'confirmed' : 'rejected',
     reasonCode: verdict.reasonCode,
     failedStage: meta.failedStage ?? null,
-    facts,
+    facts: [...round, ...prior],
     personas: [...personas.values()],
-    claims: claimsOf(authzCore),
+    claims: {
+      ...claimsOf(authzCore),
+      priorRunGrants: prior.map(f => f.exchangeId),
+    },
     canaries,
     policyPremise: null,
     verdict,
@@ -301,11 +317,15 @@ function resealed(s: KernelInputSnapshotV1): {
 } | null {
   const core = authzCoreOf(s)
   if (core === undefined || !authzCoreParses({ ...s })) return null
-  const exchanges = s.facts.flatMap(f => (f.seq === null ? [] : [rawOf(f, f.seq)]))
+  // The core judged the round alone: the run's earlier exchanges beside it never enter its view.
+  const judged = new Set(core.ledger.map(x => x.exchangeId))
+  const exchanges = s.facts.flatMap(f =>
+    f.seq === null || !judged.has(f.exchangeId) ? [] : [rawOf(f, f.seq)],
+  )
   const sealed = sealLedger(exchanges)
   if (sealed === null) return null
   const { p, arms } = sealed
-  // The gate proved every cited id is a recorded fact, and `sealLedger` seals every fact or none.
+  // The gate proved every cited id is a recorded fact, and `sealLedger` seals every round fact or none.
   const ref = (id: string): Ref => arms.get(id)!.ref
   const ledger = core.ledger.map(({ exchangeId, principal, request }): SightingExchange => {
     const { headers: h } = request
