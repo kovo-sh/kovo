@@ -684,15 +684,14 @@ export async function runExploreRound(
       },
     )
   return {
-    ok: error === undefined,
-    exitCode: error === undefined ? 0 : 1,
-    ...(value !== undefined ? { returnValue: value } : {}),
+    ...(error
+      ? { ok: false, exitCode: 1, error }
+      : { ok: true, exitCode: 0, ...(value !== undefined ? { returnValue: value } : {}) }),
     consoleLines: round.consoleSnapshot(),
     notes: [...round.notes.values()].map(n => ({ ...n })),
     exchanges,
     browserExchanges,
     autoSettle: NO_AUTO_SETTLE, // the host replaces it with the opened round's `kovo.diff` reading
-    ...(error ? { error } : {}),
     ...(roundHar ? { roundHar } : {}),
     ...(logs.kind === 'bound' ? { targetLogs: 'bound' as const } : {}),
     ...(round.cleanupWarnings.length > 0 ? { cleanupWarnings: [...round.cleanupWarnings] } : {}),
