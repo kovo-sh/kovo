@@ -22,7 +22,8 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { foldedId } from '../causal/db-row-diff-parties.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph } from '../fact-graph/types.ts'
-import { dbPlantedObjectHandle, objectBindingKey } from './entity-handle.ts'
+import { dbPlantedObjectHandle, foldIdentityText, objectBindingKey } from './entity-handle.ts'
+import type { PrincipalCustodyKey } from './first-sight.ts'
 import { ownerRecordHolds } from './object-binding-id-plane.ts'
 import {
   perTenantCollision,
@@ -33,6 +34,13 @@ import type { ColumnName } from './object-binding-types.ts'
 import type { VictimClaimShape, VictimNodeCase } from './tenancy-graph-binding.ts'
 import { factIdsByHostId, sealedRun, type TranscriptSealPort } from './tenancy-sealed-run.ts'
 import type { TenancyCanaryInput } from './tenancy-types.ts'
+
+/**
+ * The kernel principal (`factPrincipalKey`: the folded persona handle) a sealed holder names. The host seals a holder as
+ * its persona key, `<persona id> NUL <folded tenant>`; persona ids are unique in a run, so the id alone names it.
+ */
+const holderPrincipal = (holder: PrincipalCustodyKey): PrincipalCustodyKey | null =>
+  foldIdentityText(holder.split('\u0000', 1)[0])
 
 /**
  * The host-planted row's primary key the claim's sealed custody credits, exactly as the probe spells it (`null`: any
@@ -52,7 +60,8 @@ export function dbPlantedCreditedId(
   )
   const [custody] = custodies
   if (custody === undefined || custodies.length !== 1) return null
-  const { row, holders } = custody
+  const { row } = custody
+  const holders = custody.holders.map(holderPrincipal)
   const folded = foldedId(row.pk)
   if (row.ownerFkWalk !== 'owned' || folded === '') return null
   if (row.fkParents.some(e => foldedId(e.parentPk) === folded)) return null
