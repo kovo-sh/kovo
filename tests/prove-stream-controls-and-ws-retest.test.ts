@@ -19,7 +19,7 @@ import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
 } from '../src/server/boundary/transport/broker-ws.ts'
-import type { GraphqlWsConversationOutcome } from '../src/server/boundary/transport/ws-broker.ts'
+import type { GraphqlWsEnd } from '../src/server/boundary/transport/ws-broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
@@ -311,23 +311,24 @@ describe('a failed anonymous replay is typed and retried', () => {
 })
 
 describe('a conversation that never settled owns no canary', () => {
-  const summary = (outcome: GraphqlWsConversationOutcome) => ({
+  const summary = (end: GraphqlWsEnd) => ({
     dialect: 'graphql-ws' as const,
-    outcome,
-    acked: outcome !== 'ack_missing',
+    end,
+    acked: end.kind !== 'not_started',
     nextCount: 0,
     truncatedFrames: 0,
     truncatedBytes: 0,
   })
   for (const [name, failure] of [
-    ['ack_missing', { graphqlWs: summary('ack_missing') }],
-    ['error', { graphqlWs: summary('error') }],
+    ['ack_missing', { graphqlWs: summary({ kind: 'not_started', why: 'ack_missing' }) }],
+    ['error', { graphqlWs: summary({ kind: 'server_error' }) }],
+    ['a deadline cut', { graphqlWs: summary({ kind: 'cut', by: 'duration_window' }) }],
     ['a broken raw script', { error: 'socket reset' }],
   ] as const)
     test(`${name}: the retried conversation owns it instead`, async () => {
       const results: Partial<BrokerWebsocketResult>[] = [
         failure,
-        { graphqlWs: summary('completed') },
+        { graphqlWs: summary({ kind: 'server_complete' }) },
       ]
       const h = harness({ result: () => results.shift()! })
       const canary = String(h.mint('victimCanary'))
@@ -344,6 +345,22 @@ describe('a conversation that never settled owns no canary', () => {
       assert.equal(h.state.canaries[0]?.mintedInExchangeId, retried.exchangeId)
       assert.equal(h.state.canaries[0]?.ownerPersona, 'alice')
     })
+})
+
+test('an untilFirstNext conversation the client stopped still owns its canary, cut capture or not', async () => {
+  const end: GraphqlWsEnd = { kind: 'client_stop', after: 'first_next' }
+  const counts = { acked: true, nextCount: 1, truncatedFrames: 0, truncatedBytes: 0 }
+  const h = harness({
+    result: () => ({
+      captureTruncated: true,
+      graphqlWs: { dialect: 'graphql-ws', end, ...counts },
+    }),
+  })
+  const canary = String(h.mint('victimCanary'))
+  const call = { url: '/graphql', messages: [{ note: canary }] }
+  const sent = await runProveWebsocket(h.core, ['alice', call], h.state)
+  assert.equal(h.state.canaries[0]?.mintedInExchangeId, sent.exchangeId)
+  assert.equal(h.counters.get('coding_prove.ws.canary_unattributed.ws_unsettled'), undefined)
 })
 
 describe('a quote-carrying mint stays JSON-escaped in every kovo.ws JSON carrier', () => {
@@ -580,7 +597,11 @@ describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an
     }
   }
 
-  async function retest(closeCode: number | null, positiveControl: RetestPositiveControl) {
+  async function retest(
+    closeCode: number | null,
+    positiveControl: RetestPositiveControl,
+    result: Partial<BrokerWebsocketResult> = {},
+  ) {
     const factLog = new HostFactLog()
     const recording = bindRecordedEvidence(factLog, patchedRows)
     const counters = new Map<string, number>()
@@ -597,9 +618,10 @@ describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an
     })
     const ws: ProveWebsocketPort = {
       kind: 'bound',
-      send: recordingWsSend(factLog, async (_p, req) =>
-        wsResult(req, ['{"type":"idle"}'], closeCode),
-      ),
+      send: recordingWsSend(factLog, async (_p, req) => ({
+        ...wsResult(req, ['{"type":"idle"}'], closeCode),
+        ...result,
+      })),
     }
     const res = await retestProveScript(artifact, {
       ...proveHostTestPorts(recording.evidence),
@@ -626,6 +648,42 @@ describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an
     const { res } = await retest(1000, NONE)
     assert.equal(res.verdict, 'fixed', res.reasonCode)
     assert.match(res.reasonCode, /^kernel_refuted:/)
+  })
+
+  const gql = (end: GraphqlWsEnd): Partial<BrokerWebsocketResult> => ({
+    graphqlWs: {
+      ...{ dialect: 'graphql-ws', end, acked: true, nextCount: 1 },
+      ...{ truncatedFrames: 0, truncatedBytes: 0 },
+    },
+  })
+
+  // The server answers the client's own close (deadline, client stop) with a close frame: never a server end.
+  for (const [end, cut] of [
+    [{ kind: 'client_stop', after: 'first_next' }, 'event_budget'],
+    [{ kind: 'cut', by: 'duration_window' }, 'duration_window'],
+    [{ kind: 'cut', by: 'byte_budget' }, 'byte_budget'],
+  ] as const satisfies readonly (readonly [GraphqlWsEnd, string])[])
+    test(`GraphQL-over-WS ${JSON.stringify(end)} is a ${cut} cut despite close code 1000`, async () => {
+      const { res, counters } = await retest(1000, NONE, gql(end))
+      assert.deepEqual(
+        [res.verdict, res.reasonCode],
+        ['inconclusive', 'retest_stream_horizon_open'],
+      )
+      assert.equal(counters.get(`retest.prove_script.stream_horizon.${cut}`), 1)
+    })
+
+  test('GraphQL-over-WS server ends are fixed: complete, a close frame, an HTTP-refused upgrade', async () => {
+    const refused = gql({ kind: 'not_started', why: 'upgrade_rejected' })
+    for (const [closeCode, result] of [
+      [null, gql({ kind: 'server_complete' })],
+      [4403, gql({ kind: 'socket_closed' })],
+      [null, { ...refused, connected: false, upgradeStatus: 403 }],
+    ] as const) {
+      const { res } = await retest(closeCode, NONE, result)
+      assert.equal(res.verdict, 'fixed', res.reasonCode)
+    }
+    const { res } = await retest(null, NONE, gql({ kind: 'server_error' }))
+    assert.equal(res.verdict, 'inconclusive', 'an error with no server close shows no end')
   })
 
   test('an open stream is fixed only behind the unpatched positive control', async () => {

@@ -456,9 +456,10 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
     } finally {
       deadline.dispose()
     }
-    const gql = res.graphqlWs?.outcome
-    const frameBudget = res.receivedFrames >= B.maxFrames || gql === 'frame_budget_exhausted'
-    const byteBudget = res.totalBytes >= B.maxBytes || gql === 'byte_budget_exhausted'
+    const gqlEnd = res.graphqlWs?.end
+    const gqlCut = gqlEnd?.kind === 'cut' ? gqlEnd.by : null
+    const frameBudget = res.receivedFrames >= B.maxFrames || gqlCut === 'event_budget'
+    const byteBudget = res.totalBytes >= B.maxBytes || gqlCut === 'byte_budget'
     if (frameBudget || byteBudget) {
       // Never-silent envelope accounting (secret-free: counts and budget names only).
       e.host.storage.event(

@@ -1,5 +1,4 @@
-import { buildImpactClassCwes, buildImpactClassLabels } from '../../oracle-spec.ts'
-import { flattenJson } from '../../proof-kernel/reflection.ts'
+import { flattenJson } from '../support/origin-and-body-primitives.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
 import {
   crossTenantReadBindsVictimRecord,
@@ -48,6 +47,14 @@ import {
   headerValue,
   findPersistence,
 } from './oracle-invariants-4.ts'
+import { routeFamily } from '../support/origin-and-body-primitives.ts'
+export {
+  type EvidenceClassLabel,
+  IMPACT_CLASS_CWES,
+  evidenceClassLabel,
+  alignClaimClass,
+} from '../support/evidence-binding.ts'
+export { routeFamily } from '../support/origin-and-body-primitives.ts'
 
 /** Same resource tree: equal route family, or a collection readback above the mutated item. */
 export function relatedRoute(a: ImpactStep, b: ImpactStep): boolean {
@@ -465,42 +472,6 @@ export function assessCsrfImpact(
   }
 }
 
-/** Canonical machine-readable labels for a *verified* impact class. */
-export interface EvidenceClassLabel {
-  vulnClass: string
-  cwe: string
-  category: string
-}
-
-const IMPACT_CLASS_LABELS: Record<string, EvidenceClassLabel> = buildImpactClassLabels()
-
-export const IMPACT_CLASS_CWES: Record<string, number[]> = buildImpactClassCwes()
-
-/** Label for a verified impact class, or null when the class has no single canonical label. */
-export function evidenceClassLabel(
-  impactClass: string | null | undefined,
-): EvidenceClassLabel | null {
-  return impactClass ? (IMPACT_CLASS_LABELS[impactClass] ?? null) : null
-}
-
-/**
- * Align a claim's machine-readable class with the *verified* evidence class. Only applied when the
- * evidence class is specific (mass assignment, csrf, markup, disclosure, business logic) and the
- * declared CWE is outside that class's family: e.g. a `tenant_id` overpost reported as BOLA
- * (CWE-639) is mass assignment (CWE-915). Authorization evidence never relabels a claim.
- */
-export function alignClaimClass(
-  claim: { cwe?: string | null; category?: string | null; vulnClass?: string | null },
-  impactClass: string | null | undefined,
-): EvidenceClassLabel | null {
-  const label = evidenceClassLabel(impactClass)
-  if (!label) return null
-  const family = (impactClass ? IMPACT_CLASS_CWES[impactClass] : undefined) ?? []
-  const declared = /(\d+)/.exec(claim.cwe ?? '')?.[1]
-  if (declared !== undefined && family.includes(Number(declared))) return null
-  return label
-}
-
 /** Host browser-trace sinks that witness client-side script execution (the `assessMarkupImpact` event names). */
 const BROWSER_EXECUTION_SINKS: readonly string[] = ['browser_xss_executed', 'dom_xss_executed']
 
@@ -532,31 +503,4 @@ export function knownOracleEvent(event: string, hostBrowserExecution: boolean): 
     'workflow_skip',
     'secret_disclosed',
   ].includes(event)
-}
-
-// --- Universal boundary control (default-deny) ---
-
-/** Collapse path identifiers so a negative/foreign-id control matches the real resource route. */
-export function routeFamily(pathAndQuery: string | null | undefined): string {
-  if (!pathAndQuery) return ''
-  const path =
-    ((pathAndQuery.split('?')[0] ?? '').split('#')[0] ?? '')
-      .replace(/\/{2,}/g, '/')
-      .replace(/\/+$/, '')
-      .toLowerCase() || '/'
-  return (
-    path
-      .split('/')
-      .map(segment => {
-        // A version segment (`v1`) is id-shaped below yet names the API version, never a resource.
-        if (/^v\d+$/.test(segment)) return segment
-        const idShaped =
-          /(?:^|[-_.])\d|^[0-9a-f]{8,}$|^[a-z]{2,10}_[A-Za-z0-9_-]{4,}$|^[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*$/.test(
-            segment,
-          )
-        if (idShaped && (segment.length >= 4 || /^[a-z]\d{1,3}$/i.test(segment))) return ':id'
-        return segment
-      })
-      .join('/') || '/'
-  )
 }

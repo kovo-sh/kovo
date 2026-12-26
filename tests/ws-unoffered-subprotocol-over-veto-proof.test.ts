@@ -52,9 +52,8 @@ test('a hard-coded subprotocol refuses a bare script actionably; offering it kee
   }
 
   const bare = await connect([])
-  assert.equal(bare.handshake.accepted, false)
-  assert.equal(bare.handshake.subprotocol, null)
-  const refusal = bare.handshake.refusal ?? ''
+  assert.ok(bare.handshake.verdict.kind === 'client_failed_101')
+  const refusal = bare.handshake.verdict.reason
   assert.match(refusal, /subprotocol nobody offered \(12 characters\)/)
   assert.match(refusal, /RFC 6455 §4\.1/)
   assert.match(refusal, /retry with kovo\.ws `protocol` set/)
@@ -62,11 +61,7 @@ test('a hard-coded subprotocol refuses a bare script actionably; offering it kee
   assert.equal(bare.isOpen, false, 'a failed upgrade opens no conversation')
 
   const offered = await connect([HARD_CODED])
-  assert.deepEqual(
-    { accepted: offered.handshake.accepted, subprotocol: offered.handshake.subprotocol },
-    { accepted: true, subprotocol: HARD_CODED },
-  )
-  assert.equal(offered.handshake.refusal, null)
+  assert.deepEqual(offered.handshake.verdict, { kind: 'accepted', subprotocol: HARD_CODED })
   const frame = await offered.nextMessage(2_000)
   assert.equal(frame?.text, '{"tenant":"other"}')
 })

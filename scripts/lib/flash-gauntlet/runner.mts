@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { TIER2_JUDGED_WALL_DEFAULTS } from '../../../src/server/run-safety-budgets.ts'
 import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
 import type { ModelProfileRow } from '../../../src/server/storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../../src/server/storage/repos/model-providers.ts'
@@ -62,8 +63,12 @@ import { type GauntletServer, mintPrincipals, probeDecoy, serveRepoApp } from '.
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export const DEFAULT_CASES_DIR = join(REPO_ROOT, 'scripts', 'lib', 'flash-gauntlet', 'cases')
 export const DEFAULT_KOVO_CLI = join(REPO_ROOT, 'scripts', 'cli.ts')
-/** Grace past the scan's own `--timeout-sec` before the runner SIGTERMs it, then SIGKILLs it. */
-const SCAN_FINALIZE_GRACE_MS = 60_000
+/**
+ * Grace past the scan's own `--timeout-sec` before the runner SIGTERMs it, then SIGKILLs it. The Tier 2 review runs on
+ * its own wall AFTER `--timeout-sec`, so this covers that wall's floor and close grace, plus 60s to write `summary.json`.
+ */
+export const SCAN_FINALIZE_GRACE_MS =
+  TIER2_JUDGED_WALL_DEFAULTS.minMs + TIER2_JUDGED_WALL_DEFAULTS.closeGraceMs + 60_000
 const SCAN_KILL_GRACE_MS = 10_000
 /** Node flags of the `npm run scan` entrypoint (package.json `scripts.scan`). */
 const SCAN_NODE_FLAGS = [

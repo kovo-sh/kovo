@@ -14,10 +14,8 @@ import {
   type HostMintedBooleanPair,
   type SqlBooleanBreakout,
 } from '../../kernel/support/boolean-pair.ts'
-import type {
-  ExpressionConstructFamily,
-  HostMintedBooleanPairChallenge,
-} from '../../proof-receipt.ts'
+import type { ExpressionConstructFamily } from '../../core/receipts/receipt-records.ts'
+import type { HostMintedBooleanPairChallenge } from '../../kernel/support/boolean-parity-core.ts'
 import { ALLOWED_BOOLEAN_STYLES, ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
 import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
@@ -261,6 +259,7 @@ export function mintMathChallenge(
     challenge,
   }
   state.mathChallenges.push(rec)
+  core.onCounter?.('coding_prove.mint.oracle_issued')
   return rec
 }
 
@@ -336,6 +335,7 @@ function mintBooleanPairRecord(
   if (!pair || !challenge) {
     throw new Error('CodingProveHost failed to mint host boolean pair')
   }
+  core.onCounter?.('coding_prove.mint.oracle_issued')
   usedPlaintexts.add(pair.trueValue)
   usedPlaintexts.add(pair.falseValue)
   const baseHandle = mintHandle(pair.baseValue)

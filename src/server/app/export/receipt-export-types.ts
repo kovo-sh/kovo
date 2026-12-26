@@ -8,17 +8,17 @@ import type {
   FindingDisposition,
 } from '../../../findings-view.ts'
 import type { VerifiedReplaySpecSummary } from '../../../replay-spec.ts'
+import type { CompositeReceiptVerification } from '../../core/receipts/receipt-records.ts'
 import type {
   CausalEdgeKind,
   CompositeProofReceipt,
-  CompositeReceiptVerification,
   HopSurface,
   ReplayMode,
-} from '../../composite-receipt.ts'
+} from '../../core/receipts/receipt-schemas.ts'
 import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import type { CompositeRetestClass } from '../../../shared/composite-retest-meta.ts'
 import type { PortableCoverageSummary } from '../../../shared/coverage-summary.ts'
-import type { ProofReceipt } from '../../proof-receipt.ts'
+import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { brokerExchanges } from '../../storage/schema.ts'
 

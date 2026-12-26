@@ -7,7 +7,7 @@
  * verdicts are pure synchronous functions of those immutable observations.
  */
 import type { KernelConfirmedVerdict } from '../../shared/brands.ts'
-import { PROTO_KEYS } from './support/v8-family-evidence.ts'
+import { RESERVED_PROTO_KEYS } from '../core/js/proto-keys.ts'
 
 /** Single-source Tier 1 witness brand (`src/shared/brands.ts`), minted only by `mintKernelConfirmedVerdict` below. */
 export type { KernelConfirmedVerdict } from '../../shared/brands.ts'
@@ -95,7 +95,7 @@ export function createKernelEnv(input: KernelEnvInput = {}): Readonly<KernelEnv>
   }
   const metadata: [string, string][] = []
   for (const key of Object.keys(input.metadata ?? {})) {
-    if (PROTO_KEYS.has(key))
+    if (RESERVED_PROTO_KEYS.has(key))
       throw new TypeError(`KernelEnv: forbidden metadata key "${key}" (fail-closed).`)
     const value = (input.metadata as Record<string, unknown>)[key]
     if (typeof value !== 'string')

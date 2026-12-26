@@ -162,6 +162,8 @@ const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/support/hydrate-2.ts',
   'src/server/kernel/support/hydrate-3.ts',
   'src/server/kernel/support/hydrate-5.ts',
+  // Moved verbatim from `src/server/proof-kernel/publicness.ts` (outside this rule's root); the same debt, not a new reader.
+  'src/server/kernel/support/non-public-wire-stage.ts',
   'src/server/kernel/support/protocol-entry-codec.ts',
   'src/server/kernel/support/stale-privilege-guard.ts',
   'src/server/kernel/support/transcript-host-view.ts',

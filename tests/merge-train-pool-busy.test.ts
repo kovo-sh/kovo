@@ -110,7 +110,7 @@ async function train(t: TestContext, s: Scenario) {
       claimableTickets: () => queue,
       criticalClaimable: (_f, scope) =>
         scope === 'any' && queue.some(c => c.priority === 'critical'),
-      passRate: lane => ({ lane, p: 0.95, samples: 10 }),
+      batchPassRate: () => ({ p: 0.95, samples: 10 }),
       releaseClaims: released => void queue.unshift(...released),
       applyBatchResults: done => ({
         landed: done.map(c => c.branch),

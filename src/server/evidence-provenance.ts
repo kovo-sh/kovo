@@ -24,16 +24,13 @@ import {
   type ImpactStep,
   type RoleName,
 } from './oracle-invariants.ts'
-import type {
-  ProofReceipt,
-  ReceiptBrowserTrace,
-  ReceiptOobEvent,
-  ReceiptTranscript,
-  ReceiptTranscriptEntry,
-} from './proof-receipt.ts'
+import type { ReceiptBrowserTrace, ReceiptOobEvent } from './core/receipts/receipt-records.ts'
+import type { ProofReceipt } from './core/receipts/receipt-schemas.ts'
+import type { ReceiptTranscript, ReceiptTranscriptEntry } from './proof-receipt.ts'
+import type { HostMinted } from './core/receipts/host-minted-seal.ts'
+export { type HostMinted, sealHostMintedMacStamp } from './core/receipts/host-minted-seal.ts'
 
 declare const HOST_OBSERVED_BRAND: unique symbol
-declare const HOST_MINTED_BRAND: unique symbol
 declare const WORKER_SELECTED_BRAND: unique symbol
 declare const WORKER_ASSERTED_BRAND: unique symbol
 declare const HOST_EVIDENCE_BRAND: unique symbol
@@ -62,9 +59,6 @@ class HostEvidenceStamp extends StampTarget {
 
 /** Immutable evidence recorded directly by the host broker/transport/store. */
 export type HostObserved<T> = Readonly<T> & { readonly [HOST_OBSERVED_BRAND]: 'host_observed' }
-
-/** Cryptographically bound nonce, challenge, or secret material minted by the host. */
-export type HostMinted<T> = Readonly<T> & { readonly [HOST_MINTED_BRAND]: 'host_minted' }
 
 /** Untrusted selector/pointer chosen by the worker (must be bound to host facts). */
 export type WorkerSelected<T> = Readonly<T> & {
@@ -114,28 +108,6 @@ function asWorkerSelected<T>(value: T): WorkerSelected<T> {
 
 function asWorkerAsserted<T>(value: T): WorkerAsserted<T> {
   return value as WorkerAsserted<T>
-}
-
-const HOST_MAC_HEX_RE = /^[0-9a-f]{64}$/i
-
-/**
- * Checked kernel constructor for a host-minted, HMAC-SHA256-sealed stamp (`nonce-ledger.ts`). Rejects any value
- * without a 64-hex `mac` (fail-closed) and freezes it, so a host-minted stamp is never an unchecked cast.
- */
-export function sealHostMintedMacStamp<T extends { readonly mac: string }>(
-  stamp: T,
-): HostMinted<T> {
-  if (
-    stamp === null ||
-    typeof stamp !== 'object' ||
-    typeof stamp.mac !== 'string' ||
-    !HOST_MAC_HEX_RE.test(stamp.mac)
-  ) {
-    throw new TypeError(
-      'sealHostMintedMacStamp: host-minted stamp requires a 64-hex HMAC seal (fail-closed).',
-    )
-  }
-  return asHostMinted(Object.isFrozen(stamp) ? stamp : Object.freeze({ ...stamp }))
 }
 
 /**

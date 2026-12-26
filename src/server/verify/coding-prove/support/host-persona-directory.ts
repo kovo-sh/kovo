@@ -10,7 +10,7 @@ import { declaredPersonaRole, rankRole } from '../../../core/auth/persona-rank.t
 import { isRealTenant } from '../../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
-import { resolvePersonaIdentity } from '../../../oracle-invariants.ts'
+import { resolvePersonaIdentity } from '../../../kernel/invariants/oracle-invariants-1.ts'
 import { personaTenancyScopeOf } from '../../../persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import type { BaselineOwnScopeOf } from '../../inline/live-tenancy-baseline-helpers.ts'

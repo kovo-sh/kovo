@@ -73,6 +73,8 @@ export interface GraphqlSlotInfo {
    */
   readonly persistedName: string | null
   readonly canonicalSignature: string
+  /** {@link canonicalSignature} of the document without its field aliases: equal to it exactly when no field has one. */
+  readonly aliasFreeSignature: string
   readonly operationName: string | null
   /** Over-budget document, ambiguous operation selection, or batch overflow (fail-closed). */
   readonly truncated: boolean
@@ -193,19 +195,28 @@ interface SelectedOperation {
   readonly truncated: boolean
   /** Token signature of the parsed document; `null` when there is no query or it did not lex + parse. */
   readonly querySignature: string | null
+  /** `querySignature` without the field aliases. */
+  readonly aliasFreeQuery: string | null
 }
 
 function selectOperation(env: GqlEnvelope): SelectedOperation {
-  const none = { op: null, multiOp: false, truncated: false, querySignature: null } as const
+  const none = {
+    op: null,
+    multiOp: false,
+    truncated: false,
+    querySignature: null,
+    aliasFreeQuery: null,
+  } as const
   if (env.query === undefined) return none
   const doc = parseGraphqlExecutableDocument(env.query, env.operationName ?? null)
   // Over-budget: a synthetic truncated slot so the request fails closed (never REST); invalid documents are not GraphQL.
   if (!doc.ok) return doc.truncated ? { ...none, op: TRUNCATED_OP, truncated: true } : none
   const multiOp = doc.operations.length > 1
   const querySignature = graphqlTokenSignature(doc.tokens)
+  const aliasFreeQuery = graphqlTokenSignature(doc.aliasFreeTokens)
   // Multi-op without `operationName` (or an unknown name) is a spec error: never assume an operation ran.
   if (doc.selected.kind === 'ambiguous')
-    return { op: TRUNCATED_OP, multiOp, truncated: true, querySignature }
+    return { op: TRUNCATED_OP, multiOp, truncated: true, querySignature, aliasFreeQuery }
   const chosen = doc.operations[doc.selected.index]!
   const rootSelections = chosen.rootSelections.filter(sel => sel.field !== '__typename')
   const op: GqlOperation = {
@@ -215,7 +226,7 @@ function selectOperation(env: GqlEnvelope): SelectedOperation {
     rootFields: rootSelections.map(sel => sel.field),
     truncated: false,
   }
-  return { op, multiOp, truncated: false, querySignature }
+  return { op, multiOp, truncated: false, querySignature, aliasFreeQuery }
 }
 
 /**
@@ -330,6 +341,7 @@ const TRUNCATED_PAIR = {
   multiOp: false,
   truncated: true,
   querySignature: null,
+  aliasFreeQuery: null,
 } as const
 
 function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
@@ -397,14 +409,13 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
 export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlotInfo[] | null {
   const parsed = parseGraphqlRequestView(req)
   if (!parsed) return null
-  return parsed.pairs.map(({ env, op, multiOp, truncated, querySignature }) => {
+  return parsed.pairs.map(({ env, op, multiOp, truncated, querySignature, aliasFreeQuery }) => {
     const p = env.persisted
     const persistedHash = p.kind === 'none' || p.kind === 'named' ? null : persistedSegment(p)
     const opPart = multiOp ? `|op:${op?.name ?? ''}` : ''
     // Token-exact (never whitespace-collapsed: string literals keep their bytes); an unparsed query keys on its raw text.
-    const querySig =
-      querySignature ?? (env.query !== undefined ? `raw:${JSON.stringify(env.query)}` : null)
-    const canonicalSignature =
+    const unparsed = env.query !== undefined ? `raw:${JSON.stringify(env.query)}` : null
+    const signatureOf = (querySig: string | null): string =>
       querySig !== null
         ? `q:${querySig}${opPart}${persistedHash ? `|p:${persistedHash}` : ''}`
         : `p:${p.kind === 'named' ? persistedSegment(p) : (persistedHash ?? 'unknown')}`
@@ -414,7 +425,8 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
       rootSelections: op ? op.rootSelections : [],
       persistedHash,
       persistedName: p.kind === 'named' ? p.name : null,
-      canonicalSignature,
+      canonicalSignature: signatureOf(querySignature ?? unparsed),
+      aliasFreeSignature: signatureOf(aliasFreeQuery ?? unparsed),
       truncated,
       operationName: op?.name ?? null,
     }

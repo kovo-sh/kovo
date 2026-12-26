@@ -18,14 +18,16 @@ import {
 } from './anti-abuse-parity.ts'
 import {
   CONTROL_OR_SPACE_RE,
-  HTTP_METHOD_RE,
   isHostVerifiedExchangeWitness,
-  normalizeCleanPath,
   normalizeHttpOrigin,
-  rejectModernSaasVerdict,
   type HostVerifiedExchangeWitness,
+} from '../support/host-exchange-witness.ts'
+import {
+  HTTP_METHOD_RE,
+  normalizeCleanPath,
+  rejectModernSaasVerdict,
   type ModernSaasOracleVerdict,
-} from './sca-corroborated-cve.ts'
+} from '../support/modern-saas-custody-bind.ts'
 import {
   hostInstantOf,
   hostSpanOf,
@@ -110,12 +112,12 @@ export type XffRatelimitRejectCode =
 export {
   createHostVerifiedExchangeWitness,
   isHostVerifiedExchangeWitness,
-} from './sca-corroborated-cve.ts'
+} from '../support/host-exchange-witness.ts'
+export type { HostVerifiedExchangeWitness } from '../support/host-exchange-witness.ts'
 export type {
-  HostVerifiedExchangeWitness,
   ModernSaasOracleId,
   ModernSaasOracleVerdict,
-} from './sca-corroborated-cve.ts'
+} from '../support/modern-saas-custody-bind.ts'
 
 export interface XffRateLimitExchange {
   readonly hostWitness: HostVerifiedExchangeWitness

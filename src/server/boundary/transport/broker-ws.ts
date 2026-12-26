@@ -52,6 +52,8 @@ import {
   type WsCaptureAccounting,
   type WsEgress,
   type WsWireFrame,
+  wsNegotiatedSubprotocolOf,
+  wsUpgradeErrorOf,
 } from './transport-websocket.ts'
 import {
   type GraphqlWsConversationSummary,
@@ -378,16 +380,17 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
     }
   }
   const handshake = session.handshake
+  const connected = handshake.verdict.kind === 'accepted'
   const onAbort = (): void => session.close()
   signal.addEventListener('abort', onAbort, { once: true })
   let error: string | null = null
   let stop: StreamCaptureStop = 'eof' // WC-W1-A: every non-`eof` stop (frame budget, deadline) is a cut
   try {
-    if (handshake.accepted) {
+    if (connected) {
       const end = await runRawWsScript(session, options, endsAt, signal)
       if (end.kind === 'error') error = end.message
       else stop = await wsScriptStop(session, end, endsAt, signal)
-    } else error = handshake.refusal
+    } else error = wsUpgradeErrorOf(handshake.verdict)
   } catch (err) {
     error = errorMessage(err)
   } finally {
@@ -398,11 +401,11 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
   const reasonClipped = reason !== null && reason.length > WS_BUDGETS.closeReasonPreviewChars
   const accounting = session.accounting()
   return {
-    connected: handshake.accepted,
+    connected,
     upgradeStatus: handshake.status || null,
     upgradeHeaders: handshake.headers,
     upgradeHeaderLines: handshake.headerLines,
-    subprotocol: handshake.subprotocol,
+    subprotocol: wsNegotiatedSubprotocolOf(handshake.verdict),
     frames: session.log.frames,
     ...accounting,
     captureTruncated: accounting.captureTruncated || reasonClipped || stop !== 'eof',

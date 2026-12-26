@@ -3,7 +3,7 @@
  */
 import type { Finding, OwaspCategory, SecondaryEndpointAnchor } from '../../../domain.ts'
 import type { OperatorTriageOverlay } from '../../../findings-view.ts'
-import type { CompositeProofReceipt } from '../../composite-receipt.ts'
+import type { CompositeProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type {
   CompositeReceiptExportInput,
   PortableCompositeReceiptRecord,

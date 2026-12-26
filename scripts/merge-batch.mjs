@@ -103,7 +103,7 @@ import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { gateRunMs, planRegate } from './lib/merge-batch-regate.mts'
 import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
-import { adaptiveCeiling, ceilingSoloSlots, firstTryPassRate } from './lib/merge-train-batch-size.mts'
+import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
 import { batchConflictMessage, composeConflictMessage } from './lib/merge-conflict-message.mts'
 import { preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
@@ -765,7 +765,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
       { queue: { withQueue, markFailed }, repo, file: qo.file || queuePath(), mainSha: qo.mainSha, log: settle.log })
   }
   const queue = { applyBatchResults: settleThenRebase, claimableTickets, criticalClaimable, dequeueReadyBatch: claim,
-    passRate: (lane, file) => firstTryPassRate(readQueue(file || queuePath()).entries, (deps.now || Date.now)(), lane),
+    batchPassRate: (file) => batchPassRate(readQueue(file || queuePath()).entries, (deps.now || Date.now)()),
     releaseClaims: landedAwareRelease({ ...settle, releaseClaims, isAncestor: (a, b) => ancestry(repo, a, b), landingOf: (sha, ref) =>
       landingCommitOf(repo, sha, ref), baseRefs: [base, ...(revParse(repo, originBase) ? [originBase] : [])] }) }
   const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, claimedAt, onLanded: deferringOnLanded(po.pins, queueOpts.file, settle) })

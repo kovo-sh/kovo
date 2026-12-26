@@ -8,7 +8,7 @@ import {
   parseCompositeRetestObject,
   resolveCompositeRetestMeta,
 } from '../../../shared/composite-retest-meta.ts'
-import { compositeProofReceiptSchema } from '../../composite-receipt.ts'
+import { compositeProofReceiptSchema } from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { replaySpecs, retestRuns } from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'

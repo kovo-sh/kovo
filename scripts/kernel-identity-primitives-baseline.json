@@ -4,25 +4,26 @@
   "primitive": "src/server/core/ports/kernel-host-ports.ts",
   "pins": {
     "anonLabelTable": {
-      "src/server/composite-terminal.ts": 2,
       "src/server/kernel/causal/anon-create-entitlement.ts": 1,
       "src/server/kernel/invariants/credential-provenance.ts": 2,
       "src/server/kernel/invariants/state-witness.ts": 1,
       "src/server/kernel/invariants/victim-setup-idor.ts": 1,
+      "src/server/kernel/oracles/family-3.ts": 1,
       "src/server/kernel/oracles/field-scope-rls.ts": 1,
       "src/server/kernel/oracles/flow-canary.ts": 2,
       "src/server/kernel/oracles/tenancy-visibility.ts": 1,
       "src/server/kernel/receipts/composite-receipt-1.ts": 2,
+      "src/server/kernel/receipts/composite-terminal-1.ts": 1,
+      "src/server/kernel/receipts/composite-terminal-2.ts": 1,
+      "src/server/kernel/receipts/proof-receipt-2.ts": 1,
+      "src/server/kernel/support/hydrate-1.ts": 1,
+      "src/server/kernel/support/hydrate-2.ts": 1,
       "src/server/kernel/support/signed-url-exchange.ts": 1,
       "src/server/kernel/support/stale-privilege-guard.ts": 1,
       "src/server/kernel/support/tenancy-visibility-helpers.ts": 1,
       "src/server/kernel/support/tenant-identity.ts": 1,
       "src/server/kernel/support/text-export-evidence.ts": 1,
-      "src/server/proof-kernel/control-legitimacy.ts": 1,
-      "src/server/proof-kernel/publicness.ts": 1,
-      "src/server/proof-receipt.ts": 1,
-      "src/server/v8-oracle-families.ts": 1,
-      "src/server/v8-oracle-hydrate.ts": 2
+      "src/server/proof-kernel/control-legitimacy.ts": 1
     },
     "anonLabelCompare": {
       "src/server/kernel/oracles/boundary-witness.ts": 2,
@@ -33,18 +34,18 @@
       "src/server/kernel/support/unauth-denial-parity.ts": 1
     },
     "tolerantIdentity": {
+      "src/server/kernel/oracles/family-5.ts": 1,
       "src/server/kernel/oracles/field-scope-rls.ts": 1,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
       "src/server/kernel/oracles/self-role-grant.ts": 1,
       "src/server/kernel/receipts/composite-receipt-4.ts": 1,
       "src/server/kernel/support/collection-membership.ts": 1,
+      "src/server/kernel/support/hydrate-4.ts": 1,
       "src/server/kernel/support/rbac-wire-principal.ts": 1,
       "src/server/kernel/support/rbac-wire-read-premise.ts": 1,
       "src/server/kernel/support/stale-privilege-guard.ts": 1,
       "src/server/kernel/support/text-export-evidence.ts": 1,
-      "src/server/proof-kernel/control-legitimacy.ts": 2,
-      "src/server/v8-oracle-families.ts": 1,
-      "src/server/v8-oracle-hydrate.ts": 1
+      "src/server/proof-kernel/control-legitimacy.ts": 2
     }
   }
 }

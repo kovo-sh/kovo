@@ -165,7 +165,12 @@ describe('F-09: multi-file OpenAPI', () => {
       ['body:ownerId', 'body:total'],
     ])
     assert.deepEqual([...new Set(ir.records.map(r => r.sourceFile))], ['api/openapi.yaml'])
-    assert.deepEqual(ir.diagnostics, { parseFailures: 0, unresolvedPathRefs: 0 })
+    assert.deepEqual(ir.diagnostics, {
+      parseFailures: 0,
+      unresolvedPathRefs: 0,
+      incompleteBodies: 0,
+      serverMountGaps: [],
+    })
     assert.deepEqual(ir.truncated, [])
   }
 

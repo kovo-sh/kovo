@@ -22,7 +22,7 @@ import {
   attestedCsrfDigestOf,
   csrfTokenDigest,
 } from '../../boundary/transport/broker-csrf-attestation.ts'
-import { decodeHtmlAndNumericEntities } from '../../proof-kernel/reflection.ts'
+import { decodeHtmlAndNumericEntities } from '../../kernel/support/wire-carrier-primitives.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import {
   exchangeIsPostRedirectGet,

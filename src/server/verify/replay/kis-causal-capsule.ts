@@ -28,7 +28,7 @@ import {
   isTenancy,
 } from './kis-causal-capsule-upcast.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
-import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
+import { isJwtWireCarrier, isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 import { isChildLink, isRehomeMove } from './kis-causal-rehome.ts'
 import { isCredentialStanding } from './kis-causal-standing.ts'
@@ -532,7 +532,7 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
     case 'jwt_oauth_bypass':
       return (
         isStr(v.probe) &&
-        isKinded(v.carrier, 'authorization_bearer', 'cookie', 'custom_header') &&
+        isJwtWireCarrier(v.carrier) &&
         isKinded(v.forgery, 'host_forged', 'model_supplied') &&
         isAnonControl(v.control) &&
         (isEffect(v.effect) || isPrivateLeafReadEffect(v.effect))

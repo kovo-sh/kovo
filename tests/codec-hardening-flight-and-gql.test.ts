@@ -443,6 +443,17 @@ test('graphql: GET + decoding, __proto__-safe variables/args, persisted-query en
   assert.equal(noHash.isReadOperation, false)
 })
 
+test('graphql: aliasFreeSignature drops field aliases at every depth and nothing else', () => {
+  const slot = (query: string) => inspectGraphqlRequestSlots(gql({ query }))![0]!
+  const plain = slot('query Q($id: ID = "a") { note(id: $id, by: { k: "v" }) { title } }')
+  assert.equal(plain.aliasFreeSignature, plain.canonicalSignature)
+  const aliased = slot('query Q($id: ID = "a") { x: note(id: $id, by: { k: "v" }) { t: title } }')
+  assert.equal(aliased.aliasFreeSignature, plain.canonicalSignature)
+  assert.notEqual(aliased.canonicalSignature, plain.canonicalSignature)
+  const otherArg = slot('query Q($id: ID = "a") { x: note(id: $id, by: { j: "v" }) { title } }')
+  assert.notEqual(otherArg.aliasFreeSignature, plain.aliasFreeSignature)
+})
+
 test('graphql: canonicalSignature is token-exact — string-literal whitespace never collapses, layout never splits', () => {
   const sigOf = (query: string): string =>
     inspectGraphqlRequestSlots(gql({ query }))![0]!.canonicalSignature

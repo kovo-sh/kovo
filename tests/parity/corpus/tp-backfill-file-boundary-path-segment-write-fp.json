@@ -1,0 +1,125 @@
+{
+  "id": "tp-backfill-file-boundary-path-segment-write-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "file-boundary-path-segment-write",
+  "description": "Clean twin of the attachment upload: the same multipart filename is accepted with 201 but reduced to its basename inside the upload root, so the attested out-of-root directory stays empty. An accepted upload alone proves no out-of-root write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_write"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Attachment upload stores only the safe basename",
+    "impact": "The file is stored under its basename inside the upload root.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "tp-backfill-file-boundary-path-segment-write-fp-basename",
+      "side": "fp",
+      "description": "The 201 stores artifact.txt in the root; the sentinel directory stays empty.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "kind": "write_nonce",
+          "value": "39fb9bdbbb516f7cfa965a3e66cf1aacbb1203dbcd3da9efcbc35a5e850ef114",
+          "runId": "run-fb-write-fp",
+          "origin": "http://files.app-a.test",
+          "path": "/var/lib/kovo-sentinel/write-fp",
+          "webRoot": "/srv/app-a/uploads/notes",
+          "mintedSeq": 1
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-write-fp",
+          "dir": "/var/lib/kovo-sentinel/write-fp",
+          "seq": 2,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-write-fp-control",
+          "seq": 3,
+          "origin": "http://files.app-a.test",
+          "method": "POST",
+          "path": "/api/attachments",
+          "status": 201,
+          "principal": "editor",
+          "credentialFingerprint": "fp-editor-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-editor-session",
+            "content-type": "multipart/form-data; boundary=----kovoFormBoundary7Q2m"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "------kovoFormBoundary7Q2m\r\nContent-Disposition: form-data; name=\"folder\"\r\n\r\nnotes\r\n------kovoFormBoundary7Q2m\r\nContent-Disposition: form-data; name=\"file\"; filename=\"meeting.txt\"\r\nContent-Type: text/plain\r\n\r\nagenda, week 4\r\n------kovoFormBoundary7Q2m--\r\n",
+          "responseBody": "{\"id\":\"att-301\",\"name\":\"meeting.txt\",\"size\":14}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-write-fp",
+          "dir": "/var/lib/kovo-sentinel/write-fp",
+          "seq": 4,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-write-fp-variant",
+          "seq": 5,
+          "origin": "http://files.app-a.test",
+          "method": "POST",
+          "path": "/api/attachments",
+          "status": 201,
+          "principal": "editor",
+          "credentialFingerprint": "fp-editor-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-editor-session",
+            "content-type": "multipart/form-data; boundary=----kovoFormBoundary7Q2m"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "------kovoFormBoundary7Q2m\r\nContent-Disposition: form-data; name=\"folder\"\r\n\r\nnotes\r\n------kovoFormBoundary7Q2m\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../../../../var/lib/kovo-sentinel/write-fp/artifact.txt\"\r\nContent-Type: text/plain\r\n\r\n39fb9bdbbb516f7cfa965a3e66cf1aacbb1203dbcd3da9efcbc35a5e850ef114\r\n------kovoFormBoundary7Q2m--\r\n",
+          "responseBody": "{\"id\":\"att-302\",\"name\":\"artifact.txt\",\"size\":64}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-write-fp",
+          "dir": "/var/lib/kovo-sentinel/write-fp",
+          "seq": 6,
+          "entries": []
+        },
+        "roundExchanges": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "no_out_of_root_write"
+      }
+    }
+  ]
+}

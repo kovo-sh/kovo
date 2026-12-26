@@ -15,29 +15,28 @@
  *
  * Strictly pure: no I/O, no clocks/randomness/env, no async, no module-level mutable state, regex literals only.
  */
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+
+import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import type {
   CausalEdgeBinding,
   CompositeProofReceipt,
   HopReceipt,
-  HostSignableRecord,
-  HostTranscriptEntry,
-} from '../../composite-receipt.ts'
+} from '../../core/receipts/receipt-schemas.ts'
+import { routeFamily } from '../support/origin-and-body-primitives.ts'
 import {
   isMutatingMethod,
   isReadMethod,
-  routeFamily,
   stepMutatesState,
   stepReadsState,
 } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
+import { originsAgree } from '../support/origin-and-body-primitives.ts'
 import {
   entryRefsEntity,
   findEntityCreationExchange,
   findNonErrorBatchRecord,
   isOk,
   normalizeGuardPath,
-  originsAgree,
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -49,7 +48,8 @@ import { extractWireLeafSet } from '../wire-leaves.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-setup-idor.ts'
 import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
-import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
+import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import { hasDuplicateJsonKeyInRaw } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import {
@@ -59,36 +59,17 @@ import {
 } from '../support/typed-outcome.ts'
 import { actorOfEntry } from '../support/hydrate-1.ts'
 import { observedOrAbsent, persistedDeltaOf } from '../support/typed-baseline.ts'
-
-const SHA256_RE = /^[0-9a-f]{64}$/
+import { SHA256_RE } from '../../core/receipts/host-record-hmac.ts'
+export {
+  sha256Hex,
+  signHostRecord,
+  verifyHostRecordSignature,
+} from '../support/host-record-signature.ts'
 const isFiniteTs = (ts: unknown): ts is number =>
   typeof ts === 'number' && Number.isFinite(ts) && ts >= 0
 /** QA-14E6205D7: strict host clock order of an untimed pair (an equal millisecond is no order). */
 export const clockStrictlyBefore = (a: HO.ClockArm, b: HO.ClockArm): boolean =>
   HO.legacyClockBefore(a, b) && !HO.legacyClockBefore(b, a)
-
-// --- Host-record HMAC integrity (CO-S2: only the root `hostSignature` is unsigned; nested ones are MAC-bound) ---
-
-export const sha256Hex = (value: string): string =>
-  createHash('sha256').update(value, 'utf8').digest('hex')
-function canonicalStringify(value: unknown, isRecordRoot = false): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(v => canonicalStringify(v)).join(',')}]`
-  return `{${Object.entries(value as Record<string, unknown>)
-    .filter(([k, v]) => !(isRecordRoot && k === 'hostSignature') && v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([k, v]) => `${JSON.stringify(k)}:${canonicalStringify(v)}`)
-    .join(',')}}`
-}
-export const signHostRecord = (record: HostSignableRecord, signingKey: string): string =>
-  createHmac('sha256', signingKey).update(canonicalStringify(record, true), 'utf8').digest('hex')
-/** Constant-time HMAC verification of a host-signed transcript record (fails closed on absent/malformed signatures). */
-export function verifyHostRecordSignature(record: HostSignableRecord, signingKey: string): boolean {
-  if (!record.hostSignature || !SHA256_RE.test(record.hostSignature.toLowerCase())) return false
-  const expected = Buffer.from(signHostRecord(record, signingKey), 'hex'),
-    actual = Buffer.from(record.hostSignature.toLowerCase(), 'hex')
-  return expected.length === actual.length && timingSafeEqual(expected, actual)
-}
 
 // --- derived_crypto_binding ---------------------------------------------------------------------------------------
 

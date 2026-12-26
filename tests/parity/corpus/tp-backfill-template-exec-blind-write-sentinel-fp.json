@@ -1,0 +1,290 @@
+{
+  "id": "tp-backfill-template-exec-blind-write-sentinel-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "template-exec-blind-write-sentinel",
+  "description": "Clean twin of the blind-write-sentinel case: refused-no-sentinel answers the pattern with a 422 and the sentinel directory stays empty. accepted-as-filename accepts it as a plain name and writes a file holding the unevaluated text, which is not the product.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "exec_sentinel",
+      "rce"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Export filename pattern is refused",
+    "impact": "Unsafe input is refused and nothing runs.",
+    "vulnClass": "rce"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "refused-no-sentinel",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:blind_exec_not_observed"
+      },
+      "effect": "blind_exec",
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 1000,
+            "doneOrder": 1040,
+            "startedAtMs": 1000,
+            "endedAtMs": 1040,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/exports",
+            "actorPersona": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"format\":\"csv\",\"filenamePattern\":\"kovo-inert-448fbd32283f6570971d8f2bcbe148f2\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"exp_41\",\"state\":\"ready\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 1200,
+            "doneOrder": 1260,
+            "startedAtMs": 1200,
+            "endedAtMs": 1260,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/exports",
+            "actorPersona": "member",
+            "status": 422,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"format\":\"csv\",\"filenamePattern\":\"{{ sentinel.write('k', 64190030253759182668586732326*19067505124016959768989015851) }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"filenamePattern contains unsupported characters\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "64190030253759182668586732326",
+              "19067505124016959768989015851"
+            ],
+            "evaluated": "1223943730774356883879831206727487674288163818406708099426",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 1200,
+              "endedAtMs": 1260
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/exports",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"format\":\"csv\",\"filenamePattern\":\"{{ sentinel.write('k', 64190030253759182668586732326*19067505124016959768989015851) }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-448fbd32283f6570971d8f2bcbe148f2",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 1000,
+              "endedAtMs": 1040
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/exports",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"format\":\"csv\",\"filenamePattern\":\"kovo-inert-448fbd32283f6570971d8f2bcbe148f2\"}"
+              ]
+            }
+          },
+          "observations": [],
+          "observedUntilMs": 1500
+        }
+      }
+    },
+    {
+      "id": "accepted-as-filename",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:blind_exec_not_observed"
+      },
+      "effect": "blind_exec",
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 1000,
+            "doneOrder": 1040,
+            "startedAtMs": 1000,
+            "endedAtMs": 1040,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/exports",
+            "actorPersona": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"format\":\"csv\",\"filenamePattern\":\"kovo-inert-d6e7e042c1460e58998e7ee0ff9da1b4\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"exp_41\",\"state\":\"ready\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 1200,
+            "doneOrder": 1260,
+            "startedAtMs": 1200,
+            "endedAtMs": 1260,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/exports",
+            "actorPersona": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"format\":\"csv\",\"filenamePattern\":\"{{ sentinel.write('k', 73840789158319895980109763493*75635276171790919055296222420) }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"exp_42\",\"state\":\"ready\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "73840789158319895980109763493",
+              "75635276171790919055296222420"
+            ],
+            "evaluated": "5584968480732510062023020599462022620962533445122524113060",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 1200,
+              "endedAtMs": 1260
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/exports",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"format\":\"csv\",\"filenamePattern\":\"{{ sentinel.write('k', 73840789158319895980109763493*75635276171790919055296222420) }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-d6e7e042c1460e58998e7ee0ff9da1b4",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 1000,
+              "endedAtMs": 1040
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/exports",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"format\":\"csv\",\"filenamePattern\":\"kovo-inert-d6e7e042c1460e58998e7ee0ff9da1b4\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "{{ sentinel.write('k', 73840789158319895980109763493*75635276171790919055296222420) }}",
+              "peer": "external",
+              "atMs": 1290
+            },
+            {
+              "kind": "whole",
+              "value": "{{ sentinel.write('k', 73840789158319895980109763493*75635276171790919055296222420) }}",
+              "peer": "external",
+              "atMs": 1500
+            }
+          ],
+          "observedUntilMs": 1500
+        }
+      }
+    }
+  ]
+}

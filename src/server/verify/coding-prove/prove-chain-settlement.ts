@@ -44,13 +44,13 @@
  * never an admin doing admin work).
  */
 import { chainForkScopeRefusalOf } from './prove-fork-universe.ts'
-import {
-  sha256Hex,
-  type CausalEdgeBinding,
-  type CompositeProofReceipt,
-  type CompositeReceiptVerification,
-  type HopReceipt,
-} from '../../composite-receipt.ts'
+import { sha256Hex } from '../../composite-receipt.ts'
+import type { CompositeReceiptVerification } from '../../core/receipts/receipt-records.ts'
+import type {
+  CausalEdgeBinding,
+  CompositeProofReceipt,
+  HopReceipt,
+} from '../../core/receipts/receipt-schemas.ts'
 import {
   chainActorAdmissionOf,
   chainCallerClassesOf,
