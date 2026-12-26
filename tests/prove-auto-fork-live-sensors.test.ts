@@ -7,6 +7,7 @@
  * Minted before the first hop, the round checks no fork out; minted after it, the runner replays the round once live.
  */
 import assert from 'node:assert/strict'
+import type { IncomingHttpHeaders } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -33,6 +34,9 @@ type Order = 'minted_first' | 'minted_after_a_hop'
 const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'alice', tenant: 't-a', role: 'member', token: 'sess-alice-51c0d2' },
 ]
+/** The brokered hops of this run: a concurrent suite's stray dial of a recycled loopback port carries no session of it. */
+const isRunHop = (headers: IncomingHttpHeaders): boolean =>
+  PERSONAS.some(p => p.token === headers['x-fixture-session'])
 const LIVE_CONTAINER = 'c-live-app'
 /** The kernel orders a callback strictly inside its probe on ms clocks: keep both edges off its own millisecond. */
 const pause = () => new Promise(resolve => setTimeout(resolve, 5))
@@ -62,7 +66,7 @@ async function serveUniverse(
     req.on('end', () => {
       void (async () => {
         const url = new URL(req.url ?? '/', 'http://localhost')
-        hops.push(url.pathname)
+        if (isRunHop(req.headers)) hops.push(url.pathname)
         const reply: Record<string, unknown> = { ok: true }
         if (url.pathname === '/preview') {
           const target = String(JSON.parse(Buffer.concat(chunks).toString('utf8')).url)
@@ -217,6 +221,8 @@ describe('a round only a live-bound sensor can witness runs on the live target',
     const r = await proveStatement(t, 'clean', 'minted_first', 'untapped')
     assert.equal(r.out.confirmed, false, JSON.stringify(r.out))
     assert.ok(r.forks() >= 1)
+    // Another process dialing this recycled port is not a hop of the round.
+    assert.equal((await fetch(r.live.origin)).status, 200)
     assert.deepEqual(r.live.hops, [])
     assert.ok(r.count('query_diff.statement_probe_unjournaled') >= 1)
   })

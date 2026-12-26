@@ -45,6 +45,10 @@ import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import {
+  type LiveExchangeWallClock,
+  liveExchangeWallClock,
+} from '../coding-prove/oob/custody-snapshot.ts'
 import { originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import { attestBinaryUpload } from '../coding-prove/support/binary-upload-attestation.ts'
@@ -88,7 +92,7 @@ interface BrokerProveHop {
   /** The hop's grant: its static secrets + persona credentials are the agent view's exact scrub needles. */
   readonly grant: Pick<Grant, 'personas' | 'secrets'>
   readonly actorTenant: string | null
-  readonly startedAt: number
+  readonly clock: LiveExchangeWallClock
 }
 
 /**
@@ -122,6 +126,9 @@ export async function sendBrokerProveHop(hop: {
     const startedAt = Date.now()
     const armed = armRawCapture({ ...brokerRequest, onQuiesceAdmitted: dispatch.admitted })
     const response = await hop.execute(armed.request)
+    // Read the host clock as the response lands (the live seam's rule): the broker's own `durationMs` starts at its wire
+    // send, so `startedAt + durationMs` closes the hop before a callback the target received inside it.
+    const clock = liveExchangeWallClock({ sentAtMs: startedAt })
     const { fact, view } = recordBrokerProveHop({
       factLog: hop.factLog,
       exchangeId: hop.exchangeIdOf(response),
@@ -131,7 +138,7 @@ export async function sendBrokerProveHop(hop: {
       raw: armed.capture(),
       grant: hop.grant,
       actorTenant: hop.actorTenant,
-      startedAt,
+      clock,
     })
     if (dispatch.recorded(fact) === 'recorded_unadmitted') hop.onRecordedUnadmitted(fact)
     if (carriesWireBody(brokerRequest)) hop.onWireBodyRecorded(fact)
@@ -196,7 +203,6 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     hop.scriptRequest.roundMints ?? [],
   )
   const provenance = personaHopWireProvenance(Boolean(req.persona), res.wireCredentialProvenance)
-  if (Date.now() - hop.startedAt - res.durationMs > 5) console.log("SKEW", req.pathAndQuery, Date.now() - hop.startedAt, res.durationMs)
   const fact = hop.factLog.recordExchange({
     exchangeId: hop.exchangeId,
     op: 'http',
@@ -212,9 +218,8 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     actor: res.personaHandle ?? req.persona ?? null,
     actorTenant: hop.actorTenant,
     durationMs: res.durationMs,
-    startedAt: hop.startedAt,
-    endedAt: hop.startedAt + res.durationMs,
-    timestampMs: hop.startedAt,
+    ...hop.clock,
+    timestampMs: hop.clock.startedAt,
     ...(req.session ? { sessionId: req.session } : {}),
     // ABN R8: one stamp rule with the live seam: a persona hop's provenance only.
     ...(provenance ? { wireCredentialProvenance: provenance } : {}),
