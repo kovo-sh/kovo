@@ -2,12 +2,13 @@
  * The recorded gate failures of a pre-enqueue check whose tests are selected on a pool node. Only the coordinator holds
  * the train state (gate-failure-history.mts), so it resolves the history for the checked branch once and sends the
  * result as one `--gate-failures <json>` argument of the node's plan and unsharded `tree` commands:
- * `{"overlap":[<test file>...],"recent":[<test file>...],"unreadable":<n>}`. Test file names only: never ledger rows,
+ * `{"overlap":[<test file>...],"recent":[<test file>...],"recentOnce":[<test file>...],"unreadable":<n>}`. Test file names only: never ledger rows,
  * branch names or host paths.
  *
  * The node checks every name with the shard list's path rule (`parseShardTestList`); a malformed argument is a usage
  * error, never an empty history. A node that got the argument never reads its own state. A checkout older than the
- * argument ignores it (both node CLIs look up only the flags they know) and selects as it did before.
+ * argument ignores it (both node CLIs look up only the flags they know) and selects as it did before. A coordinator older
+ * than `recentOnce` sends none: its `recent` holds every recent failure, and all of them stay must-run.
  */
 import { parseShardTestList } from './gate-batch-dispatch.mts'
 import {
@@ -41,11 +42,14 @@ export function resolveSentGateFailures(
   const history = readGateFailureHistory(repoRoot, env, undefined, checked)
   const found = promotableGateFailures(history, changed)
   const safe = (t: string) => parseShardTestList(JSON.stringify([t])) !== null
-  const refused = new Set([...found.overlap, ...found.recent].filter(t => !safe(t)))
+  const refused = new Set(
+    [...found.overlap, ...found.recent, ...found.recentOnce].filter(t => !safe(t)),
+  )
   return {
     kind: 'sent',
     overlap: found.overlap.filter(safe),
     recent: found.recent.filter(safe),
+    recentOnce: found.recentOnce.filter(safe),
     unreadable: found.unreadable + refused.size,
   }
 }
@@ -56,8 +60,8 @@ export function gateFailureArgs(source: GateFailureSource): string[] {
     case 'own-state':
       return []
     case 'sent': {
-      const { overlap, recent, unreadable } = source
-      return [FLAG, JSON.stringify({ overlap, recent, unreadable })]
+      const { overlap, recent, recentOnce, unreadable } = source
+      return [FLAG, JSON.stringify({ overlap, recent, recentOnce, unreadable })]
     }
     default:
       return assertNever(source)
@@ -73,14 +77,15 @@ export const gateFailureShellArgs = (sent: SentGateFailures): string =>
 /** A sent history's fields back into a SentGateFailures; null when malformed or naming an unsafe path. */
 export function parseSentGateFailures(v: unknown): SentGateFailures | null {
   if (!v || typeof v !== 'object') return null
-  const { overlap, recent, unreadable } = v as Record<string, unknown>
+  // Absent only from a coordinator older than the field (module doc); a present malformed list is still refused.
+  const { overlap, recent, recentOnce = [], unreadable } = v as Record<string, unknown>
   const names = (list: unknown) =>
     Array.isArray(list) ? parseShardTestList(JSON.stringify(list), true) : null
-  const [byOverlap, byRecent] = [names(overlap), names(recent)]
-  if (!byOverlap || !byRecent) return null
+  const [byOverlap, byRecent, byOnce] = [names(overlap), names(recent), names(recentOnce)]
+  if (!byOverlap || !byRecent || !byOnce) return null
   if (typeof unreadable !== 'number' || !Number.isSafeInteger(unreadable) || unreadable < 0)
     return null
-  return { kind: 'sent', overlap: byOverlap, recent: byRecent, unreadable }
+  return { kind: 'sent', overlap: byOverlap, recent: byRecent, recentOnce: byOnce, unreadable }
 }
 
 /** Node: the source `argv` names; null when its argument is malformed (the caller's usage error). */

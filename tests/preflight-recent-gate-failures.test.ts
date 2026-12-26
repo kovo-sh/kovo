@@ -1,6 +1,7 @@
 /**
- * The pre-enqueue check runs a test that failed another stream's merge gate in the last 24 hours when the change can
- * affect it (`gate-failure-history.mts` `recent`, `preflight-test-select.ts`). Every case goes through the real ledger
+ * The pre-enqueue check runs a test that failed the merge gates of two or more other streams in the last 24 hours when the
+ * change can affect it, and budgets one that failed a single other stream (`gate-failure-history.mts` `recent` /
+ * `recentOnce`, `preflight-test-select.ts`). Every case goes through the real ledger
  * file and a real git repo: a fixture checkout on `agents/mine`, whose diff is `scripts/lib/a.mts`.
  */
 import assert from 'node:assert/strict'
@@ -58,6 +59,12 @@ const failed = (branch: string, tests: readonly string[], hours = 1) => ({
   classes: tests.map(file => ({ key: file, label: 'any', files: [file], test: file })),
 })
 
+/** The same failures on two streams: must-run. */
+const failedTwice = (tests: readonly string[]) => [
+  failed('agents/other', tests),
+  failed('agents/another', tests),
+]
+
 describe('recent gate failures of other branches (fixture repo)', () => {
   let dir = ''
   let root = ''
@@ -107,30 +114,68 @@ describe('recent gate failures of other branches (fixture repo)', () => {
     assert.ok(base.deferredTests.includes(FAR), base.reason)
     assert.ok(![...base.selectedTests, ...base.deferredTests].includes(WALKER), base.reason)
 
-    const sel = withLedger(t, [failed('agents/other', [WALKER, FAR])])
+    const sel = withLedger(t, failedTwice([WALKER, FAR]))
     assert.ok(sel.selectedTests.includes(WALKER), sel.reason)
     assert.ok(sel.selectedTests.includes(FAR), sel.reason)
     assert.match(
       sel.reason,
-      /; 0 promoted from recorded gate failures, 2 from recent failures of other branches$/,
+      /; 0 promoted from recorded gate failures, 2 must-run from recent failures of 2\+ other branches, 0\/0 budgeted/,
     )
   })
 
   test('a repo-wide guard is promoted; a test the change cannot reach is not', t => {
-    const sel = withLedger(t, [
-      failed('agents/other', [REPO_GUARD, UNRELATED, 'tests/gone.test.ts']),
-    ])
+    const sel = withLedger(t, failedTwice([REPO_GUARD, UNRELATED, 'tests/gone.test.ts']))
     assert.ok(sel.selectedTests.includes(REPO_GUARD), sel.reason)
     for (const absent of [UNRELATED, 'tests/gone.test.ts'])
       assert.ok(![...sel.selectedTests, ...sel.deferredTests].includes(absent), sel.reason)
-    assert.match(sel.reason, /, 1 from recent failures of other branches$/)
+    assert.match(sel.reason, /, 1 must-run from recent failures of 2\+ other branches,/)
   })
 
   test('the same stream and its rebuilds are not another branch; a shared failure still counts', t => {
     const own = [failed('agents/mine', [FAR]), failed('agents/mine-r2', [FAR])]
     assert.ok(withLedger(t, own).deferredTests.includes(FAR))
-    const shared = withLedger(t, [...own, failed('agents/mine-too', [FAR])])
+    // The own stream never counts toward the two.
+    const one = withLedger(t, [...own, failed('agents/mine-too', [FAR])])
+    assert.ok(one.deferredTests.includes(FAR), one.reason)
+    const shared = withLedger(t, [...own, ...failedTwice([FAR])])
     assert.ok(shared.selectedTests.includes(FAR), shared.reason)
+  })
+
+  test('one other stream: budgeted ahead of same-hop suites, deferred when the budget is full', t => {
+    const once = [failed('agents/other', [WALKER, REPO_GUARD, FAR])]
+    const full = withLedger(t, once)
+    assert.deepEqual(full.selectedTests, [])
+    assert.deepEqual(full.deferredTests, [WALKER, REPO_GUARD, NEAR, FAR])
+    assert.match(full.reason, /, 0 must-run from .*, 0\/3 budgeted from recent failures of 1 other/)
+    const partial = withLedger(t, once, 2500)
+    assert.deepEqual(partial.selectedTests, [WALKER, REPO_GUARD])
+    assert.deepEqual(partial.deferredTests, [NEAR, FAR])
+    assert.match(partial.reason, /, 2\/3 budgeted from recent failures of 1 other branch selected$/)
+  })
+
+  test('streams are counted, not retries or rebuilds of one branch', t => {
+    const retries = ['agents/other', 'agents/other', 'agents/other-r2', 'agents/other-v3']
+    const sel = withLedger(
+      t,
+      retries.map((branch, i) => failed(branch, [FAR], i + 1)),
+    )
+    assert.ok(sel.deferredTests.includes(FAR), sel.reason)
+    assert.match(sel.reason, /, 0\/1 budgeted from/)
+  })
+
+  test("the branch's own open gate failure stays must-run", t => {
+    const [sha, failedMainSha] = [git('rev-parse', 'agents/mine'), git('rev-parse', 'main')]
+    const failure = { status: 'GATE_FAILED', sha, failedMainSha, failedTests: [FAR] }
+    const own = { branch: 'agents/mine', state: 'failed', updatedAt: ago(1), failure }
+    const observations = [failed('agents/mine', [FAR]), failed('agents/other', [FAR])]
+    const sel = select(
+      stateWith(t, {
+        'merge-train-queue.json': { entries: [own] },
+        [LEDGER]: { observations, filed: [] },
+      }),
+    )
+    assert.ok(sel.selectedTests.includes(FAR), sel.reason)
+    assert.match(sel.reason, /; 1 promoted from recorded gate failures, 0 must-run from .*, 0\/0/)
   })
 
   test('the detached pre-enqueue merge of the branch still knows its own stream', t => {
@@ -140,7 +185,7 @@ describe('recent gate failures of other branches (fixture repo)', () => {
     git('switch', '-q', '--detach', merged)
     try {
       assert.ok(withLedger(t, [failed('agents/mine', [FAR])]).deferredTests.includes(FAR))
-      assert.ok(withLedger(t, [failed('agents/other', [FAR])]).selectedTests.includes(FAR))
+      assert.ok(withLedger(t, failedTwice([FAR])).selectedTests.includes(FAR))
     } finally {
       git('switch', '-q', 'agents/mine')
     }
@@ -148,7 +193,11 @@ describe('recent gate failures of other branches (fixture repo)', () => {
 
   test('a failure older than the window, or of a ticket no gate failed, does not count', t => {
     const conflict = { ...failed('agents/other', [FAR]), status: 'CONFLICT_DEFERRED' }
-    const sel = withLedger(t, [failed('agents/other', [FAR], 25), conflict])
+    const sel = withLedger(t, [
+      failed('agents/old', [FAR], 25),
+      conflict,
+      failed('agents/x', [FAR]),
+    ])
     assert.ok(sel.deferredTests.includes(FAR), sel.reason)
   })
 
@@ -156,11 +205,11 @@ describe('recent gate failures of other branches (fixture repo)', () => {
     const landed = { branch: 'agents/other', state: 'landed', updatedAt: ago(0) }
     const state = stateWith(t, {
       'merge-train-queue.json': { entries: [landed] },
-      [LEDGER]: { observations: [failed('agents/other', [FAR])], filed: [] },
+      [LEDGER]: { observations: failedTwice([FAR]), filed: [] },
     })
     const sel = select(state)
     assert.ok(sel.selectedTests.includes(FAR), sel.reason)
-    assert.match(sel.reason, /; 0 promoted from recorded gate failures, 1 from recent/)
+    assert.match(sel.reason, /; 0 promoted from recorded gate failures, 1 must-run from recent/)
   })
 
   test('a missing ledger is empty; a malformed one is unreadable and leaves the selection as it was', t => {
@@ -177,7 +226,7 @@ describe('recent gate failures of other branches (fixture repo)', () => {
       assert.equal(sel.mode, 'scoped')
       assert.deepEqual(sel.selectedTests, plain.selectedTests)
       assert.deepEqual(sel.deferredTests, plain.deferredTests)
-      assert.match(sel.reason, /, 0 from recent failures of other branches \(1 unreadable record/)
+      assert.match(sel.reason, /, 0\/0 budgeted from .* \(1 unreadable record/)
     }
   })
 
@@ -218,7 +267,7 @@ describe('recent gate failures of other branches (fixture repo)', () => {
     })
     const { observations } = JSON.parse(readFileSync(join(state, LEDGER), 'utf8'))
     assert.equal(observations[0].classes[0].test, WALKER)
-    const sel = select(state)
+    const sel = select(state, 3500)
     assert.ok(sel.selectedTests.includes(WALKER), sel.reason)
   })
 
@@ -226,14 +275,14 @@ describe('recent gate failures of other branches (fixture repo)', () => {
     // 1.5 s fits exactly one 1 s closure suite.
     const base = withLedger(t, [], 1500)
     assert.deepEqual([base.selectedTests, base.deferredTests], [[NEAR], [FAR]])
-    const sel = withLedger(t, [failed('agents/other', [WALKER, REPO_GUARD])], 1500)
+    const sel = withLedger(t, failedTwice([WALKER, REPO_GUARD]), 1500)
     assert.deepEqual(sel.selectedTests, [WALKER, REPO_GUARD, NEAR])
     assert.deepEqual(sel.deferredTests, [FAR])
   })
 
   test('the selector CLI reads the same ledger', t => {
     const state = stateWith(t, {
-      [LEDGER]: { observations: [failed('agents/other', [WALKER])], filed: [] },
+      [LEDGER]: { observations: failedTwice([WALKER]), filed: [] },
     })
     const args = [PREFLIGHT, '--root', root, '--changed', CHANGE.join(',')]
     const env = { ...process.env, ...envFor(state, 1) }
