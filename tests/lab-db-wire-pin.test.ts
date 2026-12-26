@@ -380,7 +380,7 @@ describe('read sessions are gone before their database is reset or removed', () 
           fork: {
             forkId,
             origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             dbSnapshots: labForkDbSnapshots([conn], lifetime),
             ...{ ...FRESH_FORK_POD, warmReset },
             ...FORK_IDLE,

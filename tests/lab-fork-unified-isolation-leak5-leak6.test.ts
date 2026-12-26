@@ -823,5 +823,5 @@ test('an attached fork swaps the sentinel write bind for its own dir too; an una
   assert.ok(!existsSync(site.hostDir) && existsSync(write))
 
   const unarmed = await (await attached(t, {})).fork()
-  assert.ok(unarmed.kind === 'forked' && unarmed.fork.fsSentinel.kind === 'not_mounted')
+  assert.ok(unarmed.kind === 'forked' && unarmed.fork.fsSentinel.kind === 'not_armed')
 })

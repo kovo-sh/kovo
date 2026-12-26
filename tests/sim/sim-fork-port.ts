@@ -117,7 +117,7 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
         origin,
         containerName,
         connections: [{ engine: 'sqlite', container: 'sim-target', file: ':memory:' }],
-        fsSentinel: { kind: 'not_mounted' },
+        fsSentinel: { kind: 'not_armed' },
       },
       async () => {
         if (behavior.kind !== 'dispose_fails') return close(run, forkId, 'disposed')

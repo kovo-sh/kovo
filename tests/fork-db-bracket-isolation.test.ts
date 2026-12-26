@@ -156,7 +156,7 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
         const fork = {
           forkId,
           origin,
-          fsSentinel: { kind: 'not_mounted' },
+          fsSentinel: { kind: 'not_armed' },
           ...FRESH_FORK_POD,
           ...FORK_IDLE,
           dbSnapshots: NO_FORK_DB,
@@ -319,7 +319,7 @@ async function checkout(...answers: Answer[]) {
           kind: 'forked',
           fork: {
             ...fork,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,

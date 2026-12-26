@@ -371,7 +371,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
           {
             ...{ forkId, origin: 'http://127.0.0.1:4000', containerName: forkId },
             ...{ backend: 'cloned_server', connections: [] as never },
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
           },
           dispose,
         )

@@ -17,6 +17,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-memory.ts'
 import {
   bootedForkMountArgs,
+  forkFsSentinelOf,
   mintForkSentinelWriteDir,
 } from '../src/server/runtime/lab/lab-fork-shared-mounts.ts'
 import {
@@ -111,8 +112,9 @@ test('explore rounds reuse on zero writes, reset when resettable, else fail clos
   assert.equal(resetOrReuseWarmPod(mounted, { kind: 'read_only' }).kind, 'cold_fork')
 })
 
-test('the engine-read write surface: own clones and image volumes reset, a shared bind or volume goes cold', async () => {
+test('the engine-read write surface: a staged DB and image volumes reset, a clone, shared bind or volume goes cold', async () => {
   const clone = { Type: 'volume', Name: 'kovo-clone-1', Destination: '/app/uploads', RW: true }
+  const staged = { Type: 'bind', Source: '/kovo/staged', Destination: '/srv/db', RW: true }
   const image = { Type: 'volume', Name: 'c0'.repeat(32), Destination: '/var/cache/app', RW: true }
   const bind = { Type: 'bind', Source: '/srv/up', Destination: '/srv/up', RW: true }
   const shared = { Type: 'volume', Name: 'live-media', Destination: '/media', RW: true }
@@ -122,8 +124,11 @@ test('the engine-read write surface: own clones and image volumes reset, a share
       ...['run', '--mount', 'type=volume,source=kovo-clone-1,target=/app/uploads'],
       ...['--mount', 'type=volume,source=live-media,target=/media', 'app:1'],
     ],
-    hostOwned: ['/app/uploads'],
-  }
+    owners: [
+      { kind: 'app_volume_clone', target: '/app/uploads' },
+      { kind: 'host_staged_db', target: '/srv/db' },
+    ],
+  } as const
   const settle = async (mounts: readonly object[]) => {
     const { run } = engine([['inspect --type container', JSON.stringify([true, mounts])]])
     const writeSurface = await readForkWriteSurface(run, launched, NO_SIGNAL)
@@ -132,7 +137,7 @@ test('the engine-read write surface: own clones and image volumes reset, a share
       reason: 'db_rows_changed',
     })
   }
-  const settled = await settle([clone, image])
+  const settled = await settle([staged, image])
   assert.equal(settled.kind, 'reset')
   // The kept pod is dirty from here on: a proof round installs `heapEpoch: 0` alone.
   assert.deepEqual(settled.kind === 'reset' && settled.heap, {
@@ -141,10 +146,11 @@ test('the engine-read write surface: own clones and image volumes reset, a share
   })
   assert.equal(CLEAN_S0_HEAP.heapEpoch, 0)
   for (const [mount, target] of [
+    [clone, '/app/uploads'],
     [bind, '/srv/up'],
     [shared, '/media'],
   ] as const)
-    assert.deepEqual(await settle([clone, image, mount]), {
+    assert.deepEqual(await settle([staged, image, mount]), {
       kind: 'cold_fork',
       reason: `writable_mounts:${target}`,
     })
@@ -326,7 +332,8 @@ test('a fork whose live primary never mounted the sentinel gets its own private 
     { kind: 'volume', name: 'app-a_uploads', target: '/app/uploads', readOnly: false },
   ]
   const dir = mintForkSentinelWriteDir(spec, appMounts)
-  assert.ok(dir !== null)
+  assert.ok(dir.kind === 'private_write_dir')
+  assert.deepEqual(forkFsSentinelOf(dir), { kind: 'private_write_dir', hostDir: dir.hostDir })
   assert.deepEqual(dir.own, [])
   assert.equal(dir.added.length, 2)
   const [write, read] = dir.added
@@ -341,9 +348,19 @@ test('a fork whose live primary never mounted the sentinel gets its own private 
     { kind: 'bind', source: '/srv/x', target: '/kovo-sentinel', readOnly: true },
   ]
   const before = readdirSync(spec.hostDir).length
-  assert.equal(mintForkSentinelWriteDir(spec, covering), null)
+  const refusal = (armed: LabFsSentinelMount | undefined, mounts: readonly AttachMount[]) =>
+    forkFsSentinelOf(mintForkSentinelWriteDir(armed, mounts))
+  assert.deepEqual(refusal(spec, covering), { kind: 'not_carried', why: 'target_occupied' })
+  // The live primary holds the run's read bind without its write bind: half a pair is no sentinel.
+  const half: AttachMount[] = [
+    { kind: 'bind', source: join(spec.hostDir, 'read'), target: spec.readPath, readOnly: true },
+  ]
+  assert.deepEqual(refusal(spec, half), { kind: 'not_carried', why: 'live_pair_incomplete' })
   assert.equal(readdirSync(spec.hostDir).length, before)
   // No armed sentinel, or a pre-planted read-only one: nothing to mount.
-  assert.equal(mintForkSentinelWriteDir(undefined, appMounts), null)
-  assert.equal(mintForkSentinelWriteDir({ ...spec, readOnly: true }, appMounts), null)
+  assert.deepEqual(refusal(undefined, appMounts), { kind: 'not_armed' })
+  assert.deepEqual(refusal({ ...spec, readOnly: true }, appMounts), {
+    kind: 'not_carried',
+    why: 'pre_planted_read_only',
+  })
 })
