@@ -392,7 +392,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
     assert.deepEqual(pick.tests, ['tests/b.test.ts', 'tests/a.test.ts', 'tests/bundle.test.ts'])
     assert.match(
       pick.selection,
-      /3\/3 affected .*0 deferred.*; 1 promoted from recorded gate failures, 0 from recent failures of other branches$/,
+      /3\/3 affected .*0 deferred.*; 1 promoted from recorded gate failures, 0 must-run from .*, 0\/0 budgeted from .* selected$/,
     )
     // Even a 1 ms budget never defers it (a test absent from the inventory is never run).
     const tight = scope(
@@ -410,7 +410,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
     assert.deepEqual(pick.tests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
     assert.match(
       pick.selection,
-      /1 deferred.*; 0 promoted from recorded gate failures, 0 from recent failures of other branches \(2 unreadable record\(s\)\)$/,
+      /1 deferred.*; 0 promoted from recorded gate failures, 0 must-run from .*, 0\/0 budgeted from .* selected \(2 unreadable record\(s\)\)$/,
     )
   })
 

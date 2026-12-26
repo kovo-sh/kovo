@@ -355,7 +355,7 @@ test('runPlacedPreEnqueueCheck: the fanout request and the tree command carry th
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'peer', host: 'peer.invalid' }] }),
   }
   const { fanouts, remote } = placedCheck(t, () => reply(''), env, { observations, filed: [] })
-  const names = { overlap: [], recent: ['tests/other.test.ts'], unreadable: 0 }
+  const names = { overlap: [], recent: [], recentOnce: ['tests/other.test.ts'], unreadable: 0 }
   assert.equal(fanouts.length, 1)
   assert.deepEqual(JSON.parse(fanouts[0]!).gateFailures, { kind: 'sent', ...names })
   assert.ok(remote.includes(` '--gate-failures' '${JSON.stringify(names)}'`), remote)
