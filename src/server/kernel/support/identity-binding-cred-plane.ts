@@ -48,10 +48,8 @@ export type CredentialPlane =
 export type CredentialSighting = 'seen' | 'absent' | 'unobserved'
 
 /** Every recorded value of one header (never a folded last-wins one). */
-const headerValues = (
-  headers: Readonly<Record<string, string>>,
-  name: string,
-): readonly string[] => wireHeaderValues(headers).values.get(name) ?? []
+const headerValues = (headers: Readonly<Record<string, string>>, name: string): readonly string[] =>
+  wireHeaderValues(headers).values.get(name) ?? []
 
 /** Raw-header credentials: bearer / api-key tokens and cookie values (>= 8 chars). */
 function headerAtoms(ex: FactExchange): string[] {
@@ -203,9 +201,9 @@ function recordedMint(ex: FactExchange, name: string): string | null {
   const minted = headerValues(ex.responseHeaders, 'set-cookie')
     .flatMap(setCookieLines)
     .flatMap(line => {
-    const cookie = setCookieAttributes(line)
-    return cookie?.name === name ? [cookie.value] : []
-  })
+      const cookie = setCookieAttributes(line)
+      return cookie?.name === name ? [cookie.value] : []
+    })
   const value = minted.length === 1 ? minted[0]! : ''
   return value === '' || isMaskedWireValue(value) ? null : value
 }
