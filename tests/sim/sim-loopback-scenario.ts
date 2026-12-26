@@ -19,6 +19,7 @@ import {
   type TwinMode,
   withModelFaults,
 } from './sim-loopback-edge.ts'
+import { confirmedRowsOf, contractTripsOf } from './sim-scan.ts'
 
 export interface LoopbackScenario {
   readonly app: FaultApp
@@ -41,17 +42,21 @@ export interface LoopbackRun {
   readonly result: SynthExecutionResult
   /** Per model profile, in failover order. */
   readonly model: readonly SynthTelemetry[]
+  /** What the run's store holds: its confirmed rows (`confirmedRowsOf`) and tripped contracts. */
+  readonly confirmedRows: readonly string[]
+  readonly contractTrips: readonly string[]
   /** Planned faults that did not land in full. */
   readonly missed: readonly EdgeFault[]
 }
 
 /** The model profiles of a run, in failover order; a burst follows the product from one to the next. */
-const PROFILES = ['lead', 'peer'] as const
+export const PROFILES = ['lead', 'peer'] as const
 
 /** Scan `mode`'s build of the scenario's app with the real `Execution`, over real sockets on every edge. */
 export async function runLoopbackScenario(
   { app, faults }: LoopbackScenario,
   mode: TwinMode,
+  seed: number | string = app.name,
 ): Promise<LoopbackRun> {
   const schedule = new FaultSchedule(faults)
   await using target = await openLoopbackTarget(app, mode, schedule)
@@ -61,7 +66,14 @@ export async function runLoopbackScenario(
   const secrets = target.personas.map(p => p.secret)
   const policy = withModelFaults(idealOraclePolicy, schedule)
   for (const id of PROFILES)
-    server.registerSession(id, { policy, seed: app.name, manifest: target.manifest, secrets })
-  const result = await runSynthExecution({ target: target.target, server, sessionIds: PROFILES })
-  return { result, model: PROFILES.map(id => server.getTelemetry(id)), missed: schedule.missed() }
+    server.registerSession(id, { policy, seed, manifest: target.manifest, secrets })
+  let stored: Pick<LoopbackRun, 'confirmedRows' | 'contractTrips'> | undefined
+  const result = await runSynthExecution({
+    ...{ target: target.target, server, sessionIds: PROFILES },
+    onBeforeTeardown: (storage, runId) => {
+      const confirmedRows = confirmedRowsOf(storage, runId)
+      stored = { confirmedRows, contractTrips: contractTripsOf(storage, runId) }
+    },
+  })
+  return { result, ...stored!, model: PROFILES.map(id => server.getTelemetry(id)), missed: schedule.missed() }
 }

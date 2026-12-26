@@ -54,9 +54,12 @@ fi
 
 # Required suites: fail closed if a rename/delete would silently drop the default-ON Recall v10 guard or the
 # Synth-LLM `/v1/responses` SSE property gate (ideal oracle / schema explorer / chaos + liar / ddmin shrinker), or the
-# whole-scan deterministic simulation (stop gate, rate limits, clock jumps, clean twin).
+# whole-scan deterministic simulation (stop gate, rate limits, clock jumps, clean twin), or the recall contract cells
+# (64 virtual and 8 real-socket seeds, six planted faults that must each trip their contract).
 REQUIRED_SIM_TESTS=(
   tests/sim/dst-vertical-slice.test.ts
+  tests/sim/recall-contracts-loopback.test.ts
+  tests/sim/recall-contracts-virtual.test.ts
   tests/sim/recall-default-on-replay.test.ts
   tests/sim/synth-llm-ideal-and-schema.test.ts
   tests/sim/synth-llm-property.test.ts

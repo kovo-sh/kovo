@@ -3,7 +3,8 @@
  * live turn driver -> swarm worker pool -> `CodingProveHost` -> confirmation kernel -> `FindingSink`) on a `SimRuntime`.
  * Only the outer edges are simulated: the clock, the target behind the broker's `transport`, the model behind the
  * provider's `fetch`, the worker container (no command of a simulated worker leaves the host) and `Math.random`. With
- * `fork` the target is a loopback lab whose forks come from `sim-fork-port.ts`.
+ * `fork` the target is a loopback lab whose forks come from the real `LabForkPool` over
+ * `sim-engine-exec.ts`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -23,8 +24,16 @@ import { Store } from '../../src/server/store.ts'
 import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
-import { createStubWorkerBackend } from './flight-sim.ts'
-import { createSimForkPort, type SimForkBehavior, type SimForkEvent } from './sim-fork-port.ts'
+import {
+  createSimEngine,
+  type SimForkBehavior,
+  type SimForkEvent,
+  simWorkerBackend,
+} from './sim-engine-exec.ts'
+import {
+  type SynthStaticTargetPersona,
+  toApprovedRunPersona,
+} from '../../scripts/lib/synth-llm/execution-harness.ts'
 import type { SynthClock } from '../../scripts/lib/synth-llm/server.ts'
 import {
   type ChoicePick,
@@ -38,11 +47,15 @@ import {
   type SimTapes,
 } from './sim-provider.ts'
 import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
+import { type FaultApp, type FaultSchedule, HANDLES } from './sim-loopback-edge.ts'
 import {
+  type AppSimTarget,
+  createAppSimTarget,
   createLoopbackSimTarget,
   createSimTarget,
   type LoopbackSimTarget,
   SIM_UNIVERSE_HEADER,
+  type SimEndpoint,
   type SimTarget,
 } from './sim-transport.ts'
 import { mulberry32 } from './stateful-sim.ts'
@@ -76,6 +89,8 @@ export interface SimScanOptions {
   /** The scan's choices (default: the seed's own). The caller keeps them, so they survive a scan that throws. */
   readonly tapes?: SimTapes
   readonly onTargetRequest?: TargetHook
+  /** Sees every run event as it is stored, so what a scan reported survives a scan that throws. */
+  readonly onEvent?: (event: SimEvent) => void
   /**
    * Point `Date.now` at the run's clock too. The broker's exchange end stamps still read it (`liveExchangeWallClock`),
    * so an oracle that orders two exchanges by their wall-clock windows can only settle with this on.
@@ -83,8 +98,12 @@ export interface SimScanOptions {
   readonly virtualDateNow?: true
   /** Open the scripted model on the scan's clock (default: {@link inProcessModel}); the caller closes what it opens. */
   readonly openModel?: (clock: SynthClock) => SimModel | Promise<SimModel>
-  /** What a worker says on its `turn`-th turn (default: {@link proveThenReport}). */
-  readonly worker?: (turn: number, collection: string) => PlannedSynthReply
+  /** Scan this fault app (one worker) instead of the records twin; `schedule` holds its database faults. */
+  readonly app?: { readonly app: FaultApp; readonly schedule: FaultSchedule }
+  /** What a worker says on its `turn`-th turn (default: {@link proveThenReport}, or the fault app's own proof). */
+  readonly worker?: SimWorker
+  /** `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). */
+  readonly root?: 'patient' | 'hasty'
   /** Attach the scan to a loopback lab whose forks behave like this (default: a remote target nothing forks). */
   readonly fork?: SimForkBehavior
   /** The operator's stop, or with `keepDir` the instant the process of a crashed scan ends. */
@@ -93,6 +112,17 @@ export interface SimScanOptions {
   readonly keepDir?: string
   /** Resume `runId` from the store a dead process left in `keepDir`; the clock continues at `atMs`. */
   readonly restart?: { readonly runId: string; readonly atMs: number }
+}
+
+export type SimWorker = (turn: number, area: string, view: SynthRequestView) => PlannedSynthReply
+
+/** What one scan works on: its target, who holds which credential, the documented routes and one area per worker. */
+interface SimWorld {
+  readonly target: SimEndpoint
+  readonly personas: readonly SynthStaticTargetPersona[]
+  readonly routes: readonly (readonly [method: string, path: string])[]
+  readonly areas: readonly string[]
+  readonly worker: SimWorker
 }
 
 /** A response the edge in front of the target answers itself. */
@@ -184,6 +214,8 @@ export interface SimScan {
   readonly stopReason: string | null
   /** `(origin, method, endpoint, vulnClass, verdict)` of every confirmed row in SQLite, sorted. */
   readonly confirmedRows: readonly string[]
+  /** The id of every runtime contract that tripped, sorted. */
+  readonly contractTrips: readonly string[]
   readonly elapsedVirtualMs: number
   readonly elapsedRealMs: number
 }
@@ -226,25 +258,90 @@ export const REPORT: PlannedSynthReply = {
   text: 'proof round settled',
 }
 
-/** The Root spawns one worker per collection and waits until none runs; each worker works its own collection. */
+/** `w<N>` of the worker that sent `view`. */
+export const workerNumberOf = (view: SynthRequestView): number =>
+  Number(/:w(\d+)$/.exec(view.sessionKey)?.[1])
+
+/** The Root spawns one worker per area and finishes once none runs; each worker works its own area. */
 function brain(
   view: SynthRequestView,
-  worker: NonNullable<SimScanOptions['worker']>,
+  areas: readonly string[],
+  worker: SimWorker,
+  root: NonNullable<SimScanOptions['root']>,
 ): PlannedSynthReply {
   const turn = view.conversationTurn
   if (view.toolNames.includes('spawn_worker')) {
-    const area = COLLECTIONS[turn]
+    const area = areas[turn]
     if (area !== undefined)
       return toolCall('spawn', 'spawn_worker', { area, brief: `verify ${area}` })
-    if (runningWorkers(view) !== 0) return toolCall('wait', 'wait_for_workers', {})
+    const refused = view.results.at(-1)?.toolName === 'finish_scan'
+    if (refused || (root === 'patient' && runningWorkers(view) !== 0))
+      return toolCall('wait', 'wait_for_workers', {})
     return toolCall('finish', 'finish_scan', {
       disposition: 'verified',
       summary: 'every area settled',
     })
   }
-  const nth = Number(/:w(\d+)$/.exec(view.sessionKey)?.[1])
-  return worker(turn, COLLECTIONS[(nth - 1) % COLLECTIONS.length]!)
+  return worker(turn, areas[(workerNumberOf(view) - 1) % areas.length]!, view)
 }
+
+/** The records twin: one worker per collection, one bearer persona per tenant. */
+const recordsWorld = (target: SimTarget): SimWorld => ({
+  target,
+  areas: COLLECTIONS,
+  worker: proveThenReport,
+  personas: (['a', 'b'] as const).map(tenant => ({
+    handle: `member_${tenant}`,
+    roleLabel: `tenant-${tenant} member`,
+    authKind: 'bearer',
+    secret: target.tokens[tenant],
+    tenantRef: `tenant-${tenant}`,
+  })),
+  routes: COLLECTIONS.flatMap(path => [
+    ['GET', path] as const,
+    ['POST', path] as const,
+    ['GET', `${path}/:id`] as const,
+  ]),
+})
+
+/** A fault app: one worker reads its first listing, runs its proof, then reports. */
+function appWorld(target: AppSimTarget, { name, routes, proof }: FaultApp): SimWorld {
+  const [method, path] = routes[0]!
+  return {
+    ...{ target, routes, areas: [name], personas: target.personas },
+    worker: turn => {
+      if (turn === 0) return toolCall('explore', 'http_send', { principalId: HANDLES[0], method, path })
+      return turn === 1 ? proveTenancy(proof) : REPORT
+    },
+  }
+}
+
+/** `(origin, method, endpoint, vulnClass, verdict)` of every confirmed finding of the run, sorted. */
+export const confirmedRowsOf = (storage: Store, runId: string): readonly string[] =>
+  // The stored row carries the operation columns the triage view type leaves out.
+  (
+    storage.queryFindings(runId, { status: 'confirmed' }) as readonly (TriagedFinding & {
+      readonly method?: string
+      readonly endpoint?: string
+    })[]
+  )
+    .map(f => [f.origin, f.method, f.endpoint, `${f.category}/${f.cwe}`, f.verificationStatus])
+    .map(row => row.join(' '))
+    .sort()
+
+/** The id of every runtime contract the run's stored events say tripped, sorted. */
+export const contractTripsOf = (storage: Store, runId: string): readonly string[] => {
+  const rows = storage.client
+    .prepare("SELECT detail FROM events WHERE run_id = ? AND kind = 'contract.violation'")
+    .all(runId) as { detail: string }[]
+  return [...new Set(rows.map(r => String((JSON.parse(r.detail) as { id: unknown }).id)))].sort()
+}
+
+/** The one contract that observes a busy schedule (finders hold every slot while a lead waits), never a fault. */
+const BUSY_SCHEDULE = 'engine.swarm.prover_starved_with_open_leads'
+
+export const faultTripsOf = (trips: readonly string[]): readonly string[] =>
+  trips.filter(id => id !== BUSY_SCHEDULE)
 
 /** The run's durable record: the only thing a scan's fork and settlement invariants may read. */
 function readPersisted(storage: Store, runId: string): SimPersisted {
@@ -310,6 +407,7 @@ export interface SoundnessBasis {
 /** Every scan's own invariants. */
 export function assertSound(s: SimScan, { sandboxTimeouts = 0 }: SoundnessBasis = {}): void {
   s.runtime.assertClean()
+  assert.deepEqual(faultTripsOf(s.contractTrips), [], 'no runtime contract tripped')
   const count = (name: string): number => s.counters[name] ?? 0
   const confirmed = count('kernel.confirmed')
   assert.equal(s.confirmedRows.length, confirmed, 'SQLite rows = kernel verdicts')
@@ -334,34 +432,18 @@ function terminalOf(events: readonly SimEvent[]) {
   }
 }
 
-/** A fresh approved run over the target's collections, one bearer persona per tenant. */
-async function approveRun(storage: Store, target: SimTarget, budgetUsd: number): Promise<string> {
+/** A fresh approved run over the world's documented routes. */
+async function approveRun(storage: Store, world: SimWorld, budgetUsd: number): Promise<string> {
+  const { origin } = world.target
   const { runId } = await setupApprovedRun(storage, {
     environment: 'local-lab',
-    seeds: [target.origin],
+    seeds: [origin],
     tier: 3,
     budgetUsd,
-    personas: (['a', 'b'] as const).map(tenant => ({
-      handle: `member_${tenant}`,
-      roleLabel: `tenant-${tenant} member`,
-      authKind: 'bearer' as const,
-      secret: target.tokens[tenant],
-      tenantRef: `tenant-${tenant}`,
-    })),
+    personas: world.personas.map(toApprovedRunPersona),
   })
-  for (const path of COLLECTIONS)
-    for (const [method, pathTemplate] of [
-      ['GET', path],
-      ['POST', path],
-      ['GET', `${path}/:id`],
-    ] as const)
-      storage.upsertEndpoint({
-        runId,
-        origin: target.origin,
-        method,
-        pathTemplate,
-        source: 'openapi',
-      })
+  for (const [method, pathTemplate] of world.routes)
+    storage.upsertEndpoint({ runId, origin, method, pathTemplate, source: 'openapi' })
   return runId
 }
 
@@ -377,7 +459,9 @@ function resumeRun(
 }
 
 export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
-  const { seed, restart, tapes = createSimTapes(seed), worker = proveThenReport } = options
+  const { seed, restart, tapes = createSimTapes(seed), root = 'patient' } = options
+  if (options.app !== undefined && options.fork !== undefined)
+    throw new Error('a fault app is a remote target: nothing forks it')
   const dir = options.keepDir ?? mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-scan-'))
   // A restart recovers on the run's own clock, below.
   const storage =
@@ -386,25 +470,33 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
   const realRandom = Math.random
   const realNow = Date.now
   Math.random = mulberry32(seed)
+  using machines = new DisposableStack()
   try {
     const runtime = createSimRuntime(seed)
     let forks: SimForks | null = null
-    let target: SimTarget
-    let forkSource: ReturnType<typeof createSimForkPort>['forkSource'] | undefined
-    if (options.fork === undefined) {
-      target = createSimTarget(options.twin, seed, COLLECTIONS)
+    let world: SimWorld
+    let forkSource: ReturnType<typeof createSimEngine>['forkSource'] | undefined
+    if (options.app !== undefined) {
+      const { app, schedule } = options.app
+      const disk = join(dir, 'target')
+      const target = machines.use(await createAppSimTarget(app, options.twin, schedule, { disk, seed }))
+      world = appWorld(target, app)
+    } else if (options.fork === undefined) {
+      world = recordsWorld(createSimTarget(options.twin, seed, COLLECTIONS))
     } else {
       const lab = createLoopbackSimTarget(options.twin, seed, LAB_PORT, COLLECTIONS)
-      const port = createSimForkPort({ runtime, target: lab, behavior: options.fork })
+      const port = createSimEngine({ runtime, target: lab, behavior: options.fork })
       // The attached stack's health path is known, so the session asks no engine for it.
       recordOriginBootFacts(lab.origin, { healthPath: COLLECTIONS[0], observedColdBootMs: 0 })
       forks = { target: lab, events: port.events }
       forkSource = port.forkSource
-      target = lab
+      world = recordsWorld(lab)
     }
+    const { target, areas } = world
+    const worker = options.worker ?? world.worker
     const recovered = restart === undefined ? null : readPersisted(storage, restart.runId)
     if (restart !== undefined) resumeRun(storage, runtime, restart)
-    const runId = restart?.runId ?? (await approveRun(storage, target, options.budgetUsd))
+    const runId = restart?.runId ?? (await approveRun(storage, world, options.budgetUsd))
     const targetRequests: SimTargetRequest[] = []
     const transport: Transport = async (url, address, signal, opts) => {
       const route = `${opts?.method ?? 'GET'} ${url.pathname}`
@@ -428,7 +520,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
       seed,
       latency,
       runtime,
-      brain: view => brain(view, worker),
+      brain: view => brain(view, areas, worker, root),
       profiles: options.profiles,
     })
     const events: SimEvent[] = []
@@ -441,17 +533,18 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
       transport,
     })
     const run = storage.run(runId)
-    const unsubscribe = storage.onRunEvent(
-      runId,
-      e => void events.push({ kind: e.kind, atMs: runtime.monotonicNow(), detail: e.detail ?? {} }),
-    )
+    const unsubscribe = storage.onRunEvent(runId, ({ kind, detail }) => {
+      const event = { kind, atMs: runtime.monotonicNow(), detail: detail ?? {} }
+      events.push(event)
+      options.onEvent?.(event)
+    })
     const graph = composeRun(
       {
         storage,
         broker,
         personaAuth: new PersonaAuthManager(),
         canaryBroker,
-        backend: createStubWorkerBackend(),
+        backend: simWorkerBackend(),
         profiles: provider.profiles,
         providerSeams: provider.seams,
         ...(forkSource === undefined ? {} : { forkSource }),
@@ -464,7 +557,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
     const topology = {
       approvedHosts: () => 1,
       mountedRepos: () => 0,
-      explicitOverride: COLLECTIONS.length + 1,
+      explicitOverride: areas.length + 1,
     }
     if (options.virtualDateNow) Date.now = runtime.wallNow
     const startedMs = performance.now()
@@ -472,11 +565,6 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
     const elapsedRealMs = performance.now() - startedMs
     unsubscribe()
     const end = terminalOf(events)
-    // The stored row carries the operation columns the triage view type leaves out.
-    const findings = storage.queryFindings(runId) as readonly (TriagedFinding & {
-      readonly method?: string
-      readonly endpoint?: string
-    })[]
     return {
       runId,
       persisted: readPersisted(storage, runId),
@@ -490,11 +578,8 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
       confirmedPersisted: end.confirmedCount,
       probesSent: end.probes,
       stopReason: end.stopReason,
-      confirmedRows: findings
-        .filter(f => f.status === 'confirmed')
-        .map(f => [f.origin, f.method, f.endpoint, `${f.category}/${f.cwe}`, f.verificationStatus])
-        .map(row => row.join(' '))
-        .sort(),
+      confirmedRows: confirmedRowsOf(storage, runId),
+      contractTrips: contractTripsOf(storage, runId),
       elapsedVirtualMs: runtime.monotonicNow(),
       elapsedRealMs,
     }
