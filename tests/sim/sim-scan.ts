@@ -192,6 +192,8 @@ export interface SimConfirmed {
 
 /** The lab side of a forking scan. */
 export interface SimForks {
+  /** What the case planted in the lab's engine. */
+  readonly behavior: SimForkBehavior
   readonly target: LoopbackSimTarget
   readonly events: readonly SimForkEvent[]
 }
@@ -344,6 +346,10 @@ const BUSY_SCHEDULE = 'engine.swarm.prover_starved_with_open_leads'
 export const faultTripsOf = (trips: readonly string[]): readonly string[] =>
   trips.filter(id => id !== BUSY_SCHEDULE)
 
+/** What the planted fork behavior itself makes the host record: a refused checkout names the peers it could not attest. */
+const plantedTripsOf = (forks: SimForks | null): readonly string[] =>
+  forks?.behavior.kind === 'unavailable' ? ['runtime.lab_fork.peers_unattested_refusal'] : []
+
 /** The run's durable record: the only thing a scan's fork and settlement invariants may read. */
 function readPersisted(storage: Store, runId: string): SimPersisted {
   const exchanges = storage.client
@@ -408,7 +414,11 @@ export interface SoundnessBasis {
 /** Every scan's own invariants. */
 export function assertSound(s: SimScan, { sandboxTimeouts = 0 }: SoundnessBasis = {}): void {
   s.runtime.assertClean()
-  assert.deepEqual(faultTripsOf(s.contractTrips), [], 'no runtime contract tripped')
+  assert.deepEqual(
+    faultTripsOf(s.contractTrips),
+    plantedTripsOf(s.forks),
+    'exactly the runtime contracts the planted fork behavior breaks tripped',
+  )
   const count = (name: string): number => s.counters[name] ?? 0
   const confirmed = count('kernel.confirmed')
   assert.equal(s.confirmedRows.length, confirmed, 'SQLite rows = kernel verdicts')
@@ -491,7 +501,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
       const port = createSimEngine({ runtime, target: lab, behavior: options.fork })
       // The attached stack's health path is known, so the session asks no engine for it.
       recordOriginBootFacts(lab.origin, { healthPath: COLLECTIONS[0], observedColdBootMs: 0 })
-      forks = { target: lab, events: port.events }
+      forks = { behavior: options.fork, target: lab, events: port.events }
       forkSource = port.forkSource
       world = recordsWorld(lab)
     }
