@@ -335,7 +335,9 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
  * host fact log: exchange id, request origin, full `pathAndQuery`, host-injected persona (`null`: no host credential)
  * and status. The same rows feed the explore lead intake and the Tier 2 observed-denial index.
  */
-export const loopbackBrokerOriginRows = (factLog: HostFactLog): ExploreExchangeRow[] =>
+export const loopbackBrokerOriginRows = (
+  factLog: HostFactLog,
+): (ExploreExchangeRow & { readonly forkId: string | null })[] =>
   factLog.orderedExchanges().map(x => ({
     id: x.exchangeId,
     origin: x.origin,
@@ -344,6 +346,7 @@ export const loopbackBrokerOriginRows = (factLog: HostFactLog): ExploreExchangeR
     pathAndQuery: x.pathAndQuery,
     personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,
     status: x.status,
+    forkId: null,
   }))
 
 // =====================================================================================================================

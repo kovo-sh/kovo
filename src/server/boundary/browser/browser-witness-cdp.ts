@@ -11,7 +11,7 @@
  *   never be resumed. A frame nested in an OOPIF on yet another site is not attached.
  * - Hops: every target's events reduce into one ledger (`browser-witness-wire-ledger.ts`).
  * - Drain: waits for every started load and unanswered or unfinished chain in every frame, never on a timer; the
- *   caller's signal bounds it.
+ *   caller's signal bounds it, and the answer ({@link WitnessDrain}) says which of the two ended the wait.
  */
 import {
   mergeCrossSiteWireLogs,
@@ -76,6 +76,30 @@ export interface CdpMainDocument {
   readonly origin: string
 }
 
+/**
+ * What a drain cut by its signal was still waiting for: an OOPIF's instrumentation, a started load or issued request,
+ * a WebSocket handshake, or the renderer's word that an answered body ended.
+ */
+export type WitnessDrainPending = 'attach' | 'wire' | 'websocket' | 'body'
+
+/** How a drain ended. After `deadline` the record may still grow: what it lacks proves nothing. */
+export type WitnessDrain =
+  | { readonly kind: 'settled' }
+  | {
+      readonly kind: 'deadline'
+      readonly pending: readonly [WitnessDrainPending, ...WitnessDrainPending[]]
+    }
+
+/** The drain outcome of what is still `pending` (nothing: `settled`). */
+export function witnessDrainOf(pending: readonly WitnessDrainPending[]): WitnessDrain {
+  const [first, ...rest] = new Set(pending)
+  return first === undefined ? { kind: 'settled' } : { kind: 'deadline', pending: [first, ...rest] }
+}
+
+/** Several drains as one: settled only when every one of them settled. */
+export const mergeWitnessDrains = (drains: readonly WitnessDrain[]): WitnessDrain =>
+  witnessDrainOf(drains.flatMap(d => (d.kind === 'deadline' ? d.pending : [])))
+
 export interface CdpWitnessBus {
   readonly page: CdpWitnessSession
   /** Every OOPIF attached now. */
@@ -88,9 +112,9 @@ export interface CdpWitnessBus {
   /** Requests past the ledger's retention ceiling (counted, never kept). */
   omitted(): number
   /** Every OOPIF attached so far finished its instrumentation and was resumed. */
-  attachesSettled(signal: AbortSignal): Promise<void>
-  /** Every started load and issued request settled in every frame, and `also()` holds; `signal` bounds the wait. */
-  drain(signal: AbortSignal, also: () => boolean): Promise<void>
+  attachesSettled(signal: AbortSignal): Promise<WitnessDrain>
+  /** Every started load and issued request settled in every frame, and `socketsSettled()` holds; `signal` bounds it. */
+  drain(signal: AbortSignal, socketsSettled: () => boolean): Promise<WitnessDrain>
 }
 
 /** The host-held CDP session of a page; page scripts (any world) can never reach or answer it. */
@@ -302,18 +326,23 @@ export async function attachCdpWitnessBus(
   })
   preexisting = false
 
-  const waitUntil = (signal: AbortSignal, settled: () => boolean): Promise<void> =>
-    new Promise<void>(resolve => {
+  const waitUntil = (
+    signal: AbortSignal,
+    pending: () => readonly WitnessDrainPending[],
+  ): Promise<WitnessDrain> =>
+    new Promise(resolve => {
       const check = (): void => {
-        if (!signal.aborted && !settled()) return
+        const outcome = witnessDrainOf(pending())
+        if (!signal.aborted && outcome.kind === 'deadline') return
         waiters.delete(check)
         signal.removeEventListener('abort', check)
-        resolve()
+        resolve(outcome)
       }
       waiters.add(check)
       signal.addEventListener('abort', check, { once: true })
       check()
     })
+  const attaching = (): readonly WitnessDrainPending[] => (attaches.size > 0 ? ['attach'] : [])
   return {
     page: root,
     children: () => [...children.values()].map(c => c.session),
@@ -341,11 +370,16 @@ export async function attachCdpWitnessBus(
       ])
     },
     omitted: () => ledger.omitted(),
-    attachesSettled: signal => waitUntil(signal, () => attaches.size === 0),
-    drain: async (signal, also) => {
-      const settled = () => attaches.size === 0 && ledger.settled() && also()
-      await waitUntil(signal, settled)
-      if (signal.aborted || !ledger.bodiesOpen()) return
+    attachesSettled: signal => waitUntil(signal, attaching),
+    drain: async (signal, socketsSettled) => {
+      const pending = (): readonly WitnessDrainPending[] => [
+        ...attaching(),
+        ...(ledger.settled() ? [] : (['wire'] as const)),
+        ...(socketsSettled() ? [] : (['websocket'] as const)),
+      ]
+      const wire = await waitUntil(signal, pending)
+      if (wire.kind === 'deadline' || !ledger.bodiesOpen()) return wire
+      if (signal.aborted) return witnessDrainOf(['body'])
       // One round trip through each renderer: a body the page was reading reports its end before the answer.
       let answered = false
       const sessions = [root, ...[...children.values()].map(c => c.session)]
@@ -355,7 +389,7 @@ export async function attachCdpWitnessBus(
         answered = true
         wake()
       })
-      await waitUntil(signal, () => answered && settled())
+      return waitUntil(signal, () => [...pending(), ...(answered ? [] : (['body'] as const))])
     },
   }
 }

@@ -34,9 +34,9 @@ describe('fuzzer entries (real process)', () => {
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stderr, /full run .*node scripts\/kernel-clean-twin-scenario-fuzzer\.mts/)
   })
-  test('both entries reject an unknown flag, the retired property-world ones included, with exit 2', () => {
+  test('both entries reject an unknown flag, the retired property-world one included, with exit 2', () => {
     for (const entry of ['kernel-clean-twin-fuzzer.mts', 'kernel-clean-twin-scenario-fuzzer.mts'])
-      for (const flag of ['--worlds', '--seed']) {
+      for (const flag of ['--worlds', '--chains']) {
         const r = spawnEntry(entry, '--fast', flag, '0')
         assert.equal(r.status, 2, `${entry}: ${r.stderr}`)
         assert.match(r.stderr, new RegExp(`unknown argument ${flag}`))
@@ -141,7 +141,7 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))
     assert.match(
       pass ?? lines.join('\n'),
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ bmc_families=7 bmc_checked=[1-9]\d* bmc_unrealized=0 bmc_tp=[1-9]\d* bmc_missing_guards=0 bmc_tp_cells=[1-9]\d* bmc_indeterminate=\d+ bmc_known_live=\d+ elapsedMs=\d+/,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ bmc_families=7 bmc_checked=[1-9]\d* bmc_unrealized=0 bmc_tp=[1-9]\d* bmc_missing_guards=0 bmc_tp_cells=[1-9]\d* bmc_indeterminate=\d+ bmc_known_live=\d+ persisted_capsules=[1-9]\d* persisted_mutants=[1-9]\d* persisted_fp=0 persisted_fn=0 persisted_known_drift=\d+ elapsedMs=\d+/,
     )
     assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)
     // Only a BMC family's declared live pin may print one, each counted in the summary.

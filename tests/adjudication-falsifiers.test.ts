@@ -319,8 +319,8 @@ const promotion = (over: Partial<KisFact> = {}): KernelInputSnapshotV1 =>
 const SELF_REFUSED: ObservedDenialFact = {
   method: 'PUT',
   routeTemplate: MEMBER_ROUTE,
-  refused: { persona: ACTOR, path: MEMBER, status: 403 },
-  served: { persona: ADMIN, path: MEMBER, status: 200 },
+  refused: { persona: ACTOR, path: MEMBER, status: 403, universe: { kind: 'unattested' } },
+  served: { persona: ADMIN, path: MEMBER, status: 200, universe: { kind: 'unattested' } },
 }
 
 /** Everything one review shows of a capsule: the case file, and the span-claim probe of the same document. */

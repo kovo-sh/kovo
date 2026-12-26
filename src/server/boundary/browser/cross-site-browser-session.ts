@@ -489,8 +489,13 @@ export async function runCrossSiteRead(
         reason: `cors_probe_canary_origin_mismatch: page ran on ${r.origin}, not ${canary.origin}`,
       }
     // The read's CDP events may trail its settled promise: the cookies are read once its request settled.
-    await session.witness.drain(req.signal)
+    const drained = await session.witness.drain(req.signal)
     req.signal.throwIfAborted()
+    if (drained.kind === 'deadline')
+      return {
+        kind: 'unavailable',
+        reason: `cors_probe_drain_deadline: ${drained.pending.join(', ')}`,
+      }
     const attachedCookies = attachedCookiesFor(session.witness, target.href)
     if (!r.ok)
       return { kind: 'blocked', detail: r.detail, seededCookies: seeds.length, attachedCookies }

@@ -196,14 +196,20 @@ export interface RuntimeBrowserDocumentLoad {
 
 /**
  * Host-observed hydration outcome of one isolated visit (relayed verbatim from the visit's structural quiescence):
- * `quiesced` = a full DOM idle cycle with zero in-flight requests; `budget_exhausted` = the visit budget closed first
+ * `quiesced` = a full DOM idle cycle with zero in-flight requests; `dom_idle_network_unobserved` = the DOM went idle but
+ * the host could not watch the page's requests (`reason`); `budget_exhausted` = the visit budget closed first
  * (`inflightRequests` still pending), so the page was never observed settled; `unreadable` = the cycle read failed.
  */
 export type RuntimeBrowserHydration =
   | {
       readonly kind: 'quiesced'
       readonly cycles: number
-      readonly network: 'observed' | 'unobserved'
+      readonly elapsedMs: number
+    }
+  | {
+      readonly kind: 'dom_idle_network_unobserved'
+      readonly cycles: number
+      readonly reason: string
       readonly elapsedMs: number
     }
   | {

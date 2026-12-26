@@ -108,8 +108,18 @@ const decoy = (
 const refusal = (routeTemplate: string, path: string, status: number): ObservedDenialFact => ({
   method: 'GET',
   routeTemplate,
-  refused: { persona: { handle: 'viewer_a', tenantRef: 't-1' }, path, status },
-  served: { persona: { handle: 'admin_a', tenantRef: 't-1' }, path, status: 200 },
+  refused: {
+    persona: { handle: 'viewer_a', tenantRef: 't-1' },
+    path,
+    status,
+    universe: { kind: 'unattested' },
+  },
+  served: {
+    persona: { handle: 'admin_a', tenantRef: 't-1' },
+    path,
+    status: 200,
+    universe: { kind: 'unattested' },
+  },
 })
 
 /** Refusals of objects the search probe never named (shared object ids: 0). */

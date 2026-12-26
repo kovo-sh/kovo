@@ -19,7 +19,10 @@ import {
   recordBrowserAttestation,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import { inertMintOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
+import {
+  inertMintOf,
+  silentUnsettled,
+} from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
 import type { RenderSweepBrowserPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
 import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
 import type { RuntimeBrowserHydration } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -383,26 +386,36 @@ describe('B4 reflected inert-mint auto-control', () => {
     assert.ok(counters.includes('coding_prove.browser_exec.inert_control.fired'))
   })
 
-  it('never reads a silent control whose hydration budget closed first as silent (unrun, 0 FP)', async () => {
-    const { state, model } = reflectedRound('reflects')
-    const exhausted: RuntimeBrowserHydration = {
-      kind: 'budget_exhausted',
-      cycles: 3,
-      inflightRequests: 2,
-      elapsedMs: 30_000,
-    }
-    const { sweep, visits, counters } = browserOf(model, exhausted)
-    const out = await settleAsync(state, 'xss_reflected', sweep)
-    assert.equal(visits.length, 1, 'the control visit ran')
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_inert_control_unrun')
-    assert.match(out.hint ?? '', /hydration_unsettled/)
-    assert.ok(counters.includes('coding_prove.browser_exec.inert_control.unrun'))
-    assert.ok(!counters.includes('coding_prove.browser_exec.inert_control.silent'))
-    // Clean twin: the same silent control on a page observed settled still passes the gate.
-    const settled = reflectedRound('reflects')
-    const twin = await settleAsync(settled.state, 'xss_reflected', browserOf(settled.model).sweep)
-    assert.equal(twin.confirmed, true, twin.hint ?? twin.reasonCode)
+  const unsettled: readonly RuntimeBrowserHydration[] = [
+    { kind: 'budget_exhausted', cycles: 3, inflightRequests: 2, elapsedMs: 30_000 },
+    { kind: 'dom_idle_network_unobserved', cycles: 1, reason: 'cdp_attach_failed', elapsedMs: 5 },
+  ]
+  for (const hydration of unsettled)
+    it(`never reads a silent ${hydration.kind} control as silent (unrun, 0 FP)`, async () => {
+      const { state, model } = reflectedRound('reflects')
+      const { sweep, visits, counters } = browserOf(model, hydration)
+      const out = await settleAsync(state, 'xss_reflected', sweep)
+      assert.equal(visits.length, 1, 'the control visit ran')
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'browser_exec_inert_control_unrun')
+      assert.match(out.hint ?? '', /hydration_unsettled/)
+      assert.ok(counters.includes('coding_prove.browser_exec.inert_control.unrun'))
+      assert.ok(!counters.includes('coding_prove.browser_exec.inert_control.silent'))
+      // Clean twin: the same silent control on a page observed settled still passes the gate.
+      const settled = reflectedRound('reflects')
+      const twin = await settleAsync(settled.state, 'xss_reflected', browserOf(settled.model).sweep)
+      assert.equal(twin.confirmed, true, twin.hint ?? twin.reasonCode)
+    })
+
+  it('an armed visit on an unobserved network is unsettled only while silent', () => {
+    const { state } = reflectedRound('reflects')
+    const hydration = unsettled[1]!
+    const [rec] = state.browserAttestations
+    assert.ok(rec)
+    assert.equal(silentUnsettled({ ...rec, hydration, callbackCount: 0 }), true)
+    assert.equal(silentUnsettled({ ...rec, hydration, callbackCount: 1 }), false)
+    const settled = { ...rec, hydration: QUIESCED_HYDRATION, callbackCount: 0 }
+    assert.equal(silentUnsettled(settled), false)
   })
 
   it('an unsettled control that fired the armed nonce still fails closed as fired', async () => {

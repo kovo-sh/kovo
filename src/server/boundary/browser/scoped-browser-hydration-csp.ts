@@ -147,13 +147,19 @@ class CdpHydrationChannel {
   }
 }
 
+/** Whether the visit's CSP issues are read: `unavailable` = Chromium refused `Audits`, which costs the telemetry alone. */
+type CspIssueFeed =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 type HydrationCspProbe =
-  | { readonly kind: 'cdp'; readonly channel: CdpHydrationChannel }
+  | { readonly kind: 'cdp'; readonly channel: CdpHydrationChannel; readonly csp: CspIssueFeed }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
  * Attach the visit's hydration/CSP CDP channel before navigation. `nonce` is the visit's minted attestation nonce
- * (`null` = unarmed: no CSP listener, quiescence only). A page without a CDP channel reports `unavailable`.
+ * (`null` = unarmed: no CSP listener, quiescence only). A page without a CDP channel reports `unavailable`; a refused
+ * `Audits.enable` leaves the request tracking of the visit attached.
  */
 export async function attachHydrationCspProbe(
   context: unknown,
@@ -168,14 +174,34 @@ export async function attachHydrationCspProbe(
     session.on('Network.loadingFinished', p => channel.observeSettled(p))
     session.on('Network.loadingFailed', p => channel.observeSettled(p))
     await session.send('Network.enable')
-    if (nonce !== null) {
-      session.on('Audits.issueAdded', p => channel.observeIssue(p))
-      await session.send('Audits.enable')
-    }
-    return { kind: 'cdp', channel }
+    const csp: CspIssueFeed =
+      nonce === null ? { kind: 'ready' } : await enableCspIssues(session, channel)
+    return { kind: 'cdp', channel, csp }
   } catch (err) {
     return { kind: 'unavailable', reason: `cdp_attach_failed: ${errorText(err)}` }
   }
+}
+
+async function enableCspIssues(
+  session: HostCdpSession,
+  channel: CdpHydrationChannel,
+): Promise<CspIssueFeed> {
+  try {
+    session.on('Audits.issueAdded', p => channel.observeIssue(p))
+    await session.send('Audits.enable')
+    return { kind: 'ready' }
+  } catch (err) {
+    return { kind: 'unavailable', reason: `audits_enable_failed: ${errorText(err)}` }
+  }
+}
+
+/** The visit's CSP tallies, or why the host read none. */
+async function cspTelemetryOf(
+  probe: HydrationCspProbe,
+  window: AbortSignal,
+): Promise<BrowserCspTelemetry> {
+  if (probe.kind === 'unavailable') return probe
+  return probe.csp.kind === 'ready' ? probe.channel.settle(window) : probe.csp
 }
 
 /** `report` plus each refused origin's initiator split; unchanged when the visit has no CDP channel. */
@@ -293,14 +319,10 @@ async function quiesce(
     revealedDetails += cycle.value.revealed
     reveal = false
     if (cycle.value.complete && cycle.value.mutations === 0 && inflight() === 0) {
-      const network = probe.kind === 'cdp' ? 'observed' : 'unobserved'
-      return {
-        kind: 'quiesced',
-        cycles,
-        revealedDetails,
-        network,
-        elapsedMs: Date.now() - startedAt,
-      }
+      const idle = { cycles, revealedDetails, elapsedMs: Date.now() - startedAt }
+      return probe.kind === 'cdp'
+        ? { kind: 'quiesced', ...idle }
+        : { kind: 'dom_idle_network_unobserved', reason: probe.reason, ...idle }
     }
   }
   return {
@@ -333,11 +355,7 @@ export async function awaitHydrationQuiesceAndCsp(
   const window = AbortSignal.any([opts.deadline, AbortSignal.timeout(budgetMs)])
   const quiescence = await quiesce(page, probe, window, startedAt)
   if (opts.dwellMs > 0) await raced(page.waitForTimeout(opts.dwellMs), window)
-  const csp: BrowserCspTelemetry =
-    probe.kind === 'cdp'
-      ? await probe.channel.settle(window)
-      : { kind: 'unavailable', reason: probe.reason }
-  return { quiescence, csp }
+  return { quiescence, csp: await cspTelemetryOf(probe, window) }
 }
 
 /** The visit report's hydration/CSP counters (the grant projection relays them to the round's telemetry sink). */

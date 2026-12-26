@@ -1,7 +1,7 @@
 /**
  * `worker_threads` body of the clean-twin fuzzer's pool (`clean-twin-worker-pool.mts`): answers every `PoolJob`
  * message with exactly one `PoolReply` — the Tier-B axiom check's report over the job's seed, one bounded-model-checker
- * family's report, or a fuzz shard's report. It reads no disk but the family modules a `bmc` job loads, and recomputes
+ * family's report, or a fuzz, persisted-replay or benign-noise shard's report. It reads no disk but the family modules a `bmc` job loads, and recomputes
  * no other job's inputs; a job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra
  * fault. Messages are handled strictly in order, so a `close` never cuts off an earlier job's reply. The pool's `close`
  * message ends the thread with `process.exit(0)`: its `process` `exit` hooks run (the gate unit tracer's exit
@@ -13,9 +13,13 @@ import { parentPort } from 'node:worker_threads'
 
 import { loadBmcFamilies } from './clean-twin-bmc-registry.mts'
 import { runBmcSuite } from './clean-twin-bmc.mts'
-import { MODEL_EVALUATORS } from './clean-twin-corpus-seeds.mts'
+import { IN_MEMORY_EVALUATORS, MODEL_EVALUATORS } from './clean-twin-corpus-seeds.mts'
 import { evaluateFuzzSubject } from './clean-twin-fuzz-shards.mts'
-import { fuzzCleanTwins } from './clean-twin-mutator.mts'
+import { fuzzCleanTwins, NOISE_PRESERVE_MUTATORS } from './clean-twin-mutator.mts'
+import { noiseSeedOf, runNoiseLane } from './clean-twin-noise-lane.mts'
+import { observeCapsule, observePersisted } from './clean-twin-obligation.mts'
+import { persistedPins, recordPersisted } from './clean-twin-persisted-lane.mts'
+import type { FuzzSubject } from './clean-twin-subject.mts'
 import { tierBCheck } from './clean-twin-tierb-axioms.mts'
 import type { PoolJob, PoolMessage, PoolReplies, PoolReply } from './clean-twin-worker-pool.mts'
 import { assertNever } from '../../src/shared/run-status.ts'
@@ -23,9 +27,22 @@ import { assertNever } from '../../src/shared/run-status.ts'
 async function runJob(job: PoolJob): Promise<PoolReplies[PoolJob['kind']]> {
   switch (job.kind) {
     case 'tierb':
-      return tierBCheck(job.seeds, MODEL_EVALUATORS)
-    case 'fuzz':
-      return fuzzCleanTwins(job.fixtures, evaluateFuzzSubject)
+      return tierBCheck(
+        job.seeds,
+        job.persisted === 'full' ? MODEL_EVALUATORS : IN_MEMORY_EVALUATORS,
+      )
+    case 'fuzz': {
+      const recorder = recordPersisted(job.persisted, evaluateFuzzSubject)
+      const fuzz = fuzzCleanTwins(job.fixtures, recorder.evaluate)
+      return { fuzz, persisted: recorder.report() }
+    }
+    case 'persisted':
+      return persistedPins(job.pins)
+    case 'noise': {
+      const seeds = job.pins.map(p => noiseSeedOf(p.caseId, p.pin))
+      const observeAll = (s: FuzzSubject) => [...observeCapsule(s), observePersisted(s)]
+      return runNoiseLane(seeds, NOISE_PRESERVE_MUTATORS, observeAll, job)
+    }
     case 'bmc': {
       const specs = (await loadBmcFamilies()).filter(f => f.id === job.family)
       if (specs.length !== 1) throw new Error(`unregistered bmc family ${job.family}`)

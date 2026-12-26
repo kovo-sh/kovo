@@ -54,8 +54,9 @@ export const samePage = (a: Page, b: Page): boolean =>
   a.origin === b.origin && a.pathTemplate === b.pathTemplate
 
 /**
- * A silent armed visit the host never observed settled (`budget_exhausted` / `unreadable`): its silence proves
- * nothing. A `null` / absent outcome is a record no isolated visit produced (every armed visit carries one).
+ * A silent armed visit the host never observed settled (`dom_idle_network_unobserved`: a request may still be in flight;
+ * `budget_exhausted`; `unreadable`): its silence proves nothing. A `null` / absent outcome is a record no isolated visit
+ * produced (every armed visit carries one).
  */
 export function silentUnsettled(rec: BrowserAttestationRecord): boolean {
   const hydration = rec.hydration
@@ -63,6 +64,7 @@ export function silentUnsettled(rec: BrowserAttestationRecord): boolean {
   switch (hydration.kind) {
     case 'quiesced':
       return false
+    case 'dom_idle_network_unobserved':
     case 'budget_exhausted':
     case 'unreadable':
       return rec.callbackCount === 0
@@ -355,6 +357,7 @@ async function runInertControl(
             ? { kind: 'silent' }
             : { kind: 'unrun', reason: 'binding_unattached' }
         }
+        case 'dom_idle_network_unobserved':
         case 'budget_exhausted':
         case 'unreadable': {
           const fired = visit.attestation.callbackCount

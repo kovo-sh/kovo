@@ -6,13 +6,15 @@
  * whole run's budget through pool-lease-hold `holdLeaseForWork`, never just the kind's 5-min TTL), then
  * `pool-scheduler.mjs remote-exec --base-ref <sha>` runs, in a clean worktree of that commit on the node,
  *   `node --test --test-reporter=tap tests/kernel-property-fn-fp-fuzzer.test.ts tests/kernel-parity-pin.test.ts`
- * under a wall-clock budget. The node prints ONE nonce-framed result line (exit status + base64 TAP stdout), the
+ * and then the clean-twin fuzzer's soak (`KERNEL_FP_FUZZ_SOAK`: both polarities, every stored mutant and noise capsule),
+ * each under a wall-clock budget. The node prints ONE nonce-framed result line per run (exit status + base64 output), the
  * ci-heal-local-verify convention, so ssh / scheduler noise never reaches the parser. This host never runs the
  * suites: no admissible node (`wait`) or an unreachable one is `{ action: 'deferred' }`, exit 0, nothing written.
  *
  * Verdict (`classifyFuzzRun`, a pure parser of the node:test TAP summary): `pass` (exit 0, >= 1 passing test, no
  * failures, >= 1 swept fuzzer seed case), `fail` (the runner reports failed / cancelled tests: a counterexample), or
- * `inconclusive` (no summary, a killed run, nothing ran). Only `pass` is `ok: true`. Every run writes an atomic
+ * `inconclusive` (no summary, a killed run, nothing ran). The soak (`classifySoak`) fails on a confirmed clean twin or a
+ * lost true positive, each named by its report line; a run is the worse of the two. Only `pass` is `ok: true`. Every run writes an atomic
  * receipt (`--receipt`, default `$HOME/runs/kernel-fp-fuzz-latest.json`, schema `kovo.kernel-fp-fuzz/v1`). A `fail`
  * (not `--dry-run`) files ONE `p0` / `recall` / `interrupt` row `kernel-fp-fuzz-<shortSha>` into
  * `<state>/coord-backlog.jsonl` (idempotent: an existing row with that id is left alone) and publishes
@@ -77,12 +79,22 @@ export const KERNEL_FP_FUZZ_SUITES = [
   'tests/kernel-property-fn-fp-fuzzer.test.ts',
   'tests/kernel-parity-pin.test.ts',
 ] as const
+/** The clean-twin fuzzer's deep lane: no seam pool, so any node runs it. */
+export const KERNEL_FP_FUZZ_SOAK = [
+  'scripts/kernel-clean-twin-fuzzer.mts',
+  '--fast',
+  '--soak',
+  '--polarity',
+  'both',
+] as const
 const JOB_KIND = 'worker-gate'
 const RESULT_MARKER = 'KOVO_KERNEL_FP_FUZZ_RESULT'
-/** Wall-clock budget of the two suites on the node (coreutils `timeout`; 124 = expired -> inconclusive). */
+/** Wall-clock budget of the two suites, and again of the soak, on the node (coreutils `timeout`; 124 = expired -> inconclusive). */
 const FUZZ_BUDGET_MS = 30 * 60_000
 /** Bundle ship + ssh round trip on top of the suites' own budget (also bounds pick / release). */
 const TRANSPORT_MS = 10 * 60_000
+/** Both runs' budgets plus the transport: the remote-exec timeout and the lease hold. */
+const RUN_BUDGET_MS = 2 * FUZZ_BUDGET_MS + TRANSPORT_MS
 const SHA_RE = /^[0-9a-f]{40}$/
 
 // ---------------------------------------------------------------------------------------------
@@ -188,6 +200,48 @@ export function classifyFuzzRun(exit: ChildExit, stdout: string, stderr: string)
   })
 }
 
+// @syntactic-regex: the clean-twin fuzzer's own breach lines (`<KIND> {json}`, `settleFuzzerRun`)
+const BREACH_RE =
+  /^(?:CLEAN_TWIN_FP|PERSISTED_DRIFT|NOISE_RECALL_REGRESSION|TIERB_RECALL_FLIP) \{.*\}$/
+
+export type SoakClass = Pick<FuzzRunClass, 'verdict' | 'failedNames' | 'detail'>
+
+/**
+ * Classify the soak from its exit and stderr: exit 0 passes; exit 1 / 2 fails when it names a breach. An exit 2 without one
+ * (a vacuous or unusable run), a pool fault (75) and a killed run name no verdict.
+ */
+export function classifySoak(exit: ChildExit, stderr: string): SoakClass {
+  const breaches = stderr.split(/\r?\n/).filter(l => BREACH_RE.test(l))
+  const read = childVerdict(exit, 'clean-twin soak', code => {
+    if (code === 0) return { verdict: 'pass' as const, detail: 'soak clean' }
+    if ((code === 1 || code === 2) && breaches.length > 0)
+      return { verdict: 'fail' as const, detail: `${breaches.length} soak breach(es)` }
+    return null
+  })
+  return foldInfraVerdict<{ verdict: 'pass' | 'fail'; detail: string }, SoakClass>(read, {
+    conclusive: v => ({ ...v, failedNames: v.verdict === 'fail' ? breaches : [] }),
+    inconclusive: (_fault, detail) => ({
+      verdict: 'inconclusive',
+      failedNames: [],
+      detail: `${detail}: ${stderr.trim().split('\n').at(-1) ?? ''}`,
+    }),
+  })
+}
+
+/** The suites' class with the soak folded in: a failure of either wins, then an inconclusive one. */
+export function foldSoak(suites: FuzzRunClass, soak: SoakClass): FuzzRunClass {
+  const verdict = (['fail', 'inconclusive', 'pass'] as const).find(
+    v => suites.verdict === v || soak.verdict === v,
+  )!
+  return {
+    ...suites,
+    verdict,
+    failedTests: suites.failedTests + soak.failedNames.length,
+    failedNames: [...suites.failedNames, ...soak.failedNames],
+    detail: `${suites.detail}; ${soak.detail}`,
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Remote run
 // ---------------------------------------------------------------------------------------------
@@ -245,17 +299,24 @@ export interface FuzzOptions {
 
 const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
 
-/** Node-side command: the suites under `timeout`, then ONE `<marker> <nonce> rc=<n> stdout=<base64>` line, exit 0. */
+type RunName = 'suites' | 'soak'
+
+/** Node-side command: each run under `timeout`, then its `<marker> <nonce>.<run> rc=<n> out=<base64>` line; exit 0. */
 function remoteFuzzCommand(nonce: string): string {
   const sec = Math.ceil(FUZZ_BUDGET_MS / 1000)
-  const argv = ['node', '--test', '--test-reporter=tap', ...KERNEL_FP_FUZZ_SUITES]
-  return [
-    'o="$(mktemp)" || exit 0',
-    `timeout -k 10 ${sec} ${argv.map(shellQuote).join(' ')} </dev/null >"$o"`,
+  const framed = (run: RunName, argv: readonly string[], redirect: string): string[] => [
+    `timeout -k 10 ${sec} ${argv.map(shellQuote).join(' ')} </dev/null ${redirect}`,
     'rc=$?',
-    `printf '%s %s rc=%s stdout=' ${RESULT_MARKER} ${nonce} "$rc"`,
+    `printf '%s %s rc=%s out=' ${RESULT_MARKER} ${nonce}.${run} "$rc"`,
     'base64 -w0 "$o"',
     "printf '\\n'",
+  ]
+  const suites = ['node', '--test', '--test-reporter=tap', ...KERNEL_FP_FUZZ_SUITES]
+  return [
+    'o="$(mktemp)" || exit 0',
+    ...framed('suites', suites, '>"$o"'),
+    // The soak reports its breaches on stderr; its stdout is one summary line.
+    ...framed('soak', ['node', ...KERNEL_FP_FUZZ_SOAK], '>/dev/null 2>"$o"'),
     'rm -f "$o"',
     'exit 0',
   ].join('; ')
@@ -288,12 +349,16 @@ function pickNode(o: FuzzOptions): Picked | { readonly wait: string } {
   return { node: d.node, host, leaseId: typeof d.leaseId === 'string' ? d.leaseId : null }
 }
 
+interface RunFrame {
+  /** The node shell's `$?` for the run (124 = coreutils timeout, > 128 = killed). */
+  readonly exit: ChildExit
+  readonly output: string
+}
 type RemoteRun =
   | {
       readonly kind: 'framed'
-      /** The node shell's `$?` for the suites (124 = coreutils timeout, > 128 = killed). */
-      readonly exit: ChildExit
-      readonly stdout: string
+      readonly suites: RunFrame
+      readonly soak: RunFrame
       readonly stderr: string
     }
   | { readonly kind: 'unreachable'; readonly detail: string }
@@ -304,25 +369,26 @@ function runOnNode(o: FuzzOptions, p: Picked): RemoteRun {
   const args = ['remote-exec', '--host', p.host, '--node-name', p.node, '--repo', o.repoDir]
   args.push('--base-ref', o.sha, '--job-name', `kernel-fp-fuzz-${o.sha.slice(0, 12)}`)
   args.push('--job-kind', JOB_KIND, '--cmd', remoteFuzzCommand(nonce), '--json')
-  const timeoutMs = FUZZ_BUDGET_MS + TRANSPORT_MS // = the lease hold's budget (runKernelFpFuzz)
+  const timeoutMs = RUN_BUDGET_MS // = the lease hold's budget (runKernelFpFuzz)
   const r: RunResult = o.scheduler(args, { cwd: o.repoDir, env: o.env, timeoutMs })
-  const prefix = `${RESULT_MARKER} ${nonce} `
-  const line = r.stderr.split('\n').findLast(l => l.startsWith(prefix))
-  // @syntactic-regex: result frame grammar written by remoteFuzzCommand
-  const m =
-    line === undefined
-      ? null
-      : /^rc=(\d+) stdout=([A-Za-z0-9+/=]*)$/.exec(line.slice(prefix.length))
-  if (m) {
-    const stdout = Buffer.from(m[2]!, 'base64').toString('utf8')
-    return { kind: 'framed', exit: shellExit(Number(m[1])), stdout, stderr: r.stderr }
+  const lines = r.stderr.split('\n')
+  const frameOf = (run: RunName): RunFrame | null => {
+    const prefix = `${RESULT_MARKER} ${nonce}.${run} `
+    const line = lines.findLast(l => l.startsWith(prefix))
+    if (line === undefined) return null
+    // @syntactic-regex: result frame grammar written by remoteFuzzCommand
+    const m = /^rc=(\d+) out=([A-Za-z0-9+/=]*)$/.exec(line.slice(prefix.length))
+    if (m === null) return null
+    return { exit: shellExit(Number(m[1])), output: Buffer.from(m[2]!, 'base64').toString('utf8') }
   }
+  const [suites, soak] = [frameOf('suites'), frameOf('soak')]
+  if (suites !== null && soak !== null) return { kind: 'framed', suites, soak, stderr: r.stderr }
   const res = lastJson(r.stdout)
   const why = String(res?.reason ?? res?.error ?? `scheduler exit ${r.status ?? 'signal'}`)
   if (res?.fallbackLocal === true) return { kind: 'unreachable', detail: `${p.host}: ${why}` }
   return {
     kind: 'no_frame',
-    detail: `remote-exec @${p.host} returned no result line (${why})`,
+    detail: `remote-exec @${p.host} returned no ${suites === null ? 'suites' : 'soak'} result line (${why})`,
     stderr: r.stderr,
   }
 }
@@ -373,7 +439,7 @@ export function kernelFpFuzzBacklogInput(
     `Kernel FP fuzz regression at ${short}: ${receipt.failedTests} failing test(s) in the post-merge kernel ` +
     `property fuzzer + parity pin run on ${receipt.node}`
   const close =
-    'Reproduce on that commit with node --test on both suites, then restore the 0 FP clean-twin result ' +
+    'Reproduce on that commit with node --test on both suites, or with the clean-twin fuzzer soak, then restore the 0 FP clean-twin result ' +
     `(full receipt: ${receiptPath}, schema ${KERNEL_FP_FUZZ_SCHEMA}).`
   const names =
     receipt.failedNames.length > 0 ? receipt.failedNames : ['(runner reported no test name)']
@@ -383,7 +449,7 @@ export function kernelFpFuzzBacklogInput(
     track: 'recall',
     priority: 'p0',
     urgency: 'interrupt',
-    files: [...KERNEL_FP_FUZZ_SUITES],
+    files: [...KERNEL_FP_FUZZ_SUITES, KERNEL_FP_FUZZ_SOAK[0]],
     summary,
     ref: `kernel-fp-fuzz:${receipt.sha}`,
   })
@@ -424,7 +490,7 @@ export function runKernelFpFuzz(o: FuzzOptions): FuzzOutcome {
   const started = Date.now()
   const run = holdLeaseForWork(fuzzLeaseHold(o, picked), {
     kind: 'blocking',
-    budgetMs: FUZZ_BUDGET_MS + TRANSPORT_MS,
+    budgetMs: RUN_BUDGET_MS,
     run: () => runOnNode(o, picked),
   })
   const wallMs = Date.now() - started
@@ -436,7 +502,10 @@ export function runKernelFpFuzz(o: FuzzOptions): FuzzOutcome {
   }
   const cls =
     run.kind === 'framed'
-      ? classifyFuzzRun(run.exit, run.stdout, run.stderr)
+      ? foldSoak(
+          classifyFuzzRun(run.suites.exit, run.suites.output, run.stderr),
+          classifySoak(run.soak.exit, run.soak.output),
+        )
       : { verdict: 'inconclusive' as const, ...NO_TAP, detail: run.detail }
   const receipt: FuzzReceipt = {
     schema: KERNEL_FP_FUZZ_SCHEMA,

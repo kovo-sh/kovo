@@ -117,21 +117,33 @@ const TWIN_B_DENIALS: readonly ObservedDenialFact[] = [
   {
     method: 'PUT',
     routeTemplate: '/api/records/:id',
-    refused: { persona: SCOPED, path: '/api/records/r1', status: 403 },
+    refused: {
+      persona: SCOPED,
+      path: '/api/records/r1',
+      status: 403,
+      universe: { kind: 'unattested' },
+    },
     served: {
       persona: { handle: 'owner_a', tenantRef: 'tenant-alpha' },
       path: '/api/records/r1',
       status: 200,
+      universe: { kind: 'unattested' },
     },
   },
   {
     method: 'GET',
     routeTemplate: '/api/teams/:teamId/roster',
-    refused: { persona: SCOPED, path: '/api/teams/team-2/roster', status: 403 },
+    refused: {
+      persona: SCOPED,
+      path: '/api/teams/team-2/roster',
+      status: 403,
+      universe: { kind: 'unattested' },
+    },
     served: {
       persona: { handle: 'lead_t2', tenantRef: 'tenant-alpha' },
       path: '/api/teams/team-2/roster',
       status: 200,
+      universe: { kind: 'unattested' },
     },
   },
 ]

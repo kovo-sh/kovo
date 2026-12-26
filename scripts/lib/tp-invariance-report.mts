@@ -3,7 +3,8 @@
  * (`confirmed -> rejected`) grouped by transform, oracle family and reject reason, single / combo / stack survival, and
  * the mirror-decoy FP + FP identity-miss counts (must be 0).
  */
-import type { BaselineDiff, CellResult, FuzzRun, IdentityMiss } from './tp-invariance-engine.mts'
+import type { BaselineDiff, CellResult, IdentityMiss } from './tp-invariance-baseline.mts'
+import type { FuzzRun } from './tp-invariance-engine.mts'
 
 export interface SurvivalStats {
   readonly tpEvaluated: number

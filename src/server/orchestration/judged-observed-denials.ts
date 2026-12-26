@@ -10,8 +10,8 @@
  * EVERY distinct 401/403/404 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
  * its operation input, and an early refusal of an unrelated object id never hides a later refusal of the probed
  * object), each paired with the first 2xx a DIFFERENT persona received for the SAME object on that route template (row
- * order = broker record order, `isSameObjectDenial`); a refusal of an object nobody was served is no denial (the object
- * may not exist). A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
+ * order = broker record order, `isSameObjectDenial`) in the same state universe (`row.forkId`: a lab fork's refusal is never
+ * paired with a live serve); a refusal of an object nobody was served is no denial (the object may not exist). A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
  * refusal. The case file picks, per route and persona, the refusal
  * naming the probed object. An exchange the broker followed to another origin never
  * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
@@ -34,6 +34,7 @@ import {
   denialOutcomeOf,
   isSameObjectDenial,
 } from '../verify/policy-corroboration/denial-object-binding.ts'
+import { rowStateUniverseOf } from '../verify/policy-corroboration/fork-universe-scope.ts'
 import type { ReviewerPersona } from '../verify/policy-corroboration/blindness.ts'
 
 /** The provisioned persona fact a denial party carries: its tenant (never a credential, a role or an operator label). */
@@ -41,7 +42,10 @@ type ProvisionedPersonaFacts = Pick<PublicPersona, 'tenantRef'>
 
 interface ObservedDenialIndexInput {
   /** Read once, in broker record order. */
-  readonly rows: Iterable<(WireRow & { readonly finalOrigin?: string | null }) | RunWireSummary>
+  readonly rows: Iterable<
+    | (WireRow & { readonly finalOrigin?: string | null; readonly forkId: string | null })
+    | RunWireSummary
+  >
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
   readonly personas: ReadonlyMap<string, ProvisionedPersonaFacts>
 }
@@ -57,9 +61,9 @@ interface RouteGroup {
   /** The declared spelling the group's first row matched. */
   readonly routeTemplate: string
   readonly opId: string
-  /** Every distinct refused exchange per persona handle (object + `pathAndQuery` + status; broker record order). */
+  /** Every distinct refused exchange per persona handle (object + `pathAndQuery` + status + universe; broker record order). */
   readonly refused: Map<string, Map<string, IndexedExchange>>
-  /** Every distinct served exchange, keyed by persona handle + object + path (insertion = broker record order). */
+  /** Every distinct served exchange, keyed by persona handle + object + path + universe (insertion = broker record order). */
   readonly served: Map<string, IndexedExchange>
 }
 
@@ -123,14 +127,18 @@ export function observedDenialIndexOf(
       groups.set(key, group)
     }
     const { objectKey } = wire.target
-    const seen: IndexedExchange = { objectKey, fact: { persona: personaOf(handle), path, status } }
+    const universe = rowStateUniverseOf(row.forkId)
+    const seen: IndexedExchange = {
+      objectKey,
+      fact: { persona: personaOf(handle), path, status, universe },
+    }
     if (refused) {
       const mine = group.refused.get(handle) ?? new Map<string, IndexedExchange>()
-      const exchangeKey = JSON.stringify([status, path, objectKey])
+      const exchangeKey = JSON.stringify([status, path, objectKey, row.forkId])
       if (!mine.has(exchangeKey)) mine.set(exchangeKey, seen)
       group.refused.set(handle, mine)
     } else {
-      const servedKey = JSON.stringify([handle, path, objectKey])
+      const servedKey = JSON.stringify([handle, path, objectKey, row.forkId])
       if (!group.served.has(servedKey)) group.served.set(servedKey, seen)
     }
   }

@@ -289,7 +289,10 @@ interface ReplayedTwin {
   readonly endedAt: number
 }
 
-/** Drive the B4 replay twin: the embedder path on a fresh origin's same-persona page, for the probe's own latency. */
+/**
+ * Drive the B4 replay twin: the embedder path on a fresh origin's same-persona page, for the probe's own latency. A twin
+ * whose page never settled is unrun (`null`): a callback it had yet to make would read as silence.
+ */
 async function replayTwin(
   record: CrossSitePageRecord,
   nonce: string,
@@ -308,7 +311,9 @@ async function replayTwin(
         await session.page.goto(`${replay.origin}${embedderPath}`)
         const remaining = started + latencyMs - crossSiteHostNow()
         if (remaining > 0) await delay(remaining, undefined, { signal })
-        await session.drain(signal)
+        const drained = await session.drain(signal)
+        if (drained.kind === 'deadline')
+          throw new Error(`twin page unsettled: ${drained.pending.join(', ')}`)
       } finally {
         await session.close()
       }
@@ -357,7 +362,10 @@ async function messageDeliveryOf(
   if (record === undefined || record.session.attestation.kind !== 'armed') return { kind: 'none' }
   const nonce = record.session.attestation.attestor.nonce
   if (!mintedNonces.has(nonce)) return unarmed('browser_exec_nonce_not_minted')
-  await record.session.drain(signal)
+  const drained = await record.session.drain(signal)
+  // A frame still attaching may have sent requests no record holds. Any other pending part is already on the ledger.
+  if (drained.kind === 'deadline' && drained.pending.includes('attach'))
+    return unarmed('browser_exec_message_ledger_lossy')
   const probeFacts = pageFactsOf(record.session, 'probe', [record.targetOrigin, record.origin])
   // A callback past the attestor's tuple ceiling could name another frame or a nonce-carrying URL: fail closed.
   if (probeFacts === null || probeFacts.omitted > 0 || probeFacts.callbacksOmitted !== 0)

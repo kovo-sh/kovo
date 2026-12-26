@@ -234,6 +234,10 @@ describe('a cross-site socket (Mode 2)', () => {
   test('drain waits for the handshake, never for a persistent socket to close', async () => {
     const { recorder, upgrade, receive } = await crossSiteSocket()
     assert.equal(await drains(recorder), false, 'the handshake is unanswered')
+    assert.deepEqual(await recorder.drain(AbortSignal.abort()), {
+      kind: 'deadline',
+      pending: ['websocket'],
+    })
     upgrade()
     assert.equal(await drains(recorder), true)
     receive('tick')

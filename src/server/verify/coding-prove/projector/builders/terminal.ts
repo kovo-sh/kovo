@@ -11,7 +11,10 @@ import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { settleEconomicConservation } from '../../prove-conservation-producer.ts'
 import type { ProveOobRoundAttestation } from '../../oob/custody-session.ts'
-import { settleCrossSiteRound } from '../../prove-cross-site-settlement.ts'
+import {
+  settleCrossSiteRound,
+  type CrossSiteRoundDrain,
+} from '../../prove-cross-site-settlement.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import type { ProofRoundEnvelope } from '../../prove-round-envelope.ts'
@@ -23,7 +26,7 @@ import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 /** Which settlement the host prepared the round for, with the OOB custody a fallback round is judged under. */
 export type TerminalEvidence =
   | { readonly kind: 'temporal_same_surface' }
-  | { readonly kind: 'cross_site' }
+  | { readonly kind: 'cross_site'; readonly drained: CrossSiteRoundDrain }
   | { readonly kind: 'live_conservation' }
   | { readonly kind: 'oob_attestation'; readonly attestation: ProveOobRoundAttestation }
 
@@ -38,7 +41,7 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
     case 'temporal_same_surface':
       return settleTemporalSameSurface(core, state, input)
     case 'cross_site':
-      return settleCrossSiteRound(core, state, input)
+      return settleCrossSiteRound(core, state, input, prepared.drained)
     case 'live_conservation':
       return settleEconomicConservation(core, state, input)
     case 'oob_attestation':
