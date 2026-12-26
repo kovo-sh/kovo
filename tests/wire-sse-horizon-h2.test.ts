@@ -152,7 +152,11 @@ const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
 const wsText = (text: string): Buffer =>
   Buffer.concat([Buffer.from([0x81, text.length]), Buffer.from(text)])
 
-async function wsServer(t: TestContext, replies: readonly string[]): Promise<URL> {
+/** Server close frame: status `1000`, no reason. */
+const WS_CLOSE = Buffer.from([0x88, 2, 0x03, 0xe8])
+
+/** Answers the first client bytes with `replies`: one write per text, or one single write of the given bytes. */
+async function wsServer(t: TestContext, replies: readonly string[] | Buffer): Promise<URL> {
   const server = createServer((_req, res) => res.end())
   server.on('upgrade', (req, socket: Socket) => {
     socket.on('error', () => {})
@@ -164,7 +168,8 @@ async function wsServer(t: TestContext, replies: readonly string[]): Promise<URL
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
     )
     socket.once('data', () => {
-      for (const reply of replies) socket.write(wsText(reply))
+      if (Buffer.isBuffer(replies)) socket.write(replies)
+      else for (const reply of replies) socket.write(wsText(reply))
     })
   })
   t.after(() => server.closeAllConnections())
@@ -258,6 +263,69 @@ test(
     assert.equal(res.connected, true)
     assert.equal(res.error, null)
     assert.equal(res.captureTruncated, false)
+  },
+)
+
+const burstThenClose = (texts: readonly string[]): Buffer =>
+  Buffer.concat([...texts.map(wsText), WS_CLOSE])
+
+test(
+  'WS: messages queued past maxFrames before the server close are counted and cut the capture',
+  TEST_OPTS,
+  async t => {
+    const url = await wsServer(t, burstThenClose(['one', 'two', 'three', 'four']))
+    const res = await defaultWsTransport(url, LOOPBACK, AbortSignal.timeout(5_000), wsOptions(2))
+    assert.equal(res.error, null)
+    assert.equal(res.closeCode, 1000)
+    assert.deepEqual(
+      res.frames.filter(f => f.direction === 'received').map(f => f.rawBytes.toString()),
+      ['one', 'two'],
+    )
+    assert.equal(res.captureTruncated, true)
+    assert.equal(res.truncatedFrames, 2)
+    assert.equal(res.truncatedBytes, 'three'.length + 'four'.length)
+  },
+)
+
+test(
+  'WS clean twin: a server close right after the last budgeted message still reads as ended',
+  TEST_OPTS,
+  async t => {
+    const url = await wsServer(t, burstThenClose(['one', 'two']))
+    const res = await defaultWsTransport(url, LOOPBACK, AbortSignal.timeout(5_000), wsOptions(2))
+    assert.equal(res.error, null)
+    assert.equal(res.closeCode, 1000)
+    assert.equal(res.truncatedFrames, 0)
+    assert.equal(res.captureTruncated, false)
+  },
+)
+
+test(
+  'WS: a closed session is eof only once its queue is empty, whichever bound stopped the reader',
+  TEST_OPTS,
+  async t => {
+    for (const [kind, cut] of [
+      ['frame_budget', 'event_budget'],
+      ['deadline', 'duration_window'],
+    ] as const) {
+      const url = await wsServer(t, burstThenClose(['one', 'two']))
+      const opts = wsOptions(1)
+      const session = await BrokerWsSession.open(url, LOOPBACK, {
+        session: { ...opts, maxBufferedBytes: opts.maxBytes, signal: AbortSignal.timeout(5_000) },
+        maxLoggedFrames: 2,
+        live: opts.live,
+      })
+      t.after(() => session.close())
+      await session.send({ opcode: 'text', data: Buffer.from('hello') }, { kind: 'until_close' })
+      assert.equal((await session.recv(3_000)).kind, 'message')
+      assert.equal(session.isOpen, false)
+      const { signal } = new AbortController()
+      // The deadline already passed: what the closed session still holds decides, never the clock.
+      const stop = () => wsScriptStop(session, { kind }, Date.now() - 1, signal)
+      assert.equal(await stop(), cut)
+      assert.equal(session.accounting().truncatedFrames, 1)
+      assert.equal(await stop(), 'eof', 'nothing is left unread')
+    }
   },
 )
 
