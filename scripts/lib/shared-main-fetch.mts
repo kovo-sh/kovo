@@ -66,6 +66,9 @@ function writeStamp(file: string, stamp: Stamp): void {
 const verdict = (s: Stamp): MainFetch =>
   s.error === null ? { kind: 'fresh' } : { kind: 'failed', detail: s.error }
 
+/** This caller's own fetch, shared with nobody. */
+export const fetchMainAlone = (git: GitRun): MainFetch => verdict(fetchMain(git))
+
 function fetchMain(git: GitRun): Stamp {
   const startedAt = Date.now()
   const r = git(['fetch', 'origin', 'main', '--quiet'])
@@ -107,6 +110,6 @@ export async function refreshMain(o: {
     return verdict(fetched)
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code === LOCK_BUSY) return { kind: 'in_flight' }
-    return verdict(fetchMain(o.git))
+    return fetchMainAlone(o.git)
   }
 }

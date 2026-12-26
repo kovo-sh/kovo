@@ -6,7 +6,7 @@
  * Plus the two in-process waits beside it: run-batch's release wait and the merge lock poll.
  */
 import assert from 'node:assert/strict'
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -19,17 +19,15 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { onReleaseOrAfter, poolReleaseMark, recheckMs } from '../scripts/lib/pool-release-wait.mts'
+import { POST_JOB_KIND } from '../scripts/lib/post-job-placement.mts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const LIB = join(REPO_ROOT, 'scripts', 'lib')
 const root = mkdtempSync(join(tmpdir(), 'kovo-idle-pool-'))
-const kids: ChildProcess[] = []
-after(() => {
-  for (const k of kids) k.kill('SIGKILL')
-  rmSync(root, { recursive: true, force: true })
-})
+after(() => rmSync(root, { recursive: true, force: true }))
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 async function until(what: string, ms: number, ok: () => boolean): Promise<number> {
   const t0 = Date.now()
@@ -56,7 +54,7 @@ if [ $won = yes ]; then echo '{"action":"place","node":"kovo-worker-1","leaseId"
 else echo '{"action":"wait","reason":"pool_saturated"}'; fi
 `
 
-function pool(name: string) {
+function pool(t: TestContext, name: string) {
   const dir = join(root, name)
   mkdirSync(join(dir, 'state'), { recursive: true })
   const stub = join(dir, 'scheduler.sh')
@@ -77,7 +75,7 @@ const repoRoot = ${JSON.stringify(REPO_ROOT)}
 const run = (_cmd, args) => spawnSync(stub, [dir, name, args[1]], { encoding: 'utf8' })
 const job = { stream: name, branch: 'agents/x', localWorktree: repoRoot }
 const say = line => process.stdout.write(line + '\\n')
-withPostJobPlacement(job, 'pre-enqueue-check', { repoRoot, env: process.env, say, spawnSync: run }, p => say('RAN ' + p.where))
+withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', { repoRoot, env: process.env, say, spawnSync: run }, p => say('RAN ' + p.where))
 `,
   )
   const start = (who: string, lane = 'normal') => {
@@ -87,19 +85,14 @@ withPostJobPlacement(job, 'pre-enqueue-check', { repoRoot, env: process.env, say
       KOVO_STATE_DIR: join(dir, 'state'),
       KOVO_JOB_PRIORITY: lane,
     }
-    const child = spawn(process.execPath, [waiter, stub, dir, who], { env })
-    kids.push(child)
-    const w = {
+    const run = startForTest(t, process.execPath, [waiter, stub, dir, who], { cwd: dir, env })
+    return {
+      ...run,
       who,
-      child,
-      out: '',
-      waiting: () => w.out.includes('POST_JOB_PLACEMENT_WAIT'),
-      answers: () => w.out.split('PLACE_WAKE').length - 1,
-      placed: () => w.out.includes('RAN remote'),
+      waiting: () => run.output().includes('POST_JOB_PLACEMENT_WAIT'),
+      answers: () => run.output().split('PLACE_WAKE').length - 1,
+      placed: () => run.output().includes('RAN remote'),
     }
-    child.stdout.on('data', d => (w.out += String(d)))
-    child.stderr.on('data', d => (w.out += String(d)))
-    return w
   }
   const waitingInOrder = async (...specs: (readonly [string, string])[]) => {
     const out = []
@@ -122,8 +115,8 @@ withPostJobPlacement(job, 'pre-enqueue-check', { repoRoot, env: process.env, say
 }
 
 describe('idle post-job placements', () => {
-  it('20 waiters: no pick while idle, exactly one per release, and all of them get its answer', async () => {
-    const p = pool('idle')
+  it('20 waiters: no pick while idle, exactly one per release, and all of them get its answer', async t => {
+    const p = pool(t, 'idle')
     const waiters = Array.from({ length: 20 }, (_, i) => p.start(`w${i}`))
     await until('20 waiting', 60_000, () => waiters.every(w => w.waiting()))
     await sleep(500)
@@ -139,8 +132,8 @@ describe('idle post-job placements', () => {
     assert.equal(p.picks().length, picked + 1, 'one release, one probe')
   })
 
-  it('a freed slot goes to the critical, then oldest waiter; a killed head is passed over', async () => {
-    const p = pool('order')
+  it('a freed slot goes to the critical, then oldest waiter; a killed head is passed over', async t => {
+    const p = pool(t, 'order')
     const [old, crit, crit2] = await p.waitingInOrder(
       ['old-normal', 'normal'],
       ['critical-1', 'critical'],
@@ -161,8 +154,8 @@ describe('idle post-job placements', () => {
     await free(old!)
   })
 
-  it('a release that lands during a pick is probed again', async () => {
-    const p = pool('during')
+  it('a release that lands during a pick is probed again', async t => {
+    const p = pool(t, 'during')
     const [first, second] = await p.waitingInOrder(['first', 'normal'], ['second', 'normal'])
     writeFileSync(join(p.dir, 'slow'), '1')
     const before = p.picks().length

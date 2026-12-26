@@ -6,7 +6,7 @@
  *  - a landing verdict is judged again exactly when one of its refs names another sha.
  */
 import assert from 'node:assert/strict'
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -20,19 +20,17 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
+import { QUEUE_WAIT_TIMEOUT_EXIT_CODE } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
 import { spawnGitRun } from '../scripts/lib/landed-on-main.mts'
 import { createLandingMemo } from '../scripts/lib/landing-judge-memo.mts'
 import { JITTER_FLOOR } from '../scripts/lib/path-wake.mts'
 import { refreshMain } from '../scripts/lib/shared-main-fetch.mts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const LIB = join(import.meta.dirname, '..', 'scripts', 'lib')
 const root = mkdtempSync(join(tmpdir(), 'kovo-idle-queue-'))
-const kids: ChildProcess[] = []
-after(() => {
-  for (const k of kids) k.kill('SIGKILL')
-  rmSync(root, { recursive: true, force: true })
-})
+after(() => rmSync(root, { recursive: true, force: true }))
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 async function until(what: string, ms: number, ok: () => boolean): Promise<number> {
   const t0 = Date.now()
@@ -62,12 +60,20 @@ function sandbox(name: string) {
   git(repo, 'init', '-q', '-b', 'main')
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'base')
   for (const b of ['a', 'b'])
-    git(repo, 'branch', `agents/${b}`, git(repo, 'commit-tree', '-p', 'HEAD', '-m', b, 'HEAD^{tree}'))
+    git(
+      repo,
+      'branch',
+      `agents/${b}`,
+      git(repo, 'commit-tree', '-p', 'HEAD', '-m', b, 'HEAD^{tree}'),
+    )
   git(dir, 'clone', '-q', '--bare', repo, origin)
   git(repo, 'remote', 'add', 'origin', origin)
   git(repo, 'fetch', '-q', 'origin')
   const shim = join(bin, 'git')
-  writeFileSync(shim, `#!/bin/sh\necho "$(date +%s%3N) $*" >> '${gitLog}'\nexec '${realGit}' "$@"\n`)
+  writeFileSync(
+    shim,
+    `#!/bin/sh\necho "$(date +%s%3N) $*" >> '${gitLog}'\nexec '${realGit}' "$@"\n`,
+  )
   chmodSync(shim, 0o755)
   writeFileSync(gitLog, '')
   const env: Record<string, string | undefined> = {
@@ -83,18 +89,14 @@ const { awaitDispatchQueue } = await import(${JSON.stringify(join(LIB, 'kovo-dis
 const { failFastDispatchQueue } = await import(${JSON.stringify(join(LIB, 'kovo-dispatch-resume.mts'))})
 const say = line => console.log(line)
 const opts = { jobs: [{ stream: 'w' + process.pid }], afterBranches: [branch], queuePollMs: Number(pollMs) }
-const deps = { env: process.env, repoDir, stateDir, say, pollMs: Number(pollMs), failedExit: 75 }
+const deps = { env: process.env, repoDir, stateDir, say, pollMs: Number(pollMs), failedExit: ${QUEUE_WAIT_TIMEOUT_EXIT_CODE} }
 process.exit(await failFastDispatchQueue([branch], deps, s => awaitDispatchQueue(opts, { repoDir, stateDir, say }, s)))
 `,
   )
-  const start = (branch: string, pollMs: number) => {
+  const start = (t: TestContext, branch: string, pollMs: number) => {
     const args = [waiter, branch, repo, join(state, 'dag-runs'), String(pollMs)]
-    const child = spawn(process.execPath, args, { env: env as NodeJS.ProcessEnv })
-    kids.push(child)
-    const w = { child, out: '', parked: () => w.out.includes('QUEUE_WAIT') }
-    child.stdout.on('data', d => (w.out += String(d)))
-    child.stderr.on('data', d => (w.out += String(d)))
-    return w
+    const run = startForTest(t, process.execPath, args, { cwd: dir, env: env as NodeJS.ProcessEnv })
+    return { ...run, parked: () => run.output().includes('QUEUE_WAIT') }
   }
   const calls = () =>
     readFileSync(gitLog, 'utf8')
@@ -105,10 +107,10 @@ process.exit(await failFastDispatchQueue([branch], deps, s => awaitDispatchQueue
 }
 
 describe('idle --after-branch waiters', () => {
-  it('20 waiters: one fetch per window, no other git call while nothing moves', async () => {
+  it('20 waiters: one fetch per window, no other git call while nothing moves', async t => {
     const s = sandbox('idle')
     const pollMs = 2_000
-    const waiters = Array.from({ length: 20 }, () => s.start('agents/a', pollMs))
+    const waiters = Array.from({ length: 20 }, () => s.start(t, 'agents/a', pollMs))
     await until('20 parked waiters', 60_000, () => waiters.every(w => w.parked()))
     await sleep(pollMs) // every waiter has re-judged once with the tip it saw off main
     writeFileSync(s.gitLog, '')
@@ -129,32 +131,44 @@ describe('idle --after-branch waiters', () => {
     )
   })
 
-  it('a landing wakes its waiter within 2 s of a one-minute poll, and only that one', async () => {
+  it('a landing wakes its waiter within 2 s of a one-minute poll, and only that one', async t => {
     const s = sandbox('landing')
-    const [a, b] = [s.start('agents/a', 60_000), s.start('agents/b', 60_000)]
+    const [a, b] = [s.start(t, 'agents/a', 60_000), s.start(t, 'agents/b', 60_000)]
     await until('both parked', 30_000, () => a.parked() && b.parked())
     // The train lands agents/a on origin only: the waiter has to fetch it.
     const o = s.origin
-    const merge = ['commit-tree', '-p', 'main', '-p', 'agents/a', '-m', 'Merge agents/a', 'main^{tree}']
+    const merge = [
+      'commit-tree',
+      '-p',
+      'main',
+      '-p',
+      'agents/a',
+      '-m',
+      'Merge agents/a',
+      'main^{tree}',
+    ]
     const landed = s.git(o, ...merge)
     s.git(o, 'update-ref', 'refs/heads/main', landed)
     appendFileSync(join(s.state, 'main-landings.jsonl'), `${JSON.stringify({ sha: landed })}\n`)
-    const ms = await until('agents/a released', 10_000, () => a.out.includes('QUEUE_READY'))
+    const ms = await until('agents/a released', 10_000, () => a.output().includes('QUEUE_READY'))
     assert.ok(ms < 2_000, `woken after ${ms} ms`)
     await sleep(300)
-    assert.ok(!b.out.includes('QUEUE_READY'), b.out)
+    assert.ok(!b.output().includes('QUEUE_READY'), b.output())
     assert.equal(b.child.exitCode, null, 'agents/b keeps waiting')
   })
 })
 
 describe('the shared origin/main fetch', () => {
-  it('takes over the lock of a SIGKILLed holder, and shares a fresh result', async () => {
+  it('takes over the lock of a SIGKILLed holder, and shares a fresh result', async t => {
     const s = sandbox('lock')
     const env = { ...s.env }
     const o = { git: spawnGitRun(s.repo), repoDir: s.repo, env, maxAgeMs: 60_000 }
     assert.deepEqual(await refreshMain(o), { kind: 'fresh' })
     const dir = join(s.state, 'main-fetch')
-    const stamp = join(dir, readdirSync(dir).find(f => f.endsWith('.json'))!)
+    const stamp = join(
+      dir,
+      readdirSync(dir).find(f => f.endsWith('.json'))!,
+    )
     const before = readFileSync(stamp, 'utf8')
     assert.deepEqual(await refreshMain(o), { kind: 'fresh' })
     assert.equal(readFileSync(stamp, 'utf8'), before, 'inside the window: the stamp is reused')
@@ -162,8 +176,13 @@ describe('the shared origin/main fetch', () => {
     const hold = `const { withFileLock } = await import(${JSON.stringify(join(LIB, 'file-lock.mts'))})
 await withFileLock(${JSON.stringify(stamp)}, () => new Promise(() => setInterval(() => {}, 1000)),
   { staleMs: 120000, timeoutMs: 0, retryMs: 1, label: 't', busyCode: 'B' })`
-    const holder = spawn(process.execPath, ['--input-type=module', '-e', hold])
-    kids.push(holder)
+    const at = { cwd: root, env: process.env }
+    const { child: holder } = startForTest(
+      t,
+      process.execPath,
+      ['--input-type=module', '-e', hold],
+      at,
+    )
     await until('the holder has the lock', 10_000, () => existsSync(`${stamp}.lock`))
     assert.deepEqual(await refreshMain(o), { kind: 'in_flight' }, 'a live holder is not waited for')
     const gone = new Promise(r => holder.once('exit', r))

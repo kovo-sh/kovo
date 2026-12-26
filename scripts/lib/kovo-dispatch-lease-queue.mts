@@ -70,7 +70,7 @@ import {
 } from './landing-judge-memo.mts'
 import { mainLandingPathsIn } from './main-landing-bus.mts'
 import { JITTER_FLOOR, jittered, openPathWake, type PathWake } from './path-wake.mts'
-import { refreshMain } from './shared-main-fetch.mts'
+import { fetchMainAlone, refreshMain } from './shared-main-fetch.mts'
 
 const { leaseGlobsOverlap } = (await import(
   new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
@@ -428,7 +428,9 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
 
 async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<QueueWaitResult> {
   const git = o.git ?? spawnGitRun(o.repoDir)
-  const memo = o.git === undefined ? createLandingMemo(o.repoDir) : NO_LANDING_MEMO
+  // An injected git answers for a repo of its own: nothing it says is shared with, or read from, the real one.
+  const real = o.git === undefined
+  const memo = real ? createLandingMemo(o.repoDir) : NO_LANDING_MEMO
   const isPidAlive = o.isPidAlive ?? ownerAlive
   const now = o.now ?? Date.now
   const label = o.nodeId === undefined ? '' : ` id=${o.nodeId}`
@@ -468,7 +470,9 @@ async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<Queu
     if (o.afterBranches.length) {
       // As old as the shortest re-check: a lone waiter fetches on every poll, many share one.
       const maxAgeMs = o.pollMs * JITTER_FLOOR
-      const fetch = await refreshMain({ git, repoDir: o.repoDir, env: o.env, maxAgeMs })
+      const fetch = real
+        ? await refreshMain({ git, repoDir: o.repoDir, env: o.env, maxAgeMs })
+        : fetchMainAlone(git)
       if (fetch.kind === 'failed')
         notice('fetch', `${PRE} QUEUE_FETCH_FAILED${label} ${JSON.stringify(fetch.detail)}`)
       // An unreadable record source is reported; it can only withhold a landing, never grant one.
