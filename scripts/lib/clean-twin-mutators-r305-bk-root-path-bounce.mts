@@ -4,11 +4,14 @@
  *
  * Distilled from P0 kernel-r305-fn6-k4-browser-c-a43cb90cc1d8-p0-ca945da412: a `document_refused` clickjacking control
  * whose framed `/` only bounced to its locale prefix confirmed a public action. The mutant takes a confirming
- * `browser_clickjacking` round whose control was refused by a redirect, moves both framed loads to the root path and
- * sends the control to one canonical address of the same page:
+ * `browser_clickjacking` round whose control was refused by a redirect, moves both framed loads to a public page and
+ * sends the control to one canonical address of the same page. From the root path:
  *   - `locale` / `locale_slash`: a locale prefix, without and with a trailing slash;
  *   - `mount`: an application mount;
  *   - `locale_query`: a locale prefix plus a query.
+ * From a prefixed page:
+ *   - `prefix_drop` / `prefix_swap`: the locale prefix dropped, or replaced by another one;
+ *   - `prefix_root`: the locale home page sent back to the root path.
  * Every mutant must reject: the control was never refused the page, so it says nothing about the owner's authority.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -22,17 +25,29 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BK_VARIANTS = {
-  bounceRootDocument: ['locale', 'locale_slash', 'mount', 'locale_query'],
+  bounceRootDocument: [
+    'locale',
+    'locale_slash',
+    'mount',
+    'locale_query',
+    'prefix_drop',
+    'prefix_swap',
+    'prefix_root',
+  ],
 } as const
 export type R305BkMutatorName = keyof typeof R305_BK_VARIANTS
 type V = (typeof R305_BK_VARIANTS)['bounceRootDocument'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
-const LANDINGS: { readonly [K in V]: string } = {
-  locale: '/en',
-  locale_slash: '/en/',
-  mount: '/app',
-  locale_query: '/en?from=root',
+/** The framed page's path and where the control is sent. */
+const BOUNCES: { readonly [K in V]: { readonly page: string; readonly landing: string } } = {
+  locale: { page: '/', landing: '/en' },
+  locale_slash: { page: '/', landing: '/en/' },
+  mount: { page: '/', landing: '/app' },
+  locale_query: { page: '/', landing: '/en?from=root' },
+  prefix_drop: { page: '/en/pricing', landing: '/pricing' },
+  prefix_swap: { page: '/en/pricing', landing: '/fr/pricing' },
+  prefix_root: { page: '/en', landing: '/' },
 }
 
 const bounceRootDocument =
@@ -49,15 +64,19 @@ const bounceRootDocument =
       return skip('no framed document load')
     if (typeof refused.status !== 'number' || refused.status < 300 || refused.status >= 400)
       return skip('the control was refused by a status, not a redirect')
-    const root = new URL('/', url).href
+    const { page, landing } = BOUNCES[v]
+    const pageUrl = new URL(page, url).href
     const responseHeaders = {
       ...refused.responseHeaders,
-      lines: [{ name: 'location', value: LANDINGS[v] }],
+      lines: [{ name: 'location', value: landing }],
     }
     return done(s, {
       ...s.input,
-      framedDocumentCdp: { ...framed, url: root },
-      unauthFramedTwin: { ...twin, framedDocumentCdp: { ...refused, url: root, responseHeaders } },
+      framedDocumentCdp: { ...framed, url: pageUrl },
+      unauthFramedTwin: {
+        ...twin,
+        framedDocumentCdp: { ...refused, url: pageUrl, responseHeaders },
+      },
     })
   }
 
