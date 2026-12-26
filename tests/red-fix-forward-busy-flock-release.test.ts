@@ -4,6 +4,7 @@
  * reclaim ever frees it. The attempt ledgers it as `stranded`; the next attempt releases it first, so the emergency
  * ticket is claimable again. A ledgered claim the queue no longer names (re-claimed since, even while the release
  * waits for the queue flock: the comparison runs under it) is never touched.
+ * A fix the gate already landed is never put back in the queue: its ticket settles landed, at once or on that attempt.
  * Real git repo + temp queue + real lock primitive; the release is made to fail by blocking the queue's atomic-write
  * temp path (a directory there), which throws inside `withQueue` exactly as a busy flock does: before any write.
  */
@@ -124,7 +125,26 @@ function fixture(t: TestContext) {
     }
     return { kind: 'reported', row }
   }
-  return { file, state, token, ticket, unblockWrites, lines, gates, d, strandingGate }
+  /** A gate that landed the fix on main; its settle then throws, with later queue writes blocked or not. */
+  const landingGate =
+    (block: boolean) =>
+    async (branch: string): Promise<WaivedGate> => {
+      git('merge', '-q', '--ff-only', branch)
+      let thrown = false
+      const row = {
+        branch,
+        status: 'MERGED',
+        sha,
+        get note(): string {
+          if (thrown) return ''
+          thrown = true
+          if (block) blockWrites()
+          throw new Error('settle threw')
+        },
+      }
+      return { kind: 'reported', row }
+    }
+  return { file, state, token, ticket, unblockWrites, lines, gates, d, strandingGate, landingGate }
 }
 
 test('a fault whose release also throws ledgers the claim; the next attempt releases it and re-gates the fix', async t => {
@@ -235,4 +255,23 @@ fs.writeFileSync(done, '')`
     ['in_flight', reclaimedAt, []],
     'live claim kept',
   )
+})
+
+test('a settle that throws after the fix landed settles the ticket landed, never back in the queue', async t => {
+  const f = fixture(t)
+  const r = await attemptRedFixForward({ ...f.d, runMergeBatch: f.landingGate(false) })
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed', JSON.stringify(r))
+  const e = f.ticket() as { state: string; landedSha?: string | null; sha: string }
+  assert.deepEqual([e.state, e.landedSha], ['landed', e.sha])
+})
+
+test('a landed fix whose claim is stranded settles landed on the next attempt, never gated again', async t => {
+  const f = fixture(t)
+  const r = await attemptRedFixForward({ ...f.d, runMergeBatch: f.landingGate(true) })
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'fault')
+  assert.equal(f.ticket().state, 'in_flight')
+  f.unblockWrites()
+  assert.deepEqual(await attemptRedFixForward(f.d), { kind: 'none', reason: 'no_emergency_ticket' })
+  assert.deepEqual([f.ticket().state, f.gates], ['landed', []])
+  assert.equal(readRedFixForwardRecord(f.state)?.stranded, null)
 })
