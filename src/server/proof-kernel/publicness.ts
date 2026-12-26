@@ -5,27 +5,8 @@
 
 import type { OracleSpec } from '../oracle-spec.ts'
 import { isBodilessReadMethod } from '../core/http/method-semantics.ts'
-import { isPrincipalCredentialHeader } from '../core/http/credential-headers.ts'
-import {
-  flattenJson,
-  hasTraversalOrSeparatorDifferential,
-  isNonTransportRequestHeader,
-  normalizeRequestCarrier,
-  type NormalizedRequestCarrier,
-} from './reflection.ts'
-import {
-  decodeProtocolRequest,
-  decodeProtocolResponse,
-  isProtocolReadOperation,
-  MAX_JSON_PARSE_CHARS,
-  isSemanticDenial,
-  isSemanticSuccess,
-  protocolOperationsOverlapForPublicVeto,
-  type DecodedOperation,
-  type DecodedResponse,
-  type ProtocolRequestInput,
-  type ProtocolResponseInput,
-} from '../protocol/operation-ir.ts'
+import { flattenJson } from '../kernel/support/origin-and-body-primitives.ts'
+import { normalizeRequestCarrier } from '../kernel/support/wire-carrier-primitives.ts'
 import type {
   ActorIdentity,
   ImpactStep,
@@ -35,14 +16,7 @@ import {
   decodeRawWireJson,
   frameResponseWireBody,
 } from '../kernel/evidence-view/wire-completeness.ts'
-import {
-  isHttp2xx,
-  isHttpAuthDenied,
-  isSubstantiveMetaKey,
-} from '../kernel/fact-graph/predicates.ts'
-import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
-import { stepRequestBody } from '../kernel/support/v8-family-evidence.ts'
-import { protocolOperationsAgree } from '../kernel/support/protocol-operation-agree.ts'
+import { isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
 import {
   deRedactIdentityValue,
   isContentValue,
@@ -52,6 +26,30 @@ import {
   TRIVIAL_VALUES,
   victimWrittenValues,
 } from './owner-binding.ts'
+import {
+  isSuccessStatus,
+  wireRequestBody,
+  hasSingleReading,
+  wireText,
+  unreadProbeReason,
+  decodeStepRequest,
+  decodeStepResponse,
+  isStepReadOp,
+  isStepSemanticSuccess,
+  isAnonPublicCandidateSuccess,
+  sameOperationSteps,
+  anonOverlapsProbeOperation,
+  payloadKey,
+  isAnonymousActor,
+  assessRecordedWirePublicness,
+  type WirePublicness,
+} from '../kernel/support/non-public-wire-stage.ts'
+export {
+  isAnonymousActor,
+  type ProbeValueCarrier,
+  probeDifferentialValues,
+  recarriesProbeDifferentialValue,
+} from '../kernel/support/non-public-wire-stage.ts'
 
 export type PublicnessReplayEnvironmentMode = 'prod_readonly' | 'staging_isolated' | 'ephemeral_lab'
 
@@ -120,188 +118,6 @@ const PRINCIPAL_IDENTITY_FIELD_RE =
 const ATTRIBUTION_FIELD_RE = /^(?:[a-z0-9]+[_-])*(?:author|subject)$/i
 const EMAIL_VALUE_RE = /^[^\s@]{1,64}@[^\s@]{1,128}\.[a-z]{2,24}$/i
 
-/** C84-W2: wire success via the authoritative fold; a fractional status reads in its integer band (numeric-range parity). */
-function isSuccessStatus(status: number | null | undefined): boolean {
-  return typeof status === 'number' && isHttp2xx(Math.floor(status))
-}
-
-/**
- * C60-1FILE-PUBLICNESS: one request body as the wire carried it (`stepRequestBody`: raw text first, a pre-parsed record
- * only when it re-serializes losslessly), read by the view's own decoder (`decodeRawWireJson`). `repeated`: the raw
- * text repeats a JSON key (BH67: the record's last-wins fold hides a first-wins server's reading); `lost`: a record that
- * may have lost wire identity (an integer past 2^53), a body at the registered ceiling, or JSON text past the codec's
- * parse bound. Neither has a single reading.
- */
-type WireRequestBody =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'json'; readonly text: string; readonly value: unknown }
-  | { readonly kind: 'text' | 'repeated'; readonly text: string }
-  | { readonly kind: 'lost' }
-const NO_BODY: WireRequestBody = Object.freeze({ kind: 'none' })
-const LOST_BODY: WireRequestBody = Object.freeze({ kind: 'lost' })
-
-function wireRequestBody(c: ProbeValueCarrier): WireRequestBody {
-  const text = stepRequestBody({ step: c })
-  if (text === null) return LOST_BODY
-  const trimmed = text.trim()
-  if (trimmed === '') return NO_BODY
-  // R3-05: JSON text past the codec's parse bound decodes as the `#oversized_body` REST operation (no GraphQL/RPC op,
-  // never a read), so a padded anonymous witness would stop overlapping the probe: no single codec reading (lost).
-  if (trimmed.length > MAX_JSON_PARSE_CHARS && (trimmed[0] === '{' || trimmed[0] === '['))
-    return LOST_BODY
-  if (repeatsJsonKey(text)) return { kind: 'repeated', text }
-  const wireBytes = new TextEncoder().encode(text).length
-  const decoded = decodeRawWireJson({
-    kind: 'raw_wire',
-    text,
-    wireBytes,
-    declaredBytes: null,
-    captureTruncated: false,
-  })
-  if (decoded.ok) return { kind: 'json', text, value: decoded.value }
-  return decoded.reason === 'json_malformed' ? { kind: 'text', text } : LOST_BODY
-}
-
-const hasSingleReading = (b: WireRequestBody): boolean => b.kind !== 'repeated' && b.kind !== 'lost'
-const wireText = (b: WireRequestBody): string | undefined => ('text' in b ? b.text : undefined)
-
-/**
- * R3-05: a step's body as the codec reads it. A JSON object body whose codec operation over the wire text differs from
- * its operation over the one JSON reading (a content type that relabels the JSON envelope) has no single operation
- * reading, so it is `lost`: a witness keeps its same-route veto and a probe stays publicness-unproven.
- */
-function stepWireBody(step: ImpactStep): WireRequestBody {
-  const b = wireRequestBody(step)
-  if (b.kind !== 'json' || typeof b.value !== 'object' || b.value === null) return b
-  const req = {
-    origin: step.origin,
-    method: step.method,
-    path: step.pathAndQuery ?? step.route ?? '/',
-    headers: step.requestHeaders ?? undefined,
-  }
-  // Two readings of one step's own body (no partner selection): one operation, or none provable.
-  const readings = new Set(
-    [b.text, b.value].map(body => {
-      const d = decodeProtocolRequest({ ...req, body })
-      return `${d.isReadOperation ? 'read' : 'write'}\u0000${d.operationKey}`
-    }),
-  )
-  return readings.size === 1 ? b : LOST_BODY
-}
-const bodyLost = (step: ImpactStep): boolean => stepWireBody(step).kind === 'lost'
-
-/** C60: a probe body with no single wire reading names no provable operation, so its publicness is unproven. */
-function unreadProbeReason(probe: ImpactStep): string | null {
-  const b = stepWireBody(probe)
-  if (hasSingleReading(b)) return null
-  const why =
-    b.kind === 'lost'
-      ? 'a record that may have lost wire identity, an oversized body or a relabeled envelope'
-      : 'a repeated JSON key'
-  return `the probe request body has no single wire reading (${why}), so the probed operation's publicness is unproven (fail-closed)`
-}
-
-/** The codec reads the wire text (a repeated key: the codec's own fold, as before); a lost body decodes bodiless. */
-function toStepReqInput(step: ImpactStep): ProtocolRequestInput {
-  return {
-    origin: step.origin,
-    method: step.method,
-    path: step.pathAndQuery ?? step.route ?? '/',
-    headers: step.requestHeaders ?? undefined,
-    body: wireText(stepWireBody(step)),
-  }
-}
-
-function toStepResInput(step: ImpactStep): ProtocolResponseInput {
-  return {
-    status: step.status ?? 0,
-    headers: step.responseHeaders ?? undefined,
-    body: typeof step.body === 'string' ? step.body : undefined,
-    json: step.json,
-  }
-}
-
-function decodeStepRequest(step: ImpactStep): DecodedOperation {
-  return decodeProtocolRequest(toStepReqInput(step))
-}
-
-function decodeStepResponse(step: ImpactStep, dReq?: DecodedOperation): DecodedResponse {
-  return decodeProtocolResponse(dReq ?? decodeStepRequest(step), toStepResInput(step))
-}
-
-/** C60: a lost body's operation is unknown, so it reads as a read (veto side: a witness; credit side: never a write). */
-function isStepReadOp(step: ImpactStep, dReq?: DecodedOperation): boolean {
-  return bodyLost(step) || isProtocolReadOperation(dReq ?? decodeStepRequest(step))
-}
-
-function isStepSemanticSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
-  if (!isSuccessStatus(step.status)) return false
-  const req = dReq ?? decodeStepRequest(step)
-  const res = decodeStepResponse(step, req)
-  return req.transport === 'rest' ? !isSemanticDenial(res) : isSemanticSuccess(res)
-}
-
-function isAnonPublicCandidateSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
-  if (!isSuccessStatus(step.status)) return false
-  const req = dReq ?? decodeStepRequest(step)
-  const res = decodeStepResponse(step, req)
-  if (req.transport === 'rest') return !isSemanticDenial(res)
-  if (req.transport === 'graphql' || req.transport === 'trpc' || req.transport === 'jsonrpc') {
-    return isSemanticSuccess(res) || res.hasSubstantiveData
-  }
-  return isSemanticSuccess(res)
-}
-
-function normRoute(step: Pick<ImpactStep, 'route' | 'pathAndQuery'>): string {
-  const raw = step.route ?? step.pathAndQuery ?? ''
-  return raw.split('?')[0]!.split('#')[0]!.replace(/\/+$/, '').toLowerCase()
-}
-
-function sameRouteSteps(a: ImpactStep, b: ImpactStep): boolean {
-  const ar = normRoute(a)
-  const br = normRoute(b)
-  return ar !== '' && ar === br
-}
-
-/**
- * Logical operation parity: multiplexed protocols scope owner-reference comparisons strictly to `operationKey`. C60: a
- * lost body on `a` (a witness; `deniedControlSteps` drops unread controls first) names an unknown operation on its route.
- */
-function sameOperationSteps(
-  a: ImpactStep,
-  b: ImpactStep,
-  aReq?: DecodedOperation,
-  bReq?: DecodedOperation,
-): boolean {
-  const da = aReq ?? decodeStepRequest(a)
-  const db = bReq ?? decodeStepRequest(b)
-  if (!bodyLost(a) && (da.transport !== 'rest' || db.transport !== 'rest')) {
-    return da.transport === db.transport && da.operationKey === db.operationKey
-  }
-  return sameRouteSteps(a, b)
-}
-
-/** B4: anonymous public-route overlap (batches split, fragments resolved, root fields vs probe data fields). */
-function anonOverlapsProbeOperation(
-  anonStep: ImpactStep,
-  probe: ImpactStep,
-  anonReq?: DecodedOperation,
-  probeReq?: DecodedOperation,
-): boolean {
-  const da = anonReq ?? decodeStepRequest(anonStep)
-  const db = probeReq ?? decodeStepRequest(probe)
-  // C60: a lost witness body names an unknown operation on its route, so a same-route witness keeps its veto.
-  if (!bodyLost(anonStep) && (da.transport !== 'rest' || db.transport !== 'rest')) {
-    return protocolOperationsOverlapForPublicVeto(
-      toStepReqInput(anonStep),
-      toStepResInput(anonStep),
-      toStepReqInput(probe),
-      toStepResInput(probe),
-    )
-  }
-  return sameRouteSteps(anonStep, probe)
-}
-
 function stepActorTenants(actor: Pick<ActorIdentity, 'tenant' | 'tenants'>): Set<string> {
   const out = new Set<string>()
   if (actor.tenant) out.add(actor.tenant.toLowerCase())
@@ -366,20 +182,6 @@ export function isOwnerBoundIdentityLocal(
   return false
 }
 
-function payloadKey(step: ImpactStep): string | null {
-  if (step.json !== undefined && step.json !== null && typeof step.json === 'object') {
-    const flat = flattenJson(step.json)
-    if (flat.size === 0) return null
-    return `json:${[...flat.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}=${v}`)
-      .join('\u0000')}`
-  }
-  if (typeof step.body === 'string' && step.body.trim().length > 0)
-    return `body:${step.body.trim()}`
-  return null
-}
-
 function listingLeaves(steps: readonly ImpactStep[]): Set<string> {
   const leaves = new Set<string>()
   for (const step of steps) {
@@ -399,11 +201,6 @@ function listingLeaves(steps: readonly ImpactStep[]): Set<string> {
     }
   }
   return leaves
-}
-
-function hasPayload(step: ImpactStep): boolean {
-  if (step.json !== undefined && step.json !== null) return true
-  return typeof step.body === 'string' && step.body.trim().length > 0
 }
 
 const leafOf = (path: string): string =>
@@ -639,13 +436,6 @@ export function stepBodyAmbiguous(step: ImpactStep): boolean {
     !raw.decoded.ok &&
     (raw.decoded.reason === 'json_duplicate_key' || raw.decoded.reason === 'envelope_truncated')
   )
-}
-
-export function isAnonymousActor(actor: ActorIdentity): boolean {
-  const handle = (actor.handle ?? '').trim().toLowerCase()
-  const hasHandle =
-    handle.length > 0 && !/^(?:anonymous|anon|unauthenticated|none|public)$/.test(handle)
-  return !hasHandle && (actor.tenant ?? null) === null
 }
 
 /** True when an `OracleSpec` declares `publicnessPolicy: 'non_public_required'`. */
@@ -955,230 +745,11 @@ export class PublicnessReplayBudgetLedger {
   }
 }
 
-/** Request elements compared by the value-based credential-free check (`ImpactStep`, `ControlLegitimacyExchange`). */
-export interface ProbeValueCarrier {
-  readonly requestHeaders?: Readonly<Record<string, string>> | null
-  readonly pathAndQuery?: string | null
-  readonly requestJson?: unknown
-  readonly requestBody?: string | null
-}
-
-/** Sent request values: non-transport header `name=value`, query pair, top-level JSON body field (or whole body). */
-function sentValues(c: ProbeValueCarrier): Set<string> {
-  const out = new Set<string>()
-  for (const [k, v] of Object.entries(c.requestHeaders ?? {})) {
-    const name = k.trim().toLowerCase()
-    if (isNonTransportRequestHeader(name)) out.add(`h\u0000${name}\u0000${v.trim()}`)
-  }
-  const pq = c.pathAndQuery ?? ''
-  const qi = pq.indexOf('?')
-  if (qi >= 0) {
-    const query = pq.slice(qi + 1).split('#')[0]!
-    for (const [k, v] of new URLSearchParams(query)) out.add(`q\u0000${k}\u0000${v}`)
-  }
-  const b = wireRequestBody(c)
-  if (b.kind === 'json') {
-    const j = b.value
-    if (j !== null && typeof j === 'object' && !Array.isArray(j)) {
-      for (const [k, v] of Object.entries(j)) out.add(`f\u0000${k}\u0000${JSON.stringify(v)}`)
-    } else out.add(`b\u0000${JSON.stringify(j)}`)
-  } else if (b.kind === 'text') out.add(`r\u0000${b.text}`)
-  else if (!hasSingleReading(b)) out.add(UNREAD_SENT_BODY)
-  return out
-}
-
-/** C60: the body of a carrier with no single wire reading: it may have sent any body element (never a value itself). */
-const UNREAD_SENT_BODY = 'u\u0000'
-const isSentBodyValue = (v: string): boolean => v[1] === '\u0000' && 'fbr'.includes(v[0] ?? '-')
-
-/** Element key of a `sentValues` entry: `kind + name` (`h`/`q`/`f`), or the whole-body kind slot (`b`/`r`). */
-const sentValueKey = (v: string): string => {
-  const kind = v.slice(0, v.indexOf('\u0000'))
-  return kind === 'b' || kind === 'r' ? 'body' : v.slice(0, v.indexOf('\u0000', kind.length + 1))
-}
-
-/**
- * Probe-differential values (`VALUE-BASED-CREDENTIAL-FREE`): request values the probe sent whose element (header name,
- * query key, top-level body field) NO denied control sent at all. A key a denied control also sent with another value
- * is a value swap (an object selector such as `?id=y` vs the probe's `?id=x`), never a differential bypass value.
- * Empty without a denied control.
- */
-export function probeDifferentialValues(
-  probe: ProbeValueCarrier,
-  deniedControls: readonly ProbeValueCarrier[],
-): ReadonlySet<string> {
-  if (deniedControls.length === 0) return new Set()
-  const controlKeys = new Set<string>()
-  let controlBodyUnread = false
-  for (const c of deniedControls)
-    for (const v of sentValues(c)) {
-      if (v === UNREAD_SENT_BODY) controlBodyUnread = true
-      else controlKeys.add(sentValueKey(v))
-    }
-  // C60: an unread denied-control body may carry every body element, so no body value separates the probe from it.
-  return new Set(
-    [...sentValues(probe)].filter(
-      v =>
-        v !== UNREAD_SENT_BODY &&
-        !controlKeys.has(sentValueKey(v)) &&
-        !(controlBodyUnread && isSentBodyValue(v)),
-    ),
-  )
-}
-
-/**
- * The one value-based credential-free rule: an exchange that re-carries any probe-differential value (a value that
- * separated the 2xx probe from its denied controls) is never a credential-free / public witness; its 2xx may be the
- * probe's own bypass value working. A request carrying none of them is judged on its credentials as before.
- */
-export function recarriesProbeDifferentialValue(
-  entry: ProbeValueCarrier,
-  differential: ReadonlySet<string>,
-): boolean {
-  if (differential.size === 0) return false
-  for (const v of sentValues(entry)) if (differential.has(v)) return true
-  return false
-}
-
-/**
- * Auth-denied (`401/403`) control steps: the baseline for the probe's differential values. Empty unless >= 1 denied
- * control is bound to the probe's own decoded operation (a denial elsewhere separates nothing on this surface). Bound via
- * the evidence-binding `operation` delegate plus the decoded operation key and origin (this file cannot import
- * `bindEvidence`: import cycle). Otherwise unscoped on purpose: an extra denied control only shrinks the differential.
- */
-function deniedControlSteps(steps: readonly ImpactStep[], probe: ImpactStep): ImpactStep[] {
-  const denied = steps.filter(s => s !== probe && s.arm === 'control' && isHttpAuthDenied(s.status))
-  const pReq = decodeStepRequest(probe)
-  const bound = (s: ImpactStep): boolean => {
-    const sReq = decodeStepRequest(s)
-    return (
-      hasSingleReading(wireRequestBody(s)) && // C60: an unread control body names no provable operation
-      sameOperationSteps(s, probe, sReq, pReq) &&
-      protocolOperationsAgree(sReq, pReq) &&
-      sReq.operationKey === pReq.operationKey &&
-      sReq.key.origin === pReq.key.origin
-    )
-  }
-  return denied.some(bound) ? denied : []
-}
-
-const NO_ATTESTED_HEADERS: ReadonlySet<string> = new Set()
-const NO_DIFFERENTIAL_VALUES: ReadonlySet<string> = new Set()
-const SIGNED_OR_BYPASS_QUERY_RE =
-  /[?&](?:sig|signature|hmac|mac|token|jwt|auth|access_token|id_token|api_key|apikey|x-amz-signature|x-goog-signature|bypass|impersonate|as_user)=/i
-
-const lowerHeaderMap = (step: ImpactStep): Map<string, string> =>
-  new Map(
-    Object.entries(step.requestHeaders ?? {}).map(([k, v]) => [k.trim().toLowerCase(), v.trim()]),
-  )
-
-/**
- * Not a bare anonymous witness (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`, no bypass-name wordlist): it carries a principal
- * credential (canonical custody vocabulary), or replays a non-empty non-transport header byte-identical to the probe's
- * (its 2xx may be the probe's own credential / bypass artifact working, not public access).
- */
-function stepCarriesAuthOrSignatureArtifact(
-  step: ImpactStep,
-  probe: ImpactStep,
-  differential: ReadonlySet<string>,
-): boolean {
-  if (!isAnonymousActor(step.actor)) return true
-  if (recarriesProbeDifferentialValue(step, differential)) return true
-  if (['cookie', 'bearer', 'header'].includes(step.actor.auth)) return true
-  const probeHeaders = lowerHeaderMap(probe)
-  for (const [k, v] of lowerHeaderMap(step)) {
-    if (!v) continue
-    if (isPrincipalCredentialHeader(k, NO_ATTESTED_HEADERS)) return true
-    if (isNonTransportRequestHeader(k) && probeHeaders.get(k) === v) return true
-  }
-  if (step.pathAndQuery && SIGNED_OR_BYPASS_QUERY_RE.test(step.pathAndQuery)) return true
-  return false
-}
-
-/** signed_url_mint request carrier over the wire text; `null` (no differential, the veto stands) for an unread body. */
-function signedUrlCarrier(step: ImpactStep): NormalizedRequestCarrier | null {
-  const b = wireRequestBody(step)
-  if (!hasSingleReading(b)) return null
-  return normalizeRequestCarrier({
-    pathAndQuery: step.pathAndQuery ?? step.route ?? null,
-    requestBody: wireText(b) ?? null,
-    requestHeaders: step.requestHeaders ?? null,
-  })
-}
-
-function hasAnonymousSameRoutePublicAccess(
-  spec: OracleSpec,
-  steps: readonly ImpactStep[],
-  probe: ImpactStep,
-): { public: boolean; referenceId?: string; reason: string } {
-  const probeRoute = normRoute(probe)
-  const probeReq = decodeStepRequest(probe)
-  if (!probeRoute || !isStepSemanticSuccess(probe, probeReq)) return { public: false, reason: '' }
-  const probeOpLabel = probeReq.transport !== 'rest' ? probeReq.operationKey : probeRoute
-  const probeKey = payloadKey(probe),
-    probeIsRead = isStepReadOp(probe, probeReq)
-  const isUnauthBypassSurface =
-    spec.id === 'impact:signed_url_mint' ||
-    spec.id === 'auth_bypass' ||
-    spec.id === 'v8:cryptographic_scope_replay'
-  const isV8OrSignedOrDisclosure =
-    spec.kind === 'v8_family' || isUnauthBypassSurface || spec.id === 'impact:disclosure'
-  if (!isV8OrSignedOrDisclosure) return { public: false, reason: '' }
-
-  const probeCarrier = spec.id === 'impact:signed_url_mint' ? signedUrlCarrier(probe) : null
-
-  // Credential-free probes on unauth-bypass surfaces only: an authenticated probe's 2xx is not a bypass value working for
-  // anonymous callers, and on other specs a re-carried object selector is not a bypass value (R3-05 review 2).
-  const differential =
-    isUnauthBypassSurface && isAnonymousActor(probe.actor)
-      ? probeDifferentialValues(probe, deniedControlSteps(steps, probe))
-      : NO_DIFFERENTIAL_VALUES
-  for (const step of steps) {
-    if (step === probe || step.id === probe.id) continue
-    const stepReq = decodeStepRequest(step)
-    if (!isAnonPublicCandidateSuccess(step, stepReq)) continue
-    if (!anonOverlapsProbeOperation(step, probe, stepReq, probeReq)) continue
-    if (stepCarriesAuthOrSignatureArtifact(step, probe, differential)) continue
-    if (!hasPayload(step)) continue
-    const sameVerb = step.method.toUpperCase() === probe.method.toUpperCase()
-    const stepIsRead = bodyLost(step) ? probeIsRead : isStepReadOp(step, stepReq) // C60: a lost body keeps the veto
-    if (!sameVerb && !stepIsRead) continue
-    // SE-53-09: a bare anonymous read dismisses only a read probe (a GET 200 never vetoes a mutating probe on
-    // its own); cross-verb reads still dismiss on an identical payload via `bodyMatches`. R3-05: a mutating
-    // v8 probe is dismissed by a bare anonymous same-verb mutation 2xx (the write surface itself is public).
-    const publicAccess = probeIsRead
-      ? stepIsRead
-      : !stepIsRead && sameVerb && spec.kind === 'v8_family'
-    // signed_url_mint: an anonymous baseline mint is benign only under a probe traversal/separator differential (B2c).
-    if (spec.id === 'impact:signed_url_mint' && probeCarrier) {
-      const stepCarrier = signedUrlCarrier(step)
-      if (
-        stepCarrier &&
-        hasTraversalOrSeparatorDifferential(stepCarrier, probeCarrier, 'single_param')
-      )
-        continue
-    }
-    const anonKey = payloadKey(step)
-    const bodyMatches = Boolean(probeKey && anonKey && probeKey === anonKey)
-    // B2c: on unauth-bypass surfaces a same-verb anonymous 2xx payload proves public access even if minted tokens differ.
-    if (publicAccess || bodyMatches || (isUnauthBypassSurface && sameVerb)) {
-      return {
-        public: true,
-        referenceId: step.id,
-        reason: `${spec.id} dismissed (publicness): bare unauthenticated ${step.method.toUpperCase()} exchange ${step.id} succeeded with ${step.status} on ${probeOpLabel}, proving the surface is publicly accessible.`,
-      }
-    }
-  }
-  return { public: false, reason: '' }
-}
-
 function checkRecordedStepsPublicness(
   input: PublicnessStageInput,
   steps: readonly ImpactStep[],
   probe: ImpactStep,
-): { public: boolean; reason: string; referenceId?: string } {
-  const unread = unreadProbeReason(probe)
-  if (unread) return { public: true, reason: `${input.spec.id} dismissed (publicness): ${unread}.` }
+): WirePublicness {
   const probeMayBeUnauthenticatedBypass =
     input.spec.id === 'auth_bypass' ||
     input.spec.id === 'v8:cryptographic_scope_replay' ||
@@ -1198,7 +769,7 @@ function checkRecordedStepsPublicness(
       }
     }
   }
-  return hasAnonymousSameRoutePublicAccess(input.spec, steps, probe)
+  return assessRecordedWirePublicness(input.spec, steps, probe)
 }
 
 /**

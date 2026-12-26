@@ -85,8 +85,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S(SOURCE_ROUTES_FILE),
     writer:
-      "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD /path file:line [guard]` row per " +
-      'line, then `EOF`. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
+      "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD[,METHOD] /path file:line [guard]` row " +
+      'per line, then `EOF`; one row alone: `kovo-board route METHOD[,METHOD] /path --at file:line`. Each method is ' +
+      'its own operation. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`",
     schema: '{workerId, method, pathTemplate, at, note}',
     oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
@@ -172,9 +173,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], anchoredDirs, declared_spec_ops, ' +
+      'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
       '(unproved: no prove of this run reached the kernel on it; ' +
+      'get_only_paths: GET was sent there and no state-changing method was; ' +
+      'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +
       'request has shown yet; ' +
       'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +

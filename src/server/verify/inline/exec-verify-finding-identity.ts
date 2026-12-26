@@ -10,10 +10,11 @@ import {
   type TaxonomyCategory,
 } from '../../../vuln-taxonomy.ts'
 import { normalizeCwe } from '../../core/dedup/finding-fingerprint.ts'
-import { alignClaimClass } from '../../oracle-invariants.ts'
+import { alignClaimClass } from '../../kernel/support/evidence-binding.ts'
 import type { ProtocolRequestInput } from '../../protocol/operation-ir.ts'
 import { evaluateProofPromotion } from '../../oracle-spec.ts'
-import type { ProofReceipt, ReceiptVerification } from '../../proof-receipt.ts'
+import type { ReceiptVerification } from '../../core/receipts/receipt-records.ts'
+import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import type { ReplayVerificationResult } from '../replay/replay-verifier.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'

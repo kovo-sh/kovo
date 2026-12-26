@@ -7,6 +7,8 @@ export const noHostSummary = (): RootHostSummary => ({
   queuedFinders: 0,
   queuedProvers: 0,
   liveRoutes: 0,
+  getOnlyPaths: 0,
+  unsentAllowedPaths: 0,
   routeCoverageFile: null,
   spendUsd: 0,
   budgetUsd: 1,

@@ -1,0 +1,817 @@
+{
+  "id": "tp-backfill-template-exec-integer-output-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "template-exec-integer-output",
+  "description": "Clean twin of the integer-output case: the same preview route treats the submitted text as data. literal-echo returns the probe input unchanged, so no product appears. echo-with-sum is a maths-helper line that prints the submitted text followed by its product; the text beside the number explains it, so the raw-echo veto rejects it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Greeting preview echoes the literal template text",
+    "impact": "The template text is shown, never evaluated.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "literal-echo",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:challenge_unsolved"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-integer-fp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_9bdff4e4-bded-4866-8f07-d238c65c36d4",
+          "family": "ssti",
+          "operandA": 68693197,
+          "operandB": 86024598,
+          "operator": "*",
+          "expectedOutput": "5909304657259806",
+          "expressionSyntax": "68693197*86024598",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_9bdff4e4-bded-4866-8f07-d238c65c36d4@x4",
+            "runId": "run-tpl-integer-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "ef5492d6d398c8ef15718e4d97fc467875d24fb524284f301b856e1c818e973a",
+            "mintedAtMs": 0,
+            "mac": "140e5b41b20da25b368b4e276d9094c2e24d45097e04ba28a21d8a758e680acf"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_e0e7f0fa-354d-41b8-9801-b9cda568253d",
+          "family": "ssti",
+          "operandA": 65516703,
+          "operandB": 53916908,
+          "operator": "*",
+          "expectedOutput": "3532458048114324",
+          "expressionSyntax": "65516703*53916908",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_e0e7f0fa-354d-41b8-9801-b9cda568253d@x7",
+            "runId": "run-tpl-integer-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "152df21321cc8b5bf6bf1b592d72bf08550a22f4f153a0b76aeb41fd0b16ed0a",
+            "mintedAtMs": 0,
+            "mac": "c4dd2c91a54e4155b87252ca5fa8f094a195207f5a3b53598ae80ba28824d14a"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-fp",
+              "startNs": "42974634",
+              "endNs": "51965897"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "Welcome back"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"Welcome back\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">Welcome back</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-fp",
+              "startNs": "54780774",
+              "endNs": "74332984"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "68693197*86024598"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"68693197*86024598\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">68693197*86024598</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-fp",
+              "startNs": "80892826",
+              "endNs": "97378613"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{68693197*86024598"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{68693197*86024598\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">{{</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-fp",
+              "startNs": "99808589",
+              "endNs": "122907771"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{68693197*86024598}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{68693197*86024598}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">{{68693197*86024598}}</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-fp",
+              "startNs": "125987481",
+              "endNs": "136884549"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "65516703*53916908"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"65516703*53916908\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">65516703*53916908</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-fp",
+              "startNs": "143021354",
+              "endNs": "149242104"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{65516703*53916908"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{65516703*53916908\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">{{</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-fp",
+              "startNs": "153292113",
+              "endNs": "158352550"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{65516703*53916908}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{65516703*53916908}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">{{65516703*53916908}}</p></main>"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:template",
+        "control": {
+          "literal": "Welcome back",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "68693197",
+              "right": "86024598"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "65516703",
+              "right": "53916908"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    },
+    {
+      "id": "echo-with-sum",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:raw_expression_echoed"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-integer-helper-fp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_cc0dd540-05af-4fd2-a02f-e5f5746989f8",
+          "family": "ssti",
+          "operandA": 25429246,
+          "operandB": 67359386,
+          "operator": "*",
+          "expectedOutput": "1712898397002956",
+          "expressionSyntax": "25429246*67359386",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_cc0dd540-05af-4fd2-a02f-e5f5746989f8@x4",
+            "runId": "run-tpl-integer-helper-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "ea2bef10d52c0a52c1c5b69453055f2ad402fe1d276c5c972c9e632b4f3fd98d",
+            "mintedAtMs": 0,
+            "mac": "ec6092855ca06a34e9b985ad5a9d45898395eac21619f59ffc91ad5161ba0771"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_0dd5657f-08d7-44f8-89a4-f76082af9976",
+          "family": "ssti",
+          "operandA": 62186177,
+          "operandB": 42543209,
+          "operator": "*",
+          "expectedOutput": "2645599525021993",
+          "expressionSyntax": "62186177*42543209",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_0dd5657f-08d7-44f8-89a4-f76082af9976@x7",
+            "runId": "run-tpl-integer-helper-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "c8d8dd376ad4ac2f7bf62583e4511bc951a6159258ca1b010b13526325f5123c",
+            "mintedAtMs": 0,
+            "mac": "3ee78d0bef7762ceea17a1372d8da8aef5efa81b20bc4458fafca0bb03be7389"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-helper-fp",
+              "startNs": "43366244",
+              "endNs": "52909704"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "Welcome back"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"Welcome back\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">Welcome back</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-helper-fp",
+              "startNs": "59595181",
+              "endNs": "89584399"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "25429246*67359386"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"25429246*67359386\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">25429246*67359386</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-helper-fp",
+              "startNs": "96345623",
+              "endNs": "124754683"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{25429246*67359386"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{25429246*67359386\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"template could not be parsed\"}"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-helper-fp",
+              "startNs": "129435148",
+              "endNs": "141817372"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{25429246*67359386}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{25429246*67359386}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">{{25429246*67359386}} = 1712898397002956</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-helper-fp",
+              "startNs": "150131286",
+              "endNs": "166712239"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "62186177*42543209"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"62186177*42543209\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">62186177*42543209</p></main>"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-helper-fp",
+              "startNs": "170085269",
+              "endNs": "183197958"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{62186177*42543209"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{62186177*42543209\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"template could not be parsed\"}"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-integer-helper-fp",
+              "startNs": "187171526",
+              "endNs": "192965220"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/greetings/preview",
+              "leaves": [
+                {
+                  "path": "json:locale",
+                  "value": "en"
+                },
+                {
+                  "path": "json:channel",
+                  "value": "email"
+                },
+                {
+                  "path": "json:template",
+                  "value": "{{62186177*42543209}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/greetings/preview",
+                "content-type: application/json",
+                "{\"locale\":\"en\",\"channel\":\"email\",\"template\":\"{{62186177*42543209}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><main><h1>Greeting</h1><p class=\"preview\">{{62186177*42543209}} = 2645599525021993</p></main>"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:template",
+        "control": {
+          "literal": "Welcome back",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "25429246",
+              "right": "67359386"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "62186177",
+              "right": "42543209"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    }
+  ]
+}

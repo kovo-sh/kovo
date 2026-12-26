@@ -95,6 +95,7 @@ import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
 import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
+import { NO_TOP_UP } from './lib/merge-batch-top-up.mts'
 import { gateFindings, lineOwnership } from './lib/merge-batch-static-findings.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
@@ -199,6 +200,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *   claimedAt: { [branch]: ms } (merge-train claim times -> LANDING_TIMING `claim`; lib/merge-batch-landing-timing.mts)
  *   claimWindow: ClaimWindow (speculative / critical pass: its speculative gate + settle clock -> LANDING_TIMING claim split)
  *   startHealthProbe({ repo, sha, logPath }) (gate host left drained: probe it; default: detached lib/gate-worker-health.mts --probe)
+ *   topUp(kept) => ClaimOpts | null (waiting tickets that join a red batch's retest; lib/merge-batch-top-up.mts)
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
@@ -341,11 +343,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   }
   const startBase = revParse(repo, opts.base)
   if (!startBase) throw new Error(`base ref '${opts.base}' does not resolve to a commit`)
-  const pending = resolvePending(branchNames, opts.pins, { ref: opts.base, sha: startBase }, { set, fault, // pins: claimed SHAs
-    revParse: (ref) => revParse(repo, ref), ancestry: (a, b) => ancestry(repo, a, b) })
   // Superseded-content reverts (stale-revert-guard.mts): blamed before any gate; a git fault never lands nor blames.
-  function staleRevertClear(b) {
-    return foldInfraVerdict(findStaleReverts({ repo, target: startBase, tip: b.sha }), {
+  const staleRevertClear = (base) => (b) => {
+    return foldInfraVerdict(findStaleReverts({ repo, target: base, tip: b.sha }), {
       inconclusive: (f, detail) => { fault([b], 'gate', f, detail); return false },
       conclusive: (found) => {
         if (!found.length) return true
@@ -356,21 +356,24 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       },
     })
   }
-  // Lead (critical / drum) members compose first: a conflicting piggybacked ticket is the one deferred (merge-batch-piggyback.mts).
-  pending.splice(0, pending.length, ...leadsFirst(pending.filter(staleRevertClear), rawOpts))
-  const candidates = []
-  if (pending.length) {
+  /** Preflight `names` on `base`: the members that may gate, in compose order; every other one gets its row here. */
+  async function preflight(names, base) {
+    const resolved = resolvePending(names, opts.pins, { ref: opts.base, sha: base }, { set, fault, // pins: claimed SHAs
+      revParse: (ref) => revParse(repo, ref), ancestry: (a, b) => ancestry(repo, a, b) })
+    // Lead (critical / drum) members compose first: a conflicting piggybacked ticket is the one deferred (merge-batch-piggyback.mts).
+    const pending = leadsFirst(resolved.filter(staleRevertClear(base)), rawOpts), ready = []
+    if (!pending.length) return ready
     const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-pre-'))
     rmSync(wt, { recursive: true, force: true })
     try {
-      git(repo, ['worktree', 'add', '--quiet', '--detach', wt, startBase])
+      git(repo, ['worktree', 'add', '--quiet', '--detach', wt, base])
       for (const b of pending) {
         const pre = git(wt, ['rev-parse', 'HEAD']).out
         const pm = await preflightMergeStep({ worktree: wt, base: pre, branch: b, depsSource: repo, env: idEnv,
           resolve: resolveManifestConflictInChild })
         if (pm.kind === 'fault') { fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`); continue }
         if (pm.kind === 'conflict') {
-          const onto = pre === startBase ? `main ${short(startBase)}` : 'main or an earlier batch branch'
+          const onto = pre === base ? `main ${short(base)}` : 'main or an earlier batch branch'
           set(b.name, 'CONFLICT_DEFERRED', b.sha, batchConflictMessage(onto, pm.reason))
           continue
         }
@@ -382,8 +385,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
             case 'infra_fault': // the checker never ran (timeout / spawn / no verdict): re-queue, never blame
               fault([b], 'preflight_review', review.fault, `preflight R3-05 review faulted: ${review.detail}`)
               continue
-            case 'violation': { // terminal only if it reproduces solo on startBase (`pre` carries earlier siblings)
-              const d = await settlePreflightViolation({ repo, worktree: wt, startBase, pre, member: b, env: idEnv,
+            case 'violation': { // terminal only if it reproduces solo on `base` (`pre` carries earlier siblings)
+              const d = await settlePreflightViolation({ repo, worktree: wt, startBase: base, pre, member: b, env: idEnv,
                 note: review.note, kernelReview })
               switch (d.kind) {
                 case 'requeue': fault([b], 'preflight_review', d.fault, d.note); break
@@ -396,13 +399,15 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
             default: assertNever(review)
           }
         }
-        candidates.push(b)
+        ready.push(b)
       }
     } finally {
       git(repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
       rmSync(wt, { recursive: true, force: true })
     }
+    return ready
   }
+  const candidates = await preflight(branchNames, startBase)
   timing.shared.preflight = now() - t0
 
   // A tree+base-bound premerge note skips ONLY the seam review, and only for a SOLO landing on the exact base it binds.
@@ -632,8 +637,19 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     return mix.kind === 'none' ? soloFanout(group, retries) : ejectRiders(mix, retries, soloFanout)
   }
   const gateLogOf = (res) => (res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '')
+  /** Waiting tickets that join the retest of `rest` (lib/merge-batch-top-up.mts), preflighted as this batch's members. */
+  async function topUp(rest) {
+    const joined = await (deps.topUp || NO_TOP_UP)(rest.map((b) => b.name))
+    if (!joined) return []
+    order.push(...joined.branches)
+    Object.assign(opts.pins, joined.pins) // the caller's own object: its landing settle and claim re-read see them too
+    for (const k of ['priorities', 'opusReviewShas']) rawOpts[k] = { ...rawOpts[k], ...joined[k] }
+    const ready = await preflight(joined.branches, state.base)
+    candidates.push(...ready)
+    return ready
+  }
   /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */
-  const triage = (res, red, retries, fallback) => smartTriage(res, { gateLog: gateLogOf(res), baseRed: red?.tests ?? [], fallback,
+  const triage = (res, red, retries, fallback) => smartTriage(res, { gateLog: gateLogOf(res), baseRed: red?.tests ?? [], fallback, topUp,
     regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries), record: (d) => ledger.triage(d, res.baseSha),
     regateFailed: (r) => settleFail({ ...r, triaged: true }, retries) })
   async function ejectOrFanout(res, red, retries) { // SMART-TRIAGE first, then SPLIT-COST b / typecheck+static findings blame

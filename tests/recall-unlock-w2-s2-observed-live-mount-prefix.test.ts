@@ -113,6 +113,8 @@ describe('dynamic surfacing', () => {
       'unproved_source_routes',
       'unproved_cross_persona_2xx',
       'unproved_delete_beside_collection_403',
+      'get_only_paths',
+      'unsent_allowed_methods',
       'declared_spec_ops',
       'unplaced_graphql_operations',
       'unanchored_sibling_files',

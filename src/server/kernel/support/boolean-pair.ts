@@ -1,9 +1,7 @@
 /** Pure kernel boolean pair primitives: oracle-seam-only minting (no unregistered fallback), parity + carrier guards. */
-import {
-  verifyBooleanArmBaseParityCore,
-  type SqlBooleanBreakout,
-} from '../../proof-kernel/boolean-differential.ts'
-import type { HostMintedBooleanPairChallenge } from '../../proof-receipt.ts'
+import { verifyBooleanArmBaseParityCore } from './boolean-parity-core.ts'
+import type { SqlBooleanBreakout } from '../../proof-kernel/boolean-differential.ts'
+import type { HostMintedBooleanPairChallenge } from './boolean-parity-core.ts'
 import { booleanBaseClauseRejection, booleanPairBaseValueRejection } from './boolean-base-scalar.ts'
 
 export { booleanPairBaseValueRejection }

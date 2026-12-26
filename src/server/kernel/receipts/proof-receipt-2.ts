@@ -5,12 +5,12 @@ import * as SC from '../invariants/impact-step-custody.ts'
 import type { ArmProvenance, HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import type { HostCredentialPlacement, WireCredentialProvenance } from '../../host-fact-log.ts'
 import type { ImpactClass, ImpactStep } from '../../oracle-invariants.ts'
-import { bodyProbeAdditions, isNonTransportRequestHeader } from '../../proof-kernel/reflection.ts'
+import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
+import { bodyProbeAdditions } from '../../proof-kernel/reflection.ts'
 import { differentialCookiePairs } from '../../proof-kernel/control-legitimacy.ts'
-import { normalizeExchangeOrigin } from '../../v8-oracle-families.ts'
+import { normalizeExchangeOrigin } from '../support/origin-and-body-primitives.ts'
 import { citedOriginGap } from '../support/proof-receipt-origin-binding.ts'
-import type { OracleFailureCode } from '../../retry-governor.ts'
-import type { OobReceiptCustodyBoundary } from './proof-receipt-10.ts'
+import type { OracleFailureCode } from '../../core/receipts/receipt-records.ts'
 import type { BinaryUploadCanariesCarried } from '../support/missing-authentication-binary-upload.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
@@ -18,15 +18,29 @@ import { hostInstantOf, hostSpanOf, strictlyBeforeByHostOrder } from '../support
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { readStepJson } from '../support/json-leaves.ts'
-import { stepRequestBody } from '../support/v8-family-evidence.ts'
-import {
-  type HostMintedExpressionChallenge,
-  type HostMintedTimingChallenge,
-  type HostStampedBooleanPair,
-  type HostMintedRedirectCanary,
-  HostMintedOracle,
-} from './proof-receipt-1.ts'
+import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import type {
+  HostMintedExpressionChallenge,
+  HostMintedTimingChallenge,
+  HostMintedRedirectCanary,
+} from '../../core/receipts/receipt-records.ts'
+import type { HostStampedBooleanPair } from '../support/boolean-parity-core.ts'
+import { HostMintedOracle } from '../support/host-mint-oracle.ts'
 import type { ReceiptTranscriptEntry as ReceiptTranscriptEntryCore } from '../ir/proof-receipt-types.ts'
+import type {
+  ReceiptOobEvent,
+  ReceiptOobSecretEcho,
+  ReceiptOobEchoDigests,
+  ReceiptBrowserTrace,
+  ReceiptVerification,
+} from '../../core/receipts/receipt-records.ts'
+export type {
+  ReceiptOobEvent,
+  ReceiptOobSecretEcho,
+  ReceiptOobEchoDigests,
+  ReceiptBrowserTrace,
+  ReceiptVerification,
+} from '../../core/receipts/receipt-records.ts'
 
 /** R2-H-11/SL2-02: HMAC over EVERY verdict-bearing OOB callback field (ids, timing, stage, K4 tier). */
 export function signOobCallback(
@@ -144,51 +158,6 @@ export interface ReceiptTranscriptEntry extends ReceiptTranscriptEntryCore {
   binaryUploadCanariesCarried?: BinaryUploadCanariesCarried
 }
 
-/** One durable OOB delivery promoted by the relay (host-observed, not model-supplied). */
-export interface ReceiptOobEvent {
-  /** Durable `pending_oob` subscription id. */
-  id: string
-  callbackId?: string
-  canaryId?: string
-  token?: string
-  targetOrigin?: string | null
-  delivered: boolean
-  stage?: 'immediate' | 'late'
-  receivedAtMs: number
-  injectedAtMs?: number
-  latencyMs?: number
-  hostSignature?: string
-  callbackSignature?: string
-  /** R3-05: host-forwarded K4 boundary tier (confirmed `evaluateOobCustody` only). */
-  custodyBoundary?: OobReceiptCustodyBoundary
-  /** C80-SF: host-signed `egress_exfil` echo digest plane (covered by `callbackSignature`; digests only). */
-  echoDigests?: ReceiptOobEchoDigests
-}
-
-/** One watched run secret a broker callback echoed pre-redaction: its kind and sha256 only (never raw bytes). */
-export interface ReceiptOobSecretEcho {
-  readonly secretKind: string
-  readonly secretSha256: string
-}
-
-/** C80-SF: the broker's run-scoped attestation of one callback and its digest-only watched-secret echoes. */
-export interface ReceiptOobEchoDigests {
-  /** Run whose broker records the callback was drained from. */
-  readonly tokenRunId: string
-  /** The callback's lab egress preamble HMAC attested `tokenRunId`. */
-  readonly hmacVerified: boolean
-  readonly echoes: readonly ReceiptOobSecretEcho[]
-  /** Audit 11 #1: the broker echo scan read the whole callback (`whole`) or a capture bound cut it (`cut`). */
-  readonly echoScan: 'whole' | 'cut'
-}
-
-export interface ReceiptBrowserTrace {
-  id: string
-  origin: string
-  /** Observed sink/behaviour names (dom_xss, postmessage, storage_write, ...). */
-  sinks?: readonly string[]
-}
-
 export interface ReceiptTranscript {
   entries?: readonly ReceiptTranscriptEntry[]
   oobEvents?: readonly ReceiptOobEvent[]
@@ -214,30 +183,6 @@ export interface VerifyReceiptOptions {
   runId?: string
   /** R3-16: Explicitly host-trusted oracle events (worker `receipt.oracleEvents` are never trusted). */
   trustedOracleEvents?: readonly string[]
-}
-
-export interface ReceiptVerification {
-  confirmed: boolean
-  vulnClass: string
-  /** Rule family used to validate the receipt. */
-  rule:
-    | 'impact'
-    | 'oob'
-    | 'timing'
-    | 'boolean'
-    | 'status_differential'
-    | 'browser'
-    | 'redirect'
-    | 'conserved_balance'
-    | 'auth_bypass'
-    | 'webhook'
-    | 'none'
-  /** Closed-union host-emitted non-confirmation code (R3-14). Never sourced from worker/target prose. */
-  failureCode?: OracleFailureCode
-  reason: string
-  observed: string
-  expected: string
-  evidence?: Record<string, unknown>
 }
 
 /** Classify a receipt's vulnerability label via the authoritative `OracleSpec` registry (`R3-13`). */

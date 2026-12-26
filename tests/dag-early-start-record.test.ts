@@ -199,11 +199,13 @@ describe('early-start record', { concurrency: true }, () => {
       assert.equal(r.kind, 'unqueued')
       assert.match(r.kind === 'unqueued' ? r.why : '', /ENQUEUE_REFUSED_EARLY_START/)
     }
-    // An auto-repair rebase copies the upstream commits: the replay still leaves them out.
+    // A rebase copies the upstream commits: refused until the operator names the copy the own change starts after.
     f.put(f.repo, { 'docs/moved.md': 'main moved\n' }, 'main moved')
     f.git(wt, 'rebase', '-q', 'main')
     assert.equal(enqueue(f).enqueued, false)
-    assert.equal(resolveCli(f).code, 0)
+    assert.equal(resolveCli(f).code, 1)
+    const done = resolveCli(f, '--resolved', head(f), '--own-base', `${B}^`)
+    assert.equal(done.code, 0, done.err)
     assert.deepEqual(own(f), ['docs/down.md'])
   })
 
@@ -291,7 +293,7 @@ describe('early-start record', { concurrency: true }, () => {
     const { wt, startBase } = await killedMidRun(f, { 'docs/down.md': 'down\n' })
     f.git(wt, 'rebase', '-q', '--onto', older, 'main')
     assert.equal(existsSync(join(wt, 'docs/newer.md')), false)
-    const done = resolveCli(f)
+    const done = resolveCli(f, '--resolved', head(f), '--own-base', `${B}^`)
     assert.equal(done.code, 0, done.err)
     assert.deepEqual(own(f), ['docs/down.md'])
     assert.equal(f.git(f.repo, 'show', '-s', '--format=%B', B), 'down')
@@ -300,7 +302,14 @@ describe('early-start record', { concurrency: true }, () => {
     writeFileSync(join(wt, 'docs/down.md'), 'amended\n')
     f.git(wt, 'add', '-A')
     f.git(wt, 'commit', '-q', '--amend', '--no-edit')
-    const at = { repoRoot: f.repo, branch: B, worktree: wt, startBase, landedMain: null }
+    const at = {
+      repoRoot: f.repo,
+      branch: B,
+      worktree: wt,
+      startBase,
+      landedMain: null,
+      ownBase: null,
+    }
     const tip = head(f)
     assert.equal(replayOwnChange(gitPort(f), at).kind, 'fault', 'own work is never dropped')
     assert.equal(head(f), tip)
@@ -312,7 +321,7 @@ describe('early-start record', { concurrency: true }, () => {
     const landedMain = f.put(f.repo, { 'docs/up.md': 'final\n' }, 'up landed without up2')
     assert.throws(() => f.git(wt, 'merge', '-q', 'main'))
     f.put(wt, { 'docs/up.md': 'final, edited\n' }, 'resolve')
-    const at = { repoRoot: f.repo, branch: B, worktree: wt, startBase, landedMain }
+    const at = { repoRoot: f.repo, branch: B, worktree: wt, startBase, landedMain, ownBase: null }
     const r = replayOwnChange(gitPort(f), at)
     assert.deepEqual(r, { kind: 'conflict', base: landedMain, files: ['docs/up2.md'] })
     f.put(wt, { 'docs/up2.md': null }, 'drop it')

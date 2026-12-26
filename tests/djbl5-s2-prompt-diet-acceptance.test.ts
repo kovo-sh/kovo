@@ -164,6 +164,8 @@ const fullFacts: RootFooterFacts = {
     unsent: 1,
     live: 5,
     verbsSent: { GET: 4, POST: 1 },
+    getOnlyPaths: 0,
+    unsentAllowedPaths: 0,
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
     codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },

@@ -212,19 +212,34 @@ interface SettledWsConversation {
   readonly dial: HopDial
 }
 
+type WsAcceptance = Exclude<WriteAcceptance, { readonly kind: 'http' }>
+
 /**
- * How the target settled a conversation: a refused upgrade, a `101` whose GraphQL-over-WS conversation did not complete
- * (`ack_missing`, `error`, `timeout`, ...) or whose raw script broke, or an accepted conversation.
+ * How the target settled a conversation: a refused upgrade, a `101` whose GraphQL-over-WS conversation failed or was cut
+ * or whose raw script broke, or an accepted conversation. A `client_stop` is accepted: the server served the operation
+ * before the client ended it (what it would have sent later is the capture's extent, not its acceptance).
  */
-function wsAcceptanceOf(
-  res: SettledWsConversation['res'],
-): Exclude<WriteAcceptance, { readonly kind: 'http' }> {
+function wsAcceptanceOf(res: SettledWsConversation['res']): WsAcceptance {
   if (!res.connected) return { kind: 'ws_refused', status: res.upgradeStatus ?? 0 }
-  const outcome = res.graphqlWs?.outcome ?? 'completed'
-  if (outcome !== 'completed') return { kind: 'ws_unsettled', outcome }
-  return res.error === null
-    ? { kind: 'ws_conversation' }
-    : { kind: 'ws_unsettled', outcome: 'transport_error' }
+  const settled: WsAcceptance =
+    res.error === null
+      ? { kind: 'ws_conversation' }
+      : { kind: 'ws_unsettled', end: { kind: 'transport_error' } }
+  if (res.graphqlWs === null) return settled
+  const { end } = res.graphqlWs
+  switch (end.kind) {
+    case 'server_complete':
+    case 'client_stop':
+      return settled
+    case 'cut':
+    case 'server_error':
+    case 'connection_error':
+    case 'socket_closed':
+    case 'not_started':
+      return { kind: 'ws_unsettled', end }
+    default:
+      return assertNever(end, 'GraphqlWsEnd')
+  }
 }
 
 /**

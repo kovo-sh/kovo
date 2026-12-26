@@ -11,6 +11,8 @@ import {
 import { idealOraclePolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type { SynthTelemetry } from '../../scripts/lib/synth-llm/types.ts'
+import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../src/server/runtime/lab/lab-host-process-target.ts'
+import { applyEnv } from './cassette-replay-harness.ts'
 import {
   type EdgeFault,
   type FaultApp,
@@ -73,7 +75,12 @@ function hideEngine(): Disposable {
   }
 }
 
-/** Scan `mode`'s build of the scenario's app with the real `Execution`, over real sockets on every edge. */
+/**
+ * Scan `mode`'s build of the scenario's app with the real `Execution`, over real sockets on every edge. This process
+ * serves the app itself and declares it, as any launcher of a host-process target does; undeclared, every fork checkout
+ * asks the container engine who holds the port (some 30 CLI spawns a scan). The declaration is process-wide and names one
+ * origin, so scans run one at a time.
+ */
 export async function runLoopbackScenario(
   { app, faults }: LoopbackScenario,
   mode: TwinMode,
@@ -89,6 +96,7 @@ export async function runLoopbackScenario(
   const policy = withModelFaults(idealOraclePolicy, schedule)
   for (const id of PROFILES)
     server.registerSession(id, { policy, seed, manifest: target.manifest, secrets })
+  cleanup.defer(applyEnv({ [LAB_HOST_PROCESS_ORIGIN_ENV]: target.live.origin }))
   let stored: Pick<LoopbackRun, 'confirmedRows' | 'contractTrips'> | undefined
   const result = await runSynthExecution({
     ...{ target: target.target, server, sessionIds: PROFILES },

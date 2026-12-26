@@ -13,6 +13,12 @@ import { isSdlSourcePath, parseGraphqlSdlOperations } from '../../route-ir/graph
 import { readRepoRegularFile } from './repo-files.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
+/** GraphQL SDL documents and how many more were found but could not be read. */
+export interface SdlDocumentsRead {
+  readonly documents: Array<{ rel: string; code: string }>
+  readonly unread: number
+}
+
 /**
  * The repo's GraphQL SDL documents, read from a topology walk's own file lists (never a second walk). A document the
  * digest withholds as a sensitive path is kept only when it declares a root operation.
@@ -20,7 +26,7 @@ import type { StaticExtractedRoute } from './types.ts'
 export function readSdlDocuments(
   repoRoot: string,
   { digest, withheldSdlPaths }: SurfaceTopology,
-): { readonly documents: Array<{ rel: string; code: string }>; readonly unread: number } {
+): SdlDocumentsRead {
   const documents: Array<{ rel: string; code: string }> = []
   let unread = 0
   const read = (rel: string, withheld: boolean): void => {
@@ -38,16 +44,17 @@ export function readSdlDocuments(
 function collectSdlSourceEntries(
   reposDir: string,
   staticSnapshot?: StaticWorkspaceSnapshot,
-): Array<{ rel: string; code: string }> | null {
+): SdlDocumentsRead | null {
   if (staticSnapshot) {
-    const sourceEntries: Array<{ rel: string; code: string }> = []
+    const documents: SdlDocumentsRead['documents'] = []
     for (const [rel, code] of staticSnapshot.sourceByPath.entries()) {
-      if (isSdlSourcePath(rel)) sourceEntries.push({ rel, code })
+      if (isSdlSourcePath(rel)) documents.push({ rel, code })
     }
-    return sourceEntries
+    // The snapshot reports the files it left out itself (`walkStats`, `phase0.discovery`).
+    return { documents, unread: 0 }
   }
   if (!reposDir || !existsSync(reposDir)) return null
-  return readSdlDocuments(reposDir, buildSurfaceTopology(reposDir, null)).documents
+  return readSdlDocuments(reposDir, buildSurfaceTopology(reposDir, null))
 }
 
 /**
@@ -58,11 +65,11 @@ function collectSdlSourceEntries(
 export function extractStaticSdlRoutes(
   reposDir: string,
   staticSnapshot?: StaticWorkspaceSnapshot,
-): { routes: StaticExtractedRoute[]; frameworks: string[] } {
-  const sourceEntries = collectSdlSourceEntries(reposDir, staticSnapshot)
-  if (!sourceEntries) return { routes: [], frameworks: [] }
+): { routes: StaticExtractedRoute[]; frameworks: string[]; unread: number } {
+  const read = collectSdlSourceEntries(reposDir, staticSnapshot)
+  if (!read) return { routes: [], frameworks: [], unread: 0 }
   const routes: StaticExtractedRoute[] = []
-  for (const { rel, code } of sourceEntries) {
+  for (const { rel, code } of read.documents) {
     const repo = rel.split('/')[0] || 'repo'
     const seen = new Set<string>() // the first declaration of a field in its document wins
     for (const op of parseGraphqlSdlOperations(code, rel)) {
@@ -82,5 +89,5 @@ export function extractStaticSdlRoutes(
       })
     }
   }
-  return { routes, frameworks: routes.length > 0 ? ['graphql'] : [] }
+  return { routes, frameworks: routes.length > 0 ? ['graphql'] : [], unread: read.unread }
 }

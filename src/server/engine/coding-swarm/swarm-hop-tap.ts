@@ -20,6 +20,7 @@ import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-
 import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
+import { allowedMethodsOf } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
 
@@ -28,7 +29,7 @@ type RouteHopLane =
   | { readonly kind: 'settled'; readonly workerId: string; readonly roundId: string }
   | { readonly kind: 'explore_round' }
 
-/** One answered, scrubbed wire hop (raw host facts; never a header, body, mint, marker or REST query). */
+/** One answered, scrubbed wire hop (raw host facts; never a raw header, body, mint, marker or REST query). */
 export interface RouteHop {
   readonly lane: RouteHopLane
   readonly origin: string
@@ -44,6 +45,8 @@ export interface RouteHop {
   readonly status: number
   /** The scrubbed route a `3xx` answer's `Location` names (`null`: no redirect, or no `Location`). */
   readonly redirectLocationTemplate: string | null
+  /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
+  readonly allowedMethods: readonly string[]
   readonly exchangeId: string
 }
 
@@ -200,6 +203,9 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       { status, headers: h.responseHeaders, requestUrl: req.url },
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
+    // An answer no route could be read for says nothing about the path that stands in for it.
+    allowedMethods:
+      scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),
     exchangeId,
   }
 }

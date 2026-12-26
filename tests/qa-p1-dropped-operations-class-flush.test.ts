@@ -3,7 +3,7 @@
  * declared operation. Each site either preserves the operation or reports the drop in structured telemetry.
  *
  *   1. `isOpenApiDocument`: an unquoted YAML `swagger: 2.0` / `openapi: 3.0` (parsed as a number) is still a spec.
- *   2. `declaredSpecDocumentOperations`: `trace` / `query` operations and local `$ref` Path Items are kept.
+ *   2. `readDeclaredSpecDocument`: `trace` / `query` operations and local `$ref` Path Items are kept.
  *   3. Declared id-shaped literal paths (`/rpc/getUserByIdV2`) each keep their endpoint row; observed ids still fold.
  *   4. `buildStaticWorkspaceSnapshot`: oversize and uncached `retainSource` files are counted, never silent.
  */
@@ -20,7 +20,8 @@ import {
   isHttpOperationMethodKey,
   isOpenApiDocument,
 } from '../src/server/core/http/openapi-document.ts'
-import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { finalizePhase0DiscoverySurface } from '../src/server/discovery/providers/index.ts'
 import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
@@ -32,8 +33,8 @@ import { Store } from '../src/server/store.ts'
 after(closeSharedUntrustedComputePool)
 
 const ops = (doc: Record<string, unknown>): string[] =>
-  declaredSpecDocumentOperations(doc)
-    .map(op => `${op.method} ${op.routePath}`)
+  readDeclaredSpecDocument(doc, { kind: 'single_document' })
+    .operations.map(op => `${op.method} ${op.routePath}`)
     .sort()
 
 describe('dropped-operations: openapi-document version shape', () => {
@@ -93,9 +94,14 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
       },
     }
     assert.deepEqual(ops(doc), ['DELETE /v1/orders/{id}', 'GET /v1/orders/{id}'])
-    const del = declaredSpecDocumentOperations(doc).find(op => op.method === 'DELETE')
+    const del = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.find(
+      op => op.method === 'DELETE',
+    )
     assert.deepEqual(del?.params, [{ name: 'id', location: 'path' }])
-    assert.deepEqual(del?.bodyKeys, ['reason'])
+    assert.deepEqual(
+      declaredBodySlots(del?.bodies ?? []).map(b => b.name),
+      ['reason'],
+    )
   })
 
   it('an unresolvable `$ref` Path Item and non-method keys yield no invented operation', () => {
