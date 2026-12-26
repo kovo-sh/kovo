@@ -405,11 +405,12 @@ describe('clickjacking over a log with a hole', () => {
       },
     } as unknown as CrossSiteOriginPageSession
     const readback = { lossless: true, stateDigest: 's', hostSpan: { sent: 1, done: 2 } }
-    return judgeCrossSiteClickjacking({
+    const record = {
       ...{ targetOrigin: TARGET, embedderOrigin: CANARY, twin: null },
       preClickStabilityReadback: readback,
       victim: { session, actions: () => [], beforeReadback: readback, afterReadback: readback },
-    }).framedUrl
+    }
+    return judgeCrossSiteClickjacking(record, evaluate => evaluate()).framedUrl
   }
   const overflowedAt =
     (since: number) =>

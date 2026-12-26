@@ -405,4 +405,32 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     remediation:
       'Allowlist trusted origins explicitly and never reflect an arbitrary Origin together with Access-Control-Allow-Credentials.',
   },
+  {
+    id: 'cswsh',
+    aliases: ['cswsh', 'cross_site_websocket_hijacking', 'websocket_hijacking'],
+    canonicalCwe: 'CWE-1385',
+    cweFamily: ['CWE-1385'],
+    dedupeFamily: 'cswsh',
+    reviewScope: 'not_access_control',
+    owaspCategory: 'cors-client-side',
+    label: 'cross-site WebSocket hijacking',
+    impact:
+      'A cross-site page’s WebSocket carried the victim’s cookies and read private data or changed state as the victim.',
+    remediation:
+      'Allowlist the Origin of every WebSocket handshake, or require a per-session token no cross-site page can obtain.',
+  },
+  {
+    id: 'clickjacking',
+    aliases: ['clickjacking', 'ui_redressing'],
+    canonicalCwe: 'CWE-1021',
+    cweFamily: ['CWE-1021'],
+    dedupeFamily: 'clickjacking',
+    reviewScope: 'not_access_control',
+    owaspCategory: 'cors-client-side',
+    label: 'clickjacking',
+    impact:
+      'A cross-site page framed the application, and one click inside that frame changed state as the victim.',
+    remediation:
+      'Send Content-Security-Policy frame-ancestors (or X-Frame-Options) on every page with a state-changing control.',
+  },
 ]

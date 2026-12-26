@@ -223,6 +223,7 @@ function judged(recorder: CrossSiteWireRecorder) {
     victimAfter: null,
   } as unknown as CrossSiteDiffInput
   const deps: CrossSiteCswshDeps = {
+    judge: evaluate => evaluate(),
     readbackOf: () => null,
     windowBreach: () => null,
     roundTraffic: () => ({ kind: 'lossless', requests: [] }),

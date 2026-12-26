@@ -36,6 +36,7 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { callbackMessagesOf } from './cross-site-callback-messages.ts'
 import { unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import type { CrossSiteKernelJudge } from './prove-cross-site-round-records.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -404,6 +405,7 @@ export function judgeCrossSiteSso3A(
   state: RoundState,
   pages: readonly SsoPageRef[],
   spanOf: (ex: RecordedProveExchange) => CrossSiteHostSpan | null,
+  judge: CrossSiteKernelJudge,
 ): SsoJudgedOutcome | null {
   const receipts = collect3ACallbackReceipts(pages)
   const anonPairs = state.exchanges
@@ -454,7 +456,7 @@ export function judgeCrossSiteSso3A(
               anonymousRedemption: redeem.sso,
               disclosure,
             }
-            const v = evaluateBrowserSso(input)
+            const v = judge(() => evaluateBrowserSso(input))
             const outcome: SsoJudgedOutcome = {
               judgement: {
                 oracle: v.oracle,
@@ -609,6 +611,7 @@ export function judgeCrossSiteSso3B(
   core: ProveHostCore,
   state: RoundState,
   pages: readonly SsoPageRef[],
+  judge: CrossSiteKernelJudge,
 ): SsoJudgedOutcome | null {
   const unauthPages = pages.filter(p => !p.session.authenticated)
   const attackerCallbacks = collectAttackerCallbacks(core, state, pages)
@@ -707,7 +710,7 @@ export function judgeCrossSiteSso3B(
                 },
                 invalidCallbackControl: control,
               }
-              const v = evaluateBrowserSso(input)
+              const v = judge(() => evaluateBrowserSso(input))
               const outcome: SsoJudgedOutcome = {
                 judgement: {
                   oracle: v.oracle,

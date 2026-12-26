@@ -472,8 +472,9 @@ function mintedValueTestOf(fact: Readonly<HostExchangeFact>): ((value: string) =
 /**
  * What the confirming rounds mutated, read from host facts only: the one request slot of the recorded wire that carries
  * the host-minted value of every stamped arm on the attributed operation (never the `param` a script declared at mint
- * time). An authorization route or a composite chain is a claim about the operation. No stamped arm there (a second-order
- * proof plants on another route), a slot the wire does not single out, or arms on several slots is `unrecorded`.
+ * time). An authorization route, a cross-site browser route or a composite chain is a claim about the operation. No
+ * stamped arm there (a second-order proof plants on another route), a slot the wire does not single out, or arms on
+ * several slots is `unrecorded`.
  */
 function mutationIdentityOf(
   r: HostConfirmedProofReceipt,
@@ -482,7 +483,11 @@ function mutationIdentityOf(
 ): MutationIdentity {
   if (r.target.kind === 'chain_composite') return { kind: 'whole_operation' }
   const route = resolveOracleRoute(r.oracle)
-  if (route !== null && !routeSettlesNonAuthz(route)) return { kind: 'whole_operation' }
+  if (
+    route !== null &&
+    (!routeSettlesNonAuthz(route) || route.spec.effectPlane === 'cross_site_boundary')
+  )
+    return { kind: 'whole_operation' }
   const pathOf = (pathAndQuery: string) => pathAndQuery.split('?', 1)[0]
   const slots = new Set<string | null>()
   for (const f of recorded) {

@@ -99,8 +99,8 @@ export interface RouteRow {
   /** The origin isolation the route's verdict needs (see {@link IsolationClaim}). */
   readonly isolation: IsolationClaim
   /**
-   * Whether the route settles a non-AuthZ class (injection, expression, timing, browser execution, protocol state,
-   * file / header boundary, OOB custody) — the swarm's non-AuthZ tally; AuthZ routes declare `false`.
+   * Whether the route settles a non-AuthZ class (injection, expression, timing, browser execution, cross-site
+   * forgery / socket / framing, protocol state, file / header boundary, OOB custody) — the swarm's non-AuthZ tally; AuthZ routes declare `false`.
    */
   readonly nonAuthz: boolean
   /** Where the effect the route claims shows (see {@link RouteEffectPlane}). */

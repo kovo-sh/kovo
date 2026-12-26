@@ -44,6 +44,7 @@ import {
 } from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import {
+  NO_CROSS_SITE_SURFACE,
   PROVE_WITNESS_KINDS,
   type ProveWitnessKind,
   type SealedProbe,
@@ -126,6 +127,8 @@ export function admittedCandidates(v: Variant): readonly string[] {
       twinKind: 'none',
       serialFirstRace: false,
       burstReleases: 0,
+      // A replayed fixture carries no CDP recording: the cross-site browser routes stay out of it.
+      crossSite: NO_CROSS_SITE_SURFACE,
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
       if (canSettle(facts)) out.add(oracle)

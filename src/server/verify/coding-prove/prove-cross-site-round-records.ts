@@ -17,6 +17,13 @@ import { committedHostHopOf, hostHopOf } from './prove-host-hop.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
+/**
+ * Runs one cross-site kernel evaluation as the round's (`judgeKernelWithKis`, bound by the settlement): the KIS port
+ * learns a kernel judged the round, so its rejection is never sealed as a host gap. A gap found before any kernel ran
+ * calls no judge.
+ */
+export type CrossSiteKernelJudge = <V>(evaluate: () => V) => V
+
 export interface CrossSiteStateReadback {
   readonly lossless: boolean
   readonly stateDigest: string

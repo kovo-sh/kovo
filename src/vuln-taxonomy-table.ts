@@ -333,6 +333,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
       'xss_dom',
       'browser_xss',
       'browser_dom',
+      'browser_exec',
       'cross_site_scripting',
       'markup',
       'html_injection',

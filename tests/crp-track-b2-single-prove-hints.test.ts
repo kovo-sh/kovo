@@ -15,6 +15,7 @@ import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/or
 import {
   isProveWitnessKind,
   PROVE_WITNESS_KINDS,
+  NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type ProveWitnessKind,
   type SealedRoundSource,
@@ -87,7 +88,13 @@ function factsWitnessing(witness: ProveWitnessKind) {
     ],
     settleSeries: [],
   } as unknown as SealedRoundSource
-  return sealedRoundFactsOf(source, new Map([['alice', { authenticated: true }]]), [], new Set())
+  return sealedRoundFactsOf(
+    source,
+    new Map([['alice', { authenticated: true }]]),
+    [],
+    new Set(),
+    NO_CROSS_SITE_SURFACE,
+  )
 }
 
 describe('CRP Track B2: one kovo.prove proof API', () => {
