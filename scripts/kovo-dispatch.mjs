@@ -113,7 +113,7 @@ import {
 import { normalizeJob } from './lib/kovo-dispatch-job-fields.mts'
 import { parseDispatchArgs } from './lib/kovo-dispatch-args.mts'
 import { resolveRepoContext, targetContext } from './lib/kovo-dispatch-repo-context.mts'
-import { dispatchRunModels } from './lib/kovo-dispatch-job-plan.mts'
+import { dispatchRunModels, mayRunOnClaude } from './lib/kovo-dispatch-job-plan.mts'
 import { buildDispatchPlan, jobNodes } from './lib/kovo-dispatch-plan.mts'
 import { runWorkerExec } from './lib/kovo-dispatch-worker-exec.mts'
 import { runJobDoneWithResume } from './lib/kovo-dispatch-job-done.mts'
@@ -246,7 +246,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     }
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
     // Lint for the model(s) that actually run: a codex job carrying an Opus spill variant gets the Claude rules too.
-    const isClaudeJob = (job) => dispatchRunModels(job, opts, env).some((m) => !isLocalCliModel(m))
+    const isClaudeJob = (job) => mayRunOnClaude(job, opts, env)
     briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms, isClaudeJob, leaseOf: dagLeaseOf(jobNodes(opts)) })
     // A stale agy-nodes.json (> 45 min) is re-probed once (single flight, 15 min cooldown) before Gemini placement.
     const placesAgy = !opts.dryRun && briefLint.ok && opts.jobs.some((j) => isAgyModel(j.model))

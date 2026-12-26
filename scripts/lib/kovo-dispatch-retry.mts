@@ -25,6 +25,7 @@ import { executePlan, poolRegistry, unplacedRow } from './kovo-dispatch-execute.
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { retryPlacementLadder } from './kovo-dispatch-helpers.mjs'
 import { readJobResult } from './kovo-dispatch-job-log.mts'
+import { mayRunOnClaude } from './kovo-dispatch-job-plan.mts'
 import { retryLeaseWiden } from './kovo-dispatch-lease-widen.mts'
 import { claimStreamJobs } from './kovo-dispatch-repair-claim.mts'
 import { finalExitCode, KovoDispatchUsageError, readOr } from './kovo-dispatch-results.mjs'
@@ -54,7 +55,10 @@ const { lintDispatchJobs } = (await import(
 )) as {
   lintDispatchJobs(
     jobs: readonly DispatchJob[],
-    o: { readonly allowAll: boolean | undefined },
+    o: {
+      readonly allowAll: boolean | undefined
+      readonly isClaudeJob: (job: DispatchJob) => boolean
+    },
   ): { readonly ok: boolean }
 }
 
@@ -179,7 +183,10 @@ async function retryWidenedLeases(
     }
   }
   const lintBrief = (job: DispatchJob) =>
-    lintDispatchJobs([job], { allowAll: opts.allowRawSecurityTerms }).ok
+    lintDispatchJobs([job], {
+      allowAll: opts.allowRawSecurityTerms,
+      isClaudeJob: j => mayRunOnClaude(j, opts, env), // the first dispatch's own predicate
+    }).ok
   const briefDir = join(resolveKovoTmpDir(env), 'lease-widen')
   const widenDeps = {
     repo: plan.repoRoot,
