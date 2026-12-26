@@ -22,7 +22,8 @@
  *     longer is the inspected container with those mounts (`fork_primary_drifted`). Otherwise the fork is admitted with
  *     the live peers its bridge carries. {@link surveyForkIsolation} is that decision with what proves it (the `S_0`
  *     attestation reads it, `lab-s0-forkability.ts`); {@link readmitIsolatedFork} asks the same again right before a
- *     fork runs and before a standby is handed over, and only ever answers a fault.
+ *     fork runs and before a standby is handed over, and only ever answers a fault. Callers that ask the same at once
+ *     share one survey, always one that started after each of them asked ({@link nextForkSurvey}).
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -223,12 +224,97 @@ async function surveyForkIsolation(
   return { kind: 'refused', refusal, detail }
 }
 
+/** What one survey reads, but the engine it asks and the mount cache it fills. */
+type SurveyScope = Omit<IsolatedForkInput, 'signal' | 'mountCache'>
+
+/** One survey and the callers still waiting for it; it is aborted once none is. */
+interface SharedSurvey {
+  readonly answer: PromiseWithResolvers<ForkIsolationSurvey>
+  readonly abort: AbortController
+  waiting: number
+}
+
+/** The surveys of one scope: at most one runs, and at most one more is due once it ends. */
+interface SurveyLane {
+  readonly exec: ForkIo['exec']
+  readonly mountCache: LabForkMountCache
+  readonly scope: SurveyScope
+  running: SharedSurvey | null
+  next: SharedSurvey | null
+}
+
+/** The lanes with a survey running or due, by the coordinator's mount cache; an idle lane is dropped. */
+const SURVEY_LANES = new WeakMap<LabForkMountCache, Set<SurveyLane>>()
+
+function surveyLaneOf(exec: ForkIo['exec'], input: IsolatedForkInput): SurveyLane {
+  const { signal: _, mountCache, ...scope } = input
+  const lanes = SURVEY_LANES.get(mountCache) ?? new Set<SurveyLane>()
+  SURVEY_LANES.set(mountCache, lanes)
+  for (const lane of lanes)
+    if (lane.exec === exec && isDeepStrictEqual(lane.scope, scope)) return lane
+  const lane: SurveyLane = { exec, mountCache, scope, running: null, next: null }
+  lanes.add(lane)
+  return lane
+}
+
+/** Start the due survey unless one still runs. Whoever asks from here on waits for the one after it. */
+function startDueSurvey(lane: SurveyLane): void {
+  const { running, next: survey, exec, mountCache, scope } = lane
+  if (running !== null || survey === null) return
+  lane.running = survey
+  lane.next = null
+  void surveyForkIsolation({ exec }, { ...scope, mountCache, signal: survey.abort.signal })
+    .then(survey.answer.resolve, survey.answer.reject)
+    .then(() => leaveLane(lane, survey))
+}
+
+/** Take an ended or abandoned survey off its lane, and let the due one start. */
+function leaveLane(lane: SurveyLane, survey: SharedSurvey): void {
+  if (lane.running === survey) lane.running = null
+  if (lane.next === survey) lane.next = null
+  startDueSurvey(lane)
+  if (lane.running === null && lane.next === null) SURVEY_LANES.get(lane.mountCache)?.delete(lane)
+}
+
+/**
+ * {@link surveyForkIsolation}, shared by every caller asking the same: the answer is of a survey that started strictly
+ * after this call, never of one already running, whose reads may predate what the caller did. A caller whose signal
+ * aborts rejects at once; the survey goes on for the others and is aborted only when nobody waits for it.
+ */
+async function nextForkSurvey(
+  { exec }: Pick<ForkIo, 'exec'>,
+  input: IsolatedForkInput,
+): Promise<ForkIsolationSurvey> {
+  const { signal } = input
+  signal.throwIfAborted()
+  const lane = surveyLaneOf(exec, input)
+  lane.next ??= { answer: Promise.withResolvers(), abort: new AbortController(), waiting: 0 }
+  const survey = lane.next
+  survey.waiting += 1
+  // Deferred, so callers of the same tick share the first survey too.
+  queueMicrotask(() => startDueSurvey(lane))
+  const aborted = Promise.withResolvers<never>()
+  const leave = (): void => {
+    aborted.reject(signal.reason)
+    survey.waiting -= 1
+    if (survey.waiting > 0) return
+    survey.abort.abort(signal.reason)
+    leaveLane(lane, survey)
+  }
+  signal.addEventListener('abort', leave, { once: true })
+  try {
+    return await Promise.race([survey.answer.promise, aborted.promise])
+  } finally {
+    signal.removeEventListener('abort', leave)
+  }
+}
+
 /** Whether an isolated fork of `primary` may launch now ({@link surveyForkIsolation}). */
 export async function admitIsolatedFork(
   io: ForkIo,
   input: IsolatedForkInput,
 ): Promise<IsolatedForkAdmission> {
-  const survey = await surveyForkIsolation(io, input)
+  const survey = await nextForkSurvey(io, input)
   if (survey.kind === 'admitted') return survey
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
   const finding =
@@ -243,7 +329,7 @@ export async function findForkIsolation(
   io: Pick<ForkIo, 'exec'>,
   input: IsolatedForkInput,
 ): Promise<S0Finding> {
-  const survey = await surveyForkIsolation(io, input)
+  const survey = await nextForkSurvey(io, input)
   switch (survey.kind) {
     case 'admitted':
       return { kind: 'forkable' }
