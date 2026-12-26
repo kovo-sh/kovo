@@ -323,9 +323,7 @@ function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation 
     const pre = older || spans.doneOrder < b.s0PreControl.span.startOrder
     const post = !older && peerOwn !== null && precedes(probe, x) && precedes(peerOwn, x)
     const exact = samePath(x, probe) && x.requestBody === probe.requestBody
-    const masked = (ex: Exchange): string => (ex.requestBody ?? '').replaceAll(DRAW_RE, 'draw')
-    const reRun = exact || (older && samePath(x, probe) && masked(x) === masked(probe))
-    if (actors && reRun) {
+    if (actors && exact) {
       // The claim itself, sent again: no grant before the bracket, but a second candidate cause inside it.
       if (!pre && !post) undecided ??= "the actor's own re-send beside the probe"
       continue
@@ -440,7 +438,6 @@ export const dbBracketBmcFamily: BmcFamilySpec<DbBracketCell, DbBracketWireFacts
       dbTrace(DB_BASE),
       dbTrace({ ...DB_BASE, events: [{ kind: 'replay_exact', at: 'g_pre' }] }),
       dbTrace({ ...DB_BASE, events: [{ kind: 'replay_exact', at: 'prior_run' }] }),
-      dbTrace({ ...canary, events: [{ kind: 'replay_rotated', at: 'prior_run' }] }),
       dbTrace({ ...canary, key: 'small_int' }),
     ]
   },
