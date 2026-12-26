@@ -6,6 +6,7 @@
  *   - a confirmed verdict and every other reason code classify exactly as before.
  */
 import assert from 'node:assert/strict'
+import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { describe, test } from 'node:test'
 import {
@@ -187,7 +188,7 @@ function settle(xs: RecordedProveExchange[]) {
     privControl: tag('privilegedControl'),
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
-    mutationMarker: MARK,
+    mutationMarker: carriedMarkerForTest(MARK),
     tenantGlobalWitnesses: [],
     selfTokensOf: p => [p],
     quiesce: () => ({
