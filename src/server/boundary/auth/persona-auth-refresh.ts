@@ -17,7 +17,7 @@ import { personaSecrets, resolveRunPersonas } from '../custody/vault.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import { redact } from '../../redact.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
-import { StepAttempt, type SentRequest } from '../../observability/run-timeline-tracer.ts'
+import { StepAttempt, type LoginRequest } from '../../observability/run-timeline-tracer.ts'
 import { LoginRequestLog } from './login-request-log.ts'
 import { isPersonaRefreshCancellation, throwIfRefreshAborted } from './refresh-abort.ts'
 import {
@@ -56,7 +56,7 @@ const abortError = (signal: AbortSignal): Error =>
 const loginDetail = (
   persona: ResolvedPersona,
   result: AuthenticateResult | null,
-  requests: SentRequest[],
+  requests: LoginRequest[],
 ) => ({
   kind: 'persona_login' as const,
   handle: persona.handle,
