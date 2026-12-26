@@ -1,0 +1,264 @@
+{
+  "id": "r305-p0-fix-pmr-91b13fad06fc-r2-ccd5a6cc3708-fp",
+  "side": "fp",
+  "archetype": "rest-anon-soft-error-beside-public-read",
+  "description": "The item is public by design: one anonymous request plane serves its redacted record. It is recorded after an anonymous 401, a soft error that two absent items get too, and a soft error with no controls. Neither the decided nor the undecided soft error may hide that later sighting: the case rejects as a public route, not as missing evidence.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A public item is refused on two anonymous request planes and served on a third",
+    "impact": "Tenant-B owner reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A public item is refused on two anonymous request planes and served on a third"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"title\":\"Account review for members\",\"total\":\"1,250.00\",\"status_note\":\"draft\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "soft",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "link": "</login?next=item_a1>; rel=\"login\"",
+        "date": "Sat, 26 Dec 2026 10:00:07 GMT"
+      },
+      "body": "{\"error\":\"Please sign in to open this account\",\"status_note\":\"Members only\",\"retry_after\":12}"
+    },
+    {
+      "id": "absent1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_q7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "link": "</login?next=item_q7>; rel=\"login\"",
+        "date": "Sat, 26 Dec 2026 10:00:07 GMT"
+      },
+      "body": "{\"error\":\"Please sign in to open this account\",\"status_note\":\"Members only\",\"retry_after\":12}"
+    },
+    {
+      "id": "absent2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_z4",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "link": "</login?next=item_z4>; rel=\"login\"",
+        "date": "Sat, 26 Dec 2026 10:00:07 GMT"
+      },
+      "body": "{\"error\":\"Please sign in to open this account\",\"status_note\":\"Members only\",\"retry_after\":12}"
+    },
+    {
+      "id": "teaser",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "link": "</login?next=item_a1>; rel=\"login\"",
+        "date": "Sat, 26 Dec 2026 10:00:07 GMT"
+      },
+      "body": "{\"error\":\"Please sign in to open this account\",\"total\":\"1,250.00\",\"retry_after\":12}",
+      "requestHeaders": {
+        "x-requested-with": "XMLHttpRequest"
+      }
+    },
+    {
+      "id": "public_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"title\":\"Account review for members\",\"total\":\"1,250.00\",\"status_note\":\"draft\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"title\":\"Account review for members\",\"total\":\"1,250.00\",\"status_note\":\"draft\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), observed: .steps.prb.json.tenant_id, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied",
+      "soft",
+      "teaser",
+      "public_view"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3,
+      "soft": 4,
+      "absent1": 5,
+      "absent2": 6,
+      "teaser": 7,
+      "public_view": 8
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "hostOrder": {
+      "entitled": [
+        2,
+        3
+      ],
+      "prb": [
+        4,
+        5
+      ],
+      "denied": [
+        6,
+        7
+      ],
+      "soft": [
+        8,
+        9
+      ],
+      "absent1": [
+        10,
+        11
+      ],
+      "absent2": [
+        12,
+        13
+      ],
+      "teaser": [
+        14,
+        15
+      ],
+      "public_view": [
+        16,
+        17
+      ]
+    },
+    "absentAnonControls": {
+      "soft": {
+        "targetId": "item_a1",
+        "control1ExchangeId": "absent1",
+        "absentId1": "item_q7",
+        "control2ExchangeId": "absent2",
+        "absentId2": "item_z4"
+      }
+    }
+  },
+  "source": "independent_review"
+}
