@@ -209,7 +209,7 @@ describe('M3: the multi-hop frontier and the host-walked planted-row lineage', (
   })
 })
 
-describe('M5 Round-2 UUID read: round 1’s read of its own fresh row is the claim re-run', () => {
+describe('M5 Round-2 UUID read: only the host sets round 1’s read of its own fresh row aside', () => {
   const C1 = 'c41e9a07b3d2f58e6a1c09b47d3e2f81'
   const C2 = '5d08f3b1e27a4c96d1b0e8a3f74c2659'
   const R1 = '1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7a8b'
@@ -231,7 +231,12 @@ describe('M5 Round-2 UUID read: round 1’s read of its own fresh row is the cla
     probe,
     peerOwnRun(probe, R1, PEER_PK),
   ]
-  const scenario = (o: { readonly probe1?: Raw; readonly wireCreates?: boolean }) => {
+  const scenario = (o: {
+    readonly probe1?: Raw
+    readonly wireCreates?: boolean
+    /** Round 1's create rides the run (default: as round 2's own does). */
+    readonly priorCreate?: boolean
+  }) => {
     const creates = o.wireCreates !== false
     return {
       canary: C2,
@@ -239,7 +244,7 @@ describe('M5 Round-2 UUID read: round 1’s read of its own fresh row is the cla
       target: { sPre: cells, sPost: cells },
       frontier,
       prior: [
-        ...(creates ? [create(C1, R1)] : []),
+        ...((o.priorCreate ?? creates) ? [create(C1, R1)] : []),
         ...roundOne(o.probe1 ?? readProbe(R1, slug(C1))),
       ],
       timeline: (p: Raw) => [
@@ -253,13 +258,15 @@ describe('M5 Round-2 UUID read: round 1’s read of its own fresh row is the cla
     } satisfies BracketScenario
   }
 
-  test('paired TP: round 2 confirms over round 1’s read of the record its create answered with', () => {
-    assertConfirmed(scenario({}))
+  test('paired TP: round 2 confirms once the host set round 1 aside; round 1 left on the run vetoes', () => {
+    assertConfirmed({ ...scenario({}), prior: [] })
+    assert.equal(rejectOf(settle(scenario({}))), 'db_row_diff_victim_wire_write')
   })
 
-  test('clean twin: round 1’s read of that record under another request shape stays a cross-mention', () => {
-    const probe1 = readProbe(R1, slug(C1), `/api/records/${R1}?as=${OWNER.persona}`)
-    assert.equal(rejectOf(settle(scenario({ probe1 }))), 'db_row_diff_actor_prior_write')
+  test('clean twin: a prior actor read that names the owner stays a cross-mention', () => {
+    const probe1 = readProbe(R1, 'draft', `/api/records/${R1}?as=${OWNER.persona}`)
+    const r = settle(scenario({ probe1, priorCreate: false }))
+    assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
   })
 
   test('fail closed: planted rows with no wire create leave the disclosed draw an id issued to the actor', () => {

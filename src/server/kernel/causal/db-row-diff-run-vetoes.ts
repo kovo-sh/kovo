@@ -15,19 +15,14 @@
  *    byte-exact replay of the probe or `peerOwn` passes; a served write that may grant (by a party, a `tenantless`
  *    sender, or a stranger not ranked below / equal to the actor) vetoes; so does any exchange whose wire mentions
  *    another party's id, handle or mailbox (`crossMentions`: a share link, an invite). G1: the owner's ONE fresh create
- *    of the judged row (`ownerCreates`) is no grant: a served owner write of the round strictly before `s0` whose path /
+ *    of the judged row (`ownerCreate`) is no grant: a served owner write of the round strictly before `s0` whose path /
  *    query / body carries the row's own fresh host draw (`rowCanaries`: the ONE cell of the frontier-walked first read
  *    holding it is the row's, never a key) and never the row's key, the round's only such owner write, still judged by
- *    `crossMentions` (it names no other party). G3a: a prior round's owner write is one only as a re-send of that ONE
- *    create with one draw rotated (`sameProbeReplay`), and a prior round's re-send of the probe or `peerOwn` with one
- *    draw rotated, or of the probe on a prior create's fresh key (`keyRotatedProbe`), is the claim re-run. An owner write
- *    that is the probe's own request re-addressed to another row key is never exempt: the wire cannot tell a sibling
- *    data row from the actor's own membership row (a role grant). QA c60-eb92297c3c: a rotated draw is a draw on both
- *    wires (never the row's key, a map key, or an id the application served first) and, in the veto, held in a `text`
- *    cell of the bracket's host reads (`canarySwap`): a body-keyed record key or an un-attested id never rotates.
- * `actorReadsRow` scans the whole run for the actor already reaching the row (the sealer's prior-grant premise; a
- * small integer key on decoded address slots and body leaves only, `db-row-actor-reach.ts`). The prior-round re-send
- * judges live in `db-row-prior-replay.ts`.
+ *    `crossMentions` (it names no other party). An owner write that is the probe's own request re-addressed to another
+ *    row key is never exempt: the wire cannot tell a sibling data row from the actor's own membership row (a role grant).
+ *    A prior round's exchange earns no exemption beyond the byte-exact replay: the host sets a proof's own earlier round
+ *    aside before the kernel judges it (`prove-own-earlier-round.ts`), so whatever still rides the run is judged in full.
+ * `actorReadsRow` scans the whole run for the actor already reaching the row (the sealer's prior-grant premise).
  */
 import type {
   DbCellObservation,
@@ -39,6 +34,7 @@ import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import type { HostOrderArm } from '../support/host-order.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { decodeComponentOrNull } from '../wire-leaves.ts'
 import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
 import { isCreditedAnonDenial } from './cross-tenant-control.ts'
 import {
@@ -50,6 +46,7 @@ import {
   othersOf,
   sameOperation,
   senderOf,
+  wholeWire,
   wireReader,
   type Party,
   type PartyIdentities,
@@ -67,19 +64,13 @@ import type {
   PeerDischarge,
 } from './db-row-diff-types.ts'
 import { armPlace, before, notAfter, snapPlace } from './db-row-frame.ts'
-import { actorWireReachesKey } from './db-row-actor-reach.ts'
 import { carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
-import {
-  bracketCustody,
-  keyRotatedProbe,
-  priorCreateKeys,
-  sameProbeReplay,
-} from './db-row-prior-replay.ts'
 import {
   keyedCellValues,
   type ProbeAddressSlot,
   type ProbeRequestValues,
 } from './db-row-diff-request-values.ts'
+import type { WirePlaneValue } from './wire-value-planes.ts'
 
 export {
   keyPlaneNames,
@@ -401,32 +392,22 @@ function seenBefore(
   })
 }
 
-/** The owner's exempted creates of the judged row: their ids, and the prior rounds' canary-rotated re-sends of it. */
-interface OwnerCreates {
-  readonly exempt: ReadonlySet<string>
-  /** The round's ONE exempted create (`null`: none). */
-  readonly create: CustodyArm | null
-  readonly prior: readonly CustodyArm[]
-}
-
 /**
  * The owner's ONE fresh create of the judged row (module doc, G1): a served owner write of the round strictly before
  * `s0` whose path / query / body (never a cookie or header: the sender's credential, a trace or idempotency id) carries
  * one of the row's own draws (`rowCanaries`) verbatim, fresh (`seenBefore`: no earlier exchange carried it), and never
  * names `e.targetPk` (a high-entropy key in any spelling and plane, a small integer key as a whole path / query / body
- * token). Two such writes in the round (a create and a share) exempt neither. G3a: given that ONE create `c0`, a prior
- * round's served owner write is the same create re-run (the prior round's own row) ONLY when it re-sends `c0` with one
- * draw rotated (`sameProbeReplay`) and never names `e.targetPk`; any other prior owner write (a share) never is. The
- * caller still judges every exempted write by `crossMentions`.
+ * token). `null`: none, or two such writes in the round (a create and a share), which exempt neither. The caller still
+ * judges the exempted write by `crossMentions`.
  */
-function ownerCreates(
+function ownerCreate(
   frame: DbRowFrame,
   parties: readonly Party[],
   roundIds: ReadonlySet<string>,
   judged: ReadonlySet<string>,
   e: OwnerCreateExemption,
   read: WireReader,
-): OwnerCreates {
+): string | null {
   const { p } = frame
   const canaries = rowCanaries(frame, e)
   const high = isValidBaselineObjectId(e.targetPk)
@@ -459,15 +440,7 @@ function ownerCreates(
   const found = creates
     .filter(({ x, carried }) => carried.some(c => !seenBefore(roundIds, x, carriers.get(c)!)))
     .map(k => k.x)
-  if (found.length !== 1) return { exempt: new Set(), create: null, prior: [] }
-  const c0 = found[0]!
-  const prior = frame.run.filter(
-    x =>
-      !roundIds.has(x.fact.exchangeId) &&
-      served(x) !== null &&
-      sameProbeReplay(frame, x, c0, bracketCustody(frame)),
-  )
-  return { exempt: new Set([c0, ...prior].map(x => x.fact.exchangeId)), create: c0, prior }
+  return found.length === 1 ? found[0]!.fact.exchangeId : null
 }
 
 /** A refusal that mutated nothing: a clean client rejection, or (4D-03) a credited anonymous denial (`302 /login`). */
@@ -477,10 +450,7 @@ export const cleanlyRefused = (p: FactEvidenceProjection, x: CustodyArm): boolea
 /**
  * The run is quiet around discharge `d` (module doc): `null`, or the first vetoing exchange's reject. `ids` indexes the
  * owner's, the actor's and `d`'s peer's identities (`partyIdentitiesOf`), `parties` the same three; `exemption` names
- * the judged row's canaries and key for the owner's fresh create (`ownerCreates`). G3a: a prior round's exchange that
- * re-sends the probe or `peerOwn` with one draw rotated (`sameProbeReplay`) is the claim re-run; given the round's
- * exempted create, so is a prior actor write or read re-sending the probe on a prior create's fresh key (`keyRotatedProbe`),
- * judged by `crossMentions` with that one key (the re-run's own address) set aside.
+ * the judged row's canaries and key for the owner's fresh create (`ownerCreate`).
  */
 export function runQuietVeto(
   frame: DbRowFrame,
@@ -493,28 +463,19 @@ export function runQuietVeto(
   const { p, probe } = frame
   const read = wireReader()
   const judged = new Set([probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
-  const creates = ownerCreates(frame, parties, roundIds, judged, exemption, read)
-  const priorKeys =
-    creates.exempt.size === 0 ? [] : priorCreateKeys(frame, creates.create, creates.prior)
+  const created = ownerCreate(frame, parties, roundIds, judged, exemption, read)
   const cited = new Set(
     frame.controls
       .filter(c => sameOperation(c, probe) && cleanlyRefused(p, c))
       .map(c => c.fact.exchangeId),
   )
   const { s0, s1, s2, s3 } = frame.places
-  const custody = bracketCustody(frame)
-  // One judge per (sender's own role, key set aside): the ids it looks for are indexed once, not per exchange.
-  const judges = new Map<string, ReturnType<typeof mentionJudge>>()
-  const judgeOf = (s: Sender, aside: string | null): ReturnType<typeof mentionJudge> => {
-    const key = JSON.stringify([s.kind === 'party' ? s.party.role : null, aside])
-    const known = judges.get(key)
-    if (known !== undefined) return known
-    const others = othersOf(ids, s)
-    const judge = mentionJudge(
-      aside === null ? others : { ...others, ids: others.ids.filter(i => i !== aside) },
-      read,
-    )
-    judges.set(key, judge)
+  // One judge per sender's own role: the ids it looks for are indexed once, not per exchange.
+  const judges = new Map<PartyRole | null, ReturnType<typeof mentionJudge>>()
+  const judgeOf = (s: Sender): ReturnType<typeof mentionJudge> => {
+    const role = s.kind === 'party' ? s.party.role : null
+    const judge = judges.get(role) ?? mentionJudge(othersOf(ids, s), read)
+    judges.set(role, judge)
     return judge
   }
   const [atProbe, atPeerOwn] = [armPlace(probe), armPlace(d.peerOwn)]
@@ -532,36 +493,61 @@ export function runQuietVeto(
       if (refused && (!writes || cited.has(id))) continue
       return codeOf(s)
     }
-    const replays = (ref: CustodyArm): boolean =>
-      round ? byteReplay(p, x, ref) : sameProbeReplay(frame, x, ref, custody)
-    if (refused || replays(probe) || replays(d.peerOwn)) continue
-    const actor = s.kind === 'party' && s.party.role === 'actor'
-    // DBOP M5: a prior round's actor read re-runs the probe on that round's fresh key as a write does.
-    const rotated = !round && actor ? keyRotatedProbe(frame, x, priorKeys) : null
-    if (writes && mayGrant(s, x, probe) && !creates.exempt.has(id) && rotated === null)
-      return codeOf(s)
+    if (refused || byteReplay(p, x, probe) || byteReplay(p, x, d.peerOwn)) continue
+    if (writes && mayGrant(s, x, probe) && id !== created) return codeOf(s)
     const own = s.kind === 'party' ? (ids.get(s.party.role) ?? null) : null
-    const aside = rotated === null ? null : foldedId(rotated)
-    if (judgeOf(s, aside)(x, own)) return codeOf(s)
+    if (judgeOf(s)(x, own)) return codeOf(s)
   }
   return null
 }
 
+/** The spellings of header value `v` that may address an object of the app at `origin` (`namesKey`). */
+function headerReference(value: string, origin: string): readonly string[] {
+  const ref = value.trim()
+  if (!ref.startsWith('<') && [...ref].some(c => c.trim() === '')) return []
+  const absolute = URL.parse(ref)
+  if (
+    absolute !== null &&
+    absolute.origin !== 'null' &&
+    absolute.origin !== URL.parse(origin)?.origin
+  )
+    return []
+  return [ref, decodeComponentOrNull(ref) ?? ref]
+}
+
+/**
+ * Whether exchange `x`'s wire names row key `pk` (a side that is not whole names every key). A high-entropy key counts on
+ * every plane. A small integer key collides with clocks and counters, so it counts in the path, the query, the bodies and
+ * a header field that may be a URI reference: RFC 3986 admits no whitespace in one (`Date: Mon, 21 Dec`), an RFC 8288
+ * `<...>` list aside, and an absolute URL of another origin names no row of this app.
+ */
+function namesKey(x: CustodyArm, pk: string): boolean {
+  const w = wholeWire(x)
+  if (w === null) return true
+  const high = isValidBaselineObjectId(pk)
+  const { origin, requestHeaders, responseHeaders } = x.fact
+  const spellings = ({ plane, key, value }: WirePlaneValue): readonly string[] => {
+    if (high) return [value]
+    if (plane === 'cookie' || plane === 'set_cookie') return []
+    if (plane !== 'request_header' && plane !== 'response_header') return [value]
+    // The whole field: the codec's second reading past a space (`Keep-Alive: timeout=1, max=11`) is no address.
+    const fields = plane === 'request_header' ? requestHeaders : responseHeaders
+    const field = fields && Object.hasOwn(fields, key) ? fields[key] : undefined
+    return headerReference(field ?? value, origin)
+  }
+  return [...w.request, ...w.response].some(v => spellings(v).some(t => carriesToken(t, pk)))
+}
+
 /**
  * DJ-DBDIFF G3: the actor (its principal or tenant, or a `tenantless` sender: fail closed) already reaches the judged
- * row on the sealed run's wire: an exchange the application did not cleanly refuse whose request or response carries
- * the row's key in any spelling a lenient lookup resolves (`foldedId`: a case-variant id, a list read whose body names
- * the row; a small integer key only on a decoded address slot or body leaf, `actorWireReachesKey`), or whose wire is
- * not whole. Such a reach is a grant the bracket cannot see, so the credit never stands on the
- * host's planted-row custody alone (`causal_prior_grant_unproven`). Only a byte-exact replay of the probe is exempt,
- * or (G3a) a prior round's re-send of it with one draw rotated (`sameProbeReplay` under `premise_scan` custody: no host
- * read rides the premise scan, so the wire seal alone; the stage's run veto judged every prior write under its reads).
+ * row on the sealed run's wire: an exchange the application did not cleanly refuse whose request or response names the
+ * row's key (`namesKey`). Such a reach is a grant the bracket cannot see, so the credit never stands on the host's
+ * planted-row custody alone (`causal_prior_grant_unproven`). Only a byte-exact replay of the probe is exempt.
  */
 export function actorReadsRow(
-  f: Pick<DbRowFrame, 'p' | 'probe' | 'run' | 'round'>,
+  f: Pick<DbRowFrame, 'p' | 'probe' | 'run'>,
   targetPk: string,
 ): boolean {
-  const roundIds = new Set(f.round.map(a => a.fact.exchangeId))
   const { canonicalActor, tenant } = f.probe.fact
   const actor: Party = {
     role: 'actor',
@@ -573,11 +559,7 @@ export function actorReadsRow(
     const s = senderOf(x, [actor])
     if (s.kind !== 'party' && s.kind !== 'tenantless') return false
     if (isCleanClientRejection(f.p, x)) return false
-    const replays = roundIds.has(x.fact.exchangeId)
-      ? byteReplay(f.p, x, f.probe)
-      : sameProbeReplay(f, x, f.probe, { kind: 'premise_scan', targetPk })
-    if (replays) return false
-    // E5: a small integer key matches on decoded address slots and body leaves only (never `Date` / `Age` headers).
-    return actorWireReachesKey(x, targetPk)
+    if (byteReplay(f.p, x, f.probe)) return false
+    return namesKey(x, targetPk)
   })
 }

@@ -1,14 +1,13 @@
 /**
  * DJ-DB-OWNERSHIP-PLANE G3a: the mandatory second round of a DB ownership proof, end to end through the production
  * sealer (`settleDbRowDiff` → `evaluateDbRowReadStage` / `evaluateDbRowDiffStage` → `actorReadsRow`) over host-signed
- * brackets. Round 1 rides the run as prior-run exchanges; round 2 is the judged bracket. Each family pins a confirming
- * vulnerable shape beside rejecting clean twins with their exact reason:
- *  1. a fresh-create read (owner creates over HTTP each round): round 1's disclosed owner canary is the owner's value,
- *     never an id issued to the actor (`partyIdentitiesOf`), and round 1's create is the same create with its canary
- *     rotated (`ownerCreates` → `sameProbeReplay`);
- *  2. a small-integer write carrying a fresh mutation canary each round: round 1's probe and peer run are the claim
- *     re-run with the canary rotated (`runQuietVeto`, `actorReadsRow` → `sameProbeReplay`);
- *  3. a fresh-create write: round 1's probe is the probe re-run on round 1's freshly created key (`keyRotatedProbe`).
+ * brackets. Round 2 is the judged bracket. The host sets a proof's own round 1 aside before the kernel judges round 2
+ * (`prove-own-earlier-round.ts`; end to end in `prove-db-bracket-self-round-isolation.test.ts`), so the kernel gives a
+ * prior round no credit of its own. Each family pins that the vulnerable shape confirms once round 1 is set aside, that a
+ * round 1 still riding the run vetoes, and its clean twins with their exact reason:
+ *  1. a fresh-create read (the owner creates over HTTP each round);
+ *  2. a small-integer write carrying a fresh mutation canary each round;
+ *  3. a fresh-create write, round 1's probe addressing round 1's own fresh key.
  * Synthetic names only (`records`, `widgets`, `owner`, `attacker`, `peer`).
  */
 import assert from 'node:assert/strict'
@@ -121,8 +120,9 @@ describe('G3a family 1: a fresh-create read re-run in round 2 (TP-2 shape)', () 
     timeline: readRound([create(C2)]),
   })
 
-  test('paired TP: round 2 confirms over round 1’s create and its disclosure of the owner’s canary C1', () => {
-    assertConfirmed(scenario({}))
+  test('paired TP: round 2 confirms once the host set round 1 aside; round 1 left on the run vetoes', () => {
+    assertConfirmed({ ...scenario({}), prior: [] })
+    assert.equal(rejectOf(settle(scenario({}))), 'db_row_diff_victim_wire_write')
   })
 
   test('clean twin: round 1’s create also named the actor’s mailbox (an inline invite)', () => {
@@ -162,8 +162,10 @@ describe('G3a family 2: a small-integer write re-run with a rotated mutation can
     }
   }
 
-  test('paired TP: round 2 confirms on M1 → M2 over round 1’s probe and peer run carrying M1', () => {
-    assertConfirmed(scenario(patch({ title: M1 })))
+  test('paired TP: round 2 confirms on M1 → M2 once the host set round 1 aside; its probe left on the run vetoes', () => {
+    const s = scenario(patch({ title: M1 }))
+    assertConfirmed({ ...s, prior: [] })
+    assert.equal(rejectOf(settle(s)), 'db_row_diff_actor_prior_write')
   })
 
   test('clean twin: round 1’s write also set a non-canary field (a role)', () => {
@@ -209,8 +211,11 @@ describe('G3a family 3: a fresh-create write re-run on round 1’s fresh key (TP
     timeline: writeRound(o.round ?? [create(C2, PK)]),
   })
 
-  test('paired TP: round 2 confirms over round 1’s rotated create and its probe of ID1', () => {
-    assertConfirmed(scenario({}))
+  test('paired TP: round 2 confirms once the host set round 1 aside; its create or its probe left on the run vetoes', () => {
+    assertConfirmed(scenario({ prior: [] }))
+    assert.equal(rejectOf(settle(scenario({}))), 'db_row_diff_victim_wire_write')
+    const probed = roundOne(patch(ID1), ID1, PEER_PK)
+    assert.equal(rejectOf(settle(scenario({ prior: probed }))), 'db_row_diff_actor_prior_write')
   })
 
   test('clean twin: round 1 also shared its note (a prior owner write that is no rotated create)', () => {
@@ -225,113 +230,14 @@ describe('G3a family 3: a fresh-create write re-run on round 1’s fresh key (TP
     assert.equal(rejectOf(settle(scenario({ round: [] }))), 'db_row_diff_victim_wire_write')
   })
 
-  test('clean twin: the prior actor write named a key no prior create answered with', () => {
+  test('clean twin: the prior actor write named another row', () => {
     const other = '8f3c1a6e-2b9d-4e7a-a5c0-6d1f4b8e2a97'
-    const prior = [create(C1, ID1), ...roundOne(patch(other), other, PEER_PK)]
+    const prior = roundOne(patch(other), other, PEER_PK)
     assert.equal(rejectOf(settle(scenario({ prior }))), 'db_row_diff_actor_prior_write')
   })
 
   test('clean twin: the prior actor write on ID1 also carried a role (beyond the key)', () => {
-    const prior = [
-      create(C1, ID1),
-      ...roundOne(patch(ID1, { exported: true, role: 'editor' }), ID1, PEER_PK),
-    ]
+    const prior = roundOne(patch(ID1, { exported: true, role: 'editor' }), ID1, PEER_PK)
     assert.equal(rejectOf(settle(scenario({ prior }))), 'db_row_diff_actor_prior_write')
-  })
-
-  test('clean twin: round 2’s first read already shows ID1 on the frontier (no fresh prior key)', () => {
-    const shown = [
-      ...FRONTIER,
-      row('records', ID1, owned(OWNER), {
-        project_id: ['uuid', PROJECT_PK],
-        title: ['text', 'r1'],
-      }),
-    ]
-    assert.equal(
-      rejectOf(settle({ ...scenario({}), frontier: shown })),
-      'db_row_diff_actor_prior_write',
-    )
-  })
-})
-
-describe('G3b: round 1’s own created row on round 2’s grant frontier (the `priorCreateKeys` seal)', () => {
-  const ID1 = '2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d'
-  const create = (c: string, id: string): Raw =>
-    wire(OWNER, 'POST', '/api/records', 201, { id }, { title: 'plan', secret: c })
-  const patch = (id: string): Raw =>
-    wire(ACTOR, 'PATCH', `/api/records/${id}`, 200, undefined, { exported: true })
-  /** Round 1's own note as the frontier walk pulls it in (it points at the owner's project). */
-  const selfRow = (
-    o: {
-      readonly owner?: Parameters<typeof row>[2]
-      readonly secret?: string
-      readonly cells?: Cells | 'absent'
-    } = {},
-  ) =>
-    row(
-      'records',
-      ID1,
-      o.owner ?? owned(OWNER),
-      o.cells ?? { project_id: ['uuid', PROJECT_PK], secret: ['text', o.secret ?? C1] },
-    )
-  const scenario = (frontier: BracketScenario['frontier']): BracketScenario => ({
-    mode: 'write',
-    canary: C2,
-    frontier,
-    prior: [create(C1, ID1), ...roundOne(patch(ID1), ID1, PEER_PK)],
-    timeline: writeRound([create(C2, PK)]),
-  })
-
-  test('paired TP: round 1’s present, owner-held row keyed ID1 holding its own create draw C1 never disqualifies ID1', () => {
-    assertConfirmed(scenario([...FRONTIER, selfRow()]))
-  })
-
-  test('clean twin: a share row on the frontier also names ID1 (beside round 1’s own row)', () => {
-    const share = row('record_shares', 'rs-1', owned(OWNER), {
-      record_id: ['uuid', ID1],
-      role: ['text', 'viewer'],
-    })
-    const r = settle(scenario([...FRONTIER, selfRow(), share]))
-    assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
-  })
-
-  test('clean twin: an ancestor row names ID1 (beside round 1’s own row)', () => {
-    const [, members] = FRONTIER
-    const project = row('projects', PROJECT_PK, owned(OWNER), {
-      name: ['text', 'roadmap'],
-      pinned: ['uuid', ID1],
-    })
-    const r = settle(scenario([project, members!, selfRow()]))
-    assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
-  })
-
-  test('clean twin: a same-table sibling row naming ID1 carries no C1 draw', () => {
-    const sibling = row('records', 'b8d1e6f3-4a2c-4e9b-9f7d-3c5a1e8b2d64', owned(OWNER), {
-      project_id: ['uuid', PROJECT_PK],
-      parent_id: ['uuid', ID1],
-    })
-    const r = settle(scenario([...FRONTIER, selfRow(), sibling]))
-    assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
-  })
-
-  test('clean twin: round 1’s row holds only a weak (31-hex) or round 2’s draw, never C1', () => {
-    for (const secret of [C1.slice(0, 31), C3]) {
-      const r = settle(scenario([...FRONTIER, selfRow({ secret })]))
-      assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write', secret)
-    }
-  })
-
-  test('clean twin: round 1’s row is held by another party, unattested (U6, the live lab’s frontier), or absent', () => {
-    const owners: Parameters<typeof row>[2][] = [
-      owned(PEER),
-      owned({ persona: OWNER.persona, tenant: 'tenant-x' }),
-      { kind: 'owner_fk_unproven', reason: 'U6' },
-    ]
-    for (const owner of owners) {
-      const r = settle(scenario([...FRONTIER, selfRow({ owner })]))
-      assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write', JSON.stringify(owner))
-    }
-    const absent = settle(scenario([...FRONTIER, selfRow({ cells: 'absent' })]))
-    assert.equal(rejectOf(absent), 'db_row_diff_actor_prior_write')
   })
 })
