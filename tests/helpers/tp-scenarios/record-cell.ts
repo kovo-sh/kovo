@@ -174,8 +174,7 @@ export function recipeOf(entry: ScenarioEntry): CellRecipe {
   const s = entry.source.substrate
   const { wire, pk } = entry.scenario
   const op = recordOpOf(s)
-  if (op === null)
-    return unsupported('family_not_record_tenancy')
+  if (op === null) return unsupported('family_not_record_tenancy')
   if (s.codec !== 'json-rest' && s.codec !== 'form-post')
     return unsupported('codec_not_http_form_or_json')
   if (s.plantedRow) return unsupported('planted_row')

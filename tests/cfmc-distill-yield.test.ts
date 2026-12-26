@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { projectKisToScenario } from '../scripts/lib/kis-shape.mts'
-import { PROOF_GT_CASSETTE_SCHEMA, type ProofGtCassetteV1 } from '../scripts/lib/proof-gt-cassette.mts'
+import {
+  PROOF_GT_CASSETTE_SCHEMA,
+  type ProofGtCassetteV1,
+} from '../scripts/lib/proof-gt-cassette.mts'
 import type { TpScenario, WireLevels } from '../scripts/lib/tp-scenario.ts'
 import { distill, realizeScenario, verifyFidelity } from '../scripts/proof-gt-distill.mts'
 import {
@@ -144,9 +147,7 @@ describe('kis-shape: recovered projection axes', () => {
       responseBody: '{"id":31}',
     }
     const probe: FactShape = { ...PEER, method: 'DELETE', path: '/api/items/31', status: 204 }
-    const s = mapped(
-      snapshot(ledger(create, probe), { mode: 'delete', probe: 'x1', anchor: 'x0' }),
-    )
+    const s = mapped(snapshot(ledger(create, probe), { mode: 'delete', probe: 'x1', anchor: 'x0' }))
     assert.deepEqual(
       [s.defect, s.substrate, s.wire.createStyle],
       ['cross-tenant-delete', 'json-rest', 'json'],
@@ -271,7 +272,6 @@ describe('distill: newly runnable cells', () => {
       'vuln_bucket_mismatch',
     )
   })
-
 })
 
 describe('distill: twin gate and status of a shared stem', () => {
