@@ -181,6 +181,7 @@ function runDbSnapshotBinding(
   origin: string,
   bridgePeerIds: ReadonlySet<string>,
   prewarmSignal: AbortSignal,
+  graphScope: LiveRunGraph['scope'],
 ): ProveDbSnapshotPort {
   const env = runtimeConfigEnv()
   const scope: KovoLabDbScope | null =
@@ -190,7 +191,18 @@ function runDbSnapshotBinding(
         ? { kind: 'attach_origin', origin }
         : null
   if (scope === null) return { kind: 'unavailable', reason: 'run_no_lab_db' }
-  const exec = createLabDbExecutor(env, prewarmSignal)
+  const engine = createLabDbExecutor(env, prewarmSignal)
+  // An aborted read stops its waiters at once, while its CLI child is still being killed: the drain outlasts the child.
+  const running = new Set<Promise<string>>()
+  graphScope.defer('lab-db-engine-reads', async () => void (await Promise.allSettled(running)))
+  const exec: typeof engine = {
+    ...engine,
+    run: (argv, signal) => {
+      const read = engine.run(argv, signal).finally(() => running.delete(read))
+      running.add(read)
+      return read
+    },
+  }
   return bindLabDbSnapshotPort({
     exec,
     // The gaps ride along: a gap DB has no snapshot, and every read claiming the whole lab refuses naming it.
@@ -474,6 +486,7 @@ export function openRunSession(
     primaryOrigin,
     labRunner?.attachBridgePeersOf(run.id) ?? new Set(),
     dbPrewarm.signal,
+    graph.scope,
   )
   let closed = false
   /** The close tail still running behind the Tier 2 Judged pass (`dispose` awaits it before draining the scope). */

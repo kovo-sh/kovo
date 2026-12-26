@@ -127,6 +127,9 @@ function assertConfirmed(input: WebhookCausalInput, control: string, probe: stri
 
 const TP_CASES = [
   ['webhook-inline-hmac-tp.json', 'ctl', 'prb'],
+  ['r305-c60whk-prior-delivery-replay-597423cb8eca-tp.json', 'c60whk_ctl', 'c60whk_prb'],
+  ['r305-c60whk-prior-refused-deliveries-tp.json', 'c60whk_ctl', 'c60whk_prb'],
+  ['r305-c60whk-review-control-signature-replayed-tp.json', 'c60whk_ctl', 'c60whk_prb'],
   ['r305-c60whk-sibling-fields-bound-tp.json', 'c60whk_ctl', 'c60whk_prb'],
   ['r305-fix-c60-webhook-control-binding-f1b37e27977e-tp.json', 'c60whk_ctl', 'c60whk_prb'],
 ] as const
@@ -149,8 +152,13 @@ const FP_CASES: readonly (readonly [string, WebhookCausalRejectCode])[] = [
   ],
   ['r305-c60whk-conflict-409-fp.json', 'webhook_signature_refusal_missing'],
   ['r305-c60whk-control-after-probe-fp.json', 'webhook_control_order_unproven'],
+  ['r305-c60whk-prior-delivery-in-progress-409-fp.json', 'webhook_prior_delivery_possible'],
+  ['r305-c60whk-prior-delivery-replay-597423cb8eca-fp.json', 'webhook_prior_delivery_possible'],
+  ['r305-c60whk-prior-tampered-delivery-fp.json', 'webhook_prior_delivery_possible'],
+  ['r305-c60whk-review-control-signature-replayed-fp.json', 'webhook_prior_delivery_possible'],
   ['r305-c60whk-sibling-field-drift-fp.json', 'webhook_delivery_mismatch'],
   ['r305-c60whk-throttled-429-fp.json', 'webhook_signature_refusal_missing'],
+  ['r305-c60whk-unlike-first-refusal-597423cb8eca-fp.json', 'webhook_prior_delivery_possible'],
   ['r305-c63-w15-review-webhook-control-delivery-drift-fp.json', 'webhook_delivery_mismatch'],
   ['r305-c63-w15-split-dispatch-fp.json', 'webhook_request_plane_mismatch'],
   ['r305-fix-c60-webhook-control-binding-f1b37e27977e-fp.json', 'webhook_delivery_mismatch'],
@@ -429,6 +437,28 @@ describe('clean-twin negative controls', () => {
       assertRejected(
         editEntry(pair(), 'prb', e => ({ ...e, step: { ...e.step, requestBody: body } })),
         'webhook_inline_signature_missing',
+      )
+    }
+  })
+
+  test('an earlier delivery of the base64-signed body as a form or in the query vetoes', () => {
+    const signature = createHmac('sha256', KEY).update(JSON.stringify(EVENT)).digest('base64')
+    const input = pair((_c, p) => {
+      p.requestJson!.signature = signature
+    })
+    assertConfirmed(input, 'ctl', 'prb')
+    const form = new URLSearchParams({ event: JSON.stringify(EVENT), signing_key: KEY, signature })
+    const probe = input.entries[1]!
+    const clock = { startedAt: BASE_TS - 100, endedAt: BASE_TS - 80 }
+    for (const sent of [
+      { requestBody: form.toString() },
+      { requestBody: '', pathAndQuery: `/hooks/inbound?${form}` },
+    ]) {
+      const step = { ...probe.step, ...clock, ...sent, id: 'prior', arm: 'setup' as const }
+      const prior = { ...probe, ...clock, exchangeId: 'prior', seq: 0, step }
+      assertRejected(
+        { ...input, entries: [prior, ...input.entries] },
+        'webhook_prior_delivery_possible',
       )
     }
   })
