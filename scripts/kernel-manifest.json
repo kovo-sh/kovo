@@ -313,6 +313,7 @@
     "src/server/kernel/spi.ts",
     "src/server/kernel/support/anon-refusal-witness.ts",
     "src/server/kernel/support/anon-replay-refusal.ts",
+    "src/server/kernel/support/anti-abuse-burst-answer.ts",
     "src/server/kernel/support/anti-abuse-envelope.ts",
     "src/server/kernel/support/anti-abuse-readback-control.ts",
     "src/server/kernel/support/anti-abuse-wire-parity.ts",
@@ -4861,6 +4862,16 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/anti-abuse-burst-answer.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity"
       ]
     },
     {

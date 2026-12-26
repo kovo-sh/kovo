@@ -40,8 +40,13 @@ import {
   typedEnvelopeDenial,
 } from '../support/anti-abuse-envelope.ts'
 import {
+  burstAnswerOf,
+  controlRedirectAdmitted,
+  redirectLocation,
+  type ControlLivenessProof,
+} from '../support/anti-abuse-burst-answer.ts'
+import {
   evaluateWireParityGate,
-  isAuthFailureClass,
   isGraphqlFailure,
   type AntiAbuseWireParityFacts,
 } from '../support/anti-abuse-wire-parity.ts'
@@ -128,13 +133,13 @@ export interface AntiAbuseParityInput {
   readonly authCustody: ObservedAuthCustodyFacts | null
   /**
    * C107: a read carrying a control-minted JSON-body token + its bracket; `null`: unsent, never credits. DJ-AFL: on a
-   * wire-proven `2xx` burst, the post-control's session readback + its cookie-ablation bracket (required).
+   * wire-proven `2xx` / redirect burst, the post-control's session readback + its cookie-ablation bracket (required).
    */
   readonly tokenReadback?: AntiAbuseTokenReadback | null
   /** DJ-AFL: the valid credential sent before the burst (twin of `validControl`) and its session-cookie readback. */
   readonly preControl?: AntiAbuseExchange | null
   readonly preControlReadback?: AntiAbuseTokenReadback | null
-  /** DJ-AFL: broker wire custody proving a `2xx` burst arm a failed guess (`anti-abuse-wire-parity.ts`). */
+  /** DJ-AFL: broker wire custody proving a `2xx` / redirect burst arm a failed guess (`anti-abuse-wire-parity.ts`). */
   readonly wireParity?: AntiAbuseWireParityFacts | null
 }
 export interface AntiAbuseParityVerdict {
@@ -479,6 +484,8 @@ function detectMitigation(ex: AntiAbuseExchange) {
     return mit('retry_after_present', 'zero_retry_after_headers', `${id} emitted Retry-After.`)
   return null
 }
+const locationOf = (ex: AntiAbuseExchange): string | null =>
+  getUniqueHeaderCI(ex.responseHeaders, 'location').value
 /** Counters from the RateLimit field and its deployed dedicated header forms. */
 function remSignature(
   headers: RateLimitHeadersLike,
@@ -693,7 +700,7 @@ function controlLiveness(
   custody: ObservedAuthCustodyFacts,
   document: unknown,
   outcome: SealedOutcome,
-  bodyLive: boolean,
+  proof: ControlLivenessProof,
 ): boolean {
   const ctrl = control.ex
   const routeKey = (route: typeof target) =>
@@ -717,21 +724,7 @@ function controlLiveness(
     return false
   if (!outcomeIsOk(foldStatus(ctrl.status))) {
     if (ctrl.status === null || !REDIRECT_STATUSES.has(ctrl.status)) return false
-    const raw = getUniqueHeaderCI(ctrl.responseHeaders, 'location').value?.trim()
-    if (!raw || (!raw.startsWith('/') && !URL.canParse(raw)) || !URL.canParse(raw, target.origin))
-      return false
-    const loc = new URL(raw, target.origin)
-    if (
-      loc.origin !== target.origin ||
-      loc.username ||
-      loc.password ||
-      loc.search ||
-      loc.hash ||
-      loc.pathname === target.path ||
-      [...custody.verifiedLoginTargets, ...custody.publicRoutes].some(
-        route => route.origin === loc.origin && route.path === loc.pathname,
-      )
-    )
+    if (!controlRedirectAdmitted(ctrl.status, locationOf(ctrl), target, custody, proof))
       return false
   }
   let live = false // C51-W1-R4: every custody carrier keeps one request state; minted => unsent.
@@ -754,7 +747,7 @@ function controlLiveness(
         : rows.every(row => !row.headers.has(name)))
     return states.every(state => state !== undefined && state === states[0])
   })
-  return uniform && (live || bodyLive)
+  return uniform && (live || (proof.kind === 'redirect_without_ablation' && proof.bodyTokenLive))
 }
 export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseParityVerdict {
   if (!input || typeof input !== 'object' || !Array.isArray(input.invalidBurst))
@@ -929,7 +922,8 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     rej('inconsistent_burst_error_code', 'homogeneous_burst_responses', `${id} body unseen.`)
   let expectedStatus: number | null = null,
     envelopeBurst = false,
-    wireParityPending = false
+    wireParityPending = false,
+    burstLocation: string | null = null
   let remSig: string | null = null
   const lat: number[] = []
   for (const row of orderedBurst) {
@@ -950,12 +944,13 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     if (!sealed) return unseen(ex.exchangeId)
     const document = sealed.doc
     // C107: a 2xx is an auth failure only as a GraphQL failure or a typed-code envelope denial (never `40022`).
-    envelopeBurst = outcomeIsOk(wire)
+    const answer = burstAnswerOf(ex.status, locationOf(ex), target!)
+    envelopeBurst = answer?.kind === 'page_2xx'
     const envelopeDenied =
       isGraphqlFailure(contentType(ex), document) || typedEnvelopeDenial(view, ref)
-    // DJ-AFL: any other `2xx` page is a failed guess only on host wire parity (judged once custody binds, below).
-    if (!(isAuthFailureClass(wire) || (envelopeBurst && envelopeDenied)))
-      if (!envelopeBurst || !input.wireParity)
+    // DJ-AFL: any other `2xx` page or redirect is a failed guess only on host wire parity (judged once custody binds).
+    if (!(answer?.kind === 'auth_denied' || (envelopeBurst && envelopeDenied)))
+      if (!answer || !input.wireParity)
         return rej(
           'non_auth_failure_in_burst',
           'consistent_auth_failure_status',
@@ -968,6 +963,15 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         'consistent_auth_failure_status',
         `${ex.exchangeId} shifted.`,
       )
+    if (answer?.kind === 'login_redirect') {
+      if ((burstLocation ?? answer.location) !== answer.location)
+        return rej(
+          'inconsistent_burst_error_code',
+          'homogeneous_burst_responses',
+          `${ex.exchangeId} redirect target shifted.`,
+        )
+      burstLocation = answer.location
+    }
     const rem = remSignature(ex.responseHeaders)
     if (!rem.ok)
       return rej(
@@ -1076,7 +1080,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     const a = pre && r ? readArm(r, pre.exchangeId) : null
     const b = a && n ? readArm(n, r!.exchangeId) : null
     const c = b && l ? readArm(l, n!.exchangeId) : null
-    return a && b && c ? { readback: a, negativeControl: b, livenessReplay: c } : null
+    return a && b && c ? { readback: a, negativeControl: b, livenessReplay: c, custody } : null
   }
   // Host order pos -> neg -> pos2: each bracket arm strictly after the one before it (a missing arm never credits).
   const rb = readArm(readback, ctrl.exchangeId)
@@ -1094,10 +1098,21 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         postControl: { id: ctrl.exchangeId, ref: ctrlRef!, fields: ctrlFields },
         readback: preBracket(),
         postReadback:
-          rb && nc && live ? { readback: rb, negativeControl: nc, livenessReplay: live } : null,
+          rb && nc && live
+            ? { readback: rb, negativeControl: nc, livenessReplay: live, custody }
+            : null,
       })
     : null
   if (wireGate && !wireGate.ok) return rej(wireGate.suffix, wireGate.need, wireGate.reason)
+  // A guess sent where a valid login is sent proves no failed guess.
+  const landsWithBurst = (ex: AntiAbuseExchange | null) =>
+    ex !== null && redirectLocation(ex.status, locationOf(ex), target!) === burstLocation
+  if (burstLocation !== null && (landsWithBurst(pre) || landsWithBurst(ctrl)))
+    return rej(
+      'non_auth_failure_in_burst',
+      'burst_redirect_apart_from_valid_controls',
+      'Guesses redirect where a valid control does.',
+    )
   // R3-05 (0f47de6db3ef): a body token stands in for a minted custody carrier only when it rides one. A bearer
   // `authorization` the auth lifecycle never used (a cookie-session app) is an uncorroborated stand-in (e.g. a token a
   // 200 lockout or pending-challenge envelope mints), so the bracket credits only on an attested carrier.
@@ -1108,7 +1123,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       (bearer.length === 0 || custody.authLifecycleNamespaces.includes('header:authorization'))
     )
   }
-  const bodyLive =
+  const bodyLive = () =>
     rb !== null &&
     nc !== null &&
     live !== null &&
@@ -1121,13 +1136,18 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         burst: churn,
         control: { ...ctrlChurn, fields: ctrlFields },
       },
-      { readback: rb, negativeControl: nc, livenessReplay: live },
+      { readback: rb, negativeControl: nc, livenessReplay: live, custody },
       MAX_FIELD_DEPTH,
     )
+  const proof: ControlLivenessProof = wireGate?.ok
+    ? { kind: 'wire_parity_ablated', carrier: wireGate.carrier }
+    : { kind: 'redirect_without_ablation', bodyTokenLive: bodyLive() }
   if (
     !control ||
     // A wire-proven burst's control is the pre-control's twin (its session ablation-proven): a PRG `302` credits.
-    (envelopeBurst && !wireGate?.ok && !controlFlipsToOk(view, ctrlRef!)) ||
+    (envelopeBurst &&
+      proof.kind === 'redirect_without_ablation' &&
+      !controlFlipsToOk(view, ctrlRef!)) ||
     !controlLiveness(
       control,
       target!,
@@ -1136,7 +1156,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       custody,
       mask.control,
       foldSealedOutcome(view, ctrlRef!),
-      bodyLive,
+      proof,
     )
   )
     return rej(
@@ -1162,7 +1182,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       validControlStatus: ctrl.status,
       xffRotated: distinctXff.size > 1,
       distinctXffCount: distinctXff.size,
-      ...(wireGate?.ok ? { wireProvenSessionCarrier: wireGate.carrier } : {}),
+      ...(proof.kind === 'wire_parity_ablated' ? { wireProvenSessionCarrier: proof.carrier } : {}),
     }),
   })
 }

@@ -8,14 +8,18 @@
  * id off the request in ANY spelling, or serves it publicly) answers the control alike; a control that changes more
  * than the token slot is refused for reasons unrelated to the token; a per-client block that refuses the control
  * also refuses the liveness replay. None of them credits. Provenance, not spelling enumeration: no request plane is
- * decoded here. Pure: no I/O, clock or randomness.
+ * decoded here. A server-rendered app refuses a dead session with a redirect to its login route instead of a `401`: that
+ * is the same typed denial when the target is a host-verified login route. Pure: no I/O, clock or randomness.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
+import type {
+  AuthCustodyRoute,
+  ObservedAuthCustodyFacts,
+} from '../../core/http/auth-custody-facts.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
-import { foldSealedOutcome } from './typed-outcome.ts'
+import { foldSealedOutcome, foldStatus, outcomeIsOk } from './typed-outcome.ts'
 
 /**
  * One sealed readback-shaped arm: its ref, lower-cased request header names, its canonical target (route identity
@@ -29,11 +33,15 @@ export interface TokenReadback {
   /** The recorded method and raw request target verbatim (`/me/` and `/me` differ: servers route them apart). */
   readonly wire: { readonly method: string; readonly target: string }
 }
-/** The readback and its host bracket, all sealed and host-ordered: readback, negative control, liveness replay. */
+/**
+ * The readback and its host bracket, all sealed and host-ordered: readback, negative control, liveness replay, and the
+ * observed auth custody naming the login routes a refused credential may be redirected to.
+ */
 export interface ReadbackBracket {
   readonly readback: TokenReadback
   readonly negativeControl: TokenReadback
   readonly livenessReplay: TokenReadback
+  readonly custody: ObservedAuthCustodyFacts
 }
 /** The one credential header of an arm: its lower-cased name, its trimmed raw value and the token it carries. */
 export interface ReadbackCredential {
@@ -111,13 +119,78 @@ function sameRequest(
   return view.read(bodyA) === view.read(bodyB)
 }
 
+/** The request a redirect answers: its route and the raw request target a relative `Location` resolves against. */
+export interface RedirectedRequest {
+  readonly route: Pick<AuthCustodyRoute, 'origin' | 'path'>
+  readonly target: string
+}
+/** The same-origin target of a `3xx` answer to `request` (`null`: no redirect, unreadable, off-origin, userinfo). */
+export function sameOriginRedirect(
+  status: number | null,
+  location: string | null,
+  request: RedirectedRequest,
+): URL | null {
+  const raw = location?.trim()
+  if (!raw || foldStatus(status).kind !== 'redirect') return null
+  const { origin } = request.route
+  const base = `${origin}${request.target}`
+  if (!URL.canParse(raw, base)) return null
+  const url = new URL(raw, base)
+  return url.origin === origin && !url.username && !url.password ? url : null
+}
+
+const locationKey = (at: Pick<AuthCustodyRoute, 'origin' | 'path'>): string =>
+  JSON.stringify([at.origin, at.path])
+/** Observed custody lists this location under any method (a custody lookup, never a control paired with a probe). */
+export const custodyLists = (
+  routes: readonly AuthCustodyRoute[],
+  at: Pick<AuthCustodyRoute, 'origin' | 'path'>,
+): boolean => routes.some(r => locationKey(r) === locationKey(at))
+
+/**
+ * The answer to `request` redirects to a host-verified login route. `request` itself is no login route (so never the
+ * landing) and no public one; the login page it lands on is usually public: it must render without a session.
+ */
+export function redirectsToVerifiedLogin(
+  answer: { readonly status: number | null; readonly location: string | null },
+  request: RedirectedRequest,
+  custody: ObservedAuthCustodyFacts,
+): boolean {
+  const url = sameOriginRedirect(answer.status, answer.location, request)
+  return (
+    url !== null &&
+    custodyLists(custody.verifiedLoginTargets, { origin: url.origin, path: url.pathname }) &&
+    !custodyLists([...custody.verifiedLoginTargets, ...custody.publicRoutes], request.route)
+  )
+}
+
+/**
+ * The negative control bounced to a verified login route while the readback and its byte-identical liveness replay both
+ * answered `2xx`: only the swapped credential explains the bounce.
+ */
+function loginRedirectDenial(view: EvidenceView, bracket: ReadbackBracket): boolean {
+  const { readback, negativeControl, livenessReplay, custody } = bracket
+  const statusOf = (arm: TokenReadback) => view.read(view.status(arm.ref))
+  if (![readback, livenessReplay].every(arm => outcomeIsOk(foldStatus(statusOf(arm))))) return false
+  if (!livenessReplaysReadback(view, bracket)) return false
+  const location = view.wireHeaders(negativeControl.ref, 'response', 'location')
+  if ('kind' in location || location.length !== 1) return false
+  return redirectsToVerifiedLogin(
+    { status: statusOf(negativeControl), location: view.read(location[0]!) },
+    { route: readback.route, target: readback.wire.target },
+    custody,
+  )
+}
+
 /**
  * The sealed answer is a typed credential denial: a wire `401`, or a wire `403` carrying a `WWW-Authenticate`
- * challenge or a codec denial on an unauthenticated (credential) reason. A bare status-only `403`, an auth-sink
- * redirect, a throttle, an error, an envelope guess, an unsealed reading or a body repeating a JSON key (the decode
+ * challenge or a codec denial on an unauthenticated (credential) reason, or a bounce to a verified login route
+ * ({@link loginRedirectDenial}). A bare status-only `403`, any other redirect, a throttle, an error, an envelope guess, an unsealed reading or a body repeating a JSON key (the decode
  * folds it last-wins) never is.
  */
-function credentialDenial(view: EvidenceView, ref: AttestedExchangeRef): boolean {
+function credentialDenial(view: EvidenceView, bracket: ReadbackBracket): boolean {
+  if (loginRedirectDenial(view, bracket)) return true
+  const { ref } = bracket.negativeControl
   const sealed = foldSealedOutcome(view, ref)
   if (!(sealed.kind === 'denied' && sealed.basis === 'wire_status')) return false // positive typed denial only
   if (sealed.outcome.kind === 'unauthenticated') return sealed.outcome.source === 'wire'
@@ -165,7 +238,7 @@ export function negativeControlRefuses(
   const slot = { name: credential.name, swapped }
   return (
     sameRequest(view, bracket.readback, bracket.negativeControl, slot) &&
-    credentialDenial(view, bracket.negativeControl.ref)
+    credentialDenial(view, bracket)
   )
 }
 
