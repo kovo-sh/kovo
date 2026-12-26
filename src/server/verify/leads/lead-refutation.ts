@@ -1,0 +1,93 @@
+/**
+ * What one kernel-rejected attempt says about the other attempts on its object (`layer: verify`), read by the Tier 2 wire
+ * selector (`lead-admission.ts`). Pure and synchronous over one sealed capsule.
+ */
+import type { LeadRejectClass } from '../../../lead.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
+import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import { integrityReadingOf, refutedReadingOf } from './reject-lattice.ts'
+import type { StageEReading } from './stage-e-reading.ts'
+
+export const isAccessControlCapsule = (s: KernelInputSnapshotV1): boolean =>
+  factScopeOf(kisOracleIdentityOf(s)) === 'access_control'
+
+/** Which oracles' attempts on the object a rejection speaks for. */
+export type RefutationReach = 'none' | 'own_oracle' | 'every_oracle'
+
+export interface RowRefutation {
+  /** Whose sibling attempts it refutes. */
+  readonly reach: RefutationReach
+  /** It vetoes its question on the object with no admissible attempt beside it: the wire showed the target safe. */
+  readonly alone: boolean
+}
+
+const REFUTES_NOTHING: RowRefutation = { reach: 'none', alone: false }
+
+/** The reading of the reject code itself, for a rejection a kernel oracle judged. */
+function codeRefutationOf(
+  s: KernelInputSnapshotV1,
+  cls: LeadRejectClass,
+  code: string,
+): RowRefutation {
+  if (cls === 'refuted') {
+    const reading = refutedReadingOf(code)
+    switch (reading) {
+      case 'target_safe':
+        return { reach: 'own_oracle', alone: true }
+      case 'attempt_defect':
+        return REFUTES_NOTHING
+      default:
+        return assertNever(reading, 'RefutedReading')
+    }
+  }
+  if (cls !== 'integrity') return REFUTES_NOTHING
+  const reading = integrityReadingOf(code)
+  switch (reading) {
+    case 'provenance_taint':
+      return isAccessControlCapsule(s) ? { reach: 'every_oracle', alone: false } : REFUTES_NOTHING
+    case 'script_defect':
+      return REFUTES_NOTHING
+    default:
+      return assertNever(reading, 'IntegrityReading')
+  }
+}
+
+/**
+ * A rejection's refutation. A `target_safe` premise speaks for its own oracle only (a public owner anchor refutes a
+ * tenancy claim, never an access-control one); a provenance taint or a Stage E refutation (the write never persisted) is
+ * a wire / custody fact that speaks for every oracle. A claim that is no access-control question is tainted on its own
+ * sink custody (a browser binding, a callback window), which says nothing about any claim. A defect of the attempt
+ * itself (`attempt_defect`, `script_defect`) and a Stage E gap refute nothing (`leadHoldOf`).
+ *
+ * A round the host rejected before any oracle ran refutes nothing. One sealed outside the snapshot codec
+ * (`kernel_direct`) never reaches a sibling, but may still show the target safe on its own.
+ */
+export function refutationOf(
+  s: KernelInputSnapshotV1,
+  cls: LeadRejectClass,
+  code: string,
+  stageE: StageEReading,
+): RowRefutation {
+  if (s.outcome !== 'rejected' || s.custody === 'host_gap') return REFUTES_NOTHING
+  // Broken or unjudged evidence never vetoes alone, whatever Stage E reads in it.
+  const isJudged = cls !== 'integrity' && cls !== 'inconclusive'
+  const read: RowRefutation =
+    stageE === 'refuted'
+      ? { reach: 'every_oracle', alone: isJudged }
+      : codeRefutationOf(s, cls, code)
+  return s.custody === undefined ? read : { reach: 'none', alone: read.alone }
+}
+
+/**
+ * How far a rejection holds back sealed leads (fail closed): its refutation, or every oracle when Stage E could not
+ * settle the write. Only the refutation itself is ever exported as a `wireVetoes` entry.
+ */
+export function leadHoldOf(
+  s: KernelInputSnapshotV1,
+  refutes: RowRefutation,
+  stageE: StageEReading,
+): RefutationReach {
+  const isGap = s.outcome === 'rejected' && s.custody === undefined && stageE === 'unsettled'
+  return isGap ? 'every_oracle' : refutes.reach
+}

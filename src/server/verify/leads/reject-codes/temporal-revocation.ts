@@ -3,20 +3,20 @@ import type { TemporalRevocationRejectCode } from '../../../kernel/oracles/famil
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
-  baseline_auth_read_not_2xx: true,
-  baseline_not_bound_to_revoked_credential: true,
-  replay_denied_revocation_enforced: true,
-  replay_lacks_baseline_private_leaf: true,
+  baseline_auth_read_not_2xx: 'attempt_defect',
+  baseline_not_bound_to_revoked_credential: 'attempt_defect',
+  replay_denied_revocation_enforced: 'target_safe',
+  replay_lacks_baseline_private_leaf: 'attempt_defect',
   // Access predates the grant / the surviving data is not the revoked target's / a disable that is a membership change.
-  pre_grant_control_not_refused: true,
-  retained_leaf_not_from_revoked_grant: true,
-  revocation_effect_not_account_scoped: true,
-  revocation_deleted_revoked_target: true,
-  revocation_event_is_read_surface: true,
-  revocation_event_not_bound_to_credential: true,
-  revocation_event_not_confirmed: true,
-  revocation_event_not_mutating: true,
-  revocation_event_unrelated_origin: true,
+  pre_grant_control_not_refused: 'attempt_defect',
+  retained_leaf_not_from_revoked_grant: 'attempt_defect',
+  revocation_effect_not_account_scoped: 'attempt_defect',
+  revocation_deleted_revoked_target: 'attempt_defect',
+  revocation_event_is_read_surface: 'attempt_defect',
+  revocation_event_not_bound_to_credential: 'attempt_defect',
+  revocation_event_not_confirmed: 'attempt_defect',
+  revocation_event_not_mutating: 'attempt_defect',
+  revocation_event_unrelated_origin: 'attempt_defect',
 } as const satisfies Record<string, RefutedReading>
 
 const KERNEL = {
@@ -26,17 +26,17 @@ const KERNEL = {
   // The replay arm is not the baseline's exact request + credential (a mislabelled / swapped baseline-vs-effect arm
   // layout): a script-shape miss the next round re-arms, never a target refutation that poisons the lead.
   replay_credential_binding_mismatch: 'flash_suppliable',
-  unknown_temporal_revocation_mode: 'integrity',
-  unknown_revocation_kind: 'integrity',
-  non_monotonic_revocation_sequence: 'integrity',
-  revocation_event_not_bound_to_principal: 'integrity',
+  unknown_temporal_revocation_mode: 'script_defect',
+  unknown_revocation_kind: 'script_defect',
+  non_monotonic_revocation_sequence: 'script_defect',
+  revocation_event_not_bound_to_principal: 'script_defect',
   // JUDGE-TEMPORAL-REVOCATION-KINDS: revoker-issued account / grant / share revocations.
-  revocation_event_not_issued_by_revoker: 'integrity',
+  revocation_event_not_issued_by_revoker: 'script_defect',
   grant_witness_missing: 'flash_suppliable',
-  pre_grant_control_not_bound: 'integrity',
-  grant_event_not_bound: 'integrity',
-  grant_resource_unbound: 'integrity',
-  grant_witness_leaves_truncated: 'integrity',
+  pre_grant_control_not_bound: 'script_defect',
+  grant_event_not_bound: 'script_defect',
+  grant_resource_unbound: 'script_defect',
+  grant_witness_leaves_truncated: 'script_defect',
   // GEN10-W2 `fresh_login_denied` (`freshLoginRejection`): the identical login granted before the
   // revocation and refused 401 / 403 after it; a missing / mislabelled control is a script-shape miss.
   fresh_login_denied_missing: 'flash_suppliable',

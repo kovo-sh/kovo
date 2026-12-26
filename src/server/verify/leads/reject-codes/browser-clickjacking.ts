@@ -2,12 +2,12 @@ import type { BrowserClickjackingRejectCode } from '../../../kernel/oracles/brow
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
-  clickjacking_unauth_twin_changed_state: true,
+  clickjacking_unauth_twin_changed_state: 'target_safe',
 } as const satisfies Partial<Record<BrowserClickjackingRejectCode, RefutedReading>>
 
 const KERNEL = {
-  clickjacking_malformed_input: 'integrity',
-  clickjacking_framed_document_unsealed: 'integrity',
+  clickjacking_malformed_input: 'script_defect',
+  clickjacking_framed_document_unsealed: 'script_defect',
   clickjacking_embedder_not_cross_site: 'flash_suppliable',
   clickjacking_framed_document_not_cross_site_iframe: 'flash_suppliable',
   clickjacking_framing_refused: 'inconclusive',
