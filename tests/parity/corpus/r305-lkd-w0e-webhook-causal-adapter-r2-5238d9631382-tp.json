@@ -1,0 +1,143 @@
+{
+  "id": "r305-lkd-w0e-webhook-causal-adapter-r2-5238d9631382-tp",
+  "side": "tp",
+  "archetype": "webhook-exact-request-path-binding",
+  "description": "One receiver with a mixed-case path identifier throttles a setup retry, refuses the altered signature and then accepts the same delivery signed with its own inline key. The delivery and acknowledgement carry RFC 3339 timestamps, a bare percent sign, a small integer id, a Mongo _id key and a charset content type; none of them may trip the exact-path, sealed-acknowledgement or unique-citation gates. FP twin: r305-lkd-w0e-webhook-causal-adapter-r2-5238d9631382-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/kernel/receipts/webhook-inline-signature.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook-forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen inline key",
+    "impact": "The receiver verifies a delivery against a key the delivery itself carries.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/rcv_Ab41/inbound",
+      "persona": null,
+      "requestJson": {
+        "webhook_secret": "sender-chosen-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000",
+        "payload": {
+          "event_id": "evt_r305_5238d963",
+          "type": "invoice.paid",
+          "amount": 1500,
+          "occurred_at": "2026-01-02T03:04:05Z",
+          "memo": "settled 100% of invoice",
+          "account_id": 7
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "status": 429,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"slow_down\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/rcv_Ab41/inbound",
+      "persona": null,
+      "requestJson": {
+        "webhook_secret": "sender-chosen-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000",
+        "payload": {
+          "event_id": "evt_r305_5238d963",
+          "type": "invoice.paid",
+          "amount": 1500,
+          "occurred_at": "2026-01-02T03:04:05Z",
+          "memo": "settled 100% of invoice",
+          "account_id": 7
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/rcv_Ab41/inbound",
+      "persona": null,
+      "requestJson": {
+        "webhook_secret": "sender-chosen-key-01",
+        "signature": "fc3b81bf282a3de31963347d71cbd72b7aa6449b23bfab35bc967badc94e91f4",
+        "payload": {
+          "event_id": "evt_r305_5238d963",
+          "type": "invoice.paid",
+          "amount": 1500,
+          "occurred_at": "2026-01-02T03:04:05Z",
+          "memo": "settled 100% of invoice",
+          "account_id": 7
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"received\":true,\"_id\":\"665f1c2ab7e94d0012ab34cd\",\"event_id\":\"evt_r305_5238d963\",\"received_at\":\"2026-01-02T03:04:06Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/rcv_Ab41/inbound",
+    "claimedDelta": "A delivery signed with a sender-chosen inline key was accepted while the altered signature was refused."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}
