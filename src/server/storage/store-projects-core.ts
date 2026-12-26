@@ -29,11 +29,9 @@ function redactJsonSpecValues(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') return redact(value)
   if (depth >= 64 || value === null || typeof value !== 'object') return value
   if (Array.isArray(value)) return value.map(item => redactJsonSpecValues(item, depth + 1))
-  const out: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    out[key] = redactJsonSpecValues(entry, depth + 1)
-  }
-  return out
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, redactJsonSpecValues(entry, depth + 1)]),
+  )
 }
 
 function redactNonJsonSpecContent(content: string): string {
