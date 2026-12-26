@@ -300,7 +300,17 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.ok(report.shortStrata.some(s => s.startsWith('real_target_decoy')))
     assert.equal(neither.status, 2, 'a run never spends without an explicit --live')
 
-    const [c] = loadScreenCases(null)
+    // Every item's recorded sibling refusals reach its case file; an item that recorded none shows none.
+    const screened = loadScreenCases(null)
+    const withDenial = screened.filter(s => s.caseFile.includes('observed denials'))
+    assert.deepEqual(
+      withDenial.map(s => s.key),
+      screened.filter(s => s.item.siblingExchanges.length > 0).map(s => s.key),
+    )
+    assert.ok(withDenial.some(s => s.item.expected === 'open'))
+    assert.ok(withDenial.some(s => s.item.expected === 'violation'))
+
+    const [c] = screened
     const [enumArm, freeArm] = ARM_IDS.map(arm => JSON.stringify(briefOf(c!, arm)))
     assert.ok(enumArm!.includes('restrictionBasis'))
     assert.ok(!freeArm!.includes('restrictionBasis'))

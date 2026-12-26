@@ -15,6 +15,8 @@ export interface LeadAbstention {
   readonly lead: StoredVerificationLead
   readonly assessment: AbstainAssessment
   readonly reply: DefenseAttorneyReply | null
+  /** The observed denials its case file showed the reviewer (`null`: no case file was built). */
+  readonly observedDenialCount: number | null
   /** The cache key of a `label_intentionally_open` acquittal; `null` for any other abstain. */
   readonly acquittalKey: string | null
 }

@@ -4,7 +4,8 @@
  *   1. a session opened with zero Phase-0 routes, whose route + lower-privilege refusal are persisted later (live
  *      surface probing), indexes the refusal and surfaces it in the judged case file (`observedDenialCount` > 0);
  *   2. clean control: the same broker rows with no persisted route index nothing (`observedDenialCount: 0`, visible);
- *   3. session-open Phase-0 catalog routes are kept beside the live-discovered ones.
+ *   3. session-open Phase-0 catalog routes are kept beside the live-discovered ones;
+ *   4. the recorded count is what the case file shows, never an indexed refusal of an object the probe did not name.
  */
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
@@ -16,6 +17,7 @@ import { test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
+import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -90,6 +92,7 @@ async function judge(
   t: TestContext,
   sessionRoutes: readonly GridRoute[],
   persisted: readonly { method: string; pathTemplate: string }[],
+  brokerRows: readonly BrokerExchangeOriginLike[] = BROKER_ROWS,
 ) {
   const { root, intakeSnapshotParent } = pinnedRepo(t)
   const snap = strippedSnapshotRow()
@@ -117,7 +120,7 @@ async function judge(
     listPolicyCorroboratedAssessmentsForRun: () => [],
     listSourceEvidencedFindingsForRun: () => [],
     recordPolicyCorroboratedAssessment: () => undefined,
-    findingsRepo: { listRunBrokerOriginRows: () => BROKER_ROWS },
+    findingsRepo: { listRunBrokerOriginRows: () => brokerRows },
     getExchange: bodylessExchange,
     listEndpoints: (_: string, page: { offset: number }) =>
       page.offset > 0
@@ -197,4 +200,29 @@ test('3. session-open Phase-0 catalog routes are kept beside the live-discovered
   assert.equal(abstained.observedDenialCount, 2)
   assert.ok(caseFile.includes(KEY_ROUTE.pathTemplate))
   assert.ok(caseFile.includes(MEMBERS_ROUTE.pathTemplate))
+})
+
+test('4. the count is what the case file shows: an indexed refusal of an unrelated object is not in it', async t => {
+  const unrelated = [
+    row('DELETE', '/api/orgs/org-z/api-keys/k9', 'member_a', 403),
+    row('DELETE', '/api/orgs/org-z/api-keys/k9', 'owner_a', 204),
+  ]
+  const lead = { origin: ORIGIN, method: 'post', pathTemplate: '/api/orgs/{id}/api-keys/rotate' }
+  const routes = [gridRoute(KEY_ROUTE)]
+  const indexed = observedDenialIndexOf({
+    rows: unrelated.map(r => ({ ...r, forkId: null })),
+    routes,
+    personas: PERSONAS,
+  })(lead)
+  assert.equal(indexed.length, 1, 'the origin-wide index does hold the unrelated refusal')
+
+  const none = await judge(t, routes, [], unrelated)
+  assert.equal(none.abstained.observedDenialCount, 0)
+  assert.equal(none.settled.observedDenialCount, 0)
+  assert.ok(!none.caseFile.includes('observed denials'))
+
+  const mixed = await judge(t, routes, [], [...unrelated, ...BROKER_ROWS])
+  assert.equal(mixed.abstained.observedDenialCount, 1)
+  assert.equal(mixed.settled.observedDenialCount, 1)
+  assert.ok(mixed.caseFile.includes('observed denials'))
 })

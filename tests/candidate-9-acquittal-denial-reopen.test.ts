@@ -118,11 +118,13 @@ for (const [kind, snapshot] of [
     const first = await close([])
     assert.equal(first.summary.sourceOnly.length, kind === 'source_only' ? 1 : 0)
     assert.ok(first.key !== null)
+    assert.equal(first.summary.observedDenialCount, 0)
     assert.equal((await close([], [first.key])).summary.argued, 0)
 
     // TP twin: the actor was refused the probed object on a sibling route after the acquittal.
     const reopened = await close(HISTORY, [first.key])
     assert.equal(reopened.summary.argued, 1)
+    assert.equal(reopened.summary.observedDenialCount, 1)
     assert.match(reopened.caseFile, /\/api\/docs\/d1\/history/)
     assert.ok(reopened.key !== null)
 

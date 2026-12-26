@@ -78,11 +78,25 @@ export const sealedAcquittalKeyOf = (
 ): string =>
   keyOf(intakeHeadSha, lead, question, 'sealed_effect', [...witnessIdsOf(lead), ...shownDenials])
 
+/** The keys of the sibling denials a source-only case shows its reviewer (a board lead records no exchange). */
+export function sourceShownDenialsOf({ origin }: SourceOnlyCase): readonly string[] {
+  switch (origin.kind) {
+    case 'board_lead':
+      return []
+    case 'kernel_reject':
+    case 'explore_wire':
+      return shownDenialKeysOf({ ...origin, lead: origin.caseLead })
+    default:
+      return assertNever(origin, 'SourceOnlyOrigin')
+  }
+}
+
 /** The key of a source-only case. */
 export function sourceAcquittalKeyOf(
   intakeHeadSha: string,
-  { subject, vulnClass, premise, origin }: SourceOnlyCase,
+  sourceCase: SourceOnlyCase,
 ): string {
+  const { subject, vulnClass, premise, origin } = sourceCase
   const question = settledQuestionOf(vulnClass)
   const kind = `${origin.kind}:${premise.scope}` as const
   switch (origin.kind) {
@@ -92,7 +106,7 @@ export function sourceAcquittalKeyOf(
     case 'explore_wire':
       return keyOf(intakeHeadSha, subject, question, kind, [
         ...witnessIdsOf(origin.lead),
-        ...shownDenialKeysOf({ ...origin, lead: origin.caseLead }),
+        ...sourceShownDenialsOf(sourceCase),
       ])
     default:
       return assertNever(origin, 'SourceOnlyOrigin')

@@ -157,13 +157,21 @@ const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unkno
   citations: reply?.citations ?? null,
 })
 
-const sealedAbstainDetailOf = ({ lead, assessment, reply, acquittalKey }: LeadAbstention) => ({
+const sealedAbstainDetailOf = ({
+  lead,
+  assessment,
+  reply,
+  observedDenialCount,
+  acquittalKey,
+}: LeadAbstention) => ({
   review: 'sealed_effect',
   leadId: lead.id,
   operation: assessment.operation,
   reason: assessment.reason,
   detail: assessment.detail,
   packetSha256: assessment.packetSha256,
+  // What the case file showed after the selection; `0` is visible (`null`: no case file was built).
+  observedDenialCount,
   acquittalKey,
   ...replyDetailOf(reply),
   ciExitPolicy: assessment.ciExitPolicy,
@@ -216,6 +224,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)
   trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
+  trace.count('policy.review.observed_denials', summary.observedDenialCount)
   for (const reason of ['refuted_on_wire', 'already_acquitted'] as const)
     trace.count(
       `policy.review.excluded.${reason}`,
@@ -487,15 +496,12 @@ export async function startTier2JudgedPass(
     let recording = true
     // Built once, on first use inside the pass (a store fault settles the pass `failed`), released with the evidence.
     let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
-    const denialCounts = new Map<string, number>()
     const observedDenialsIn =
       (routes: readonly GridRoute[]) =>
       (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
         const { personas } = session
         const rows = evidence.wire()
-        const facts = (denialsOf ??= observedDenialIndexOf({ rows, routes, personas }))(lead)
-        denialCounts.set(lead.id, facts.length)
-        return facts
+        return (denialsOf ??= observedDenialIndexOf({ rows, routes, personas }))(lead)
       }
     const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
@@ -522,11 +528,7 @@ export async function startTier2JudgedPass(
       if (!recording) return
       const detail =
         o.kind === 'abstain'
-          ? {
-              ...sealedAbstainDetailOf(o.abstention),
-              // An empty denial index is visible per lead (`null`: the lead's case file was never built).
-              observedDenialCount: denialCounts.get(o.abstention.lead.id) ?? null,
-            }
+          ? sealedAbstainDetailOf(o.abstention)
           : sourceAbstainDetailOf(o.abstention)
       reviewEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Post-loop review abstained.', detail)
     }
@@ -587,14 +589,11 @@ export async function startTier2JudgedPass(
       () => null,
       (error: unknown) => ({ error }),
     )
-    const observedDenialCount = [...denialCounts.values()].reduce((a, b) => a + b, 0)
-    session.graph.trace.count('policy.review.observed_denials', observedDenialCount)
     const common = {
       maxWallMs,
       intakeHeadSha: repo.intakeHeadSha,
       intakeStore: repo.store,
       spendUsd: binding.spendUsd(),
-      observedDenialCount,
       ...(poolStats !== null ? { poolStats } : {}),
       ciExitPolicy: 0,
     }
@@ -608,6 +607,7 @@ export async function startTier2JudgedPass(
       case 'faulted':
         reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
           errorName: end.error instanceof Error ? end.error.name : typeof end.error,
+          observedDenialCount: null, // no summary: what the case files showed is unknown
           ...common,
         })
         break

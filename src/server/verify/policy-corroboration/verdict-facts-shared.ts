@@ -703,8 +703,10 @@ any persona, because none was checked against the application: never state one t
 The wire establishes a persona's application role only through that persona's own recorded exchanges: a response body
 that states its role, or a refusal (401/403) of that same persona (refused_party=self) by a check requiring the same
 role. When the branch that served the actor itself checks its role, the served response shows the actor passed that
-check, unless the source shows how the check is bypassed. When the restriction depends on an application role, rank or
-tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE. A restriction by
+check, unless the source shows how the check is bypassed. It never establishes that an object, row, hierarchy or
+related-record scope which that branch did not execute, but a sibling query on the same entity enforces, was satisfied.
+A separate privileged-only surface this actor class cannot reach neither grants this actor access nor establishes a
+contradicting restriction on this actor's surface. When the restriction depends on an application role, rank or tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE. A restriction by
 tenant, ownership or authentication needs no role, and a claim with no recorded exchange has no actor to establish.
 A row with slot=prior is an earlier state change of the run that touches the probed object or this actor: check
 whether it granted this actor the access (e.g. a share, an invitation or a role change) before calling it a violation.

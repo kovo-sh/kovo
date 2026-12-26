@@ -98,6 +98,7 @@ import {
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   G4_FIXTURE_ROOT,
+  g4ObservedDenialsOf,
   g4SnapshotOf,
   g4WriteDecoyRootOf,
   loadG4Cases,
@@ -294,7 +295,7 @@ function screenCasesOf(
       snapshot,
       secrets: [],
       draw,
-      observedDenials: [], // corpus items record no broker exchanges
+      observedDenials: g4ObservedDenialsOf(item), // `[]`: no recorded sibling exchange is a denial
     })
     const claimProbe = spanClaimProbeOf(doc)
     if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)

@@ -269,6 +269,9 @@ test('both reviewers read one fail-closed rule for config roles', () => {
     "that never establishes this actor's own role",
     'does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE',
     'A restriction by tenant, ownership or authentication needs no role',
+    'the served response shows the actor passed that check, unless the source shows how the check is bypassed',
+    'which that branch did not execute, but a sibling query on the same entity enforces, was satisfied',
+    "neither grants this actor access nor establishes a contradicting restriction on this actor's surface",
   ])
     assert.ok(guide.includes(rule), rule)
   assert.ok(flat(basisGuide).includes("read only from that actor's own recorded exchanges"))

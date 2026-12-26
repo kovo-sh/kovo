@@ -72,7 +72,12 @@ import {
   type LabelPermutation,
 } from './reviewer-reply.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
-import { sealedAcquittalKeyOf, sourceAcquittalKeyOf, withoutAcquitted } from './acquittal-cache.ts'
+import {
+  sealedAcquittalKeyOf,
+  sourceAcquittalKeyOf,
+  sourceShownDenialsOf,
+  withoutAcquitted,
+} from './acquittal-cache.ts'
 import {
   settleTier2Assessment,
   thinWireGapOf,
@@ -251,6 +256,8 @@ export interface Tier2JudgedSummary {
   readonly argued: number
   /** Lead witnesses read back and settled on their recorded wire. */
   readonly witnessesSettled: number
+  /** Observed denials shown, summed over every case file built. */
+  readonly observedDenialCount: number
   readonly peakSandboxes: number
   /** What the fresh-context span-claim check reported on would-be convictions. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
@@ -328,6 +335,10 @@ type BriefedCase = ReviewPacket & {
 type SealedBrief = Extract<BriefedCase, { kind: 'sealed_effect' }>
 type SourceBrief = Extract<BriefedCase, { kind: 'source_only' }>
 
+/** The observed denials the case file of `c` shows. */
+const shownDenialsIn = (c: BriefedCase): readonly string[] =>
+  c.kind === 'sealed_effect' ? c.shownDenials : sourceShownDenialsOf(c.case)
+
 interface PreparedPass {
   readonly intake: readonly ReviewIntake[]
   /** Settled at `$0`, no conversation. */
@@ -351,7 +362,10 @@ function refusedOutcome(
     detail,
     packetSha256: sha256Of([lead.id, reason, detail]),
   }
-  return { kind: 'abstain', abstention: { lead, assessment, reply: null, acquittalKey: null } }
+  return {
+    kind: 'abstain',
+    abstention: { lead, assessment, reply: null, observedDenialCount: null, acquittalKey: null },
+  }
 }
 
 const operationOf = (lead: StoredVerificationLead): string =>
@@ -537,7 +551,13 @@ async function judge(
           : null
       return abstain(pass, {
         kind: 'abstain',
-        abstention: { lead, assessment: verdict, reply, acquittalKey },
+        abstention: {
+          lead,
+          assessment: verdict,
+          reply,
+          observedDenialCount: shownDenials.length,
+          acquittalKey,
+        },
       })
     }
     case 'judged':
@@ -721,6 +741,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     ),
     argued,
     witnessesSettled,
+    observedDenialCount: briefed.reduce((n, c) => n + shownDenialsIn(c).length, 0),
     peakSandboxes,
     spanClaims: {
       consistent: claimsOf('consistent'),
