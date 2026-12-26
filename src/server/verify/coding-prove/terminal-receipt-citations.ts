@@ -1,6 +1,7 @@
 /**
  * Bounded terminal receipt citations (`layer: verify`). The kernel's `ProofReceipt` schema (and every composite hop
- * built from a v8 family call) bounds every pointer receipt (cited `exchangeIds`, `claimedDelta` prose); a round over a bound used to fail that schema inside the kernel as an opaque `receipt_unbuildable`. The
+ * built from a v8 family call) bounds every pointer receipt (cited `exchangeIds`, `claimedDelta` prose); a round
+ * over a bound used to fail that schema inside the kernel as an opaque `receipt_unbuildable`. The
  * bounds are read from the kernel's own schema (never a host copy), and:
  *   - an over-cap exchange list cites only the round's custody-bearing exchanges, selected by rank: every `anchor`
  *     (the receipt target, every role:'control' exchange and every kernel role-field binding) is

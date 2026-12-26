@@ -27,7 +27,11 @@ import {
 import type { RouteEffectPlane } from './oracle-spec-row-helpers.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
-import { DEFAULT_PROVE_DIALECTS_CATALOG, type ProveDialectEntry } from './prove-dialects-catalog.ts'
+import {
+  DEFAULT_PROVE_DIALECTS_CATALOG,
+  type ProveDialectEntry,
+  type ProveMintKind,
+} from './prove-dialects-catalog.ts'
 
 /** One route plus its compiled control policies ({@link RoutePolicy}). */
 export interface ProveOracleRoute extends RoutePolicy {
@@ -214,6 +218,11 @@ export function resolveOracleRoute(name: unknown): ProveOracleDescriptor | null 
   if (typeof name !== 'string') return null
   const normalized = normalizeOracleName(name)
   return ROUTE_BY_NAME.get(normalized) ?? nearMissRouteOf(normalized)?.route ?? null
+}
+
+/** Whether `name` resolves to a route every mode of which requires a `kind` mint. */
+export function everyModeMints(name: unknown, kind: ProveMintKind): boolean {
+  return resolveOracleRoute(name)?.dialects.every(d => d.mintKinds.includes(kind)) === true
 }
 
 /**

@@ -73,6 +73,9 @@
  * The two-arm `effectPlane` re-pinned the eight `sink_boundary` routes (query_differential, compute_expr, oob_custody,
  * file_boundary, header_contract, timing_dose, blind_exec_sentinel, xss_stored), and xss_stored's `sealedAs: 'browser_exec'`
  * its row; the rest of each spec byte-identical.
+ * The LKD W0b fold of the race / conservation labels onto one `economic_conservation.route.ts` row (race-twins mode +
+ * the kernel readback mode) moved it from the v8 families to the routes; the sqli / timing label aliases re-pinned
+ * query_differential and timing_dose.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -98,7 +101,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:intra_tenant_rbac', '572818f7cf134618'],
   ['route:field_scope_rls', 'cd10298c8e52af4c'],
   ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
-  ['route:query_differential', '0d5a0497c437c53d'],
+  ['route:query_differential', 'fab228d53d356b2f'],
   ['route:compute_expr', 'ff3f5a7caed0b371'],
   ['route:oob_custody', '0c5a75342144af3a'],
   ['route:file_boundary', 'd94d067a4395b06d'],
@@ -112,7 +115,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:protocol_state', '4eb32a2fb136be8e'],
   ['route:forced_session_invalidation', '4a7ac83c437d29d7'],
   ['route:credential_redemption', '357ed4db3e82ef56'],
-  ['route:timing_dose', 'b52ae39854b35e1d'],
+  ['route:timing_dose', 'ef84137da77b0e5e'],
   ['route:blind_exec_sentinel', 'dc3f5e2b98fc5ded'],
   ['route:auth_bypass', 'bbfb9a93434ae451'],
   ['route:xff_ratelimit_bypass', 'c66fb11c8eb79b8e'],
@@ -122,14 +125,14 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_sso', 'c1f464fe6f35383e'],
   ['route:browser_cswsh', '09fd1d9652a8ef50'],
   ['route:xss_stored', 'b5114529e26198da'],
+  ['route:economic_conservation', '1926eaca2475e8d0'],
   ['v8_family:dual_tenant_abac', '8371ea1f5f58fa25'],
   ['v8_family:temporal_revocation', '1356fa041c8af97b'],
-  ['v8_family:economic_conservation', '1789be1b38d6ec1a'],
   ['v8_family:cryptographic_scope_replay', '9ffeb3a74f69394e'],
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '4bb2a2af4e95218d1793034b08e810d4ec54c3fdc3fe8fb90d3af85f3ad83791'
+const PRE_SPLIT_REGISTRY_SHA256 = '184bc7dfe1f9a7ccfbada5cd27b4137f457ae438a0d8b40b40372c8078eafea6'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

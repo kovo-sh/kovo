@@ -244,7 +244,6 @@
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/resource-scoped-rbac.ts",
     "src/server/kernel/oracles/same-tenant-refused-then-done.ts",
-    "src/server/kernel/oracles/sca-corroborated-cve.ts",
     "src/server/kernel/oracles/self-role-grant.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
     "src/server/kernel/oracles/tenancy-canary-admission.ts",
@@ -4077,16 +4076,6 @@
       ]
     },
     {
-      "file": "src/server/kernel/oracles/sca-corroborated-cve.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
-    },
-    {
       "file": "src/server/kernel/oracles/self-role-grant.ts",
       "reasons": [
         "export_signature"
@@ -4099,11 +4088,12 @@
     {
       "file": "src/server/kernel/oracles/signed-url-upload-policy.ts",
       "reasons": [
-        "call_graph_reachable"
+        "kernel_directory",
+        "re_export_target"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+        "src/server/kernel/index.ts::re-export"
       ]
     },
     {
@@ -7661,7 +7651,6 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },

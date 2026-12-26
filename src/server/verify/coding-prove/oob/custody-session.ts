@@ -55,7 +55,7 @@ import {
   type ProveOobCustodyPort,
   type ProveOobMint,
 } from '../prove-host-ports.ts'
-import { resolveOracleRoute } from '../prove-oracle-routing.ts'
+import { everyModeMints } from '../prove-oracle-routing.ts'
 import { wireAuthCustodyPlane } from '../prove-prior-run-custody.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
@@ -425,7 +425,7 @@ export async function attestRoundOobCustody(args: {
   }
   const factLog = evidenceFactLog(args.evidence)
   const live = args.mints.filter(m => m.carrier !== 'inert')
-  if (resolveOracleRoute(args.oracle)?.canonical === 'oob_custody' && live.length === 0) {
+  if (live.length === 0 && everyModeMints(args.oracle, 'oobCanary')) {
     args.onCounter?.('coding_prove.oob.missing_live_mint')
     return {
       kind: 'rejected',

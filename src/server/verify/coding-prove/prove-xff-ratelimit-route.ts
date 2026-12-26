@@ -186,6 +186,7 @@ export function settleXffRateLimitRound(
     { kind: 'modern_saas', oracle: XFF_RATELIMIT_ORACLE, input: kernelInput },
     { runId: core.runId },
   )
+  core.onCounter?.('coding_prove.modern_saas.direct_custody_settled')
   const probePath = normalizePathTemplate(singles[0]!.path)
   if (!res.confirmed)
     return rejectedSettlement(

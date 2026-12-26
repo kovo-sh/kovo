@@ -135,7 +135,7 @@ export function settlesLiveConservation(
   state: Pick<RoundState, 'proveCalls'>,
 ): boolean {
   return (
-    resolveOracleRoute(input.oracle)?.canonical === 'economic_conservation' &&
+    resolveOracleRoute(input.oracle)?.dialects.some(d => d.mode === 'race_twins') === true &&
     roundTwinsOf(state.proveCalls)?.of === 'race'
   )
 }

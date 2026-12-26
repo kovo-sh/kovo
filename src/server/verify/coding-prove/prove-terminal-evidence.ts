@@ -258,7 +258,8 @@ const targetKeyOf = (e: TerminalEvidenceExchange): string =>
   `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
 
 /**
- * The single-hop receipt target among the round's RECORDED exchanges: the first explicit `probe`-tagged exchange, else the untagged / non-auxiliary non-control exchanges (auxiliary choreography
+ * The single-hop receipt target among the round's RECORDED exchanges: the first explicit `probe`-tagged exchange,
+ * else the untagged / non-auxiliary non-control exchanges (auxiliary choreography
  * tags `setup` / `victimSetup` / `beforeRead` / `afterRead` / `cleanup` only when nothing else remains). Those
  * candidates resolve only when they all name ONE receipt target (origin + method + path-and-query); candidates
  * spanning several targets are listed (`ambiguous`), never guessed. A `control` exchange is never the target.

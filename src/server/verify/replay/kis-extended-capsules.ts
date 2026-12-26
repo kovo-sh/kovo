@@ -538,24 +538,18 @@ const resealTwin = (t: KisConservationTwin): EconomicConservationInput['serialTw
 /** The captured native kernel request (conservation witnesses re-minted, every wire exchange re-sealed). */
 export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioRequest {
   const c = s.scenario
-  switch (c.family) {
-    case 'same_tenant_refused_then_done':
-      return { family: c.family, input: c.input }
-    case 'query_differential':
-      return { family: c.family, input: c.input }
-    case 'economic_conservation': {
-      const { serialTwin, concurrentBurst, transcript, ...rest } = c.input
-      const burst = { ...resealTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
-      return {
-        family: c.family,
-        input: {
-          ...rest,
-          serialTwin: resealTwin(serialTwin),
-          concurrentBurst: burst,
-          ...(transcript === undefined ? {} : { transcript: transcript.map(resealWireExchange) }),
-        },
-      }
-    }
+  if (c.family === 'same_tenant_refused_then_done') return { family: c.family, input: c.input }
+  if (c.family === 'query_differential') return { family: c.family, input: c.input }
+  const { serialTwin, concurrentBurst, transcript, ...rest } = c.input
+  const burst = { ...resealTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
+  return {
+    family: c.family,
+    input: {
+      ...rest,
+      serialTwin: resealTwin(serialTwin),
+      concurrentBurst: burst,
+      ...(transcript === undefined ? {} : { transcript: transcript.map(resealWireExchange) }),
+    },
   }
 }
 

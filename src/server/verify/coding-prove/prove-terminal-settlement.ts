@@ -1,7 +1,8 @@
 /**
  * Terminal / OOB settlement (`layer: verify`, synchronous, zero sends; the fallback of
  * `projector/builders/terminal.ts`): a round no richer arm owns settles through the kernel's terminal oracle, after the
- * host's OOB custody attestation (with host arms; a confirmed one is the causal kernel's verdict, relayed as is) and the auth-contract causal ablation replays its preparation sent
+ * host's OOB custody attestation (with host arms; a confirmed one is the causal kernel's verdict, relayed as is)
+ * and the auth-contract causal ablation replays its preparation sent
  * (`preparations/terminal.ts`). The script's own return value is never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'

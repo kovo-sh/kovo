@@ -139,6 +139,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     field_scope_rls: 'bola',
     sensitive_disclosure: 'info_disclosure',
     xff_ratelimit_bypass: 'xff_ratelimit_bypass',
+    economic_conservation: 'race_condition',
     forced_session_invalidation: 'auth_bypass',
     credential_redemption: 'auth_bypass',
     app_stated_limits: 'auth_bypass',
