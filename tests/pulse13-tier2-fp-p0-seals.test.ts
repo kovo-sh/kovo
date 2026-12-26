@@ -17,6 +17,7 @@
  *   6. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
  *      conviction as a clean-twin FP and reject one whose own basis contradicts it ($0, no model).
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -165,6 +166,7 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,

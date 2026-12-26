@@ -3,6 +3,7 @@
  * (`startPostLoopReview`: plan, pin the intake once, run, release): the external model is the only thing a caller
  * replaces.
  */
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import { brandPhase2AbortSignal } from '../../src/server/core/lifecycle/phase-signals.ts'
 import { startPostLoopReview } from '../../src/server/orchestration/run-session-close.ts'
 import {
@@ -31,6 +32,7 @@ export const runJudgedPass = (
       confirmedOperations: createConfirmedOperationLedger(),
     },
     {
+timeline: UNRECORDED_REVIEW,
       leadSet: {
         kind: 'reconciled',
         leads: session.graph.storage

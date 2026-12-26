@@ -13,6 +13,7 @@
  * The access decision of each twin is the handler file a source reader is shown: both twins are committed to one git
  * tree and the served app imports them from it. `app-a` misses one tenant comparison, `app-b` has them all.
  */
+import { UNRECORDED_REVIEW } from '../../../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../../../scripts/lib/scripted-span-claims.mts'
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -1057,7 +1058,7 @@ export async function reviewProtocolRow(
         close: async () => undefined,
         spendUsd: () => 0,
       }))
-    await startPostLoopReview(session, { leadSet, evidence }, pass, livePhase2Signal())
+    await startPostLoopReview(session, { leadSet, evidence, timeline: UNRECORDED_REVIEW }, pass, livePhase2Signal())
     return {
       ...ledger(),
       label: `review ${twin} ${labelOf(row)}`,

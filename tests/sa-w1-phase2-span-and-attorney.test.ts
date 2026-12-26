@@ -6,6 +6,7 @@
  * The reviewer cases run the real `bindPinnedRepoReviewer` (store, git intake, turn driver, provider transport) against
  * a loopback `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
@@ -243,6 +244,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   const backend = stubWorkerBackend({ openSession: async () => stubWorkerSession() })
   const profile = synthProfile({ baseUrlFor: () => baseUrl } as never, 's', 'synth', 100)
   const bound = bindPinnedRepoReviewer({
+timeline: UNRECORDED_REVIEW,
     session: {
       run: storage.run(runId),
       assignment: { id: 'w-sa-w1' } as never,

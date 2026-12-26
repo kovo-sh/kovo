@@ -8,6 +8,7 @@
  *      its declared route;
  *   4. two source-only cases of one operation and question are argued once.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -342,6 +343,7 @@ test('4. two source-only cases of one operation and question are argued once', a
   const repo = await stageAppRepo(item.app, dir)
   const argue = async (classes: readonly string[], label: string, lanes: number) => {
     const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo,
       leads: classes.map((vulnClass, i) => ({ ...base, id: `lead-${i}`, vulnClass })),

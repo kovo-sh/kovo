@@ -8,6 +8,7 @@
  * container exec boundary. Leads enter the way a scan writes them
  * (`bindSwarmLeadPersistence`, sealed kernel-input snapshots, recorded broker exchanges), never as hand-built rows.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -422,7 +423,7 @@ async function closeScan(
   )
   const synchronous = closing === null
   await closing
-  await session.releaseForks()
+  await session.releaseForks(error => assert.fail(String(error)))
   const events = storage.eventsAfter(runId, 0)
   assert.deepEqual(
     events.filter(e => e.kind === 'seam.close.step_failed'),
@@ -1260,6 +1261,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     for (const app of new Set(items.map(x => x.c.app))) {
       const mine = items.filter(x => x.c.app === app)
       const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         repo: await stageAppRepo(app, dir),
         leads: [],
@@ -1324,6 +1326,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     const seed = 7
     const [real] = item.truthCitations
     const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: await stageAppRepo(item.app, dir),
       leads: [lead],
@@ -1390,6 +1393,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     const run = async (label: string) => {
       const argued: string[] = []
       const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
         // The sibling comes first: queue order, not lead order, decides who waits.

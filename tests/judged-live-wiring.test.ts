@@ -7,6 +7,7 @@
  * `level: 'none'`); the CLI exit stays `0` (an incomplete run stays `1`); the Tier 1 Proven count is unchanged. The live
  * binder never binds without an LLM turn source, a sandbox backend, or a resolvable attorney profile.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
@@ -579,6 +580,7 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
   const missing = { ...session, repoDir: join(session.intakeSnapshotParent, 'missing') }
   await runJudgedPass(missing, () => assert.fail('an unpinned intake never binds'))
   const bindInput = {
+    timeline: UNRECORDED_REVIEW,
     session,
     repo: await pinnedRepoOf(session),
     leadCount: 1,
@@ -612,6 +614,7 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
   const { session, events } = await fixture(t)
   const withBackend = { ...session, graph: { ...session.graph, backend: {} as never } }
   const stale = bindLiveAttorney({
+timeline: UNRECORDED_REVIEW,
     session: withBackend,
     config: { kind: 'profile', profileId: 'stale-uuid' },
     repo: await pinnedRepoOf(session),

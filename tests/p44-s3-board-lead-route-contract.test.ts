@@ -156,7 +156,12 @@ describe('Tier 3 intake', () => {
     for (const route of [null, '', '*', '* /api/items', 'ANY /api/items', 'GET /*'])
       assert.deepEqual(
         intakeOf(route),
-        [{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unrouted_board_lead' }],
+        [
+          {
+            ...{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unrouted_board_lead' },
+            absorbed: [],
+          },
+        ],
         String(route),
       )
     // A stored route declared without its leading slash still names one endpoint.

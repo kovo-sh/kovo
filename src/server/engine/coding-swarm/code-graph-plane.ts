@@ -149,7 +149,7 @@ function readCodeGraphSummary(planeHostDir: string): string | null {
   return existsSync(path) ? readFileSync(path, 'utf8') : null
 }
 
-function codeGraphStatus(planeHostDir: string): CodeGraphStatus {
+export function codeGraphStatus(planeHostDir: string): CodeGraphStatus {
   const summary = readCodeGraphSummary(planeHostDir)
   if (summary !== null) return { kind: 'ready', summary }
   const path = join(planeHostDir, CODE_GRAPH_STATUS_FILE)

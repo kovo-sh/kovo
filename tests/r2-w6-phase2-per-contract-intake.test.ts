@@ -5,6 +5,7 @@
  * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`; only the model behind
  * `AttorneyPort` is scripted.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -243,6 +244,7 @@ test('the live run threads the class from the sink and the store into the review
   const review = startPostLoopReview(
     session,
     {
+timeline: UNRECORDED_REVIEW,
       leadSet: {
         kind: 'reconciled',
         leads: storage

@@ -4,6 +4,7 @@
  * The real `bindPinnedRepoReviewer` (store, git intake, turn driver, code-graph build, workspace relay) runs against a
  * loopback `/v1/responses` server. Its container is a real host `bash` whose mounts are played by path substitution.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
@@ -175,6 +176,7 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
   const mounts: WorkerSessionOptions[] = []
   const modes: number[] = []
   const bound = bindPinnedRepoReviewer({
+timeline: UNRECORDED_REVIEW,
     session: {
       run: storage.run(runId),
       assignment: { id: 'w-kgraph' } as never,

@@ -4,6 +4,7 @@
  * Every test drives the real host code over real git repositories, a real run store or the real judged pass; the only
  * stand-ins are the outer model edge (a scripted attorney / checker reply). Each seal has a positive twin, so none holds by refusing everything.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -170,6 +171,7 @@ const snapshot = (): KernelInputSnapshotV1 =>
 async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, report: string) {
   const seen: SpanClaimCheckInput[] = []
   const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,

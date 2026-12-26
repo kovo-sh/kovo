@@ -72,13 +72,13 @@ import {
 import { exactTargetOf, targetNamedBy, type ExactTarget } from './exact-target.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
+import { refutesOnWire, vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import {
   settleWitnessEffect,
   unprovedWireOf,
   type LiveEffectWitness,
   type SealedEffectSource,
-  type ThinWireRefusalReason,
   type ThinWireSettlement,
   type WitnessSettlement,
 } from './thin-wire-effect.ts'
@@ -191,6 +191,12 @@ export type SourceReviewExclusion =
   | 'no_approved_origin'
   | 'unrouted_board_lead'
 
+/** A board post with no decision of its own: another post's case argues its question, or `cover` excluded it. */
+export interface AbsorbedPost {
+  readonly sourceLeadRef: string
+  readonly cover: 'same_question' | SourceReviewExclusion
+}
+
 /** One intake decision. */
 export type ReviewIntake =
   | {
@@ -202,7 +208,12 @@ export type ReviewIntake =
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
       readonly shownDenials: readonly string[]
     }
-  | { readonly kind: 'source_review'; readonly case: SourceOnlyCase }
+  | {
+      readonly kind: 'source_review'
+      readonly case: SourceOnlyCase
+      /** Host bookkeeping, never shown to the reviewer. */
+      readonly absorbed: readonly AbsorbedPost[]
+    }
   | {
       readonly kind: 'refused'
       readonly lead: StoredVerificationLead
@@ -212,6 +223,7 @@ export type ReviewIntake =
       readonly kind: 'excluded'
       readonly sourceLeadRef: string
       readonly reason: SourceReviewExclusion
+      readonly absorbed: readonly AbsorbedPost[]
     }
   | { readonly kind: 'snapshot_unresolved'; readonly lead: StoredVerificationLead }
 
@@ -305,62 +317,8 @@ const argumentWitnessOf = (
     return byWire < 0 || (byWire === 0 && w.denied && !best.denied) ? w : best
   })
 
-/** Kernel reject classes the live wire could never settle: they are reviewed from source whatever the wire shows. */
-function wireCannotSettle(admitClass: LeadAdmitClass): boolean {
-  switch (admitClass) {
-    case 'safety_blocked_destructive':
-    case 'unseedable_custody':
-      return true
-    case 'premise_gap':
-    case 'taxonomy_unclassified':
-    case 'structural_block':
-    case 'control_gap':
-      return false
-    default:
-      return assertNever(admitClass, 'LeadAdmitClass')
-  }
-}
-
 const admitClassOf = ({ admitClass }: StoredVerificationLead): LeadAdmitClass | null =>
   admitClass !== null && isLeadAdmitClass(admitClass) ? admitClass : null
-
-/** Whether a refusal vetoes the lead for every review (else it only says that the wire shows no effect). */
-function vetoesEveryReview(reason: ThinWireRefusalReason): boolean {
-  switch (reason) {
-    case 'probe_unrecorded':
-    case 'anonymous_public_object':
-    case 'db_sensor_confirmed_noop':
-      return true
-    // The effect proves nothing, but the source can still be read (Tier 3 only).
-    case 'intervening_state_pollution':
-    case 'probe_not_served':
-    case 'own_object_disclosed':
-    case 'wire_read_lacks_counterparty_data':
-      return false
-    default:
-      return assertNever(reason, 'ThinWireRefusalReason')
-  }
-}
-
-/**
- * Whether a refusal is a wire fact against the claim itself, so it also answers a board post asking the same question. Any
- * other refusal is a gap of this one attempt and leaves the post open.
- */
-function refutesOnWire(reason: ThinWireRefusalReason): boolean {
-  switch (reason) {
-    case 'anonymous_public_object':
-    case 'db_sensor_confirmed_noop':
-      return true
-    case 'probe_unrecorded':
-    case 'intervening_state_pollution':
-    case 'probe_not_served':
-    case 'own_object_disclosed':
-    case 'wire_read_lacks_counterparty_data':
-      return false
-    default:
-      return assertNever(reason, 'ThinWireRefusalReason')
-  }
-}
 
 /**
  * A sink claim whose probe reached its handler without a `2xx` answer: the wire settles nothing about the sink, so the
@@ -557,11 +515,11 @@ function namesRefutedObject(
 
 type SourceDecision = Extract<ReviewIntake, { kind: 'source_review' | 'excluded' }>
 
-const excluded = (sourceLeadRef: string, reason: SourceReviewExclusion): SourceDecision => ({
-  kind: 'excluded',
-  sourceLeadRef,
-  reason,
-})
+const excluded = (
+  sourceLeadRef: string,
+  reason: SourceReviewExclusion,
+  absorbed: readonly AbsorbedPost[] = [],
+): SourceDecision => ({ kind: 'excluded', sourceLeadRef, reason, absorbed })
 
 /** `a` names exactly the operation `b` does (a source-only review settles no operation its key merely covers). */
 export const isExactlyOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef): boolean =>
@@ -635,6 +593,7 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
       },
       unproved: u.unproved,
     },
+    absorbed: [],
   }
 }
 
@@ -670,8 +629,11 @@ function sourceCasesOfPosts(
   refutedOnWire: readonly RefutedObjectRef[],
   sealedSources: readonly AnsweredQuestionRef[],
 ): readonly SourceDecision[] {
-  const [first] = posts
-  if (typeof subjects === 'string') return [excluded(first.id, subjects)]
+  const [first, ...others] = posts
+  const absorbedBy = (cover: AbsorbedPost['cover'], covered: readonly BoardLeadPost[]) =>
+    covered.map((post): AbsorbedPost => ({ sourceLeadRef: post.id, cover }))
+  if (typeof subjects === 'string')
+    return [excluded(first.id, subjects, absorbedBy(subjects, others))]
   const coverOf = (
     subject: SourceReviewSubject,
     post: BoardLeadPost,
@@ -695,9 +657,13 @@ function sourceCasesOfPosts(
   }
   const casesOf = (classOf: (post: BoardLeadPost) => string): readonly SourceDecision[] => {
     const openOn = posts.map(p => subjects.find(s => coverOf(s, p, classOf(p)) === null))
+    /** The posts open on no origin, each with the cover it has on the first one. */
+    const covered = (from: readonly BoardLeadPost[]): AbsorbedPost[] =>
+      from.flatMap(post => absorbedBy(coverOf(subjects[0], post, classOf(post))!, [post]))
+    const closed = covered(posts.filter((_, i) => openOn[i] === undefined))
     const cases = subjects.flatMap((subject): SourceDecision[] => {
       const open = posts.filter((_, i) => openOn[i] === subject)
-      const [lead] = open
+      const [lead, ...sameQuestion] = open
       if (lead === undefined) return []
       // The posts share one question: the first class any of them names labels the case.
       const named = open.find(p => p.oracle !== null) ?? lead
@@ -717,12 +683,15 @@ function sourceCasesOfPosts(
         unproved: 'No HTTP exchange was recorded for this claim.',
         origin,
       }
-      return [{ kind: 'source_review', case: reviewed }]
+      const absorbed = absorbedBy('same_question', sameQuestion)
+      return [{ kind: 'source_review', case: reviewed, absorbed }]
     })
     // No post is open, so every cover, the first one included, is a reason.
-    return cases.length > 0
-      ? cases
-      : [excluded(first.id, coverOf(subjects[0], first, classOf(first))!)]
+    if (cases.length === 0)
+      return [excluded(first.id, coverOf(subjects[0], first, classOf(first))!, closed.slice(1))]
+    return cases.map((decision, i) =>
+      i === 0 ? { ...decision, absorbed: [...decision.absorbed, ...closed] } : decision,
+    )
   }
   // One group is one contract, so its posts have the same number of classes.
   return reviewClassesOf(first.oracle).flatMap((_, i) =>

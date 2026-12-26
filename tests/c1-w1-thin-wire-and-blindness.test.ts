@@ -9,6 +9,7 @@
  *   GUARD      a write restriction convicts a write only; each decoy basis is a sticky acquittal;
  *   LANES      a 25-lead burst never opens more than `lanes` conversations at once.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -586,6 +587,7 @@ function passOver(
 ) {
   const recorded: string[] = []
   const summary = runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     repo,

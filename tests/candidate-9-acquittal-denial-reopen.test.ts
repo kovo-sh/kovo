@@ -3,6 +3,7 @@
  * sibling denials included. A restriction recorded after the acquittal reopens the case on resume (TP twin); a repeat of
  * a shown denial, or a refusal the case file leaves out, never buys another draw (clean twin).
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -72,6 +73,7 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       ...{ requestBody: null, responseBody: '{}', responseHeaders: {}, forkId: null },
     }))
     const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo,
       leads: [lead],

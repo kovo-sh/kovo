@@ -6,6 +6,7 @@
  *      host draw, while new evidence, a new commit or an operator re-verify earns a fresh review.
  * Store, selector, intake, runner and git intake are the real ones; only the model behind `AttorneyPort` is scripted.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -196,6 +197,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
   ) => {
     const packets: AttorneyBrief[] = []
     const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: { ...repo, intakeHeadSha: opts.sha ?? repo.intakeHeadSha },
       leads: [{ ...lead, ...opts.lead }],
@@ -299,6 +301,7 @@ async function liveRun(t: TestContext) {
     const review = startPostLoopReview(
       session,
       {
+timeline: UNRECORDED_REVIEW,
         leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
         evidence: evidenceOf(session.graph, runId),
       },

@@ -15,6 +15,7 @@
  * operations) and its operator budget unspent. Persona credential files are hard-linked, never copied; model keys are
  * read in place through `KOVO_CREDENTIALS_DIR` (default: the recorded store's own `credentials/`).
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from './lib/scripted-span-claims.mts'
 import {
   brandPhase1AbortSignal,
@@ -510,6 +511,7 @@ export async function runPhase2Replay(
   await startPostLoopReview(
     session,
     {
+timeline: UNRECORDED_REVIEW,
       leadSet: {
         kind: 'reconciled',
         leads: storage

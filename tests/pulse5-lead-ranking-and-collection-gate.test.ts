@@ -9,6 +9,7 @@
  *      read as the outranking same-tenant owner: owner `200` pairs a `collection_read_gate` witness the UNTOUCHED
  *      kernel confirms; an owner `403` pairs nothing and the kernel rejects (0 FP).
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -155,6 +156,7 @@ async function pass(
     [RESTRICTED_ROW.id, RESTRICTED_ROW.snapshot],
   ])
   const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,

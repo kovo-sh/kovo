@@ -4,6 +4,7 @@
  *   - A board lead records no request, so its method alone never refutes a write restriction; a decoded read still does.
  *   - A lead with a lost alternate witness is never argued: a readable veto still refuses it, else it stays unresolved.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -217,6 +218,7 @@ describe('LeadWitnesses', () => {
     const repo = await stageAppRepo(ITEM.app, dir)
     const passOf = async (alternate: KernelInputSnapshotV1 | null) => {
       const summary = await runTier2JudgedPass({
+timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         source: NO_SOURCE_FACTS,
         authority: NO_RUN_AUTHORITY,

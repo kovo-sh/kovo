@@ -5,6 +5,7 @@
  *   - clean twin: a lead a later close retracted, or a Tier 1 finding superseded, takes its reviewed row with it;
  *   - recall: an orphaned row never silences, nor swallows the verdict of, a later review of the same question.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -339,6 +340,7 @@ test('the live review: only a standing row settles its question; a retracted one
   const review = startPostLoopReview(
     session,
     {
+timeline: UNRECORDED_REVIEW,
       leadSet: { kind: 'reconciled', leads: [] },
       evidence: readRunEvidence(session.graph, runId, session.confirmedOperations),
     },

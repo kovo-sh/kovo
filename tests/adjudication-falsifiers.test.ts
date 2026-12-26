@@ -17,6 +17,7 @@
  * invariant MUST hold. No edit is needed when a wave lands, and an invariant that starts to hold without its marker is
  * red until the marker is corrected, so no gate stays dormant.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -370,6 +371,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
   premise(leads.length === 1, 'the served write is admitted')
   const briefs: AttorneyBrief[] = []
   const pass = {
+    timeline: UNRECORDED_REVIEW,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
