@@ -1,0 +1,373 @@
+/** Run timeline page: what the rows and step pages say, keyboard moves, the URL's open rows and live refresh (<5s). */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ts from 'typescript-v6'
+import { watchRunEvents } from '../src/components/run-timeline/feed.ts'
+import {
+  barOf,
+  durationOf,
+  fmtSpan,
+  hasRunningRow,
+  keyAction,
+  parseOpen,
+  serializeOpen,
+  timeAxis,
+  timelineRows,
+  withRowOpen,
+} from '../src/components/run-timeline/model.ts'
+import {
+  buildRunTimeline,
+  buildTimelineStepPage,
+  StepAttempt,
+} from '../src/server/observability/run-timeline-tracer.ts'
+
+// Node strips types but does not compile JSX.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (!url.endsWith('.tsx')) return nextLoad(url, context)
+    const { outputText } = ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), {
+      compilerOptions: {
+        jsx: ts.JsxEmit.ReactJSX,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    })
+    return { format: 'module', source: outputText, shortCircuit: true }
+  },
+})
+const { TimelineTable } = await import('../src/components/run-timeline/timeline-table.tsx')
+const { StepDetailView } = await import('../src/components/run-timeline/step-detail.tsx')
+
+const ORIGIN = 'https://app-a.example'
+const START = 1_000_000
+
+type StepKey = ConstructorParameters<typeof StepAttempt>[2]
+
+/** Records through the real tracer, on a hand-moved clock. */
+function recorder() {
+  const events: { kind: string; detail: Record<string, unknown> }[] = []
+  let now = START
+  const clock = { wallNow: () => now, monotonicNow: () => now }
+  const sink = {
+    event: (_run: string, kind: string, _message: string, detail: Record<string, unknown>) =>
+      void events.push({ kind, detail: structuredClone(detail) }),
+  }
+  const attempt = <S extends StepKey>(step: S) => new StepAttempt(sink, 'run-1', step, clock)
+  const login = (on: StepAttempt<'persona_auth'>, handle: string, ms: number, error?: Error) => {
+    const detail = () => ({
+      kind: 'persona_login' as const,
+      handle,
+      adapter: 'json',
+      signInOrigin: ORIGIN,
+      refreshIntervalSec: null,
+      requests: {
+        kind: 'recorded' as const,
+        requests: [{ method: 'POST', path: '/login', status: error ? 401 : 200, durationMs: ms }],
+      },
+    })
+    const run = () => {
+      now += ms
+      if (error) throw error
+    }
+    const call = { atom: { kind: 'persona_login' as const, handle }, run, scrub: String }
+    try {
+      on.trace({ ...call, succeeded: detail, failed: detail })
+    } catch (thrown) {
+      assert.equal(thrown, error)
+    }
+  }
+  const hang = (on: StepAttempt<'persona_auth'>, handle: string) =>
+    void on.trace({
+      atom: { kind: 'persona_login', handle },
+      run: () => new Promise<void>(() => {}),
+      succeeded: () => assert.fail('never settles'),
+      failed: () => null,
+      scrub: String,
+    })
+  return { events, attempt, login, hang, advance: (ms: number) => void (now += ms) }
+}
+
+const rejected = () =>
+  Object.assign(new Error('The sign-in was rejected.'), { code: 'LOGIN_REJECTED' })
+
+function failedSignIn() {
+  const rec = recorder()
+  const auth = rec.attempt('persona_auth')
+  rec.login(auth, 'user_a', 213)
+  rec.login(auth, 'user_b', 190, rejected())
+  return rec.events
+}
+
+const phasesOf = (events: Parameters<typeof buildRunTimeline>[0], executing = false) =>
+  buildRunTimeline(events, executing).phases
+const ALL = new Set(['turn0', 'persona_auth', 'code_graph', 'root_brief'])
+const says = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =>
+  timelineRows(phases, open).map(row => `${row.level} ${row.name}: ${row.status.label}`)
+
+const ignore = () => {}
+const table = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =>
+  renderToStaticMarkup(
+    createElement(TimelineTable, {
+      timeline: { phases },
+      open,
+      now: START,
+      activeId: null,
+      stepHref: stepId => `/step/${stepId}`,
+      onActivate: ignore,
+      onOpenChange: ignore,
+      onOpenStep: ignore,
+    }),
+  )
+
+function stepPage(events: Parameters<typeof buildRunTimeline>[0], name: string, executing = false) {
+  const row = timelineRows(phasesOf(events, executing), ALL).find(r => r.name === name)
+  assert.ok(row?.action.kind === 'open_step', `no step row named ${name}`)
+  const page = buildTimelineStepPage(events, executing, row.action.stepId)
+  assert.ok(page)
+  return renderToStaticMarkup(
+    createElement(StepDetailView, { page, now: START, renderFile: () => null }),
+  )
+}
+
+test('the first view is three collapsed rows, and phases that do not exist yet claim nothing', () => {
+  const phases = phasesOf(failedSignIn())
+  assert.deepEqual(says(phases, parseOpen(undefined)), [
+    '1 Turn-0: has failure',
+    '1 Continuous loop: not built',
+    '1 Post-loop review: not built',
+  ])
+  const html = table(phases, parseOpen(undefined))
+  assert.equal(html.match(/data-row=/g)?.length, 3)
+  assert.equal(html.match(/aria-expanded="false"/g)?.length, 1)
+  assert.equal(html.includes('aria-expanded="true"'), false)
+  assert.equal(html.match(/data-bar=/g)?.length, 1, 'only Turn-0 has a time')
+})
+
+test('open rows show every sign-in, its failure, and the steps the run never reached', () => {
+  const phases = phasesOf(failedSignIn())
+  assert.deepEqual(says(phases, ALL).slice(0, 5), [
+    '1 Turn-0: has failure',
+    '2 Run persona auth preflight: has failure',
+    '3 user_a login: ok',
+    '3 user_b login: failed',
+    '2 Provision workspaces and shared plane: not reached: a sign-in failed',
+  ])
+  const html = table(phases, ALL)
+  assert.ok(html.includes('213 ms') && html.includes('190 ms') && html.includes('403 ms'))
+})
+
+test('bars share one axis that opening a row does not change', () => {
+  const phases = phasesOf(failedSignIn())
+  const axis = timeAxis(phases, START)
+  assert.deepEqual(axis, { from: START, to: START + 403 })
+  const [turn0, , first, second] = timelineRows(phases, ALL).map(row => {
+    assert.ok(row.time.kind === 'recorded' || row.level < 3)
+    return row.time.kind === 'recorded' ? barOf(row.time, axis!, START) : null
+  })
+  assert.deepEqual(turn0, { left: 0, width: 100 })
+  assert.equal(first?.left, 0)
+  assert.equal(second?.left, first?.width)
+  assert.equal(Math.round(second!.left + second!.width), 100)
+})
+
+test('arrow keys walk and fold the tree; Enter opens a step', () => {
+  const phases = phasesOf(failedSignIn())
+  let open: ReadonlySet<string> = parseOpen(undefined)
+  let active = 'turn0'
+  let opened: string | null = null
+  const press = (key: string) => {
+    const action = keyAction(timelineRows(phases, open), active, key)
+    if (action?.kind === 'focus') active = action.id
+    else if (action?.kind === 'set_open') open = withRowOpen(open, action.id, action.open)
+    else if (action?.kind === 'open_step') opened = action.stepId
+    return action?.kind ?? null
+  }
+  assert.equal(press('ArrowUp'), null)
+  assert.equal(press('ArrowRight'), 'set_open')
+  assert.equal(press('ArrowRight'), 'focus')
+  assert.equal(active, 'persona_auth')
+  assert.equal(press('Enter'), 'set_open')
+  press('ArrowDown')
+  press('ArrowDown')
+  assert.equal(press('Enter'), 'open_step')
+  assert.equal(opened, active)
+  press('ArrowLeft')
+  assert.equal(active, 'persona_auth')
+  press('ArrowLeft')
+  assert.deepEqual([...open], ['turn0'])
+  press('End')
+  assert.equal(active, 'post_loop_review')
+  assert.equal(press('ArrowRight'), null, 'a phase that is not built has nothing to open')
+  assert.equal(press('ArrowDown'), null)
+  assert.equal(press('a'), null)
+})
+
+test('open rows survive a round trip through the URL', () => {
+  const open = withRowOpen(withRowOpen(parseOpen(undefined), 'turn0', true), 'persona_auth', true)
+  const value = serializeOpen(open)
+  assert.equal(value, 'persona_auth.turn0')
+  assert.deepEqual(parseOpen(value), new Set(['turn0', 'persona_auth']))
+  const closed = withRowOpen(withRowOpen(open, 'turn0', false), 'persona_auth', false)
+  assert.equal(serializeOpen(closed), undefined)
+  // A phase closed over an open step stays closed, and reopening it shows the step still open.
+  const phases = phasesOf(failedSignIn())
+  assert.equal(timelineRows(phases, parseOpen('persona_auth')).length, 3)
+})
+
+test('a failed sign-in page shows the request, its status and the error', () => {
+  const html = stepPage(failedSignIn(), 'user_b login')
+  for (const text of ['/login', 'POST', '401', ORIGIN, 'LOGIN_REJECTED', 'was rejected'])
+    assert.ok(html.includes(text), text)
+  assert.equal(stepPage(failedSignIn(), 'user_a login').includes('role="alert"'), false)
+})
+
+test('a failed code graph marks its parents while later steps still show', () => {
+  const rec = recorder()
+  const boom = new Error('The parser stopped.')
+  const graph = rec.attempt('code_graph')
+  assert.throws(() =>
+    graph.trace({
+      atom: { kind: 'repo_files_parsed' },
+      run: () => {
+        throw boom
+      },
+      succeeded: () => assert.fail('it threw'),
+      failed: () => null,
+      scrub: String,
+    }),
+  )
+  const brief = '# Brief\n<app-a> & every line of it'
+  rec.attempt('root_brief').trace({
+    atom: { kind: 'brief_rendered' },
+    run: () => brief,
+    succeeded: text => ({ kind: 'brief_rendered', text }),
+    failed: () => null,
+    scrub: String,
+  })
+  const rows = says(phasesOf(rec.events), ALL)
+  assert.ok(rows.includes('1 Turn-0: has failure'))
+  assert.ok(rows.includes('2 Build the tree-sitter code graph: has failure'))
+  assert.ok(rows.includes('3 render the brief: ok'))
+  assert.ok(stepPage(rec.events, 'parse the repository files').includes('The parser stopped.'))
+  const page = stepPage(rec.events, 'render the brief')
+  assert.ok(page.includes('# Brief\n&lt;app-a&gt; &amp; every line of it'), 'the full text, escaped')
+})
+
+test('an older run says so and shows no time, bar or success', () => {
+  const phases = phasesOf([])
+  assert.equal(timeAxis(phases, START), null)
+  const rows = timelineRows(phases, ALL)
+  assert.equal(rows.length, 8)
+  for (const row of rows.slice(0, 6)) {
+    assert.equal(row.status.label, 'not recorded for this run')
+    assert.equal(durationOf(row.time, START), null)
+  }
+  const html = table(phases, ALL)
+  assert.equal(html.includes('data-bar='), false)
+  assert.equal(html.includes('>ok<'), false)
+})
+
+test('an unfinished step runs while the run does, then reads "did not finish" without a duration', () => {
+  const rec = recorder()
+  const auth = rec.attempt('persona_auth')
+  rec.login(auth, 'user_a', 100)
+  rec.hang(auth, 'user_b')
+  const later = START + 5_100
+
+  const live = phasesOf(rec.events, true)
+  assert.equal(hasRunningRow(live), true)
+  assert.ok(says(live, ALL).includes('3 user_b login: running'))
+  assert.deepEqual(timeAxis(live, later), { from: START, to: later })
+  const liveRow = timelineRows(live, ALL).find(row => row.name === 'user_b login')!
+  assert.equal(durationOf(liveRow.time, later), 5_000)
+
+  const stopped = phasesOf(rec.events)
+  assert.equal(hasRunningRow(stopped), false)
+  const row = timelineRows(stopped, ALL).find(r => r.name === 'user_b login')!
+  assert.deepEqual(row.status, { tone: 'failed', label: 'did not finish' })
+  assert.equal(durationOf(row.time, later), null)
+  assert.equal(durationOf(timelineRows(stopped, ALL)[0]!.time, later), null)
+  assert.deepEqual(timeAxis(stopped, later), { from: START, to: START + 100 })
+  assert.ok(stepPage(rec.events, 'user_b login').includes('did not finish'))
+})
+
+test('a resumed run numbers its attempts', () => {
+  const rec = recorder()
+  rec.login(rec.attempt('persona_auth'), 'user_a', 10, rejected())
+  rec.advance(50)
+  rec.login(rec.attempt('persona_auth'), 'user_a', 10)
+  const rows = says(phasesOf(rec.events), ALL)
+  assert.ok(rows.includes('3 user_a login (attempt 1): failed'))
+  assert.ok(rows.includes('3 user_a login (attempt 2): ok'))
+})
+
+test('new run events trigger a refresh, and a dropped stream resumes after the last one seen', () => {
+  type Stream = ReturnType<Parameters<typeof watchRunEvents>[0]['openStream']>
+  const urls: string[] = []
+  const streams: (Stream & { readyState: number })[] = []
+  const timers: (() => void)[] = []
+  let refreshes = 0
+  let closed = 0
+  const watch = watchRunEvents({
+    runId: 'run-1',
+    since: 7,
+    openStream: url => {
+      urls.push(url)
+      const stream = {
+        readyState: 1,
+        close: () => void (closed += 1),
+        onopen: null,
+        onerror: null,
+        onmessage: null,
+      }
+      streams.push(stream)
+      return stream
+    },
+    timers: {
+      setTimeout: fn => {
+        timers.push(fn)
+        return setTimeout(ignore, 0)
+      },
+      clearTimeout,
+    },
+    onRecorded: () => void (refreshes += 1),
+  })
+  const deliver = (id: number) =>
+    streams.at(-1)!.onmessage!.call(
+      null as unknown as EventSource,
+      new MessageEvent('message', { lastEventId: String(id) }),
+    )
+  const drop = () => streams.at(-1)!.onerror!.call(null as unknown as EventSource, new Event('error'))
+  deliver(7)
+  assert.equal(refreshes, 0, 'already covered by the loaded page')
+  deliver(8)
+  deliver(8)
+  assert.equal(refreshes, 1)
+  drop()
+  assert.equal(timers.length, 0, 'the browser is still retrying')
+  streams.at(-1)!.readyState = 2
+  drop()
+  timers.shift()!()
+  assert.deepEqual(urls, ['/api/runs/run-1/events?since=7', '/api/runs/run-1/events?since=8'])
+  deliver(9)
+  assert.equal(refreshes, 2)
+  watch.dispose()
+  assert.equal(closed, 1)
+})
+
+test('durations read naturally at every size', () => {
+  assert.deepEqual([0, 212.6, 999.7, 4_900, 59_960, 125_000, 7_260_000].map(fmtSpan), [
+    '0 ms',
+    '213 ms',
+    '1.0 s',
+    '4.9 s',
+    '1 min 0 s',
+    '2 min 5 s',
+    '2 h 1 min',
+  ])
+})
