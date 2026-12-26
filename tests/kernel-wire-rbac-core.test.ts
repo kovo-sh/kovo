@@ -19,6 +19,13 @@ import {
   isClassifiedRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { sealedAuthorityTaintOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { WIRE_ONLY } from './helpers/review-offer.ts'
 import type { AttestedExchangeRef, ForkId, S0EpochId } from '../src/shared/brands.ts'
 
 interface Hop {
@@ -374,4 +381,61 @@ test('no wire RBAC reject code reads as a refutation', () => {
     assert.ok(isClassifiedRejectCode(expected), expected)
     assert.equal(isKernelRefutation(expected), false, expected)
   }
+})
+
+/** A sealed attempt whose probe was served the victim's canary, rejected by the kernel with `code`. */
+const rejectedWith = (code: string): KernelInputSnapshotV1 => {
+  const fact = (id: string, who: string, method: string, path: string, json: unknown): KisFact => ({
+    exchangeId: id,
+    seq: null,
+    origin: 'https://app-a.example.test',
+    method,
+    path,
+    requestHeaders: {},
+    status: 200,
+    actorPersona: who,
+    actorTenant: `t-${who}`,
+    actorRole: null,
+    isAnonymous: false,
+    responseBody: JSON.stringify(json),
+    responseJson: json,
+  })
+  return {
+    schemaVersion: 1,
+    oracle: 'tenancy_canary',
+    opId: null,
+    outcome: 'rejected',
+    reasonCode: code,
+    failedStage: null,
+    facts: [
+      fact('a', 'victim', 'POST', '/api/docs', { id: 7 }),
+      fact('p', 'attacker', 'GET', '/api/docs/7', { id: 7, title: MARKER }),
+    ],
+    personas: [],
+    claims: { probe: 'p', anchor: 'a', anonControls: [], controls: [], transcript: null },
+    canaries: [
+      {
+        value: MARKER,
+        purpose: 'victim_seed',
+        ownerPersona: 'victim',
+        ownerTenant: 't-victim',
+        mintedInExchangeId: null,
+        mintedSeq: null,
+      },
+    ],
+    policyPremise: null,
+    verdict: { confirmed: false, reasonCode: code, rejectedBy: code, reason: 'kernel rejected' },
+  }
+}
+
+test('Tier 2 FP: an intervening hop abstains its own round, never the whole run', () => {
+  const polluted = rejectedWith('wire_rbac_intervening_hop')
+  const settled = thinWireEffectOf(polluted, WIRE_ONLY)
+  assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
+  assert.equal(sealedAuthorityTaintOf(polluted), null)
+})
+
+test('Tier 2 TP twin: a round refused for its framing or an unproven control stays live', () => {
+  for (const code of ['wire_rbac_framing_delta_absent', 'wire_rbac_refusal_not_reconfirmed'])
+    assert.equal(thinWireEffectOf(rejectedWith(code), WIRE_ONLY).kind, 'live_effect', code)
 })
