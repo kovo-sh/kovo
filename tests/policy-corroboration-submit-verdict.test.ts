@@ -4,14 +4,20 @@
  * the same crisp pillar (b) standard (production code only, deny-or-filter siblings, active runtime grants matching
  * this exchange, consistent read-open / write-restricted split). `platformGlobalAuthority` is a required structured fact:
  * an unknown value and the self-contradicting `EXPLICIT_RESTRICTION_VIOLATED` + `checked_and_held` pair reject the call.
+ * The case file and the Tier 3 mint stay oracle-agnostic: their code names no oracle, vulnerability class or HTTP method
+ * and branches on nothing finer than the coarse `FactScope`.
  */
 import type { MalformedReplyReason } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
+import { METHODS } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript-v6'
 import { bothRoles, offerOf } from './helpers/review-offer.ts'
+import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
+import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
@@ -21,6 +27,7 @@ import {
   type StructuredFactRejection,
 } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
 
 const OFFERED: LabelPermutation = [
   'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
@@ -252,4 +259,101 @@ test('R4: neither verdict-standard text quotes an identifier or member expressio
       `${name} quotes fixture-app identifiers`,
     )
   }
+})
+
+const snakeOf = (name: string): string =>
+  name
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+
+/** Every `FactScope` value (`FactScope` is the taxonomy's `reviewScope`): the one class distinction Tier 3 may read. */
+const FACT_SCOPES: ReadonlySet<string> = new Set(VULN_TAXONOMY.map(entry => entry.reviewScope))
+
+/** Every oracle and vulnerability-class name the live registries know, minus the coarse scopes. */
+const ORACLE_CLASS_NAMES: ReadonlySet<string> = new Set(
+  [
+    ...ORACLE_SPEC_REGISTRY.flatMap(spec =>
+      spec.kind === 'route'
+        ? [spec.canonicalName, ...spec.aliases, spec.sealedAs, spec.kernelVulnClass]
+        : [spec.canonicalName],
+    ),
+    ...DEFAULT_ORACLE_SPEC_REGISTRY.list().map(spec => spec.id),
+    ...VULN_TAXONOMY.flatMap(entry => [entry.id, ...entry.aliases]),
+  ]
+    .map(snakeOf)
+    .filter(name => !FACT_SCOPES.has(name)),
+)
+const HTTP_METHODS: ReadonlySet<string> = new Set(METHODS)
+
+/**
+ * Oracle, class and HTTP-method names in the code of `source` (comments are not code). An identifier or a whole literal
+ * matches in any casing; inside longer text only a snake_case name does, so prompt prose ("cross-tenant") stays legal.
+ */
+function oracleSpecificNamesIn(source: string): string[] {
+  const found: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) {
+      if (ORACLE_CLASS_NAMES.has(snakeOf(node.text))) found.push(node.text)
+    } else if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddleOrTemplateTail(node) ||
+      ts.isRegularExpressionLiteral(node)
+    ) {
+      const { text } = node
+      if (ORACLE_CLASS_NAMES.has(snakeOf(text)) || HTTP_METHODS.has(text)) found.push(text)
+      else
+        for (const [token] of text.matchAll(/[a-z0-9]+(?:_[a-z0-9]+)+/g))
+          if (ORACLE_CLASS_NAMES.has(token)) found.push(token)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile('tier3.ts', source, ts.ScriptTarget.Latest, true))
+  return found
+}
+
+const TIER3_SOURCES = ['case-file.ts', 'tier3-verdict-mint.ts'].map(name => ({
+  name,
+  source: readFileSync(
+    new URL(`../src/server/verify/policy-corroboration/${name}`, import.meta.url),
+    'utf8',
+  ),
+}))
+
+test('Tier 3 stays oracle-agnostic: the case file and the mint name no oracle, class or HTTP method', () => {
+  assert.deepEqual([...FACT_SCOPES].sort(), ['access_control', 'not_access_control'])
+  for (const { name, source } of TIER3_SOURCES)
+    assert.deepEqual(
+      oracleSpecificNamesIn(source),
+      [],
+      `${name} must branch on FactScope only: fix the shared standard, never one oracle, class or method`,
+    )
+})
+
+test('the oracle-agnostic guard catches an injected per-oracle branch and accepts a FactScope branch', () => {
+  const branches: readonly (readonly [string, readonly string[]])[] = [
+    [`switch (scope) { case 'access_control': break; case 'not_access_control': break }`, []],
+    [`if (scope === 'access_control') review()`, []],
+    [`// cross_tenant_read is only named in this comment\nreview('another cross-tenant record')`, []],
+    [`switch (oracle) { case 'cross_tenant_read': break }`, ['cross_tenant_read']],
+    [`if (method === 'DELETE' && oracle === 'bfla') review()`, ['DELETE', 'bfla']],
+    [`if (vulnClass === 'path-traversal') review()`, ['path-traversal']],
+    [`const extra = { ssrf: 1, massAssignment: 2 }`, ['ssrf', 'massAssignment']],
+    ['const rule = `${head} For cross_tenant_write, also check the owner.`', ['cross_tenant_write']],
+    [`if (/^intra_tenant_rbac/.test(oracle)) review()`, ['intra_tenant_rbac']],
+  ]
+  for (const { name, source } of TIER3_SOURCES)
+    for (const [branch, expected] of branches)
+      assert.deepEqual(
+        oracleSpecificNamesIn(`${source}\n${branch}`),
+        expected,
+        `${name} + ${branch}`,
+      )
+  // The name set is the registries', so every registered oracle is caught without a list to maintain here.
+  for (const { canonicalName } of ORACLE_SPEC_REGISTRY)
+    assert.deepEqual(oracleSpecificNamesIn(`if (oracle === '${canonicalName}') review()`), [
+      canonicalName,
+    ])
 })
