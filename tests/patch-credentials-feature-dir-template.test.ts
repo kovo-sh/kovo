@@ -46,7 +46,8 @@ function withRepo(run: (repo: string, work: string) => void): void {
   const work = join(root, 'work')
   try {
     mkdirSync(join(repo, DIR), { recursive: true })
-    for (const name of [...FIRST_PARTY, ...CREDENTIAL_DATA]) writeFileSync(join(repo, DIR, name), name)
+    for (const name of [...FIRST_PARTY, ...CREDENTIAL_DATA])
+      writeFileSync(join(repo, DIR, name), name)
     copyRepoTreeWithoutSymlinks(repo, work, { excludeSensitive: true })
     run(repo, work)
   } finally {
