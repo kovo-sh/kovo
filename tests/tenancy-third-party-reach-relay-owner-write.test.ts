@@ -23,15 +23,21 @@ import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 
 const PIN = 'r305-relay-owner-write-ce30f7346e6d-fp'
 const TEAM = 'team_Hn5Vx2Kq8R'
+const SLUG = 'greenfield-ops'
+const SLUG_PIN = 'r305-review-relay-slug-member-name-10c87e2c54-fp'
 const OTHER = 'team_Zz9Other4Wm'
 const FORKS: Readonly<Record<string, string>> = { catalog: 'fork-a', lookup: 'fork-c' }
 type Exchange = PinnedCorpusCase['exchanges'][number]
 type Patches = Readonly<Record<string, (e: Exchange) => Partial<Exchange>>>
 
 /** The pin with fork stamps (capsules record none) and each named exchange patched. */
-const input = (patches: Patches = {}, drop: readonly string[] = []): TenancyCanaryInput =>
+const input = (
+  patches: Patches = {},
+  drop: readonly string[] = [],
+  pin = PIN,
+): TenancyCanaryInput =>
   mapTenancyExchanges(
-    corpusTenancyInput(variantOf(pinnedCase(PIN), drop, e => ({ ...e, ...patches[e.id]?.(e) }))),
+    corpusTenancyInput(variantOf(pinnedCase(pin), drop, e => ({ ...e, ...patches[e.id]?.(e) }))),
     (x): TenancyCanaryExchange & HostUniverseStamp => ({
       ...x,
       stateUniverse: { kind: 'fork', forkId: FORKS[x.exchangeId ?? ''] ?? 'fork-b' },
@@ -79,6 +85,44 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
   it('FP: a reference only the owner create RESPONSE shows vetoes', () => {
     const shown = answers({ assignee: TEAM })
     vetoes({ setup: e => ({ ...addressedTo(null)(e), ...shown(e) }), prb: shown })
+  })
+  it('FP (review): a letters-only slug the relay shows only as a member name vetoes', () => {
+    const lookup = shows({ teams: { [SLUG]: 'member' } }),
+      shown = answers({ team: SLUG })
+    vetoes({ lookup, setup: addressedTo(SLUG) })
+    vetoes({ lookup, setup: e => ({ ...addressedTo(null)(e), ...shown(e) }), prb: shown })
+    const keyed = answers({ teams: { [SLUG]: 'viewer' } })
+    vetoes({
+      lookup: shows({ note: `see ${SLUG}` }),
+      setup: e => ({ ...addressedTo(null)(e), ...keyed(e) }),
+      prb: keyed,
+    })
+  })
+  it('FP (review): an owner write addressed through its Host header vetoes', () => {
+    vetoes({
+      setup: e => ({
+        ...addressedTo(null)(e),
+        requestHeaders: { ...e.requestHeaders, host: `${TEAM}.app.test` },
+      }),
+    })
+  })
+  it('FP (review): the member-name pin rejects with its signed signature and with fork stamps', () => {
+    const v = pinnedVerdict(pinnedCase(SLUG_PIN))
+    assert.equal(v.confirmed, false)
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(SLUG_PIN).signature)
+    const stamped = evaluateTenancyCanary(input({}, [], SLUG_PIN))
+    assert.equal(stamped.confirmed, false)
+    assert.equal(stamped.rejectedBy, 'intervening_share_or_grant')
+  })
+  it('TP (review): schema member names both sides show, or the collection name, confirm', () => {
+    const lookup = shows({ description: 'x', documents: [], createdAt: 'n' })
+    confirms({ lookup, setup: addressedTo(null), prb: answers({ description: 'n' }) })
+    confirms({
+      lookup,
+      setup: e => ({
+        requestJson: { ...(addressedTo(null)(e).requestJson as object), description: 'n' },
+      }),
+    })
   })
   it('TP: a record addressed to another team, or to nobody, confirms', () => {
     confirms({ setup: addressedTo(OTHER) })
