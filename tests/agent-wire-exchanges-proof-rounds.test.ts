@@ -65,7 +65,11 @@ test('an explore round counts even when its HAR could not be written', async t =
   const { host, counters, served, reported } = await cleanTwin(t)
   const out = await host.runExploreScript({
     script: `await kovo.users.outsider.fetch('/api/notes/n1')`,
-    archive: { scratchDir: dir, shared: { dir: join(dir, 'shared'), containerDir: '/kovo-shared' }, runTag: 'r1' },
+    archive: {
+      scratchDir: dir,
+      shared: { dir: join(dir, 'shared'), containerDir: '/kovo-shared' },
+      runTag: 'r1',
+    },
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))
   assert.equal(counters.get('coding_prove.round_har.write_failed'), 1)
