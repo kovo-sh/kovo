@@ -232,7 +232,11 @@ async function ssoRoundAfter(outcome: WitnessDrain) {
     wireLog: () => ({ kind: 'lossless', exchanges: [] }),
     exchanges: () => [],
     popupWitnesses: () => [],
-    witness: { requests: () => [], messageLog: () => ({ kind: 'complete', messages: [] }), omitted: () => 0 },
+    witness: {
+      requests: () => [],
+      messageLog: () => ({ kind: 'complete', messages: [] }),
+      omitted: () => 0,
+    },
   } as unknown as CrossSiteOriginPageSession
   recordCrossSitePage(state, { ...base, session })
   const { core, counters } = countedCore()
