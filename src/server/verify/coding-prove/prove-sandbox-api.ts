@@ -292,6 +292,8 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
 /** The host's opaque mint-handle grammar (`prove-handle-subst.ts`), anchored at one index. */
 const MINT_HANDLE_PREFIX = '__KOVO_MINT_'
 const MINT_HANDLE_AT_RE = /__KOVO_MINT_[a-f0-9]{16,}__/y
+/** The token a refusal quotes: up to its closing `__`, else the run up to whitespace or a string delimiter. */
+const FORGED_TOKEN_AT_RE = /__KOVO_MINT_(?:[^\s"'`\\]*?__|[^\s"'`\\]*)/y
 /** The slug-shaped canary a script that needs a short / path-safe value mints instead of editing a handle. */
 const SLUG_MINT_KIND: SdkMintKind = 'victimCanary'
 const SLUG_MINT_FORMAT: ProveCanaryFormat = 'slug'
@@ -308,8 +310,11 @@ export function assertNoForgedMintHandle(text: string, field: string): void {
   for (let at = text.indexOf(p); at !== -1; at = text.indexOf(p, at + p.length)) {
     MINT_HANDLE_AT_RE.lastIndex = at
     if (!MINT_HANDLE_AT_RE.test(text)) {
+      FORGED_TOKEN_AT_RE.lastIndex = at
+      const forged = FORGED_TOKEN_AT_RE.exec(text)?.[0] ?? p
       throw new ProveSandboxApiMisuseError(
-        `${field} carries a ${p}... token kovo.mint never returned (an unminted placeholder or an edited handle)`,
+        `${field} carries ${JSON.stringify(forged)}, a ${p}... token kovo.mint never returned (an unminted ` +
+          `placeholder or an edited handle; a real handle matches ${p}<16+ hex>__)`,
         FORGED_HANDLE_USAGE,
       )
     }
