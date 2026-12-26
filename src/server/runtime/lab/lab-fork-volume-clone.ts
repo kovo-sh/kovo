@@ -19,9 +19,12 @@
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
  *   - A SQLite `S_0` clone (`sqlite_fork` {@link LabVolumeCloneContent}) installs `S_0` in the same helper that copies,
  *     and outlives its own live file's journals ({@link rebasedSqliteSidecarPaths}): `cp` then copies everything else and
- *     exits 1 naming each one that vanished ({@link onlyTolerableVanished}). Any other vanished file, any other complaint
- *     or any other exit status fails the clone. The app unlinks its journals as it
+ *     exits 1 naming each one that vanished ({@link onlyTolerableVanished}). The app unlinks its journals as it
  *     commits, and the helper drops them anyway. A server engine's or a patch-swap's `whole` clone tolerates no journal.
+ *   - Runs attached to one stack share its live volume, and each run's freeze writes its `S_0` snapshot there and removes
+ *     it again. Every clone outlives a snapshot that vanished ({@link isLabUniverseScratchFile}): it is never app data,
+ *     and a clone that lost its OWN snapshot is still refused, by the install. Any other vanished file, any other
+ *     complaint or any other exit status fails the clone.
  *   - One helper fills one volume: only mounting it at the data dir of its own image (or at `/tmp`) seeds an empty volume
  *     writable for a non-root user. Several volumes are filled by helpers side by side ({@link settleForkSteps}).
  *   - Every copy shares blocks where the volume's filesystem can (`cp --reflink=auto`, {@link CLONE_SCRIPT}).
@@ -39,6 +42,7 @@ import { EngineArgvExitError } from './container-engine-runner.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
+import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -112,7 +116,7 @@ export async function createLabVolumeClone(
  * Copies `fromVolume` into the clone `into` (`cp -a` in an unprivileged `--network none` `--read-only` helper on
  * `imageName`, run as `into.user`, the source mounted read-only) and leaves `content` there. Mounting the fresh clone at
  * the primary's data dir seeds the image's ownership first. Never removes the clone: the caller owns its cleanup. A
- * source file that vanishes mid-copy fails it, unless it is a journal `content` drops anyway.
+ * source file that vanishes mid-copy fails it, unless it is a Kovo `S_0` snapshot or a journal `content` drops anyway.
  */
 export async function copyIntoLabVolumeClone(
   docker: DockerRunner,
@@ -195,8 +199,9 @@ const CP_SOURCE_GONE =
   /^cp: (?:cannot|can't) (?:stat|open) '([^']+)'(?: for reading)?: No such file or directory\r?$/
 
 /**
- * Whether a failed copy is whole but for the caller's exact `tolerable` paths, unlinked between `cp`'s directory read
- * and its stat / open of them: `cp` ran to its end, and every line it printed is an ENOENT on such a file. `cp -a <source>/.` names an entry `<source>/./<entry>`, hence the normalize.
+ * Whether a failed copy is whole but for Kovo's own `S_0` snapshots and the caller's exact `tolerable` paths, unlinked
+ * between `cp`'s directory read and its stat / open of them: `cp` ran to its end, and every line it printed is an ENOENT
+ * on such a file. `cp -a <source>/.` names an entry `<source>/./<entry>`, hence the normalize.
  */
 function onlyTolerableVanished(err: unknown, tolerable: readonly string[]): boolean {
   if (!(err instanceof EngineArgvExitError) || err.exitCode !== CP_PARTIAL_EXIT_CODE) return false
@@ -205,7 +210,7 @@ function onlyTolerableVanished(err: unknown, tolerable: readonly string[]): bool
     return (
       path !== undefined &&
       path.startsWith(`${LAB_VOLUME_CLONE_SOURCE}/`) &&
-      tolerable.includes(posix.normalize(path))
+      (isLabUniverseScratchFile(path) || tolerable.includes(posix.normalize(path)))
     )
   })
 }

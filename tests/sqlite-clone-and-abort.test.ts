@@ -140,7 +140,7 @@ function bench(t: TestContext): Bench {
 const JOURNAL = 'app.sqlite-wal'
 
 describe('volume clone vs. a live SQLite app', () => {
-  it('a vanished journal of the live file is fine; any other file fails the clone, a host-minted one too', async t => {
+  it('a vanished journal of the live file or S_0 snapshot of another run is fine; any other file fails the clone', async t => {
     const clones = (names: readonly string[]) => {
       const b = bench(t)
       for (const name of names) writeFileSync(join(b.live, name), 'x')
@@ -148,9 +148,17 @@ describe('volume clone vs. a live SQLite app', () => {
         for (const name of names) rmSync(join(b.live, name))
       })
     }
-    await clones([JOURNAL])
     const minted = `kovo-s0-${'0f'.repeat(8)}.sqlite`
-    for (const names of [['app.key'], ['app.key', JOURNAL], ['notes.sqlite-wal'], [minted]])
+    for (const names of [[JOURNAL], [minted], [`${minted}-journal`, minted, JOURNAL]])
+      await clones(names)
+    const nearMiss = 'kovo-s0-notes.sqlite'
+    for (const names of [
+      ['app.key'],
+      ['app.key', JOURNAL],
+      ['app.key', minted],
+      ['notes.sqlite-wal'],
+      [nearMiss],
+    ])
       await assert.rejects(
         clones(names),
         (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(names[0]!),
