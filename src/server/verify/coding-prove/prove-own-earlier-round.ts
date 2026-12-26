@@ -7,16 +7,21 @@
  *  - a hop with no re-run here, or whose re-run this round's script sent only after its probe (the earlier one came before);
  *  - a hop that names, or was answered with, a value this round sends and never got for itself: state stays with the row it
  *    was written on, a value travels, whole or composed into a longer one. A request the host cannot read (a credential
- *    the script set itself) may carry any, so a round that sent one sets nothing aside.
+ *    the script set itself, a lossy body) may carry any, so a round that sent one sets nothing aside. A whole body of no
+ *    modeled envelope (a file upload) is read as text: each word of it counts as a value.
+ * A multipart boundary is framing, drawn per send, so two bodies are compared part by part.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
+import { headerCI, isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import { sealedBodyText } from '../../kernel/support/body-presence.ts'
 import { canaryByteView, carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { carriesToken, isDecimalIntKey } from '../../kernel/support/carries-token.ts'
-import { answered, newTokenForms, sentBy, type Fact } from './prove-fork-native-run.ts'
+import { strictMultipartEnvelope } from '../../kernel/support/object-address-planes.ts'
+import { multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
+import { answered, newTokenForms, sentBy, type Fact, type Sent } from './prove-fork-native-run.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -38,6 +43,9 @@ export const earlierRoundOf = ({
   exchanges: [...exchanges],
   mints: [...mints.values()].map(({ kind, plaintext }) => ({ kind, plaintext })),
 })
+
+/** A hop the host sent itself: a control or a peer run, which it sends again in every round. */
+const isHostHop = (ex: RecordedProveExchange): boolean => scriptFrameOf(ex).kind === 'unstamped'
 
 /** The earlier round's own values, each with the one this round holds in its place. */
 type Renames = Map<string, string>
@@ -62,8 +70,18 @@ function renamed(text: string, renames: Renames): string {
   return out
 }
 
+/** What a request says, its multipart framing aside: the texts of its body and its `boundary` (`null`: not framed). */
+function framing(f: Fact): { readonly boundary: string | null; readonly texts: readonly string[] } {
+  const body = f.rawRequestBody ?? ''
+  const boundary = multipartBoundaryOf(headerCI(f.requestHeaders, 'content-type'), undefined)
+  const env = boundary === null ? null : strictMultipartEnvelope(boundary, body)
+  if (env === null) return { boundary: null, texts: [body] }
+  const parts = env.parts.flatMap(p => [p.rawHeaders, p.rawBody])
+  return { boundary, texts: [env.preamble, ...parts, env.epilogue] }
+}
+
 /** The request headers that shape an answer: a cookie by its names, a credential by its presence, the rest whole. */
-function shapingHeaders(f: Fact, renames: Renames): string {
+function shapingHeaders(f: Fact, boundary: string | null, renames: Renames): string {
   const credentials = new Set([
     ...CREDENTIAL_HEADERS,
     ...(f.wireCredentialProvenance?.vaultHeaderNames ?? []),
@@ -81,27 +99,31 @@ function shapingHeaders(f: Fact, renames: Renames): string {
             .sort(),
         ],
       ]
-    return [[lower, credentials.has(lower) ? '' : renamed(value, renames)]]
+    const said = lower === 'content-type' && boundary !== null ? value.replace(boundary, '') : value
+    return [[lower, credentials.has(lower) ? '' : renamed(said, renames)]]
   })
   return JSON.stringify(rows.sort())
 }
 
 /** Whether `now` is `was` sent again by the same sender, and answered with the same status. */
-const isRerun = (was: Fact, now: Fact, renames: Renames): boolean =>
-  was.actor === now.actor &&
-  was.origin === now.origin &&
-  was.method === now.method &&
-  was.status !== null &&
-  was.status === now.status &&
-  renamed(was.pathAndQuery, renames) === now.pathAndQuery &&
-  renamed(was.rawRequestBody ?? '', renames) === (now.rawRequestBody ?? '') &&
-  shapingHeaders(was, renames) === shapingHeaders(now, new Map())
-
-/** An answer's JSON when it has one lossless reading (`undefined`: no JSON, a repeated key, or a numeral a float loses). */
-const jsonOf = (text: string | null): unknown => {
-  const wire = parseWireJsonText(text ?? '')
-  return wire.kind === 'unique' && wire.exactNumerals.size === 0 ? wire.value : undefined
+function isRerun(was: Fact, now: Fact, renames: Renames): boolean {
+  const sameOperation =
+    was.actor === now.actor &&
+    was.origin === now.origin &&
+    was.method === now.method &&
+    was.status !== null &&
+    was.status === now.status &&
+    renamed(was.pathAndQuery, renames) === now.pathAndQuery
+  if (!sameOperation) return false
+  const [a, b] = [framing(was), framing(now)]
+  return (
+    (a.boundary === null) === (b.boundary === null) &&
+    a.texts.length === b.texts.length &&
+    a.texts.every((text, i) => renamed(text, renames) === b.texts[i]) &&
+    shapingHeaders(was, a.boundary, renames) === shapingHeaders(now, b.boundary, new Map())
+  )
 }
+
 /** Pair each scalar two answers of one shape hold at the same place. */
 function pairLeaves(was: unknown, now: unknown, pair: (was: string, now: string) => void): void {
   const open: [unknown, unknown][] = [[was, now]]
@@ -113,16 +135,29 @@ function pairLeaves(was: unknown, now: unknown, pair: (was: string, now: string)
       pair(JSON.stringify(a), JSON.stringify(b))
   }
 }
-/** Learn the values the re-run `now` was issued where `was` got its own: JSON leaves and `Location` segments. */
-function learn(was: Fact, now: Fact, renames: Renames): void {
+// @syntactic-regex: lexer RFC 3986 §2.2 component delimiters
+const URL_DELIMITERS = /[/?#&=]/
+/**
+ * Learn the values the re-run `now` was issued where `was` got its own: JSON leaves and `Location` parts. One small number
+ * may stand for two things (a count, then a row id), so its `first` and its `latest` counterpart are kept apart.
+ */
+function learn(was: Fact, now: Fact, first: Renames, latest: Renames): void {
   const pair = (a: string, b: string): void => {
-    if (a !== b && a !== '' && b !== '' && !renames.has(a)) renames.set(a, b)
+    if (a === b || a === '' || b === '') return
+    if (!first.has(a)) first.set(a, b)
+    latest.set(a, b)
   }
-  pairLeaves(jsonOf(was.rawResponseBody), jsonOf(now.rawResponseBody), pair)
+  const [told, again] = [was, now].map(f => parseWireJsonText(f.rawResponseBody ?? ''))
+  if (told?.kind === 'unique' && again?.kind === 'unique') {
+    // A numeral a double loses (a 64-bit id) pairs by its wire text; its double reading is no value of the round.
+    const lossy = new Set([...told.exactNumerals.values()].map(raw => JSON.stringify(Number(raw))))
+    pairLeaves(told.value, again.value, (v, w) => (lossy.has(v) ? undefined : pair(v, w)))
+    for (const [at, raw] of told.exactNumerals) pair(raw, again.exactNumerals.get(at) ?? '')
+  }
   const segments = (f: Fact): string[] =>
     Object.entries(f.responseHeaders)
       .filter(([name]) => name.trim().toLowerCase() === 'location')
-      .flatMap(([, value]) => value.split('/'))
+      .flatMap(([, value]) => value.split(URL_DELIMITERS))
   const [a, b] = [segments(was), segments(now)]
   if (a.length === b.length) a.forEach((v, i) => pair(v, b[i]!))
 }
@@ -130,6 +165,31 @@ function learn(was: Fact, now: Fact, renames: Renames): void {
 /** Whether an answer shows `v`: a small integer as a whole number, any other value in whatever spelling. */
 const tells = (text: string, v: string): boolean =>
   isDecimalIntKey(v) ? carriesToken(text, v) : carriesCanaryBytes(text, v)
+
+// @syntactic-regex: lexer UAX #29 §4 letters and digits — word boundaries only
+const NOT_WORD = /[^\p{L}\p{N}]+/u
+const wordsOf = (text: string): ReadonlySet<string> =>
+  new Set(
+    canaryByteView(text)
+      .split(NOT_WORD)
+      .filter(w => w !== ''),
+  )
+
+/** What a hop sent; `text`: a whole body no envelope models (a file upload), whose values have no slot (else empty). */
+interface RoundSent extends Sent {
+  readonly text: string
+}
+function roundSentBy(f: Fact): RoundSent | null {
+  const sent = sentBy(f)
+  if (sent !== null) return { ...sent, text: '' }
+  const body = sealedBodyText(f.rawRequestBody)
+  // U+FFFD: bytes the recorded text lost, so two unlike files may read alike.
+  if (body === null || body.includes('\ufffd')) return null
+  const rest = sentBy({ ...f, rawRequestBody: null })
+  if (rest === null) return null
+  const raw = `${rest.raw}\n${body}`
+  return { values: rest.values, raw, view: canaryByteView(raw), text: body }
+}
 
 /** The hops of one earlier round this round sent again (module doc). */
 function rerunHops(
@@ -139,48 +199,53 @@ function rerunHops(
   factOf: (ex: RecordedProveExchange) => Fact | undefined,
 ): readonly Fact[] {
   const drawn: Renames = new Map()
-  const own = [...state.mints.values()]
+  const draws = [...state.mints.values()]
   for (const [i, { kind, plaintext }] of earlier.mints.entries()) {
-    if (own[i]?.kind !== kind) break
-    if (plaintext !== own[i].plaintext) drawn.set(plaintext, own[i].plaintext)
+    if (draws[i]?.kind !== kind) break
+    if (plaintext !== draws[i].plaintext) drawn.set(plaintext, draws[i].plaintext)
   }
-  const renames: Renames = new Map(drawn)
+  const [first, latest]: [Renames, Renames] = [new Map(drawn), new Map(drawn)]
   const now = state.exchanges.flatMap((ex, i) => {
     const fact = factOf(ex)
-    return fact === undefined ? [] : [{ fact, inTime: i <= probeAt }]
+    return fact === undefined ? [] : [{ fact, inTime: i <= probeAt, byHost: isHostHop(ex) }]
   })
-  const sentNow = now.flatMap(({ fact }) => sentBy(fact) ?? [])
+  const sentNow = now.flatMap(({ fact }) => roundSentBy(fact) ?? [])
   if (sentNow.length !== now.length) return []
   const values = new Set(sentNow.flatMap(sent => [...sent.values]))
+  const words = wordsOf(sentNow.map(sent => sent.text).join('\n'))
   const used = new Set<Fact>()
   return earlier.exchanges.flatMap(ex => {
     const was = factOf(ex)
-    const byHost = scriptFrameOf(ex).kind === 'unstamped'
+    const byHost = isHostHop(ex)
     const again =
       was &&
       now.find(
         h =>
           !used.has(h.fact) &&
-          (h.inTime || byHost) &&
-          [renames, drawn].some(r => isRerun(was, h.fact, r)),
+          (h.inTime || (byHost && h.byHost)) &&
+          [first, latest, drawn].some(r => isRerun(was, h.fact, r)),
       )
     if (!was || !again) return []
     used.add(again.fact)
-    learn(was, again.fact, renames)
-    const [sent, resent] = [sentBy(was), sentBy(again.fact)]
+    learn(was, again.fact, first, latest)
+    const [sent, resent] = [roundSentBy(was), roundSentBy(again.fact)]
     if (sent === null || resent === null) return []
-    const [text, retold] = [answered(was), answered(again.fact)]
+    const text = `${sent.text}\n${answered(was)}`
+    const retold = `${resent.text}\n${answered(again.fact)}`
     const travelled = [...values].some(
       v =>
         (sent.values.has(v) && !resent.values.has(v)) ||
         (!sent.values.has(v) && tells(text, v) && !tells(retold, v)),
     )
     // A value also travels inside a longer one (`v1.<link>`, a base64 pair).
-    const ownNow = canaryByteView(`${resent.raw}\n${retold}`)
-    const composed = newTokenForms(`${sent.raw}\n${text}`, ownNow).some(form =>
+    const [told, own] = [`${sent.raw}\n${text}`, `${resent.raw}\n${retold}`]
+    const composed = newTokenForms(told, canaryByteView(own)).some(form =>
       sentNow.some(({ view }) => view.includes(form)),
     )
-    return travelled || composed ? [] : [was]
+    const ownWords = words.size === 0 ? words : wordsOf(own)
+    const uploaded =
+      words.size > 0 && [...wordsOf(told)].some(w => words.has(w) && !ownWords.has(w))
+    return travelled || uploaded || composed ? [] : [was]
   })
 }
 
