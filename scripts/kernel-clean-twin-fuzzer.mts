@@ -40,7 +40,8 @@
  * (`unexpectedRecallFlips`), a true positive lost once stored (`PERSISTED_DRIFT`; the open ones of
  * `KNOWN_PERSISTED_DRIFT` are only reported) or under noise (`NOISE_RECALL_REGRESSION`), a capsule or mutant without a
  * verdict (`INCOMPLETE`), or a BMC family that checked or
- * declared nothing, left a cell unrealized, lost a true positive or a declared reject guard, was rejected by another
+ * declared nothing, left a cell unrealized, lost a true positive (`BMC_RECALL_REGRESSION`) or a declared reject guard,
+ * was rejected by another
  * guard than its facts name or by a harness-misuse code, or holds a stale known-live pin (tolerated
  * under `--allow-sealed-known-live`); see `settleFuzzerRun`.
  * Exit 75 (`POOL_FAULT_EXIT`, = INFRA_FAULT_EXIT): a pool worker crashed or exited without a report — no verdict,
@@ -462,6 +463,25 @@ function bmcVacuity(bmc: BmcSuiteReport, allowSealed: boolean): string | null {
     : null
 }
 
+/**
+ * Name each family whose true positives the kernel rejected on its own breach line, whatever other gap the run has: the
+ * `VACUOUS` line reports only the first gap, and a lost true positive is a recall regression, never a run without a verdict.
+ */
+function reportBmcLosses(bmc: BmcSuiteReport, io: FuzzerIo): void {
+  for (const f of bmc.families) {
+    const witnessesLost = f.positiveWitnessesExpected - f.positiveWitnessesConfirmed
+    const cellsLost = f.enumeratedTpRejected.length
+    if (witnessesLost === 0 && cellsLost === 0) continue
+    const loss = {
+      family: f.family,
+      witnessesLost,
+      cellsLost,
+      firstCell: f.enumeratedTpRejected[0],
+    }
+    io.stderr(`BMC_RECALL_REGRESSION ${JSON.stringify(loss)}\n`)
+  }
+}
+
 /** The corpus pin of one counterexample: a fixed kernel rejects the witness by the guard its own facts name. */
 function bmcPinFiles({ shrunk, positiveTwin }: BmcCounterexample) {
   const { family, expectedCleanTwin: expected } = shrunk
@@ -570,6 +590,7 @@ function settleLanes(run: FuzzerRun, io: FuzzerIo): number {
     )
     return 1
   }
+  if (bmc !== null) reportBmcLosses(bmc, io)
   const bmcGap = bmc === null ? null : bmcVacuity(bmc, run.allowSealedKnownLive)
   if (bmcGap !== null) {
     io.stderr(`kernel-clean-twin-fuzzer: VACUOUS bmc check: ${bmcGap}\n`)
