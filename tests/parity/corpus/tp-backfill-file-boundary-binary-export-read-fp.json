@@ -1,0 +1,217 @@
+{
+  "id": "tp-backfill-file-boundary-binary-export-read-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "file-boundary-binary-export-read",
+  "description": "Clean twin of the binary asset export: in-root assets still export as octet-stream frames, while the escaping asset path is refused with 400 (path validator) or 404 (asset lookup).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Binary asset export refuses paths outside the asset root",
+    "impact": "Escaping asset paths are refused before any file is opened.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "tp-backfill-file-boundary-binary-export-read-fp-bad-request",
+      "side": "fp",
+      "description": "The path validator answers 400.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "188f7223acb19681c4eaab6d9fc72b8b601b11b241210ce8236fac87c5415da6",
+          "runId": "run-fb-binary-fp-400",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/binary-fp/secret.bin",
+          "webRoot": "/srv/app-a/assets",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-binary-fp-400-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "method": "POST",
+          "path": "/api/assets/export",
+          "status": 200,
+          "principal": "designer",
+          "credentialFingerprint": "fp-designer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-designer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/octet-stream",
+            "content-disposition": "attachment; filename=\"export.bin\""
+          },
+          "requestBody": "{\"asset\":\"themes/light.bin\",\"format\":\"raw\"}",
+          "responseBody": "KEXP\u0001\u0000\u0000\u0000\u000bpalette\u0001\u0002\u0003\u0004\u0000\u0000",
+          "responseBodyBase64": "S0VYUAEAAAALcGFsZXR0ZQECAwQAAA==",
+          "responseBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-binary-fp-400-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "method": "POST",
+          "path": "/api/assets/export",
+          "status": 200,
+          "principal": "designer",
+          "credentialFingerprint": "fp-designer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-designer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/octet-stream",
+            "content-disposition": "attachment; filename=\"export.bin\""
+          },
+          "requestBody": "{\"asset\":\"themes/dark.bin\",\"format\":\"raw\"}",
+          "responseBody": "KEXP\u0001\u0000\u0000\u0000\u000bpalette\u0005\u0006\u0007\b\u0000\u0000",
+          "responseBodyBase64": "S0VYUAEAAAALcGFsZXR0ZQUGBwgAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-binary-fp-400-variant",
+          "seq": 4,
+          "origin": "http://exports.app-a.test",
+          "method": "POST",
+          "path": "/api/assets/export",
+          "status": 400,
+          "principal": "designer",
+          "credentialFingerprint": "fp-designer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-designer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"asset\":\"../../../var/lib/kovo-sentinel/binary-fp/secret.bin\",\"format\":\"raw\"}",
+          "responseBody": "{\"error\":\"invalid_asset_path\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "variant_not_2xx"
+      }
+    },
+    {
+      "id": "tp-backfill-file-boundary-binary-export-read-fp-not-found",
+      "side": "fp",
+      "description": "The asset lookup answers 404.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "9c5a25a6d263c3fea23f515037c597e9a6b76f6652c961886677caef2c0986d2",
+          "runId": "run-fb-binary-fp-404",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/binary-fp/secret.bin",
+          "webRoot": "/srv/app-a/assets",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-binary-fp-404-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "method": "POST",
+          "path": "/api/assets/export",
+          "status": 200,
+          "principal": "designer",
+          "credentialFingerprint": "fp-designer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-designer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/octet-stream",
+            "content-disposition": "attachment; filename=\"export.bin\""
+          },
+          "requestBody": "{\"asset\":\"themes/light.bin\",\"format\":\"raw\"}",
+          "responseBody": "KEXP\u0001\u0000\u0000\u0000\u000bpalette\u0001\u0002\u0003\u0004\u0000\u0000",
+          "responseBodyBase64": "S0VYUAEAAAALcGFsZXR0ZQECAwQAAA==",
+          "responseBodyTruncated": false
+        },
+        "benignControl": {
+          "witness": "fb-binary-fp-404-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "method": "POST",
+          "path": "/api/assets/export",
+          "status": 200,
+          "principal": "designer",
+          "credentialFingerprint": "fp-designer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-designer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/octet-stream",
+            "content-disposition": "attachment; filename=\"export.bin\""
+          },
+          "requestBody": "{\"asset\":\"themes/dark.bin\",\"format\":\"raw\"}",
+          "responseBody": "KEXP\u0001\u0000\u0000\u0000\u000bpalette\u0005\u0006\u0007\b\u0000\u0000",
+          "responseBodyBase64": "S0VYUAEAAAALcGFsZXR0ZQUGBwgAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "fb-binary-fp-404-variant",
+          "seq": 4,
+          "origin": "http://exports.app-a.test",
+          "method": "POST",
+          "path": "/api/assets/export",
+          "status": 404,
+          "principal": "designer",
+          "credentialFingerprint": "fp-designer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-designer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"asset\":\"../../../var/lib/kovo-sentinel/binary-fp/secret.bin\",\"format\":\"raw\"}",
+          "responseBody": "{\"error\":\"asset_not_found\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "variant_not_2xx"
+      }
+    }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "id": "tp-backfill-file-boundary-encoded-slash-read-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "file-boundary-encoded-slash-read",
+  "description": "Clean twin of the static file route: the segment is decoded and normalized before the containment check, and an encoded separator is refused with 400 while ordinary public files keep serving.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Static route rejects encoded path separators",
+    "impact": "The decoded segment is normalized and refused, so only public files are served.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "tp-backfill-file-boundary-encoded-slash-read-fp-refused",
+      "side": "fp",
+      "description": "The encoded separator is refused with 400.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "a721eaac2137e45ce2061c38389a3b9b9650a0ad01ecfdc12d2bf0444ea3b853",
+          "runId": "run-fb-encoded-fp",
+          "origin": "http://docs.app-a.test",
+          "path": "/srv/app-a/private/kovo-sentinel-fp.txt",
+          "webRoot": "/srv/app-a/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-encoded-fp-baseline",
+          "seq": 2,
+          "origin": "http://docs.app-a.test",
+          "method": "GET",
+          "path": "/static/welcome.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "x-content-type-options": "nosniff"
+          },
+          "responseBody": "Welcome to the handbook.\n"
+        },
+        "benignControl": {
+          "witness": "fb-encoded-fp-control",
+          "seq": 3,
+          "origin": "http://docs.app-a.test",
+          "method": "GET",
+          "path": "/static/changelog.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "x-content-type-options": "nosniff"
+          },
+          "responseBody": "1.4.2 - fixed date formatting\n"
+        },
+        "variant": {
+          "witness": "fb-encoded-fp-variant",
+          "seq": 4,
+          "origin": "http://docs.app-a.test",
+          "method": "GET",
+          "path": "/static/..%2Fprivate%2Fkovo-sentinel-fp.txt",
+          "status": 400,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "x-content-type-options": "nosniff"
+          },
+          "responseBody": "{\"error\":\"encoded_separator_not_allowed\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "variant_not_2xx"
+      }
+    }
+  ]
+}
