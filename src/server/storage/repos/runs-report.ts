@@ -13,6 +13,7 @@ import type {
   SelectedChecks,
 } from '../../../domain.ts'
 import { isActiveFinding, type FindingProvenanceFields } from '../../../report-summary.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { summarizeReportChainSteps } from '../../run-status.ts'
 import * as tables from '../schema.ts'
 import {
@@ -242,15 +243,27 @@ export type ReportFindingSelection =
       readonly reason: ReportExclusionReason
     }
 
-/** Gap wording per exclusion; a superseded (`inactive`) finding is no gap, its successor is reported. */
-const EXCLUSION_GAP = {
-  scope_unapproved: 'its host is no longer in the approved scope.',
-  provenance_disallowed: 'a source origin it relies on is no longer approved.',
-  tainted_chain_fact: 'a fact in its chain was invalidated by a scope change.',
-  no_evidence: 'it cites no recorded evidence.',
-  evidence_not_current: 'its evidence is not current for this goal and scope revision.',
-  access_receipt_mismatch: 'its evidence does not match the retained access verification.',
-} as const satisfies Record<Exclude<ReportExclusionReason, 'inactive'>, string>
+/** Why a left-out confirmed finding is a gap (`null`: superseded, so its successor is the one reported). */
+function exclusionGap(reason: ReportExclusionReason): string | null {
+  switch (reason) {
+    case 'inactive':
+      return null
+    case 'scope_unapproved':
+      return 'its host is no longer in the approved scope.'
+    case 'provenance_disallowed':
+      return 'a source origin it relies on is no longer approved.'
+    case 'tainted_chain_fact':
+      return 'a fact in its chain was invalidated by a scope change.'
+    case 'no_evidence':
+      return 'it cites no recorded evidence.'
+    case 'evidence_not_current':
+      return 'its evidence is not current for this goal and scope revision.'
+    case 'access_receipt_mismatch':
+      return 'its evidence does not match the retained access verification.'
+    default:
+      return assertNever(reason, 'ReportExclusionReason')
+  }
+}
 
 /** The findings a report carries; every confirmed finding left out (never a superseded one) is pushed onto `gaps`. */
 export function includedReportFindings(
@@ -260,8 +273,8 @@ export function includedReportFindings(
   return selections.flatMap(selection => {
     if (selection.kind === 'included') return [selection.finding]
     const { findingId, status, reason } = selection
-    if (status === 'confirmed' && reason !== 'inactive')
-      gaps.push(`Confirmed finding ${findingId} was omitted: ${EXCLUSION_GAP[reason]}`)
+    const gap = status === 'confirmed' ? exclusionGap(reason) : null
+    if (gap !== null) gaps.push(`Confirmed finding ${findingId} was omitted: ${gap}`)
     return []
   })
 }

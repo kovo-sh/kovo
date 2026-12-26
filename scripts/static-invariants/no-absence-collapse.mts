@@ -328,7 +328,9 @@ function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   for (const rel of ctx.files('src/server')) {
     if (!rel.endsWith('.ts')) continue
-    const active = RULES.filter(r => r.roots.some(root => rel === root || rel.startsWith(`${root}/`)))
+    const active = RULES.filter(r =>
+      r.roots.some(root => rel === root || rel.startsWith(`${root}/`)),
+    )
     if (active.length === 0) continue
     const sf = ctx.sourceFile(rel)
     const visit = (n: ts.Node): void => {

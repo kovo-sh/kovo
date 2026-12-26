@@ -186,9 +186,7 @@ test('reconcileRunLeads: corrupt stale rows are retracted, corrupt admitted rows
   const { storage, runId } = await setup(t)
   const put = (path: string) => storage.upsertVerificationLead(leadInput(runId, path))
   const corrupt = (id: string, column: string, text: string) =>
-    storage.client
-      .prepare(`UPDATE verification_leads SET ${column} = ? WHERE id = ?`)
-      .run(text, id)
+    storage.client.prepare(`UPDATE verification_leads SET ${column} = ? WHERE id = ?`).run(text, id)
   const [healthy, badIds, badEvidence, stale] = ['/ok', '/ids', '/evidence', '/stale'].map(put)
   corrupt(badIds!.id, 'exchange_ids_json', '{}')
   corrupt(badEvidence!.id, 'evidence_json', '[]')
