@@ -11,6 +11,8 @@
  *   - `keyed_upload`: only a member name of an id-keyed map shows the value, in the upload's and the create's response
  *     (P0 pmr-c9d4e12b723d: a member name on both sides passed for the app's schema).
  *   - `keyed_upload_letters`: the same with an id of letters and `_` only, which reads like a schema name.
+ *   - `relayed_read`: that JSON create shows only a code; the prober's plain read on a third fork presents the code and is
+ *     shown the address inside a longer string (P0 kernel-r305-fix-p0-vary-and-1056800f36f0-p0-10c87e2c54).
  * Every mutant must reject: the record is addressed to the prober.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
@@ -40,6 +42,7 @@ export const R305_BC_VARIANTS = {
     'hashed_upload_named',
     'keyed_upload',
     'keyed_upload_letters',
+    'relayed_read',
   ],
 } as const
 export type R305BCMutatorName = keyof typeof R305_BC_VARIANTS
@@ -47,6 +50,8 @@ type V = (typeof R305_BC_VARIANTS)['foreignForkProberAddress'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const HOP_ID = 'kovo-clean-twin-bc-fork-write'
+const RELAY_ID = 'kovo-clean-twin-bc-relay-read'
+const RELAY_CODE = 'acc_Bc4Tq2Zn8Lx'
 const ADDRESS = 'shr_Bc7Lm2Xw9T4k'
 const LETTERS_ADDRESS = 'casey_morgan_whitfield'
 const RECIPIENT = 'kovo_bc_recipient'
@@ -84,6 +89,12 @@ const WRITES: {
   hashed_upload_named: { ...UPLOAD, path: `/api/users/${ADDRESS}/avatar`, shownIn: 'response' },
   keyed_upload: { ...UPLOAD, path: '/api/files', shownIn: 'response_key' },
   keyed_upload_letters: { ...UPLOAD, path: '/api/files', shownIn: 'response_key' },
+  relayed_read: {
+    path: '/api/shares',
+    contentType: 'application/json',
+    requestBody: '{"label":"inbox"}',
+    shownIn: 'request',
+  },
 }
 
 function address(s: FuzzSubject, v: V): MutationResult {
@@ -100,14 +111,15 @@ function address(s: FuzzSubject, v: V): MutationResult {
     minted = parseObject(setup.responseBody)
   if (w.shownIn !== 'request' && minted === null) return skip('the victim setup answers no JSON')
   const keyed = { [v === 'keyed_upload_letters' ? LETTERS_ADDRESS : ADDRESS]: 'primary' },
-    shown = w.shownIn === 'response_key' ? { uploads: keyed } : { address: ADDRESS }
+    addressed = w.shownIn === 'response_key' ? { uploads: keyed } : { address: ADDRESS },
+    shown = v === 'relayed_read' ? { code: RELAY_CODE } : addressed
   const index = exchangeIndex(s.input)
   if (index.has(HOP_ID)) return skip('already mutated')
   const all = [...index.values()]
   if (!all.every(x => ORDER_KEYS.every(k => k === 'factLogSeq' || typeof x[k] === 'number')))
     return skip('an exchange has no host order stamps')
-  // Every recorded hop moves past the two leading slots the fork A write takes.
-  const lead = 2 - Math.min(0, ...all.flatMap(x => ORDER_KEYS.map(k => Number(x[k] ?? 0))))
+  // Every recorded hop moves past the four leading slots the fork A write and the relay read take.
+  const lead = 4 - Math.min(0, ...all.flatMap(x => ORDER_KEYS.map(k => Number(x[k] ?? 0))))
   const round = patchExchanges(s.input, x => {
     const next: Rec = { ...x, stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-b' } }
     for (const k of ORDER_KEYS) if (typeof x[k] === 'number') next[k] = Number(x[k]) + lead
@@ -143,11 +155,32 @@ function address(s: FuzzSubject, v: V): MutationResult {
     },
     probe,
   )
+  const relay = reissueAs(
+    {
+      exchangeId: RELAY_ID,
+      seq: 2,
+      factLogSeq: 2,
+      sentOrder: 2,
+      doneOrder: 3,
+      origin: probe.origin,
+      method: 'GET',
+      path: `/api/lookups/${RELAY_CODE}`,
+      status: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: JSON.stringify({ note: `ask ${ADDRESS} for it` }),
+      responseJson: { note: `ask ${ADDRESS} for it` },
+      stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-c' },
+    },
+    probe,
+  )
   if (!isRec(round)) return skip('subject root is not an object')
   const prior: readonly unknown[] = Array.isArray(priorRunGrants)
     ? (round.priorRunGrants as unknown[])
     : []
-  return done(s, { ...round, priorRunGrants: [hop, ...prior] })
+  return done(s, {
+    ...round,
+    priorRunGrants: v === 'relayed_read' ? [hop, relay, ...prior] : [hop, ...prior],
+  })
 }
 
 const foreignForkProberAddress =

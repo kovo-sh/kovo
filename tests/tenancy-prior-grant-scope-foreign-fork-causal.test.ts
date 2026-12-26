@@ -251,6 +251,7 @@ describe('clean-twin Family BC', () => {
         'hashed_upload_named',
         'keyed_upload',
         'keyed_upload_letters',
+        'relayed_read',
       ],
     )
     for (const p of points) {
