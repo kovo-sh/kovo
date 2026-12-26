@@ -475,10 +475,11 @@ const isProtocolStateSub = (id: ProtocolStateOracleId): id is ProtocolStateSub =
 
 /** The defect a non-authz route settles for a claim labeled `label`: the sub-oracle it names, else the route's own. */
 function routeDefectOf(route: ProveOracleDescriptor, label: string): SettledQuestion {
-  const named = settlementOracleName(label)
-  const sub = PREFIXED_ORACLE_IDS.filter(isProtocolStateSub).find(id => id === named)
-  if (sub === undefined && route.canonical !== 'protocol_state') return classDefect(route.canonical)
-  return { kind: 'defect', contract: { kind: 'protocol_state', sub: sub ?? 'unspecified' } }
+  const idOf = (name: string) => PREFIXED_ORACLE_IDS.find(id => id === name)
+  const id = idOf(settlementOracleName(label)) ?? idOf(route.canonical)
+  if (id === undefined) return classDefect(route.canonical)
+  const sub = isProtocolStateSub(id) ? id : 'unspecified'
+  return { kind: 'defect', contract: { kind: 'protocol_state', sub } }
 }
 
 /** The name two defect reviews of one contract share. */
