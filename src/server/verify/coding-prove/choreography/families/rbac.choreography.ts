@@ -53,7 +53,7 @@ import { assertNever } from '../../../../run-status.ts'
 import { norm } from '../../../inline/live-dynamic-role-premises-helpers.ts'
 import { findMarkerLeaf } from '../../../inline/live-tenancy-baseline-helpers.ts'
 import { causalMissRejection } from '../../causal/producer-kit.ts'
-import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
+import { openJudgeBuffer, type JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { judgeKernelWithKis, type JudgePort } from '../../projector/kernel-kis-judge.ts'
 import { probeAnonReplayHeaders } from '../../prove-anon-replay-headers.ts'
 import {
@@ -165,8 +165,9 @@ export const choreography: JudgedChoreography = {
   kind: 'judged',
   settle: async (buffer, { core, state, input }) => {
     await reconfirmRefusal(core, state)
-    const standing = await settleTenantWideRbac(buffer, core, state, input)
-    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', standing)
+    const pass = openJudgeBuffer(core)
+    const standing = await settleTenantWideRbac(pass, core, state, input)
+    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing)
   },
 }
 

@@ -75,7 +75,7 @@ import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts
 import { rejectedSettlement, withObligationUnsat } from '../../prove-terminal-evidence.ts'
 import { isProtocolReadOverWriteMethod } from '../../prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from '../../prove-host-core.ts'
-import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
+import { openJudgeBuffer, type JudgeBuffer } from '../../projector/judge-buffer.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -181,8 +181,9 @@ export const choreography: JudgedChoreography = {
   settle: async (buffer, { core, state, input, usedPlaintexts }) => {
     await reconfirmRefusal(core, state)
     const policy = { kind: 'enabled', usedPlaintexts } as const
-    const standing = await settleTenancy(buffer, core, state, input, policy)
-    return settleOnAuthzCore(buffer, core, state, 'authz_effect', standing)
+    const pass = openJudgeBuffer(core)
+    const standing = await settleTenancy(pass, core, state, input, policy)
+    return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing)
   },
 }
 
