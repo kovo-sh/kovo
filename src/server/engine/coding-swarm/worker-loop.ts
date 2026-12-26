@@ -157,8 +157,6 @@ export function createSwarmRunLedger(): SwarmRunLedger {
 /** One kernel-settled confirmation a worker scored (receipt-bearing; `subject`: its method-exact operation, or `null`). */
 export interface MinimalConfirmation {
   readonly oracle: string
-  /** The oracle classes the receipt proves. */
-  readonly settles: readonly OracleRef[]
   readonly subject: string | null
   /** The origin the host recorded its probe on (`null`: none attested). */
   readonly origin: CanonicalOrigin | null
@@ -751,7 +749,7 @@ class MinimalCodingWorker {
       const origin = attestedOriginOf(outcome)
       const settles = settledOracleRefsOf(settled, args.mode ?? null, outcome)
       const { receiptId } = outcome
-      this.boardConfirmation({ oracle: settled, settles, subject, origin, receiptId }, script)
+      this.boardConfirmation({ oracle: settled, subject, origin, receiptId }, settles, script)
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
@@ -771,9 +769,13 @@ class MinimalCodingWorker {
   }
 
   /** Board one kernel receipt: deduplicated by receipt id AND oracle + subject (one evidence set never scores twice). */
-  private boardConfirmation(c: MinimalConfirmation, script: string): void {
+  private boardConfirmation(
+    c: MinimalConfirmation,
+    settles: readonly OracleRef[],
+    script: string,
+  ): void {
     const { board, ledger, workerId } = this.o
-    const input = agenticConfirmationOf(board, workerId, c, script)
+    const input = agenticConfirmationOf(board, workerId, { ...c, settles }, script)
     if (recordBoardConfirmation(board, ledger, input, this.swarmCounter).kind === 'boarded') {
       this.confirmed.push(c)
       this.counter('confirmed')
