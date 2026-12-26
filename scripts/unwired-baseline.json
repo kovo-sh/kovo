@@ -60,6 +60,7 @@
     "src/server/kernel/authz/authz-effect-witness.ts::evaluateAuthzEffectWitness",
     "src/server/kernel/authz/scope-proof-core.ts::verifyScopeProof",
     "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
+    "src/server/kernel/authz/wire-rbac-core.ts::evaluateWireRbac",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
@@ -150,6 +151,12 @@
     {
       "key": "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
       "owner": "aks-w0-authz-kernel-adts-iso",
+      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/authz/wire-rbac-core.ts::evaluateWireRbac",
+      "owner": "aks-w1c-wire-rbac-core",
       "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
       "expires": "2027-01-31"
     },

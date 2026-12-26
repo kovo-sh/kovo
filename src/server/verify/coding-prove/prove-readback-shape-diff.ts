@@ -8,7 +8,7 @@
  */
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeUrlencodedPlane } from '../../kernel/support/decoded-request-plane.ts'
-import { CRED_HDRS } from '../../kernel/oracles/identity-binding.ts'
+import { CRED_HDRS } from '../../kernel/support/identity-binding-cred-plane.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { ECON_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'

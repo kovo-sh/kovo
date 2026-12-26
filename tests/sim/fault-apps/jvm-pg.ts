@@ -2,7 +2,6 @@
  * A servlet-style app: sessions live in process memory (`JSESSIONID`), rows in the database. A fork keeps every row and
  * loses every session, so a member's cookie bounces to the localized login page there.
  */
-import { randomUUID } from 'node:crypto'
 import {
   type AppReply,
   cookieOf,
@@ -33,7 +32,7 @@ export const jvmPg: FaultApp = {
     "kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url }) })",
     "await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url }) })",
   ].join('\n'),
-  start: ({ mode, connect }) => {
+  start: ({ mode, connect, newId }) => {
     const db = connect()
     db.run('CREATE TABLE IF NOT EXISTS invoice (id INTEGER PRIMARY KEY, owner TEXT, memo TEXT)')
     const sessions = new Map<string, Handle>()
@@ -42,7 +41,7 @@ export const jvmPg: FaultApp = {
       if (method === 'POST' && path === LOGIN) {
         const user = new URLSearchParams(request.body).get('username')
         if (!isHandle(user)) return { status: 401 }
-        const id = randomUUID()
+        const id = newId()
         sessions.set(id, user)
         const cookie = `${COOKIE}=${id}; Path=/; HttpOnly`
         return { status: 302, headers: { location: INVOICES, 'set-cookie': cookie } }

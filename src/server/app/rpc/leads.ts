@@ -6,7 +6,8 @@
  *   Tier 2 Live Verified (`policy_corroborated_assessments`) and Tier 3 Source-Evidenced (`source_evidenced_findings`,
  *   operator-dismissed rows included with their disposition). Unpromoted `verification_leads` rows are internal
  *   investigation leads: only their count ships by default, the rows only with `includeInternal: true`. A lead a
- *   reviewed tier promoted never reappears among them.
+ *   reviewed tier promoted never reappears among them. A reviewed row whose backing lead was retracted or superseded
+ *   by a Tier 1 finding is neither listed nor counted.
  * - `dismissSourceEvidencedFinding` records the only operator move a Tier 3 row has (no wire proof to re-verify).
  * - With a `leadId`, dismiss / re-verify move the stored lead's operator disposition
  *   (`dismissed` / `reverify_requested`); without one they act on the legacy finding-backed lead.
@@ -24,6 +25,7 @@ import type { FindingStatus } from '../../../domain.ts'
 import type { ExportedTierCounts, InternalLeadCustody } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { SourceEvidenceDisposition } from '../../storage/schema-source-evidence.ts'
+import { isStandingSourceEvidence } from '../../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { Store } from '../../store.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
@@ -139,16 +141,18 @@ export interface VerificationLeadsRpcResponse {
   readonly internalLeads?: UnverifiedLeadRecord[]
 }
 
-/** Open reviewed rows per advisory tier: the one count the run detail (rail, Overview, headline) and the RPC share. */
+/** Open, still-standing reviewed rows per advisory tier: the one count the run detail (rail, Overview, headline) and the RPC share. */
 export function countReviewedLeads(
   db: Pick<Store, 'listPolicyCorroboratedAssessmentsForRun' | 'listSourceEvidencedFindingsForRun'>,
   runId: string,
 ): { judged: number; sourceEvidenced: number } {
   return {
-    judged: db.listPolicyCorroboratedAssessmentsForRun(runId).length,
+    judged: db
+      .listPolicyCorroboratedAssessmentsForRun(runId)
+      .filter(a => a.standing.kind === 'standing').length,
     sourceEvidenced: db
       .listSourceEvidencedFindingsForRun(runId)
-      .filter(f => f.operatorDisposition === 'open').length,
+      .filter(f => isStandingSourceEvidence(f) && f.operatorDisposition === 'open').length,
   }
 }
 
@@ -161,8 +165,11 @@ function listVerificationLeads(
   const includeSuperseded = data.includeSuperseded === true
   const judgedAssessments = db
     .listPolicyCorroboratedAssessmentsForRun(data.runId)
+    .filter(a => a.standing.kind === 'standing')
     .map(buildJudgedLeadExportRecord)
-  const sourceEvidenced = db.listSourceEvidencedFindingsForRun(data.runId)
+  const sourceEvidenced = db
+    .listSourceEvidencedFindingsForRun(data.runId)
+    .filter(isStandingSourceEvidence)
   const rows = db.listVerificationLeadsForRun(data.runId, { includeSuperseded })
   const internal = selectInternalLeads(rows, judgedAssessments, sourceEvidenced)
   const reviewed = countReviewedLeads(db, data.runId)

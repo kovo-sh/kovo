@@ -31,9 +31,12 @@ export const runJudgedPass = (
       confirmedOperations: createConfirmedOperationLedger(),
     },
     {
-      leads: session.graph.storage
-        .listVerificationLeadsForRun(session.run.id)
-        .filter(l => l.operatorDisposition !== 'dismissed'),
+      leadSet: {
+        kind: 'reconciled',
+        leads: session.graph.storage
+          .listVerificationLeadsForRun(session.run.id)
+          .filter(l => l.operatorDisposition !== 'dismissed'),
+      },
       evidence: evidenceOf(session.graph, session.run.id),
     },
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),

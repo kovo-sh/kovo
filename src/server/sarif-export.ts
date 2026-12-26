@@ -42,6 +42,7 @@ import type {
   SarifCodeFlowOptions,
   SarifCompositeReceiptInput,
   SarifLog,
+  SarifNotification,
   SarifPatchInput,
   SarifReportingDescriptor,
   SarifResult,
@@ -191,6 +192,18 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
     results.push(buildFindingSarifResult(resultContext, projected, suppressed, isStaticVerified))
   }
 
+  const emittedFindingIds = new Set(emitEntries.map(entry => entry.projected.finding.id))
+  const notifications: SarifNotification[] = (input.undecodableComposites ?? [])
+    .filter(item => emittedFindingIds.has(item.findingId))
+    .map(item => ({
+      descriptor: { id: 'kovo/undecodable-composite-receipt' },
+      level: 'warning',
+      message: {
+        text: `Stored composite proof of finding ${item.findingId} failed to decode; its code flow is omitted. ${item.issues.join('; ')}`,
+      },
+      properties: { findingId: item.findingId, replaySpecId: item.replaySpecId },
+    }))
+
   // The reviewed advisory tiers (Tier 2 Live Verified, Tier 3 Source-Evidenced): `review` rows, never counted as confirmed and
   // never an exit code. Unreviewed leads and finding-backed drafts emit no row.
   const reviewed = input.reviewedLeads ?? NO_REVIEWED_LEADS
@@ -221,6 +234,7 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
           {
             executionSuccessful: input.executionSuccessful ?? true,
             endTimeUtc: input.generatedAtIso ?? new Date().toISOString(),
+            ...(notifications.length > 0 ? { toolExecutionNotifications: notifications } : {}),
           },
         ],
         results,
@@ -314,9 +328,11 @@ export function exportReportSarif(
   const findingsMetaById = new Map(
     enrichedFindings.map(f => [f.id, { title: f.title, severity: f.severity, cwe: f.cwe ?? null }]),
   )
+  // Structured retest artifacts carry `patchBrokeHopId`/`compositeVerdict`; parity with Markdown + receipt bundle.
+  const retestArtifactsById = loadRetestCompositeArtifacts(storage, run.id, retestRows)
+  const storeComposites = extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById, retestArtifactsById)
   const compositeReceipts: SarifCompositeReceiptInput[] = [
-    // Structured retest artifacts carry `patchBrokeHopId`/`compositeVerdict`; parity with Markdown + receipt bundle.
-    ...extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById, loadRetestCompositeArtifacts(storage, run.id, retestRows)),
+    ...storeComposites.receipts,
     ...(options.compositeReceipts ?? []),
   ]
 
@@ -346,6 +362,7 @@ export function exportReportSarif(
     coverageEntries: covEntries,
     patches,
     ...(compositeReceipts.length > 0 ? { compositeReceipts } : {}),
+    undecodableComposites: storeComposites.undecodable,
     replaySpecShaById,
     approvedExchangeIds,
     executionSuccessful: run.status !== 'failed',

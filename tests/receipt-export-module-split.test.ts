@@ -184,7 +184,7 @@ describe('receipt-export module split', () => {
         patchBrokeHopId: 'hop-2',
       },
     ] as unknown as Retests
-    const [extracted] = facade.extractStoreCompositeReceipts(specs, retests)
+    const [extracted] = facade.extractStoreCompositeReceipts(specs, retests).receipts
     assert.ok(extracted)
     assert.equal(extracted.compositeVerdict, 'still_vulnerable')
     assert.equal(extracted.patchRetestVerdict, 'reproduced')

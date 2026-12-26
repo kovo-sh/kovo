@@ -1,13 +1,14 @@
 /**
  * Swallowed host custody failure guard (type-safety migration wave A). A browser, sign-in, lab-sensor or host-send
  * step that failed must reach its reader as a typed arm: an empty answer reads as "clean", and a silent twin on a page
- * the attestation binding never reached is a false confirmation. Zero baseline, four shapes:
+ * the attestation binding never reached is a false confirmation. Zero baseline, five shapes:
  *  1. `attachToPage(...)` / `attachToCdp(...)` whose receipt nobody reads;
  *  2. a hardcoded `bindingInstalled: true` in `verify/**` (it is a host observation: read the install receipt);
  *  3. an empty `catch {}`, or a rejection handler that only answers `undefined`, `null`, `''`, `[]` or `{}`;
  *     An isolated-login file (`ISOLATED_MINT`) may not answer an empty value from a `catch` block either: that `null`
  *     once read as "static persona" and sent the shared session;
- *  4. an argument-less `socket.destroy()` outside the one `finish` that settles the typed outcome.
+ *  4. an argument-less `socket.destroy()` outside the one `finish` that settles the typed outcome;
+ *  5. a bare `if (!parsed.success) continue` in an export reader: a damaged persisted receipt vanishes unreported.
  *
  * Rule 3 skips functions serialized into the page (`page.evaluate(...)`): they hold no host custody and cannot report.
  */
@@ -41,6 +42,8 @@ const LAB_SENSORS = [
   'src/server/runtime/lab/lab-ebpf-',
   'src/server/runtime/lab/lab-runner-sensors',
 ]
+/** Readers of persisted receipts: rule 5 only. */
+const RECEIPT_READERS = ['src/server/app/export/']
 const ATTACH: ReadonlySet<string> = new Set(['attachToPage', 'attachToCdp'])
 const IN_PAGE: ReadonlySet<string> = new Set(['evaluate', 'evaluateHandle', 'addInitScript'])
 
@@ -96,6 +99,19 @@ function isSwallowingBlock(block: ts.Block): boolean {
   return only.expression === undefined || isEmptyAnswer(only.expression)
 }
 
+/** `if (!x.success) continue`, with or without a block: the decode failure is recorded nowhere. */
+function isSkippedDecode(node: ts.Node): node is ts.IfStatement {
+  if (!ts.isIfStatement(node)) return false
+  const cond = unwrapExpression(node.expression)
+  if (!ts.isPrefixUnaryExpression(cond) || cond.operator !== ts.SyntaxKind.ExclamationToken)
+    return false
+  const tested = unwrapExpression(cond.operand)
+  if (!ts.isPropertyAccessExpression(tested) || tested.name.text !== 'success') return false
+  const then = node.thenStatement
+  const only = ts.isBlock(then) && then.statements.length === 1 ? then.statements[0]! : then
+  return ts.isContinueStatement(only)
+}
+
 /** Name of the nearest named function around `node` (an anonymous callback belongs to its owner). */
 function owningFunction(node: ts.Node): string | null {
   for (let cur = node.parent; cur && !ts.isSourceFile(cur); cur = cur.parent) {
@@ -119,6 +135,7 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
   const out: string[] = []
   const custody = under(file, HOST_CUSTODY)
   const swallowScoped = custody || under(file, LAB_SENSORS)
+  const receiptReader = under(file, RECEIPT_READERS)
   const flag = (node: ts.Node, message: string): void => {
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
     out.push(`${file}:${line + 1}: ${message}`)
@@ -133,6 +150,11 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
       else if (under(file, ISOLATED_MINT) && isSwallowingBlock(node.block))
         flag(node, '`catch` answers an empty value for a failed isolated login; return its `fault`')
     }
+    if (receiptReader && isSkippedDecode(node))
+      flag(
+        node,
+        'undecodable persisted receipt skipped silently; return it as an `undecodable` arm',
+      )
     if (
       ts.isPropertyAssignment(node) &&
       file.startsWith(VERIFY) &&
@@ -186,6 +208,15 @@ const CLEAN: Readonly<Record<string, string>> = {
     '}',
     '',
   ].join('\n'),
+  'src/server/app/export/reader.ts': [
+    'export function read(rows, schema, undecodable) {',
+    '  for (const row of rows) {',
+    '    const parsed = schema.safeParse(row)',
+    '    if (!parsed.success) { undecodable.push(parsed.error); continue }',
+    '  }',
+    '}',
+    '',
+  ].join('\n'),
   'src/server/verify/coding-prove/prove-browser-nav.ts':
     "export const nav = rec => ({ bindingInstalled: rec.binding.kind === 'attached' })\n",
 }
@@ -193,14 +224,14 @@ const CLEAN: Readonly<Record<string, string>> = {
 export const invariant: RepoInvariant = {
   id: 'no-swallowed-host-failure',
   description:
-    'browser, sign-in, lab-sensor and host-send custody failures surface as typed arms (no dropped attach receipt, ' +
-    'assumed binding, empty catch or bare socket teardown)',
+    'browser, sign-in, lab-sensor, host-send and stored-receipt failures surface as typed arms (no dropped attach ' +
+    'receipt, assumed binding, empty catch, bare socket teardown or skipped receipt decode)',
   check(ctx) {
     return ctx
       .files('src/server')
       .filter(f => f.startsWith(SERVER) && f.endsWith('.ts') && !f.startsWith(KERNEL))
       .filter(f => {
-        if (under(f, HOST_CUSTODY) || under(f, LAB_SENSORS)) return true
+        if (under(f, [...HOST_CUSTODY, ...LAB_SENSORS, ...RECEIPT_READERS])) return true
         const text = ctx.read(f)
         return text.includes('attachTo') || text.includes('bindingInstalled')
       })
@@ -225,6 +256,8 @@ export const invariant: RepoInvariant = {
       ].join('\n'),
       'src/server/boundary/auth/isolated-mint-planted.ts':
         'export function find(store, id) {\n  try { return store.run(id) } catch { return null }\n}\n',
+      'src/server/app/export/planted.ts':
+        'export function read(ps) { for (const p of ps) { if (!p.success) continue; use(p.data) } }\n',
       'src/server/boundary/custody/planted.ts':
         'export const drop = path => { try { unlinkSync(path) } catch { /* no sidecar */ } }\n',
       'src/server/verify/coding-prove/planted.ts':
