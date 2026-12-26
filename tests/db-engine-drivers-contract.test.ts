@@ -236,7 +236,7 @@ describe('operands and values', () => {
     const bytes = ['bit', 'blob', ...spatial]
     const exact = ['double', 'decimal', 'int', 'varchar', 'datetime', 'json']
     const columns = mysqlForms(['float', ...bytes, ...exact])
-    const names = columns.map(c => c.c!)
+    assert.equal(columns.length, 1 + bytes.length + exact.length)
     const hex = (c: string) => `CAST(LOWER(HEX(\`${c}\`)) AS CHAR)`
     const text = (c: string) => `CAST(\`${c}\` AS CHAR)`
     for (const engine of ['mysql', 'mariadb'] as const) {
@@ -254,7 +254,7 @@ describe('operands and values', () => {
           readSession: HERMETIC_READS,
         },
       )
-      const scan = [{ table: 't', columns: names }]
+      const scan = [{ table: 't', columns: ['float', ...bytes, ...exact] }] as const
       await plant.scanDigestRows(scan, t.signal)
       await plant.scanRows(scan, t.signal)
       const [digest, readback, ...more] = asked
