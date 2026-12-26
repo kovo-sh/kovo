@@ -25,3 +25,21 @@ export const newRoleWitnessAttempts = (): RoleWitnessAttempts => ({
   corroborated: new Set(),
   ownerReplays: new Map(),
 })
+
+/**
+ * Runs the sends of one claimed attempt. An attempt that throws or lapses its budget recorded no evidence, so its claim
+ * is released and a later round sends it again; any answer, a refusal included, keeps it spent.
+ */
+export async function releaseUnlessSent<T extends { readonly kind: string }>(
+  release: () => void,
+  send: () => Promise<T>,
+): Promise<T> {
+  let answered = false
+  try {
+    const out = await send()
+    answered = out.kind !== 'budget_exhausted'
+    return out
+  } finally {
+    if (!answered) release()
+  }
+}
