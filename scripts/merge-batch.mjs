@@ -94,6 +94,7 @@ import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
 import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
+import { gateFindings } from './lib/merge-batch-static-findings.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
@@ -610,6 +611,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     }
     // The model names the culprit before a mixed batch splits by priority (one gate round less), unless main is red.
     if ((mix.lane === 'critical' && existsSync(lockFile)) || res.triaged || split !== soloFanout) return eject()
+    // A typecheck / static-only red names its owners by line (seconds): never a priority split, which gates every member.
+    if (gateFindings(gateLogOf(res)).kind !== 'other') return ejectOrFanout({ ...res, triaged: true }, red, retries)
     return triage(res, red, retries, eject)
   }
   const gateLogOf = (res) => (res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '')
