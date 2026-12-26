@@ -43,18 +43,20 @@ import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-
 import { isCreditedAnonDenial } from './cross-tenant-control.ts'
 import {
   byteReplay,
-  crossMentions,
+  carriersOf,
   foldedId,
+  mentionJudge,
   norm,
   othersOf,
   sameOperation,
   senderOf,
-  wholeWire,
+  wireReader,
   type Party,
   type PartyIdentities,
   type PartyRole,
   type PartySource,
   type Sender,
+  type WireReader,
 } from './db-row-diff-parties.ts'
 import type {
   DbRowDiffBracket,
@@ -383,17 +385,19 @@ function rowCanaries(frame: DbRowFrame, e: OwnerCreateExemption): readonly strin
 }
 
 /**
- * `c` was on the wire before round exchange `x` (no fresh draw at `x`): a prior round's exchange, or a round exchange
- * not strictly after `x`, whose request or response carries it in any spelling (`foldedId`: a parent key an earlier
- * read named but never echoed is no draw of `x`), or whose wire is not whole (it may).
+ * A draw was on the wire before round exchange `x` (no fresh draw at `x`): one of its `carriers` (`carriersOf`: an
+ * exchange whose request or response carries it in any spelling, a parent key an earlier read named but never echoed
+ * included, or whose wire is not whole) is a prior round's exchange, or a round exchange not strictly after `x`.
  */
-function seenBefore(frame: DbRowFrame, roundIds: ReadonlySet<string>, x: CustodyArm, c: string) {
+function seenBefore(
+  roundIds: ReadonlySet<string>,
+  x: CustodyArm,
+  carriers: readonly CustodyArm[],
+): boolean {
   const at = armPlace(x)
-  return frame.run.some(y => {
+  return carriers.some(y => {
     const id = y.fact.exchangeId
-    if (id === x.fact.exchangeId || (roundIds.has(id) && before(at, armPlace(y)))) return false
-    const w = wholeWire(y)
-    return w === null || [...w.request, ...w.response].some(v => foldedId(v.value).includes(c))
+    return id !== x.fact.exchangeId && !(roundIds.has(id) && before(at, armPlace(y)))
   })
 }
 
@@ -421,31 +425,40 @@ function ownerCreates(
   roundIds: ReadonlySet<string>,
   judged: ReadonlySet<string>,
   e: OwnerCreateExemption,
+  read: WireReader,
 ): OwnerCreates {
   const { p } = frame
   const canaries = rowCanaries(frame, e)
   const high = isValidBaselineObjectId(e.targetPk)
-  const namesRow = (w: NonNullable<ReturnType<typeof wholeWire>>): boolean =>
+  const namesRow = (w: NonNullable<ReturnType<WireReader>>): boolean =>
     (high
       ? w.request
       : w.request.filter(v => v.plane !== 'request_header' && v.plane !== 'cookie')
     ).some(v => carriesToken(v.value, e.targetPk))
-  const served = (x: CustodyArm): NonNullable<ReturnType<typeof wholeWire>> | null => {
+  const served = (x: CustodyArm): NonNullable<ReturnType<WireReader>> | null => {
     if (judged.has(x.fact.exchangeId) || !poisons(p, x) || isCleanClientRejection(p, x)) return null
     const s = senderOf(x, parties)
     if (s.kind !== 'party' || s.party.role !== 'owner') return null
-    const w = wholeWire(x)
+    const w = read(x)
     return w === null || namesRow(w) ? null : w
   }
-  const found: CustodyArm[] = []
+  const creates: { readonly x: CustodyArm; readonly carried: readonly string[] }[] = []
   for (const x of canaries.length === 0 ? [] : frame.run) {
     if (!roundIds.has(x.fact.exchangeId) || !before(armPlace(x), frame.places.s0)) continue
     const w = served(x)
     if (w === null) continue
     const content = w.request.filter(v => v.plane !== 'request_header' && v.plane !== 'cookie')
     const carried = canaries.filter(c => content.some(v => v.value.includes(c)))
-    if (carried.some(c => !seenBefore(frame, roundIds, x, c))) found.push(x)
+    if (carried.length > 0) creates.push({ x, carried })
   }
+  const carriers = carriersOf(
+    frame.run,
+    creates.flatMap(k => k.carried),
+    read,
+  )
+  const found = creates
+    .filter(({ x, carried }) => carried.some(c => !seenBefore(roundIds, x, carriers.get(c)!)))
+    .map(k => k.x)
   if (found.length !== 1) return { exempt: new Set(), create: null, prior: [] }
   const c0 = found[0]!
   const prior = frame.run.filter(
@@ -478,8 +491,9 @@ export function runQuietVeto(
   exemption: OwnerCreateExemption,
 ): DbRowDiffRejectCode | null {
   const { p, probe } = frame
+  const read = wireReader()
   const judged = new Set([probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
-  const creates = ownerCreates(frame, parties, roundIds, judged, exemption)
+  const creates = ownerCreates(frame, parties, roundIds, judged, exemption, read)
   const priorKeys =
     creates.exempt.size === 0 ? [] : priorCreateKeys(frame, creates.create, creates.prior)
   const cited = new Set(
@@ -489,6 +503,20 @@ export function runQuietVeto(
   )
   const { s0, s1, s2, s3 } = frame.places
   const custody = bracketCustody(frame)
+  // One judge per (sender's own role, key set aside): the ids it looks for are indexed once, not per exchange.
+  const judges = new Map<string, ReturnType<typeof mentionJudge>>()
+  const judgeOf = (s: Sender, aside: string | null): ReturnType<typeof mentionJudge> => {
+    const key = JSON.stringify([s.kind === 'party' ? s.party.role : null, aside])
+    const known = judges.get(key)
+    if (known !== undefined) return known
+    const others = othersOf(ids, s)
+    const judge = mentionJudge(
+      aside === null ? others : { ...others, ids: others.ids.filter(i => i !== aside) },
+      read,
+    )
+    judges.set(key, judge)
+    return judge
+  }
   const [atProbe, atPeerOwn] = [armPlace(probe), armPlace(d.peerOwn)]
   for (const x of frame.run) {
     const id = x.fact.exchangeId
@@ -513,11 +541,8 @@ export function runQuietVeto(
     if (writes && mayGrant(s, x, probe) && !creates.exempt.has(id) && rotated === null)
       return codeOf(s)
     const own = s.kind === 'party' ? (ids.get(s.party.role) ?? null) : null
-    const others = othersOf(ids, s)
     const aside = rotated === null ? null : foldedId(rotated)
-    const judgedOthers =
-      aside === null ? others : { ...others, ids: others.ids.filter(i => i !== aside) }
-    if (crossMentions(x, judgedOthers, own)) return codeOf(s)
+    if (judgeOf(s, aside)(x, own)) return codeOf(s)
   }
   return null
 }
