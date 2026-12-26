@@ -203,7 +203,8 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
     kind: 'scope',
     dirs: ['scripts/lib/flash-decision-eval/scenarios'],
     files: /\.mts$/,
-    reason: 'discoverDecisionPoints imports every decision-point module of the dir the one committed spec names',
+    reason:
+      'discoverDecisionPoints imports every decision-point module of the dir the one committed spec names',
   },
   'scripts/serve.ts': {
     kind: 'modules',
