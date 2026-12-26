@@ -48,7 +48,9 @@ function sharedTruncated(ctx: RepoInvariantContext): string[] {
   )
   if (!decl) return [`${LEAVES}: no \`WireLeafExtraction\` declaration to check (fail closed)`]
   if (!ts.isTypeAliasDeclaration(decl) || !ts.isUnionTypeNode(decl.type))
-    return [`${at(LEAVES, sf, decl)} shared-truncated: \`WireLeafExtraction\` must be a tagged union`]
+    return [
+      `${at(LEAVES, sf, decl)} shared-truncated: \`WireLeafExtraction\` must be a tagged union`,
+    ]
   // An arm may intersect a named base, so a shared `truncated` could hide in any interface of the module.
   const out: string[] = []
   const visit = (n: ts.Node): void => {
@@ -131,7 +133,9 @@ function bareNumerals(rel: string, sf: ts.SourceFile): string[] {
       return
     const name = spelledIdentifier(n)
     if (name !== null)
-      out.push(`${at(rel, sf, n)} bare-numeral: spell \`${name}\` through \`${MINT}\` (${DISPATCH})`)
+      out.push(
+        `${at(rel, sf, n)} bare-numeral: spell \`${name}\` through \`${MINT}\` (${DISPATCH})`,
+      )
     ts.forEachChild(n, visit)
   }
   visit(sf)
