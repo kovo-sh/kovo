@@ -6,7 +6,7 @@
  * decodes (a committed Post-Redirect-Get write replayed as unserved), and two different query values collapse into one
  * (a redirect with another query replayed as a canonical path move). Here such a pair keeps its name and its value
  * becomes the capsule's equality-preserving slot fingerprint. Every other byte still runs through the same `redact()`.
- * A pair that did not decode live is left to `redact()`, so replay never reads a plane the live kernel could not.
+ * A pair that did not decode live never decodes on replay: `redact()` drops it, or its seal follows a bare `%`.
  * Pure, idempotent, zero I/O.
  */
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
