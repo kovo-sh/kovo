@@ -5,13 +5,19 @@
  * fork, a value travels. A hop on a foreign fork is set aside only when it handed out no credential and nothing it
  * answered reaches a request of the round, directly or through other foreign hops. A credential the script
  * set itself may be such a value (a token one fork minted, presented on another), and the fact log keeps it redacted, so
- * a request carrying one is unreadable. A live-target hop, a hop no dispatch attests and an unreadable request set
- * nothing aside, so the kernel's own run vetoes keep judging them.
+ * a request carrying one is unreadable. A value also travels inside a longer one (`v1.<link>`, a base64 pair), so the
+ * comparison runs both ways: a sent value inside an answer, and an answered token inside a request. A live-target hop, a
+ * hop no dispatch attests and an unreadable request set nothing aside, so the kernel's own run vetoes keep judging them.
  */
+import { isOpaqueDerivedTokenValue } from '../../boundary/custody/derived-needle-gate.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import {
+  canaryByteForms,
+  canaryByteView,
+  carriesCanaryBytes,
+} from '../../kernel/support/canary-bytes.ts'
 import { extractRequestAddressSurface } from '../../kernel/support/object-address.ts'
 import { foldRequestHeaders } from '../../kernel/support/object-address-planes.ts'
 import { credentialHeaderEntries } from '../../kernel/support/request-credentials.ts'
@@ -40,8 +46,16 @@ function carriesScriptCredential(f: Fact, attestedAuthHeaders: readonly string[]
   })
 }
 
-/** Every value `f` sent in a slot of its request, host-supplied credentials aside (`null`: a plane the host cannot read). */
-function sentValues(f: Fact): ReadonlySet<string> | null {
+/** What one readable request sent, host-supplied credentials aside. */
+interface Sent {
+  /** Every whole slot value. */
+  readonly values: ReadonlySet<string>
+  /** The byte view of every raw plane, object and query keys included. */
+  readonly view: string
+}
+
+/** What `f` sent (`null`: a plane the host cannot read). */
+function sentBy(f: Fact): Sent | null {
   const attestedAuthHeaders = attestedAuthHeadersOf(f) ?? []
   if (carriesScriptCredential(f, attestedAuthHeaders)) return null
   const surface = extractRequestAddressSurface({
@@ -52,7 +66,10 @@ function sentValues(f: Fact): ReadonlySet<string> | null {
     body: f.rawRequestBody,
   })
   if (surface.kind === 'undecidable') return null
-  return new Set(surface.slots.map(s => s.exact).filter(v => v !== ''))
+  return {
+    values: new Set(surface.slots.map(s => s.exact).filter(v => v !== '')),
+    view: canaryByteView(surface.rawPlanes.join('\n')),
+  }
 }
 
 const answered = (f: Fact): string =>
@@ -62,22 +79,47 @@ const handsCredential = (f: Fact): boolean =>
     ['set-cookie', ...CREDENTIAL_HEADERS].includes(h.trim().toLowerCase()),
   )
 
-/** The foreign hops whose answer may have reached the round. A value a hop sent itself was known before its answer. */
+/** A shorter run (a year, a status, a count) sits inside unrelated ids by chance; the tenancy relay scan's token floor. */
+const MIN_TOKEN_CHARS = 6
+
+/** A foreign hop's answer as the round may repeat it. A value the hop sent itself was known before its answer. */
+interface Answer {
+  readonly f: Fact
+  readonly own: Sent | null
+  readonly text: string
+  /** Every byte form of each opaque token the hop answered and did not send. */
+  readonly tokenForms: readonly string[]
+}
+
+function answerOf(f: Fact): Answer {
+  const own = sentBy(f)
+  const text = answered(f)
+  // @syntactic-regex: lexer RFC 4648 §4 letters and digits — token boundaries only (case kept for the base64 forms)
+  const runs = new Set(text.split(/[^A-Za-z0-9]+/))
+  const tokenForms = [...runs]
+    .filter(t => t.length >= MIN_TOKEN_CHARS && isOpaqueDerivedTokenValue(t))
+    .map(canaryByteForms)
+    .filter(forms => !forms.some(form => own?.view.includes(form)))
+  return { f, own, text, tokenForms: tokenForms.flat() }
+}
+
+/** `sent` repeats a value of the answer: whole or cut out of it, or composed around one of its tokens. */
+const repeats = (sent: Sent, { own, text, tokenForms }: Answer): boolean =>
+  [...sent.values].some(v => !own?.values.has(v) && carriesCanaryBytes(text, v)) ||
+  tokenForms.some(form => sent.view.includes(form))
+
+/** The foreign hops whose answer may have reached the round. */
 function reaching(foreign: readonly Fact[], round: readonly Fact[]): ReadonlySet<Fact> {
   const kept = new Set<Fact>(foreign.filter(handsCredential))
+  const answers = foreign.filter(f => !kept.has(f)).map(answerOf)
   // A `Set` iterates members added while it is walked, so a relay through several foreign hops is followed whole.
   const sources = new Set<Fact>([...round, ...kept])
   for (const later of sources) {
-    const sent = sentValues(later)
-    for (const f of foreign) {
-      if (kept.has(f)) continue
-      const own = sentValues(f)
-      const text = answered(f)
-      const reached =
-        sent === null || [...sent].some(v => !own?.has(v) && carriesCanaryBytes(text, v))
-      if (!reached) continue
-      kept.add(f)
-      sources.add(f)
+    const sent = sentBy(later)
+    for (const answer of answers) {
+      if (kept.has(answer.f) || (sent !== null && !repeats(sent, answer))) continue
+      kept.add(answer.f)
+      sources.add(answer.f)
     }
   }
   return kept
