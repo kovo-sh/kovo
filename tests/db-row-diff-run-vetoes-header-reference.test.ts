@@ -82,3 +82,29 @@ describe('a header reference is read whatever else its field spells', () => {
     }
   })
 })
+
+describe('a link in a body or query value is read with its separators decoded', () => {
+  const linked = (next: string): Raw => wire(ACTOR, 'GET', '/v1/latest', 200, { next })
+  const routed = (to: string): Raw => wire(ACTOR, 'GET', `/v1/go?to=${encodeURIComponent(to)}`, 200)
+  for (const [name, raw] of [
+    ['a nested return target in the body', linked('/v1/open?next=%2Fv1%2Fwidgets%2F21')],
+    ['a literal percent sign in the same body link', linked('/v1/widgets%2F21?label=50% off')],
+    ['a nested return target in the query', routed('/v1/open?next=%2Fv1%2Fwidgets%2F21')],
+  ] as const)
+    test(`clean twin: ${name} names widget 21`, () => {
+      for (const o of [{ prior: [raw] }, inRound(raw)])
+        assert.equal(
+          reasonOf(settle(widget(o))),
+          'causal_prior_grant_unproven:actor_reads_row',
+          JSON.stringify(Object.keys(o)),
+        )
+    })
+
+  test('TP twin: the same encoded link to widget 9 confirms', () => {
+    const other = linked('/v1/open?next=%2Fv1%2Fwidgets%2F9')
+    for (const o of [{ prior: [other] }, inRound(other)]) {
+      assertConfirmed(widget(o))
+      assert.equal(reaches(o, '9'), true)
+    }
+  })
+})

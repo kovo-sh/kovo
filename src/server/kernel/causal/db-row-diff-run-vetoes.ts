@@ -533,7 +533,9 @@ function namesKey(x: CustodyArm, pk: string): boolean {
   const spellings = ({ plane, key, value }: WirePlaneValue): readonly string[] => {
     if (high) return [value]
     if (plane === 'cookie' || plane === 'set_cookie') return []
-    if (plane !== 'request_header' && plane !== 'response_header') return [value]
+    // A link a query or body value carries may encode its separators (`/login?next=%2Fboards%2F21`).
+    if (plane !== 'request_header' && plane !== 'response_header')
+      return [value, percentDecodedOnce(value)]
     // The whole field: the codec's second reading past a space (`Keep-Alive: timeout=1, max=11`) is no address.
     const fields = plane === 'request_header' ? requestHeaders : responseHeaders
     const field = fields && Object.hasOwn(fields, key) ? fields[key] : undefined
