@@ -1,7 +1,8 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { mutationMayHaveCommitted, selectorValues } from '../fact-graph/builder.ts'
-import { isHttp2xx, isTransportHeaderKey, servedRecord } from '../fact-graph/predicates.ts'
+import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
+import { isTransportResponseHeaderKey } from '../fact-graph/transport-response-headers.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -649,7 +650,7 @@ function servedTexts(
   const fy = cv.fact(y),
     body = cv.response(y),
     kept = Object.entries(fy.responseHeaders).filter(
-      e => !isTransportHeaderKey(e[0]) && !common.has(headerPair(e)),
+      e => !isTransportResponseHeaderKey(e[0]) && !common.has(headerPair(e)),
     ),
     heads = headerTokens(Object.fromEntries(kept))
   return body === null || heads === null
