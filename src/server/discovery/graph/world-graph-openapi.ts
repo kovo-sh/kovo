@@ -28,16 +28,18 @@ function substituteServerVariables(server: Record<string, unknown>, rawUrl: stri
   return { url, missing }
 }
 
-/** Where one declared server deploys operations: its absolute URL's http(s) origin (if any) and path prefix. */
-export interface OpenApiServerMount {
-  /** http(s) origin of an absolute `servers[].url` (variables substituted), `null` for relative / Swagger 2 docs. */
-  readonly origin: string | null
-  /** Path prefix every documented path is mounted under (`''` when none). */
-  readonly basePrefix: string
-}
+/**
+ * Where one declared server deploys operations; `basePrefix` is the path prefix of every documented path (`''` when none).
+ * `absolute`: an http(s) URL (variables substituted). `relative`: the serving origin, also Swagger 2 `basePath`.
+ * `unknown_host`: an absolute URL whose host was not readable, so it may or may not be a target.
+ */
+export type OpenApiServerMount =
+  | { readonly kind: 'absolute'; readonly origin: string; readonly basePrefix: string }
+  | { readonly kind: 'relative'; readonly basePrefix: string }
+  | { readonly kind: 'unknown_host'; readonly basePrefix: string }
 
 /** Mount of a node whose servers resolve to nothing: the server root, on whatever origin the document attaches to. */
-const ROOT_MOUNT: OpenApiServerMount = { origin: null, basePrefix: '' }
+const ROOT_MOUNT: OpenApiServerMount = { kind: 'relative', basePrefix: '' }
 
 /** Why a declared server's mount was not fully read. */
 export type ServerMountGap =
@@ -73,8 +75,9 @@ function readServerMount(value: unknown): ServerMountReading {
   if (!URL.canParse(url, ORIGINLESS_SERVER_BASE)) return unresolvedServer('unparseable_url')
   const parsed = new URL(url, ORIGINLESS_SERVER_BASE)
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return unresolvedServer('non_http_scheme')
-  const origin = URL.canParse(url) ? parsed.origin : null
-  return { kind: 'mounted', mount: { origin, basePrefix: trimBasePrefix(parsed.pathname) } }
+  const basePrefix = trimBasePrefix(parsed.pathname)
+  if (!URL.canParse(url)) return { kind: 'mounted', mount: { kind: 'relative', basePrefix } }
+  return { kind: 'mounted', mount: { kind: 'absolute', origin: parsed.origin, basePrefix } }
 }
 
 /**
@@ -99,14 +102,14 @@ function declaredServers(node: Record<string, unknown>): DeclaredServers {
   const mounts = new Map<string, OpenApiServerMount>()
   const gaps: ServerMountGap[] = []
   const add = (mount: OpenApiServerMount): void => {
-    const key = `${mount.origin ?? ''} ${mount.basePrefix}`
+    const key = `${mount.kind === 'absolute' ? mount.origin : mount.kind} ${mount.basePrefix}`
     if (!mounts.has(key)) mounts.set(key, mount)
   }
   for (const server of node.servers) {
     const reading = readServerMount(server)
     switch (reading.kind) {
       case 'mounted': add(reading.mount); break
-      case 'prefix_only': add({ origin: null, basePrefix: reading.basePrefix }); gaps.push(reading.gap); break
+      case 'prefix_only': add({ kind: 'unknown_host', basePrefix: reading.basePrefix }); gaps.push(reading.gap); break
       case 'unresolved': gaps.push(reading.gap); break
       default: assertNever(reading, 'ServerMountReading.kind')
     }
@@ -134,10 +137,10 @@ function serverMountsOf(node: Record<string, unknown>, inherited: readonly OpenA
 export function resolveOpenApiServerMounts(doc: Record<string, unknown>): ResolvedServerMounts {
   const { basePath } = doc
   const swagger2 = !(Array.isArray(doc.servers) && doc.servers.length > 0) && typeof basePath === 'string' && basePath.startsWith('/')
-  return serverMountsOf(doc, [swagger2 ? { origin: null, basePrefix: trimBasePrefix(basePath) } : ROOT_MOUNT])
+  return serverMountsOf(doc, [swagger2 ? { kind: 'relative', basePrefix: trimBasePrefix(basePath) } : ROOT_MOUNT])
 }
 
-/** Mounts attached to concrete origins; `rebound`: every server named an out-of-scope origin, so the default one moved. */
+/** Mounts attached to concrete origins; `rebound`: no server is known to attach, so an out-of-scope one moved. */
 export interface PlacedServerMounts {
   readonly placed: readonly { readonly origin: string; readonly basePrefix: string }[]
   readonly rebound: boolean
@@ -145,22 +148,23 @@ export interface PlacedServerMounts {
 
 /**
  * The ONE server-to-origin rule of every declared-spec ingest path. A server naming an origin `inScope` admits attaches
- * there; a relative one attaches to every target. An out-of-scope origin never receives a row: when no server attaches,
- * the default server's path prefix alone is kept, on every target (a spec's placeholder / production host).
+ * there; a relative one attaches to every target. An out-of-scope origin never receives a row: when no server is known to
+ * attach, the first absolute server's path prefix alone is kept, on every target (a spec's placeholder / production host).
+ * An unknown host may be any target, so its prefix is kept on each, but it never counts as a server known to attach.
  */
 export function placeServerMounts(
   mounts: readonly OpenApiServerMount[],
   targets: readonly string[],
   inScope: (origin: string) => boolean,
 ): PlacedServerMounts {
-  const onTargets = (basePrefix: string) => targets.map(origin => ({ origin, basePrefix }))
-  const placed = mounts.flatMap(({ origin, basePrefix }) => {
-    if (origin === null) return onTargets(basePrefix)
-    return inScope(origin) ? [{ origin, basePrefix }] : []
+  const attaches = (m: OpenApiServerMount): boolean => m.kind === 'relative' || (m.kind === 'absolute' && inScope(m.origin))
+  const moved = mounts.some(attaches) ? undefined : mounts.find(m => m.kind === 'absolute')
+  const placed = mounts.flatMap(mount => {
+    const { basePrefix } = mount
+    if (mount.kind === 'absolute' && mount !== moved) return inScope(mount.origin) ? [{ origin: mount.origin, basePrefix }] : []
+    return targets.map(origin => ({ origin, basePrefix }))
   })
-  const fallback = mounts[0]
-  if (placed.length > 0 || fallback === undefined) return { placed, rebound: false }
-  return { placed: onTargets(fallback.basePrefix), rebound: fallback.origin !== null }
+  return { placed, rebound: moved !== undefined }
 }
 
 declare const placedDeclaredRouteBrand: unique symbol
