@@ -26,7 +26,7 @@ import type {
   EvidenceBindingUnboundSuffix,
   EvidenceBindingUnobservedSuffix,
 } from '../support/evidence-binding-types.ts'
-import type { WitnessedWireExchange } from '../wire-leaves.ts'
+import type { WireHeadersLike, WitnessedWireExchange } from '../wire-leaves.ts'
 
 /** Host timeline custody epoch: stamps from two epochs are never ordered against each other. */
 export interface TimelineEpoch {
@@ -160,8 +160,11 @@ export interface SealInputRequest {
   /** Origin the request was sent to (an unparseable or non-http(s) origin binds nothing). */
   readonly origin: string
   readonly method: string
-  /** Request headers as sent, credential headers included. */
-  readonly headers: Readonly<Record<string, string>>
+  /**
+   * L9-04: request headers as sent, credential headers included: recorded lines, or a header record whose multi-value
+   * entries stay separate (`null`, or a non-string value, = plane never recorded). The seal alone folds it.
+   */
+  readonly headers: WireHeaderLines | WireHeadersLike | null
   /** Header names the host attested as principal-credential carriers. */
   readonly attestedAuthHeaders: readonly string[]
   /** Raw request body text as sent (`null` = no body; `pre_parsed_lossy` = only a pre-parsed record: never decodes). */
@@ -207,7 +210,8 @@ export type SealInput = SealInputExchange | SealInputRequestedExchange | SealInp
  *   - `legacy_host_window`: unmigrated (pre-H0b) host transcripts. `kernel/support/host-window.ts`'s rule: wholly
  *     unstamped arms keep its completion-seq fallback, wholly (validly) stamped arms compare stamps, and a mixed
  *     comparison, including any malformed stamp, fails closed as `unordered` / `unplaced`. No stamp is ever fabricated.
- *     `FactExchange` carries only validated stamps (`hostOrder`), so a malformed fact-graph stamp reads as unstamped.
+ *     A fact-graph arm whose `hostOrderStamp` is `malformed` seals as a stamp that orders nothing (L9-02), so it never
+ *     reads as unstamped.
  */
 export type SealCustody = 'live_custody' | 'legacy_host_window'
 
@@ -273,11 +277,12 @@ export interface OutcomeOracleSealExchange {
   readonly method: string
   readonly pathAndQuery: string
   readonly status: number | null | undefined
-  readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
+  /** L9-04: an arm's header planes are the transcript step's own (one header shape, never a second declaration). */
+  readonly requestHeaders?: HydratableEntry['step']['requestHeaders'] | null | undefined
   /** Raw wire text; a non-string value here is a pre-parsed record (oracle inputs carry either) and seals as one. */
   readonly requestBody?: unknown
   readonly requestJson?: unknown
-  readonly responseHeaders?: Readonly<Record<string, string>> | null | undefined
+  readonly responseHeaders?: HydratableEntry['step']['responseHeaders'] | null | undefined
   readonly responseBody?: string | null | undefined
   readonly responseJson?: unknown
 }
