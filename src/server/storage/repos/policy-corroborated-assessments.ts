@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, sql, type SQL } from 'drizzle-orm'
+import { z } from 'zod'
 import { LIVE_VERIFIED_EXPORTED_TIER, normalizeLegacyExportedTier } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
@@ -15,21 +16,26 @@ import { InvariantError } from '../store-session.ts'
 import type { StoreDb } from '../store-session-types.ts'
 
 /** One cited span as persisted: its attested coordinates and digests (the span text itself is not stored). */
-export interface StoredCitedSpan {
-  readonly spanId: string
-  readonly path: string
-  readonly startLine: number
-  readonly endLine: number
-  readonly commitSha: string
-  readonly fileSha256: string
-  readonly spanSha256: string
-}
+const storedCitedSpanSchema = z.object({
+  spanId: z.string().min(1),
+  path: z.string().min(1),
+  startLine: z.number().int().positive(),
+  endLine: z.number().int().positive(),
+  commitSha: z.string().min(1),
+  fileSha256: z.string().min(1),
+  spanSha256: z.string().min(1),
+})
+export type StoredCitedSpan = Readonly<z.infer<typeof storedCitedSpanSchema>>
+
+/** A judged assessment always cites source: an empty list is a `tsc` error, and a stored one fails its read. */
+export type NonEmptyCitedSpans = readonly [StoredCitedSpan, ...StoredCitedSpan[]]
+const storedCitedSpansSchema = z.tuple([storedCitedSpanSchema], storedCitedSpanSchema)
 
 /** The persisted facts of a judged assessment (a structural subset of `verify/policy-corroboration/verdict.ts`). */
 interface JudgedAssessmentRecordFacts {
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   readonly steelmanDefense: string
-  readonly citedSpans: readonly StoredCitedSpan[]
+  readonly citedSpans: NonEmptyCitedSpans
   readonly packetSha256: string
 }
 
@@ -68,7 +74,7 @@ export interface StoredPolicyCorroboratedAssessment {
   readonly ciExitPolicy: 0
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   readonly steelmanDefense: string
-  readonly citedSpans: readonly StoredCitedSpan[]
+  readonly citedSpans: NonEmptyCitedSpans
   readonly packetSha256: string
   readonly createdAt: number
   readonly standing: AssessmentStanding
@@ -123,6 +129,26 @@ function exportedTierOf(
   )
 }
 
+/** The row's cited spans; unparsable JSON, an empty list or an incomplete span fails closed. */
+function citedSpansOf(row: AssessmentRow): NonEmptyCitedSpans {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(row.citedSpansJson)
+  } catch (error) {
+    throw new InvariantError(
+      'invariant.policy_corroborated_json',
+      `policy_corroborated_assessments.cited_spans_json of ${row.id} is not valid JSON: ${(error as Error).message}`,
+    )
+  }
+  const spans = storedCitedSpansSchema.safeParse(parsed)
+  if (spans.success) return spans.data
+  throw new InvariantError(
+    'invariant.policy_corroborated_spans',
+    `policy_corroborated_assessments.cited_spans_json of ${row.id} is not a non-empty list of cited spans: ` +
+      z.prettifyError(spans.error),
+  )
+}
+
 /** Fail closed on any row that is not a Tier 2 Judged assessment (the CHECK constraints make this unreachable). */
 function fromRow(
   row: AssessmentRow,
@@ -134,15 +160,6 @@ function fromRow(
       'invariant.policy_corroborated_tier',
       `policy_corroborated_assessments row ${row.id} is not a Tier 2 Judged assessment.`,
     )
-  let citedSpans: StoredCitedSpan[]
-  try {
-    citedSpans = JSON.parse(row.citedSpansJson) as StoredCitedSpan[]
-  } catch (error) {
-    throw new InvariantError(
-      'invariant.policy_corroborated_json',
-      `policy_corroborated_assessments.cited_spans_json of ${row.id} is not valid JSON: ${(error as Error).message}`,
-    )
-  }
   return {
     id: row.id,
     runId: row.runId,
@@ -156,7 +173,7 @@ function fromRow(
     ciExitPolicy: 0,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     steelmanDefense: row.steelmanDefense,
-    citedSpans,
+    citedSpans: citedSpansOf(row),
     packetSha256: row.packetSha256,
     createdAt: row.createdAt,
     standing: standingOf(lead),

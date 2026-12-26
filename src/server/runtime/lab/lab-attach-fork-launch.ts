@@ -56,6 +56,20 @@ export type AttachMount =
       readonly readOnly: boolean
     }
 
+/** A primary mount of a type no fork can own a copy of (`image`, `cluster`, `npipe`, ...): it refuses the fork. */
+export interface UnsupportedAttachMount {
+  readonly kind: 'unsupported'
+  readonly type: string
+  readonly target: string
+  readonly readOnly: boolean
+}
+
+/** Every `.Mounts` entry of the inspected primary, whatever its type: none is ever skipped. */
+export type InspectedAttachMount =
+  | AttachMount
+  | { readonly kind: 'tmpfs'; readonly target: string; readonly readOnly: boolean }
+  | UnsupportedAttachMount
+
 /** One live mount and the `--mount` value a fork launches with for it (its clone, or a writer-free volume itself). */
 export interface ForkOwnMount {
   readonly live: AttachMount
@@ -87,12 +101,17 @@ export type PrimaryUser =
   | { readonly kind: 'non_root'; readonly user: string }
   | { readonly kind: 'root' }
 
+/** The primary's entrypoint: `none` (cleared, or never set) still overrides the image's own with `--entrypoint ''`. */
+export type PrimaryEntrypoint =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'argv'; readonly head: string; readonly args: readonly string[] }
+
 /** Everything one attach fork launch needs, read once from the running primary. */
 export interface AttachForkTemplate {
   readonly image: string
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly env: Readonly<Record<string, string>>
-  readonly entrypoint: readonly string[]
+  readonly entrypoint: PrimaryEntrypoint
   readonly cmd: readonly string[]
   readonly workdir: string
   readonly user: PrimaryUser
@@ -120,10 +139,14 @@ function safeTmpfsOptions(raw: string): string[] {
 
 /**
  * The primary's tmpfs mounts, one per normalized target: `HostConfig.Tmpfs` (`--tmpfs`, with its options) first, then
- * any `Mounts` entry of `Type: tmpfs` (`--mount type=tmpfs`, read-only when `RW` is false). A target the fork's
- * `--tmpfs <target>:<options>` argv cannot carry (relative, or holding `:` / `,`) throws: never a silently dropped tmpfs.
+ * any `Mounts` entry of `Type: tmpfs` (`--mount type=tmpfs`, read-only when `RW` is false). A `HostConfig.Tmpfs` of
+ * another shape, or a target the fork's `--tmpfs <target>:<options>` argv cannot carry (relative, or holding `:` / `,`),
+ * throws: never a silently dropped tmpfs.
  */
-export function attachTmpfsMounts(mounts: unknown, hostTmpfs: unknown): AttachTmpfsMount[] {
+export function attachTmpfsMounts(
+  mounts: readonly InspectedAttachMount[],
+  hostTmpfs: unknown,
+): AttachTmpfsMount[] {
   const byTarget = new Map<string, AttachTmpfsMount>()
   const add = (target: string, options: string): void => {
     if (!posix.isAbsolute(target) || target.includes(':') || target.includes(','))
@@ -134,15 +157,15 @@ export function attachTmpfsMounts(mounts: unknown, hostTmpfs: unknown): AttachTm
     if (!byTarget.has(normalized))
       byTarget.set(normalized, { target: normalized, options: safeTmpfsOptions(options) })
   }
-  if (hostTmpfs !== null && typeof hostTmpfs === 'object' && !Array.isArray(hostTmpfs))
-    for (const [target, options] of Object.entries(hostTmpfs))
-      add(target, typeof options === 'string' ? options : '')
-  for (const m of Array.isArray(mounts) ? (mounts as unknown[]) : []) {
-    if (m === null || typeof m !== 'object') continue
-    const { Type, Destination, RW } = m as Record<string, unknown>
-    if (Type === 'tmpfs' && typeof Destination === 'string')
-      add(Destination, RW === false ? 'ro' : '')
+  const host = hostTmpfs ?? {}
+  if (typeof host !== 'object' || Array.isArray(host))
+    throw new Error('lab attach fork: HostConfig.Tmpfs is not an object')
+  for (const [target, options] of Object.entries(host) as [string, unknown][]) {
+    if (typeof options !== 'string')
+      throw new Error(`lab attach fork: HostConfig.Tmpfs options of ${target} are not a string`)
+    add(target, options)
   }
+  for (const m of mounts) if (m.kind === 'tmpfs') add(m.target, m.readOnly ? 'ro' : '')
   return [...byTarget.values()]
 }
 
@@ -319,10 +342,17 @@ export function buildAttachForkRunArgs(input: {
   for (const [key, value] of Object.entries(input.rewrite.env))
     argv.push('--env', `${key}=${value}`)
   if (t.workdir !== '') argv.push('--workdir', t.workdir)
-  const [entrypoint, ...entryArgs] = t.entrypoint
-  if (entrypoint !== undefined) argv.push('--entrypoint', entrypoint)
-  argv.push(t.image, ...entryArgs, ...t.cmd)
-  return argv
+  const { entrypoint } = t
+  switch (entrypoint.kind) {
+    case 'none':
+      argv.push('--entrypoint', '', t.image, ...t.cmd)
+      return argv
+    case 'argv':
+      argv.push('--entrypoint', entrypoint.head, t.image, ...entrypoint.args, ...t.cmd)
+      return argv
+    default:
+      return assertNever(entrypoint)
+  }
 }
 
 type AttachLedger = Pick<ContainerSupervisor, 'claimArtifact' | 'releaseArtifact'>

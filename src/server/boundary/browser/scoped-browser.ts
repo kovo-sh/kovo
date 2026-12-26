@@ -35,7 +35,8 @@ import {
 } from './scoped-browser-attestor.ts'
 import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
-import { createSubresourcePinStore, runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
+import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
+import { createSubresourcePinStore } from './passive-subresource-gate.ts'
 import { ContextSlotSemaphore, PooledChromium } from './scoped-browser-chromium-pool.ts'
 import { openCrossSiteLiveOrigin, runCrossSiteRead } from './cross-site-browser-session.ts'
 import type {

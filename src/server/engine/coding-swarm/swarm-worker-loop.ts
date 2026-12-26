@@ -85,12 +85,14 @@ import { AttemptGroupForks } from './worker-prefix-fork.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
 import { countWorkerModes, type WorkerMode, type WorkerModeCounts } from './worker-mode.ts'
 import { withWorkerIdentity } from './seam-worker-identity.ts'
-import type {
-  MinimalSwarmRuntime,
-  MinimalWorkerStopReason,
-  SwarmLlmPort,
-  SwarmRunLedger,
-} from './worker-loop.ts'
+import {
+  sessionStopCause,
+  stoppedByRootSummary,
+  workerStatusOf,
+  type SwarmWorkerStatus,
+  type WorkerStopCause,
+} from './worker-stop-cause.ts'
+import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
 
 /** Board identity of the Root (its own posts and messages never wake its own `wait_for_workers`). */
 export const COORDINATOR_BOARD_ID = SWARM_COORDINATOR_CONVERSATION_ID
@@ -195,12 +197,6 @@ function childFailureDisposition(err: unknown): ChildFailureDisposition {
   return { kind: 'unexpected' }
 }
 
-/** The report summary of a Root-stopped child: the Root's reason, then whatever the child left. */
-function stoppedByRootSummary(reason: string, summary: string): string {
-  const head = `stopped_by_root (reason: ${reason})`
-  return summary === '' ? head : `${head}\n${summary}`
-}
-
 /** Resolve when `work` settles or `signal` aborts, whichever is first (the abort listener is always removed). */
 function settledOrAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -246,14 +242,6 @@ function boardWake(e: SwarmBoardEvent): 'board_post' | 'confirmed' | null {
       return assertNever(e, 'SwarmBoardEvent')
   }
 }
-
-/** A child's raw status: running, its stop reason, stopped by the Root, or retired by an isolated provider outage. */
-export type SwarmWorkerStatus =
-  | 'running'
-  | MinimalWorkerStopReason
-  | 'stopped_by_root'
-  | 'failed_isolated'
-  | 'failed'
 
 /** Raw per-worker facts (the `wait_for_workers` contract). */
 export interface SwarmWorkerFacts {
@@ -320,7 +308,8 @@ export interface SwarmWorkerPoolOptions {
 
 interface PoolWorker {
   readonly spec: RootWorkerSpec
-  status: SwarmWorkerStatus
+  /** Why it stopped (`null`: still running). */
+  stopped: WorkerStopCause | null
   readonly startedMs: number
   endedMs: number | null
   turns: number
@@ -422,7 +411,7 @@ export class SwarmWorkerPool {
     const controller = new AbortController()
     const w: PoolWorker = {
       spec,
-      status: 'running',
+      stopped: null,
       startedMs: this.runtime.wallNow(),
       endedMs: null,
       turns: 0,
@@ -601,10 +590,12 @@ export class SwarmWorkerPool {
     const { workerId, area } = w.spec
     let workspace: SwarmWorkspace | undefined
     const session = new AbortController() // aborted once the child's session ended, however it ended
+    // Whatever leaves the session without naming its cause is this worker's own error.
+    let cause: WorkerStopCause = { kind: 'worker_error', status: 'unexpected' }
     // A clean deadline / budget stop raced this launch: never open a workspace or start a child after the abort.
     const abortedAtLaunch = (): boolean => {
       if (!w.signal.aborted) return false
-      w.status = this.abortedStatus(w)
+      cause = this.abortCause(w)
       o.counter('worker.aborted_at_launch')
       return true
     }
@@ -647,14 +638,14 @@ export class SwarmWorkerPool {
         toolOutputMaxBytes: o.toolOutputMaxBytes,
       })
       // `w.confirmed` is already live: each boarded confirmation reached the pool's `listen()` binding.
-      w.status = result.stopReason === 'aborted' ? this.abortedStatus(w) : result.stopReason
+      cause = sessionStopCause(result.stopReason, () => this.abortCause(w))
       w.summary = result.summary
     } catch (err) {
       w.summary = describeFailure(err)
       const disposition = childFailureDisposition(err)
       if (w.signal.aborted && disposition.kind !== 'fatal_contract') {
         // A throw after the run's (or the Root's) abort, e.g. an aborted workspace open, is the stop itself.
-        w.status = this.abortedStatus(w)
+        cause = this.abortCause(w)
         o.counter('worker.throw_after_abort')
         return
       }
@@ -662,28 +653,25 @@ export class SwarmWorkerPool {
       // Retire this worker alone (unless the shared provider is unusable); the Root is woken, siblings keep confirming.
       switch (disposition.kind) {
         case 'provider_outage':
-          w.status = 'failed_isolated'
+          cause = { kind: 'infra_outage', status: 'provider_outage' }
           o.counter('llm.failure.isolated')
           o.counter(`worker.failed_isolated.http_${disposition.status}`)
           break
         case 'unexpected':
-          w.status = 'failed_isolated'
+          cause = { kind: 'worker_error', status: 'unexpected' }
           o.counter('worker.failed_isolated.unexpected')
           if (err instanceof AggregateError)
             o.counter('worker.failed_isolated.aggregate_causes', failureCausesOf(err).length)
           break
         case 'isolated_sandbox':
-          w.status = 'failed_isolated'
+          cause = { kind: 'infra_outage', status: 'isolated_sandbox' }
           o.counter('worker.failed_isolated.sandbox_dead')
           break
         case 'fatal_sandbox':
-          o.counter('worker.failed.sandbox_dead')
-          w.status = 'failed'
-          o.failRun(err)
-          break
         case 'fatal_provider':
         case 'fatal_contract':
-          w.status = 'failed'
+          if (disposition.kind === 'fatal_sandbox') o.counter('worker.failed.sandbox_dead')
+          cause = { kind: 'worker_error', status: 'failed' }
           o.failRun(err)
           break
         default:
@@ -699,28 +687,31 @@ export class SwarmWorkerPool {
         o.counter('worker.workspace_release_failed')
         w.summary ||= errorSummary(err)
       }
-      if (w.status === 'stopped_by_root' && w.stopReason !== null)
+      if (cause.kind === 'stopped_by_root' && w.stopReason !== null)
         w.summary = stoppedByRootSummary(w.stopReason, w.summary)
-      if (!this.disposed) this.settle(w)
+      if (!this.disposed) this.settle(w, cause)
     }
   }
 
   /** An aborted child: `stopped_by_root` when only the Root's `stop_worker` fired, else the run's `aborted`. */
-  private abortedStatus(w: PoolWorker): 'aborted' | 'stopped_by_root' {
-    return w.stopReason !== null && !this.o.signal.aborted ? 'stopped_by_root' : 'aborted'
+  private abortCause(w: PoolWorker): WorkerStopCause {
+    return w.stopReason !== null && !this.o.signal.aborted
+      ? { kind: 'stopped_by_root' }
+      : { kind: 'run_stopped', status: 'aborted' }
   }
 
   /** Record a settled child: attempt slot freed, `stopped` on the board (its claims reopen), report queued, Root woken. */
-  private settle(w: PoolWorker): void {
+  private settle(w: PoolWorker, cause: WorkerStopCause): void {
     const o = this.o
     const { workerId } = w.spec
     o.board.releaseAttempt(workerId)
     this.forks.leave(workerId)
+    w.stopped = cause
     w.endedMs = this.runtime.wallNow()
-    o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
+    o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
     this.running.delete(w)
     o.wakeDispatch()
-    o.counter(`worker.stop.${w.status}`)
+    o.counter(`worker.stop.${workerStatusOf(cause)}`)
     if (w.spec.mode === 'prover') o.counter('worker.prover_settled')
     this.noteUndeliveredMessages(w)
     this.unreported.push(this.report(w))
@@ -745,7 +736,8 @@ export class SwarmWorkerPool {
 
   private facts(w: PoolWorker): SwarmWorkerFacts {
     const elapsedSec = Math.round(((w.endedMs ?? this.runtime.wallNow()) - w.startedMs) / 1000)
-    const { status, turns, wireHops, proves, confirmed } = w
+    const { stopped, turns, wireHops, proves, confirmed } = w
+    const status = stopped === null ? 'running' : workerStatusOf(stopped)
     const { workerId, area, mode } = w.spec
     return { workerId, area, mode, status, turns, wireHops, proves, confirmed, elapsedSec }
   }

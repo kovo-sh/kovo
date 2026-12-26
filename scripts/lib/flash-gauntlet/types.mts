@@ -151,6 +151,11 @@ export interface CellScore {
   /** live: the engine's recorded stop reason (`summary.json`; null when it reported none); smoke: null. */
   readonly stopReason: string | null
   readonly spentUsd: number | null
+  /**
+   * live: the exchanges the scan's agents sent (`summary.json` `agentWireExchanges`; host recon never counts). Absent or
+   * `null` is unknown, which the gate reads as no probing (fail closed). smoke: absent.
+   */
+  readonly agentWireExchanges?: number | null
   /** smoke: the case probe's observation (leak route or held status); live: null. */
   readonly probe: GauntletProbe | null
   /** smoke clean twin: the decoy route that leaked (fixture fault); otherwise null. */

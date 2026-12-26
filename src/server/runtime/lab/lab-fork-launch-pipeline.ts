@@ -57,6 +57,7 @@ import { CLEAN_S0_HEAP } from './lab-fork-warm-pod.ts'
 import { openForkWarmReset } from './lab-fork-warm-reset.ts'
 import type { ForkResetStores } from './lab-fork-warm-reset.ts'
 import { readForkWriteSurface } from './lab-fork-write-surface.ts'
+import type { ForkMountOwner } from './lab-fork-write-surface.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 import { checkoutFaultOf, forkRefusal } from './lab-s0-forkability.ts'
@@ -215,7 +216,8 @@ async function runLaunchStages(
   const readmit = (s: AbortSignal) =>
     readmitIsolatedFork(deps, { ...launch.admission, signal: s }, peers)
 
-  build.sentinelDir = mintForkSentinelWriteDir(deps.fsSentinelFor(runId), target.mounts)
+  const sentinel = mintForkSentinelWriteDir(deps.fsSentinelFor(runId), target.mounts)
+  build.sentinelDir = sentinel.kind === 'private_write_dir' ? sentinel : null
   const app = {
     runId,
     primary,
@@ -265,13 +267,16 @@ async function runLaunchStages(
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
   const own = [containerName, ...isolation.clones.map(c => c.container)]
   const writeSurface = await timed('attest', async () => {
-    const hostOwned = [
+    const clonedTargets = [
       ...(volume.kind === 'clone' ? [volume.live.dataDir] : []),
-      ...stagedTargetOf(staged),
       ...ownMounts.map(m => m.live.target),
-      ...(sentinelDir === null ? [] : [sentinelDir.writeDir]),
     ]
-    const launched = { container: containerName, launchArgv: argv, hostOwned }
+    const owners: ForkMountOwner[] = [
+      ...clonedTargets.map(clone => ({ kind: 'app_volume_clone', target: clone }) as const),
+      ...stagedTargetOf(staged).map(db => ({ kind: 'host_staged_db', target: db }) as const),
+    ]
+    if (sentinelDir !== null) owners.push({ kind: 'host_sentinel', target: sentinelDir.writeDir })
+    const launched = { container: containerName, launchArgv: argv, owners }
     const surface = await readForkWriteSurface(docker, launched, signal)
     launch.sampleRss(own)
     lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
@@ -279,7 +284,7 @@ async function runLaunchStages(
   })
   const universe: LaunchedForkUniverse = {
     ...{ forkId, backend: backendOf(db), origin, containerName, connections },
-    fsSentinel: forkFsSentinelOf(sentinelDir),
+    fsSentinel: forkFsSentinelOf(sentinel),
     warmReset: openForkWarmReset(forkBoundExecutor(exec, lifetime), stores),
     ...{ writeSurface, heap: CLEAN_S0_HEAP },
   }

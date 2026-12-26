@@ -59,7 +59,7 @@ import { VerificationLeadsRepository } from './verification-leads.ts'
 import { internalLeadCustodyOf } from '../../../lead.ts'
 import {
   buildReportCoverage, reportChainStepMetrics, reportOwaspCoverage, reportPatchProposals, runDetailExchangeColumns, runDetailFindings,
-  runDetailPaging, selectReportFindings, type RetainedAccessVerification,
+  includedReportFindings, runDetailPaging, selectReportFindings, type RetainedAccessVerification,
 } from './runs-report.ts'
 
 export interface ApprovalAuditFields {
@@ -596,8 +596,8 @@ export class RunsRepository extends RunsScopeRepository {
     const coverage = buildReportCoverage(this.host, run, snapshot, scope, selection, gaps, provenanceAllowed, retainedAccess)
 
     // Filter findings strictly by current approved scope & non-tainted provenance
-    const results = selectReportFindings(
-      this.host, run, approvedOrigins, provenanceAllowed, taintedFactIds, currentEvidence, retainedAccess)
+    const results = includedReportFindings(selectReportFindings(
+      this.host, run, approvedOrigins, provenanceAllowed, taintedFactIds, currentEvidence, retainedAccess), gaps)
 
     // BH1-04: persist the filtered rows UNMERGED. Chain dedup + header collapse happen at read time in
     // the triage-aware `projectRunFindings`, so one row's operator triage can never hide its whole group.

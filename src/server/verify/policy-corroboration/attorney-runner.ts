@@ -545,12 +545,17 @@ async function judge(
   }
 }
 
-const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef => {
+/** Where the verdict of a source-only case says that its review started. */
+export const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef => {
   switch (origin.kind) {
     case 'board_lead':
       return { intakeSource: 'board_lead', wireWitness: null }
     case 'kernel_reject':
       return { intakeSource: 'kernel_reject_unreviewed', wireWitness: origin.witness }
+    case 'explore_wire': {
+      const { probeExchangeId, exchangeIds } = origin
+      return { intakeSource: 'explore_wire', wireWitness: null, probeExchangeId, exchangeIds }
+    }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')
   }
@@ -573,7 +578,7 @@ async function reviewSource(
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(sourceCase),
     vulnClass,
-    operation: premise.operation,
+    premise,
     unproved,
     intakeCommitSha: pass.repo.intakeHeadSha,
     packetSha256: sha256Of(brief),

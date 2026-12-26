@@ -13,7 +13,10 @@ import { PrefixMonitor } from '../scripts/lib/synth-llm/world-tracker.ts'
 import type { ProveOutcomeEvidence } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { LeadWireRow } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+import {
+  leadWireAnswerOf,
+  type LeadWireRow,
+} from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -216,7 +219,10 @@ describe('board acquittals', () => {
     const post = (text: string) =>
       run('w1', 'lead', 'src', '--route', ROUTE, '--oracle', 'cross_tenant_read', text)
     const answer = (workerId: string, roundId: string, status = 200) =>
-      rows.push({ origin: ORIGIN, workerId, roundId, op: ROUTE, persona: 'bob', status })
+      rows.push({
+        ...{ origin: ORIGIN, workerId, roundId, op: ROUTE, persona: 'bob' },
+        ...{ universe: { kind: 'canonical' }, answer: leadWireAnswerOf(status) },
+      })
     const wire = (workerId: string, seq: string, round: string) =>
       run(workerId, 'acquit', seq, '--basis', 'wire', '--round', round, 'empty list').exitCode
     const source = (seq: string) =>

@@ -12,6 +12,7 @@ export const KERNEL_MANIFEST_PATH = 'scripts/kernel-manifest.json'
 /** check-kernel-obligation-ir.ts PENDING_FILE (not imported: that module loads the TypeScript compiler). */
 const OBLIGATION_IR_PENDING_PATH = 'scripts/obligation-ir-pending.json'
 const UNWIRED_BASELINE_PATH = 'scripts/unwired-baseline.json'
+const TP_INVARIANCE_BASELINE_PATH = 'scripts/tp-invariance-baseline.json'
 
 export type ToolSpec = { readonly envKey: string; readonly argv: readonly string[] }
 /**
@@ -282,6 +283,31 @@ export const GENERATED_JSON_REGISTRY: readonly RegistryRow[] = Object.freeze([
       host: rowHost('fast-test-timings'),
     },
   },
+  {
+    // Every branch that adds a true-positive fixture records its dropped cells here, so two of them always conflict.
+    // Main's copy plus `--update-baseline` records the merged tree's new fixtures; it refuses to record a cell main
+    // has as surviving that now drops, so a kernel regression stays a conflict. A conflict only: a clean merge with
+    // unrecorded cells passes the fuzzer's own check.
+    path: TP_INVARIANCE_BASELINE_PATH,
+    resolution: {
+      kind: 'regen',
+      baseReset: 'none',
+      regen: {
+        envKey: 'KOVO_MANIFEST_TP_INVARIANCE_REGEN_CMD',
+        argv: [...NODE, 'scripts/kernel-tp-invariance-fuzzer.mts', '--update-baseline'],
+        host: rowHost('tp-invariance-baseline', [TP_INVARIANCE_BASELINE_PATH]),
+      },
+      inputs: [],
+      trainScope: { kind: 'inputs' },
+      fence: 'none',
+      cleanMerge: 'skip',
+    },
+    check: {
+      envKey: 'KOVO_MANIFEST_TP_INVARIANCE_CHECK_CMD',
+      argv: [...NODE, 'scripts/kernel-tp-invariance-fuzzer.mts'],
+      host: rowHost('tp-invariance-baseline'),
+    },
+  },
   ...ZERO_CONTENTION_KINDS.flatMap(zeroContentionKindRows),
 ])
 
@@ -290,7 +316,7 @@ export const GENERATED_JSON_REGISTRY: readonly RegistryRow[] = Object.freeze([
  * main's side (merge-train-retired-paths.mts): its copy while main still has the file, else the deletion. Drop an entry
  * once the file is deleted and no open branch predates its deletion.
  *   - `scripts/bl-heuristic-baseline.json`: check-bl-heuristic-ratchet.mts scans its base tree instead. The file is
- *     deleted in a later change: a train that still owns its row blames any branch that deletes it.
+ *     deleted; the entry stays for open branches that forked before the deletion.
  */
 export const RETIRED_GENERATED_PATHS: ReadonlySet<string> = new Set([
   'scripts/bl-heuristic-baseline.json',

@@ -3,7 +3,7 @@
  * with the stricter rules a review without proof needs, and one case file.
  *
  *   - a board lead's case file is the operation, the class it names and its claim text(s), quoted as unverified data;
- *   - a kernel-rejected lead's case file is the SAME blinded wire projection a sealed effect is argued on
+ *   - a kernel-rejected lead's case file, and that of a raw served exchange, is the SAME blinded wire projection a sealed effect is argued on
  *     (`defenseCaseDocOf`: neutral persona tokens, scrubbed bodies, the same observed denials), so no reject code or admit
  *     class can reach it. When the run itself changed a grant, role or the state under test, the raw events follow it as a
  *     host note.
@@ -128,14 +128,14 @@ function interferenceLinesOf(interference: RunInterference): readonly string[] {
 
 /** Project one source-only case (the wire document is built once: its tokens are fresh host draws). */
 export function projectSourceCase(
-  { subject, vulnClass, origin }: SourceOnlyCase,
+  { subject, origin }: SourceOnlyCase,
   ctx: SourceCaseContext,
 ): ProjectedSourceCase {
   switch (origin.kind) {
     case 'board_lead': {
       const caseFile = [
         'CLAIM UNDER REVIEW (raised while reading the source; unverified)',
-        `class: ${vulnClass}`,
+        `class: ${origin.statedClass}`,
         `operation: ${subject.method} ${subject.pathTemplate}`,
         `area: ${JSON.stringify(origin.area)}`,
         ...origin.claims.map(text => `claim: ${JSON.stringify(text)}`),
@@ -144,7 +144,8 @@ export function projectSourceCase(
       ].join('\n')
       return { caseFile, probe: null }
     }
-    case 'kernel_reject': {
+    case 'kernel_reject':
+    case 'explore_wire': {
       const doc = defenseCaseDocOf({
         lead: origin.caseLead,
         snapshot: origin.snapshot,

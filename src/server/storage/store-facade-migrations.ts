@@ -8,6 +8,7 @@ import {
 import { initCapabilityLedgerSchema } from '../capability-ledger.ts'
 import { FindingCodec } from '../core/dedup/finding-codec.ts'
 import { SOURCE_EVIDENCED_FINDINGS_DDL } from './schema-source-evidence.ts'
+import { widenSourceEvidenceIntake } from './store-facade-migrations-source-evidence.ts'
 import {
   BOARD_MESSAGE_SOURCE_LEAD_COLUMNS,
   CORE_SCHEMA_MIGRATION,
@@ -357,6 +358,7 @@ export function applyAdditiveStoreTables(
     for (const [column, definition] of POLICY_CORROBORATED_TIER_COLUMNS)
       ctx.ensureColumn('policy_corroborated_assessments', column, definition)
     ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
+    widenSourceEvidenceIntake(ctx.client)
   }
   if (ctx.tableExists('board_messages'))
     for (const [column, definition] of BOARD_MESSAGE_SOURCE_LEAD_COLUMNS)

@@ -9,6 +9,7 @@ import { test } from 'node:test'
 
 import { assembleJsonLoginSession } from '../src/server/boundary/auth/persona-auth-json-bundle.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { JsonLoginReplayProbe } from '../src/server/boundary/auth/persona-auth-json-bundle.ts'
 
 const LOGIN_URL = new URL('http://127.0.0.1:8080/api/login')
 
@@ -18,7 +19,7 @@ function loginResponse(): Response {
   return new Response(null, { status: 200, headers })
 }
 
-function inputs(tokenJsonPath: string | undefined) {
+function inputs(tokenJsonPath: string | undefined, probe: JsonLoginReplayProbe | null = null) {
   return {
     loginUrl: LOGIN_URL,
     csrfCookies: [],
@@ -26,7 +27,7 @@ function inputs(tokenJsonPath: string | undefined) {
     tokenCarrier: undefined,
     refreshToken: null,
     submittedSecrets: [],
-    probe: null,
+    probe,
   }
 }
 
@@ -64,7 +65,12 @@ test('without a configured tokenJsonPath, a non-JSON body with Set-Cookie keeps 
   const { session, tokenSource } = await assembleJsonLoginSession(
     loginResponse(),
     null,
-    inputs(undefined),
+    inputs(undefined, async (_credential, cookies) => ({
+      status: cookies ? 200 : 401,
+      body: '',
+      wwwAuthenticate: null,
+      redirectTo: null,
+    })),
   )
   assert.equal(session.headerType, 'cookie')
   assert.deepEqual(tokenSource, { kind: 'cookie_only' })

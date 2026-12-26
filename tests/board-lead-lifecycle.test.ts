@@ -23,7 +23,7 @@ import {
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
-import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { FINISHED, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const ROUTE = 'DELETE /api/projects/:id'
 const FILE = 'src/projects.ts'
@@ -217,7 +217,7 @@ describe('claim is one compare-and-swap', () => {
     for (const seq of ['1', '2']) h.ok('w2', 'claim', seq)
     h.ok('w3', 'claim', '3')
     h.ok('w2', 'acquit', '1', ...GUARD)
-    h.board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished' })
+    h.board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
     assert.deepEqual(
       h.board.leads.rows().map(r => r.state.kind),
       ['acquitted', 'open', 'claimed'],
@@ -320,7 +320,8 @@ describe('acquit on source', () => {
           origin: 'http://app-a.test',
           op: 'DELETE /api/projects/:id',
           persona: 'p2',
-          status: 403,
+          universe: { kind: 'unattested' },
+          answer: { kind: 'decided', status: 403 },
         },
       ],
       summary: 'the other org is refused',
@@ -356,6 +357,40 @@ describe('a route the wire answered anomalously', () => {
     h.ok('w2', 'acquit', '2', ...wire('r5'))
     h.ok('w2', 'acquit', '1', ...GUARD)
     assert.equal(h.acquittals().length, 2)
+  })
+
+  it('a round the target never decided rules nothing out; one decided answer in it does', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.ok('w2', 'claim', '1')
+    const wire = (round: string) => ['acquit', '1', '--basis', 'wire', '--round', round, 'refused']
+    const undecided = [
+      [500, 'server_error'],
+      [502, 'server_error'],
+      [503, 'server_error'],
+      [504, 'timeout'],
+      [408, 'timeout'],
+      [0, 'timeout'],
+      [429, 'rate_limited'],
+    ] as const
+    for (const [i, [status, why]] of undecided.entries()) {
+      h.explore('w2', `r${i}`, ['p2', 'DELETE /api/projects/7', status])
+      h.refused(
+        'w2',
+        new RegExp(`decided nothing on .*\\(p2 ${status} ${why}\\)`),
+        ...wire(`r${i}`),
+      )
+    }
+    assert.equal(h.board.leads.rows()[0]?.state.kind, 'claimed')
+    assert.deepEqual(h.acquittals(), [])
+    h.explore(
+      'w2',
+      'r9',
+      ['p2', 'DELETE /api/projects/7', 503],
+      ['p2', 'DELETE /api/projects/7', 404],
+    )
+    h.ok('w2', ...wire('r9'))
+    assert.equal(h.board.leads.rows()[0]?.state.kind, 'acquitted')
   })
 
   it('a round sent before the claim falsifies nothing', t => {
@@ -427,7 +462,7 @@ describe('openSnapshot', () => {
     assert.deepEqual(shown(2, 0), [2, []])
     h.ok('w2', 'claim', '1')
     assert.deepEqual(shown(0, 0), [1, [2]], 'a claimed lead is not open')
-    h.board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished' })
+    h.board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
     assert.deepEqual(shown(2, h.board.head), [2, [1]])
     assert.deepEqual(shown(h.board.head, 0), [2, []])
   })

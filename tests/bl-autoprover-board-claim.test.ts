@@ -11,21 +11,24 @@ import {
   withContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import type {
-  LeadProverCancellation,
-  LeadWireRow,
+import {
+  leadWireAnswerOf,
+  type LeadProverCancellation,
+  type LeadWireRow,
 } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { postWireFactLead } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { WorkerDispatchQueue } from '../src/server/engine/coding-swarm/worker-dispatch-queue.ts'
+import type { WorkerStopCause } from '../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
-import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const ORIGIN = toCanonicalOrigin('http://app-a.test')!
 const ROUTE = operationKey('POST /api/notes')
 const ORACLE = 'stored_xss'
+const REFUSED = { universe: { kind: 'canonical' }, answer: leadWireAnswerOf(403) } as const
 const ATTACH = ['--route', ROUTE, '--oracle', ORACLE]
 
 function harness() {
@@ -59,7 +62,7 @@ function harness() {
     return out.text
   }
   const acquit = (workerId: string, seq: number) => {
-    rows.push({ origin: ORIGIN, workerId, roundId: 'r1', op: ROUTE, persona: 'bob', status: 403 })
+    rows.push({ origin: ORIGIN, workerId, roundId: 'r1', op: ROUTE, persona: 'bob', ...REFUSED })
     ok(workerId, 'acquit', String(seq), '--basis', 'wire', '--round', 'r1', 'refused')
   }
   const confirm = (workerId: string) =>
@@ -83,8 +86,8 @@ function harness() {
         origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
       },
     )
-  const stop = (workerId: string) =>
-    board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'finished' })
+  const stop = (workerId: string, cause: WorkerStopCause = FINISHED) =>
+    board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
   return { board, leads, host, cancelled, queue, post, wireFact, spawn, ok, acquit, confirm, stop }
 }
 
@@ -109,6 +112,57 @@ describe('one Prover per leadId', () => {
     h.stop('w2')
     assert.deepEqual([h.leads.openRows().length, h.queue()], [1, []])
     assert.deepEqual(h.cancelled, [])
+  })
+
+  it('a Prover lost to an infra outage queues its lead once more, and only once', () => {
+    for (const status of ['provider_outage', 'isolated_sandbox'] as const) {
+      const outage: WorkerStopCause = { kind: 'infra_outage', status }
+      const h = harness()
+      const a = h.post('a')
+      h.spawn('w2', a)
+      h.stop('w2', outage)
+      assert.deepEqual(h.queue(), [a])
+      // Another session's claim in between is no Prover: the retry is still due after it.
+      h.ok('w5', 'claim', String(a))
+      h.stop('w5', outage)
+      assert.deepEqual(h.queue(), [a])
+      assert.equal(h.spawn('w3', a), 'claimed')
+      h.stop('w3', outage)
+      assert.deepEqual([h.leads.openRows().length, h.queue()], [1, []])
+    }
+  })
+
+  it('a Prover that stopped for any other cause is never replaced', () => {
+    const causes: readonly WorkerStopCause[] = [
+      { kind: 'session_ended', status: 'empty_response' },
+      { kind: 'stopped_by_root' },
+      { kind: 'run_stopped', status: 'aborted' },
+      { kind: 'worker_error', status: 'unexpected' },
+      { kind: 'worker_error', status: 'launch_failed' },
+    ]
+    for (const cause of causes) {
+      const h = harness()
+      h.spawn('w2', h.post('a'))
+      h.stop('w2', cause)
+      assert.deepEqual([h.leads.openRows().length, h.queue()], [1, []], cause.kind)
+    }
+  })
+
+  it('a lead that closes cancels its waiting retry, or the retry running on it', () => {
+    const outage: WorkerStopCause = { kind: 'infra_outage', status: 'provider_outage' }
+    for (const running of [false, true]) {
+      const h = harness()
+      const a = h.post('a')
+      h.spawn('w2', a)
+      h.stop('w2', outage)
+      if (running) h.spawn('w3', a)
+      h.confirm('w9')
+      assert.deepEqual(
+        h.cancelled.map(c => (c.kind === 'active' ? c.workerId : c.kind)),
+        [running ? 'w3' : 'queued'],
+      )
+      assert.deepEqual(h.queue(), [])
+    }
   })
 
   it("a lead another worker pulled leaves the queue, and is back in it when that worker's claim reopens", () => {

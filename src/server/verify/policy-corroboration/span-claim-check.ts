@@ -23,7 +23,11 @@ import {
   type CaseParty,
   type DefenseCaseDoc,
 } from './case-file.ts'
-import { ATTRIBUTE_OR_COMMENT_MARK, MASKED_SOURCE_MARK } from './span-attestor.ts'
+import {
+  ATTRIBUTE_OR_COMMENT_MARK,
+  MASKED_SOURCE_MARK,
+  STRING_LITERAL_MARK,
+} from './span-attestor.ts'
 import type { CitationRole, FactScope, SourceReviewFacts } from './verdict-facts-shared.ts'
 
 /** One cited span as the check sees it: its location, what it is cited for, and its committed lines, non-executable text masked. */
@@ -281,7 +285,12 @@ export function spanClaimSystemPromptOf(review: SpanClaimReview, scope: FactScop
   }
 }
 
-/** The check's one user message: its inputs, nothing else. */
+/** How to read `STRING_LITERAL_MARK`: stated beside the spans that carry it, so every other check reads the same text as ever. */
+const STRING_LITERAL_LEGEND = `\
+A line tagged ${STRING_LITERAL_MARK} holds text of a string the code uses, e.g. a query. What the query selects, filters or
+interpolates is what the code does; prose or a comment inside the string states nothing about the code.`
+
+/** The check's one user message: its inputs, and the legend of a mark they carry. */
 export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
   const spans = input.citedSpans.map(s => {
     const lines = s.text.replace(/\n$/, '').split('\n')
@@ -302,6 +311,9 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
     `requirementBasis: ${input.requirementBasis}`,
     '',
     'CITED SPANS',
+    ...(input.citedSpans.some(s => s.text.includes(STRING_LITERAL_MARK))
+      ? [STRING_LITERAL_LEGEND]
+      : []),
     ...(spans.length === 0 ? ['(none)'] : spans),
     '',
     'PROBE',

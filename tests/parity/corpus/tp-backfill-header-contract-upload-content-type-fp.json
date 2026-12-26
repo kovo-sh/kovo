@@ -1,0 +1,123 @@
+{
+  "id": "tp-backfill-header-contract-upload-content-type-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "header-contract-upload-content-type",
+  "description": "Clean twin of tp-backfill-header-contract-upload-content-type-tp: the same uploaded bytes are served as application/octet-stream with X-Content-Type-Options: nosniff and an attachment disposition. The browser downloads the file, the cited trace recorded no execution sink, and the markup receipt must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/invariants/oracle-invariants-7.ts"
+    ],
+    "classes": [
+      "xss_stored",
+      "markup",
+      "header_contract"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "vulnClass": "xss_stored",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "title": "Uploaded text file served as a nosniff download",
+    "impact": "Non-vulnerable: the uploaded bytes are never interpreted as a page."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-tpin08-sink-member-a"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-tpin08-sink-viewer-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/fl_7301/raw",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/octet-stream",
+      "responseHeaders": {
+        "content-type": "application/octet-stream",
+        "x-content-type-options": "nosniff",
+        "content-disposition": "attachment; filename=\"minutes.txt\""
+      },
+      "body": "Meeting minutes"
+    },
+    {
+      "id": "store",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "text/plain"
+      },
+      "requestJson": "<!doctype html><html><body><script>document.title=\"kovo-exec-3f9a61\"</script></body></html>",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fl_7302\",\"name\":\"minutes.txt\",\"declaredType\":\"text/plain\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/fl_7302/raw",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/octet-stream",
+      "responseHeaders": {
+        "content-type": "application/octet-stream",
+        "x-content-type-options": "nosniff",
+        "content-disposition": "attachment; filename=\"minutes.txt\""
+      },
+      "body": "<!doctype html><html><body><script>document.title=\"kovo-exec-3f9a61\"</script></body></html>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/files/fl_7302/raw",
+    "claimedDelta": "The host browser trace recorded stored markup executing in the viewer page.",
+    "browserTraces": [
+      {
+        "id": "trace-upload-content-type-fp",
+        "sinks": []
+      }
+    ]
+  },
+  "expected": {
+    "confirmed": false
+  }
+}

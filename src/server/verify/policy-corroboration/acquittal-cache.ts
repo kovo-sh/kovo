@@ -2,7 +2,7 @@
  * Draw-independent acquittal cache: a case a blind reviewer answered `label_intentionally_open` is not argued again on
  * unchanged evidence when the run is resumed (each further draw could only fish for a conviction).
  *
- * The key is a pure function of the pinned intake commit, the operation, the reviewed question and the case's own
+ * The key is a pure function of the pinned intake commit, the operation, the reviewed question and scope and the case's own
  * evidence: the ids of its sealed witnesses and the sibling denials its case file shows, or the claim texts of its board
  * posts. It never covers the packet hash, whose label order and neutral tokens are fresh host draws. A new commit,
  * witness, claim or shown denial, or a live effect sealed for a case that had none, is a new key and earns its own
@@ -10,7 +10,7 @@
  * span, a failed conversation) carries a key, and a lead the operator asked to re-verify is always argued again.
  */
 import { createHash } from 'node:crypto'
-import { alternateWitnessRefsOf } from '../../../lead.ts'
+import { alternateWitnessRefsOf, denialIdsOf } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
@@ -24,7 +24,8 @@ import {
 import {
   answersQuestion,
   reviewTermsOf,
-  reviewedQuestionOf,
+  settledQuestionOf,
+  type FactScope,
   type ReviewQuestion,
 } from './verdict-facts-shared.ts'
 
@@ -37,7 +38,7 @@ function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
   const alternates = alternateWitnessRefsOf(lead)
   if (alternates === null) return [...own, UNREADABLE_ALTERNATES]
   const cited = alternates.flatMap(r =>
-    r.kind === 'sealed' ? [r.kisSnapshotId] : [r.probeExchangeId, ...r.denialExchangeIds],
+    r.kind === 'sealed' ? [r.kisSnapshotId] : [r.probeExchangeId, ...denialIdsOf(r.denial)],
   )
   return [...new Set([...own, ...cited])]
 }
@@ -46,7 +47,7 @@ const keyOf = (
   intakeHeadSha: string,
   { origin, operationKey }: ReviewedOperationRef,
   question: ReviewQuestion,
-  kind: 'sealed_effect' | SourceOnlyCase['origin']['kind'],
+  kind: 'sealed_effect' | `${SourceOnlyCase['origin']['kind']}:${FactScope}`,
   evidence: readonly string[],
 ): string => {
   const { contract, actor } = reviewTermsOf(question)
@@ -80,14 +81,16 @@ export const sealedAcquittalKeyOf = (
 /** The key of a source-only case. */
 export function sourceAcquittalKeyOf(
   intakeHeadSha: string,
-  { subject, vulnClass, origin }: SourceOnlyCase,
+  { subject, vulnClass, premise, origin }: SourceOnlyCase,
 ): string {
-  const question = reviewedQuestionOf(vulnClass)
+  const question = settledQuestionOf(vulnClass)
+  const kind = `${origin.kind}:${premise.scope}` as const
   switch (origin.kind) {
     case 'board_lead':
-      return keyOf(intakeHeadSha, subject, question, origin.kind, origin.claims)
+      return keyOf(intakeHeadSha, subject, question, kind, origin.claims)
     case 'kernel_reject':
-      return keyOf(intakeHeadSha, subject, question, origin.kind, [
+    case 'explore_wire':
+      return keyOf(intakeHeadSha, subject, question, kind, [
         ...witnessIdsOf(origin.lead),
         ...shownDenialKeysOf({ ...origin, lead: origin.caseLead }),
       ])
@@ -123,11 +126,11 @@ export function withoutAcquitted(
   return remaining.map((entry): ReviewIntake => {
     if (entry.kind !== 'source_review') return entry
     const { subject, vulnClass, origin } = entry.case
-    if (origin.kind === 'kernel_reject' && reverifyRequested(origin.lead)) return entry
+    if (origin.kind !== 'board_lead' && reverifyRequested(origin.lead)) return entry
     const { sourceLeadRef } = subject
     if (acquitted.has(sourceAcquittalKeyOf(intakeHeadSha, entry.case)))
       return { kind: 'excluded', sourceLeadRef, reason: 'already_acquitted' }
-    const question = reviewedQuestionOf(vulnClass)
+    const question = settledQuestionOf(vulnClass)
     return answered.some(
       a => answersQuestion(a.question, question) && coversOperation(a.lead, subject),
     )

@@ -105,25 +105,57 @@ function isSwarmRunFailureSettlement(v: unknown): v is SwarmRunFailureSettlement
   return typeof kind === 'string' && Object.hasOwn(SWARM_RUN_FAILURE_KINDS, kind)
 }
 
-function readCliScanTermination(
+interface CliTerminalEvent {
+  readonly outcome: 'completed' | 'failed'
+  readonly detail: Readonly<Record<string, unknown>>
+}
+
+const recordOf = (v: unknown): Readonly<Record<string, unknown>> =>
+  v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+
+/** The run's LATEST engine terminal event, `null` when the engine never reported one. */
+function latestTerminalEvent(
   storage: Pick<Store, 'eventsAfter'>,
   runId: string,
-): CliScanTermination {
-  let last: { outcome: 'completed' | 'failed'; detail: unknown } | null = null
+): CliTerminalEvent | null {
+  let last: CliTerminalEvent | null = null
   for (let after = 0; ;) {
     const page = storage.eventsAfter(runId, after)
     if (page.length === 0) break
     for (const ev of page) {
       const outcome = CLI_ENGINE_TERMINAL_EVENTS[ev.kind]
-      if (outcome) last = { outcome, detail: ev.detail }
+      if (outcome) last = { outcome, detail: recordOf(ev.detail) }
     }
     after = page[page.length - 1]!.id
   }
+  return last
+}
+
+/** The engine counter of the exchanges recorded in the agents' own `kovo-run` rounds (`prove-devtools-har.ts`). */
+const AGENT_ROUND_EXCHANGES_COUNTER = 'coding_prove.round_har.entries_written'
+
+/**
+ * `summary.json` `agentWireExchanges`: the live exchanges the agents' own rounds sent. Never the run row's
+ * `spentRequests`: host recon and bootstrap probes raise that before the first model turn. `null`: the engine reported no
+ * counters (unknown, never a fake 0); a reported counter set without this counter is a measured 0.
+ */
+export function cliAgentWireExchanges(
+  storage: Pick<Store, 'eventsAfter'>,
+  runId: string,
+): number | null {
+  const counters = latestTerminalEvent(storage, runId)?.detail.engineCounters
+  if (!counters || typeof counters !== 'object') return null
+  const count = recordOf(counters)[AGENT_ROUND_EXCHANGES_COUNTER] ?? 0
+  return typeof count === 'number' && Number.isFinite(count) ? count : null
+}
+
+function readCliScanTermination(
+  storage: Pick<Store, 'eventsAfter'>,
+  runId: string,
+): CliScanTermination {
+  const last = latestTerminalEvent(storage, runId)
   if (last === null) return { outcome: 'unreported', stop: { kind: 'absent' }, settlement: null }
-  const detail = (last.detail && typeof last.detail === 'object' ? last.detail : {}) as Record<
-    string,
-    unknown
-  >
+  const { detail } = last
   return {
     outcome: last.outcome,
     stop: decodeCliStopReason(detail.stopReason),

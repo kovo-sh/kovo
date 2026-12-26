@@ -1,11 +1,11 @@
 /**
  * Top-up of a red batch's retest (E2L-P50-1226-19 a). A red batch whose culprits were named (merge-batch-smart-triage.mts)
  * re-gates its other members together. That retest costs one gate whatever its size, so on the merge train the waiting
- * tickets join it up to the claim's own batch size, once per batch, instead of waiting for it and then gating:
+ * tickets join each retest up to the claim's own batch size, instead of waiting for it and then gating:
  *   - merge-batch asks its `topUp` port for tickets that may join the kept members (merge-train-speculative.mts claims
  *     them; a hand run has no queue: NO_TOP_UP), gives each the same preflight as a claimed member and gates kept +
  *     joined as one group;
- *   - green lands them all; red takes the usual path over that whole group (blame, then binary split);
+ *   - green lands them all; red on a new failing test names culprits again, else the whole group splits as usual;
  *   - the named culprits still gate on their own afterwards, without joined tickets.
  * Only the culprit-named retest is topped up: the line / failing-test blame proves its owner by "red with it, green
  * without it", and a joined ticket would change the second half of that proof.
@@ -45,6 +45,9 @@ export function claimOpts(claims: readonly ToppedClaim[]): ClaimOpts {
   }
 }
 
-/** May waiting tickets join a retest of `kept`? Never beside a critical one: a joined ticket could fail its retest. */
-export const mayTopUp = (kept: readonly ToppedClaim[]): boolean =>
-  kept.length > 0 && !kept.some(c => entryPriority(c) === 'critical')
+/**
+ * May waiting tickets join a retest of red batch `batch`? Never one that holds a critical ticket, kept or blamed: a
+ * joined ticket that fails would add gate rounds the critical one waits for.
+ */
+export const mayTopUp = (batch: readonly ToppedClaim[]): boolean =>
+  !batch.some(c => entryPriority(c) === 'critical')

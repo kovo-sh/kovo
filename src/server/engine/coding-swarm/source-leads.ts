@@ -16,13 +16,16 @@
  * the durable `coding_swarm.board.lead_acquitted` run event, which outlives `board.dispose()`.
  */
 import { join } from 'node:path'
+import { CANONICAL_UNIVERSE, egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { RuntimeSourceLead } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact } from '../../redact.ts'
-import type {
-  BoardLeadHost,
-  LeadAcquittal,
-  LeadWireRead,
-  LeadWireRow,
+import {
+  leadWireAnswerOf,
+  type BoardLeadHost,
+  type LeadAcquittal,
+  type LeadWireRead,
+  type LeadWireRow,
+  type LeadWireUniverse,
 } from './board-lead-lifecycle.ts'
 import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
 import { ROOT_ONLY_LEAD_AREA, UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
@@ -40,6 +43,12 @@ import { isMissingFile, readFrom } from './wire-index-tail.ts'
 /** The run event one acquittal persists as (`detail`: a {@link LeadAcquittal} with its text redacted). */
 const LEAD_ACQUITTED_EVENT = 'coding_swarm.board.lead_acquitted'
 
+/** A ledger line's `fork` (`exchangeUniverseIdOf`); anything but an id attests no universe. */
+function universeOf(fork: unknown): LeadWireUniverse {
+  if (typeof fork !== 'string' || fork === '') return { kind: 'unattested' }
+  return egressUniverseOf(fork === CANONICAL_UNIVERSE ? null : { forkId: fork })
+}
+
 /** One `route-ledger.jsonl` line; `null` for a malformed row, one naming no origin included (it is no evidence on any route). */
 function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
   let r: Readonly<Record<string, unknown>>
@@ -55,7 +64,8 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
   if (typeof persona !== 'string' || typeof status !== 'number') return null
   if (typeof pathTemplate !== 'string' || !pathTemplate.startsWith('/')) return null
   const op = typeof opId === 'string' ? opId : `${String(method)} ${pathTemplate}`
-  return { workerId, roundId, origin, op, persona, status }
+  const answer = leadWireAnswerOf(status)
+  return { workerId, roundId, origin, op, persona, universe: universeOf(r['fork']), answer }
 }
 
 /** The host-written route ledger rows past byte `cursor` (no file yet: no round has run). */

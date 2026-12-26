@@ -95,7 +95,14 @@ test('a same-question board lead stays open at intake: only the settled sealed r
   for (const oracle of ['intra_tenant_rbac', 'bfla', 'unspecified', null])
     assert.deepEqual(
       intakeKinds(postOf(oracle)),
-      ['review', `board_lead:${oracle ?? 'unspecified'}`],
+      [
+        'review',
+        `board_lead:${oracle ?? 'unspecified'}`,
+        // An untyped claim is argued as a defect too.
+        ...(oracle === null || oracle === 'unspecified'
+          ? ['board_lead:unspecified_input_handling']
+          : []),
+      ],
       String(oracle),
     )
 })

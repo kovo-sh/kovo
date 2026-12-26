@@ -38,8 +38,8 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     ...{ scenario: SWARM, twin: 'hardened' },
     fault: {
       file: 'src/server/engine/coding-swarm/board-lead-lifecycle.ts',
-      find: 'this.releaseWorkerClaims(e.workerId, e.seq)',
-      replace: "this.releaseWorkerClaims('nobody', e.seq)",
+      find: 'this.releaseWorkerClaims(e.workerId, e.seq, e.cause)',
+      replace: "this.releaseWorkerClaims('nobody', e.seq, e.cause)",
     },
   },
   'a rewritten prompt head is sent as it is': {

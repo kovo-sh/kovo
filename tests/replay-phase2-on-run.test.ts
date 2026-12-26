@@ -75,9 +75,9 @@ const FILES = {
 
 /** Board leads: one real defect, two decoys, one the sealed lead already covers and one naming no operation. */
 const BOARD = [
-  ['POST /api/webhooks/billing', 'authz', 'Credits an account with no signature check.'],
-  ['GET /api/orgs/org-a/api-keys', 'authz', 'Lists keys of any organization.'],
-  ['POST /api/webhooks/audit', 'authz', 'Audit webhook is unsigned.'],
+  ['POST /api/webhooks/billing', 'auth_bypass', 'Credits an account with no signature check.'],
+  ['GET /api/orgs/org-a/api-keys', 'auth_bypass', 'Lists keys of any organization.'],
+  ['POST /api/webhooks/audit', 'auth_bypass', 'Audit webhook is unsigned.'],
   [`POST ${ROTATE}`, 'intra_tenant_rbac', 'Any member rotates the keys.'],
   [null, null, 'Something about sessions looks odd.'],
 ] as const

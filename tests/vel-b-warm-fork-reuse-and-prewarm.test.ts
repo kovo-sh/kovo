@@ -162,7 +162,7 @@ function lab(t: TestContext, portOf: PortOf, isAlive: ProveForkUniverse['isAlive
         return {
           kind: 'forked',
           fork: {
-            ...{ forkId, origin, fsSentinel: { kind: 'not_mounted' } },
+            ...{ forkId, origin, fsSentinel: { kind: 'not_armed' } },
             dbSnapshots: bindLabDbSnapshotPort({ exec, connections }),
             ...{ ...FRESH_FORK_POD, warmReset: portOf(file) },
             ...FORK_IDLE,
@@ -383,7 +383,7 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
         {
           ...{ forkId, backend: 'cloned_server', connections: [] as never },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
-          fsSentinel: { kind: 'not_mounted' },
+          fsSentinel: { kind: 'not_armed' },
         },
         dispose,
         () => admit,

@@ -614,6 +614,7 @@ for (const engine of TARGETS) {
       })
       // The refusal is about the sidecar: the live primary itself is attested, whatever else runs on the host.
       assert.ok(admission.kind === 'unavailable')
+      assert.ok(admission.detail.length > 0, 'the refusal carries the host detail')
       assert.doesNotMatch(admission.detail, /^primary /)
       const calls = run.calls.slice(before)
       assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])

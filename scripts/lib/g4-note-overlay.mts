@@ -44,7 +44,8 @@ const ID_LIST_CLAIMS = ['anonControls', 'controls', 'transcript', 'priorRunGrant
 const OTHER_CLASS_SAME_ROUTING: Readonly<Record<LeadAdmitClass, LeadAdmitClass>> = {
   premise_gap: 'taxonomy_unclassified',
   taxonomy_unclassified: 'structural_block',
-  structural_block: 'premise_gap',
+  structural_block: 'control_gap',
+  control_gap: 'premise_gap',
   unseedable_custody: 'safety_blocked_destructive',
   safety_blocked_destructive: 'unseedable_custody',
 }

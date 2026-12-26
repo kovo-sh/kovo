@@ -277,11 +277,14 @@ export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
 // legacy `compute_expr` twin confirms on the `algebraic_eval` round, so none seeds; 2D-4a precursor: the legacy
 // `query_differential` `c13Pins` twins no longer seed, so this base-pinned lane never imports a legacy oracle module.)
 const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
+const JWT_FAMILY = 'jwt_oauth_bypass'
 
 /** Every corpus seed lane of one walk: relational causal fuzz seeds, Auth-Lifecycle seeds and DB-create seeds. */
 export interface CorpusSeeds {
   readonly causal: FuzzFixture[]
   readonly lifecycle: FuzzFixture[]
+  /** Every confirming TP `jwt_oauth_bypass` sealer pin, as a causal capsule: Family BH's seeds. */
+  readonly jwtForgery: FuzzFixture[]
   /**
    * Every confirming TP `tenancyPin` case whose binding ledger seals a `db_create_span`, as the `tenancy_canary` oracle
    * input `tests/kernel-parity-pin.test.ts` judges (`corpusTenancyInput`): the DB-plane owner-create seeds the Family M
@@ -345,6 +348,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const dir = CORPUS_DIR
   const causal: FuzzFixture[] = []
   const lifecycle: FuzzFixture[] = []
+  const jwtForgery: FuzzFixture[] = []
   const dbCreate: FuzzFixture[] = []
   const plantedCredit: FuzzFixture[] = []
   const besideError: FuzzFixture[] = []
@@ -398,13 +402,15 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       const relational = claimsRelationalBoundary(pin.request)
       const lifecycleFamily = LIFECYCLE_FAMILIES.has(pin.request.family)
       const message = isBrowserExecMessage(pin.request)
-      if (!relational && !lifecycleFamily && !message) continue
+      const jwt = pin.request.family === JWT_FAMILY
+      if (!relational && !lifecycleFamily && !message && !jwt) continue
       const snapshot = confirmedCapsuleOf(pin.request)
       if (snapshot === null) continue // a stale / rejecting recorded TP is a parity-pin concern, not a fuzz seed
       const seed = `${CORPUS_REL}/${file}#${pin.id}`
       if (relational) causal.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
       if (message) browserExecMessage.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
       if (lifecycleFamily) lifecycle.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
+      if (jwt) jwtForgery.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
     }
     for (const pin of pins) {
       if (pin.side !== 'tp' || !isBrowserExecPeerDenied(pin.request)) continue
@@ -417,6 +423,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   return {
     causal,
     lifecycle,
+    jwtForgery,
     dbCreate,
     plantedCredit,
     besideError,

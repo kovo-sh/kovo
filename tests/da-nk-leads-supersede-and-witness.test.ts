@@ -154,7 +154,10 @@ describe('2. an explore lead keeps its question and all its witnesses', () => {
     const { docs } = exploreOf()
     assert.deepEqual(docs?.witnesses, [{ kind: 'explore_served_2xx', exchangeIds: ['x2', 'x3'] }])
     assert.deepEqual(docs?.alternateWitnesses, [
-      { kind: 'explore', probeExchangeId: 'x4', denialExchangeIds: ['x5'] },
+      {
+        ...{ kind: 'explore', probeExchangeId: 'x4' },
+        denial: { kind: 'same_operation_peer', denialExchangeIds: ['x5'] },
+      },
     ])
   })
 
@@ -175,7 +178,8 @@ describe('2. an explore lead keeps its question and all its witnesses', () => {
 
 describe('3. an acquittal covers the witnesses it was reached on', () => {
   const explore = (probeExchangeId: string, ...denialExchangeIds: string[]) => ({
-    ...{ kind: 'explore', probeExchangeId, denialExchangeIds },
+    ...{ kind: 'explore', probeExchangeId },
+    denial: { kind: 'same_operation_peer', denialExchangeIds },
   })
   const leadOf = (evidence: Record<string, unknown>) =>
     ({
@@ -198,6 +202,12 @@ describe('3. an acquittal covers the witnesses it was reached on', () => {
     assert.notEqual(keyOf(refs(own)), keyOf(refs(own, b)))
     assert.equal(keyOf(refs(own, b, c)), keyOf(refs(own, c, b)))
     assert.equal(keyOf(refs(own)), keyOf(leadOf({})), 'a row naming no alternate keeps its key')
+  })
+
+  test('a witness recorded before its denial was tagged reads as a peer one', () => {
+    const untagged = { kind: 'explore', probeExchangeId: 'p2', denialExchangeIds: ['d2'] }
+    assert.deepEqual(alternateWitnessRefsOf(refs(own, untagged)), [explore('p2', 'd2')])
+    assert.equal(keyOf(refs(own, untagged)), keyOf(refs(own, explore('p2', 'd2'))))
   })
 
   test('malformed witnesses never share the key of a lead that has none', () => {

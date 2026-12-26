@@ -23,6 +23,8 @@ import {
   rotateJsonSession,
 } from './persona-auth-json-bundle.ts'
 import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
+import { redirectTargetOf } from './sign-in-write-surface.ts'
+import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { loginInterstitialOf, normalizeVerifyPath } from './session-liveness.ts'
 import {
@@ -551,6 +553,11 @@ export async function jsonLoginStrategy(
     return {
       status: probeRes.status,
       wwwAuthenticate: probeRes.headers.get('www-authenticate'),
+      redirectTo: redirectTargetOf(
+        probeRes.status,
+        toLosslessHeaderList(probeRes.headers),
+        probeTarget.url,
+      ),
       body: (await probeRes.text()).slice(0, SESSION_LIVENESS_BUDGET.maxBodyChars),
     }
   }

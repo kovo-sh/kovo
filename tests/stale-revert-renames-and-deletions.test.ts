@@ -49,6 +49,14 @@ function history() {
     branch(stream: string, files: Files) {
       return commit(stream, `fix ${stream}`, files, main)
     },
+    /** Land an existing branch commit; `files` are its changes. */
+    landTip(tip: number, files: Files) {
+      main = commit('main', 'Merge a finished branch (merge batch)', files, main, tip)
+    },
+    /** A commit on top of `tip` that merges main in; `files` is what differs from `tip`. */
+    stack(stream: string, tip: number, files: Files) {
+      return commit(stream, `Merge main into ${stream}`, files, tip, main)
+    },
     check(t: TestContext, tipMark: number) {
       const root = mkdtempSync(join(tmpdir(), 'kovo-srg-rename-'))
       t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -98,4 +106,23 @@ test('a rename beside a restore of superseded content still flags the restore', 
   h.land('v2', { 'src/x.ts': 'v2\n' })
   const tip = h.branch('mixed', { 'src/a.ts': null, 'src/b.ts': BODY, 'src/x.ts': 'v1\n' })
   assert.deepEqual(h.check(t, tip), ['restore src/x.ts'])
+})
+
+test('a branch stacked on a landed one, with main merged in, owns none of main content', t => {
+  // 2026-12-26: two merge bases (the landed branch, the merged main); against the first, `src/x.ts` read as its change.
+  const stacked = (own: Files) => {
+    const h = history()
+    const lower = h.branch('lower', { 'src/lower.ts': 'lower\n' })
+    h.land('v2', { 'src/x.ts': 'v2\n' })
+    const tip = h.stack('upper', lower, { 'src/x.ts': 'v2\n', 'src/upper.ts': 'upper\n', ...own })
+    h.landTip(lower, { 'src/lower.ts': 'lower\n' })
+    h.land('v3', { 'src/x.ts': 'v3\n' })
+    return h.check(t, tip)
+  }
+  assert.deepEqual(stacked({}), [])
+  assert.deepEqual(
+    stacked({ 'src/x.ts': 'v1\n' }),
+    ['restore src/x.ts'],
+    'its own restore still flags',
+  )
 })
