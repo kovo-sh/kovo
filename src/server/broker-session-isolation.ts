@@ -7,7 +7,7 @@ import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/b
 import type { NamedSecret } from './redact.ts'
 import { assertNever } from '../shared/run-status.ts'
 import type { ForkLoginLatches, SessionIntent } from './boundary/auth/fork-session-contracts.ts'
-import type { IsolatedMintResult } from './boundary/auth/isolated-mint-target.ts'
+import type { IsolatedMintResult, UnisolatableReason } from './boundary/auth/isolated-mint-target.ts'
 import type { S0SessionVault } from './boundary/auth/s0-session-vault.ts'
 import type { RuntimeHopRound } from './core/ports/kovo-scan-runtime-http.ts'
 import type { RuntimeForkDial } from './core/ports/kovo-scan-runtime-http.ts'
@@ -93,12 +93,12 @@ export type IsolatedSessionLookup = CachedIsolatedSession & {
 
 /**
  * Outcome of one isolated-session mint: a usable `session`, a persona the handler `unisolatable` declares it cannot
- * isolate (a static credential has no login to replay: the shared session stays authoritative), or a login that THREW,
- * faulted or yielded no usable credential (`mint_failed`, with its error class): never confused with the shared session.
+ * isolate (no login to replay, `why`: the shared session stays authoritative), or a login that THREW, faulted or
+ * yielded no usable credential (`mint_failed`, with its error class): never confused with the shared session.
  */
 export type IsolatedSessionMintOutcome =
   | { readonly kind: 'session'; readonly lookup: IsolatedSessionLookup }
-  | { readonly kind: 'unisolatable' }
+  | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
   | { readonly kind: 'mint_failed'; readonly error: string }
 
 /** A cached isolated session plus the principal its minted wire credential binds (never leaves the cache). */
@@ -110,7 +110,7 @@ type StoredIsolatedSession = CachedIsolatedSession & {
 /** Settled single-flight mint (cached on `session` only). */
 type SettledIsolatedMint =
   | { readonly kind: 'session'; readonly entry: StoredIsolatedSession }
-  | { readonly kind: 'unisolatable' }
+  | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
   | { readonly kind: 'mint_failed'; readonly error: string }
 
 function mintErrorClass(error: unknown): string {
@@ -459,7 +459,7 @@ export class IsolatedSessionCache {
         })
         switch (minted.kind) {
           case 'unisolatable':
-            return { kind: 'unisolatable' }
+            return { kind: 'unisolatable', why: minted.why }
           case 'fault':
             return { kind: 'mint_failed', error: `IsolatedMintFault: ${minted.why}: ${minted.detail}` }
           case 'minted':
@@ -642,7 +642,8 @@ export interface ResolvedBrokerPersonaHeaders {
 
 /**
  * Persona-header resolution of one exchange. `isolated_mint_failed`: an isolated (control / fresh / named) session was
- * requested and its login threw, so the exchange has no clean credential; the shared session is never substituted.
+ * requested and its login threw or cannot exist (an imported session), so the exchange has no clean credential; the
+ * shared session is never substituted.
  */
 export type EffectiveBrokerPersonaHeaders =
   | ResolvedBrokerPersonaHeaders
@@ -732,6 +733,11 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   switch (outcome.kind) {
     case 'unisolatable':
       if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.kind)
+      // A session that asked for its own live login may end it: an imported one is the only session the persona has.
+      if (outcome.why === 'imported_session' && universe.kind === 'canonical' && req.sessionGroupRole !== 'control') {
+        const error = 'imported_session: an imported credential has no login of its own, and its one session is shared'
+        return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error }
+      }
       return shared
     case 'mint_failed':
       if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.error)
