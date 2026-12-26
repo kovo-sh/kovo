@@ -7,7 +7,7 @@
  */
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import { isSafeRepoRelativePath } from '../../kernel/oracles/sca-corroborated-cve.ts'
+import { isSafeRepoRelativePath } from '../../kernel/support/modern-saas-custody-bind.ts'
 import type { SignedUrlHandlerWitness } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import {
   canonicalizeStoragePathname,

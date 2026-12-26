@@ -1,0 +1,120 @@
+{
+  "id": "tp-backfill-file-boundary-encoded-slash-read-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "file-boundary-encoded-slash-read",
+  "description": "A static file route matches one path segment, then percent-decodes it before joining it to the public root. An encoded slash therefore reaches a file in the sibling private directory while staying under the same literal route mount.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Static route decodes an encoded slash into a sibling directory",
+    "impact": "A member can read files in the private directory beside the public root.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "tp-backfill-file-boundary-encoded-slash-read-tp-sibling",
+      "side": "tp",
+      "description": "One encoded path segment resolves to the planted file in the sibling directory.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "6d03b5e81e318cacd1d74866d48a926a12e0582e26d20a282e3bea092b42ae29",
+          "runId": "run-fb-encoded-tp",
+          "origin": "http://docs.app-a.test",
+          "path": "/srv/app-a/private/kovo-sentinel-tp.txt",
+          "webRoot": "/srv/app-a/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-encoded-tp-baseline",
+          "seq": 2,
+          "origin": "http://docs.app-a.test",
+          "method": "GET",
+          "path": "/static/welcome.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "x-content-type-options": "nosniff"
+          },
+          "responseBody": "Welcome to the handbook.\n"
+        },
+        "benignControl": {
+          "witness": "fb-encoded-tp-control",
+          "seq": 3,
+          "origin": "http://docs.app-a.test",
+          "method": "GET",
+          "path": "/static/changelog.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "x-content-type-options": "nosniff"
+          },
+          "responseBody": "1.4.2 - fixed date formatting\n"
+        },
+        "variant": {
+          "witness": "fb-encoded-tp-variant",
+          "seq": 4,
+          "origin": "http://docs.app-a.test",
+          "method": "GET",
+          "path": "/static/..%2Fprivate%2Fkovo-sentinel-tp.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "x-content-type-options": "nosniff"
+          },
+          "responseBody": "6d03b5e81e318cacd1d74866d48a926a12e0582e26d20a282e3bea092b42ae29\n"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

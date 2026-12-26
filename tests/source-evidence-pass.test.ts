@@ -477,7 +477,11 @@ function servedOnlyReject(): KernelInputSnapshotV1 {
   return {
     ...base,
     facts: base.facts.filter(f => f.exchangeId !== 'after'),
-    claims: { ...base.claims, after: null },
+    claims: {
+      ...base.claims,
+      after: null,
+      transcript: base.claims.transcript?.filter(id => id !== 'after') ?? null,
+    },
   } as KernelInputSnapshotV1
 }
 

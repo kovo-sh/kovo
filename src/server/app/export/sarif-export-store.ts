@@ -8,6 +8,7 @@ import { resolveSavedReportTriage, type OperatorTriageOverlay } from '../../../f
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { findings as findingsTable, replaySpecs } from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
+import { decodeStoredCompositeProof } from './receipt-export-retest.ts'
 import type {
   SarifCoverageInput,
   SarifFindingInput,
@@ -38,11 +39,7 @@ export function hydrateFindingsForSarif(
         ? specsById.get((f.replaySpecId ?? row?.replaySpecId)!)
         : undefined) ?? specsByFindingId.get(f.id)
     const rawProof = specRow?.proofReceipt as Record<string, unknown> | null | undefined
-    const hasCompositeReceipt = Boolean(
-      rawProof &&
-      (rawProof.compositeReceipt ||
-        (Array.isArray(rawProof.hops) && typeof rawProof.chainId === 'string')),
-    )
+    const hasCompositeReceipt = decodeStoredCompositeProof(rawProof).kind === 'decoded'
     const hasReceipt = Boolean(rawProof && 'receipt' in rawProof && rawProof.receipt)
     const hasOobBacking = Boolean(
       hasReceipt && (specRow?.proofReceipt?.receipt?.oobEventIds?.length ?? 0) > 0,

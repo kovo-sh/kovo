@@ -1,5 +1,5 @@
 import type { NegotiationRejectCode } from '../../../kernel/support/negotiation-binding.ts'
-import type { OriginParityRejection } from '../../../kernel/support/v8-family-evidence.ts'
+import type { OriginParityRejection } from '../../../kernel/support/origin-and-body-primitives.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**
@@ -8,7 +8,7 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  *   - `capability-lattice.ts` (`evaluateSuperiorTargetMutation`, via `intra-tenant-rbac`);
  *   - `scoped-capability-lattice.ts` (`assessScopedCapabilityDominance`): the bare predicate `rejectedBy` literal plus
  *     the `scoped_<code>` form `resource-scoped-rbac` re-emits;
- *   - `v8-family-evidence.ts` (`evaluateOriginParity`, via the v8 families / control legitimacy);
+ *   - `origin-and-body-primitives.ts` (`evaluateOriginParity`, via the v8 families / control legitimacy);
  *   - `field-scope-membership.ts` (`evaluateFieldScopeMembership`, via `field-scope-rls`);
  *   - `signed-url-mint.ts` / `signed-url-traversal.ts` (the `signed_url_mint` receipt verifiers);
  *   - `negotiation-binding.ts` (`negotiationPlanesBind`, the arm-pairing proactive negotiation binding).

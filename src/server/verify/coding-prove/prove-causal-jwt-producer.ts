@@ -4,8 +4,8 @@
  * `evaluateCausalProof` (`settleCausalProofRequest` -> `adaptJwtOauthBypass` over the causal evaluator) settles it
  * (P2-2B-2: the ONLY verdict source of a `jwt_oauth_bypass` round; no legacy sub-oracle remains):
  *  - the forgery: the declared tamper kind as the host-forged technique, the exact token the probe's single
- *    representable carrier atom (`Authorization: Bearer`, one cookie pair, or 2B-Pre-2k2 the one custom header whose
- *    whole value is the attested JWS) put on the wire, bound to the broker's attested probe JWS by its SHA-256, plus
+ *    representable carrier atom (`Authorization: Bearer`, one cookie pair, 2B-Pre-2k2 the one custom header whose whole
+ *    value is the attested JWS, or C-44 the one query / form / JSON body slot holding it) put on the wire, bound to the broker's attested probe JWS by its SHA-256, plus
  *    the round's target-served JWS digests (`served_jws_digests` custody);
  *  - the invalid-credential control: the round's garbage-token `control` arm (the kernel binds it to the probe);
  *  - the `anon_denied` negative control: the round's credential-free `unauthControl` arm;
@@ -23,9 +23,15 @@
 import { createHash } from 'node:crypto'
 import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import {
+  readRequestSlot,
+  requestSlotJws,
+  type SlotRequest,
+} from '../../kernel/support/jwt-wire-carrier.ts'
+import {
   captureIdpIssuanceLedger,
   idpIssuanceReadLabel,
 } from '../../runtime/lab/ext-oidc-issuance-ledger.ts'
+import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import {
   type CausalArming,
   type CausalSettlement,
@@ -38,6 +44,7 @@ import {
   type TypedDeltaUnarmedReason,
   typedDeltaEffectOf,
 } from './prove-causal-temporal-producer.ts'
+import { requestBodyViewOf } from './prove-csrf-token-carrier.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -61,6 +68,27 @@ export interface JwtCausalCustody {
   /** SHA-256 (hex) of the probe's single attested compact JWS (`null`: none or ambiguous: an opaque credential). */
   readonly probeJwsSha256: string | null
   readonly servedJwsDigests: readonly string[]
+}
+
+/** One recorded exchange's raw request as the kernel's JWT slot reading (a body recorded without its wire text: unread). */
+const slotRequestOf = (ex: RecordedRoundExchange): SlotRequest => ({
+  pathAndQuery: ex.pathAndQuery,
+  mediaType: requestMediaTypeOf(ex.requestHeaders),
+  body: ex.requestBody ?? (requestBodyViewOf(ex).kind === 'absent' ? '' : null),
+})
+
+/**
+ * C-44: the SHA-256 of the one distinct compact JWS the probe carried across its credential headers (`headerJwsSha256`,
+ * broker-attested), query and body; `null` when it carried none, or two distinct ones the server may choose between.
+ */
+export function probeJwsSha256Of(
+  probe: RecordedRoundExchange,
+  headerJwsSha256: string | null,
+): string | null {
+  const distinct = new Set(requestSlotJws(slotRequestOf(probe)).map(j => sha256Hex(j.token)))
+  if (headerJwsSha256 !== null) distinct.add(headerJwsSha256)
+  const [only] = distinct
+  return distinct.size === 1 ? (only ?? null) : null
 }
 
 /** Why the probe's token rides no single representable carrier atom. */
@@ -94,6 +122,19 @@ const repeatsHeaderName = (ex: RecordedRoundExchange): boolean => {
   return new Set(names).size !== names.length
 }
 
+/** C-44: the one query / form / JSON body slot whose whole value is the attested JWS (a repeated key is ambiguous). */
+function slotToken(probe: RecordedRoundExchange, jwsSha256: string | null): Carried | CarrierMiss {
+  const request = slotRequestOf(probe)
+  const hits = requestSlotJws(request).filter(j => sha256Hex(j.token) === jwsSha256)
+  const [hit] = hits
+  if (hits.length > 1) return 'carrier_ambiguous'
+  if (hit === undefined || hit.carrier === null) return 'carrier_unrepresentable'
+  const slot = readRequestSlot(hit.carrier, request)
+  return slot.kind === 'token' && slot.token === hit.token
+    ? { carrier: hit.carrier, token: hit.token }
+    : 'carrier_ambiguous'
+}
+
 /** The probe's single representable carrier atom and the token it carries, else the named miss. */
 function carriedToken(
   probe: RecordedRoundExchange,
@@ -112,7 +153,8 @@ function carriedToken(
   if (cookie === undefined) {
     const hits = headers.filter(([, v]) => jwsSha256 !== null && sha256Hex(v) === jwsSha256)
     const [hit] = hits
-    if (hit === undefined || hits.length !== 1) return 'carrier_unrepresentable'
+    if (hit === undefined) return slotToken(probe, jwsSha256)
+    if (hits.length !== 1) return 'carrier_unrepresentable'
     return { carrier: { kind: 'custom_header', name: hit[0] }, token: hit[1] }
   }
   const pairs = cookie

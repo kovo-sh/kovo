@@ -218,7 +218,7 @@ describe('WebSocket handshake keeps WS_HANDSHAKE_OWNED', () => {
         },
       )
       t.after(() => session.close())
-      assert.equal(session.handshake.accepted, true)
+      assert.equal(session.handshake.verdict.kind, 'accepted')
       const values = (name: string): string[] =>
         received.flatMap((v, i) =>
           i % 2 === 0 && v.toLowerCase() === name ? [received[i + 1]!] : [],
@@ -259,11 +259,11 @@ describe('WebSocket handshake keeps WS_HANDSHAKE_OWNED', () => {
         },
       )
       t.after(() => session.close())
-      const { accepted, subprotocol, refusal } = session.handshake
-      assert.equal(session.isOpen, accepted, lines.join())
-      return { accepted, subprotocol, refusal }
+      const { verdict } = session.handshake
+      assert.equal(session.isOpen, verdict.kind === 'accepted', lines.join())
+      return verdict
     }
-    const open = { accepted: true, refusal: null }
+    const open = { kind: 'accepted' }
     assert.deepEqual(await connect(), { ...open, subprotocol: null })
     assert.deepEqual(await connect('Sec-WebSocket-Protocol: app.v2'), {
       ...{ ...open, subprotocol: 'app.v2' },
@@ -277,10 +277,10 @@ describe('WebSocket handshake keeps WS_HANDSHAKE_OWNED', () => {
         ...['Sec-WebSocket-Protocol: app.v1', 'Sec-WebSocket-Protocol: app.v2'],
       ],
     ] as const) {
-      const { accepted, subprotocol, refusal } = await connect(...lines)
-      assert.deepEqual({ accepted, subprotocol }, { accepted: false, subprotocol: null })
-      assert.match(refusal ?? '', reason)
-      assert.doesNotMatch(refusal ?? '', /app\.v/, 'the answer itself is not logged')
+      const verdict = await connect(...lines)
+      assert.ok(verdict.kind === 'client_failed_101')
+      assert.match(verdict.reason, reason)
+      assert.doesNotMatch(verdict.reason, /app\.v/, 'the answer itself is not logged')
     }
   })
 })

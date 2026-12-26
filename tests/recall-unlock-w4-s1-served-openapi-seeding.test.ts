@@ -308,7 +308,13 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     assert.deepEqual(events, [
       {
         kind: 'surface.project_spec_routes',
-        detail: { truncated: [], parseFailures: 1, unresolvedPathRefs: 0 },
+        detail: {
+          truncated: [],
+          parseFailures: 1,
+          unresolvedPathRefs: 0,
+          incompleteBodies: 0,
+          serverMountGaps: [],
+        },
       },
     ])
   })

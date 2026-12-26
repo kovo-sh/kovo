@@ -80,7 +80,7 @@ const KEPT: readonly Kept[] = [
   kernelDebt('kernel/invariants/state-witness.ts', 'decodedRequest'),
   kernelDebt('kernel/oracles/family-2.ts', 'decodeReq'),
   kernelDebt('kernel/support/econ-binding.ts', 'transportOf'),
-  kernelDebt('proof-kernel/publicness.ts', 'stepWireBody'),
+  kernelDebt('kernel/support/non-public-wire-stage.ts', 'stepWireBody'),
 ]
 
 interface Hit {

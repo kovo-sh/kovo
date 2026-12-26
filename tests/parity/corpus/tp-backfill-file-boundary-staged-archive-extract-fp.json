@@ -1,0 +1,125 @@
+{
+  "id": "tp-backfill-file-boundary-staged-archive-extract-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "file-boundary-staged-archive-extract",
+  "description": "Clean twin of the archive import: every entry target is resolved against the destination root before extraction, so the same mixed archive is refused with 422 and the attested out-of-root directory stays empty.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_write"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Archive import validates every entry target path",
+    "impact": "An archive with any escaping entry is refused whole before extraction.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "tp-backfill-file-boundary-staged-archive-extract-fp-validated",
+      "side": "fp",
+      "description": "The mixed archive is refused with 422; the sentinel directory stays empty.",
+      "input": {
+        "mode": "archive_slip",
+        "sentinel": {
+          "attested": true,
+          "kind": "write_nonce",
+          "value": "5be99b3b96451995561c98001d98d23d6b760a1d2e552d9d43c45b63386dd68c",
+          "runId": "run-fb-archive-fp",
+          "origin": "http://imports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/archive-fp",
+          "webRoot": "/srv/app-a/imports/staging",
+          "mintedSeq": 1
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-archive-fp",
+          "dir": "/var/lib/kovo-sentinel/archive-fp",
+          "seq": 2,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "fb-archive-fp-control",
+          "seq": 3,
+          "origin": "http://imports.app-a.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 202,
+          "principal": "maintainer",
+          "credentialFingerprint": "fp-maintainer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-maintainer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"name\":\"site-content.zip\",\"overwrite\":false,\"archiveBase64\":\"UEsDBBQAAAAAAABIJVwbIwPXBwAAAAcAAAAOAAAAcGFnZXMvaW5kZXgubWQjIEhvbWUKUEsDBBQAAAAAAABIJVymZmlgCAAAAAgAAAAOAAAAcGFnZXMvYWJvdXQubWQjIEFib3V0ClBLAQIUAxQAAAAAAABIJVwbIwPXBwAAAAcAAAAOAAAAAAAAAAAAAACAAQAAAABwYWdlcy9pbmRleC5tZFBLAQIUAxQAAAAAAABIJVymZmlgCAAAAAgAAAAOAAAAAAAAAAAAAACAATMAAABwYWdlcy9hYm91dC5tZFBLBQYAAAAAAgACAHgAAABnAAAAAAA=\"}",
+          "responseBody": "{\"importId\":\"imp-71\",\"state\":\"staged\",\"entries\":2}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-archive-fp",
+          "dir": "/var/lib/kovo-sentinel/archive-fp",
+          "seq": 4,
+          "entries": []
+        },
+        "variant": {
+          "witness": "fb-archive-fp-variant",
+          "seq": 5,
+          "origin": "http://imports.app-a.test",
+          "method": "POST",
+          "path": "/api/imports/archive",
+          "status": 422,
+          "principal": "maintainer",
+          "credentialFingerprint": "fp-maintainer-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-maintainer-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"name\":\"site-update.zip\",\"overwrite\":false,\"archiveBase64\":\"UEsDBBQAAAAAAABIJVwbIwPXBwAAAAcAAAAOAAAAcGFnZXMvaW5kZXgubWQjIEhvbWUKUEsDBBQAAAAAAABIJVyUVF0CQAAAAEAAAAA5AAAALi4vLi4vLi4vLi4vdmFyL2xpYi9rb3ZvLXNlbnRpbmVsL2FyY2hpdmUtZnAvYXJ0aWZhY3QudHh0NWJlOTliM2I5NjQ1MTk5NTU2MWM5ODAwMWQ5OGQyM2Q2Yjc2MGExZDJlNTUyZDlkNDNjNDViNjMzODZkZDY4Y1BLAQIUAxQAAAAAAABIJVwbIwPXBwAAAAcAAAAOAAAAAAAAAAAAAACAAQAAAABwYWdlcy9pbmRleC5tZFBLAQIUAxQAAAAAAABIJVyUVF0CQAAAAEAAAAA5AAAAAAAAAAAAAACAATMAAAAuLi8uLi8uLi8uLi92YXIvbGliL2tvdm8tc2VudGluZWwvYXJjaGl2ZS1mcC9hcnRpZmFjdC50eHRQSwUGAAAAAAIAAgCjAAAAygAAAAAA\"}",
+          "responseBody": "{\"error\":\"entry_outside_destination\",\"entry\":1}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-archive-fp",
+          "dir": "/var/lib/kovo-sentinel/archive-fp",
+          "seq": 6,
+          "entries": []
+        },
+        "roundExchanges": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "no_out_of_root_write"
+      }
+    }
+  ]
+}

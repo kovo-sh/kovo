@@ -8,17 +8,17 @@ import type {
   FindingDisposition,
 } from '../../../findings-view.ts'
 import type { VerifiedReplaySpecSummary } from '../../../replay-spec.ts'
+import type { CompositeReceiptVerification } from '../../core/receipts/receipt-records.ts'
 import type {
   CausalEdgeKind,
   CompositeProofReceipt,
-  CompositeReceiptVerification,
   HopSurface,
   ReplayMode,
-} from '../../composite-receipt.ts'
+} from '../../core/receipts/receipt-schemas.ts'
 import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import type { CompositeRetestClass } from '../../../shared/composite-retest-meta.ts'
 import type { PortableCoverageSummary } from '../../../shared/coverage-summary.ts'
-import type { ProofReceipt } from '../../proof-receipt.ts'
+import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { brokerExchanges } from '../../storage/schema.ts'
 
@@ -119,6 +119,25 @@ export interface CompositeReceiptExportInput {
   compositeVerdict?: CompositeRetestClass | null
 }
 
+/** One reading of the composite half of a persisted `replay_specs.proof_receipt`; damage is never read as absence. */
+export type StoredCompositeProof =
+  | { readonly kind: 'absent' }
+  | {
+      readonly kind: 'decoded'
+      readonly receipt: CompositeProofReceipt
+      readonly verification: NonNullable<CompositeReceiptExportInput['verification']> | null
+      readonly hopActors: Readonly<Record<string, string | null>>
+    }
+  | { readonly kind: 'undecodable'; readonly issues: readonly string[] }
+
+/** A persisted composite proof that failed to decode: every export names it instead of omitting the chain silently. */
+export interface UndecodableCompositeProof {
+  readonly findingId: string
+  readonly replaySpecId: string
+  /** `path: message` per schema issue, unredacted: each export surface scrubs under its own policy. */
+  readonly issues: readonly string[]
+}
+
 export interface PortableCompositeHopSummary {
   hopId: string
   order: number
@@ -207,6 +226,8 @@ export interface ProofReceiptExportPayload {
   }
   records: PortableReceiptRecord[]
   compositeReceipts?: PortableCompositeReceiptRecord[]
+  /** Confirmed findings' stored composite proofs that failed to decode; omitted when none, keeping digests stable. */
+  undecodableCompositeReceipts?: UndecodableCompositeProof[]
   coverageGaps: CoverageGapReport
   /** C39-W0-E plain host coverage summary of the run's latest report (counts only; absent on legacy reports). */
   coverageSummary?: PortableCoverageSummary

@@ -54,10 +54,10 @@ const READS: Readonly<Record<string, PinnedRead>> = {
     `${LEADS}/run-wire-dominance.ts#withRunDominance`,
     `${REVIEW}/thin-wire-effect.ts#settleWitnessEffect`,
   ),
-  // Superseded rows and the classes of assessed leads: never what the review argues (`ReviewedRun.leads`).
+  // Superseded rows: never what the review argues (`ReviewedRun.leads`).
   listVerificationLeadsForRun: {
     within: ORCHESTRATION,
-    owners: [SESSION_OPEN, `${ORCHESTRATION}/run-session-judged.ts#sourceFactsOf`],
+    owners: [SESSION_OPEN],
   },
 }
 

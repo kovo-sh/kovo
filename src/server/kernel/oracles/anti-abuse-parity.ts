@@ -55,12 +55,11 @@ import {
 } from '../support/typed-outcome.ts'
 import {
   CONTROL_OR_SPACE_RE,
-  HTTP_METHOD_RE,
   isHostVerifiedExchangeWitness,
-  normalizeCleanPath,
   normalizeHttpOrigin,
   type HostVerifiedExchangeWitness,
-} from './sca-corroborated-cve.ts'
+} from '../support/host-exchange-witness.ts'
+import { HTTP_METHOD_RE, normalizeCleanPath } from '../support/modern-saas-custody-bind.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/anti-abuse.ts` must classify (it fails `tsc` on a gap). */
 export type AntiAbuseRejectCode =

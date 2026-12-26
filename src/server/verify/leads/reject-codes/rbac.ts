@@ -1,3 +1,4 @@
+import type { WireRbacRejectCode } from '../../../kernel/authz/wire-rbac-core.ts'
 import type { IntraTenantRbacRejectCode } from '../../../kernel/oracles/intra-tenant-rbac-primitives.ts'
 import type { ResourceScopedRbacRejectCode } from '../../../kernel/oracles/resource-scoped-rbac.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
@@ -194,15 +195,34 @@ const KERNEL = {
   field_mask_not_field_level: 'premise_gap',
   field_mask_self_target: 'premise_gap',
   field_mask_readback_unbound: 'flash_suppliable',
+  // AuthZ kernel wire RBAC core: a missing or mis-ordered arm proves nothing either way, so no code refutes. A ledger the
+  // host failed to seal is an integrity fault; a citation that cannot carry its claim (an identical framing, a write
+  // that is no role raise) is a premise gap.
+  wire_rbac_ledger_unsealed: 'integrity',
+  wire_rbac_window_unquiesced: 'flash_suppliable',
+  wire_rbac_arms_unbound: 'flash_suppliable',
+  wire_rbac_principal_unbound: 'flash_suppliable',
+  wire_rbac_anon_not_refused: 'flash_suppliable',
+  wire_rbac_intervening_hop: 'flash_suppliable',
+  wire_rbac_superior_control_unproven: 'flash_suppliable',
+  wire_rbac_effect_unproven: 'flash_suppliable',
+  wire_rbac_framing_delta_absent: 'premise_gap',
+  wire_rbac_refusal_not_reconfirmed: 'flash_suppliable',
+  wire_rbac_role_assignment_unbound: 'premise_gap',
+  wire_rbac_capability_unlock_unproven: 'flash_suppliable',
 } as const satisfies Record<
-  Exclude<ResourceScopedRbacRejectCode | IntraTenantRbacRejectCode, keyof typeof REFUTED>,
+  Exclude<
+    ResourceScopedRbacRejectCode | IntraTenantRbacRejectCode | WireRbacRejectCode,
+    keyof typeof REFUTED
+  >,
   NonRefutedRejectClass
 > &
   Record<string, NonRefutedRejectClass>
 
 /**
  * `intra_tenant_rbac` oracle reject codes (`kernel/oracles/intra-tenant-rbac*.ts`) plus the C59-M2
- * `resource_scoped_rbac` oracle (`kernel/oracles/resource-scoped-rbac.ts`).
+ * `resource_scoped_rbac` oracle (`kernel/oracles/resource-scoped-rbac.ts`) and the AuthZ kernel's wire RBAC core
+ * (`kernel/authz/wire-rbac-core.ts`).
  */
 export const RBAC_REJECT_CODES: OracleRejectCodes = {
   registry: 'rbac',

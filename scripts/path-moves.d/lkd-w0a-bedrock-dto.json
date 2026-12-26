@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/support/host-mint-oracle.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "HostMintedOracle",
+        "defaultHostMintedOracle"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/support/replay-envelope-guard.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "ProofReceiptMode",
+        "proofReceiptMode",
+        "validateReplayAgentScriptEnvelope"
+      ],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

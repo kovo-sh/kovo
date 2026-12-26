@@ -10,7 +10,7 @@
  * id with a SHA-256 digest of the armed nonce (the nonce plaintext never enters the fact log).
  */
 import { createHash } from 'node:crypto'
-import type { HostBrowserTrace } from '../../composite-receipt.ts'
+import type { HostBrowserTrace } from '../../core/receipts/receipt-records.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'

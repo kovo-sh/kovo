@@ -48,6 +48,7 @@ import {
   type ProbeAcceptanceMode,
   responseMediaType,
 } from '../support/typed-outcome.ts'
+import type { RequestSlotCarrier } from '../support/jwt-wire-carrier.ts'
 import {
   isCreditedForbidden,
   verifyPolicyToggle,
@@ -258,11 +259,12 @@ function anonDenied(
   ctrl: CustodyArm,
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
+  slot: RequestSlotCarrier | null,
 ): Rejected | null {
   if (!p.owns(ctrl)) return no({ reason: 'arm_foreign' })
   if (credentialHeaderEntries(ctrl.fact).length !== 0)
     return no({ reason: 'control_not_anonymous' })
-  const premise = assessBoundDenialControl(p, ctrl, probe, null, acceptance)
+  const premise = assessBoundDenialControl(p, ctrl, probe, null, acceptance, null, slot)
   // An authn wall (401 / auth-sink redirect) is exactly the authn control, but only on a wire-credited denial.
   if (premise.kind === 'bound_denial' || premise.gap !== 'login_wall_only')
     return premiseMiss(premise)
@@ -414,10 +416,11 @@ function contrast(
   control: NegControl<BoundaryDimension>,
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
+  slot: RequestSlotCarrier | null,
 ) {
   switch (control.kind) {
     case 'anon_denied':
-      return anonDenied(p, control.ctrl, probe, acceptance)
+      return anonDenied(p, control.ctrl, probe, acceptance, slot)
     case 'anon_read_denied':
       return anonReadControl(p, control)
     case 'peer_denied':
@@ -517,13 +520,15 @@ function probeAccepted(
 /**
  * Discharges `control` against `claim` on one fact projection: the control's kind must prove exactly the claim's
  * dimension, the probe must be a sealed, substantive served `ok` (or, only under a minted PRG `acceptance`, an
- * `anon_denied` / `peer_denied` contrast of a PRG write), and the control must pass its own wire checks.
+ * `anon_denied` / `peer_denied` contrast of a PRG write), and the control must pass its own wire checks. `slot` (C-44):
+ * the probe's credential is a JWT in that one query / body slot, which an `anon_denied` control must omit.
  */
 export function dischargeNegControl<D extends BoundaryDimension>(
   p: FactEvidenceProjection,
   claim: Claim<D>,
   control: NegControl<SingleDimension<D>>,
   acceptance: ProbeAcceptanceMode = SERVED_2XX_ONLY,
+  slot: RequestSlotCarrier | null = null,
 ): NegControlResult<D> {
   const dimension = claim.dimension
   const c: NegControl<BoundaryDimension> = control
@@ -534,6 +539,6 @@ export function dischargeNegControl<D extends BoundaryDimension>(
   if (!p.owns(claim.probe)) return fail(no({ reason: 'arm_foreign' }))
   if (!probeAccepted(p, claim.probe, c.kind, acceptance))
     return fail(no({ reason: 'probe_not_served' }))
-  const miss = contrast(p, c, claim.probe, acceptance)
+  const miss = contrast(p, c, claim.probe, acceptance, slot)
   return miss === null ? Object.freeze({ ok: true, dimension, control: c.kind }) : fail(miss)
 }

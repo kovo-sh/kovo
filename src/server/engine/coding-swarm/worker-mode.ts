@@ -24,7 +24,9 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
     case 'finder':
       return (
         '[finder] Explore your area: read its source, work out how requests reach it and what each one can return or ' +
-        'change, and register every route you read with `kovo-board route`. Post each concrete suspected flaw the ' +
+        'change, and register every route you read with `kovo-board route`. ' +
+        'Register all mutating sibling handlers of a path you read in source too, in one call: ' +
+        '`kovo-board route GET,POST,DELETE /path --at <file:line>`. Post each concrete suspected flaw the ' +
         "moment you see it, one lead per flaw: `kovo-board lead <area> --at <file:line> --route 'METHOD /path' " +
         '--oracle <id> <text>`. --route names the request that carries the input or causes the change; for a ' +
         'stored defect, name the write. Route not known yet: post with --at alone. The text says briefly what looks wrong and why. ' +

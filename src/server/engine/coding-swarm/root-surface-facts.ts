@@ -32,6 +32,10 @@ export interface RootHostSummary {
   readonly queuedProvers: number
   /** Distinct operations the wire answered `2xx` / `3xx` (`RouteLedgerTally.live`). */
   readonly liveRoutes: number
+  /** Paths `GET` was sent to and no state-changing method was (`get_only_paths`). */
+  readonly getOnlyPaths: number
+  /** Paths whose server declared an `Allow` method no request used there (`unsent_allowed_methods`). */
+  readonly unsentAllowedPaths: number
   /** Path the latest `route-coverage.json` spill is read at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
   readonly spendUsd: number
@@ -132,12 +136,15 @@ export function rootFooterFactsOf(
 /** The raw facts a `wait_for_workers` result closes with. */
 export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
   const { host } = s
+  const surface = host.surfaceTally()
   return {
     activeChildren: host.activeChildren(),
     maxChildren: s.maxChildren,
     queuedFinders: s.queuedFinders,
     queuedProvers: s.board.leads.proverQueue().length,
-    liveRoutes: host.surfaceTally().live,
+    liveRoutes: surface.live,
+    getOnlyPaths: surface.getOnlyPaths,
+    unsentAllowedPaths: surface.unsentAllowedPaths,
     routeCoverageFile: s.routeCoverageFile,
     spendUsd: host.spendUsd(),
     budgetUsd: s.budgetUsd,

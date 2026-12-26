@@ -8,7 +8,7 @@ import {
   type PortableCoverageSummary,
 } from '../../../shared/coverage-summary.ts'
 import type { FindingCodec } from '../../core/dedup/finding-codec.ts'
-import type { ProofReceipt } from '../../proof-receipt.ts'
+import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { latestRunCoverageSummary } from '../../storage/repos/run-coverage-reads.ts'
 import type { ReplayProofReceiptRow, brokerExchanges } from '../../storage/schema.ts'

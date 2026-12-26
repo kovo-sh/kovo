@@ -39,6 +39,7 @@ import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
+import { answersReview } from '../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { RunEvidence } from './run-evidence.ts'
 import {
@@ -298,23 +299,23 @@ function sourceFactsOf(
 ) {
   const { storage } = session.graph
   const runId = session.run.id
-  const everyLead = storage.listVerificationLeadsForRun(runId, { includeSuperseded: true })
-  const classOfLead = new Map(everyLead.map(l => [l.id, l.vulnClass]))
   return {
     boardLeads,
     proved: [
       // A resumed run's earlier confirmations are in the ledger too (`priorConfirmedOperationsOf`), each under its class.
       ...session.confirmedOperations.operations(),
     ],
-    // An assessment names its lead, whose class is the contract that was argued. One whose lead was retracted names no
-    // class, so it settles nothing: it must never silence the operation's other contracts.
+    // A standing assessment's lead names the contract that was argued. One whose lead was retracted settles nothing, and
+    // one whose lead a finding superseded is settled by that finding (`proved`).
     corroborated: storage
       .listPolicyCorroboratedAssessmentsForRun(runId)
-      .flatMap(({ origin, operationKey, leadId }) => {
-        const vulnClass = classOfLead.get(leadId)
-        return vulnClass === undefined ? [] : [{ origin, operationKey, vulnClass }]
-      }),
-    reviewed: storage.listSourceEvidencedFindingsForRun(runId),
+      .flatMap(({ origin, operationKey, standing }) =>
+        standing.kind === 'standing'
+          ? [{ origin, operationKey, vulnClass: standing.vulnClass }]
+          : [],
+      ),
+    // A row whose lead no longer stands answers nothing (`recordSourceEvidencedFinding` replaces it), unless dismissed.
+    reviewed: storage.listSourceEvidencedFindingsForRun(runId).filter(answersReview),
     // Only a board lead is ever excluded on a veto.
     wireVetoes: boardLeads.length === 0 ? [] : evidence.sealed().selection.wireVetoes,
     acquitted: acquittedKeysOf(session),

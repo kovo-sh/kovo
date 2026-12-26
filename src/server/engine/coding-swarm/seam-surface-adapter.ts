@@ -52,6 +52,12 @@ import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-fo
 import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
 import { CodeGraphFrontier, type CodeGraphIndexRead } from './code-graph-frontier.ts'
 import { DeclaredGraphqlSurface, type DeclaredGraphqlRow } from './declared-graphql-surface.ts'
+import {
+  MethodSiblingFrontier,
+  wasSent,
+  type GetOnlyPathRow,
+  type UnsentAllowedRow,
+} from './method-sibling-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import { attestedOperationOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
@@ -115,6 +121,9 @@ export interface SurfaceCoverage {
   readonly unproved_source_routes: readonly UnprovedOperationRow[]
   readonly unproved_cross_persona_2xx: readonly CrossPersonaRow[]
   readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
+  /** `MethodSiblings`: paths only `GET` tried, and server-declared methods nobody tried. */
+  readonly get_only_paths: readonly GetOnlyPathRow[]
+  readonly unsent_allowed_methods: readonly UnsentAllowedRow[]
   /** `RunSurfaceSnapshot.declaredSpecOps` plus the unplaced GraphQL operations, spelled as the footer spells it. */
   readonly declared_spec_ops: number
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
@@ -141,6 +150,10 @@ export interface RouteLedgerTally {
   readonly live: number
   /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
   readonly verbsSent: Readonly<Record<string, number>>
+  /** Paths `GET` was sent to and no state-changing method was. */
+  readonly getOnlyPaths: number
+  /** Paths whose server declared a method in `Allow` that no request used there. */
+  readonly unsentAllowedPaths: number
   /** Distinct operations a declared or served spec names, the unplaced GraphQL ones included. */
   readonly declaredSpecOps: number
   /** Files beside a route's handler file that hold no registered route. */
@@ -200,8 +213,6 @@ export interface RunSurfaceAdapterOptions {
 const liveAnswersOf = (o: SurfaceOperationRecord): SurfaceAnswer[] =>
   o.answers.filter(a => a.phase === 'live')
 
-const wasSent = (o: SurfaceOperationRecord): boolean => o.answers.length > 0 || o.proofs.length > 0
-
 /** `route` without its dispatch query and protocol op: the transport several operations may share. */
 const transportOf = (key: string): string => splitOperationSuffix(key).path.split('?', 1)[0]!
 
@@ -249,6 +260,7 @@ export class RunSurfaceAdapter {
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
   private readonly priors: RoutePriorIndex
   private readonly codeGraph = new CodeGraphFrontier()
+  private readonly siblings = new MethodSiblingFrontier()
   private readonly graphql = new DeclaredGraphqlSurface()
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
@@ -491,6 +503,7 @@ export class RunSurfaceAdapter {
     const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
       operations.filter(is).length
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
+    const { getOnlyPaths, unsentAllowed } = this.siblings.read(operations)
     return {
       unproved: unprovedTallyOf(unprovedOperationsOf(operations)),
       discovered: count(o => o.sources.length > 0),
@@ -498,6 +511,8 @@ export class RunSurfaceAdapter {
       unsent: count(o => !wasSent(o)),
       live: count(o => o.answers.some(a => a.status >= 200 && a.status < 400)),
       verbsSent: Object.fromEntries(this.verbsSent),
+      getOnlyPaths: getOnlyPaths.length,
+      unsentAllowedPaths: unsentAllowed.length,
       declaredSpecOps: declaredSpecOps + this.graphql.unplaced().length,
       unanchoredSiblingFiles: unanchoredSiblingFiles.length,
       codeGraph:
@@ -518,6 +533,7 @@ export class RunSurfaceAdapter {
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
     const unproved = unprovedOperationsOf(operations)
     const unplaced = this.graphql.unplaced()
+    const { getOnlyPaths, unsentAllowed } = this.siblings.read(operations)
     return {
       operations: operations.map(o => ({
         op: o.identity.operation.key,
@@ -532,6 +548,8 @@ export class RunSurfaceAdapter {
       unproved_source_routes: unproved.sourceRoutes,
       unproved_cross_persona_2xx: unproved.crossPersona2xx,
       unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
+      get_only_paths: getOnlyPaths,
+      unsent_allowed_methods: unsentAllowed,
       declared_spec_ops: declaredSpecOps + unplaced.length,
       unplaced_graphql_operations: unplaced,
       unanchored_sibling_files: unanchoredSiblingFiles,
@@ -589,8 +607,7 @@ export class RunSurfaceAdapter {
       const { identity } = identified
       this.openExchangeAnomalies(ex, identity, fold)
       const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
-      const exemplar = hop === undefined ? null : liveExemplarOf(hop)
-      this.sight(identity, by, exemplar)
+      this.sight(identity, by, hop)
       // Every operation the round sent to, not only a new answer's: a proof, floor or direct-send hop may have drawn the
       // same answers first (`recordHop`), and those opened nothing.
       touched.add(identity.key)
@@ -635,14 +652,14 @@ export class RunSurfaceAdapter {
     if (identified.kind === 'rejected') return this.counter('route_ledger.unparsable_exchange_path')
     const locationTemplate = hop.redirectLocationTemplate
     const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
-    this.sight(identified.identity, by, liveExemplarOf(hop))
+    this.sight(identified.identity, by, hop)
   }
 
-  /** Record one answer of an operation (a refused one is counted). */
+  /** Record one answer of an operation, and what its tapped hop shows beside it (a refused answer is counted). */
   private sight(
     identity: OperationIdentity,
     s: Omit<SurfaceAnswer, 'authenticated' | 'phase'>,
-    liveExemplar: string | null,
+    hop: RouteHop | undefined,
   ): void {
     const { origin, operation } = identity
     const { method, path } = spelledOperation(operation.key)
@@ -653,10 +670,11 @@ export class RunSurfaceAdapter {
       path,
       ...s,
       authenticated,
-      liveExemplar,
+      liveExemplar: hop === undefined ? null : liveExemplarOf(hop),
     })
-    if (out.kind === 'rejected') this.counter(`route_ledger.${out.reason}`)
-    else this.placeGraphql(identity, s.status)
+    if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
+    if (hop !== undefined) this.siblings.observe(identity, hop.allowedMethods, hop.exchangeId)
+    this.placeGraphql(identity, s.status)
   }
 
   /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */

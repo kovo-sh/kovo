@@ -10,7 +10,8 @@
  *     only GENERATED_JSON_REGISTRY files conflict -> the shared generated-JSON resolver
  *     (merge-train-manifest-conflict.mts, a detached worktree under the kovo tmp dir, never /tmp) — never for a
  *     kernel-lane branch (`src/server/kernel/**`, manifest files, the manifest itself): those only get a clean merge
- *     and otherwise keep the queue's own verdict;
+ *     and otherwise keep the queue's own verdict, unless the resolver judges the files cannot be regenerated: that is
+ *     a conflict with main like any other (one such branch was claimed five times in 78 minutes before its repair);
  *     any other conflict -> settle the ticket failed CONFLICT_DEFERRED at once (`markFailed`), so the orphan sweep
  *     dispatches its repair now instead of after the re-queue budget. Only a resolution that ran and named a verdict
  *     (a `violation`, merge-infra-verdict fault table) is that conflict; one that named none (unplaced offload, spawn error, timeout, kill, worktree setup:
@@ -151,9 +152,12 @@ function composeOnMain(
   const files = [...new Set(rest.filter(Boolean))]
   const conflict = mainConflictMessage(short(mainSha), files)
   if (!isGeneratedJsonOnlyConflict(files)) return { kind: 'failed', reason: conflict }
-  if (holder) return { kind: 'kept', reason: held }
-  if (isKernelBranch(repo, mainSha, claim.sha))
-    return { kind: 'kept', reason: `kernel-lane branch: no regen resolution (${conflict})` }
+  // Either bars publishing the resolution, never judging it: files that cannot be regenerated conflict in every batch.
+  const barred = holder
+    ? held
+    : isKernelBranch(repo, mainSha, claim.sha)
+      ? `kernel-lane branch: no regen resolution (${conflict})`
+      : ''
   const r = resolveManifestConflictDetached({
     repo,
     head: mainSha,
@@ -161,6 +165,7 @@ function composeOnMain(
     message,
     env,
   })
+  if (r.ok && barred) return { kind: 'kept', reason: barred }
   if (r.ok) return { kind: 'rebased', to: r.sha, how: `regen:${files.join(',')}` }
   // Through the fault table: only a violation (or a content-class fault) is the conflict verdict.
   const o = r.outcome.kind === 'violation' ? r.outcome : faultOutcome(r.outcome.fault, r.reason)
