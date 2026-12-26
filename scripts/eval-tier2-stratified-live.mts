@@ -308,7 +308,7 @@ function screenCasesOf(
       offer: {
         labels: [a!, b!, c!],
         scope: 'access_control',
-        operation: isWrite ? 'write' : 'read',
+        operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
       },
     }
   })

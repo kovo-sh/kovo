@@ -56,7 +56,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { leadWitness, evidenceOf } from './helpers/lead-witness.ts'
+import { leadWitness, evidenceOf, leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
 const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
@@ -135,10 +135,7 @@ function besideLead(
   const intake = selectUnifiedReviewCandidates(
     {
       leads: [storedLeadOf('veto', wire!)],
-      witnessesOf: () => ({
-        readable: [leadWitness(storedLeadOf('veto', wire!), snapshot)],
-        complete: true,
-      }),
+      witnessesOf: () => leadWitnessesOf([leadWitness(storedLeadOf('veto', wire!), snapshot)]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects,

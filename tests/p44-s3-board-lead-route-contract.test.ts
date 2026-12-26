@@ -23,6 +23,7 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'https://app-a.example'
 
@@ -132,7 +133,7 @@ describe('Tier 3 intake', () => {
     selectUnifiedReviewCandidates(
       {
         leads: [],
-        witnessesOf: () => ({ readable: [], complete: true }),
+        witnessesOf: () => leadWitnessesOf([]),
         observedDenialsOf: () => [],
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,

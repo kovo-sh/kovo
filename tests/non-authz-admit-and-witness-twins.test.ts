@@ -25,7 +25,7 @@ import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { leadWitness } from './helpers/lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -87,10 +87,7 @@ function reviewsOf(
   return selectUnifiedReviewCandidates(
     {
       leads: leads.map(l => storedLeadOf('run', l)),
-      witnessesOf: lead => ({
-        readable: [leadWitness(lead, byId.get(lead.kisSnapshotId!)!)],
-        complete: true,
-      }),
+      witnessesOf: lead => leadWitnessesOf([leadWitness(lead, byId.get(lead.kisSnapshotId!)!)]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

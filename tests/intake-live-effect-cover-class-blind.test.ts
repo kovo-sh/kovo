@@ -14,7 +14,7 @@ import {
   selectUnifiedReviewCandidates,
   type BoardLeadPost,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import { leadWitness } from './helpers/lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 /** The premise fixture's rejected rotation with a peer readback: the host seals a live effect on it. */
@@ -60,7 +60,7 @@ function intakeKinds(post: BoardLeadPost): string[] {
   return selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => ({ readable: [leadWitness(lead, snapshot, 'kis-1')], complete: true }),
+      witnessesOf: () => leadWitnessesOf([leadWitness(lead, snapshot, 'kis-1')]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

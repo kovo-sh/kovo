@@ -212,7 +212,10 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     checks: reply.citations.map(() => ({ kind: 'verified' as const, span })),
     spanClaim: { kind: 'consistent' as const },
   }
-  const premise = { scope: 'access_control', operation: 'read' } as const
+  const premise = {
+    scope: 'access_control',
+    operation: { kind: 'decoded', effect: 'read' },
+  } as const
   const base = { operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
     [
@@ -240,7 +243,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     readonly reply?: Partial<DefenseAttorneyReply>
     readonly spanClaim?: SpanClaimFinding
     readonly intakeCommitSha?: string
-    readonly operation?: 'read' | 'write'
+    readonly effect?: 'read' | 'write'
   }) => {
     const settled = settleTier2Assessment({
       ...base,
@@ -249,7 +252,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
         reply: { ...reply, ...over.reply },
         spanClaim: over.spanClaim ?? outcome.spanClaim,
       },
-      premise: { ...premise, operation: over.operation ?? 'read' },
+      premise: { ...premise, operation: { kind: 'decoded', effect: over.effect ?? 'read' } },
       intakeCommitSha: over.intakeCommitSha ?? 'c',
       thinWire: LIVE_EFFECT,
     })
@@ -262,7 +265,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     'fact_rejected',
   )
   assert.equal(reasonOf({ reply: writeBasis }), 'fact_rejected')
-  assert.equal(reasonOf({ reply: writeBasis, operation: 'write' }), 'judged')
+  assert.equal(reasonOf({ reply: writeBasis, effect: 'write' }), 'judged')
   assert.equal(reasonOf({ reply: { violationCase: ' ' } }), 'blank_argument')
   assert.equal(reasonOf({ reply: { citations: unguardedOnly } }), 'no_restriction_span')
   assert.equal(reasonOf({ intakeCommitSha: 'elsewhere' }), 'span_unverified')

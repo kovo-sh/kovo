@@ -32,7 +32,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { bodylessExchange, wireSummariesOf } from './helpers/run-wire-summaries.ts'
-import { reviewedWitness, leadWitness } from './helpers/lead-witness.ts'
+import { reviewedWitness, leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -325,12 +325,12 @@ function intakeOf(
   return selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => ({
-        readable: readable.map((snapshot, i) =>
-          leadWitness(lead, snapshot, i === 0 ? lead.kisSnapshotId : `kis-${i + 1}`),
+      witnessesOf: () =>
+        leadWitnessesOf(
+          readable.map((snapshot, i) =>
+            leadWitness(lead, snapshot, i === 0 ? lead.kisSnapshotId : `kis-${i + 1}`),
+          ),
         ),
-        complete: true,
-      }),
       observedDenialsOf: () => [],
       authority,
       effects: WIRE_ONLY,

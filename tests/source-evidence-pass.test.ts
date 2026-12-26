@@ -113,7 +113,7 @@ import {
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { leadWitness } from './helpers/lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
 const VERDICT = 'submit_verdict'
@@ -843,7 +843,8 @@ describe('intake exclusions and limits', () => {
     selectUnifiedReviewCandidates(
       {
         leads,
-        witnessesOf: () => ({ readable, complete }),
+        witnessesOf: lead =>
+          leadWitnessesOf(readable, complete ? [] : [leadWitness(lead, snapshot, 'kis-lost').ref]),
         observedDenialsOf: () => [],
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
@@ -1097,8 +1098,11 @@ describe('intake exclusions and limits', () => {
 
 describe('clean-twin FP pins: closed facts, sticky admissions, executable restriction', () => {
   const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
-  const decode = (patch: object, scope: FactScope, operation: ReviewedOperation = 'write') =>
-    decodeSubmitVerdict({ ...DEFECT_ARGS, ...patch }, { labels: LABELS, scope, operation })
+  const decode = (
+    patch: object,
+    scope: FactScope,
+    operation: ReviewedOperation = { kind: 'decoded', effect: 'write' },
+  ) => decodeSubmitVerdict({ ...DEFECT_ARGS, ...patch }, { labels: LABELS, scope, operation })
 
   test('the schema offers the shared enum values, before the label', () => {
     const { properties, required } = submitVerdictTool({ labels: LABELS, scope: 'access_control' })
@@ -1140,8 +1144,11 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     }
     // A write restriction says nothing about a request the host decoded as a read.
     const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' }
-    assert.equal(decode(writeBasis, 'access_control', 'unstated').kind, 'parsed')
-    assert.equal(decode(writeBasis, 'access_control', 'read').kind, 'fact_rejected')
+    assert.equal(decode(writeBasis, 'access_control', { kind: 'unstated' }).kind, 'parsed')
+    assert.equal(
+      decode(writeBasis, 'access_control', { kind: 'decoded', effect: 'read' }).kind,
+      'fact_rejected',
+    )
     // A missing role can still be completed: it is rejected, but admits nothing.
     for (const c of DEFECT_ARGS.citations) {
       const decoded = decode({ citations: [c] }, 'access_control')

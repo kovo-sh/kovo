@@ -20,10 +20,16 @@ import {
 } from '../coding-prove/prove-oracle-routing.ts'
 
 /**
- * What a review was opened on, as the host decoded it from the recorded request (`unstated`: a source claim that names no
- * decodable request). A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
+ * What a review was opened on. A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
+ *   - `decoded`: the host decoded the recorded request, so its effect is a wire fact;
+ *   - `method_only`: a source claim names a method and no request was recorded. A method proves no effect (a `GET` route
+ *     may change state), so it refutes nothing;
+ *   - `unstated`: the capsule records no probe.
  */
-export type ReviewedOperation = 'read' | 'write' | 'unstated'
+export type ReviewedOperation =
+  | { readonly kind: 'decoded'; readonly effect: 'read' | 'write' }
+  | { readonly kind: 'method_only'; readonly method: string }
+  | { readonly kind: 'unstated' }
 
 /**
  * Whether a conviction may rest on a stated value:
@@ -196,7 +202,7 @@ function valueConvicts(key: SourceFactKey, value: string, operation: ReviewedOpe
     case 'any_operation':
       return true
     case 'write_operation':
-      return operation !== 'read'
+      return !(operation.kind === 'decoded' && operation.effect === 'read')
     case 'never':
       return false
     default:

@@ -54,7 +54,7 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { leadWitness } from './helpers/lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
@@ -204,10 +204,8 @@ describe('2. one settlement per witness', () => {
     selectUnifiedReviewCandidates(
       {
         leads: [lead],
-        witnessesOf: () => ({
-          readable: witnesses.map((s, i) => leadWitness(lead, s, `k${i + 1}`)),
-          complete: true,
-        }),
+        witnessesOf: () =>
+          leadWitnessesOf(witnesses.map((s, i) => leadWitness(lead, s, `k${i + 1}`))),
         ...{ observedDenialsOf: () => [], authority, effects: WIRE_ONLY, secrets: [] },
         source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
       },

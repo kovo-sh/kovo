@@ -204,7 +204,9 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
     reason: 'restriction_basis_not_offered',
     detail: 'undefined',
   })
-  for (const basis of RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write'))) {
+  for (const basis of RESTRICTION_BASES.filter(
+    b => !basisConvicts(b, { kind: 'decoded', effect: 'write' }),
+  )) {
     const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, offerOf(OFFERED))
     assert.deepEqual(r, {
       kind: 'fact_rejected',

@@ -121,7 +121,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
-    premise: { scope: 'access_control', operation: 'read' },
+    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {

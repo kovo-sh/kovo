@@ -563,7 +563,9 @@ const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => VerdictArgs>> = {
   }),
   global_authority_held: () => ({ platformGlobalAuthority: 'checked_and_held' }),
   basis: rng => ({
-    restrictionBasis: rng.pick(RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write'))),
+    restrictionBasis: rng.pick(
+      RESTRICTION_BASES.filter(b => !basisConvicts(b, { kind: 'decoded', effect: 'write' })),
+    ),
   }),
 }
 
