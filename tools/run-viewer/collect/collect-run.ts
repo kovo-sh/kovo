@@ -579,7 +579,24 @@ export interface ReindexReport {
   readonly unreadable: readonly string[]
 }
 
-/** Fill in the results and versions the list lacks from the copies themselves. The copies stay as they are. */
+/**
+ * Whether Kovo worded `result` itself: its wordings all start with the run's status. Any other text was given by hand
+ * (`--result`), and no copy records it.
+ */
+const isOwnWording = (result: string, recorded: string): boolean =>
+  result.split(' · ')[0] === recorded.split(' · ')[0]
+
+/** `entry` without a result Kovo can word anew from `facts`, so that {@link withFacts} fills in today's wording. */
+function withoutStaleResult<Entry extends ManifestEntry>(entry: Entry, facts: RecordedFacts): Entry {
+  const { result } = entry
+  if (result === null || facts.result === null || result === facts.result) return entry
+  return isOwnWording(result, facts.result) ? { ...entry, result: null } : entry
+}
+
+/**
+ * Bring the results in the list up to date with the copies, and fill in the versions it lacks. What only the list holds (a
+ * result, version or cost given by hand, a benchmark's verdict) stays, and so do the copies.
+ */
 export function reindexRuns(dest: string, workRoot: string): ReindexReport {
   return withCollectionLock(dest, () => {
     const unreadable: string[] = []
@@ -588,7 +605,8 @@ export function reindexRuns(dest: string, workRoot: string): ReindexReport {
       if (entry.status !== 'collected') return entry
       let next = entry
       try {
-        next = withFacts(entry, readRecordedFacts(join(dest, 'runs', entry.runId), entry.runId, workRoot))
+        const facts = readRecordedFacts(join(dest, 'runs', entry.runId), entry.runId, workRoot)
+        next = withFacts(withoutStaleResult(entry, facts), facts)
       } catch {
         unreadable.push(entry.runId)
         return entry
