@@ -89,7 +89,10 @@ function fixture(t: TestContext) {
   const node = join(root, 'node-repo')
   const bin = (name: string, body: string[]) => {
     const path = join(root, name)
-    writeFileSync(path, ['#!/bin/sh', 'while [ "$1" != -- ]; do shift; done', ...body, ''].join('\n'))
+    writeFileSync(
+      path,
+      ['#!/bin/sh', 'while [ "$1" != -- ]; do shift; done', ...body, ''].join('\n'),
+    )
     chmodSync(path, 0o755)
     return path
   }
@@ -159,7 +162,11 @@ function fixture(t: TestContext) {
     return dispatch.buildDispatchPlan(opts, (o.ctx ?? (c => c))(ctx)).jobs[0]!.runBatchJob
   }
   const run = (job: BatchJob, extraEnv: Record<string, string> = {}) => {
-    const args = batch.buildRemoteExecArgs(job, { name: NODE }, batch.resolveRemoteBundleConfig(job))
+    const args = batch.buildRemoteExecArgs(
+      job,
+      { name: NODE },
+      batch.resolveRemoteBundleConfig(job),
+    )
     const r = spawnSync(process.execPath, args, {
       cwd: repo,
       env: { ...env, ...extraEnv },

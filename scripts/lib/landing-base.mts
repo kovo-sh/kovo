@@ -33,7 +33,5 @@ export function mainLandingSha(git: Git, repoRoot: string): string | null {
 /** Shell lines of the job command: they override the job script's own pin. */
 export function landingBaseShellLines(landingSha: string | null): string[] {
   const base = landingSha !== null && SHA_RE.test(landingSha) ? landingSha : UNRESOLVED
-  return [
-    `export KOVO_LANDING_BASE=${base} KOVO_GATE_BASE_REF=${base} KOVO_CONTRACT_BASE=${base}`,
-  ]
+  return [`export KOVO_LANDING_BASE=${base} KOVO_GATE_BASE_REF=${base} KOVO_CONTRACT_BASE=${base}`]
 }
