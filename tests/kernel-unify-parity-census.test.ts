@@ -154,6 +154,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     .flatMap(preExistingObjectScopes)
     .sort()
   assert.deepEqual(scopes, [
+    'aks-w1e-anon-refusal-shares-record-words-tp/entitled/prb',
     'bh80-authz-delete-unseen-reader-404-then-owner-404-tp/before/prb',
     'c10-tp-tenancy-classic-missing-guard-delete/before/prb',
     'c10-tp-tenancy-classic-missing-guard-write/before/prb',

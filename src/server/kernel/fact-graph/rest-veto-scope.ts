@@ -1,284 +1,285 @@
 /**
  * REST scoping of a public-access veto (VETO polarity, pure: zero I/O, zero clock, zero randomness, zero module state).
  *
- * recall-53d3ebc908: `servedBesideRefusal` reads any member beside an untyped error as served data, because one reply
- * alone cannot tell `{ error, retry_after: 30 }` from `{ error, balance: 500 }`. The graph can: a credentialed reader's
- * answer at the same address shows which members and values the record has. {@link softErrorVetoScopedOut} compares
- * the two and never reads a member name or value by meaning. Every unreadable or ambiguous shape keeps the veto.
+ * One anonymous `200 { error, .. }` cannot tell its own scalars (`retry_after: 30`) from record data (`balance: 500`).
+ * A differential can: the host asks the same address for two objects that do not exist ({@link AbsentAnonRefusalPair}).
+ * A reply that both absent objects also get, up to the requested id, says nothing about the real one. No member name or
+ * value is read by meaning, and every unreadable, unordered or varying shape keeps the veto.
  */
-import { dataBesideError, ENVELOPE_SLOT_FOLD, isErrorMember } from '../../protocol/operation-ir.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
+import { dataBesideError, isErrorMember, sortedKeyJsonText } from '../../protocol/operation-ir.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { bindOperationPair } from '../support/observed-operation.ts'
-import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import {
+  principalPlanesOf,
+  requestPlaneTexts,
+  sealedRequestOf,
+  sealedResponseJsonReadings,
+} from '../support/principal-planes.ts'
+import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import { statusAdmitsOk } from '../support/typed-outcome.ts'
 import { boundedIn, canonicalizeReflectionText } from './text-codecs.ts'
-import type { EvidenceFactGraph, FactExchange } from './types.ts'
+import type {
+  AbsentAnonRefusalPair,
+  AbsentRefusalUndecidableReason,
+  EvidenceFactGraph,
+  FactExchange,
+  SoftErrorVetoDecision,
+} from './types.ts'
 
-type Scalar = string | number | boolean
-interface Disclosure {
-  readonly keys: ReadonlySet<string>
-  readonly leaves: readonly Scalar[]
+const undecidable = (reason: AbsentRefusalUndecidableReason): SoftErrorVetoDecision => ({
+  kind: 'undecidable',
+  reason,
+})
+const keepVeto = (
+  reason: Extract<SoftErrorVetoDecision, { kind: 'keep_veto' }>['reason'],
+): SoftErrorVetoDecision => ({ kind: 'keep_veto', reason })
+
+/** The one whole JSON object a reply holds: `spelled` keeps each numeral as sent, `texts` is every key and leaf. */
+interface Reply {
+  readonly value: object
+  readonly spelled: unknown
+  readonly leaves: ReadonlySet<unknown>
+  readonly texts: readonly string[]
 }
-const foldKey = (k: string): string =>
-  k.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '')
-const foldText = (v: Scalar): string => String(v).trim().toLowerCase()
-const is2xx = (f: FactExchange): boolean => statusAdmitsOk(f.status, 'veto')
-
-/** Every sealed JSON reading of the response, or `null` when any part of it is unreadable. */
-function readingsOf(f: FactExchange): readonly unknown[] | null {
+/** `null`: no wire text, a repeated key, a cut or non-JSON body, no object, a walk ceiling, or a disagreeing reading. */
+function replyOf(f: FactExchange): Reply | null {
+  const payload = sealFactCustodyView([f])?.responsePayload(f)
+  const wire = payload?.kind === 'wire' ? parseWireJsonText(payload.text) : null
   const sealed = sealedResponseJsonReadings(f)
-  if (sealed.kind !== 'read' || sealed.readings.length === 0) return null
-  return sealed.readings.some(r => r === undefined) ? null : sealed.readings
+  if (wire?.kind !== 'unique' || sealed.kind !== 'read' || f.responseBinary?.truncated) return null
+  const { value } = wire
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const leaves = new Set<unknown>(),
+    texts: string[] = []
+  const visit = leafVisitor(v => void (leaves.add(v), texts.push(String(v))), {
+    onEntry: k => (texts.push(k), 'descend'),
+  })
+  if (walkJsonBounded(value, visit).kind !== 'complete') return null
+  const whole = sortedKeyJsonText(value)
+  if (!sealed.readings.every(r => sortedKeyJsonText(r) === whole)) return null
+  return { value, spelled: spelledJsonReading(wire), leaves, texts }
+}
+/** Some key, leaf or response header (none exempt) holds a minted canary, raw or decoded. */
+function showsCanary(graph: EvidenceFactGraph, f: FactExchange, reply: Reply): boolean {
+  const said = [...reply.texts, ...Object.entries(f.responseHeaders).flat()]
+    .flatMap(t => [t, canonicalizeReflectionText(t).text])
+    .map(t => t.toLowerCase())
+  return graph.mintedCanaries.some(
+    c => c.value !== '' && said.some(t => t.includes(c.value.toLowerCase())),
+  )
 }
 
-/** Every member name and scalar of the readings (`null`: a walk ceiling hid part of one). */
-function disclosureOf(readings: readonly unknown[]): Disclosure | null {
-  const keys = new Set<string>(),
-    leaves: Scalar[] = []
-  for (const root of readings) {
-    const walk = walkJsonBounded(
-      root,
-      leafVisitor(v => void leaves.push(v), {
-        onEntry: k => {
-          keys.add(foldKey(k))
-          return 'descend'
-        },
-      }),
-    )
-    if (walk.kind === 'budget_exhausted') return null
-  }
-  return { keys, leaves }
-}
-
-/**
- * The scalars one JSON object holds beside its own error member, outside the envelope grammar, when nothing but the
- * error member is structured (`null` otherwise). A list, a `data` record, or any filled object or array (`details`
- * included) may be the record itself, so it never qualifies.
- */
-function scalarsBesideError(json: unknown): readonly (readonly [string, unknown])[] | null {
-  const view = dataBesideError(json)
-  if (typeof json !== 'object' || json === null || Array.isArray(json)) return null
-  if (typeof view !== 'object' || view === null) return null
-  const structured = Object.entries(json).some(
+/** What the reply alone decides, before any control: `null` when only an absent-object differential can. */
+function replyAlone(graph: EvidenceFactGraph, anon: FactExchange): SoftErrorVetoDecision | null {
+  if (anon.transport !== 'rest' || anon.method !== 'GET' || !statusAdmitsOk(anon.status, 'veto'))
+    return keepVeto('not_soft_error')
+  if (anon.semanticOutcome !== 'error' || anon.hasTypedDenialError || anon.isMasked)
+    return keepVeto('not_soft_error')
+  const reply = replyOf(anon)
+  if (reply === null) return keepVeto('unreadable_or_truncated')
+  if (showsCanary(graph, anon, reply)) return keepVeto('canary_present')
+  // A filled object or array beside the error may be the record itself, served whatever id was asked for.
+  const filled = Object.entries(reply.value).some(
     ([k, v]) =>
       !isErrorMember(k) && typeof v === 'object' && v !== null && Object.keys(v).length > 0,
   )
-  if (structured) return null
-  // The data view drops boolean flags as record-free; one outside the envelope grammar may still name a record member.
-  const flags = Object.entries(json).filter(
-    ([k, v]) => typeof v === 'boolean' && !ENVELOPE_SLOT_FOLD.has(k.toLowerCase()),
-  )
-  return [...Object.entries(view), ...flags]
-}
-
-/**
- * A scalar beside the error a refusal may call its own: a number, a flag or a web reference (`https://..`, `/..`). Any
- * other text (a teaser, a formatted amount, a date) may render a record leaf in a way no comparison lists: veto kept.
- */
-const ownScalar = (v: unknown): boolean =>
-  typeof v !== 'string' || v.trim() === '' || REFERENCE.test(v.trim())
-// @syntactic-regex: rfc RFC 3986 4.2 — an http(s) URL or an absolute-path reference, no whitespace
-const REFERENCE = /^(?:https?:\/)?\/\S*$/i
-
-// @syntactic-regex: wire-grammar Unicode general categories — a run of letters and digits
-const WORD = /[\p{L}\p{N}]+/gu
-// @syntactic-regex: wire-grammar Unicode general categories — combining marks
-const MARKS = /\p{M}/gu
-// @syntactic-regex: rfc ISO 8601 — a calendar date, or a date and time with or without its zone
-const ISO_TIME = /^\d{4}-\d\d-\d\d(?:[t ]([\d:.]+) ?(z|[+-]\d\d:?\d\d)?)?$/
-// @syntactic-regex: rfc RFC 9110 5.6.7 — an IMF-fixdate, always GMT
-const HTTP_TIME = /^[a-z]{3}, \d\d [a-z]{3} \d{4} [\d:]{8} gmt$/
-/** A time without a zone may be any local one: UTC-12 to UTC+14. */
-const ZONE_SPAN_S = 14 * 3600
-// @syntactic-regex: rfc JSON number grammar (RFC 8259 6) — its digits, one separator between the groups
-const AMOUNTS = /\d+(?:[.,' ]\d+)*/g
-/** Such a run alone: no part of an identifier, a date or a clock time. */
-const LONE_AMOUNTS =
-  // @syntactic-regex: wire-grammar Unicode general categories — digits bounded by neither letter nor joint
-  /(?<![\p{L}\p{N}:/]|[\p{L}\p{N}]-|\p{N}[.,' ])\d+(?:[.,' ]\d+)*(?![\p{L}\p{N}:/]|-[\p{L}\p{N}])/gu
-// @syntactic-regex: rfc JSON number grammar (RFC 8259 6) — all but the digits, then the insignificant zeros
-const [NON_DIGIT, OUTER_ZEROS] = [/\D/g, /^0+|0+$/g]
-
-/** Decoded text without case, accents or compatibility forms (`…` reads `...`). */
-const plain = (v: Scalar): string =>
-  canonicalizeReflectionText(String(v)).text.normalize('NFKD').replace(MARKS, '').toLowerCase()
-const isNumeric = (w: string): boolean => Number.isFinite(Number(w))
-/** The words of `text`, a numeric one by value (`09` reads `9`). */
-const wordsOf = (text: string): readonly string[] =>
-  (text.match(WORD) ?? []).map(w => (isNumeric(w) ? String(Number(w)) : w))
-/** Significant digits: `1,234.50`, `1234.5` and `123450` all read `12345`; zero reads `0`, no digit at all `''`. */
-function digitsOf(text: string): string {
-  const digits = text.replace(NON_DIGIT, '')
-  return digits === '' ? '' : digits.replace(OUTER_ZEROS, '') || '0'
-}
-
-/** A record leaf as {@link mayShow} compares it. */
-interface Kept {
-  readonly leaf: Scalar
-  readonly words: ReadonlySet<string>
-  /** The first word, and all words run together (`acme corp` reads `acmecorp`). */
-  readonly first: string
-  readonly joined: string
-  /** {@link digitsOf} each amount the leaf holds, a unit beside it or not (none for a time). */
-  readonly amounts: readonly string[]
-  /** The epoch seconds a time may stand for, both ends included (`null` otherwise). */
-  readonly instant: readonly [number, number] | null
-}
-/** The epoch seconds {@link foldText}ed `text` may stand for; never read in the host's own zone. */
-function instantOf(text: string): readonly [number, number] | null {
-  const iso = ISO_TIME.exec(text)
-  if (!iso && !HTTP_TIME.test(text)) return null
-  const zoneless = iso !== null && iso[2] === undefined
-  const timed = iso?.[1] !== undefined
-  const seconds = Math.floor(
-    Date.parse((zoneless && timed ? `${text}z` : text).toUpperCase()) / 1000,
-  )
-  const span = zoneless ? ZONE_SPAN_S : 0
-  return [seconds - span, seconds + span]
-}
-function keptOf(leaf: Scalar): Kept {
-  const text = plain(leaf).trim()
-  const raw = text.match(WORD) ?? []
-  const words = wordsOf(text)
-  const named = { leaf, first: raw[0] ?? '', joined: raw.join('') }
-  const instant = instantOf(foldText(leaf)) // `plain` reads the `+` of a zone as a space
-  if (instant) {
-    // `2026-03-09t10:..`: the day is a word of its own.
-    const day = wordsOf(text.slice(0, 10))
-    return { ...named, words: new Set([...words, ...day]), amounts: [], instant }
-  }
-  const whole = words.every(isNumeric) ? [text] : []
-  // A number may be an epoch, in seconds or milliseconds: a calendar rendering of it keeps the year.
-  const years = whole
-    .flatMap(t => [Number(t) * 1000, Number(t)])
-    .map(ms => new Date(ms).getUTCFullYear())
-  const amounts = [...whole, ...(text.match(LONE_AMOUNTS) ?? [])].map(digitsOf)
-  return { ...named, words: new Set([...words, ...years.map(String)]), amounts, instant }
-}
-/** The digits `shown` hold record amount `kept`: all of it, cut short, or rounded. */
-function showsAmount(shown: string, kept: string): boolean {
-  if (shown === '' || kept === '') return false
-  if (shown.includes(kept) || kept.startsWith(shown)) return true
-  if (shown === '1' && kept.startsWith('9')) return true // `999.6` carries to `1000`
-  // Half a unit of the last shown digit, a tie included whichever way its binary fraction leans.
-  const unit = 10 ** -shown.length
-  return Math.abs(Number(`0.${shown}`) - Number(`0.${kept}`)) <= unit / 2 + Number.EPSILON
-}
-
-/** `v` and `leaf` are one flag, either of them written as `0` or `1`. */
-const sameFlag = (v: unknown, leaf: Scalar): boolean =>
-  (typeof v === 'boolean' && typeof leaf !== 'string' && Number(leaf) === Number(v)) ||
-  (typeof leaf === 'boolean' && typeof v === 'number' && v === Number(leaf))
-
-/** The text of `v` that can name a record: a URL without its scheme, port and top host label. */
-function namingText(v: Scalar): string {
-  const raw = String(v).trim()
-  if (!REFERENCE.test(raw) || !URL.canParse(raw)) return plain(raw)
-  const u = new URL(raw)
-  // The parser rewrote the host (an international name reads `xn--..`): only the raw text still names it.
-  if (!raw.toLowerCase().includes(u.hostname)) return plain(raw)
-  const labels = u.hostname.split('.')
-  const host = labels.length > 1 ? labels.slice(0, -1) : labels
-  return plain([...host, u.username, u.password, u.pathname, u.search, u.hash].join(' '))
-}
-
-/**
- * The anonymous value `v` may show a record leaf: equal, a part of it, text quoting it, or sharing a word, a word cut by
- * an ellipsis, words run together, the digits of an amount or an instant with it (a shortened, escaped, joined,
- * regrouped, rounded or re-dated leaf keeps one). Words the request itself sent are an echo.
- */
-function mayShow(v: Scalar, record: readonly Kept[], requested: string): boolean {
-  if (typeof v === 'boolean') return false
-  const a = foldText(v)
-  if (a === '') return false
-  const text = namingText(v)
-  const echoed = new Set(typeof v === 'number' ? [] : wordsOf(requested))
-  const words = wordsOf(text).filter(w => !echoed.has(w))
-  const pairs = words.slice(1).map((w, i) => `${words[i]}${w}`)
-  // Each amount on its own (`$1,235 within 30 days`) and all digits as one; an echoed `item_a1` holds none.
-  const unechoed = text.replace(WORD, w => (!isNumeric(w) && echoed.has(w) ? ' ' : w))
-  const amounts = (unechoed.match(AMOUNTS) ?? []).filter(t => wordsOf(t).some(w => !echoed.has(w)))
-  const digits = [typeof v === 'number' ? a : words.join(' '), ...amounts].map(digitsOf)
-  const cuts = text
-    .split('...')
-    .slice(0, -1)
-    .flatMap(t => wordsOf(t).slice(-1))
-  return record.some(kept => {
-    const b = foldText(kept.leaf)
-    if (typeof kept.leaf === 'boolean' || b === '') return false
-    if (a === b || (typeof v === 'number' && Number(b) === v)) return true
-    if (words.some(w => kept.words.has(w))) return true
-    if (digits.some(d => kept.amounts.some(k => showsAmount(d, k)))) return true
-    if (typeof v === 'number') {
-      const [from, to] = kept.instant ?? [Number.NaN, Number.NaN]
-      return [Math.floor(v), Math.floor(v / 1000)].some(at => at >= from && at <= to)
-    }
-    if (words.some(w => w.length > kept.first.length && kept.joined.startsWith(w))) return true
-    if (pairs.some(w => kept.words.has(w))) return true
-    if (b.includes(a) || (boundedIn(a, b) && !boundedIn(requested, b))) return true
-    return cuts.some(c => [...kept.words].some(w => w.startsWith(c)))
-  })
-}
-
-/**
- * Whether anonymous reply `anon` is a refusal carrying only its own scalars (a help or login link, a retry hint), so it
- * is no public sighting for `probe`. All must hold:
- *   a. `anon` is a REST `GET` `2xx` that decodes to an untyped `error`, and in every sealed reading only scalars sit
- *      beside the error member of one JSON object, none of them named as an object id (`isIdKey`) and
- *      each a number, a flag or a web reference ({@link ownScalar});
- *   b. no member name or value of the reply holds a minted canary;
- *   c. a credentialed caller was served a record at the exact same address (origin and target);
- *   d. no such member name occurs in, and no value anywhere in the reply (error member and prose included) may show a
- *      leaf of ({@link mayShow}), the probe's reply or any record served at that address to anyone; a flag beside the
- *      error matches any equal flag of the record, `0` and `1` included ({@link sameFlag}).
- */
-export function softErrorVetoScopedOut(
-  graph: EvidenceFactGraph,
-  anon: FactExchange,
-  probe: FactExchange,
-  isIdKey: (key: string) => boolean,
-): boolean {
-  if (anon.transport !== 'rest' || anon.method !== 'GET' || !is2xx(anon)) return false
-  if (anon.semanticOutcome !== 'error' || anon.hasTypedDenialError || anon.isMasked) return false
-  const replies = readingsOf(anon)
-  const said = replies && disclosureOf(replies)
-  if (!replies || !said) return false
-  const names = (canary: string): boolean =>
-    said.leaves.some(v => foldText(v).includes(foldText(canary))) ||
-    [...said.keys].some(k => k.includes(foldKey(canary)))
-  if (graph.mintedCanaries.some(c => c.value !== '' && names(c.value))) return false
-  const beside: (readonly [string, unknown])[] = []
-  for (const reply of replies) {
-    const members = scalarsBesideError(reply)
-    if (members === null) return false
-    beside.push(...members)
-  }
-  if (beside.some(([k, v]) => isIdKey(k) || !ownScalar(v))) return false
-
+  if (filled || dataBesideError(reply.value) === undefined) return keepVeto('not_soft_error')
+  // Each credentialed reader of the same address was served something this reply does not say.
   const records = graph.exchanges.filter(
     f =>
-      f.exchangeId !== anon.exchangeId &&
-      f.transport === 'rest' &&
-      f.method === 'GET' &&
+      f.canonicalActor !== null &&
+      f.hasAuthHeaders &&
+      f.isSubstantive &&
       f.origin === anon.origin &&
-      bindOperationPair(f, anon) &&
       f.pathAndQuery === anon.pathAndQuery &&
-      is2xx(f) &&
-      f.isSubstantive,
+      bindOperationPair(f, anon) &&
+      statusAdmitsOk(f.status, 'veto'),
   )
-  if (!records.some(f => f.canonicalActor !== null && f.hasAuthHeaders)) return false
-  const requested = plain(`${anon.origin}${anon.pathAndQuery}`)
-  return [probe, ...records].every(f => {
-    const readings = readingsOf(f)
-    const shown = readings && disclosureOf(readings)
-    if (shown === null) return false
-    const kept = shown.leaves.map(keptOf)
-    return (
-      !beside.some(
-        ([k, v]) => shown.keys.has(foldKey(k)) || shown.leaves.some(leaf => sameFlag(v, leaf)),
-      ) && !said.leaves.some(v => mayShow(v, kept, requested))
+  const more = (f: FactExchange): boolean =>
+    [...(replyOf(f)?.leaves ?? [])].some(v => !reply.leaves.has(v))
+  return records.length > 0 && records.every(more) ? null : keepVeto('not_soft_error')
+}
+
+type Ids = readonly [target: string, absent1: string, absent2: string]
+const encoded = (id: string): string => encodeURIComponent(id.toWellFormed())
+const names = (text: string, id: string): boolean =>
+  [id, encoded(id)].some(t => boundedIn(text.toLowerCase(), t.toLowerCase()))
+// @syntactic-regex: rfc RFC 3986 3 — the delimiters between path segments and query names / values
+const ADDRESS_DELIMITER = /([/?&=#])/
+
+/** Both control addresses are `anon`'s with its one `target` slot, the only object they still name, swapped. */
+function swapsOneSlot(anon: FactExchange, c: readonly FactExchange[], ids: Ids, want: string) {
+  const slots = anon.pathAndQuery.split(ADDRESS_DELIMITER)
+  return [(id: string) => id, encoded].some(spell => {
+    const at = slots.indexOf(spell(ids[0]))
+    const others = slots.filter((_, i) => i !== at)
+    const isWant = ids[0].toLowerCase() === want
+    // Another object left in place would let a teaser of it repeat across both controls.
+    const leavesObject = others.some(
+      s => (want !== '' && names(s, want)) || (!isWant && anon.objectIds.includes(s.toLowerCase())),
     )
+    if (at < 0 || leavesObject || others.some(s => names(s, ids[0]))) return false
+    return c.every((x, n) => x.pathAndQuery === slots.with(at, spell(ids[n + 1]!)).join(''))
   })
+}
+/** `f` names `id` in some byte it sent or got, raw or decoded; a body no seal can read whole may name anything. */
+function mayName(f: FactExchange, id: string): boolean {
+  const { request, response } = principalPlanesOf(f)
+  const sent = requestPlaneTexts(request)
+  const parsed = sealedResponseJsonReadings(f)
+  if (sent === null || parsed.kind === 'cut') return true
+  const got = response.kind === 'whole' ? response.text : (JSON.stringify(parsed.readings) ?? '')
+  return [...sent, got, ...Object.values(f.responseHeaders)].some(
+    t => names(t, id) || names(canonicalizeReflectionText(t).text, id),
+  )
+}
+/** Host custody of the trio: credential-free, one request but for the id, never-issued ids, a stamped quiet window. */
+function custodyHolds(
+  graph: EvidenceFactGraph,
+  trio: readonly [FactExchange, FactExchange, FactExchange],
+  ids: Ids,
+  want: string,
+): boolean {
+  const [anon, c1, c2] = trio
+  const view = sealFactCustodyView(graph.exchanges)
+  if (view === null) return false
+  const credentialFree = (f: FactExchange): boolean =>
+    f.isAnonymous &&
+    !f.hasAuthHeaders &&
+    f.hasRecordedRequestPlane &&
+    !f.wireAuthCustody?.wireCredentialAtoms.length
+  const sameRequest = (f: FactExchange): boolean =>
+    f.transport === 'rest' &&
+    f.method === anon.method &&
+    f.origin === anon.origin &&
+    sealedRequestOf(f)?.text === null &&
+    nonCredHeadersMatch(f, anon)
+  return (
+    new Set(trio).size === 3 &&
+    new Set(ids.map(id => id.toLowerCase())).size === 3 &&
+    ids.every(id => id.trim() !== '') &&
+    trio.every(f => credentialFree(f) && sameRequest(f) && f.hostOrderStamp === 'stamped') &&
+    swapsOneSlot(anon, [c1, c2], ids, want) &&
+    !graph.exchanges.some(
+      f => f !== c1 && f !== c2 && (mayName(f, ids[1]) || mayName(f, ids[2])),
+    ) &&
+    (view.before(c1, c2) || view.before(c2, c1)) &&
+    graph.interveningMutations.every(({ exchangeId }) => {
+      const m = graph.exchangesById.get(exchangeId)
+      return m !== undefined && !view.mayLieIn(m, anon, c2, [c1])
+    })
+  )
+}
+
+type Parity = 'same' | 'differs' | 'varies'
+/** `a` against what two absent ids got: the same value, or one text with each request's own id in the same places. */
+function textParity(a: unknown, x: unknown, y: unknown, ids: Ids): Parity {
+  if (Object.is(x, y)) return Object.is(a, x) ? 'same' : 'differs'
+  if (typeof x !== 'string' || typeof y !== 'string') return 'varies'
+  for (const [t, i, j] of [ids, [encoded(ids[0]), encoded(ids[1]), encoded(ids[2])] as const]) {
+    const parts = x.split(i),
+      twin = y.split(j)
+    if (parts.length < 2 || x.includes(j) || y.includes(i)) continue
+    if (parts.length === twin.length && parts.every((p, n) => p === twin[n]))
+      return a === parts.join(t) ? 'same' : 'differs'
+  }
+  return 'varies'
+}
+const worst = (all: readonly Parity[]): Parity =>
+  all.find(p => p === 'varies') ?? all.find(p => p === 'differs') ?? 'same'
+/** {@link textParity} at every member of three spelled JSON values with exactly equal key sets (bounded: walked whole). */
+function jsonParity(a: unknown, x: unknown, y: unknown, ids: Ids): Parity {
+  const keys = (v: unknown): string | null =>
+    typeof v === 'object' && v !== null
+      ? JSON.stringify([Array.isArray(v), Object.keys(v).sort()])
+      : null
+  const shape = keys(x)
+  if (shape !== keys(y)) return 'varies'
+  if (shape !== keys(a)) return 'differs'
+  if (shape !== null) {
+    const [p, q, r] = [a, x, y] as Record<string, unknown>[]
+    return worst(Object.keys(q!).map(k => jsonParity(p![k], q![k], r![k], ids)))
+  }
+  const [p, q, r] = [a, x, y].map(v => (typeof v === 'string' ? readSpelledLeaf(v) : null))
+  return q?.valueType === 'json_string' && r?.valueType === 'json_string'
+    ? textParity(p?.valueType === 'json_string' ? p.spelling : null, q.spelling, r.spelling, ids)
+    : textParity(a, x, y, ['', '', ''])
+}
+/** Message framing and origination time: they describe the message, never the resource. */
+// @syntactic-regex: rfc RFC 9110 6.6.1, 7.6.1, 8.6 — the framing and `Date` response field names
+const FRAMING: ReadonlySet<string> = new Set([
+  'date',
+  'content-length',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+])
+
+function assessPair(
+  graph: EvidenceFactGraph,
+  pair: AbsentAnonRefusalPair,
+  want: string,
+): SoftErrorVetoDecision {
+  const anon = graph.exchangesById.get(pair.targetAnonExchangeId),
+    c1 = graph.exchangesById.get(pair.control1ExchangeId),
+    c2 = graph.exchangesById.get(pair.control2ExchangeId)
+  if (!anon || !c1 || !c2) return undecidable('missing_absent_controls')
+  const alone = replyAlone(graph, anon)
+  if (alone !== null) return alone
+  const ids: Ids = [pair.targetId, pair.absentId1, pair.absentId2],
+    trio = [anon, c1, c2] as const
+  if (!custodyHolds(graph, trio, ids, want)) return undecidable('absent_control_custody_invalid')
+  const verdict = (p: Parity): SoftErrorVetoDecision | null =>
+    p === 'same'
+      ? null
+      : undecidable(
+          p === 'varies'
+            ? 'anon_refusal_varying_member_unscoped'
+            : 'anon_refusal_differs_from_absent',
+        )
+  const status = verdict(textParity(anon.status, c1.status, c2.status, ids))
+  if (status !== null) return status
+  const [a, x, y] = trio.map(replyOf)
+  if (!a || !x || !y || showsCanary(graph, c1, x) || showsCanary(graph, c2, y))
+    return undecidable('absent_control_custody_invalid')
+  const headers = [...new Set(trio.flatMap(f => Object.keys(f.responseHeaders)))]
+    .filter(h => !FRAMING.has(h))
+    .map(h =>
+      textParity(...(trio.map(f => f.responseHeaders[h]) as [unknown, unknown, unknown]), ids),
+    )
+  return (
+    verdict(worst([...headers, jsonParity(a.spelled, x.spelled, y.spelled, ids)])) ?? {
+      kind: 'scoped_out',
+    }
+  )
+}
+
+/**
+ * Whether anonymous reply `anon` is a refusal that absent objects get too, so it is no public sighting. `want`: the
+ * queried object id, lower-cased (`''`: none). Only `scoped_out` lifts the veto, and it never credits a denial. The two
+ * controls are judged by the pair they belong to; every pair naming the reply must agree.
+ *
+ * Residual: a scalar teaser served for EVERY id alike reads as a refusal here; the object-scoped denial each oracle also
+ * requires, not this differential, rules it out.
+ */
+export function absentObjectRefusalScopedOut(
+  graph: EvidenceFactGraph,
+  anon: FactExchange,
+  want: string,
+): SoftErrorVetoDecision {
+  const id = anon.exchangeId
+  const pairs = graph.absentAnonRefusalPairs.filter(p =>
+    [p.targetAnonExchangeId, p.control1ExchangeId, p.control2ExchangeId].includes(id),
+  )
+  if (pairs.length === 0) return replyAlone(graph, anon) ?? undecidable('missing_absent_controls')
+  const decisions = pairs.map(p => assessPair(graph, p, want))
+  return decisions.find(d => d.kind !== 'scoped_out') ?? { kind: 'scoped_out' }
 }
 
 const restBase = (

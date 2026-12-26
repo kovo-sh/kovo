@@ -12,7 +12,15 @@ import { boundedCanonicalJson } from '../support/bounded-json-walk.ts'
 import type { TenantActor } from '../support/tenant-identity.ts'
 import { decodeWireText, wireTextIdentity } from '../support/wire-text-identity.ts'
 import { buildEvidenceFactGraph } from './builder.ts'
-import type { EvidenceFactGraph, MintedCanaryInput, RawFactExchangeInput } from './types.ts'
+import type {
+  AbsentAnonRefusalPair,
+  EvidenceFactGraph,
+  MintedCanaryInput,
+  RawFactExchangeInput,
+} from './types.ts'
+
+/** The host's two absent-object controls of one anonymous exchange, by recorded exchange id. */
+export type AbsentAnonControls = Omit<AbsentAnonRefusalPair, 'targetAnonExchangeId'>
 
 export interface OracleExchangeLike {
   readonly exchangeId: string
@@ -56,6 +64,8 @@ export interface OracleExchangeLike {
   /** BH83: prove-host event-order stamps; windows compare them (`seq` is completion-ordered). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
+  /** The absent-object controls the host sent for this anonymous exchange (absent: none sent). */
+  readonly absentAnonControls?: AbsentAnonControls
 }
 
 /** Oracle-owned semantics the adapter applies (required: the adapter has no fallback reading). */
@@ -164,6 +174,24 @@ function carriedAttestedAuthHeaders(
   return attested.filter(n => typeof n === 'string' && nonEmpty.has(n.trim().toLowerCase()))
 }
 
+/** Each exchange's absent-object controls by fact id; a control id recorded never or twice names no fact (fail closed). */
+function absentPairsOf(kept: readonly OracleExchangeLike[]): readonly AbsentAnonRefusalPair[] {
+  const factId = (id: string): string => {
+    const hits = kept.filter(x => x.exchangeId === id)
+    return hits.length === 1 ? oracleFactId(hits[0]!) : ''
+  }
+  return kept.flatMap(ex => {
+    const c = ex.absentAnonControls
+    if (c === undefined) return []
+    return {
+      ...c,
+      targetAnonExchangeId: oracleFactId(ex),
+      control1ExchangeId: factId(c.control1ExchangeId),
+      control2ExchangeId: factId(c.control2ExchangeId),
+    }
+  })
+}
+
 /** Seq-sorted graph; repeats dedup; conflicts fail closed. */
 export function buildOracleFactGraphWith(
   exchanges: readonly OracleExchangeLike[],
@@ -199,6 +227,7 @@ export function buildOracleFactGraphWith(
       ex.jarLineage ?? null,
       ex.sentOrder ?? null,
       ex.doneOrder ?? null,
+      ex.absentAnonControls ?? null,
     ])
     const prev = seen.get(id)
     if (prev !== undefined && prev === fp) continue
@@ -246,5 +275,6 @@ export function buildOracleFactGraphWith(
   return buildEvidenceFactGraph({
     exchanges: raw,
     ...(mintedCanaries?.length ? { mintedCanaries } : {}),
+    absentAnonRefusalPairs: absentPairsOf(kept),
   })
 }

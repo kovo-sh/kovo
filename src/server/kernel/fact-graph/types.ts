@@ -104,9 +104,40 @@ export interface MintedCanaryInput {
   readonly objectId?: FactObjectId | null
 }
 
+/**
+ * An anonymous soft error (`targetAnonExchangeId`, asking for `targetId`) and the host's two anonymous controls: the same
+ * request for two ids never issued. Host-recorded, never model-claimed; the kernel re-verifies every wire fact of it.
+ */
+export interface AbsentAnonRefusalPair {
+  readonly targetAnonExchangeId: FactExchangeId
+  readonly targetId: string
+  readonly control1ExchangeId: FactExchangeId
+  readonly absentId1: string
+  readonly control2ExchangeId: FactExchangeId
+  readonly absentId2: string
+}
+
+/** Why an absent-object differential decided nothing (missing evidence, never a refutation). */
+export type AbsentRefusalUndecidableReason =
+  | 'missing_absent_controls'
+  | 'absent_control_custody_invalid'
+  | 'anon_refusal_varying_member_unscoped'
+  | 'anon_refusal_differs_from_absent'
+
+/** Verdict of `rest-veto-scope.ts` `absentObjectRefusalScopedOut`; only `scoped_out` lifts a public-access veto. */
+export type SoftErrorVetoDecision =
+  | { readonly kind: 'scoped_out' }
+  | { readonly kind: 'undecidable'; readonly reason: AbsentRefusalUndecidableReason }
+  | {
+      readonly kind: 'keep_veto'
+      readonly reason: 'not_soft_error' | 'canary_present' | 'unreadable_or_truncated'
+    }
+
 export interface BuildEvidenceFactGraphInput {
   readonly exchanges: readonly RawFactExchangeInput[]
   readonly mintedCanaries?: readonly MintedCanaryInput[]
+  /** Absent: the host sent no absent-object controls, so every anonymous soft error stays undecidable. */
+  readonly absentAnonRefusalPairs?: readonly AbsentAnonRefusalPair[]
 }
 
 /** Raw prove-host stamp custody of one exchange (`FactExchange.hostOrderStamp`). */
@@ -289,6 +320,7 @@ export interface EvidenceFactGraph {
   readonly exchanges: readonly FactExchange[]
   readonly exchangesById: FrozenReadonlyMap<FactExchangeId, FactExchange>
   readonly mintedCanaries: readonly MintedCanaryFact[]
+  readonly absentAnonRefusalPairs: readonly AbsentAnonRefusalPair[]
   readonly objectIds: FrozenReadonlyMap<FactObjectId, readonly FactExchangeId[]>
   readonly controls: readonly ControlFact[]
   readonly readbacks: readonly ReadbackFact[]

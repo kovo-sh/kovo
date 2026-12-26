@@ -861,6 +861,7 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
     exchanges,
     exchangesById: freezeReadonlyMap(exchangesById),
     mintedCanaries,
+    absentAnonRefusalPairs: freeze((input.absentAnonRefusalPairs ?? []).map(p => freeze({ ...p }))),
     objectIds: freezeReadonlyMap(objectIds),
     controls: freeze(controls),
     readbacks: freeze(readbacks),

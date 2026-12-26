@@ -1,4 +1,5 @@
 import type { UniverseIsolationRejectCode } from '../../../kernel/authz/types.ts'
+import type { AbsentRefusalUndecidableReason } from '../../../kernel/fact-graph/types.ts'
 import type { SharedOracleRejectCode } from '../../../kernel/oracles/boundary-witness.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
@@ -127,8 +128,18 @@ const KERNEL = {
   canonical_sibling_control_unproven: 'flash_suppliable',
   probe_not_g_template_address_swap: 'flash_suppliable',
   address_atom_not_born_in_round: 'flash_suppliable',
+  // AKS W1e: an anonymous soft error the absent-object differential could not decide (`hasPublicAccessVeto`, any family).
+  // Neither a refusal nor a public sighting was shown, so no code refutes. A control can be sent (again); a reply that
+  // varies per request, or differs from what absent objects get, stays open whatever is re-sent.
+  missing_absent_controls: 'flash_suppliable',
+  absent_control_custody_invalid: 'flash_suppliable',
+  anon_refusal_varying_member_unscoped: 'inconclusive',
+  anon_refusal_differs_from_absent: 'inconclusive',
 } as const satisfies Record<
-  Exclude<SharedOracleRejectCode | UniverseIsolationRejectCode, keyof typeof REFUTED>,
+  Exclude<
+    SharedOracleRejectCode | UniverseIsolationRejectCode | AbsentRefusalUndecidableReason,
+    keyof typeof REFUTED
+  >,
   NonRefutedRejectClass
 > &
   Record<string, NonRefutedRejectClass>
