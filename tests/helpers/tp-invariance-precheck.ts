@@ -1,0 +1,60 @@
+/**
+ * Shared kit of the pre-check's TP-invariance lane suites (`tests/kernel-clean-twin-fuzzer-tp-precheck*.test.ts`):
+ * worktrees whose clean-twin lane passes and whose TP-invariance lane runs a given script, and the real fuzzer CLI
+ * with an evaluator that confirms chosen clean twins.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import { TP_INVARIANCE_FUZZER_REL } from '../../scripts/lib/kernel-clean-twin-precheck.mts'
+import { cleanTwinPrecheckHarness, REPO } from './clean-twin-precheck-harness.ts'
+
+export const REAL_TP_FUZZER = pathToFileURL(join(REPO, TP_INVARIANCE_FUZZER_REL)).href
+
+export function tpPrecheckHarness() {
+  const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-tp-precheck-'))
+  after(() => rmSync(scratch, { recursive: true, force: true }))
+  const { stubWorktree, run } = cleanTwinPrecheckHarness(scratch)
+  /** A worktree whose clean-twin lane passes and whose TP-invariance lane runs `body`. */
+  const tpWorktree = (name: string, body: string): string => {
+    const wt = stubWorktree(name, 'process.exitCode = 0\n')
+    writeFileSync(join(wt, TP_INVARIANCE_FUZZER_REL), body)
+    return wt
+  }
+  /** The pre-check rejects with `prefix` when the evaluator confirms the clean twins `confirms` selects. */
+  const rejectsConfirming = (name: string, confirms: string, prefix: string) => {
+    const wt = tpWorktree(`wt-${name}`, confirmingFuzzer(confirms))
+    const { out, lines } = run(wt, join(scratch, `state-${name}`))
+    assert.ok(out?.rejection, JSON.stringify(out))
+    assert.match(out.detail, new RegExp(`TP-invariance fuzzer rejected: ${prefix} \\{`))
+    assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_REJECT job=fuzz-stream')))
+  }
+  return { scratch, tpWorktree, run, rejectsConfirming }
+}
+
+/**
+ * The real CLI over the real corpus with an evaluator that confirms the clean twins `confirms` selects. Its callers assert
+ * on untransformed and singly transformed twins, so it skips the cross-axis pairs.
+ */
+const confirmingFuzzer = (confirms: string): string => `import { registerHooks } from 'node:module'
+const call = 'runFuzz(source.fixtures, source.evaluate,'
+const broken = \`runFuzz(source.fixtures, c =>
+  c.side === 'fp' && ${confirms}
+    ? { confirmed: true, reason: 'confirmed' }
+    : source.evaluate(c),\`
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context)
+    if (url !== ${JSON.stringify(REAL_TP_FUZZER)}) return loaded
+    const source = String(loaded.source)
+    if (!source.includes(call)) throw new Error('injection point moved: ' + call)
+    return { ...loaded, source: source.replace(call, () => broken) }
+  },
+})
+process.argv.push('--no-combos')
+await import(${JSON.stringify(REAL_TP_FUZZER)})
+`
