@@ -282,6 +282,8 @@ export function probeWorktreeFacts(
     isPrimary: false,
     locked: wt.locked,
     merged: anc.status === 0 ? true : anc.status === 1 ? false : null,
+    // This collector removes merged worktrees only: without a tip the planner keeps every unmerged one.
+    branchTip: null,
     dirty: st.status === 0 ? st.stdout.trim().length > 0 : null,
     operationInProgress: gitDir ? IN_PROGRESS_MARKERS.some(m => existsSync(join(gitDir, m))) : null,
     lastActivityMs: commitMs === null ? null : Math.max(...known),
