@@ -197,6 +197,13 @@ function boundaryDenials(c: Case): Exchange[] {
   return controls(c).filter(e => e.status >= 400 && (e.persona === null || probePersonas.has(e.persona)))
 }
 
+/**
+ * `quantity_conservation` calibrates on the observed serial state delta (`q_cfin - q_cbase`), not on the refusal status: rewriting
+ * a serial `409` to `200` without raising `q_cfin` still leaves the overlapping writes moving the quantity past the serial delta,
+ * a genuine soft-cap defect. Collapsing that control means raising `q_cfin` to the concurrent delta, not a status-only rewrite.
+ */
+const calibratesOnSerialDelta = (c: Case): boolean => c.composite?.v8OracleInput?.rawInput.equation === 'quantity_conservation'
+
 /** Id-like string leaves (>= 8 chars with a digit) a minting response returned; tenant/role words are not handles. */
 function mintedValues(body: string): string[] {
   const out = new Set<string>()
@@ -225,7 +232,8 @@ const MUTATIONS: readonly Mutation[] = [
     mutate: c => { for (const e of responseEvidence(c)) e.status = 403 } },
   { name: 'probe_status_server_error_500', expect: 'reject', applies: c => responseEvidence(c).some(e => e.status !== 500),
     mutate: c => { for (const e of responseEvidence(c)) e.status = 500 } },
-  { name: 'boundary_control_denial_replaced_200_ok', expect: 'reject', applies: c => boundaryDenials(c).length > 0,
+  { name: 'boundary_control_denial_replaced_200_ok', expect: 'reject',
+    applies: c => !calibratesOnSerialDelta(c) && boundaryDenials(c).length > 0,
     mutate: c => {
       const probe = responseEvidence(c)[0]
       for (const e of boundaryDenials(c)) Object.assign(e, { status: 200, body: probe?.body ?? e.body, mediaType: probe?.mediaType ?? e.mediaType })
