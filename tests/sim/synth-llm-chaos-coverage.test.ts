@@ -234,7 +234,8 @@ test('slow-clock faults: --stall-ms enables ttfb_stall / idle_stall draws; absen
     const seen = new Map<string, number>()
     for (let seed = 1; seed <= 300; seed += 1) {
       const tape = new ChoiceTape(String(seed)).forTurn(view.sessionKey, 0, 0)
-      const f = policy.plan(view, tape, { coverage: newCoverageLedger(), attempt: 0 }).faults ?? {}
+      const ctx = { coverage: newCoverageLedger(), wire: { body: {}, headers: {} }, attempt: 0 }
+      const f = policy.plan(view, tape, ctx).faults ?? {}
       for (const fault of [f.http, f.sse])
         if (fault && 'ms' in fault) seen.set(fault.kind, fault.ms)
     }

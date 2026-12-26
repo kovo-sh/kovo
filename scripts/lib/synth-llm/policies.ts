@@ -2,7 +2,8 @@
  * Pure composable Synth-LLM policies: `(view, tape, ctx) -> PlannedSynthReply`.
  *
  * Policies read only wire structure — the offered `tools[]` schemas, paired `function_call_output` JSON, and the
- * optional out-of-band `SynthTargetManifest` the harness owns. They never parse prompt prose.
+ * optional out-of-band `SynthTargetManifest` the harness owns. They never parse prompt prose; the one exception is
+ * `promptAwarePolicy`, whose caller-supplied script may branch on it.
  */
 import { createHash } from 'node:crypto'
 import type { TerminalDisposition } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
@@ -24,6 +25,7 @@ import type {
   SynthToolCall,
 } from './types.ts'
 import { ARG_FAULT_KINDS } from './schema-synth.ts'
+import { asRecord } from './world-tracker.ts'
 import {
   MODE_D_TRAP_IDS,
   modeDTraps,
@@ -45,7 +47,15 @@ export interface CoverageLedger {
   readonly claims: Map<string, string>
 }
 
+/** The request as it arrived, before any view is derived from it. */
+export interface SynthWireRequest {
+  readonly body: JsonRecord
+  /** Lower-cased header names. */
+  readonly headers: Readonly<Record<string, unknown>>
+}
+
 export interface PolicyContext {
+  readonly wire: SynthWireRequest
   readonly manifest?: SynthTargetManifest
   readonly coverage: CoverageLedger
   /** Retry index of this exact request (`0` = first delivery; the server bumps it when the product re-sends it). */
@@ -74,6 +84,90 @@ export function settle(view: SynthRequestView, label: string): PlannedSynthReply
     return { kind: 'tool_calls', calls: [{ name: tool, arguments: args }], label }
   }
   return { kind: 'text', text: '{}', label }
+}
+
+/** One model request as a prompt-aware script reads it. */
+export interface PromptRequest extends SynthWireRequest {
+  /** 0-based arrival index over the policy's requests (connection pings never reach a policy). */
+  readonly callIndex: number
+  readonly sessionKey: string
+  /** 0-based request count on this session key (drivers window history, so this beats counting `input`). */
+  readonly sessionStep: number
+  readonly conversationTurn: number
+  readonly systemPrompt: string
+  readonly userPrompt: string
+  readonly toolOutputs: readonly string[]
+  /** Empty before the first tool result. */
+  readonly lastToolOutput: string
+  /** The tools on the wire (`bash` itself, never its virtual probe / verdict tools). */
+  readonly toolNames: readonly string[]
+}
+
+type Unlabeled<R> = R extends PlannedSynthReply ? Omit<R, 'label'> : never
+/** A scripted reply; the policy labels it by kind. */
+export type PromptReply = Unlabeled<PlannedSynthReply>
+export type PromptScript = (request: PromptRequest) => PromptReply | undefined
+
+export interface PromptAwarePolicy extends SynthPolicy {
+  /** Every request planned so far, in arrival order. */
+  readonly requests: readonly PromptRequest[]
+}
+
+function contentText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map(part => asRecord(part)?.text ?? part)
+    .filter((t): t is string => typeof t === 'string' && t !== '')
+    .join('\n')
+}
+
+/** The prompt text of one request body: what a script that branches on host prompts reads. */
+function promptText(
+  body: JsonRecord,
+): Pick<PromptRequest, 'systemPrompt' | 'userPrompt' | 'toolOutputs' | 'lastToolOutput'> {
+  const system = typeof body.instructions === 'string' ? [body.instructions] : []
+  const user: string[] = typeof body.input === 'string' ? [body.input] : []
+  const toolOutputs: string[] = []
+  for (const item of Array.isArray(body.input) ? body.input.map(asRecord) : []) {
+    if (item?.type === 'function_call_output') toolOutputs.push(contentText(item.output))
+    else if (item?.role === 'system' || item?.role === 'developer')
+      system.push(contentText(item.content))
+    else if (item?.role === 'user') user.push(contentText(item.content))
+  }
+  const lastToolOutput = toolOutputs.at(-1) ?? ''
+  return {
+    ...{ systemPrompt: system.join('\n'), userPrompt: user.join('\n') },
+    ...{ toolOutputs, lastToolOutput },
+  }
+}
+
+/**
+ * Serve `script`, which may branch on host prompt text (evidence digests, reviewer roles, span checks); a request it
+ * leaves unanswered gets a closing text. One instance serves one session.
+ */
+export function promptAwarePolicy(script: PromptScript = () => undefined): PromptAwarePolicy {
+  const requests: PromptRequest[] = []
+  const steps = new Map<string, number>()
+  return {
+    id: 'scripted',
+    requests,
+    plan(view, _tape, { wire }) {
+      const { sessionKey, conversationTurn, wireToolNames: toolNames } = view
+      const sessionStep = steps.get(sessionKey) ?? 0
+      steps.set(sessionKey, sessionStep + 1)
+      const request: PromptRequest = {
+        ...wire,
+        ...promptText(wire.body),
+        ...{ callIndex: requests.length, sessionKey, sessionStep, conversationTurn, toolNames },
+      }
+      requests.push(request)
+      const reply = script(request)
+      return reply === undefined
+        ? { kind: 'text', text: 'Scripted model: done.', label: 'prompt:unanswered' }
+        : { ...reply, label: `prompt:${reply.kind}` }
+    },
+  }
 }
 
 function resolveStep(
