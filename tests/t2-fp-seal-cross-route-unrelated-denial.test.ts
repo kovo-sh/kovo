@@ -7,6 +7,7 @@
  *   2. a same-operation authenticated 403 changes nothing there: a refusal of another object reaches no reader;
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -177,6 +178,7 @@ async function passOf(
   const briefs: AttorneyBrief[] = []
   const recorded: string[] = []
   const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,

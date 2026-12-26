@@ -41,6 +41,7 @@ import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import { answersReview } from '../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
+import type { ReviewTimeline } from '../observability/post-loop-review.ts'
 import type { RunEvidence } from './run-evidence.ts'
 import type { ReviewLeadSet } from './run-session-leads.ts'
 import {
@@ -248,6 +249,8 @@ const passEndOf = (summary: PassSummary): PassEnd =>
 export interface ReviewedRun {
   readonly leadSet: ReviewLeadSet
   readonly evidence: RunEvidence
+  /** Records the pass under the attempt of its close. */
+  readonly timeline: ReviewTimeline
 }
 
 /** Everything one review pass decides on: the run's open leads and every stored board lead (a `kovo-board acquit` is board-local). */
@@ -259,15 +262,18 @@ export interface Tier2JudgedPlan extends ReviewedRun {
   readonly maxWallMs: number
 }
 
-const skipJudged = (
+function skipJudged(
   session: Tier2JudgedSession,
+  timeline: ReviewTimeline,
   reason: Tier2SkipReason,
   diag: Record<string, unknown> = {},
-): void =>
+): void {
+  timeline.skipped(reason, diag)
   reviewEvent(session, TIER2_JUDGED_EVENT.skipped, 'Tier 2 Judged pass skipped.', {
     reason,
     ...diag,
   })
+}
 
 /** The leads `leadSet` hands the pass, and what its skip records when neither they nor the board leave a case. */
 function reviewableLeadsOf(leadSet: ReviewLeadSet): {
@@ -314,23 +320,23 @@ function reviewableLeadsOf(leadSet: ReviewLeadSet): {
  */
 export function planTier2JudgedPass(
   session: Tier2JudgedSession,
-  { leadSet, evidence }: ReviewedRun,
+  { leadSet, evidence, timeline }: ReviewedRun,
 ): Tier2JudgedPlan | null {
   if (session.repoDir === null) {
-    skipJudged(session, 'no_mounted_repo')
+    skipJudged(session, timeline, 'no_mounted_repo')
     return null
   }
   const { leads, whenEmpty, diag } = reviewableLeadsOf(leadSet)
   const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
   if (leads.length + boardLeads.length === 0) {
-    skipJudged(session, whenEmpty, diag)
+    skipJudged(session, timeline, whenEmpty, diag)
     return null
   }
   const maxWallMs = resolveTier2JudgedWallMs(
     session.maxDurationMs,
     leads.length + boardLeads.length,
   )
-  return { leadSet, leads, evidence, boardLeads, maxWallMs }
+  return { leadSet, leads, evidence, timeline, boardLeads, maxWallMs }
 }
 
 /** The run facts a source-only case is decided on, read at pass time. */
@@ -378,16 +384,18 @@ export async function startTier2JudgedPass(
   wall: ReviewWall,
   binder: Tier2AttorneyBinder,
 ): Promise<void> {
-  const { leads, evidence, maxWallMs } = plan
+  const { leads, evidence, timeline, maxWallMs } = plan
   const caseCount = leads.length + plan.boardLeads.length
   const { signal, deadlineMs } = wall
   if (intake.kind !== 'pinned') {
-    skipJudged(session, 'repo_unpinned', { sealAborted: signal.aborted, detail: intake.detail })
+    const { detail } = intake
+    skipJudged(session, timeline, 'repo_unpinned', { sealAborted: signal.aborted, detail })
     return
   }
   try {
     await judgeOver(intake.repo)
   } catch (err) {
+    timeline.ended({ error: err })
     reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
       errorName: err instanceof Error ? err.name : typeof err,
       ciExitPolicy: 0,
@@ -406,8 +414,10 @@ export async function startTier2JudgedPass(
         signal,
         deadlineMs,
         maxWallMs,
+        timeline,
       })
     } catch (err) {
+      timeline.ended({ error: err })
       reviewEvent(
         session,
         TIER2_JUDGED_EVENT.failed,
@@ -422,7 +432,7 @@ export async function startTier2JudgedPass(
     if (binding.kind === 'unavailable') {
       // Fail closed, self-diagnosing: the requested profile id and the graph's profile count ride the skip event.
       const { kind: _kind, reason, ...diag } = binding
-      return skipJudged(session, reason, diag)
+      return skipJudged(session, timeline, reason, diag)
     }
     reviewEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
       deadlineMs,
@@ -431,6 +441,18 @@ export async function startTier2JudgedPass(
       leads: leads.length,
       boardLeads: plan.boardLeads.length,
       lanes: session.run.workerConcurrency,
+    })
+    const { model: reviewerModel } = binding
+    timeline.reviewersReady(() => {
+      const { budgetUsd, spentUsd } = session.graph.storage.run(session.run.id)
+      return {
+        ...{ model: reviewerModel, lanes: session.run.workerConcurrency, maxWallMs, deadlineMs },
+        budget: {
+          limitUsd: budgetUsd,
+          spentUsd,
+          remainingUsd: Math.max(0, budgetUsd - spentUsd),
+        },
+      }
     })
     session.graph.trace.count('policy.blind_judge.offline_only')
     let recording = true
@@ -501,6 +523,7 @@ export async function startTier2JudgedPass(
         observedDenialsOf: observedDenialsIn(routes),
         record,
         onAbstain,
+        timeline,
         attorney,
         liveness: LEXICAL_SPAN_LIVENESS,
         random: { kind: 'crypto' },
@@ -523,6 +546,7 @@ export async function startTier2JudgedPass(
     const end = await reviewAll().catch((error: unknown): PassEnd => ({ kind: 'faulted', error }))
     // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
     recording = false
+    timeline.ended(end.kind === 'faulted' ? { error: end.error } : null)
     session.graph.trace.count('policy.review.pollution_fork_scoped', evidence.forkScoped())
     releaseEvidence()
     wall.end()

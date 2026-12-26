@@ -126,13 +126,13 @@ test('one close records its four steps, and the API serves each page', async t =
   assert.ok(step.state.kind === 'recorded' && step.state.outcome === 'succeeded')
   assert.ok(
     phase.state.kind === 'recorded' && phase.state.outcome === 'partially_recorded',
-    'the review itself has no records yet, so the phase claims no success',
+    'the page does not show the review yet, so the phase claims no success',
   )
   for (const page of pages) {
     assert.deepEqual([page.runId, page.parent.name], [s.runId, 'Choose the leads to review'])
     assert.ok(page.row.startedAt > 0)
   }
-  assert.equal(s.storage.eventsOfKinds(s.runId, POST_LOOP_EVENT_KINDS).length, 4)
+  assert.equal(s.storage.eventsOfKinds(s.runId, [STEP_EVENT!]).length, 4)
 
   const { runId } = s
   const stepId = pages[0]!.row.stepId

@@ -121,20 +121,24 @@ export function withoutAcquitted(
     )
       return entry
     answered.push(entry)
-    return { kind: 'excluded', sourceLeadRef: entry.lead.id, reason: 'already_acquitted' }
+    return {
+      ...{ kind: 'excluded', sourceLeadRef: entry.lead.id, reason: 'already_acquitted' },
+      absorbed: [],
+    }
   })
   return remaining.map((entry): ReviewIntake => {
     if (entry.kind !== 'source_review') return entry
     const { subject, vulnClass, origin } = entry.case
     if (origin.kind !== 'board_lead' && reverifyRequested(origin.lead)) return entry
+    const { absorbed } = entry
     const { sourceLeadRef } = subject
     if (acquitted.has(sourceAcquittalKeyOf(intakeHeadSha, entry.case)))
-      return { kind: 'excluded', sourceLeadRef, reason: 'already_acquitted' }
+      return { kind: 'excluded', sourceLeadRef, reason: 'already_acquitted', absorbed }
     const question = settledQuestionOf(vulnClass)
     return answered.some(
       a => answersQuestion(a.question, question) && coversOperation(a.lead, subject),
     )
-      ? { kind: 'excluded', sourceLeadRef, reason: 'covered_by_live_effect' }
+      ? { kind: 'excluded', sourceLeadRef, reason: 'covered_by_live_effect', absorbed }
       : entry
   })
 }

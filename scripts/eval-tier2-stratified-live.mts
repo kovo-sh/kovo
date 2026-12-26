@@ -25,6 +25,7 @@
  * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
  * Exit: 0 dry run valid / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
@@ -838,6 +839,7 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
         if (bound.has(appKey(c))) continue
         const repo = await stageAppRepo(c.item.app, work, c.root)
         const reviewer = bindPinnedRepoReviewer({
+          timeline: UNRECORDED_REVIEW,
           session,
           config: readTier2AttorneyConfig(),
           repo,

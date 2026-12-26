@@ -14,6 +14,7 @@
  *      causal kernel on the vulnerable twin, while every clean twin (probe refused, field never flipped, an observed
  *      string pair that spans no declared enum) is rejected (0 FP).
  */
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -190,6 +191,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       authority: NO_RUN_AUTHORITY,

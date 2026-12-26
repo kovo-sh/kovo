@@ -18,6 +18,7 @@
  * Everything between the listener and the store is production code (`seam-scan-runtime.ts`). The stand-ins are the outer
  * process edges only: the lab's container checkout, its in-container `sqlite3` CLI, and the reviewer model.
  */
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import { streamRunWireSummaries } from '../../src/server/verify/leads/run-wire-rows.ts'
@@ -603,7 +604,12 @@ export async function openTwoRoleRun(
         },
       }
       const pass = reviewWith(reviewer, briefs, () => undefined, spanClaims)
-      await startPostLoopReview(session, { leadSet, evidence }, pass, livePhase2Signal())
+      await startPostLoopReview(
+        session,
+        { leadSet, evidence, timeline: UNRECORDED_REVIEW },
+        pass,
+        livePhase2Signal(),
+      )
       return briefs
     },
     /**

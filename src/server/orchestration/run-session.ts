@@ -136,9 +136,9 @@ export interface RunSession extends LiveRunSession {
   readonly closed: boolean
   /**
    * Tear down the run's forks (never rejects): the close does it before its review. `dispose` awaits the same teardown
-   * and reports its faults.
+   * and reports its faults; `onFault` is told of each one swallowed here.
    */
-  readonly releaseForks: () => Promise<void>
+  readonly releaseForks: (onFault: (error: unknown) => void) => Promise<void>
   digest(): RunSessionDigest
   /** Close a session no turn source settled (resources only, run row untouched) and drain `graph.scope`. */
   dispose(): Promise<RunScopeDrainReport>
@@ -541,11 +541,12 @@ export function openRunSession(
     preflight: classifyPreflightTargetHealth(approvedOrigins, priorQuarantine),
     prewarmSignal: dbPrewarm.signal,
     releaseUnwindHold: holdDrainForDeadlineUnwind(graph, deadlineMs),
-    releaseForks: async () => {
-      await Promise.allSettled([
+    releaseForks: async onFault => {
+      const settled = await Promise.allSettled([
         forkTeardown?.disposeAttachForks(),
         forkTeardown?.disposeBootedForks(),
       ])
+      for (const s of settled) if (s.status === 'rejected') onFault(s.reason)
     },
     get closed() {
       return closed

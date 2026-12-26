@@ -1,6 +1,7 @@
 /**
- * Run timeline, post-loop review. Only its first step is recorded so far: how the close chose the leads to review (what
- * the run covered, every rejected proof attempt, the leads saved, the leads agents posted).
+ * Run timeline, post-loop review. This file records its first step, how the close chose the leads to review (what the run
+ * covered, every rejected proof attempt, the leads saved, the leads agents posted); `post-loop-review.ts` records the
+ * later ones under the same attempt.
  *
  * The recorder only observes: it is synchronous, returns the traced call's own value, rethrows its error, and counts
  * (never throws) a failed trace write. Each step is one record, written when the step ends: the close runs them without
@@ -11,10 +12,19 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import {
+  buildPostLoopPasses,
+  cleanTexts,
+  CloseTrace,
+  PostLoopReviewRecorder,
+  REVIEW_EVENT,
+  type Clean,
+  type PostLoopPass,
+  type ReviewFailureKind,
+} from './post-loop-review.ts'
+import {
   describeError,
   NOT_RECORDED,
   stepErrorSchema,
-  TEXT_WITHHELD,
   type AtomicState,
   type NotRecorded,
   type RunTimelineEvent,
@@ -22,7 +32,7 @@ import {
 } from './step-record.ts'
 
 const STEP_EVENT = 'timeline.post_loop_step'
-export const POST_LOOP_EVENT_KINDS: readonly string[] = [STEP_EVENT]
+export const POST_LOOP_EVENT_KINDS: readonly string[] = [STEP_EVENT, REVIEW_EVENT]
 
 const count = z.number().int().nonnegative()
 
@@ -156,30 +166,6 @@ const recordSchema = z.strictObject({
 })
 type StepRecord = z.infer<typeof recordSchema>
 
-type Clean = (text: string) => string
-
-/** `value` with every text cleaned, tags aside. A text that cannot be cleaned is withheld. */
-function cleanTexts<T>(value: T, clean: Clean): T {
-  const walk = (node: unknown): unknown => {
-    if (typeof node === 'string') {
-      try {
-        return clean(node)
-      } catch {
-        return TEXT_WITHHELD
-      }
-    }
-    if (Array.isArray(node)) return node.map(walk)
-    if (node === null || typeof node !== 'object') return node
-    return Object.fromEntries(
-      Object.entries(node).map(([key, item]) => [
-        key,
-        key === 'kind' || key === 'disposition' ? item : walk(item),
-      ]),
-    )
-  }
-  return walk(value) as T
-}
-
 // --- Recording ---------------------------------------------------------------------------------------------------
 
 type TargetStats = z.infer<typeof targetSchema>
@@ -236,12 +222,7 @@ export const UNRECORDED_SETTLEMENT: LeadSettlementTimeline = {
 
 /** One close of one run. A resumed run closes again and opens another, so its rows never overwrite these. */
 export class PostLoopStepAttempt implements LeadSettlementTimeline {
-  private readonly attemptId = randomUUID()
-  private lostWrites = 0
-  private readonly sink: RunTimelineSink
-  private readonly runId: string
-  private readonly clock: Pick<HostRuntime, 'wallNow' | 'monotonicNow'>
-  private readonly scrub: Clean
+  private readonly writes: CloseTrace
 
   /** `scrub` removes the run's known secrets from text before it reaches the event writer. */
   constructor(
@@ -250,10 +231,12 @@ export class PostLoopStepAttempt implements LeadSettlementTimeline {
     clock: Pick<HostRuntime, 'wallNow' | 'monotonicNow'>,
     scrub: Clean,
   ) {
-    this.sink = sink
-    this.runId = runId
-    this.clock = clock
-    this.scrub = scrub
+    this.writes = new CloseTrace(sink, runId, clock, scrub)
+  }
+
+  /** The recorder of this close's later steps. `failureOf` names what a caught host error means for a review. */
+  review(failureOf: (error: unknown) => ReviewFailureKind): PostLoopReviewRecorder {
+    return new PostLoopReviewRecorder(this.writes, failureOf)
   }
 
   /** Runs `save`; its error is rethrown. */
@@ -305,7 +288,7 @@ export class PostLoopStepAttempt implements LeadSettlementTimeline {
           settled.kind === 'selection_unreadable'
             ? new Error('A saved attempt could not be read, so no lead was saved.')
             : error
-        return { kind: 'failed', error: describeError(fault, this.scrub), detail }
+        return { kind: 'failed', error: describeError(fault, this.writes.scrub), detail }
       })
   }
 
@@ -343,7 +326,7 @@ export class PostLoopStepAttempt implements LeadSettlementTimeline {
     } catch (error) {
       end(() => ({
         kind: 'failed',
-        error: describeError(error, this.scrub),
+        error: describeError(error, this.writes.scrub),
         detail: detailOf({ ok: false }),
       }))
       throw error
@@ -353,26 +336,14 @@ export class PostLoopStepAttempt implements LeadSettlementTimeline {
   }
 
   private begin(kind: PostLoopAtomicKind): (outcomeOf: () => StepOutcome) => void {
-    const startedAt = this.clock.wallNow()
-    const from = this.clock.monotonicNow()
+    const took = this.writes.timer()
     return outcomeOf => {
-      const durationMs = Math.max(0, this.clock.monotonicNow() - from)
-      try {
-        const outcome = cleanTexts(outcomeOf(), this.scrub)
-        const { attemptId, lostWrites } = this
-        const record: StepRecord = {
-          ...{ v: 1, stepId: randomUUID(), attemptId, kind },
-          ...{ startedAt, durationMs, outcome, lostWrites },
-        }
-        this.sink.event(
-          this.runId,
-          STEP_EVENT,
-          `${ATOMIC_STEPS[kind].name}: ${outcome.kind}`,
-          record,
-        )
-      } catch {
-        this.lostWrites += 1 // reported by this close's next record; a trace write never fails the run
-      }
+      const times = took()
+      this.writes.write(STEP_EVENT, () => {
+        const outcome = cleanTexts(outcomeOf(), this.writes.scrub)
+        const record = { stepId: randomUUID(), kind, ...times, outcome }
+        return [`${ATOMIC_STEPS[kind].name}: ${outcome.kind}`, record]
+      })
     }
   }
 }
@@ -450,6 +421,8 @@ export interface PostLoopPhase {
     readonly state: PostLoopSpan | NotRecorded
     readonly steps: readonly PostLoopAtomicRow[]
   }[]
+  /** Each close's later steps. */
+  readonly passes: readonly PostLoopPass[]
 }
 
 export interface PostLoopStepPage {
@@ -476,8 +449,7 @@ function readRecords(events: readonly RunTimelineEvent[]) {
     const lost = Math.max(lostByAttempt.get(record.attemptId) ?? 0, record.lostWrites)
     lostByAttempt.set(record.attemptId, lost)
   }
-  const lostWrites = [...lostByAttempt.values()].reduce((sum, lost) => sum + lost, 0)
-  return { records, lostWrites, unreadableRecords }
+  return { records, lostByAttempt, unreadableRecords }
 }
 
 function rowOf(record: StepRecord, clean: Clean): PostLoopAtomicRow {
@@ -517,7 +489,11 @@ export function buildPostLoopPhase(
   readonly lostWrites: number
   readonly unreadableRecords: number
 } {
-  const { records, lostWrites, unreadableRecords } = readRecords(events)
+  const { records, lostByAttempt, unreadableRecords } = readRecords(events)
+  const later = buildPostLoopPasses(events, clean)
+  // Both kinds of record carry the one running count of their close.
+  for (const [attemptId, lost] of later.lostByAttempt)
+    lostByAttempt.set(attemptId, Math.max(lostByAttempt.get(attemptId) ?? 0, lost))
   const steps = records
     .map(record => rowOf(record, clean))
     .sort((a, b) => a.startedAt - b.startedAt)
@@ -525,14 +501,16 @@ export function buildPostLoopPhase(
   return {
     phase: {
       ...{ kind: 'post_loop', key: 'post_loop_review', name: 'Post-loop review' },
-      // The review itself leaves no record yet, so the phase never reads as a success.
+      // The page does not show `passes` yet, so the phase never reads as a success.
       state:
         state.kind === 'recorded' && state.outcome === 'succeeded'
           ? { ...state, outcome: 'partially_recorded' }
           : state,
       steps: [{ ...CHOOSE_LEADS, state, steps }],
+      passes: later.passes,
     },
-    ...{ lostWrites, unreadableRecords },
+    lostWrites: [...lostByAttempt.values()].reduce((sum, lost) => sum + lost, 0),
+    unreadableRecords: unreadableRecords + later.unreadableRecords,
   }
 }
 
