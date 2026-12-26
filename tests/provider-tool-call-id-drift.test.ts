@@ -61,10 +61,7 @@ async function toolCalls(frames: readonly Frame[]) {
 }
 
 const chatCalls = (parts: readonly ReturnType<typeof part>[]) =>
-  toolCalls([
-    ...parts.map(p => chat({ tool_calls: [p] })),
-    chat({}, 'tool_calls'),
-  ])
+  toolCalls([...parts.map(p => chat({ tool_calls: [p] })), chat({}, 'tool_calls')])
 
 describe('chat-completions: the call id drifts at a stable index', () => {
   test('one valid call carries no arguments error', async () => {
