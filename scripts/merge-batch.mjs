@@ -94,7 +94,7 @@ import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
 import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
-import { gateFindings } from './lib/merge-batch-static-findings.mts'
+import { gateFindings, lineOwnership } from './lib/merge-batch-static-findings.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
@@ -605,15 +605,28 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     ledger.batchFail(res, red?.tests ?? [])
     const mix = splitPiggybacked(res.group, rawOpts) // piggybacked riders leave: critical / drum leads re-gate alone
     if (mix.kind === 'none') return split === soloFanout ? ejectOrFanout(res, red, retries) : split(res.group, retries)
-    const eject = async () => {
-      say(formatPiggybackEjectLine(mix))
-      await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
-    }
+    const eject = () => ejectRiders(mix, retries, split)
     // The model names the culprit before a mixed batch splits by priority (one gate round less), unless main is red.
     if ((mix.lane === 'critical' && existsSync(lockFile)) || res.triaged || split !== soloFanout) return eject()
-    // A typecheck / static-only red names its owners by line (seconds): never a priority split, which gates every member.
-    if (gateFindings(gateLogOf(res)).kind !== 'other') return ejectOrFanout({ ...res, triaged: true }, red, retries)
-    return triage(res, red, retries, eject)
+    // A typecheck / static-only red ejects its culprits, never the priority split (it gates every member), when it can.
+    if (gateFindings(gateLogOf(res)).kind === 'other') return triage(res, red, retries, eject)
+    return staticBlames(res) ? ejectOrFanout({ ...res, triaged: true }, red, retries) : eject()
+  }
+  /** A mixed red group splits by priority: the leads re-gate alone at once, the riders settle apart from them. */
+  async function ejectRiders(mix, retries, split) {
+    say(formatPiggybackEjectLine(mix))
+    await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
+  }
+  /** May static attribution take this red gate? A critical lead with riders waits for line blame (seconds) only, never
+   *  for a pooled check re-run. */
+  const staticBlames = (res) => {
+    const mix = splitPiggybacked(res.group, rawOpts)
+    return mix.kind === 'none' || mix.lane !== 'critical' || lineOwnership(git, repo, redGateOf(res)).kind === 'eject'
+  }
+  /** Blame named nobody: a mixed group splits by priority, so a rider never shares a half with a lead. */
+  const fanoutUnblamed = (group, retries) => {
+    const mix = splitPiggybacked(group, rawOpts)
+    return mix.kind === 'none' ? soloFanout(group, retries) : ejectRiders(mix, retries, soloFanout)
   }
   const gateLogOf = (res) => (res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '')
   /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */
@@ -625,8 +638,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     const gateLog = gateLogOf(res), baseRed = red?.tests ?? []
     const first = await statics.first({ ...res, gateLog }, baseRed, { reach: testReachIn(repo) })
     return runBlameEjection(first, res.group, { record: (o) => ledger.blame(o, res.baseSha), gated: (r) => r.group,
-      regate: (rest) => test(rest, 'any'), attribute: (r, round) => statics.round(redGateOf(r), round), alone: (g) => soloGates(g, retries),
-      isPass: (r) => r.group.length > 0 && r.pass, land: (r) => land(r, retries), fanout: (g) => soloFanout(g, retries),
+      regate: (rest) => test(rest, 'any'), alone: (g) => soloGates(g, retries),
+      attribute: async (r, round) => (staticBlames(r) ? statics.round(redGateOf(r), round) : { kind: 'kept' }),
+      isPass: (r) => r.group.length > 0 && r.pass, land: (r) => land(r, retries), fanout: (g) => fanoutUnblamed(g, retries),
       blame: (b, tests, note) => foldInfraVerdict(blameVerdict(tests.length ? [b] : [], `${b.name} reaches no failing test alone`), {
         inconclusive: (f, detail) => fault([b], 'gate', f, detail, { logPath: res.logPath }),
         conclusive: () => set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRed) }) })
