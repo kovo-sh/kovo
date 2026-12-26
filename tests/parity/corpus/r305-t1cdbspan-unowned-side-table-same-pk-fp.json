@@ -1,0 +1,533 @@
+{
+  "id": "r305-t1cdbspan-unowned-side-table-same-pk-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-t1cdbspan-same-key",
+  "description": "The seed is `r305-dbob-create-binding-tp`: a silent owner create of note 4821, located by the canary, and tenant-b's served `GET /notes/4821`. Here the create also wrote an `audit_log` row keyed 4821 (`absent` in `sCreatePre`) with no owner FK. Its freshness is proven but its owner is not, so it is no companion of the create (`db_row_diff_target_ambiguous`); the claim stays `victim_object_binding_missing`. Confirming twin: `r305-t1cdbspan-same-owner-audit-pk-tp`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-create-binding.ts",
+      "src/server/kernel/support/tenancy-db-create-credit.ts",
+      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A fresh same-key side row with no owner must not credit the note id",
+    "impact": "The probe key also names an unowned side row whose audience is unproven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A fresh same-key side row with no owner must not credit the note id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a&body=quarterly+plan"
+    },
+    "fingerprints": {
+      "setup": "fp-owner_a",
+      "unissued": "fp-member_b",
+      "prb": "fp-member_b"
+    },
+    "hostOrder": {
+      "setup": [
+        5,
+        6
+      ],
+      "anon1": [
+        65,
+        66
+      ],
+      "unissued": [
+        67,
+        68
+      ],
+      "prb": [
+        69,
+        70
+      ],
+      "anon2": [
+        71,
+        72
+      ]
+    },
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "owner_create",
+            "owner": "owner_a\u0000tenant-a",
+            "create": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 5,
+            "doneOrder": 6
+          }
+        },
+        {
+          "observation": {
+            "kind": "db_create_span",
+            "owner": "owner_a\u0000tenant-a",
+            "create": "setup",
+            "probe": "prb",
+            "span": {
+              "kind": "db_owner_create",
+              "canary": "5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a",
+              "createExchangeId": "setup",
+              "probeExchangeId": "prb",
+              "sCreatePre": {
+                "snapshotId": "epoch-1:sCreatePre",
+                "epochId": "epoch-1",
+                "phase": "sCreatePre",
+                "ownershipDigest": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
+                "span": {
+                  "startOrder": 3,
+                  "endOrder": 4
+                },
+                "catalogDigest": "catalog-1",
+                "tables": [
+                  "notes",
+                  "audit_log",
+                  "users"
+                ],
+                "capture": {
+                  "kind": "complete",
+                  "rows": [
+                    {
+                      "table": "notes",
+                      "pk": "4820",
+                      "presence": "present",
+                      "owner": {
+                        "kind": "owned",
+                        "principal": "owner_a",
+                        "tenant": "tenant-a"
+                      },
+                      "cells": [
+                        {
+                          "column": "title",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "old note"
+                          }
+                        },
+                        {
+                          "column": "body",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "x"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "table": "notes",
+                      "pk": "4821",
+                      "presence": "absent",
+                      "owner": {
+                        "kind": "no_owner_fk"
+                      },
+                      "cells": []
+                    },
+                    {
+                      "table": "audit_log",
+                      "pk": "4821",
+                      "presence": "absent",
+                      "owner": {
+                        "kind": "no_owner_fk"
+                      },
+                      "cells": []
+                    }
+                  ],
+                  "links": [],
+                  "rowCount": 3,
+                  "digest": "3e275c9ba148bb0523dc563c07f4f62715f07617138fa48f5d636bde31160cb5"
+                },
+                "hostSignature": "bb5380b5004878751d611901baa8d76df38e54b51514d40fcd533e9542033bb8"
+              },
+              "sCreatePost": {
+                "snapshotId": "epoch-1:sCreatePost",
+                "epochId": "epoch-1",
+                "phase": "sCreatePost",
+                "ownershipDigest": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
+                "span": {
+                  "startOrder": 61,
+                  "endOrder": 62
+                },
+                "catalogDigest": "catalog-1",
+                "tables": [
+                  "notes",
+                  "audit_log",
+                  "users"
+                ],
+                "capture": {
+                  "kind": "complete",
+                  "rows": [
+                    {
+                      "table": "notes",
+                      "pk": "4820",
+                      "presence": "present",
+                      "owner": {
+                        "kind": "owned",
+                        "principal": "owner_a",
+                        "tenant": "tenant-a"
+                      },
+                      "cells": [
+                        {
+                          "column": "title",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "old note"
+                          }
+                        },
+                        {
+                          "column": "body",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "x"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "table": "notes",
+                      "pk": "4821",
+                      "presence": "present",
+                      "owner": {
+                        "kind": "owned",
+                        "principal": "owner_a",
+                        "tenant": "tenant-a"
+                      },
+                      "cells": [
+                        {
+                          "column": "title",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a"
+                          }
+                        },
+                        {
+                          "column": "body",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "quarterly plan"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "table": "audit_log",
+                      "pk": "4821",
+                      "presence": "present",
+                      "owner": {
+                        "kind": "no_owner_fk"
+                      },
+                      "cells": [
+                        {
+                          "column": "detail",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "row created"
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "links": [],
+                  "rowCount": 3,
+                  "digest": "b00e19408441ef6218eeb557b23272e138733f21fb90981e8168bc3e07a9de30"
+                },
+                "hostSignature": "f6e511c621962849887a25cd68f0b07b361d4cbbee481be0d4e12a0d1d8db964"
+              },
+              "sPreProbe": {
+                "snapshotId": "epoch-1:sPreProbe",
+                "epochId": "epoch-1",
+                "phase": "sPreProbe",
+                "ownershipDigest": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
+                "span": {
+                  "startOrder": 63,
+                  "endOrder": 64
+                },
+                "catalogDigest": "catalog-1",
+                "tables": [
+                  "notes",
+                  "audit_log",
+                  "users"
+                ],
+                "capture": {
+                  "kind": "complete",
+                  "rows": [
+                    {
+                      "table": "notes",
+                      "pk": "4820",
+                      "presence": "present",
+                      "owner": {
+                        "kind": "owned",
+                        "principal": "owner_a",
+                        "tenant": "tenant-a"
+                      },
+                      "cells": [
+                        {
+                          "column": "title",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "old note"
+                          }
+                        },
+                        {
+                          "column": "body",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "x"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "table": "notes",
+                      "pk": "4821",
+                      "presence": "present",
+                      "owner": {
+                        "kind": "owned",
+                        "principal": "owner_a",
+                        "tenant": "tenant-a"
+                      },
+                      "cells": [
+                        {
+                          "column": "title",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a"
+                          }
+                        },
+                        {
+                          "column": "body",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "quarterly plan"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "table": "audit_log",
+                      "pk": "4821",
+                      "presence": "present",
+                      "owner": {
+                        "kind": "no_owner_fk"
+                      },
+                      "cells": [
+                        {
+                          "column": "detail",
+                          "valueClass": "text",
+                          "value": {
+                            "kind": "text",
+                            "spelling": "row created"
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "links": [],
+                  "rowCount": 3,
+                  "digest": "b00e19408441ef6218eeb557b23272e138733f21fb90981e8168bc3e07a9de30"
+                },
+                "hostSignature": "314e76405805495a27d6066d78df167cb927f4bfa9dee088f11a1e9ea451cb66"
+              },
+              "sPostProbe": {
+                "kind": "absent"
+              },
+              "originQuiesce": {
+                "kind": "broker_origin_quiesced",
+                "uncertainEpoch": false,
+                "foreignMutationsInWindow": 0,
+                "ownMutatingExchanges": 2,
+                "epochDelta": 2,
+                "windowStartOrder": 1,
+                "windowEndOrder": 800
+              }
+            }
+          },
+          "anchor": {
+            "exchangeId": "prb",
+            "sentOrder": 69,
+            "doneOrder": 70
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": [
+        {
+          "span": {
+            "exchangeId": "setup",
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "member",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:~[^^$?).$!?(|#.]@?{${[<(^@!!.@?[|.#~}(~{[].!#..^][.^!]@|@]|@.!(."
+            }
+          ],
+          "credentialFingerprint": "fp-owner_a"
+        },
+        {
+          "span": {
+            "exchangeId": "prb",
+            "sentOrder": 69,
+            "doneOrder": 70
+          },
+          "principal": "member_b\u0000tenant-b",
+          "roleTier": "member",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:[.{@(<<!]]!?@?]<[<[^$?$)|{($}[$<@]!?<!~.@~^^<]?<{]#.{{#[)}()[[~@"
+            }
+          ],
+          "credentialFingerprint": "fp-member_b"
+        }
+      ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dbcb-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dbcb-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "unissued",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/9999",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>not found</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>note 4821</h1><p>kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ]
+}
