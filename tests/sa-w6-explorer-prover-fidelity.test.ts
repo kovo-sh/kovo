@@ -1,6 +1,6 @@
 /**
  * Explorer-to-prover signal fidelity (Rung 1, hermetic, `$0`, < 5s, real board / sink / ledger / worker loop):
- *   F-14  a lead longer than the board display ceiling persists uncut (redacted); only the board line is clipped;
+ *   F-14  a long lead stays whole on the board line and persists whole (redacted);
  *   F-15  confirmations, leads and settlements of operations multiplexed on one URL stay distinct;
  *   F-22  a source-registered `?action=` or `#protocol-op` handler is its own route row, with its own handler file;
  *   F-16  an unauthenticated-vs-authenticated split never consumes the split between principals;
@@ -13,7 +13,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import type {
   ExploreScriptExchange,
   ProofScriptOutcome,
@@ -120,7 +119,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
 }
 
 describe('F-14: a durable lead is uncut', () => {
-  it('the board line is clipped while board_leads holds the whole redacted text', t => {
+  it('the board line holds the whole text and board_leads the whole redacted text', t => {
     const store = new Store(tempDir(t))
     t.after(() => store.close())
     const { id: projectId } = store.createProject({
@@ -147,22 +146,20 @@ describe('F-14: a durable lead is uncut', () => {
     ])
     const h = boardHarness(t, persist)
     const body = 'handler detail '.repeat(300)
-    assert.ok(body.length > SWARM_BOARD_ENTRY_TEXT_MAX_BYTES)
     const lead = (tail: string) =>
       h.run(['lead', 'src', '--route', 'GET /docs/:id', `${body}${tail} ${secret} end`])
     lead('tail-1')
-    // The same first 2 KiB and length, another conclusion: a different lead.
+    // The same opening and length, another conclusion: a different lead.
     lead('tail-2')
     assert.match(lead('tail-2'), /already on the board/)
 
     const events = h.board.readDeltaSince(0).events
     assert.equal(events.length, 2)
-    for (const e of events) {
-      assert.ok(e.kind === 'note')
-      assert.match(e.text, /bytes omitted at the board entry ceiling\]$/)
-      assert.doesNotMatch(e.text, /tail-/)
-    }
-    assert.ok(h.cuts.length > 0, 'the display cut stays reported')
+    assert.deepEqual(
+      events.map(e => (e.kind === 'note' ? e.text : e.kind)),
+      ['tail-1', 'tail-2'].map(tail => `${body}${tail} ${secret} end`),
+    )
+    assert.deepEqual(h.cuts, [])
     assert.deepEqual(
       store.listBoardLeads(runId).map(l => l.text),
       ['tail-1', 'tail-2'].map(tail => `${body}${tail} [persona:a:token] end`),
