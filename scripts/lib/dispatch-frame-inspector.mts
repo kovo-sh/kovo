@@ -13,9 +13,11 @@
  * surfaces as the typed `model_mismatch:assistant:<synthetic>` signal (`transient_synthetic`).
  *
  * The typed violation builders come from `scripts/lib/dispatch-outcome.mts` via `FrameInspectorDeps`
- * (dispatch-worker binds them), so this module stays dependency-free TypeScript.
+ * (dispatch-worker binds them), so this module stays free of the
+ * dispatcher. Self-check runs shown by the session's tool results are collected for the DONE line (worker-cost.mts).
  */
 import { StringDecoder } from 'node:string_decoder'
+import { frameSelfCheckRuns, type SelfCheckRun } from './worker-cost.mts'
 
 /** Subagent frames (`parent_tool_use_id` set) may run any Anthropic Claude model, never a foreign one. */
 export const SUBAGENT_MODEL_RE = /^claude-/i
@@ -56,6 +58,7 @@ export interface FrameState {
   sawResult: boolean
   sawCleanResult: boolean
   resultText: string | null
+  selfCheckRuns: SelfCheckRun[]
   violation: Violation | null
 }
 
@@ -108,6 +111,7 @@ export function createFrameInspector(deps: FrameInspectorDeps): FrameInspector {
     sawResult: false,
     sawCleanResult: false,
     resultText: null,
+    selfCheckRuns: [],
     violation: null,
   }
   // A root `<synthetic>` frame not (yet) followed by a real assistant frame or a result.
@@ -187,6 +191,7 @@ export function createFrameInspector(deps: FrameInspectorDeps): FrameInspector {
     if (!frame || typeof frame !== 'object') return
     const f = frame as Frame
     state.frames++
+    state.selfCheckRuns.push(...frameSelfCheckRuns(f))
     subagentCounter.observe(f)
     state.subagentInvocations = subagentCounter.count()
     const reasons: ViolationSignal[] = []

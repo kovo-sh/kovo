@@ -37,7 +37,8 @@
  * Cap kills are detected from the unit (`Result=oom-kill`, kept because failed units linger until
  * `reset-failed`) or, as a fallback, a SIGKILL/137 exit with MemoryPeak within 5% of MemoryMax.
  * MemoryPeak of a cleanly exited scope is gone with its unit, so a tracker samples the scope's
- * cgroup `memory.peak` while the worker runs.
+ * cgroup `memory.peak` while the worker runs, and its `cpu.stat` `usage_usec` with it (the CPU total systemd logs
+ * as "Consumed ... CPU time"; the last sample is up to PEAK_SAMPLE_MS old).
  *
  * Zero dependencies; every system call goes through an injectable `run(cmd, args)` (spawnSync
  * shape) so tests drive it with fake `systemd-run` / `systemctl` binaries on PATH.
@@ -512,13 +513,18 @@ export function classifyScopeExit({ show = {}, exitCode = null, signal = null, p
 }
 
 /**
- * Samples the scope cgroup's `memory.peak` while the worker runs (the unit — and its MemoryPeak —
+ * Samples the scope cgroup's `memory.peak` and CPU use while the worker runs (the unit — and its MemoryPeak —
  * is garbage-collected when a scope exits cleanly). Best-effort: every failure is ignored.
  */
 export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p, 'utf8'), cgroupRoot = CGROUP_ROOT, intervalMs = PEAK_SAMPLE_MS }) {
   let cgroup = null
   let peak = null
+  let cpuUsec = null
   let timer = null
+  const sampleCpu = () => {
+    const usec = /^usage_usec (\d+)$/m.exec(String(readFile(join(cgroupRoot, cgroup, 'cpu.stat'))))?.[1]
+    if (usec !== undefined) cpuUsec = Math.max(cpuUsec ?? 0, Number(usec))
+  }
   const sample = () => {
     try {
       if (!cgroup) {
@@ -529,6 +535,7 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
       }
       const v = Number(String(readFile(join(cgroupRoot, cgroup, 'memory.peak'))).trim())
       if (Number.isFinite(v) && v >= 0) peak = Math.max(peak ?? 0, v)
+      sampleCpu()
     } catch {
       // cgroup gone or unreadable: keep the last sample
     }
@@ -549,6 +556,9 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
     sample,
     get peak() {
       return peak
+    },
+    get cpuUsec() {
+      return cpuUsec
     },
   }
 }
@@ -580,7 +590,8 @@ export function resetMemCapWarnings() {
 
 /**
  * Build the dispatch-time memory-cap controller.
- * Returns `{ config, enabled, reason, wrap(inv, role) -> { inv, scope }, finish(scope, { exitCode, signal }) }`.
+ * Returns `{ config, enabled, reason, wrap(inv, role) -> { inv, scope }, finish(scope, { exitCode, signal }), cpuSec() }`.
+ * `cpuSec()` is the CPU of every finished scope so far (null: none was sampled).
  * When capping is off/unavailable `wrap` is the identity and `finish` reports `{ oom: false, memPeak: null }`.
  */
 export function createMemCap({ config, env = process.env, run = makeSystemRunner(env), platform = process.platform, branch, worktree, now = Date.now(), pid = process.pid, warn = () => {}, apply = true, readFile, cgroupRoot, intervalMs }) {
@@ -601,6 +612,7 @@ export function createMemCap({ config, env = process.env, run = makeSystemRunner
       warn(`[dispatch-worker] warning: could not cap ${config.slice} at ${at} (${probe.sliceWarning}); per-worker cap still applies`)
     }
   }
+  let cpuUsec = null
   const unitFor = (role) => buildUnitName({ branch, worktree, now, pid, role })
   return {
     config,
@@ -617,9 +629,11 @@ export function createMemCap({ config, env = process.env, run = makeSystemRunner
     finish(scope, { exitCode = null, signal = null } = {}) {
       if (!scope) return { oom: false, evidence: null, memPeak: null, unit: null }
       const polledPeak = scope.tracker.stop()
+      if (scope.tracker.cpuUsec !== null) cpuUsec = (cpuUsec ?? 0) + scope.tracker.cpuUsec
       const show = inspectScope({ unit: scope.unit, run })
       return { ...classifyScopeExit({ show, exitCode, signal, polledPeak, config }), unit: scope.unit }
     },
+    cpuSec: () => (cpuUsec === null ? null : cpuUsec / 1e6),
   }
 }
 
