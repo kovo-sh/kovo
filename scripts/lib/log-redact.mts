@@ -5,6 +5,7 @@
  * (`hardcoded-home-repo-path` in scripts/check-worker-brief.mjs) refuses a brief quoting a devbox home path.
  */
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 
 const MASK = '[redacted]'
@@ -41,6 +42,8 @@ const isReadablePath = (run: string): boolean => {
     words.every(w => PATH_WORD_RE.test(w) || STAMP_WORD_RE.test(w) || (named && ID_WORD_RE.test(w)))
   )
 }
+/** The per-attempt babysitter trip nonce: a `[contract-trip]` line's `nonce=` field or its env assignment. */
+const TRIP_NONCE_RE = /(?<=\[contract-trip\][^\n]*\snonce=|\bKOVO_TRIP_NONCE=)\S+/g
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 // `/home/<user>/` and `/Users/<user>/` anywhere (the lint matches anywhere too); `/root/` only at a path start.
 const HOME_DIR_RE = /\/(?:home|Users)\/[A-Za-z0-9._-]+\/|(?<![\w.~/-])\/root\//g
@@ -48,12 +51,74 @@ const HOME_DIR_RE = /\/(?:home|Users)\/[A-Za-z0-9._-]+\/|(?<![\w.~/-])\/root\//g
 export const redact = (s: unknown): string =>
   String(s)
     .replace(ANSI_RE, '')
+    .replace(TRIP_NONCE_RE, MASK)
     .replace(PREFIXED_SECRET_RE, MASK)
     .replace(BEARER_RE, MASK)
     .replace(SPACED_SECRET_RE, MASK)
     .replace(ASSIGNED_SECRET_RE, (_m, key: string, quote: string = '') => `${key}${quote}${MASK}`)
     .replace(LONG_RUN_RE, run => (isReadablePath(run) ? run : MASK))
     .replace(HOME_DIR_RE, '~/')
+
+/** Mask credential-shaped values in one run-log line quoted into a report, keeping the rest verbatim. */
+export function redactLine(line: string): string {
+  return line
+    .replace(TRIP_NONCE_RE, MASK)
+    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 <redacted>')
+    .replace(
+      /\b([\w-]*(?:token|secret|password|passwd|api[-_]?key|authorization|cookie|session)[\w-]*)=\S+/gi,
+      '$1=<redacted>',
+    )
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '<redacted>')
+}
+
+/**
+ * Streaming mask for one known secret: `push` returns the text that is safe to write now and holds back a tail that
+ * could be the start of the secret, so a secret split across two chunks never reaches the sink; `end` returns the rest.
+ */
+export function createSecretMask(secret: string): {
+  push: (chunk: string) => string
+  end: () => string
+} {
+  let held = ''
+  return {
+    push(chunk) {
+      const text = (held + chunk).replaceAll(secret, MASK)
+      let keep = Math.min(secret.length - 1, text.length)
+      while (keep > 0 && !secret.startsWith(text.slice(-keep))) keep--
+      held = text.slice(text.length - keep)
+      return text.slice(0, text.length - keep)
+    },
+    end() {
+      const rest = held
+      held = ''
+      return rest
+    },
+  }
+}
+
+const PATH_CHAR_RE = /[A-Za-z0-9._-]/
+
+/**
+ * Rewrite the `home` prefix (default `os.homedir()`) to `$HOME` wherever it starts a path in a generated prompt:
+ * worker nodes have different home directories and scripts/check-worker-brief.mjs rejects host home paths
+ * (`hardcoded-home-repo-path`). Only whole path components match (`/home/u` never rewrites `/home/u2`).
+ */
+export function sanitizeHomePaths(text: string, home: string = homedir()): string {
+  const root = home.replace(/\/+$/, '')
+  if (!root) return text
+  let out = ''
+  let from = 0
+  for (let i = text.indexOf(root); i >= 0; i = text.indexOf(root, i + root.length)) {
+    const prev = text[i - 1]
+    const next = text[i + root.length]
+    const startsPath = prev === undefined || !(prev === '/' || PATH_CHAR_RE.test(prev))
+    const endsComponent = next === undefined || !PATH_CHAR_RE.test(next)
+    if (!startsPath || !endsComponent) continue
+    out += `${text.slice(from, i)}$HOME`
+    from = i + root.length
+  }
+  return out + text.slice(from)
+}
 
 /**
  * The one writer for generated worker briefs / prompt files in `scripts/**` (guard:
