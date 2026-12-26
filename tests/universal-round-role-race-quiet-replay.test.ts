@@ -127,7 +127,7 @@ async function prove(t: TestContext, app: { memberDeletes: boolean; races: numbe
 const REPLAY = 'coding_prove.quiesce.quiet_window_replay'
 
 describe('a raced flagless round whose role candidate was never dry-checked', () => {
-  it('replays once in a quiet window and the role finding confirms', async t => {
+  it('TP twin: a raced round whose member delete is served replays once and confirms', async t => {
     const r = await prove(t, { memberDeletes: true, races: 1 })
     assert.equal(r.count(REPLAY), 1, r.dump)
     assert.equal(r.out.confirmed, true, r.dump)
