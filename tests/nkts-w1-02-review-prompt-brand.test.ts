@@ -159,7 +159,7 @@ test('the review pass briefs each case with the prompt of its own evidence', asy
     attorney: {
       argue: async brief => {
         briefs.set(brief.leadId, brief)
-        return { kind: 'failed', detail: 'scripted' }
+        return { kind: 'no_verdict', detail: 'scripted' }
       },
       spanClaims: { verify: async () => assert.fail('no conviction to check') },
     },

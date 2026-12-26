@@ -1212,7 +1212,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     const refused = {
       kind: 'accepted',
       invocation: {
-        kind: 'failed',
+        kind: 'no_verdict',
         detail:
           'sticky_contradiction: EXPLICIT_RESTRICTION_VIOLATED with executedBranchPolicy authorized_by_role_or_scope',
       },

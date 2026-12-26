@@ -126,7 +126,7 @@ function attorney(): { binder: Tier2AttorneyBinder; bound: AbortSignal[] } {
   const bound: AbortSignal[] = []
   const port: AttorneyPort = {
     spanClaims: SCRIPTED_SPAN_CLAIMS,
-    argue: async () => ({ kind: 'failed', detail: 'scripted abstain' }),
+    argue: async () => ({ kind: 'no_verdict', detail: 'scripted abstain' }),
   }
   const binder: Tier2AttorneyBinder = input => {
     bound.push(input.signal)

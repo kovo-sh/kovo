@@ -778,7 +778,7 @@ test('F10: a conviction that admitted the access is open can never be flipped in
     assert.ok(first!.kind === 'rejected')
     assert.ok(!first!.toolResult.includes(convictingValue), 'the passing value is never coached')
     assert.ok(flipped!.kind === 'accepted', 'the conversation ends')
-    assert.ok(flipped!.invocation.kind === 'failed')
+    assert.ok(flipped!.invocation.kind === 'no_verdict')
     assert.match(flipped!.invocation.detail, /^sticky_contradiction: /)
   }
   const open = { ...conviction, label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' }

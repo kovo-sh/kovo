@@ -377,12 +377,11 @@ describe('triple-quoted strings', () => {
   test('the claim check is told how to read a tagged line, and only then', () => {
     const message = (text: string) =>
       spanClaimUserMessageOf({
-        ...{ review: { kind: 'source_only', operation: 'GET /x' }, scope: 'not_access_control' },
+        ...{ review: { kind: 'source_claim', operation: 'GET /x' }, scope: 'not_access_control' },
         ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'not_applicable' },
         ...{ executedBranchData: 'not_applicable', executedBranchPolicy: 'not_applicable' },
         ...{ restrictionBasis: 'not_applicable', requirementBasis: 'executable_production_code' },
         citedSpans: [{ path: 'app/db.py', startLine: 1, endLine: 1, role: 'unguarded_path', text }],
-        probe: null,
       })
     const tagged = shown('run("""SELECT %s""", (q,))').join('\n')
     assert.match(message(tagged), /holds text of a string the code uses/)

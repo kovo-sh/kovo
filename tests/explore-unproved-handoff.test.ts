@@ -314,7 +314,7 @@ const abstainingAttorney = (cases: string[]): Tier2AttorneyBinder => {
     spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async brief => {
       cases.push(brief.caseFile)
-      return { kind: 'failed', detail: 'test attorney declines' }
+      return { kind: 'no_verdict', detail: 'test attorney declines' }
     },
   }
   return () => ({

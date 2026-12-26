@@ -11,10 +11,15 @@ import type {
   DefenseCaseDoc,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
+  spanClaimSystemPromptOf,
   spanClaimProbeOf,
   spanClaimUserMessageOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+
+const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
+  { kind: 'sealed_effect' },
+  'access_control',
+)
 
 const party = (persona: string, tenant: string): CaseParty => ({
   persona,
@@ -124,7 +129,7 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
     )
     // The check's one user message carries those exact recorded facts.
     const message = spanClaimUserMessageOf({
-      review: { kind: 'sealed_effect' },
+      review: { kind: 'sealed_effect', probe },
       scope: 'access_control',
       violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
       steelmanDefense: '',
@@ -134,7 +139,6 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
       restrictionBasis: 'same_entity_read_restricted',
       requirementBasis: 'executable_production_code',
       citedSpans: [],
-      probe,
     })
     assert.ok(message.includes('"path": "/api/records/7"') && message.includes('"status": 404'))
     assert.ok(message.includes('totalCount'))

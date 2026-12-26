@@ -51,13 +51,18 @@ import {
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
+  spanClaimSystemPromptOf,
   spanClaimUserMessageOf,
   type SpanClaimCheck,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
+
+const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
+  { kind: 'sealed_effect' },
+  'access_control',
+)
 
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
 const PARAM_LOOKUP_TWIN = 'explicitly-open-param-lookup-clean'

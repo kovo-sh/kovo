@@ -303,7 +303,7 @@ const DRY_RUN_BINDER: Tier2AttorneyBinder = () => ({
   kind: 'bound',
   model: 'none',
   port: {
-    argue: async () => ({ kind: 'failed', detail: 'dry run: no attorney is bound' }),
+    argue: async () => ({ kind: 'no_verdict', detail: 'dry run: no attorney is bound' }),
     spanClaims: SCRIPTED_SPAN_CLAIMS,
   },
   close: async () => undefined,
@@ -409,7 +409,12 @@ function scorecardOf(
   const failureOf = (): string | null => {
     if (skipped !== undefined)
       return skipped['reason'] === 'no_open_leads' ? null : `skipped: ${JSON.stringify(skipped)}`
-    if (failed.length > 0) return failed.map(d => String(d['errorName'])).join(', ')
+    if (failed.length > 0) {
+      const faults = failed.flatMap(d => (Array.isArray(d['hostFaults']) ? d['hostFaults'] : []))
+      const [first] = faults as readonly PassDetail[]
+      const names = failed.map(d => String(d['errorName'])).join(', ')
+      return first === undefined ? names : `${names}: ${String(first['detail'])}`
+    }
     if (end === undefined) return 'the pass recorded no end'
     if (argued === 0 || unanswered < argued) return null
     const [first] = detailsOf(TIER2_JUDGED_EVENT.leadAbstained).filter(

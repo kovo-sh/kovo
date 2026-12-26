@@ -125,7 +125,7 @@ async function closingScan(
         ended = await delay(opts.argueMs, 'replied' as const, { signal }).catch(
           () => 'aborted' as const,
         )
-        return { kind: 'failed', detail: ended }
+        return { kind: 'no_verdict', detail: ended }
       },
     },
     close: () => delay(opts.attorneyCloseMs),

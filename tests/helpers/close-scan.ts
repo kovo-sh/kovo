@@ -162,7 +162,7 @@ export async function closeScan(
   const close = async (
     session: ReturnType<typeof open>,
     runStatus: RunStatus,
-    argue: Argue = async () => ({ kind: 'failed', detail: 'scripted abstain' }),
+    argue: Argue = async () => ({ kind: 'no_verdict', detail: 'scripted abstain' }),
     /** The default checks no source-only conviction, so none is ever stored. */
     spanClaims: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS,
   ) => {

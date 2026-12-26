@@ -11,7 +11,8 @@ export const SCRIPTED_SPAN_CLAIMS: SpanClaimCheck = {
     switch (review.kind) {
       case 'sealed_effect':
         return { kind: 'consistent' }
-      case 'source_only':
+      case 'recorded_wire_unproved':
+      case 'source_claim':
         return { kind: 'unverifiable', detail: 'offline_replay' }
       default:
         return assertNever(review, 'SpanClaimReview')
