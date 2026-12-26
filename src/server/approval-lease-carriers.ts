@@ -300,11 +300,20 @@ export type JsonRpcCarrier =
 
 const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
 
+/** The quoted `jsonrpc` token in text no JSON reading exists for, `\uXXXX` spellings decoded (an escaped quote is prose). */
+function spellsJsonRpcMarker(text: string): boolean {
+  return text
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .includes('"jsonrpc"')
+}
+
 /**
- * Reads a JSON body as JSON-RPC through the lossless wire parser and the shared protocol codec. An envelope is JSON-RPC
- * once any member carries a decoded `jsonrpc` key (`"j\u0073onrpc"` included) or the media type declares it (1.0 has no
- * marker). Fails closed as `malformed`: undecodable text (it may hide an envelope), a strict-JSON rejection, and any
- * envelope the codec does not decode completely (mixed or over-long batch, invalid method, another transport).
+ * Reads a `{` / `[` body as JSON-RPC through the lossless wire parser and the shared protocol codec, whatever its
+ * `Content-Type` claims: servers parse JSON-RPC sent as `text/plain`. An envelope is JSON-RPC once any member carries a
+ * decoded `jsonrpc` key (`"j\u0073onrpc"` included) or the media type declares it (1.0 has no marker). Fails closed as
+ * `malformed`: undecodable text (it may hide an envelope; under a declared non-JSON type only when it spells the marker),
+ * a strict-JSON rejection, and any envelope the codec does not decode completely (mixed or over-long batch, invalid
+ * method, another transport).
  */
 export function readJsonRpcCarrier(
   body: string | null | undefined,
@@ -313,9 +322,11 @@ export function readJsonRpcCarrier(
   const trimmed = (body ?? '').trim()
   if (trimmed[0] !== '{' && trimmed[0] !== '[') return { kind: 'none' }
   const { contentType, mediaType } = requestRepresentationFacts(headers)
-  if (contentType && !contentType.toLowerCase().includes('json')) return { kind: 'none' }
   const wire = parseWireJsonText(trimmed)
-  if (wire.kind === 'invalid_or_truncated') return { kind: 'malformed' }
+  if (wire.kind === 'invalid_or_truncated') {
+    const declaredNonJson = contentType !== '' && !contentType.toLowerCase().includes('json')
+    return { kind: declaredNonJson && !spellsJsonRpcMarker(trimmed) ? 'none' : 'malformed' }
+  }
   // Repeated keys never change which keys exist, so either reading shows the marker; the strict check refuses it below.
   const value = wire.kind === 'unique' ? wire.value : wire.lastWins
   const items: readonly unknown[] = Array.isArray(value) ? value : [value]
