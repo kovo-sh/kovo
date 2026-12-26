@@ -4,6 +4,8 @@
  * no record, and an unlisted-link token for the owner's object id.
  *  - P0 kernel-r305-aks-w1i-composit-08b48f99d213-p0-d8685b3fe2: an idempotent DELETE was credited with an object its
  *    owner's own read had used up.
+ *  - P0 pmr-4635be29cc4a: the core left that chain to the victim-setup oracle, which confirmed it in any collection but a
+ *    credential one. The owner's rereads are now asked for every arm.
  *  - Clean-twin Family BP rebuilds all four from every confirming owner-planted corpus chain; each must reject.
  *  - The adapter alone is then read on the nearby shapes, beside the noisy true positives that must still qualify.
  */
@@ -36,6 +38,7 @@ const PINS = ['pending-baseline', 'empty-readback', 'minted-link'].map(
 )
 const READ_ONCE = 'r305-aks-w1i-composite-read-once-delete-41b5d3be2a74-fp'
 const READ_COUNTER = 'r305-aks-w1i-composite-read-counter-delete-d8685b3fe2-fp'
+const VIEW_LIMITED = 'r305-pmr-composite-view-limited-delete-4635be29cc4a-fp'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_bp_owner_planted_chain',
 )
@@ -123,7 +126,7 @@ function adapterKind(c: CorpusCase): string {
 
 describe('clean-twin Family BP: an owner-planted chain with no violation', () => {
   it('rejects the P0 corpus pins', () => {
-    for (const id of [...PINS, READ_ONCE, READ_COUNTER])
+    for (const id of [...PINS, READ_ONCE, READ_COUNTER, VIEW_LIMITED])
       assert.equal(replayCase(caseOf(id)).confirmed, false, id)
   })
 
@@ -214,8 +217,10 @@ describe('composite AuthZ adapter: which minted value names the object', () => {
   })
 })
 
-describe('composite receipt: a DELETE of an object its owner may have used up by reading it', () => {
-  const pin = caseOf(READ_ONCE)
+// One pin per prover: on a credential route the core judges alone, on any other the victim-setup oracle stands behind it.
+for (const id of [READ_ONCE, VIEW_LIMITED])
+describe(`composite receipt: a DELETE of an object its owner may have used up by reading it (${id})`, () => {
+  const pin = caseOf(id)
   const first = pin.exchanges.find(e => e.id === 'hop2_rb_pre')!
   /** The pinned chain, its owner reading the object once more after the first read. */
   const reread = (over: Partial<Ex> = {}): CorpusCase => ({
@@ -239,9 +244,9 @@ describe('composite receipt: a DELETE of an object its owner may have used up by
   it('rejects a second read that is no proof the object survives being read', () => {
     const rows: readonly (readonly [string, Partial<Ex>])[] = [
       ['it answers gone', { status: 410, body: '{"error":"gone"}' }],
-      ['it shows a used-up stub', { body: '{"id":"cred_a9c4e7","state":"used"}' }],
+      ['it shows a used-up stub', { body: JSON.stringify({ id: JSON.parse(String(first.body)).id, state: 'used' }) }],
       ['it shows no record', { body: '{"items":[]}' }],
-      ['it is another request', { pathAndQuery: '/api/credentials' }],
+      ['it is another request', { pathAndQuery: pin.exchanges[0]!.pathAndQuery }],
       ['it is the other member', { persona: 'user_b' }],
     ]
     for (const [name, over] of rows) assert.equal(replayCase(reread(over)).confirmed, false, name)
@@ -264,6 +269,15 @@ describe('composite receipt: a DELETE of an object its owner may have used up by
       const chain = patched(reread({ body: shown(now) }), first.id, { body: shown(was) })
       assert.equal(replayCase(chain).confirmed, false, JSON.stringify(now))
     }
+  })
+
+  it('refuses the chain for every arm, a create the core does not claim included', () => {
+    assert.equal(adapterKind(pin), 'refused')
+    const flagged = patched(pin, 'hop1_ex', {
+      requestJson: { ...(pin.exchanges[0]!.requestJson as object), pinned: true },
+    })
+    assert.equal(adapterKind(flagged), 'not_claimed')
+    assert.equal(replayCase(flagged).confirmed, false)
   })
 })
 

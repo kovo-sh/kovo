@@ -34,7 +34,11 @@ import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../sup
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
 import { readbackStateFingerprint } from '../support/json-leaves.ts'
 import { classifySessionBoundary } from '../support/session-boundary.ts'
-import { foldTranscriptEntryOutcome, outcomeIsNotFound } from '../support/typed-outcome.ts'
+import {
+  foldStatus,
+  foldTranscriptEntryOutcome,
+  outcomeIsNotFound,
+} from '../support/typed-outcome.ts'
 import {
   extractRequestAddressSurface,
   type RequestAddressSurface,
@@ -545,7 +549,7 @@ type UnrefusedWrites =
     }
 
 interface PlantedClaim<E extends Entry> {
-  /** Every exchange but the claim's own arms (the create and the terminal are skipped here). */
+  /** Every exchange of the chain, the claim's own arms too: a deletion is judged by the owner's reads around it. */
   readonly entries: readonly E[]
   readonly setup: E
   readonly term: E
@@ -596,14 +600,67 @@ function namesOnlySiblings(
 }
 
 /**
+ * Whether reading the object neither removes nor changes it: `reads` (at least two) follow each other strictly between
+ * `from` and `to`, and each serves a record that names one of `ids`, in one state. One served read may use the object up.
+ */
+function survivesReading<E extends Entry>(
+  reads: readonly E[],
+  ids: readonly string[],
+  { from, to, before }: { from: E; to: E; before: (a: E, b: E) => boolean },
+): boolean {
+  const inTurn = [...reads].sort((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0))
+  const chain = [from, ...inTurn, to]
+  return (
+    inTurn.length >= 2 &&
+    chain.every((e, i) => i === 0 || before(chain[i - 1]!, e)) &&
+    inTurn.every(e => isProtocolSucceedingEntry(e) && recordsNaming(e, ids).length > 0) &&
+    new Set(inTurn.map(e => readbackStateFingerprint(e.step))).size === 1 &&
+    inTurn.every((e, i) => {
+      const [was, now] = [readResponseJson(inTurn[i - 1] ?? e), readResponseJson(e)]
+      return was.kind === 'parsed' && now.kind === 'parsed' && answersAlike(was.value, now.value)
+    })
+  )
+}
+
+/**
+ * Whether a not-found read after a `DELETE` may be the work of the owner's own reads: they do not show that the object
+ * survives being read. The prober's not-found proves no removal, so it asks for nothing here.
+ */
+function mayBeUsedUp<E extends Entry>({ entries, setup, term, before }: PlantedClaim<E>): boolean {
+  if (requestOf(term).method !== 'DELETE') return false
+  const reads = entries.filter(e => isEntryReadOperation(e))
+  const isGone = (e: E): boolean =>
+    outcomeIsNotFound(foldStatus(e.step.status)) &&
+    hopActor(e) !== hopActor(term) &&
+    !before(e, term)
+  if (!reads.some(isGone)) return false
+  const ownReads = reads.filter(
+    e =>
+      hopActor(e) === hopActor(setup) &&
+      (e.origin ?? null) === (term.origin ?? null) &&
+      entryRawPath(e) === entryRawPath(term) &&
+      !before(e, setup) &&
+      !before(term, e),
+  )
+  return !survivesReading(ownReads, askedBy(term)?.address ?? [], { from: setup, to: term, before })
+}
+
+/** Why no arm may qualify an owner-planted claim. */
+type PlantedClaimRefusal =
+  | 'owner_planted_chain_unlisted_hop'
+  | 'owner_planted_object_public'
+  | 'owner_planted_delete_needs_two_alike_owner_reads'
+
+/**
  * The evidence against an owner-planted claim, for every arm that may qualify one: a write served between the create and
  * the terminal may be the grant, and a credential-free answer that shows a secret makes the object public. Once the prober
  * was refused this very object, any write between its two answers may be what changed them. A refusal that follows the
- * success clears no earlier write (it may be the grant) and no later one (it may be the revocation).
+ * success clears no earlier write (it may be the grant) and no later one (it may be the revocation). Nor is a `DELETE`
+ * credited with an object its owner's own reads may have used up.
  */
 export function evidenceAgainstPlantedClaim<E extends Entry>(
   claim: PlantedClaim<E>,
-): 'owner_planted_chain_unlisted_hop' | 'owner_planted_object_public' | null {
+): PlantedClaimRefusal | null {
   const { setup, term, control, secrets, before, isCredentialless } = claim
   const others = claim.entries.filter(e => e !== setup && e !== term && e !== control)
   const isOwnRefusal =
@@ -638,7 +695,8 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
     [e.step.body ?? '', ...(responseLeaves(e) ?? [])].some(shown =>
       sought.some(v => shown.toLowerCase().includes(v)),
     )
-  return others.some(e => isCredentialless(e) && isShown(e)) ? 'owner_planted_object_public' : null
+  if (others.some(e => isCredentialless(e) && isShown(e))) return 'owner_planted_object_public'
+  return mayBeUsedUp(claim) ? 'owner_planted_delete_needs_two_alike_owner_reads' : null
 }
 
 /** The prose and minted-id values the owner's create sent (never a flag, an enum or a short name). */
@@ -657,7 +715,7 @@ export const plantedContentOf = (setup: Entry): readonly string[] => [
  *  - a `DELETE` shows in the owner's own read of the very target it named: served with the object before the terminal, and
  *    the same wire request answered not-found after it. One served read may itself use the object up (a credential shown
  *    once), so the owner reads it at least twice before the terminal, one after the other, and every answer holds one state
- *    (`answersAlike`).
+ *    (`survivesReading`). Without that the claim is refused for every arm (`evidenceAgainstPlantedClaim`).
  *    No sign of a lost session may explain the not-found: no refusal of the owner, and no earlier not-found to a
  *    credential-free caller of the same target.
  */
@@ -734,19 +792,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     return isBetween && isOwnerRead(e) && sameWireRequest(e, readback) ? [e] : []
   })
   const [baseline] = baselines
-  // Reading the object neither removes nor changes it: the owner's reads, in turn, all serve it in one state.
-  const last = baselines.at(-1)
-  const isReread =
-    isDelete &&
-    baseline !== undefined &&
-    last !== undefined &&
-    before(baseline, last) &&
-    baselines.every(showsObject) &&
-    new Set(baselines.map(e => readbackStateFingerprint(e.step))).size === 1 &&
-    baselines.every((e, i) => {
-      const [was, now] = [readResponseJson(baselines[i - 1] ?? e), readResponseJson(e)]
-      return was.kind === 'parsed' && now.kind === 'parsed' && answersAlike(was.value, now.value)
-    })
+  const isReread = isDelete && survivesReading(baselines, atoms, { from: setup, to: term, before })
   const listed = [setup, term, control, readback, ...(isReread ? baselines : [baseline])]
   const strays = sealed.rows.map(r => r.e).filter(e => !listed.includes(e))
   const isStray = (e: E): boolean =>
@@ -755,7 +801,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       : !isHttpAuthDenied(e.step.status) || isMutationPossiblyLanded(e)
   // Evidence against the claim comes first, so no missing arm below hands such a chain to another prover.
   const against = evidenceAgainstPlantedClaim({
-    entries: strays,
+    entries: sealed.rows.map(r => r.e),
     setup,
     term,
     control,
