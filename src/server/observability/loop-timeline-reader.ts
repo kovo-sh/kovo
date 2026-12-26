@@ -149,6 +149,7 @@ export interface SavedTurn {
 /** One thing that happened to a lead, and the step it happened in. */
 interface LeadEvent {
   readonly kind: LeadMove['kind'] | 'prover_started' | 'left_unsettled'
+  /** When the lead moved, not when the step started. */
   readonly at: number
   readonly stepId: string
   readonly agent: AgentRef
@@ -335,7 +336,7 @@ export class LoopReader {
   private readonly callsOfTurn = new Map<string, ReadStep[]>()
   /** By the step ID of the shell command they ran in. */
   private readonly relayedBy = new Map<string, LoopStepRow[]>()
-  /** By `leadKeyOf`, in start order. */
+  /** By `leadKeyOf`, in the order they happened (`leadsMovedAt`). */
   private readonly leadEvents = new Map<string, LeadEvent[]>()
 
   /** Only an executing run, in its latest attempt, can have a running step. */
@@ -362,13 +363,8 @@ export class LoopReader {
         if (what.kind === 'tool_called')
           append(this.callsOfTurn, turnCallKeyOf(step.stored.record, what.toolCallId), step)
         for (const { kind, seq } of leadEventsOf(step.stored)) {
-          const { stepId, startedAt: at } = step.row
-          append(this.leadEvents, leadKeyOf(attemptId, seq), {
-            kind,
-            at,
-            stepId,
-            agent: refOf(row),
-          })
+          const event = { kind, at: leadsMovedAt(step.stored), stepId: step.row.stepId }
+          append(this.leadEvents, leadKeyOf(attemptId, seq), { ...event, agent: refOf(row) })
         }
       }
     for (const step of this.steps.values()) {
@@ -751,6 +747,13 @@ function leadEventsOf(
     return step.unsettled.map(({ seq }) => ({ kind: 'left_unsettled', seq }))
   const detail = factsOf(stored)
   return detail?.kind === 'leads_board' || detail?.kind === 'proof' ? detail.leads : []
+}
+
+/** A proof moves leads once it has its verdict, at its end; every other step moves them as it starts. */
+function leadsMovedAt(stored: StoredStep): number {
+  const { startedAt } = stored.record
+  const isProof = stored.kind === 'ended' && factsOf(stored)?.kind === 'proof'
+  return isProof ? startedAt + stored.record.durationMs : startedAt
 }
 
 /** Null when a call that ended says nothing of its result: its record is older than results are. */
