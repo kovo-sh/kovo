@@ -384,7 +384,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
       spanClaims: { kind: 'model' as const, verify: async () => ({ kind: 'consistent' as const }) },
       argue: async (brief: AttorneyBrief) => {
         briefs.push(brief)
-        return { kind: 'failed' as const, detail: 'the scripted reviewer declines' }
+        return { kind: 'no_verdict' as const, detail: 'the scripted reviewer declines' }
       },
     },
     liveness: LEXICAL_SPAN_LIVENESS,

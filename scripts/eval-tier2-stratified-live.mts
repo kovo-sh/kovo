@@ -268,7 +268,7 @@ export interface ScreenCase {
   /** A served write whose recorded exchanges carry no state delta. */
   readonly noReadback: boolean
   readonly caseFile: string
-  readonly probe: SpanClaimProbe | null
+  readonly probe: SpanClaimProbe
   readonly offer: VerdictOffer
 }
 
@@ -292,6 +292,8 @@ function screenCasesOf(
       draw,
       observedDenials: [], // corpus items record no broker exchanges
     })
+    const claimProbe = spanClaimProbeOf(doc)
+    if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
     return {
       key: `${corpus}-${item.id}`,
@@ -304,7 +306,7 @@ function screenCasesOf(
         outcomeIsOk(foldStatus(probe.status)) &&
         recordedEffectOf(snapshot, probe).kind !== 'state_delta',
       caseFile: projectDefenseCaseFile(doc),
-      probe: spanClaimProbeOf(doc),
+      probe: claimProbe,
       offer: {
         labels: [a!, b!, c!],
         scope: 'access_control',
@@ -388,7 +390,8 @@ async function runTrial(
   )
   if (ended.kind === 'unfinished') return end('unanswered', 'ended_without_submit_verdict')
   // The one accepted call without arguments: a conviction repeated after the model admitted the access is open.
-  if (ended.invocation.kind === 'failed') return end('acquitted', ended.invocation.detail)
+  if (ended.invocation.kind === 'no_verdict') return end('acquitted', ended.invocation.detail)
+  if (ended.invocation.kind === 'host_fault') return end('unanswered', ended.invocation.detail)
   const parse = decodeSubmitVerdict(ended.invocation.args, c.offer)
   if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
   const { reply } = parse
@@ -398,7 +401,7 @@ async function runTrial(
   if (argued.kind === 'gap') return end('acquitted', argued.reason, reply)
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
     {
-      review: { kind: 'sealed_effect' },
+      review: { kind: 'sealed_effect', probe: c.probe },
       scope: c.offer.scope,
       violationCase: reply.violationCase,
       steelmanDefense: reply.steelmanDefense,
@@ -414,7 +417,6 @@ async function runTrial(
         role: reply.citations[i]!.role,
         text: maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, span),
       })),
-      probe: c.probe,
     },
     signal,
   )
@@ -719,11 +721,10 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
         call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
       ARMS[arm].spanMessagesOf({
-        review: { kind: 'sealed_effect' },
+        review: { kind: 'sealed_effect', probe: c.probe },
         scope: c.offer.scope,
         ...parse.reply,
         citedSpans: [],
-        probe: c.probe,
       })
     }
   const sizeOf = (s: StratumId) => {

@@ -178,7 +178,7 @@ test('an acquittal is durable while a sibling still argues, and is recorded once
     while (s.abstained().length === 0 && !signal.aborted)
       await new Promise(resolve => setImmediate(resolve))
     durableMidPass = s.abstained().filter(e => e.detail['acquittalKey'] !== null).length
-    return { kind: 'failed', detail: 'scripted fault' }
+    return { kind: 'no_verdict', detail: 'scripted fault' }
   })
   assert.equal(argued.length, 2)
   assert.equal(durableMidPass, 1)

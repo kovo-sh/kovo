@@ -564,7 +564,7 @@ describe('write-side guard basis', () => {
       assert.ok(first.kind === 'rejected', trap)
       assert.match(first.toolResult, /That fact stands for this review/)
       const second = submissions.submit(1, JSON.stringify(conviction()))
-      assert.ok(second.kind === 'accepted' && second.invocation.kind === 'failed', trap)
+      assert.ok(second.kind === 'accepted' && second.invocation.kind === 'no_verdict', trap)
       assert.match(second.invocation.detail, /^sticky_contradiction: /)
     }
   })

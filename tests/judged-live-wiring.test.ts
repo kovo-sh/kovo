@@ -356,7 +356,7 @@ const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2At
         toolResults.push(checked.toolResult)
         rejected = checked.invocation
       }
-      return rejected ?? { kind: 'failed', detail: 'ended_without_submit_verdict' }
+      return rejected ?? { kind: 'no_verdict', detail: 'ended_without_submit_verdict' }
     },
   }
   return () => ({

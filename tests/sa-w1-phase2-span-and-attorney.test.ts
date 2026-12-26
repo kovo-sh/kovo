@@ -33,7 +33,6 @@ import {
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSpanClaimReport,
-  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimSystemPromptOf,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -45,9 +44,15 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 
+const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
+  { kind: 'sealed_effect' },
+  'access_control',
+)
+
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const SEALED = { kind: 'sealed_effect' } as const
-const SOURCE_ONLY = { kind: 'source_only', operation: 'GET /search' } as const
+const SOURCE_CLAIM = { kind: 'source_claim', operation: 'GET /search' } as const
+const RECORDED = { kind: 'recorded_wire_unproved' } as const
 const ESTABLISHES_CHECK = 'no cited span holds executable code that establishes the check;'
 
 const CONTROLLER = [
@@ -89,7 +94,7 @@ async function pinned(t: TestContext): Promise<PinnedRepo> {
 }
 
 const inputOf = (scope: FactScope): SpanClaimCheckInput => ({
-  review: SOURCE_ONLY,
+  review: SOURCE_CLAIM,
   scope,
   violationCase: 'The query string reaches the raw statement.',
   steelmanDefense: 'The driver might escape it; the cited call does not.',
@@ -99,12 +104,10 @@ const inputOf = (scope: FactScope): SpanClaimCheckInput => ({
   restrictionBasis: 'not_applicable',
   requirementBasis: 'executable_production_code',
   citedSpans: [],
-  probe: null,
 })
 
 describe('span-claim prompt', () => {
   test('F-01: only an access-control class must cite code that establishes the check', () => {
-    assert.equal(spanClaimSystemPromptOf(SEALED, 'access_control'), SPAN_CLAIM_SYSTEM_PROMPT)
     assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(ESTABLISHES_CHECK))
     const sink = flat(judgedSpanClaimMessagesOf(inputOf('not_access_control')).system)
     assert.ok(!sink.includes(ESTABLISHES_CHECK))
@@ -112,7 +115,7 @@ describe('span-claim prompt', () => {
     assert.match(sink, /or a cited line sanitizes, validates or parameterizes that input/)
     // Nothing asks a sink class for an access-control fact.
     const sealed = flat(spanClaimSystemPromptOf(SEALED, 'not_access_control'))
-    assert.ok(sink.startsWith(sealed))
+    assert.ok(flat(spanClaimSystemPromptOf(RECORDED, 'not_access_control')).startsWith(sealed))
     for (const authz of ['restricted_or_bypassed', 'same_entity_', 'authority flag'])
       assert.ok(!sink.includes(authz), authz)
   })
@@ -126,12 +129,12 @@ describe('span-claim prompt', () => {
   })
 
   test('F-02: a refuted steelman is no contradiction; a factual concession still is', () => {
-    for (const review of [SEALED, SOURCE_ONLY]) {
+    for (const review of [SEALED, RECORDED, SOURCE_CLAIM]) {
       const prompt = flat(spanClaimSystemPromptOf(review, 'access_control'))
       assert.match(prompt, /a hypothetical defense it raises and the CITED SPANS refute is NOT a/)
       assert.match(prompt, /steelmanDefense concedes the executed branch is a deliberate open over/)
     }
-    const sourceOnly = flat(spanClaimSystemPromptOf(SOURCE_ONLY, 'access_control'))
+    const sourceOnly = flat(spanClaimSystemPromptOf(SOURCE_CLAIM, 'access_control'))
     assert.match(sourceOnly, /steelmanDefense concedes as fact that a real guard/)
   })
 })

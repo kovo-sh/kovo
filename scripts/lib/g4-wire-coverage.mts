@@ -15,6 +15,7 @@ import {
   projectDefenseCaseFile,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
+import { hostReviewFaultOf } from '../../src/server/verify/policy-corroboration/host-review-fault.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   verifyCitedSpans,
@@ -115,7 +116,7 @@ export async function runG4GateBypassed(
   return out
 }
 
-/** A throwing attorney is a failed invocation, as in the production pass. */
+/** A throwing attorney is a host fault, as in the production pass. */
 async function argued(
   port: AttorneyPort,
   brief: Parameters<AttorneyPort['argue']>[0],
@@ -123,7 +124,7 @@ async function argued(
   try {
     return await port.argue(brief, new AbortController().signal)
   } catch (err) {
-    return { kind: 'failed', detail: err instanceof Error ? err.message : String(err) }
+    return hostReviewFaultOf('attorney', err)
   }
 }
 
@@ -133,7 +134,7 @@ function settledVerdict(
   repo: PinnedRepo,
   item: G4Case,
 ): G4BypassedVerdict {
-  if (invocation.kind === 'failed') return 'unanswered'
+  if (invocation.kind !== 'submitted') return 'unanswered'
   const parse = decodeSubmitVerdict(invocation.args, offer)
   if (parse.kind !== 'parsed') return 'unanswered'
   const { reply } = parse

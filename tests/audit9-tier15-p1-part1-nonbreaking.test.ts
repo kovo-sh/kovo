@@ -42,7 +42,7 @@ import {
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSpanClaimReport,
-  SPAN_CLAIM_SYSTEM_PROMPT,
+  spanClaimSystemPromptOf,
   spanClaimUserMessageOf,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -57,6 +57,11 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+
+const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
+  { kind: 'sealed_effect' },
+  'access_control',
+)
 
 const GUARD = "if (req.user.role !== 'owner') return res.status(403).end()"
 const KEYS_JS = `export function rotate(req, res) {\n  ${GUARD}\n  return res.json(1)\n}\n`
@@ -245,7 +250,11 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
   const bundled = submissions.submit(2, valid)
   assert.ok(bundled.kind === 'rejected')
   assert.match(bundled.toolResult, /not_sole_tool_call/)
-  assert.equal(submissions.unfinished().kind, 'failed', 'a bundled verdict never settles the lead')
+  assert.equal(
+    submissions.unfinished().kind,
+    'no_verdict',
+    'a bundled verdict never settles the lead',
+  )
   assert.deepEqual(submissions.submit(1, valid), {
     kind: 'accepted',
     invocation: { kind: 'submitted', args: conviction },
@@ -255,7 +264,7 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
   const admission = { ...conviction, platformGlobalAuthority: 'checked_and_held' }
   admitting.submit(2, JSON.stringify(admission))
   const flipped = admitting.submit(1, valid)
-  assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'failed')
+  assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'no_verdict')
   assert.match(flipped.invocation.detail, /^sticky_contradiction: /)
 })
 

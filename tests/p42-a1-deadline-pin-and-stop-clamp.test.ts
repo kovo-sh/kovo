@@ -111,7 +111,7 @@ async function slowUnwind(t: TestContext, deadline: 'passed' | 'ahead'): Promise
       spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async () => {
         log.push('argued')
-        return { kind: 'failed', detail: 'scripted abstain' }
+        return { kind: 'no_verdict', detail: 'scripted abstain' }
       },
     },
     close: async () => undefined,

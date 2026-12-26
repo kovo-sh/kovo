@@ -12,8 +12,9 @@
  *   3. hands the brief to ONE attorney conversation. At most `lanes` conversations (one sandbox each) are open at once:
  *      the dedicated-mount path of the sandbox pool has no bound of its own. No per-case step, turn or call cap exists;
  *      the pass ends at the caller's `signal` (its registered wall). Each case settles on its own: one still arguing
- *      or still waiting when the wall aborts is `unsettled.wall_exhausted`, one whose settlement throws is
- *      `faulted.lead_fault`, and neither erases a sibling's already persisted verdict;
+ *      or still waiting when the wall aborts is `unsettled.wall_exhausted`, one whose conversation, claim check or
+ *      settlement throws is `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and
+ *      neither erases a sibling's already persisted verdict;
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
@@ -40,6 +41,7 @@ import {
   projectDefenseCaseFile,
   type ObservedDenialFact,
 } from './case-file.ts'
+import { hostReviewFaultOf, type HostReviewFault } from './host-review-fault.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { CitedSpan, PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
@@ -47,7 +49,7 @@ import {
   spanClaimProbeOf,
   type SpanClaimCheck,
   type SpanClaimFinding,
-  type SpanClaimProbe,
+  type SpanClaimOutcome,
   type SpanClaimReview,
 } from './span-claim-check.ts'
 import {
@@ -109,10 +111,11 @@ export interface AttorneyBrief extends VerdictOffer, WithholdsPriorJudgment {
   readonly verdictTool: SubmitVerdictToolSchema
 }
 
-/** One attorney conversation's end: the raw `submit_verdict` arguments, or the exact failure. */
+/** One attorney conversation's end: the raw `submit_verdict` arguments, why the model gave none, or the host's error. */
 export type AttorneyInvocation =
   | { readonly kind: 'submitted'; readonly args: unknown }
-  | { readonly kind: 'failed'; readonly detail: string }
+  | { readonly kind: 'no_verdict'; readonly detail: string }
+  | HostReviewFault
 
 /**
  * One `submit_verdict` tool call checked inside an attorney conversation with the SAME decoder `judge` settles with:
@@ -139,7 +142,7 @@ export function checkSubmitVerdictCall(
     return {
       kind: 'rejected',
       toolResult: `${detail}. Send the arguments as one JSON object and call ${SUBMIT_VERDICT_TOOL_NAME} again.`,
-      invocation: { kind: 'failed', detail },
+      invocation: { kind: 'no_verdict', detail },
     }
   }
   const parse = decodeSubmitVerdict(args, brief)
@@ -236,8 +239,10 @@ export interface Tier2JudgedSummary {
   readonly sourceEvidenced: number
   /** Leads still arguing when the pass signal aborted (their late verdicts are never persisted). */
   readonly wallExhausted: number
-  /** Leads whose settlement threw (e.g. a store fault); siblings settle and persist independently. */
+  /** Leads whose review or settlement threw (e.g. a store fault); siblings settle and persist independently. */
   readonly faulted: number
+  /** The host errors behind the `faulted` reviews (one whose settlement threw has none). */
+  readonly hostFaults: readonly HostReviewFault[]
   readonly outcomes: Readonly<Record<string, number>>
   /** Every sealed effect that settled `abstain` before the wall, with its full detail (advisory telemetry). */
   readonly abstentions: readonly LeadAbstention[]
@@ -306,8 +311,8 @@ export function briefOfCase(
 /** One case with its brief built, ready for its conversation. */
 type BriefedCase = {
   readonly brief: AttorneyBrief
-  /** The probe JSON the span-claim check reads (never part of the brief itself). */
-  readonly probe: SpanClaimProbe | null
+  /** What the span-claim check compares a conviction with (never part of the brief itself). */
+  readonly review: SpanClaimReview
 } & (
   | {
       readonly kind: 'sealed_effect'
@@ -352,6 +357,9 @@ const operationOf = (lead: StoredVerificationLead): string =>
 const sha256Of = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
+/** A case over recorded exchanges whose capsule holds no probe exchange: nothing a reviewer or its check could read. */
+const PROBE_UNRESOLVED: LeadJudgedOutcome = { kind: 'suspected', reason: 'snapshot_unresolved' }
+
 /** Build every brief BEFORE any call (one draw sequence, sealed effects first: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   const { secrets } = pass
@@ -392,13 +400,18 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         break
       case 'review': {
         const { lead, case: sealedCase, question, shownDenials } = entry
+        const probe = spanClaimProbeOf(sealedCase.doc)
+        if (probe === null) {
+          decided.push(PROBE_UNRESOLVED)
+          break
+        }
         sealed.push({
           kind: 'sealed_effect',
           lead,
           question,
           shownDenials,
           brief: briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) }),
-          probe: spanClaimProbeOf(sealedCase.doc),
+          review: { kind: 'sealed_effect', probe },
           effect: sealedCase.effect,
           bearing: sealedCase.bearing,
         })
@@ -408,30 +421,34 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         return assertNever(entry, 'ReviewIntake')
     }
   }
-  const sources = sourceCases.map((sourceCase): SourceBrief => {
+  const sources = sourceCases.flatMap((sourceCase): SourceBrief[] => {
     const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
-    const { system, caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw })
+    const { system, caseFile, review } = projectSourceCase(sourceCase, { secrets, draw })
+    if (review === null) {
+      decided.push(PROBE_UNRESOLVED)
+      return []
+    }
     const leadId = sourceCase.subject.sourceLeadRef
     const verdictTool = submitVerdictTool(offer)
-    return {
-      kind: 'source_only',
-      case: sourceCase,
-      brief: { leadId, system, caseFile, verdictTool, ...offer },
-      probe,
-    }
+    const brief: AttorneyBrief = { leadId, system, caseFile, verdictTool, ...offer }
+    return [{ kind: 'source_only', case: sourceCase, brief, review }]
   })
   return { decided, briefed: attorneyLaneOrder(sealed, sources), witnessesSettled }
 }
 
 /** One attorney conversation, decoded fail closed, with every citation resolved at the pinned intake commit. */
-async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<AttorneyOutcome> {
+async function converse(
+  pass: Tier2JudgedPass,
+  brief: AttorneyBrief,
+): Promise<AttorneyOutcome | HostReviewFault> {
   let invocation: AttorneyInvocation
   try {
     invocation = await pass.attorney.argue(brief, pass.signal)
   } catch (err) {
-    invocation = { kind: 'failed', detail: err instanceof Error ? err.message : String(err) }
+    return hostReviewFaultOf('attorney', err)
   }
-  if (invocation.kind === 'failed') return invocation
+  if (invocation.kind === 'host_fault') return invocation
+  if (invocation.kind === 'no_verdict') return { kind: 'failed', detail: invocation.detail }
   const parse = decodeSubmitVerdict(invocation.args, brief)
   switch (parse.kind) {
     case 'malformed':
@@ -448,15 +465,14 @@ async function converse(pass: Tier2JudgedPass, brief: AttorneyBrief): Promise<At
   }
 }
 
-/** The fresh-context check of one would-be conviction's claims against its verified spans (fail closed on a fault). */
+/** The fresh-context check of one would-be conviction's claims against its verified spans. */
 async function checkSpanClaims(
   pass: Tier2JudgedPass,
   review: SpanClaimReview,
   scope: FactScope,
   reply: DefenseAttorneyReply,
   verified: readonly CitedSpan[],
-  probe: SpanClaimProbe | null,
-): Promise<SpanClaimFinding> {
+): Promise<SpanClaimOutcome> {
   try {
     return await pass.attorney.spanClaims.verify(
       {
@@ -477,16 +493,22 @@ async function checkSpanClaims(
           role: reply.citations[i]!.role,
           text: maskedSpanText(pass.liveness, pass.repo, span),
         })),
-        probe,
       },
       pass.signal,
     )
   } catch (err) {
-    return { kind: 'unverifiable', detail: err instanceof Error ? err.message : String(err) }
+    return hostReviewFaultOf('span_claim', err)
   }
 }
 
-type CountSpanClaim = (finding: SpanClaimFinding) => void
+type CountSpanClaim = (outcome: SpanClaimOutcome) => void
+
+/** Settle a review the host could not finish. After the abort it was already reported unsettled. */
+function faulted(pass: Tier2JudgedPass, fault: HostReviewFault, count: CountSpanClaim) {
+  if (pass.signal.aborted) return WALL_EXHAUSTED
+  count(fault)
+  return LEAD_FAULT
+}
 
 function abstain(pass: Tier2JudgedPass, outcome: AbstainedOutcome): AbstainedOutcome {
   pass.onAbstain(outcome)
@@ -496,10 +518,9 @@ function abstain(pass: Tier2JudgedPass, outcome: AbstainedOutcome): AbstainedOut
 /** One conversation plus the check its mint requires; the check is asked only about a conviction nothing else refuses. */
 async function adjudicate(
   pass: Tier2JudgedPass,
-  { brief, probe }: Pick<BriefedCase, 'brief' | 'probe'>,
-  review: SpanClaimReview,
+  { brief, review }: Pick<BriefedCase, 'brief' | 'review'>,
   count: CountSpanClaim,
-): Promise<AdjudicatedOutcome> {
+): Promise<AdjudicatedOutcome | HostReviewFault> {
   const outcome = await converse(pass, brief)
   if (outcome.kind !== 'replied') return outcome
   const { reply, checks } = outcome
@@ -508,7 +529,8 @@ async function adjudicate(
   // The mint reports this same gap first; nothing is left to check.
   if (argued.kind === 'gap')
     return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
-  const spanClaim = await checkSpanClaims(pass, review, brief.scope, reply, argued.spans, probe)
+  const spanClaim = await checkSpanClaims(pass, review, brief.scope, reply, argued.spans)
+  if (spanClaim.kind === 'host_fault') return spanClaim
   count(spanClaim)
   return { ...outcome, spanClaim }
 }
@@ -516,10 +538,11 @@ async function adjudicate(
 /** Settle one sealed effect, through the Tier 2 mint alone. */
 async function judge(
   pass: Tier2JudgedPass,
-  { lead, question, shownDenials, brief, probe, effect, bearing }: SealedBrief,
+  { lead, question, shownDenials, brief, review, effect, bearing }: SealedBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
-  const outcome = await adjudicate(pass, { brief, probe }, { kind: 'sealed_effect' }, count)
+  const outcome = await adjudicate(pass, { brief, review }, count)
+  if (outcome.kind === 'host_fault') return faulted(pass, outcome, count)
   const verdict = settleTier2Assessment({
     operation: operationOf(lead),
     packetSha256: sha256Of(brief),
@@ -569,17 +592,12 @@ export const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef
 /** Settle one source-only case, through the Tier 3 mint alone. */
 async function reviewSource(
   pass: Tier2JudgedPass,
-  { case: sourceCase, brief, probe }: SourceBrief,
+  { case: sourceCase, brief, review }: SourceBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
   const { subject, vulnClass, premise, unproved } = sourceCase
-  const operation = `${subject.method.toUpperCase()} ${subject.pathTemplate}`
-  const outcome = await adjudicate(
-    pass,
-    { brief, probe },
-    { kind: 'source_only', operation },
-    count,
-  )
+  const outcome = await adjudicate(pass, { brief, review }, count)
+  if (outcome.kind === 'host_fault') return faulted(pass, outcome, count)
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(sourceCase),
     vulnClass,
@@ -613,6 +631,7 @@ async function reviewSource(
 
 type SourceOutcome = Promise<LeadJudgedOutcome>
 const WALL_EXHAUSTED: LeadJudgedOutcome = { kind: 'unsettled', reason: 'wall_exhausted' }
+const LEAD_FAULT: LeadJudgedOutcome = { kind: 'faulted', reason: 'lead_fault' }
 
 const outcomeKey = (o: LeadJudgedOutcome): string => {
   switch (o.kind) {
@@ -668,8 +687,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   let argued = 0
   let open = 0
   let peakSandboxes = 0
-  const findings: SpanClaimFinding[] = []
-  const count: CountSpanClaim = finding => void findings.push(finding)
+  const checked: SpanClaimOutcome[] = []
+  const count: CountSpanClaim = outcome => void checked.push(outcome)
   const inSandbox = async (run: () => Promise<LeadJudgedOutcome>): Promise<LeadJudgedOutcome> => {
     argued += 1
     open += 1
@@ -677,7 +696,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     try {
       return await Promise.race([run(), aborted])
     } catch {
-      return { kind: 'faulted', reason: 'lead_fault' }
+      return LEAD_FAULT
     } finally {
       open -= 1
     }
@@ -733,7 +752,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   const effectCount = (hit: (e: SealedEffectCase['effect']) => boolean): number =>
     briefed.filter(c => c.kind === 'sealed_effect' && hit(c.effect)).length
   const claimsOf = (kind: SpanClaimFinding['kind']): number =>
-    findings.filter(f => f.kind === kind).length
+    checked.filter(f => f.kind === kind).length
   const countOf = (kind: LeadJudgedOutcome['kind']): number =>
     settled.filter(o => o.kind === kind).length
   return {
@@ -742,6 +761,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     sourceEvidenced: countOf('source_evidenced'),
     wallExhausted: countOf('unsettled'),
     faulted: countOf('faulted'),
+    hostFaults: checked.flatMap(f => (f.kind === 'host_fault' ? [f] : [])),
     outcomes: Object.fromEntries(outcomes),
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
     sourceAbstentions: settled.flatMap(o => (o.kind === 'source_abstain' ? [o.abstention] : [])),

@@ -18,7 +18,7 @@ import {
   type ReviewEvidence,
   type ReviewPrompt,
 } from './review-prompt.ts'
-import { spanClaimProbeOf, type SpanClaimProbe } from './span-claim-check.ts'
+import { spanClaimProbeOf, type SpanClaimReview } from './span-claim-check.ts'
 import type { RunInterference, SourceOnlyCase } from './unified-intake.ts'
 import type { FactScope } from './verdict-facts-shared.ts'
 
@@ -110,15 +110,19 @@ export interface SourceCaseContext {
 }
 
 /**
- * What the reviewer reads (`system`, then `caseFile` as its first user message), and the recorded probe the span-claim check
- * compares it with: the probe of the SAME projected document (same neutral tokens; `null`: it records none). A claim has no
- * probe, and only a prompt without the rules about recorded exchanges types as its `system`.
+ * What the reviewer reads (`system`, then `caseFile` as its first user message), and what the span-claim check compares its
+ * conviction with: the probe of the SAME projected document (same neutral tokens). `review: null`: the recorded case holds
+ * no probe exchange, so it can not be reviewed. A claim has no probe, and only a prompt without the rules about recorded
+ * exchanges types as its `system`.
  */
 export type ProjectedSourceCase = { readonly caseFile: string } & (
-  | { readonly system: ReviewPrompt<'source_claim'>; readonly probe: null }
+  | {
+      readonly system: ReviewPrompt<'source_claim'>
+      readonly review: Extract<SpanClaimReview, { kind: 'source_claim' }>
+    }
   | {
       readonly system: ReviewPrompt<'recorded_wire_unproved'>
-      readonly probe: SpanClaimProbe | null
+      readonly review: Extract<SpanClaimReview, { kind: 'recorded_wire_unproved' }> | null
     }
 )
 
@@ -144,6 +148,7 @@ export function projectSourceCase(
   { subject, origin, premise: { scope } }: SourceOnlyCase,
   ctx: SourceCaseContext,
 ): ProjectedSourceCase {
+  const operation = `${subject.method.toUpperCase()} ${subject.pathTemplate}`
   switch (origin.kind) {
     case 'board_lead': {
       const caseFile = [
@@ -156,7 +161,7 @@ export function projectSourceCase(
         'No HTTP exchange was recorded for this claim.',
       ].join('\n')
       const system = sourceReviewerSystemPromptOf(scope, 'source_claim')
-      return { system, caseFile, probe: null }
+      return { system, caseFile, review: { kind: 'source_claim', operation } }
     }
     case 'kernel_reject':
     case 'explore_wire': {
@@ -172,7 +177,10 @@ export function projectSourceCase(
         ...interferenceLinesOf(origin.interference),
       ].join('\n')
       const system = sourceReviewerSystemPromptOf(scope, 'recorded_wire_unproved')
-      return { system, caseFile, probe: spanClaimProbeOf(doc) }
+      const probe = spanClaimProbeOf(doc)
+      const review =
+        probe === null ? null : ({ kind: 'recorded_wire_unproved', operation, probe } as const)
+      return { system, caseFile, review }
     }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')

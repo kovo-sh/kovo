@@ -158,7 +158,7 @@ async function judge(
     spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief => {
       cases.push(brief.caseFile)
-      return Promise.resolve({ kind: 'failed', detail: 'stub abstains' })
+      return Promise.resolve({ kind: 'no_verdict', detail: 'stub abstains' })
     },
   }
   const pending = runJudgedPass(session, () => ({
