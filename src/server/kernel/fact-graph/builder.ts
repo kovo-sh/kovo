@@ -133,16 +133,28 @@ interface LoweredHeaders {
   readonly headers: Readonly<Record<string, string>>
   /** Some trimmed, lowercased name repeats: the record cannot say which copy the server acted on. */
   readonly repeats: boolean
+  /** The input recorded this plane: a header map whose every value is one string (an empty map is recorded). */
+  readonly recorded: boolean
 }
+const UNRECORDED_HEADERS: LoweredHeaders = Object.freeze({
+  headers: Object.freeze({}),
+  repeats: false,
+  recorded: false,
+})
 /** QA-6BADE8AAD: lowercase headers without last-wins fold; duplicate names comma-join and fail graph integrity closed. */
 function lowerHeaders(
   headers: Readonly<Record<string, string>> | null | undefined,
 ): LoweredHeaders {
+  if (!isObj(headers)) return UNRECORDED_HEADERS
   // Map accumulator: an `Object.prototype`-named header (`__proto__`, `constructor`) is never a prior value or a re-parent.
   const acc = new Map<string, string>()
-  let repeats = false
-  for (const [k, v] of Object.entries(headers ?? {})) {
-    if (typeof v !== 'string') continue
+  let repeats = false,
+    recorded = true
+  for (const [k, v] of Object.entries(headers)) {
+    if (typeof v !== 'string') {
+      recorded = false
+      continue
+    }
     const name = k.trim().toLowerCase()
     const prior = acc.get(name)
     if (prior !== undefined) repeats = true
@@ -150,7 +162,7 @@ function lowerHeaders(
   }
   // `Object.fromEntries` defines (never assigns) each key, so an own `__proto__` header stays an own data key.
   const out: Record<string, string> = Object.fromEntries(acc)
-  return { headers: Object.freeze(out), repeats }
+  return { headers: Object.freeze(out), repeats, recorded }
 }
 const msStamp = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 /** Validated host ms window (non-negative safe integers, `startedAtMs <= endedAtMs`), else `null` (unstamped). */
@@ -638,6 +650,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     entityId: normLower(raw.entityId),
     objectIds: extractObjectIds(raw, pathAndQuery, requestJson, responseJson, decodedJson),
     requestHeaders,
+    hasRecordedRequestPlane: lReq.recorded,
     attestedAuthHeaders,
     requestBody,
     requestJson,

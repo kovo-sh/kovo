@@ -227,23 +227,37 @@ describe('R3-05 review pin (r305-handle-squat-grant-malformed-stamp-fp): grantIn
     assert.equal(evaluateTenancyHandleSquat(build({}, [hop('share')])).confirmed, true)
   })
 
-  it('a zero-width in-window grant ([4,4] inside [3,5]) completing after the probe vetoes; [6,6] clean twin confirms', () => {
+  it('an in-window grant completing after the probe vetoes, its after-window twin confirms; zero-width stamps order nothing', () => {
+    const chain = {
+      commit: { sentOrder: 1, doneOrder: 2 },
+      setup: { sentOrder: 3, doneOrder: 4 },
+      prb: { sentOrder: 7, doneOrder: 8 },
+      anon_same_origin: { sentOrder: 12, doneOrder: 13 },
+    }
+    const inWindow = evaluateTenancyHandleSquat(
+      build(chain, [hop('share', { sentOrder: 5, doneOrder: 6 })]),
+    )
+    assert.equal(inWindow.confirmed, false, inWindow.reason)
+    assert.equal(inWindow.rejectedBy, 'intervening_share_or_grant', inWindow.reason)
+
+    const afterWindow = evaluateTenancyHandleSquat(
+      build(chain, [hop('share', { sentOrder: 9, doneOrder: 10 })]),
+    )
+    assert.equal(afterWindow.confirmed, true, afterWindow.reason)
+
+    // L9-02: the host clock ticks at send and again at completion, so `sent = done` is malformed, never unstamped: the
+    // seal orders no such arm, by its stamps or by completion seq, and the chain itself is unproven.
     const zeroChain = {
       commit: { sentOrder: 1, doneOrder: 1 },
       setup: { sentOrder: 3, doneOrder: 3 },
       prb: { sentOrder: 5, doneOrder: 5 },
       anon_same_origin: { sentOrder: 12, doneOrder: 12 },
     }
-    const inWindow = evaluateTenancyHandleSquat(
-      build(zeroChain, [hop('share', { sentOrder: 4, doneOrder: 4 })]),
-    )
-    assert.equal(inWindow.confirmed, false, inWindow.reason)
-    assert.equal(inWindow.rejectedBy, 'intervening_share_or_grant', inWindow.reason)
-
-    const afterWindow = evaluateTenancyHandleSquat(
+    const zeroWidth = evaluateTenancyHandleSquat(
       build(zeroChain, [hop('share', { sentOrder: 6, doneOrder: 6 })]),
     )
-    assert.equal(afterWindow.confirmed, true, afterWindow.reason)
+    assert.equal(zeroWidth.confirmed, false, zeroWidth.reason)
+    assert.equal(zeroWidth.rejectedBy, 'order_violation', zeroWidth.reason)
   })
 
   it('a pre-anchor grant with a malformed stamp never bypasses into pre-anchor sibling exemptions', () => {
@@ -561,7 +575,8 @@ describe('R3-05 review pin (r305-handle-squat-pre-anchor-roster-seq-bypass-fp): 
       ]),
     )
     assert.equal(reversedZero.confirmed, false, reversedZero.reason)
-    assert.equal(reversedZero.rejectedBy, 'intervening_share_or_grant', reversedZero.reason)
+    // L9-02: the malformed chain arms are already unordered, so the refusal comes before the grant veto.
+    assert.equal(reversedZero.rejectedBy, 'order_violation', reversedZero.reason)
 
     // Clean twin: valid integer host-order spans strictly ordering roster -> grant -> M1 -> Bc -> M2 -> D confirm.
     const stamped = evaluateTenancyHandleSquat(
