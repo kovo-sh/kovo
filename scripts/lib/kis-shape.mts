@@ -221,6 +221,7 @@ function rolesOf(
   if (p.tenant === null || v.tenant === null || probe.actorPersona === victim.actorPersona)
     return unmapped('roles')
   if (p.tenant !== v.tenant) return family === 'intra_rbac' ? unmapped('roles') : 'two-tenant-peers'
+  if (family === 'tenancy_canary') return 'owner-outsider'
   if (family === 'intra_rbac' && p.role !== null && v.role !== null && p.role !== v.role)
     return 'member-admin'
   return unmapped('roles')
@@ -263,6 +264,9 @@ const mediaTypeOf = (headers: KisFact['requestHeaders'] | undefined): string =>
     .trim()
     .toLowerCase()
 
+/** A JSON document media type: `application/json` or any RFC 6839 `+json` structured suffix. */
+const isJsonMedia = (t: string): boolean => t === 'application/json' || t.endsWith('+json')
+
 const hasBody = (f: KisFact): boolean =>
   f.requestBody !== undefined && f.requestBody !== null && f.requestBody !== ''
 
@@ -287,26 +291,30 @@ function requestIsGraphqlJson(f: KisFact): boolean {
   return typeof v === 'object' && v !== null && typeof Reflect.get(v, 'query') === 'string'
 }
 
-/** The wire codec the probe was served over (`SubstrateId`). */
-function substrateOf(probe: KisFact): SubstrateId {
+/**
+ * The wire codec the probe was served over (`SubstrateId`). An exchange with no body in either direction names no media
+ * type of its own (a `204` delete, a bare redirect): it is served by the codec of the exchange that names its object.
+ */
+function substrateOf(probe: KisFact, creator: KisFact | null): SubstrateId {
   if (probe.status === 101) return 'websocket'
   const req = hasBody(probe) ? mediaTypeOf(probe.requestHeaders) : ''
   if (req === 'application/graphql') return 'graphql'
-  if (req === 'application/json') return requestIsGraphqlJson(probe) ? 'graphql' : 'json-rest'
+  if (isJsonMedia(req)) return requestIsGraphqlJson(probe) ? 'graphql' : 'json-rest'
   if (req === 'application/x-www-form-urlencoded' || req === 'multipart/form-data')
     return 'form-post'
   if (req !== '') return unmapped('substrate')
   const res = mediaTypeOf(probe.responseHeaders)
   if (res === 'application/graphql-response+json') return 'graphql'
-  if (res === 'application/json') return 'json-rest'
+  if (isJsonMedia(res)) return 'json-rest'
   if (res === 'text/x-component') return 'rsc-flight'
   if (res === 'text/html') return 'form-post'
+  if (res === '' && creator !== null) return substrateOf(creator, null)
   return unmapped('substrate')
 }
 
 function createStyleOf(create: KisFact): WireLevelOf<'createStyle'> {
   const t = mediaTypeOf(create.requestHeaders)
-  if (t === 'application/json') return 'json'
+  if (isJsonMedia(t)) return 'json'
   if (t === 'application/x-www-form-urlencoded') return 'form-urlencoded'
   if (t === 'multipart/form-data') return 'multipart'
   if (
@@ -419,7 +427,8 @@ function probeHandleCandidates(probe: KisFact): HandleCandidate[] {
   return out
 }
 
-function pkShapeOf(token: string, ownerTenant: string | null): PkShape {
+/** An opaque object id by its own grammar (never a route word): UUIDv4, 16-hex, or a decimal integer. */
+function opaquePkOf(token: string): Extract<PkShape, 'uuid-v4' | 'hex16' | 'int-seq'> | null {
   const chars = [...token]
   if (
     token.length === 36 &&
@@ -428,7 +437,13 @@ function pkShapeOf(token: string, ownerTenant: string | null): PkShape {
   )
     return 'uuid-v4'
   if (token.length === 16 && chars.every(isLowerHex)) return 'hex16'
-  if (token.length > 0 && chars.every(isDigitChar)) return 'int-seq'
+  return token.length > 0 && chars.every(isDigitChar) ? 'int-seq' : null
+}
+
+function pkShapeOf(token: string, ownerTenant: string | null): PkShape {
+  const opaque = opaquePkOf(token)
+  if (opaque !== null) return opaque
+  const chars = [...token]
   if (
     ownerTenant !== null &&
     ownerTenant !== '' &&
@@ -454,7 +469,7 @@ interface HandleShape {
 interface HandleHit {
   readonly candidate: HandleCandidate
   readonly creator: KisFact
-  readonly echo: 'body' | 'location-header'
+  readonly echo: WireLevelOf<'idEcho'>
   /** A mutation whose own request target did not carry the token answered with it: its response minted it. */
   readonly minted: boolean
 }
@@ -463,10 +478,21 @@ interface HandleHit {
 function handleHits(
   candidates: readonly HandleCandidate[],
   facts: readonly KisFact[],
+  ledger: readonly KisFact[],
 ): readonly HandleHit[] {
   const views = facts.map(f => {
     const own = targetParts(f.path, f.origin)
-    const sent = new Set([...own.segments, ...own.query, ...kisQueryPairsOf(f).map(([, v]) => v)])
+    // A route word every earlier request already spelled is not minted by a `Location` that repeats it.
+    const words = ledger
+      .filter(e => e.seq !== null && f.seq !== null && e.seq < f.seq)
+      .flatMap(e => targetParts(e.path, e.origin).segments)
+      .filter(w => opaquePkOf(w) === null)
+    const sent = new Set([
+      ...own.segments,
+      ...own.query,
+      ...words,
+      ...kisQueryPairsOf(f).map(([, v]) => v),
+    ])
     const mints = (token: string): boolean => isCrudMutationMethod(f.method) && !sent.has(token)
     return { f, location: locationLeaves(f), body: bodyLeaves(f), mints }
   })
@@ -487,13 +513,47 @@ function handleHits(
 function handleHitsOf(hits: readonly HandleHit[]): readonly HandleHit[] {
   const minted = hits.some(h => h.minted) ? hits.filter(h => h.minted) : hits
   const addressed = minted.filter(h => h.candidate.location !== 'body')
-  return addressed.length > 0 ? addressed : minted
+  if (addressed.length === 0) return minted
+  // An opaque id outranks a route word a response repeated; of several path ids the deepest is the object.
+  const opaque = addressed.filter(h => opaquePkOf(h.candidate.token) !== null)
+  const inPath = opaque.filter(h => isPathLocation(h.candidate.location))
+  if (inPath.length === 0) return opaque.length > 0 ? opaque : addressed
+  return [...opaque.filter(h => !isPathLocation(h.candidate.location)), inPath.at(-1)!]
+}
+
+const isPathLocation = (l: HandleLocation): boolean => l === 'canonical' || l === 'nested-tenant'
+
+/**
+ * The handle no recorded response echoed: another principal's host-cited exchange (the anchor, else a control on the
+ * probed target) addressed the same opaque id in its own URL, so the object is shared but its create named no id
+ * (`idEcho: none`). Only an opaque id qualifies: a shared route word is no object. The deepest shared one is the object
+ * (an outer one is its parent).
+ */
+function addressedHandleOf(s: KernelInputSnapshotV1, probe: KisFact): readonly HandleHit[] {
+  const cited = [s.claims.anchor, ...s.claims.controls]
+    .map(id => factById(s, id))
+    .filter(f => f !== undefined)
+    .filter(f => f.actorPersona !== probe.actorPersona)
+  const ids = probeHandleCandidates(probe).filter(
+    c => (isPathLocation(c.location) || c.location === 'query') && opaquePkOf(c.token) !== null,
+  )
+  const anchor = cited.find(f => f.exchangeId === s.claims.anchor)
+  for (const witness of [anchor, cited.find(f => f.path === probe.path)]) {
+    if (witness === undefined) continue
+    const own = targetParts(witness.path, witness.origin)
+    const shared = new Set([...own.segments, ...own.query])
+    const hit = ids.findLast(c => shared.has(c.token))
+    if (hit !== undefined)
+      return [{ candidate: hit, creator: anchor ?? witness, echo: 'none', minted: false }]
+  }
+  return []
 }
 
 /**
  * The object handle's provenance: the host-cited anchor exchange when its response minted a token the probe then
- * addressed, else the non-probe-actor exchange before the probe that minted (or first echoed) one. Fail closed on no match or on
- * matches disagreeing about location / echo / PK shape.
+ * addressed, else the non-probe-actor exchange before the probe that minted (or first echoed) one, else the id a cited
+ * exchange addressed (`addressedHandleOf`). Fail closed on no match or on matches disagreeing about location / echo /
+ * PK shape.
  */
 function handleShapeOf(s: KernelInputSnapshotV1, probe: KisFact): HandleShape {
   const before = s.facts
@@ -502,9 +562,13 @@ function handleShapeOf(s: KernelInputSnapshotV1, probe: KisFact): HandleShape {
     .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
   const candidates = probeHandleCandidates(probe).filter(c => c.token !== '')
   const anchor = before.filter(f => f.exchangeId === s.claims.anchor)
-  const anchored = handleHitsOf(handleHits(candidates, anchor).filter(h => h.minted))
+  const anchored = handleHitsOf(handleHits(candidates, anchor, s.facts).filter(h => h.minted))
+  const echoed = handleHitsOf(handleHits(candidates, before, s.facts))
+  // A minted or opaque echoed token is the object; a merely repeated route word yields to a cited shared address.
+  const named = echoed.some(h => h.minted || opaquePkOf(h.candidate.token) !== null)
+  const addressed = named ? [] : addressedHandleOf(s, probe)
   const [first, ...rest] =
-    anchored.length > 0 ? anchored : handleHitsOf(handleHits(candidates, before))
+    anchored.length > 0 ? anchored : addressed.length > 0 ? addressed : echoed
   if (first === undefined) return unmapped('idLocation')
   const { location, token } = first.candidate
   if (rest.some(h => h.candidate.location !== location)) return unmapped('idLocation')
@@ -522,9 +586,11 @@ function handleShapeOf(s: KernelInputSnapshotV1, probe: KisFact): HandleShape {
   }
 }
 
-/** The controls that show a denial: another principal's request for the probed target (never the owner's own reads). */
+/** The controls that show a denial: another principal's request for the probed target (never the owner's or the prober's own). */
 const isDenialControl = (c: KisFact, probe: KisFact, creator: KisFact): boolean =>
-  c.actorPersona !== creator.actorPersona && c.path === probe.path
+  c.actorPersona !== creator.actorPersona &&
+  c.actorPersona !== probe.actorPersona &&
+  c.path === probe.path
 
 function denialShapeOf(
   controls: readonly KisFact[],
@@ -557,15 +623,18 @@ function factById(s: KernelInputSnapshotV1, id: string | null | undefined): KisF
 function project(snapshot: KernelInputSnapshotV1, verdict: ProofGtReplayVerdict): TpScenario {
   const flaw = flawShapeOf(snapshot)
   const probe = factById(snapshot, snapshot.claims.probe) ?? unmapped('substrate')
-  const substrate = substrateOf(probe)
   const handle = handleShapeOf(snapshot, probe)
+  const substrate = substrateOf(probe, handle.creator)
   const roles = rolesOf(snapshot, flaw.family, probe, handle.creator)
   const controls = snapshot.claims.controls
     .map(id => factById(snapshot, id) ?? unmapped('denialShape'))
     .filter(c => isDenialControl(c, probe, handle.creator))
   const denial = denialShapeOf(controls, snapshot.claims.victimCanary)
   const wire: WireLevels = {
-    ...(hasBody(handle.creator) ? { createStyle: createStyleOf(handle.creator) } : {}),
+    ...(hasBody(handle.creator) &&
+    (handle.wire.idEcho !== 'none' || handle.creator.exchangeId === snapshot.claims.anchor)
+      ? { createStyle: createStyleOf(handle.creator) }
+      : {}),
     ...(denial !== null ? { denialShape: denial } : {}),
     ...handle.wire,
   }

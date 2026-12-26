@@ -63,6 +63,7 @@ export type MintField = (typeof MINT_FIELDS)[StructuredMint][number]
 export type AdoptSource =
   | { readonly from: 'body'; readonly pointer: string }
   | { readonly from: 'location'; readonly pathIndex: number }
+  | { readonly from: 'location_query'; readonly field: NeutralField }
   | { readonly from: 'text'; readonly open: string; readonly until: string }
 
 export type Expr =
@@ -207,6 +208,8 @@ function compileAdoptSource(of: BindingName, s: AdoptSource): string {
       if (!Number.isInteger(s.pathIndex) || s.pathIndex < 0)
         throw new Error(`proof-plan: bad location path index ${s.pathIndex}`)
       return `decodeURIComponent(new URL(${of}.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[${s.pathIndex}])`
+    case 'location_query':
+      return `new URL(${of}.headers.get('location'), kovo.origin).searchParams.get(${str(s.field)})`
     case 'text':
       return `(await ${of}.text()).split(${str(s.open)})[1].split(${str(s.until)})[0].trim()`
     default:
