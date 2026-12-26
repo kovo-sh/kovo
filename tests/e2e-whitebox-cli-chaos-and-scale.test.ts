@@ -11,7 +11,8 @@
  *   2. A pooled read-only shell and a promoted workspace's shell are each SIGKILLed under a running command: both
  *      commands succeed in a fresh container and the run finishes.
  *   3. An app past the sealed-capture row ceiling, with unrelated writes and an unrelated authority flip before the
- *      lead: every round's fork goes cold (the app's data mount is cloned), the lead is argued on its live effect, and the missing guard is a
+ *      lead: every round's fork goes cold (the app's data mount is cloned), the lead is argued on its live
+ *      effect, and the missing guard is a
  *      Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
  *
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run

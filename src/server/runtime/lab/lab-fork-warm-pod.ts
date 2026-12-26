@@ -12,7 +12,8 @@
  *     its own rootfs, tmpfs and image volumes: nothing such a round observes can promote a lead on its own.
  *   - Fail closed to a full cold fork: any writable mount a reset may leave dirty, a clone of the primary's included
  *     ({@link ForkWriteSurface}; whatever method the round sent, a `GET` writes a file too), an unbound reset
- *     port, any un-resettable sidecar, a reset answering anything but success, or an attested statement journal that no longer reads `complete`.
+ *     port, any un-resettable sidecar, a reset answering anything but success, or an attested
+ *     statement journal that no longer reads `complete`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { defineContract, invariant, maskedFact, tokenFact } from '../../core/contracts/index.ts'

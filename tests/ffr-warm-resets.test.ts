@@ -1,7 +1,8 @@
 /**
  * Fast fork recovery, M3 + M4 (`<5s`, `$0`, no Docker): what an explore fork may be reused on, and how its database goes
  * back to `S_0` in place.
- *   1. Any writable mount a reset may leave dirty (the fork's clone of a primary mount included) ends reuse, whatever method the round sent; a proof takes a clean heap only.
+ *   1. Any writable mount a reset may leave dirty (the fork's clone of a primary mount included) ends reuse, whatever
+ *      method the round sent; a proof takes a clean heap only.
  *   2. The digest sees a burnt sequence value and a DDL change, so neither passes for `S_0` after a reset.
  *   3. SQLite goes back through its online backup (host-side, and by the container's own clients) under open handles; a
  *      busy file refuses.
