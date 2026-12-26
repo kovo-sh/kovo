@@ -65,6 +65,8 @@ const probe = (method: string, answer: unknown, over: Partial<CorpusExchange> = 
     answer,
   )
 const before = ownerRead('pre', RECORD)
+/** The owner reads the object twice, so reading it does not use it up. */
+const again = ownerRead('pre2', RECORD)
 const gone = ownerRead('rb', { error: 'not_found' }, { status: 404 })
 
 const EDIT = { requestJson: { content: 'Hijacked' } }
@@ -75,7 +77,7 @@ const WRITE = [
   probe('PATCH', { ok: true }, EDIT),
   ownerRead('rb', { ...RECORD, content: 'Hijacked' }),
 ]
-const DELETE = [create, before, refusal('DELETE'), probe('DELETE', { deleted: true }), gone]
+const DELETE = [create, before, again, refusal('DELETE'), probe('DELETE', { deleted: true }), gone]
 
 /** `chain` with exchange `id` patched (its body too, when `answer` is given). */
 const patched = (
@@ -271,9 +273,12 @@ describe('DELETE clean twins', () => {
     refuses(patched(DELETE, 'rb', { status: 200 }, RECORD), 'owner_planted_object_unchanged')
   })
   test('a not-found without the owner read that served the object first is refused', () => {
-    refuses(without(DELETE, 'pre'), notDeleted)
-    refuses(patched(DELETE, 'pre', {}, { items: [] }), notDeleted)
-    refuses(patched(DELETE, 'pre', { requestHeaders: { 'x-team': 'other' } }), UNPROVEN)
+    refuses(without(without(DELETE, 'pre'), 'pre2'), notDeleted)
+    for (const id of ['pre', 'pre2']) {
+      refuses(without(DELETE, id), notDeleted)
+      refuses(patched(DELETE, id, {}, { items: [] }), notDeleted)
+      refuses(patched(DELETE, id, { requestHeaders: { 'x-team': 'other' } }), UNPROVEN)
+    }
   })
   test('a not-found to the prober, or on another target, is refused', () => {
     refuses(patched(DELETE, 'rb', prober), noReadback)
@@ -297,6 +302,6 @@ describe('DELETE clean twins', () => {
     refuses([...DELETE, ownerRead('rb2', { items: [] })], 'owner_planted_object_unobserved')
   })
   test('a not-found the owner read before the terminal is refused', () => {
-    refuses([create, before, refusal('DELETE'), gone, probe('DELETE', {})], noReadback)
+    refuses([create, before, again, refusal('DELETE'), gone, probe('DELETE', {})], noReadback)
   })
 })
