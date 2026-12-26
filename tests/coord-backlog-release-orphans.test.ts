@@ -1,6 +1,7 @@
 /**
  * Abandoned coord-backlog claims: `release` reopens a named claim, `reconcile-orphans` closes or reopens the claims
  * nothing owns any more. Real CLI over a real git repo, merge-train queue and DAG-run descriptor in a temp state dir.
+ * The merge-log quarry files its rows into the same store.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -14,6 +15,7 @@ import { type BacklogItem, readBacklog } from '../scripts/lib/coord-backlog.mts'
 import { runNode } from './helpers/drainer-fixture.ts'
 
 const CLI = fileURLToPath(new URL('../scripts/coord-backlog.mts', import.meta.url))
+const QUARRY = fileURLToPath(new URL('../scripts/test-tail-and-flake-quarry.mts', import.meta.url))
 const OLD = '2026-01-01T00:00:00.000Z'
 const NEW = '2026-02-01T00:00:00.000Z'
 const BEFORE = ['--before', '2026-01-15']
@@ -60,6 +62,8 @@ function fixture(t: TestContext, items: readonly BacklogItem[]) {
   git('commit', '-q', '-m', 'drop')
   put(store, items.map(i => `${JSON.stringify(i)}\n`).join(''))
   return {
+    root,
+    state,
     git,
     commitFile: (path: string) => {
       put(join(repo, path), 'export {}\n')
@@ -247,4 +251,38 @@ test('reconcile-orphans refuses a missing or bad cutoff and unreadable owner evi
     'a live writer may own the claim',
   )
   assert.equal(f.text(), before)
+})
+
+test('the merge-log quarry reports slow tests and repeat flakes but files only the flakes', async t => {
+  const logs = mkdtempSync(join(tmpdir(), 'quarry-logs-'))
+  t.after(() => rmSync(logs, { recursive: true, force: true }))
+  const slow = 'tests/slow-example.test.ts'
+  const flake = 'tests/flake-example.test.ts'
+  for (const [index, branch] of ['agents_a', 'agents_b'].entries())
+    writeFileSync(
+      join(logs, `merge-batch-${index + 1}-${branch}-1.log`),
+      `GATE_FILE_MS ${JSON.stringify({ [slow]: 9000, [flake]: 100 })}\nFLAKE_RETRY_FAIL: ${flake}\n`,
+    )
+  const f = fixture(t, [])
+  const r = await runNode(
+    t,
+    [QUARRY, '--logs-dir', logs, '--file-backlog', '--json'],
+    { ...process.env, HOME: f.root, KOVO_STATE_DIR: f.state, KOVO_GATE_STATE_DIR: f.state },
+    f.root,
+  )
+  assert.equal(r.code, 0, r.stderr)
+  const report = JSON.parse(r.stdout) as { testFile: string; slow: boolean; flaky: boolean }[]
+  assert.deepEqual(
+    report.map(({ testFile, slow, flaky }) => ({ testFile, slow, flaky })),
+    [
+      { testFile: flake, slow: false, flaky: true },
+      { testFile: slow, slow: true, flaky: false },
+    ],
+  )
+  const rows = readBacklog(join(f.state, 'coord-backlog.jsonl'))
+  assert.deepEqual(
+    rows.map(row => row.files),
+    [[flake]],
+  )
+  assert.match(rows[0].id, /^flake-test-[0-9a-f]{32}$/)
 })
