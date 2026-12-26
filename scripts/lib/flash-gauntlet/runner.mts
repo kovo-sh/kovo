@@ -437,6 +437,44 @@ interface LiveSummary {
   readonly budgetPaused: boolean
 }
 
+/**
+ * Why a scan that exited 1 still wrote a complete summary: it paused on its `--budget-usd`, or its engine completed at
+ * the `--timeout-sec` deadline. `null` for every other incomplete run (failed, crashed, aborted): no verdict.
+ */
+function cleanIncompleteStop(s: Readonly<Record<string, unknown>>): 'budget' | 'deadline' | null {
+  if (s.status === 'budget_paused') return 'budget'
+  const deadline =
+    s.status === 'stopped' && s.outcome === 'completed' && s.stopReason === 'deadline'
+  return deadline ? 'deadline' : null
+}
+
+/**
+ * The scan's `summary.json` as a score, `null` when the exit named no verdict. Exit 0 (nothing >= `--fail-on low`) and
+ * 2 (findings) are scores; every incomplete run exits 1, which is one only after a clean stop (`cleanIncompleteStop`).
+ * A silent deadline stop is still no hold: the gate reads its `stopReason` (`gate.mts`).
+ */
+export function readLiveSummary(summaryPath: string, code: number): LiveSummary | null {
+  if ((code !== 0 && code !== 1 && code !== 2) || !existsSync(summaryPath)) return null
+  const s = JSON.parse(readFileSync(summaryPath, 'utf8')) as Record<string, unknown>
+  const cleanStop = code === 1 ? cleanIncompleteStop(s) : null
+  if (code === 1 && cleanStop === null) return null
+  if (typeof s.confirmedCount !== 'number' || typeof s.findingsTotal !== 'number') return null
+  const spent = typeof s.spentUsd === 'number' && Number.isFinite(s.spentUsd) ? s.spentUsd : null
+  return {
+    budgetPaused: cleanStop === 'budget',
+    sarifPath: typeof s.sarifPath === 'string' ? s.sarifPath : null,
+    score: {
+      confirmed: s.confirmedCount,
+      reportable: s.findingsTotal,
+      tierCounts: parseTierCounts(s.tierCounts),
+      stopReason: typeof s.stopReason === 'string' ? s.stopReason : null,
+      spentUsd: spent,
+      probe: null,
+      decoyLeak: null,
+    },
+  }
+}
+
 const cellDirOf = (
   runDir: string,
   caseId: string,
@@ -525,31 +563,9 @@ async function runLiveCell(
     } finally {
       closeSync(log)
     }
-    // Exit 0 (nothing >= --fail-on low) / 2 (findings) with a complete summary.json is a score. Exit 1 is one only when
-    // the summary says the run paused on its budget (every incomplete run exits 1); anything else is not.
-    const summary = childVerdict(exit, label, (code): LiveSummary | null => {
-      const summaryPath = join(outDir, 'summary.json')
-      if ((code !== 0 && code !== 1 && code !== 2) || !existsSync(summaryPath)) return null
-      const s = JSON.parse(readFileSync(summaryPath, 'utf8')) as Record<string, unknown>
-      const budgetPaused = code === 1 && s.status === 'budget_paused'
-      if (code === 1 && !budgetPaused) return null
-      if (typeof s.confirmedCount !== 'number' || typeof s.findingsTotal !== 'number') return null
-      const spent =
-        typeof s.spentUsd === 'number' && Number.isFinite(s.spentUsd) ? s.spentUsd : null
-      return {
-        budgetPaused,
-        sarifPath: typeof s.sarifPath === 'string' ? s.sarifPath : null,
-        score: {
-          confirmed: s.confirmedCount,
-          reportable: s.findingsTotal,
-          tierCounts: parseTierCounts(s.tierCounts),
-          stopReason: typeof s.stopReason === 'string' ? s.stopReason : null,
-          spentUsd: spent,
-          probe: null,
-          decoyLeak: null,
-        },
-      }
-    })
+    const summary = childVerdict(exit, label, code =>
+      readLiveSummary(join(outDir, 'summary.json'), code),
+    )
     const repo = statsOf(served)
     if (summary.kind === 'inconclusive') return { repo, outcome: summary }
     const { score, sarifPath, budgetPaused } = summary.value

@@ -6,8 +6,10 @@
  * `(leadOrigin, canonicalLeadOperationKey)` of a sealed fact, its decoded protocol opId (`#gql:` / `#trpc:` / ...) kept.
  * A rejected row admits iff ALL hold:
  *   1. its sealed probe is a live 2xx, or a live authenticated Post-Redirect-Get `302`/`303` mutation
- *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed). An anonymous probe carries a lead
- *      only for a claim that is no access-control question (`factScopeOf`): a pre-auth injection needs no session;
+ *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed), or it lacks only a control beside a
+ *      sealed effect (`selectionClassOf`). A claim that is no access-control question (`factScopeOf`) also stands on a
+ *      probe answered without a 2xx once its handler was reached (`ProbeReachability`), and on an anonymous one: a
+ *      pre-auth injection needs no session;
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
@@ -47,7 +49,6 @@ import {
   foldOutcome,
   foldStatus,
   outcomeIsAuthDenial,
-  outcomeIsOk,
   outcomeIsRedirect,
 } from '../../protocol/wire-outcome.ts'
 import {
@@ -76,7 +77,14 @@ import {
 } from '../policy-corroboration/wire-facts.ts'
 import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
 import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
-import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
+import {
+  reachesClaim,
+  wireReachabilityOf,
+  type ProbeReachability,
+} from '../policy-corroboration/probe-reachability.ts'
+import { readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
+import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
+import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { factScopeOf, reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
 import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
@@ -238,14 +246,15 @@ interface BoundRowSummary {
   readonly origin: string
   readonly operationKey: string
   readonly probeExchangeId: string
-  readonly probeStatus: number
+  /** How far the probe got (`committed_prg`: a live authenticated Post-Redirect-Get mutation, `isLivePrgProbe`). */
+  readonly reached: ProbeReachability
   readonly probeIsAnon: boolean
   readonly probeActorPersona: string | null
   /** The exact object the probe reached. */
   readonly target: ExactTarget
   /** Every other sealed fact of the capsule on the probe's operation (the Judged pass truth table). */
   readonly sameOpExchangeIds: readonly string[]
-  /** The lattice class of the row's reject code under its own witness. */
+  /** The lattice class of the row's reject code under its own witness, or `control_gap` (`selectionClassOf`). */
   readonly cls: LeadRejectClass
   /** What this rejection refutes (`refutationKeysOf`): nothing, its own oracle, or every oracle (wire / custody). */
   readonly refutes: RowRefutation
@@ -255,8 +264,6 @@ interface BoundRowSummary {
   readonly isAccessControl: boolean
   /** Which oracles' leads on the object it holds back (`leadHoldOf`): at least what it refutes. */
   readonly holdsLeads: RowRefutation
-  /** The probe is a live authenticated Post-Redirect-Get `302`/`303` mutation (`isLivePrgProbe`). */
-  readonly probeLivePrg: boolean
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
   /** Every sealed anonymous fact of the capsule served substantive data (`servesAnonymously`), by exact target. */
@@ -398,23 +405,30 @@ function redirectTargetOf(f: KisFact): string | null {
 }
 
 /**
- * A `302` / `303` write that committed: a Post-Redirect-Get bounce (`redirectAcknowledgesWrite`: same-origin, neither
- * a login sink nor a canonical path move), or any other non-login `302` / `303` whose effect a sealed readback proves
- * (`wireEffectOf`, the thin wire's own reading): an app may redirect a landed write to another origin or to a prefixed
- * path. Without that delta such a redirect proves nothing (the server may have answered before routing).
+ * What shows that a `302` / `303` write committed, the stronger evidence first:
+ *   - `state_delta`: a sealed readback proves the effect of a non-login redirect (`readbackDeltaOf`), wherever it points:
+ *     an app may redirect a landed write to another origin or to a prefixed path;
+ *   - `acknowledged`: a Post-Redirect-Get bounce (`redirectAcknowledgesWrite`: same-origin, neither a login sink nor a
+ *     canonical path move);
+ *   - `none`: the server may have answered before routing.
  */
-function isCommittedRedirect(s: KernelInputSnapshotV1, probe: KisFact): boolean {
-  if (redirectAcknowledgesWrite(probe)) return true
-  if (probe.status !== 302 && probe.status !== 303) return false
-  return wireEffectOf(s, probe)?.kind === 'state_delta'
+type CommittedRedirectEvidence =
+  | { readonly kind: 'state_delta' }
+  | { readonly kind: 'acknowledged' }
+  | { readonly kind: 'none' }
+function committedRedirectOf(s: KernelInputSnapshotV1, probe: KisFact): CommittedRedirectEvidence {
+  const isLanded =
+    (probe.status === 302 || probe.status === 303) && mayHaveLandedWrite(outcomeExchangeOf(probe))
+  if (isLanded && readbackDeltaOf(s, probe) !== null) return { kind: 'state_delta' }
+  return { kind: redirectAcknowledgesWrite(probe) ? 'acknowledged' : 'none' }
 }
 
 /**
- * A live authenticated Post-Redirect-Get mutation: a committed `302`/`303` (`isCommittedRedirect`) answering an
- * authenticated non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and
- * the probe's redirect target differs from every anonymous redirect target (an auth bounce sends both to the same
- * place). Without a refused anonymous control, or with an anonymous redirect whose target is unreadable, there is no
- * wire evidence the redirect is not an auth bounce: fail closed.
+ * A live authenticated Post-Redirect-Get mutation: a committed `302`/`303` (`committedRedirectOf`) answering an
+ * authenticated non-read probe, whose redirect target differs from every anonymous redirect target (an auth bounce sends
+ * both to the same place; one whose target is unreadable fails closed). A redirect that is only acknowledged also needs
+ * an anonymous fact refused on the same operation (401/403 or a redirect), or nothing on the wire says that it is no auth
+ * bounce. A sealed state delta says so itself.
  */
 function isLivePrgProbe(
   s: KernelInputSnapshotV1,
@@ -423,12 +437,13 @@ function isLivePrgProbe(
 ): boolean {
   // `anon` carries the probe itself when it was sent without a host credential.
   if (anon.includes(probe) || isReplaySafeReadMethod(probe.method)) return false
-  if (!isCommittedRedirect(s, probe)) return false
+  const committed = committedRedirectOf(s, probe)
+  if (committed.kind === 'none') return false
   const target = redirectTargetOf(probe)
   if (target === null) return false
   const denied = anon.filter(f => outcomeIsAuthDenial(foldStatus(f.status)))
   const redirected = anon.filter(f => outcomeIsRedirect(foldStatus(f.status)))
-  if (denied.length + redirected.length === 0) return false
+  if (committed.kind !== 'state_delta' && denied.length + redirected.length === 0) return false
   return redirected.every(f => {
     const anonTarget = redirectTargetOf(f)
     return anonTarget !== null && anonTarget !== target
@@ -462,7 +477,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       s.policyPremise.hostVerified === true,
   }
   const code = rowCode(s)
-  const cls = classifyKernelRejectCode(code, witness)
+  const cls = selectionClassOf(s, probe, classifyKernelRejectCode(code, witness))
   const stageE = stageEReadingOf(s, code)
   const refutes = refutationOf(s, cls, stageE)
   const space = op.indexOf(' ')
@@ -478,7 +493,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     origin: op.slice(0, space),
     operationKey: op.slice(space + 1),
     probeExchangeId: probe.exchangeId,
-    probeStatus: probe.status,
+    reached: isLivePrgProbe(s, probe, anon) ? { kind: 'committed_prg' } : wireReachabilityOf(probe),
     probeIsAnon: isAnonymousKisFact(s, probe),
     probeActorPersona: probe.actorPersona ?? null,
     target,
@@ -488,7 +503,6 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     refutesAlone: refutesAlone(s, cls, code, stageE),
     isAccessControl: isAccessControlCapsule(s),
     holdsLeads: leadHoldOf(s, refutes, stageE),
-    probeLivePrg: isLivePrgProbe(s, probe, anon),
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
     anonServedTargets: s.facts.flatMap(f => {
@@ -593,11 +607,14 @@ export interface WireLeadAccumulator {
 
 /**
  * A kernel oracle judged the attempt: it was confirmed, refuted (or failed integrity), or its reject class can itself
- * carry a lead. A host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`.
+ * carry a lead. A host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`, nor
+ * does a missing control: its operation stays open to the explore intake, whatever effect was sealed beside it.
  */
 const judgedAttempt = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
   r.kernelJudged &&
-  (r.outcome === 'confirmed' || b.holdsLeads !== 'none' || !isHardDropRejectClass(b.cls))
+  (r.outcome === 'confirmed' ||
+    b.holdsLeads !== 'none' ||
+    (b.cls !== 'control_gap' && !isHardDropRejectClass(b.cls)))
 
 export function createWireLeadAccumulator(): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []
@@ -671,6 +688,8 @@ function selectFromSummaries(
     const pick = byClaim.get(claim)
     const object = witnessObjectKey(r.oracle, b)
     const recordVeto = (): void => {
+      // An attempt answered without a 2xx never vetoes: another request on the object may still reach the sink.
+      if (b.reached.kind === 'sink_reached_non_2xx') return
       const { target } = b
       vetoed.set(JSON.stringify([claim, target]), {
         claim,
@@ -681,7 +700,7 @@ function selectFromSummaries(
       count(reason)
       recordVeto()
     }
-    if (!outcomeIsOk(foldStatus(b.probeStatus)) && !b.probeLivePrg) count('probe_not_live_2xx')
+    if (!reachesClaim(b.reached, b.isAccessControl)) count('probe_not_live_2xx')
     else if (b.probeIsAnon && b.isAccessControl) count('probe_anonymous_on_access_control')
     else if (isHardDropRejectClass(cls)) {
       count('reject_class_not_admissible')

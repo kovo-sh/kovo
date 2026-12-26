@@ -42,7 +42,7 @@ import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/jud
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
-import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
@@ -117,7 +117,7 @@ describe('board leads', () => {
     const scope = assertTrips('engine.board.lead_claim_conservation', check)
     assert.deepEqual(scope.trips()[0]?.first.facts, { held: 1, first: seq })
     stoppedWorkerHoldsNoClaim(board.leads.rows(), 'w3')
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
     check()
   })
 })

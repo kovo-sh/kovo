@@ -224,6 +224,10 @@ export function omitsRequestSlot(
   return w.kind === 'absent' && q.kind === 'token' && w.rest === q.rest
 }
 
+/** `seg` is the one unpadded base64url spelling of its bytes (no other alphabet, padding or set unused trailing bit). */
+const isCanonicalSegment = (seg: string): boolean =>
+  Buffer.from(seg, 'base64url').toString('base64url') === seg
+
 /** One canonical base64url JOSE segment decoded to a JSON object, else `null` (non-canonical, repeated key, not an object). */
 function joseObject(seg: string): Record<string, unknown> | null {
   const bytes = Buffer.from(seg, 'base64url')
@@ -231,7 +235,7 @@ function joseObject(seg: string): Record<string, unknown> | null {
   // A repeated member is ambiguous: `JSON.parse` folds it last-wins, a first-wins verifier reads the other copy.
   if (
     seg === '' ||
-    bytes.toString('base64url') !== seg ||
+    !isCanonicalSegment(seg) ||
     !Buffer.from(text).equals(bytes) ||
     repeatsJsonKey(text)
   )
@@ -242,7 +246,12 @@ function joseObject(seg: string): Record<string, unknown> | null {
 
 /** A compact JWS's JOSE reading: its `alg`, whether it is signed, and whether its claims set is a JSON object. */
 export interface JoseReading {
-  readonly unsecured: boolean
+  /**
+   * `alg: none`; `null` when the claims or signature segment is not canonical base64url. A verifier that compares decoded
+   * signature bytes accepts a re-spelling of the target's own token, whose digest no served one equals: such a token is
+   * neither a signed nor an unsecured forgery, so it witnesses no technique (fail closed).
+   */
+  readonly unsecured: boolean | null
   readonly signed: boolean
   readonly claimsObject: boolean
 }
@@ -253,11 +262,11 @@ export function readJws(token: string): JoseReading | null {
   const [header, claims, sig] = segs as [string, string, string]
   const alg = joseObject(header)?.['alg']
   if (typeof alg !== 'string' || alg.trim() === '') return null
-  const unsecured = alg.trim().toLowerCase() === 'none'
-  const canonicalSig = Buffer.from(sig, 'base64url').toString('base64url') === sig
+  const canonical = isCanonicalSegment(claims) && isCanonicalSegment(sig)
+  const unsecured = canonical ? alg.trim().toLowerCase() === 'none' : null
   return {
     unsecured,
-    signed: !unsecured && sig !== '' && canonicalSig,
+    signed: unsecured === false && sig !== '',
     claimsObject: joseObject(claims) !== null,
   }
 }
@@ -270,7 +279,7 @@ const isJwsChar = (c: number): boolean =>
   c === 46 ||
   c === 95
 
-/** Every compact JWS among the maximal base64url / `.` runs of `text`. */
+/** Every compact JWS among the maximal base64url / `.` runs of `text`, a non-canonical one too (it may be the genuine one). */
 export function jwsIn(text: string): readonly string[] {
   const out: string[] = []
   for (let i = 0; i < text.length; i += 1) {
@@ -281,7 +290,10 @@ export function jwsIn(text: string): readonly string[] {
   return out
 }
 
-/** One compact JWS outside the header plane; `carrier` is `null` when it is no whole value of a representable slot. */
+/**
+ * One compact JWS outside the header plane; `carrier` is `null` when it is no whole value of a representable slot, or not
+ * canonical base64url (the broker attests no such header token either).
+ */
 export interface CarriedJws {
   readonly token: string
   readonly carrier: RequestSlotCarrier | null
@@ -290,7 +302,10 @@ export interface CarriedJws {
 /** Every compact JWS the request's query and body carry, each copy kept (a repeated key keeps every value). */
 export function requestSlotJws(r: SlotRequest): readonly CarriedJws[] {
   const at = (text: string, carrier: RequestSlotCarrier | null): readonly CarriedJws[] =>
-    jwsIn(text).map(token => ({ token, carrier: token === text ? carrier : null }))
+    jwsIn(text).map(token => ({
+      token,
+      carrier: token === text && token.split('.').every(isCanonicalSegment) ? carrier : null,
+    }))
   const pairs = (text: string, slot: (name: string) => RequestSlotCarrier) =>
     pairsOf(text).flatMap(p =>
       p.value === null ? [] : at(p.value, p.key === null ? null : slot(p.key)),

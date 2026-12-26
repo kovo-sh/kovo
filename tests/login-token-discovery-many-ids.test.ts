@@ -37,8 +37,8 @@ async function login(body: unknown, valid: string | null, setCookie: boolean) {
       replayed.push(bearer)
       // The target takes the bearer or, without one, the login's cookie.
       return (valid !== null && bearer === valid) || (bearer === null && cookies !== undefined)
-        ? { status: 200, body: 'me', wwwAuthenticate: null }
-        : { status: 401, body: 'denied', wwwAuthenticate: null }
+        ? { status: 200, body: 'me', wwwAuthenticate: null, redirectTo: null }
+        : { status: 401, body: 'denied', wwwAuthenticate: null, redirectTo: null }
     },
   })
   return { result, replayed }

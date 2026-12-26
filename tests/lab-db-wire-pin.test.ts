@@ -4,7 +4,8 @@
  *   2. every client argv pins UTF-8 (and UTC for Postgres), except the one that reads a server's own settings;
  *   3. each SQLite client rung holds ONE snapshot transaction across a concurrent writer;
  *   4. a caller waiting on another's client probe can abort;
- *   5. read sessions are gone before a warm reset, and before a fork's removal.
+ *   5. read sessions are gone before a warm reset, and before a fork's removal;
+ *   6. a fork's MySQL-family clone, whose env attests no root password, still answers whole-lab reads.
  * The container engine is the only fake: a `docker` shim on `PATH` that runs the argv's client on the host, or a
  * scripted child where a test chooses the stdout chunks.
  */
@@ -32,7 +33,9 @@ import {
   pgServerSettingsRunner,
   sqlRunner,
 } from '../src/server/runtime/lab/db-plant-read-session.ts'
+import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -40,6 +43,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { catalogAnswer } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-wire-pin-'))
@@ -419,5 +423,87 @@ describe('read sessions are gone before their database is reset or removed', () 
     await host.closeExploreForks()
     assert.deepEqual(drainsAtReset, [1], String(counters))
     assert.ok(counters.includes('coding_prove.fork.explore_pod_reset'), String(counters))
+  })
+})
+
+/**
+ * A `docker` on `PATH` holding one MySQL-family clone as `clonedServerRunArgs` starts it (no `--env`): its app login
+ * sees one database, whose `notes` table is empty. Every statement not scripted answers no row.
+ */
+const cloneShimOf = (engine: 'mysql' | 'mariadb', listingFails: boolean): string => {
+  const { reads } = DRIVERS[engine].catalog
+  const columnsSql = reads.kind === 'any_release' ? reads.reads.columns.sql : assert.fail('reads')
+  const id = { t: 'notes', c: 'id', ty: 'int', cls: 'signed_int', fill: 'required' }
+  const answers = { [columnsSql]: catalogAnswer(engine, columnsSql, { columns: [id] }) }
+  return `#!${process.execPath}
+const argv = process.argv.slice(2)
+const answers = ${JSON.stringify(answers)}
+const reply = sql => {
+  if (${listingFails} && sql.includes('information_schema.SCHEMATA')) {
+    process.stderr.write('ERROR 1045 (28000)')
+    process.exit(1)
+  }
+  process.stdout.write(answers[sql] ?? '')
+}
+const oneShot = argv.find(a => a.startsWith('--execute='))
+if (argv[0] === 'inspect') process.stdout.write(JSON.stringify(['/fork-db', ['PATH=/usr/bin'], '/', [], {}]))
+else if (argv.at(-1) === '--version') process.stdout.write('client 1.0')
+else if (oneShot) reply(oneShot.slice('--execute='.length))
+else {
+  let held = []
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const end = /^SELECT '(__KOVO_DB_READ_END_.*)';$/.exec(line)
+    if (end === null) return void held.push(line)
+    reply(held.filter(l => l !== ';').join('\\n'))
+    held = []
+    process.stdout.write(end[1] + '\\n')
+  })
+}
+`
+}
+
+describe("a fork's MySQL-family clone attests no root password", () => {
+  const cloneEnv = (engine: 'mysql' | 'mariadb', listingFails = false) => {
+    const bin = mkdtempSync(join(dir, 'clone-'))
+    writeFileSync(join(bin, 'docker'), cloneShimOf(engine, listingFails), { mode: 0o755 })
+    return {
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      DOCKER_HOST: 'unix:///nonexistent/engine.sock',
+    }
+  }
+  const forkPort = (t: TestContext, engine: 'mysql' | 'mariadb') => {
+    const lifetime = openForkLifetime('fork-1', async () => ({ kind: 'gone', faults: [] }))
+    t.after(() => lifetime.close())
+    const port = labForkDbSnapshots([{ ...MYSQL, engine, container: 'fork-db' }], lifetime)
+    return port.kind === 'bound' ? port : assert.fail('unbound')
+  }
+
+  for (const engine of ['mysql', 'mariadb'] as const)
+    it(`${engine}: the fork's digest and addressed-row reads answer; the same server read live refuses`, async t => {
+      const signal = live()
+      const env = cloneEnv(engine)
+      useEnv(t, env)
+      const port = forkPort(t, engine)
+      const digest = await port.digestScope(signal)
+      assert.equal(digest.kind, 'attested', JSON.stringify(digest))
+      const located = await port.locateAddressedRows(['1'], signal)
+      assert.notEqual(located.kind, 'refused', JSON.stringify(located))
+
+      const lifetime = new AbortController()
+      t.after(() => lifetime.abort(new Error('test over')))
+      const conns = [{ ...MYSQL, engine, container: 'fork-db' }]
+      const unforked = bindLabDbSnapshotPort({
+        exec: createLabDbExecutor(env, lifetime.signal),
+        connections: async () => ({ conns, gaps: [] }),
+      })
+      const refused = unforked.kind === 'bound' ? await unforked.digestScope(signal) : assert.fail()
+      assert.ok(refused.kind === 'unattested' && refused.reason === 'database_unverified')
+      assert.match(refused.detail, /^app_login_only: /)
+    })
+
+  it('clean twin: a clone whose databases cannot be listed still attests nothing', async t => {
+    useEnv(t, cloneEnv('mysql', true))
+    const digest = await forkPort(t, 'mysql').digestScope(live())
+    assert.equal(digest.kind === 'unattested' && digest.reason, 'lab_db_discovery_failed')
   })
 })

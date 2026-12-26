@@ -158,8 +158,8 @@ test('kovo-board lead echoes the resolved scope and refuses no oracle', () => {
     assert.equal(out.exitCode, 0, out.text)
     return /; reviewed_as=(.*)$/.exec(out.text)?.[1]
   }
-  assert.equal(lead(), 'access_control (no --oracle)')
-  assert.equal(lead('--oracle', 'nonsense'), 'access_control')
+  assert.equal(lead(), 'access_control and not_access_control (no --oracle)')
+  assert.equal(lead('--oracle', 'nonsense'), 'access_control and not_access_control')
   assert.equal(lead('--oracle', 'bola'), 'access_control')
   assert.equal(lead('--oracle', 'mass_assignment'), 'not_access_control')
   assert.equal(lead('--oracle', 'deserialization'), 'not_access_control')

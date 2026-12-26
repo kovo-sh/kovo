@@ -7,7 +7,8 @@
  *   - Provers: the queue is the board's own (`BoardLeadLifecycle.proverQueue`: one slot per lead seq, board order). Two
  *     leads on one `(origin, route, oracle)` are two provers: what counts as a duplicate is the model's call. A host
  *     wire-fact lead is a raw observation and never starts one: `launchProver` takes only a `ProvableLeadRow`,
- *     and its claim (`claimForSpawn`) aborts the run on a wire fact.
+ *     and its claim (`claimForSpawn`) aborts the run on a wire fact. A prover lost to a provider outage or a dead
+ *     sandbox puts its lead back in the queue once; one that stopped any other way never does.
  *   - A lead that closes cancels its prover (`cancelProver`): a queued one has already left the board's queue, a running
  *     one is stopped through the pool, unless it closed the lead itself (it still owes its report).
  *
@@ -58,7 +59,7 @@ export class WorkerDispatchQueue {
     return this.finders.length
   }
 
-  /** Open session-authored leads still waiting for their one prover. */
+  /** Open session-authored leads waiting for a prover: their first, or the one after an infra outage. */
   get queuedProvers(): number {
     return this.o.board.leads.proverQueue().length
   }
@@ -147,7 +148,8 @@ export class WorkerDispatchQueue {
       host.launch(spec)
     } catch (err) {
       board.releaseAttempt(workerId)
-      board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
+      const cause = { kind: 'worker_error', status: 'launch_failed' } as const
+      board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
       throw err
     }
     host.counter('root.spawn')

@@ -9,7 +9,10 @@ import {
   parseSourceOperationKey,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { factScopeOf } from '../../verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  reviewTermsOf,
+  reviewedQuestionOf,
+} from '../../verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   leadStateLabel,
   unroutedLeadHint,
@@ -172,8 +175,11 @@ function postBoardLead(
 }
 
 /** The scope the source review will read a lead in: a raw fact for the poster, never a reason to refuse the lead. */
-const reviewedAsOf = (oracle: string | null): string =>
-  `${factScopeOf(oracle)}${oracle === null ? ' (no --oracle)' : ''}`
+const reviewedAsOf = (oracle: string | null): string => {
+  const { scope } = reviewTermsOf(reviewedQuestionOf(oracle))
+  const read = scope.kind === 'known' ? scope.scope : 'access_control and not_access_control'
+  return `${read}${oracle === null ? ' (no --oracle)' : ''}`
+}
 
 const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
   const { method, path } = splitLeadOperationKey(route)
@@ -265,11 +271,11 @@ function listBoardLeads(board: SwarmBoard, rest: readonly string[]): CodingSwarm
   return { exitCode: 0, text: rows.map(leadLine).join('\n') || none }
 }
 
-/** Each distinct answer the host recorded on a route, with the first round that drew it. */
+/** Each distinct answer the host recorded on a route (`lab_fork`: a fork's, never the live target's), with the first round that drew it. */
 function observedWireOf(rows: readonly LeadWireRow[]): string {
   const first = new Map<string, string>()
-  for (const { persona, status, workerId, roundId } of rows) {
-    const answer = `${persona} ${status}`
+  for (const { persona, answer: a, universe, workerId, roundId } of rows) {
+    const answer = `${persona} ${a.status}${universe.kind === 'fork' ? ' lab_fork' : ''}`
     if (!first.has(answer)) first.set(answer, `${answer} ${workerId}:${roundId}`)
   }
   return [...first.values()].join(', ') || 'unprobed'

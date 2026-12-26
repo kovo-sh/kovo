@@ -36,13 +36,17 @@ export const MASKED_SOURCE_MARK = '[masked]'
 /** What tags a shown line-leading `#[`: an attribute in some grammars, a comment in others (never a live line). */
 export const ATTRIBUTE_OR_COMMENT_MARK = '[attribute or comment]'
 
+/** What tags a line holding text of a multi-line string literal that is part of an expression (data, never code). */
+export const STRING_LITERAL_MARK = '[string literal]'
+
 /** One liveness grammar over one whole file (index `i` = line `i + 1` in both views). */
 export interface SourceLiveness {
   /** Whether each line holds executable source. */
   readonly liveLines: (path: string, text: string) => readonly boolean[]
   /**
    * Each line's executable text; a line that lost comment or docstring text ends with `MASKED_SOURCE_MARK`, and a shown
-   * line-leading `#[` carries `ATTRIBUTE_OR_COMMENT_MARK`.
+   * line-leading `#[` carries `ATTRIBUTE_OR_COMMENT_MARK`. A line of a multi-line string literal inside an expression is
+   * shown whole and carries `STRING_LITERAL_MARK`.
    */
   readonly maskedLines: (path: string, text: string) => readonly string[]
 }

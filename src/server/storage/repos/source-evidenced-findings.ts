@@ -99,7 +99,7 @@ interface StoredSourceEvidencedFindingCore {
 }
 
 /**
- * What became of the kernel-rejected lead a row was reviewed from (`source_lead_ref` has no foreign key): still stored,
+ * What became of the stored lead a row was reviewed from (`source_lead_ref` has no foreign key): still stored,
  * settled by a Tier 1 finding, or deleted by a later close whose newer wire evidence refuted it.
  */
 export type WireWitnessLeadStanding =
@@ -110,6 +110,11 @@ export type WireWitnessLeadStanding =
 export type StoredSourceEvidencedFinding = StoredSourceEvidencedFindingCore &
   (
     | { readonly intakeSource: 'board_lead'; readonly wireWitness: null }
+    | {
+        readonly intakeSource: 'explore_wire'
+        readonly wireWitness: null
+        readonly leadStanding: WireWitnessLeadStanding
+      }
     | {
         readonly intakeSource: 'kernel_reject_unreviewed'
         readonly wireWitness: StoredSourceEvidenceWireWitness
@@ -214,9 +219,17 @@ function fromRow(row: FindingRow, lead: BackingLead): StoredSourceEvidencedFindi
   }
   switch (row.intakeSource) {
     case 'board_lead':
+    case 'explore_wire':
       if (row.kisSnapshotId !== null || row.admitClass !== null || row.rejectCode !== null)
         return malformedIntake(row)
-      return { ...core, intakeSource: 'board_lead', wireWitness: null }
+      return row.intakeSource === 'board_lead'
+        ? { ...core, intakeSource: 'board_lead', wireWitness: null }
+        : {
+            ...core,
+            intakeSource: 'explore_wire',
+            wireWitness: null,
+            leadStanding: leadStandingOf(lead),
+          }
     case 'kernel_reject_unreviewed':
       if (row.kisSnapshotId === null || row.admitClass === null || row.rejectCode === null)
         return malformedIntake(row)

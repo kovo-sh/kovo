@@ -20,7 +20,7 @@ import {
   invariant,
   withContractScope,
 } from '../src/server/core/contracts/index.ts'
-import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const LAYER_MAP = readFileSync(new URL('../scripts/layer-map.json', import.meta.url), 'utf8')
 const KOVO_WHY = fileURLToPath(new URL('../scripts/kovo-why.ts', import.meta.url))
@@ -177,7 +177,7 @@ describe('[cell-tick] ctrip / leads_open / provers', () => {
     leads.claim(first, 'w2', host)
     leads.claim(first, 'w2', host)
     openNow(1)
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'done' })
+    board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
     openNow(2)
     // The routed form takes the place of an open lead, then of a claimed one.
     const attach = (seq: number, text: string) =>

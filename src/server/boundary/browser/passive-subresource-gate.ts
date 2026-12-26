@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { whenCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import type { Grant } from '../transport/broker.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
 import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
@@ -82,7 +83,8 @@ export type SubresourceGatePolicy =
 
 /**
  * The gate in front of the ONE WireTap route handler. It decides only subresource requests on origins nothing else in the
- * visit's scope admits ({@link isUnscopedSubresourceOrigin}); a navigation is never a subresource and stays the WireTap's.
+ * visit's scope admits ({@link isUnscopedSubresourceOrigin}); a navigation is never a subresource and stays the WireTap's,
+ * and so does every hop to a faked vendor host of the grant's lab (`wire-tap-lab-vendor.ts` answers it, whatever its type).
  * An admitted request is a credential-free `GET` through the WireTap / broker as passive asset hydration (no persona,
  * session jar, cookie / `Authorization` / `x-*` header). The first 2xx bytes are SRI-checked when the document declares an
  * `integrity` (a mismatch or unparseable value refuses fail-closed) and SHA-256 pinned per URL; later pages of the grant
@@ -139,6 +141,9 @@ export class PassiveSubresourceGate {
       url === null ||
       (url.protocol !== 'http:' && url.protocol !== 'https:') ||
       request.resourceType() === 'document' ||
+      // Read per request: a grant's lab routes are a live view of the project's registration.
+      matchLabVendorHost(this.#deps.grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, url).kind ===
+        'vendor' ||
       !this.#owns(url.origin)
     )
       return next(route)

@@ -2,11 +2,13 @@
  * SMART-TRIAGE (a + b) for scripts/merge-batch.mjs: when a batch gate fails and the failure is not main-red, a
  * triage model reads the failing tests + every member's diff BEFORE blame / solo fan-out and only decides who is
  * ejected. The model never lands anything:
- *  - each `culprit` (with cited evidence) leaves the batch; every other member re-gates together ONCE; only that
- *    passing gate lands them, and a red re-gate falls back to today's path (blame -> solo fan-out -> bisect) on the
- *    re-gate's own result;
- *  - the model's claim is never a verdict: the culprits then gate together on their own and settle like any gate
- *    (land on pass, today's path on that red gate's own log), so a ticket fails only on a red gate it rode in;
+ *  - each `culprit` (with cited evidence) leaves the batch; every other member re-gates together; only that passing
+ *    gate lands them. A red re-gate that fails a test file no earlier gate failed on (`newFailureIn`: a second culprit)
+ *    is triaged the same way, each round without the members named so far; any other red one falls back to today's
+ *    path (blame -> solo fan-out -> bisect) on the re-gate's own result;
+ *  - the model's claim is never a verdict: the culprits gate together on their own, beside the rest's re-gate when the
+ *    pool has room, and settle after it like any gate (land on pass, today's path on that red gate's own log), so a
+ *    ticket fails only on a red gate it rode in;
  *  - no culprit, every member a culprit (nothing left to prove), a malformed reply, a timeout or a spawn error:
  *    today's path unchanged on the original red batch.
  * A gate whose every failed phase is typecheck / a static check never asks the model: that log names its culprits
@@ -373,8 +375,12 @@ export interface SmartTriageIo<M extends TriageMember, R> {
   readonly isPass: (result: R) => boolean
   /** Land a passing re-gate. */
   readonly land: (result: R) => Promise<void>
-  /** Today's path (blame -> solo fan-out -> bisect, or a solo GATE_FAILED) on a red re-gate's own result. */
-  readonly regateFailed: (result: R) => Promise<void>
+  /** Has the pool room for the culprits' gate beside the rest's? */
+  readonly roomBeside: () => Promise<boolean>
+  /** The rest's red re-gate: triaged again on a new failing test (`newFailureIn`), else blame -> split. */
+  readonly restFailed: (result: R) => Promise<void>
+  /** The culprits' own red gate: blame -> solo fan-out -> bisect, or a solo GATE_FAILED. */
+  readonly culpritsFailed: (result: R) => Promise<void>
   /** Today's path on the original red batch. */
   readonly fallback: () => Promise<void>
   /** Decision-ledger sink (merge-batch-decision-ledger `triage_*` rows; a dry run records nothing). */
@@ -426,25 +432,32 @@ export async function runSmartTriage<M extends TriageMember, R>(
           evidence: c.verdict.evidence,
         })
       }
-      await gateAndSettle([...plan.rest, ...(await io.topUp(plan.rest))], io)
+      const culprits = plan.culprits.map(c => c.member)
+      const rest = [...plan.rest, ...(await io.topUp(plan.rest))]
+      const beside = await io.roomBeside()
+      const restGate = io.regate(rest)
       // A red rest re-gate proves nothing against the culprits and a green one only that the set holds the cause (or
-      // the first red was a flake): each culprit's verdict comes from a gate it actually rode in.
-      return gateAndSettle(
-        plan.culprits.map(c => c.member),
-        io,
-      )
+      // the first red was a flake): each culprit's verdict comes from a gate it actually rode in. That gate runs beside
+      // the rest's when the pool has room, but always settles after it, so a passing culprit never moves the base
+      // under the rest.
+      const culpritGate = beside ? io.regate(culprits) : null
+      culpritGate?.catch(() => {}) // a fault of the rest's settle comes first; this one is rethrown below
+      await settleGate(rest, restGate, io.restFailed, io)
+      return settleGate(culprits, culpritGate ?? io.regate(culprits), io.culpritsFailed, io)
     }
     default:
       return assertNever(plan)
   }
 }
 
-/** Gate `members` together once and settle on that gate: land on PASS, today's path on its own red result. */
-async function gateAndSettle<M extends TriageMember, R>(
+/** Settle `members` on their gate: land on PASS, else `failed` with the red result. */
+async function settleGate<M extends TriageMember, R>(
   members: readonly M[],
+  gate: Promise<R>,
+  failed: (result: R) => Promise<void>,
   io: SmartTriageIo<M, R>,
 ): Promise<void> {
-  const again = await io.regate(members)
+  const again = await gate
   const pass = io.isPass(again)
   io.record({
     kind: 'triage_regate',
@@ -452,7 +465,22 @@ async function gateAndSettle<M extends TriageMember, R>(
     branches: members.map(m => m.name),
     outcome: pass ? 'pass' : 'fail',
   })
-  return pass ? io.land(again) : io.regateFailed(again)
+  return pass ? io.land(again) : failed(again)
+}
+
+/**
+ * Does a red retest fail a test file no earlier red gate of this group failed on? Then a second culprit hides in it and
+ * the model is asked again; on known files alone it already gave its answer, so the group splits. `seen` grows by both.
+ */
+export function newFailureIn(
+  gateLog: string,
+  seen: readonly string[],
+): { readonly isNew: boolean; readonly seen: readonly string[] } {
+  const failing = failingTestFilesFromGateLog(gateLog)
+  return {
+    isNew: failing.some(f => !seen.includes(f)),
+    seen: [...new Set([...seen, ...failing])],
+  }
 }
 
 /** merge-batch.mjs wiring: the red result's members, gate log and the batch's re-gate / land / fallback hooks. */

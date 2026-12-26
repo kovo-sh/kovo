@@ -10,6 +10,7 @@ import {
   answersQuestion,
   reviewTermsOf,
   reviewedQuestionOf,
+  settledQuestionOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 
 const actorOf = (vulnClass: string) => reviewTermsOf(reviewedQuestionOf(vulnClass)).actor
@@ -33,7 +34,7 @@ test('a native RBAC capsule label reads the same-tenant pairing of the route sea
     true,
   )
   assert.equal(
-    answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('unspecified')),
+    answersQuestion(reviewedQuestionOf('access_control'), settledQuestionOf('unspecified')),
     true,
   )
 })
