@@ -54,9 +54,9 @@ function shardMatrix(job: Job | undefined, name: string, expected: number[]): nu
   return shards
 }
 
-test('fast-tests is 5-way and e2e-ui 4-way sharded with a matching --shard denominator', () => {
+test('fast-tests is 7-way and e2e-ui 4-way sharded with a matching --shard denominator', () => {
   const { jobs } = loadWorkflow()
-  const fastN = shardMatrix(jobs['fast-tests'], 'fast-tests', [1, 2, 3, 4, 5]).length
+  const fastN = shardMatrix(jobs['fast-tests'], 'fast-tests', [1, 2, 3, 4, 5, 6, 7]).length
   assert.ok(
     runText(jobs['fast-tests']).includes(
       `bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard \${{ matrix.shard }}/${fastN}`,
