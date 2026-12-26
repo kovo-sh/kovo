@@ -1,7 +1,7 @@
 /**
  * File names of Kovo's own SQLite copies beside a live database (`layer: runtime`): how the `S_0` freeze
- * (`lab-fork-sqlite-s0.ts`) mints them, and how SQLite discovery recognizes one an interrupted run orphaned. A leaf
- * module, so discovery (which the freeze's SQL client imports) reads it without an import cycle.
+ * (`lab-fork-sqlite-s0.ts`) mints them, how SQLite discovery recognizes one an interrupted run orphaned, and how a
+ * volume clone recognizes one another run removed mid-copy. A leaf module, so discovery (which the freeze's SQL client imports) reads it without an import cycle.
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
