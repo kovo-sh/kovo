@@ -84,6 +84,15 @@ describe('TransitionEnforcement', () => {
     )
   })
 
+  it('treats a status named after an Object.prototype member as an unknown state', () => {
+    for (const from of ['constructor', '__proto__', 'toString'])
+      assert.throws(
+        () => enforceLifecycleTransition('run', from, 'running', scope, { mode: 'enforce' }),
+        IllegalLifecycleTransitionError,
+        from,
+      )
+  })
+
   it('warn mode reports the full structured warning to its sink and returns it', () => {
     const seen: LifecycleTransitionWarning[] = []
     const result = enforceLifecycleTransition('lease', 'revoked', 'active', scope, {

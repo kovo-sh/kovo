@@ -298,13 +298,13 @@ async function observePin(
       (compose?.services ?? []).flatMap(s => (s.normalized.image ? [s.normalized.image] : [])),
     ),
   ]
-  const registryBaseImageDigests: Record<string, string> = {}
+  const imageDigests = new Map<string, string>()
   for (const image of images.sort())
-    registryBaseImageDigests[image] = await localImageDigest(docker, image, signal)
+    imageDigests.set(image, await localImageDigest(docker, image, signal))
   return {
     baseTreeSha256: await observeBaseTreeSha256(target.repo, signal),
     composeSha256,
-    registryBaseImageDigests,
+    registryBaseImageDigests: Object.fromEntries(imageDigests),
   }
 }
 

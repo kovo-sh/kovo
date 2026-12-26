@@ -393,12 +393,12 @@ export function buildSafetyConfig(env: ConfigEnv): Readonly<SafetyConfig> {
 }
 
 function buildTargetLoadOverrides(env: ConfigEnv): TargetLoadOverrides {
-  const out: Partial<Record<TargetLoadKnob, number | null>> = {}
+  const overrides = new Map<TargetLoadKnob, number | null>()
   for (const knob of Object.keys(TARGET_LOAD_ENV_KEYS) as TargetLoadKnob[]) {
     const raw = env[TARGET_LOAD_ENV_KEYS[knob]]
-    if (raw !== undefined) out[knob] = parseTargetLoadKnob(knob, raw)
+    if (raw !== undefined) overrides.set(knob, parseTargetLoadKnob(knob, raw))
   }
-  return Object.freeze(out)
+  return Object.freeze(Object.fromEntries(overrides))
 }
 
 /** Parse only the OOB canary relay slice (pure path validation; `index.ts` checks the parent directory). */

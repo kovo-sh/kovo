@@ -191,14 +191,14 @@ function normalizeStringOrArray(value: unknown, path: string): string | string[]
 
 function normalizeEnvironment(value: unknown, path: string): Record<string, string> | undefined {
   if (value === undefined || value === null) return undefined
-  const out: Record<string, string> = {}
+  const vars = new Map<string, string>()
   const assign = (key: unknown, val: unknown, at: string): void => {
     const name = ensureStringScalar(key, `${at} key`)
     if (!isEnvName(name)) fail(at, `has invalid environment variable name "${name}"`)
     if (val === null || val === undefined) return
     if (typeof val !== 'string' && typeof val !== 'number' && typeof val !== 'boolean')
       fail(at, 'must be a scalar')
-    out[name] = String(val)
+    vars.set(name, String(val))
   }
   if (Array.isArray(value)) {
     for (const [entry, at] of listEntries(value, path)) {
@@ -207,12 +207,12 @@ function normalizeEnvironment(value: unknown, path: string): Record<string, stri
       if (eq <= 0) assign(entry, undefined, at)
       else assign(entry.slice(0, eq), entry.slice(eq + 1), at)
     }
-    return out
+    return Object.fromEntries(vars)
   }
   if (!isPlainMapping(value)) fail(path, 'must be a mapping or a list of KEY=VALUE strings')
   assertComposeCollectionWithinCeiling(path, Object.keys(value).length)
   for (const [key, val] of Object.entries(value)) assign(key, val, `${path}.${key}`)
-  return out
+  return Object.fromEntries(vars)
 }
 
 function normalizeExpose(value: unknown, path: string): number[] {

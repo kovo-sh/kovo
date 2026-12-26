@@ -71,14 +71,12 @@ export function consumeStoreStartupReclaimedContainers(storeKey: object): Reclai
  */
 type TransitionEdges<S extends string> = { readonly [K in S]: readonly S[] }
 
-/** Frozen adjacency view of a `TransitionEdges` map: `table[from].has(to)` answers one transition. */
-type TransitionTable<S extends string> = Readonly<Record<S, ReadonlySet<S>>>
+/** Read-only adjacency view of a `TransitionEdges` map: `table.get(from)?.has(to)` answers one transition. */
+type TransitionTable<S extends string> = ReadonlyMap<S, ReadonlySet<S>>
 
-/** The one builder every persisted lifecycle table goes through: a total, typed edge map -> frozen adjacency sets. */
+/** The one builder every persisted lifecycle table goes through: a total, typed edge map -> read-only adjacency sets. */
 function transitionTable<S extends string>(edges: TransitionEdges<S>): TransitionTable<S> {
-  const table = {} as Record<S, ReadonlySet<S>>
-  for (const from of Object.keys(edges) as S[]) table[from] = new Set(edges[from])
-  return Object.freeze(table)
+  return new Map((Object.keys(edges) as S[]).map(from => [from, new Set(edges[from])]))
 }
 
 const CHAIN_STEP_STATUSES = Object.keys(STEP_STATUS) as ChainStepStatus[]
@@ -213,9 +211,8 @@ export function enforceLifecycleTransition(
   enforcement: TransitionEnforcement,
 ): TransitionValidationResult {
   if (from === to) return { allowed: true, sameState: true }
-  const table = LIFECYCLE_TRANSITION_TABLES[entity] as Readonly<Record<string, ReadonlySet<string>>>
-  const allowedNext = table[from]
-  if (allowedNext && allowedNext.has(to)) {
+  const table: ReadonlyMap<string, ReadonlySet<string>> = LIFECYCLE_TRANSITION_TABLES[entity]
+  if (table.get(from)?.has(to)) {
     return { allowed: true, sameState: false }
   }
   switch (enforcement.mode) {
