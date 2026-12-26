@@ -37,6 +37,13 @@ import {
   type RunsList,
 } from '../tools/run-viewer/shared.ts'
 import type { AgentChat, RunTimeline } from '../src/actions/run-timeline.ts'
+import {
+  checkLayerBoundaries,
+  collectSourceFiles,
+  createLayerResolver,
+} from '../scripts/check-layer-boundaries.ts'
+import { DEFAULT_LAYER_MAP, loadLayerMap } from '../scripts/lib/layer-map.ts'
+import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -619,4 +626,35 @@ test('the built pages hold no server code, and the command serves them until it 
   const [exitCode] = (await once(child, 'exit')) as [number | null]
   assert.equal(exitCode, 0)
   assert.deepEqual(readdirSync(work), [])
+})
+
+test('the timeline pages have one home, which the viewer and the hidden Kovo routes both import', () => {
+  const home = 'tools/run-viewer/ui/run-timeline/'
+  const files = collectSourceFiles(REPO)
+  const moved = files.filter(file => file.startsWith(home))
+  assert.ok(moved.includes(`${home}timeline-table.tsx`))
+  assert.deepEqual(
+    files.filter(file => file.startsWith('src/components/run-timeline/')),
+    [],
+  )
+  const config = loadResolverConfig(REPO)
+  for (const page of [
+    'tools/run-viewer/ui/run-page.tsx',
+    'src/routes/runs/$runId/timeline.tsx',
+    'src/routes/runs/$runId/timeline/$stepId.tsx',
+  ]) {
+    const imports = extractResolvedImports(page, config, readFileSync(join(REPO, page), 'utf8'))
+    assert.deepEqual(
+      imports.filter(({ isLocal, resolved }) => isLocal && resolved === null),
+      [],
+      page,
+    )
+    assert.ok(
+      imports.some(({ resolved }) => resolved !== null && moved.includes(resolved)),
+      page,
+    )
+  }
+  const { layerOf } = createLayerResolver(loadLayerMap(join(REPO, DEFAULT_LAYER_MAP)))
+  for (const file of moved) assert.equal(layerOf(file), 'ui', file)
+  assert.deepEqual(checkLayerBoundaries({ rootDir: REPO }).violations, [])
 })

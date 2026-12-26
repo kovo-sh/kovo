@@ -4,10 +4,10 @@
  */
 import { useEffect, useRef } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
-import type { RunTimeline } from '../../actions/run-timeline.ts'
-import { Icon } from '../run/icons.tsx'
-import type { IconName } from '../run/icons.tsx'
-import { cn } from '../run/tw.ts'
+import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
+import { Icon } from '../../../../src/components/run/icons.tsx'
+import type { IconName } from '../../../../src/components/run/icons.tsx'
+import { cn } from '../../../../src/components/run/tw.ts'
 import {
   barOf,
   durationOf,

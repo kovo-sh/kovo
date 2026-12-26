@@ -2,7 +2,7 @@
 import { Link } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
-import { Notice } from '../../../src/components/run-timeline/page-frame.tsx'
+import { Notice } from './run-timeline/page-frame.tsx'
 import {
   fmtDate,
   fmtFullDateTime,

@@ -8,7 +8,8 @@
         "src/routes/**",
         "src/components/**",
         "src/lib/**",
-        "src/styles/**"
+        "src/styles/**",
+        "tools/run-viewer/ui/**"
       ],
       "description": "React routes/components (browser + SSR)."
     },
@@ -24,7 +25,8 @@
     "shared": {
       "rank": 0,
       "globs": [
-        "src/shared/**"
+        "src/shared/**",
+        "tools/run-viewer/shared.ts"
       ],
       "forbidNodeBuiltins": true,
       "description": "Isomorphic pure types/helpers shared by UI and server."

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
-import { watchRunEvents } from '../src/components/run-timeline/feed.ts'
+import { watchRunEvents } from '../tools/run-viewer/ui/run-timeline/feed.ts'
 import {
   barOf,
   durationOf,
@@ -19,7 +19,7 @@ import {
   timeAxis,
   timelineRows,
   withRowOpen,
-} from '../src/components/run-timeline/model.ts'
+} from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   buildRunTimeline,
   buildTimelineStepPage,
@@ -40,8 +40,8 @@ registerHooks({
     return { format: 'module', source: outputText, shortCircuit: true }
   },
 })
-const { TimelineTable } = await import('../src/components/run-timeline/timeline-table.tsx')
-const { StepDetailView } = await import('../src/components/run-timeline/step-detail.tsx')
+const { TimelineTable } = await import('../tools/run-viewer/ui/run-timeline/timeline-table.tsx')
+const { StepDetailView } = await import('../tools/run-viewer/ui/run-timeline/step-detail.tsx')
 
 const ORIGIN = 'https://app-a.example'
 const START = 1_000_000

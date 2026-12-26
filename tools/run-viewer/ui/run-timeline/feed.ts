@@ -3,7 +3,7 @@ import {
   createReconnectScheduler,
   SSE_RECONNECT_BACKOFF,
   type TimerPort,
-} from '../retry-backoff.ts'
+} from '../../../../src/components/retry-backoff.ts'
 
 type EventStream = Pick<EventSource, 'readyState' | 'close' | 'onopen' | 'onerror' | 'onmessage'>
 

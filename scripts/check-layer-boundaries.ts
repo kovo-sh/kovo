@@ -104,7 +104,9 @@ export const DEFAULT_LAYER_BASELINE = 'scripts/layer-baseline.json'
 export const DEFAULT_PATH_MOVES = 'scripts/path-moves.json'
 const SOURCE_FILE_RE = /\.(?:ts|tsx|mts|cts)$/
 const SKIP_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/
-const SCAN_ROOTS = ['src', 'worker'] as const
+const SCAN_ROOTS = ['src', 'worker', 'tools/run-viewer/ui'] as const
+/** Single files a scanned root shares with code outside the layers. */
+const SCAN_FILES = ['tools/run-viewer/shared.ts'] as const
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.output', '.vinxi'])
 const FLAT_SERVER_RE = /^src\/server\/[^/]+\.(?:ts|tsx|mts|cts)$/
 const LAYERED_SERVER_RE = /^src\/server\/([^/]+)\//
@@ -181,6 +183,7 @@ export function collectSourceFiles(rootDir: string, includeTestsAndDeclarations 
     }
   }
   for (const r of SCAN_ROOTS) walk(r)
+  for (const f of SCAN_FILES) if (existsSync(join(rootDir, f))) out.push(f)
   return out
 }
 

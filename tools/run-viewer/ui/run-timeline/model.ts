@@ -6,9 +6,9 @@ import type {
   LoopStepRow,
   RunTimeline,
   TimelineStepPage,
-} from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { plural } from '../run/format.ts'
+} from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { plural } from '../../../../src/components/run/format.ts'
 
 type Phase = RunTimeline['phases'][number]
 type Atom = TimelineStepPage['row']

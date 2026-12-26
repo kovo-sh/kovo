@@ -21,7 +21,7 @@ import {
   openChatFeed,
   unloadedTurns,
   type ChatState,
-} from '../src/components/run-timeline/chat-feed.ts'
+} from '../tools/run-viewer/ui/run-timeline/chat-feed.ts'
 import {
   argumentsPreview,
   chatBlocks,
@@ -30,7 +30,7 @@ import {
   timeAxis,
   timelineRows,
   turnUsage,
-} from '../src/components/run-timeline/model.ts'
+} from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   runTimelineResponse,
   type RunTimelineQuery,

@@ -1,9 +1,9 @@
 /** A system line of a sub-agent's chat: how it was started, its workspace, and why it stopped. */
 import type { MouseEvent, ReactNode } from 'react'
-import type { AgentLifeStep, ChatStep } from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { cn } from '../run/tw.ts'
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
+import type { AgentLifeStep, ChatStep } from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { cn } from '../../../../src/components/run/tw.ts'
+import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../../../src/components/ui/disclosure.tsx'
 import { deathOf, leadsText, posterText, receiptsText, RESTARTS, startText } from './agent-life.ts'
 import { atomStatus, stepTimeTexts } from './model.ts'
 import { StatusLabel } from './timeline-table.tsx'

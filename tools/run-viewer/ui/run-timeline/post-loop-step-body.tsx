@@ -1,9 +1,9 @@
 /** What one atomic step of the post-loop review shows below its times. */
 import { Fragment } from 'react'
 import type { ReactNode } from 'react'
-import type { TimelineStepPage } from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { fmtN, plural } from '../run/format.ts'
+import type { TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { Block, Facts, NOTE, PRE, Table } from './detail-parts.tsx'
 
 type PostLoopPage = Extract<TimelineStepPage, { phase: 'post_loop_review' }>

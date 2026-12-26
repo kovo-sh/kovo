@@ -1,6 +1,6 @@
 /** A run's working files, with the ones that were not copied shown in their place. */
-import { Notice } from '../../../src/components/run-timeline/page-frame.tsx'
-import { NOTE, PRE } from '../../../src/components/run-timeline/detail-parts.tsx'
+import { Notice } from './run-timeline/page-frame.tsx'
+import { NOTE, PRE } from './run-timeline/detail-parts.tsx'
 import { fmtN, plural } from '../../../src/components/run/format.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
 import type { FileContent, RunFiles } from '../shared.ts'

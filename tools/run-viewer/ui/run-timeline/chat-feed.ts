@@ -1,6 +1,6 @@
 /** Loads one agent's chat in pieces: always one unbroken range of turns, saying how many lie on either side of it. */
-import type { AgentChat } from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
+import type { AgentChat } from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
 
 /** Turns fetched at a time. Not a limit: every other turn is one request away, and the chat says how many there are. */
 const PAGE = 20
