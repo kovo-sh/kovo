@@ -16,6 +16,7 @@ import {
   KIS_SECRET_SCAN_OVERLAP_BYTES,
   KIS_SECRET_SCAN_WINDOW_BYTES,
 } from '../src/server/run-safety-budgets.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
 import {
@@ -46,7 +47,11 @@ import {
 } from '../src/server/verify/replay/kis-wire-fidelity.ts'
 import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
 import { zipOf } from './fixtures/archive-fixtures.ts'
-import { type QueryDiffExchange, sixArmRound } from './helpers/query-diff-canaries.ts'
+import {
+  decidingRound,
+  type QueryDiffExchange,
+  sixArmRound,
+} from './helpers/query-diff-canaries.ts'
 
 const ORIGIN = 'http://127.0.0.1:4000'
 const FP = /^kis-fp-(?:[0-9a-f]{16}|[g-v]{16})$/
@@ -240,7 +245,46 @@ describe('credential fields of text bodies', () => {
     }
   })
 
+  /** Live and sanitized-replay verdicts of a round whose true and false arms differ in the `api_key` served alone. */
+  const keyedRound = (onTrue: string, onFalse: string) => {
+    const read = (exchangeId: string, seq: number, id: string, api_key: string) => ({
+      ...{ exchangeId, seq, origin: ORIGIN, method: 'GET', status: 200 },
+      pathAndQuery: `/keys?${new URLSearchParams({ id })}`,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: JSON.stringify({ api_key }),
+    })
+    const pair = (n: number, [t, f]: readonly [number, number], a: string, b: string) => ({
+      trueStep: read(`t${n}`, t, `1' AND '${a} ${b}'='${a} ${b}`, onTrue),
+      falseStep: read(`f${n}`, f, `1' AND '${a} ${b}'='${b} ${a}`, onFalse),
+    })
+    const canary = (value: string) => ({ kind: 'host_minted', value, entropyBits: 64 }) as const
+    const round = decidingRound(
+      sixArmRound({
+        vulnClass: 'sqli_boolean',
+        baseline: read('base', 1, '1', onTrue),
+        pair1: pair(1, [2, 3], 'qk7vwa', 'zt4mpe'),
+        pair2: pair(2, [5, 4], 'hx9rdu', 'bn3cyo'),
+        roundCanaries: { round_1: canary('qk7vwa zt4mpe'), round_2: canary('hx9rdu bn3cyo') },
+      }),
+    )
+    const live = settleQueryDifferentialRound(round)
+    const replay = evaluateSnapshot(
+      sanitizeKernelInputSnapshot(captureQueryDifferentialSnapshot(round, live, {})),
+    )
+    assert.ok(replay)
+    return { live, replay }
+  }
+
+  it('TP twin: a round that differs in a served key alone confirms live and on sanitized replay', () => {
+    const { live, replay } = keyedRound('Alpha-value-01', 'Bravo-value-02')
+    assert.equal(live.confirmed, true, live.reason)
+    assert.equal(replay.confirmed, true, replay.reason)
+  })
+
   it('clean twin: one shared default key stays one constant value', () => {
+    const { live, replay } = keyedRound('Shared-default-9', 'Shared-default-9')
+    assert.deepEqual([live.confirmed, replay.confirmed], [false, false])
+    assert.equal(replay.rejectedBy, 'false_arm_not_differs')
     const s = bodies('{"api_key":"Shared-default-9"}', '{"api_key":"Shared-default-9"}')
     for (const [a, b] of readings(s, 'api_key')) assert.equal(a, b)
   })
