@@ -34,6 +34,8 @@ export interface SessionHeaderCandidates {
   readonly headers: ReadonlyMap<string, string>
   /** URLs of the signed-in `GET`s that carried a candidate and were answered `2xx`, in page order. */
   readonly witnesses: readonly string[]
+  /** Whether the sign-in's own answer issued one of them; else only later answers did, as they do a workspace id. */
+  readonly issuedBySignIn: boolean
 }
 
 const headerKey = (name: string, value: string): string => `${name.toLowerCase()}\0${value}`
@@ -138,6 +140,7 @@ export function issuedSessionHeaders(input: {
 }): Map<string, SessionHeaderCandidates> {
   const typed = new Set(input.typed.filter(value => value.length > 0))
   const issued = new Set<string>()
+  const signInIssued = new Set<string>()
   /** Header lines the page sent signed out, or before any answer gave their value: its own, whoever repeats them. */
   const pageOwn = new Set<string>()
   const byOrigin = new Map<string, SessionHeaderCandidates>()
@@ -155,6 +158,9 @@ export function issuedSessionHeaders(input: {
         byOrigin.set(origin, {
           headers: new Map([...(seen?.headers ?? []), ...headers]),
           witnesses: [...(seen?.witnesses ?? []), ...(isWitness ? [exchange.url] : [])],
+          issuedBySignIn:
+            seen?.issuedBySignIn === true ||
+            sessionHeadersOf(exchange, signInIssued, pageOwn, typed).length > 0,
         })
       }
     }
@@ -163,8 +169,10 @@ export function issuedSessionHeaders(input: {
       if (!carriedForms(value).some(form => issued.has(form))) pageOwn.add(headerKey(name, value))
     }
     signInSent ||= isSignIn
-    if (signInSent && (exchange.status ?? 0) < 400 && input.issuesSessions(origin))
+    if (signInSent && (exchange.status ?? 0) < 400 && input.issuesSessions(origin)) {
       recordIssued(issued, exchange)
+      if (isSignIn) recordIssued(signInIssued, exchange)
+    }
   }
   return byOrigin
 }
