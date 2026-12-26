@@ -8,6 +8,7 @@
  * Clean twin (0 FP): the same page carrying the token principal_a replays at byte ~65,000 (far past the old 8 KiB mark)
  * still vetoes, so full-body sealing makes the veto sharper, never looser.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -57,12 +58,12 @@ function visit(body: string, declaredBytes: number): BrokerExchangeResult {
     pathAndQuery: '/',
     personaHandle: 'principal_b',
     status: 200,
-    reqHeaders: { accept: 'text/html' },
+    reqHeaders: brokerHeaderFields({ accept: 'text/html' }),
     reqBody: null,
-    respHeaders: {
+    respHeaders: brokerHeaderFields({
       'content-type': 'text/html; charset=utf-8',
       'content-length': String(declaredBytes),
-    },
+    }),
     body,
     bodyPreview: body.slice(0, bodyPreviewLimit),
     bodyTruncated: false,

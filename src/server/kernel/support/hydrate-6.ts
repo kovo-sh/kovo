@@ -1,5 +1,8 @@
 import { isHttp2xx as is2xx, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
+import type { SessionCustodyCarrier } from '../../core/ports/session-custody-port.ts'
 import { sameEntryOperation } from './observed-operation.ts'
+import { creditsCleanAblation } from './hydrated-entry-primitives.ts'
+import type { CustodyOf } from './session-custody.ts'
 import { shannonEntropy } from './signed-url-parse.ts'
 import { hostBefore, sealHost, type HostPoint } from './transcript-host-view.ts'
 import { stepMutatesState, stepReadsState } from '../../oracle-invariants.ts'
@@ -111,9 +114,8 @@ export interface DagRcpt<H extends DagHop = DagHop, E extends DagEdge = DagEdge>
     [k: string]: unknown
   }
 }
-export interface DagEntry extends HEntry {
+export interface DagEntry extends HEntry, SessionCustodyCarrier {
   origin?: string
-  cleanSession?: boolean
   replayAttempt?: 'mode_a' | 'ablation_control' | 'primary'
 }
 interface DagOob extends HydratableOobEvent {
@@ -135,6 +137,8 @@ export interface DagHelpers<T> {
   sameCredIdentity: (a: T, b: T, capIdx: CapOriginIndex) => boolean
   probeActorOf: (e: T, capIdx: CapOriginIndex) => string | null
   isLoginCap: (cap: string, capIdx: CapOriginIndex) => boolean
+  /** L9-05 K1: verified session custody of an exchange. */
+  custodyOf: CustodyOf
 }
 export const dagCanReach = (
   outAdj: ReadonlyMap<string, readonly string[]>,
@@ -392,6 +396,7 @@ export function inferFixedPointStateTransitions<
             probeActorOf: e => hp.probeActorOf(e, capIdx),
             isLoginCap: c => hp.isLoginCap(c, capIdx),
             canonicalNonAuthQuery,
+            custodyOf: hp.custodyOf,
           })
           if (el && addEdge(el.entityId, el.ablationExchangeId)) {
             changed = true
@@ -410,7 +415,7 @@ export function inferFixedPointStateTransitions<
           if (
             pairExIds.has(ab.exchangeId) ||
             (!preIds.has(ab.exchangeId) && hopExs.has(ab.exchangeId)) ||
-            ab.cleanSession !== true ||
+            !creditsCleanAblation(ab, pair.t, hp.custodyOf) ||
             (ab.step.arm !== 'control' && ab.replayAttempt !== 'ablation_control') ||
             typeof ab.step.status !== 'number' ||
             !DAG_AB_DENY.has(ab.step.status) ||

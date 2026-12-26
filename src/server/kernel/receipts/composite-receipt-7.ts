@@ -9,6 +9,7 @@ import {
   partitionNonCausalControlHops,
 } from '../../v8-oracle-hydrate.ts'
 import type { DagRcpt } from '../support/hydrate-6.ts'
+import type { CustodyOf } from '../support/session-custody.ts'
 import {
   type HostSignedTranscript,
   type CompositeVerifyOptions,
@@ -101,7 +102,27 @@ export function verifyCompositeReceipt(
       `Schema validation failed: ${issues}${rawTerm ? ` (terminalRoute=${rawTerm})` : ''}`,
     )
   }
-  const factLog = options.factLog ?? HostFactLog.fromTranscript(hostTranscript)
+  // A keyed direct caller verifies every source entry: a forged signature, cited or not, is a structured rejection.
+  let factLog: HostFactLog
+  try {
+    factLog =
+      options.factLog ??
+      HostFactLog.fromTranscript(
+        hostTranscript,
+        options.signingKey ? { attestationKey: options.signingKey } : undefined,
+      )
+  } catch (err) {
+    // A cited forgery keeps the citation check's reason, which names where the receipt cites it.
+    const cited = verifyCitations(
+      parsed.data,
+      [],
+      indexTranscript(hostTranscript),
+      options.signingKey,
+    )
+    const why = err instanceof Error ? err.message : String(err)
+    return failFor(parsed.data, 'transcript_integrity', cited ?? why)
+  }
+  const custodyOf: CustodyOf = id => factLog.sessionCustodyOf(id)
   // The parsed hops satisfy DagHop at runtime; zod's `?: T | undefined` only differs under exactOptionalPropertyTypes.
   const { causalReceipt, excludedControlHopIds, explicitEdgeCount } = partitionNonCausalControlHops(
     parsed.data as typeof parsed.data & DagRcpt,
@@ -117,6 +138,7 @@ export function verifyCompositeReceipt(
       sameCredIdentity,
       probeActorOf,
       isLoginCap,
+      custodyOf,
     },
   )
   const totalInferredCount = extraInferredEdges.length
@@ -163,6 +185,7 @@ export function verifyCompositeReceipt(
         capIdx,
         receipt,
         alias,
+        custodyOf,
         options.signingKey,
       )
       verifiedEdges.push(res)
@@ -190,6 +213,7 @@ export function verifyCompositeReceipt(
     capIdx,
     alias,
     verifiedEdges,
+    custodyOf,
   )
   const provRes = verifyAttackerProvenance(rc)
   if (!provRes.ok)

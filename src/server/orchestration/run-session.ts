@@ -97,6 +97,7 @@ import {
   renderPreflightRefusal,
   type PreflightTargetHealth,
 } from './preflight-target-health.ts'
+import { recordRunForkLaunches } from './run-fork-launch-log.ts'
 import {
   disposeRunForksThenDrain,
   labForkDbSnapshots,
@@ -622,6 +623,7 @@ export async function runRunSession<R>(
 ): Promise<R> {
   let session: RunSession | null = null
   let forkPrewarm: ReturnType<typeof startRunForkPrewarm> | null = null
+  let stopLaunchLog: (() => void) | null = null
   let releaseLabExt: ReleaseRunLabExt | null = null
   try {
     releaseLabExt = await borrowRunLabExt(graph, run)
@@ -637,6 +639,9 @@ export async function runRunSession<R>(
       execFor: signal => createLabDbExecutor(runtimeConfigEnv(), signal),
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
+    stopLaunchLog = recordRunForkLaunches(run.id, (kind, message, detail) =>
+      graph.storage.event(run.id, kind, message, detail),
+    )
     // Post-seed t=0: S_0 freeze + one hot standby fork in the background (released on close).
     forkPrewarm = startRunForkPrewarm({
       runId: run.id,
@@ -653,6 +658,7 @@ export async function runRunSession<R>(
       if (session) await session.dispose()
       else await graph.scope.drainAndDispose()
     } finally {
+      stopLaunchLog?.() // the session's teardown ended every launch
       // After the session: its close still reads the records (the sensor envelope, late proofs).
       await releaseLabExt?.()
     }

@@ -9,7 +9,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { JarCookieEntry, SessionJar, StoredCsrfToken } from './broker-jar.ts'
-import type { BrokerMultipartPart } from './broker-types.ts'
+import type { BrokerMultipartPart, StagedOutboundHeaders } from './broker-types.ts'
 import type { CsrfWireCarrier, CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import { mirrorOutgoingCsrfCookie, stampWireCsrfBinding } from './broker-csrf-wire-stamp.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
@@ -276,7 +276,7 @@ export interface CsrfCarrierHop {
   /** Caller-supplied request headers: a proof script's deliberate CSRF header value always wins. */
   readonly callerHeaders: HeaderBag
   /** Outbound wire headers, mutated in place (CSRF header, re-encoded multipart `content-type`). */
-  readonly outboundHeaders: Record<string, string>
+  readonly outboundHeaders: StagedOutboundHeaders
   /** Header names the persona vault wrote onto `outboundHeaders` (static seed/login snapshots). */
   readonly vaultHeaderNames: readonly string[]
   readonly vaultCookies: ReadonlyMap<string, string>

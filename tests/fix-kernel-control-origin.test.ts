@@ -50,6 +50,7 @@ import {
 } from '../src/server/v8-oracle-families.ts'
 import { canonicalNonAuthQuery, collectHostKnownTenants, extractHostTargetMarkers, hasAuthorityInTenant, readableHostMarkers, resolveHostTargetTenant, toOracleRecord, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import { extractEntryTenantMarkers } from '../src/server/composite-terminal.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const EDGE = 'https://edge.example.test'
 const IDP = 'https://idp.example.test'
@@ -227,6 +228,7 @@ test('@kernel D2=B host-hydrated records carry the exchange origin and the pre-m
     return findPreMutationDeniedControl({
       citedTwoXx: cited, mutationEx: mut, toEx: to, entityId: 'rec-1', entriesById: new Map([ctl, mut, cited, to].map(e => [e.exchangeId, e])), excludedIds: new Set(), toUsesNewCap: false,
       normRouteFam: p => (p ?? '').split('?')[0]!, sameCredIdentity: () => true, isLoginCap: () => false, canonicalNonAuthQuery,
+      custodyOf: LEGACY_UNSTAMPED,
     })?.exchangeId ?? null
   }
   assert.equal(pick(`${EDGE}:443`), 'ctl')

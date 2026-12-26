@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { type BootIdentity, ownerAlive } from './lib/boot-safe-lock.mts'
+import { resolveCodexBin } from './lib/pool-capabilities.mts'
 import { loadPoolConfig } from './lib/pool-registry.mts'
 import { shellQuote, sshConnectArgs } from './lib/pool-remote-run.mts'
 import {
@@ -45,11 +46,6 @@ import {
 } from './lib/worker-inbox.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
-// dispatch-codex.mjs ships no typings (tsconfig has no allowJs): the one codex-binary resolver, through a typed import.
-type CodexLib = { resolveCodexBin(env: Env): string }
-const codexLib = (await import(
-  new URL('./lib/dispatch-codex.mjs', import.meta.url).href
-)) as CodexLib
 
 export const STEER_UNDELIVERED_EXIT = 3
 const USAGE_EXIT = 2
@@ -249,7 +245,7 @@ export function deliverSteer(
         }
       const local = t.node === null || t.node === 'local'
       if (t.backend === 'codex' && local) {
-        const bin = codexLib.resolveCodexBin(ports.env)
+        const bin = resolveCodexBin(ports.env)
         const args = ['queue', '--thread', t.sessionId, '--message', record.text]
         const r = ports.spawnSync(bin, args, {
           encoding: 'utf8',

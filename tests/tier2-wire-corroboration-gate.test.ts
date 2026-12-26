@@ -61,7 +61,10 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { bodylessExchange } from './helpers/run-wire-summaries.ts'
-import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  sealedAuthorityTaintOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedWitness } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
@@ -164,12 +167,21 @@ test('(1) every registered mid-run pollution code abstains intervening_state_pol
     'prior_run_grant_veto',
     'grant_window_write',
     'mixed_op_race_intervening_mutation',
+    'canonical_unlisted_hop',
   ]
   for (const code of codes) assert.equal(kindOf(pollutedRead(code)), POLLUTED, code)
   // A causal capsule names its grant veto only inside the kernel's verdict text.
   const reason =
     'causal causal_premise_unmet (premise:causal_intervening_grant:prober_identity_in_window_write)'
   assert.equal(kindOf(pollutedRead('causal_premise_unmet', reason)), POLLUTED)
+})
+
+test('(1) TP twin: an AuthZ round refused on its shape stays live; an unnamed hop taints its own round only', () => {
+  for (const code of ['probe_not_g_template_address_swap', 'address_atom_not_born_in_round'])
+    assert.equal(kindOf(pollutedRead(code)), 'live_effect', code)
+  for (const code of ['in_fork_intervening_mutation', 'canonical_unlisted_hop'])
+    assert.equal(sealedAuthorityTaintOf(pollutedRead(code)), null, code)
+  assert.equal(sealedAuthorityTaintOf(pollutedRead('intervening_grant'))?.kind, 'run_wide')
 })
 
 test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid reply', () => {

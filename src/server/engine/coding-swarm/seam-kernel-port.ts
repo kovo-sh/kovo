@@ -278,7 +278,9 @@ export function createSeamKernelPort(
     inFlight.add(round)
     return round.finally(() => inFlight.delete(round))
   }
-  const forkBoots = new ForkBootMeter(st.seam.hostRuntime)
+  const forkBoots = new ForkBootMeter(st.seam.hostRuntime, checkout =>
+    recordSeamEvent(st, 'fork_checkout.settled', 'Fork checkout settled.', { ...checkout }),
+  )
   const proveHost = createCodingProveHost({
     runId: st.runId,
     runtime: rounds.runtime,

@@ -11,6 +11,7 @@ import {
   inferSupplementalHostCausalEdges,
   type HydratableEntry,
 } from '../src/server/v8-oracle-hydrate.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const ORIGIN = 'https://api.example.test'
 const CAP = 'cap:hop_1:span_cap'
@@ -48,6 +49,7 @@ const helpers = {
   sameCredIdentity: () => true,
   probeActorOf: (e: HydratableEntry) => e.step.actor?.handle ?? null,
   isLoginCap: () => false,
+  custodyOf: LEGACY_UNSTAMPED,
 }
 
 const infer = (emitter: HydratableEntry, consumer: HydratableEntry) =>

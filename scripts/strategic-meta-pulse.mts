@@ -40,6 +40,7 @@ import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { readDagRuns } from './lib/dag-run-dir-reap.mts'
 import { dagRunsDir } from './lib/kovo-dispatch-dag-inbox.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { parseConflictMessage } from './lib/merge-conflict-message.mts'
 import { queuePath } from './lib/merge-train-queue.mjs'
 import './lib/script-beacon.mts' // [stale-watch]
 
@@ -168,12 +169,10 @@ const topList = (items: readonly string[]): string =>
     ? `${items.slice(0, RENDER_TOP).join(', ')} (+${items.length - RENDER_TOP} more)` // kovo-cap: render:digest
     : items.join(', ')
 
-/** Repo paths a conflict reason names (`conflicts with main <sha>: a.ts, b.ts` / `... in plans/X.md`). */
-export function conflictFiles(reason: string): string[] {
-  const at = reason.indexOf('conflicts with')
-  if (at < 0) return []
-  const tail = reason.slice(at + 'conflicts with'.length)
-  return [...new Set(tail.match(/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@*-]+)+/g) ?? [])]
+/** Repo paths a train conflict reason names (merge-conflict-message.mts, the producers' own module). */
+function conflictFiles(reason: string): readonly string[] {
+  const m = parseConflictMessage(reason)
+  return m.kind === 'named' ? m.files : []
 }
 
 const isConflict = (e: QueueEntryFacts): boolean =>

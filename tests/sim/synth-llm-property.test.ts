@@ -268,7 +268,7 @@ function shellView(calls: ReadonlyArray<{ callId: string; args: unknown; output:
 }
 
 const REFUSED_OUTCOME = {
-  ok: false,
+  ok: false as const,
   exitCode: 1 as const,
   consoleLines: [],
   notes: [],
@@ -327,7 +327,7 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
   )
 
   const exploreOut = {
-    ok: true,
+    ok: true as const,
     exitCode: 0 as const,
     consoleLines: [],
     notes: [],

@@ -8,6 +8,7 @@
  * output (the declared tenant is exempt), and pmr-1d0c1f3fdf0b: a name/shape filter left a short operator credential
  * under a non-auth-named header (`X-Partner-Pin: 4821`) unregistered and in plaintext.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -42,7 +43,7 @@ function persona(
     headerName: authKind === 'cookie' ? 'Cookie' : null,
     secret,
     canaryMarkers: [],
-    extraHeaders: extra,
+    extraHeaders: custodyHeaderMap(extra),
     tenantRef,
   }
 }

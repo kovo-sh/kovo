@@ -4,6 +4,7 @@
  *   TP     a GraphQL explore read keeps its body to the review gate; a multi-op denial binds; an in-band refusal flips.
  *   CLEAN  a prior grant demotes the read; other calls, objects and `errors[]` answers fabricate no denial or flip.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import type { PublicPersona } from '../src/domain/persona.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -118,8 +119,8 @@ async function recordedRun(t: TestContext, hits: readonly Hit[]) {
         pathAndQuery: h.path,
         personaHandle: h.who,
         status: h.status,
-        reqHeaders: JSON_TYPE,
-        respHeaders: JSON_TYPE,
+        reqHeaders: brokerHeaderFields(JSON_TYPE),
+        respHeaders: brokerHeaderFields(JSON_TYPE),
         mediaType: 'application/json',
         body: h.response,
         reqBody:

@@ -10,8 +10,8 @@
  * `codexEligibleNodes`: the node holds its own hardware-key-attested Codex sign-in, which never leaves it
  * (pool-sync-creds refuses `~/.codex/**`). dispatch-codex `placeCodexJob` routes a codex job to the local node when it
  * is attested, else over SSH to an attested remote node, and fails closed (`CODEX_AUTH_MISSING`) when none is. The
- * local `hasCodex` probe is the CLI presence check, detected the way dispatch-codex `resolveCodexBin` resolves the
- * binary it spawns (`$KOVO_DISPATCH_CODEX_BIN`, the mise command wrapper, the mise shim, or `codex` on PATH).
+ * local `hasCodex` probe is the CLI presence check, detected the way `resolveCodexBin` resolves the binary
+ * dispatch-codex and kovo-steer spawn (`$KOVO_DISPATCH_CODEX_BIN`, the mise command wrapper, the mise shim, or `codex` on PATH).
  * `kvm` needs `/dev/kvm` readable AND writable by the probing user AND `qemu-system-x86_64` on PATH (a root-only
  * device node or a host without qemu cannot run a VM gauntlet): `localKvmAvailable` / REMOTE_KVM_PROBE_SH.
  *
@@ -20,15 +20,15 @@
  *
  * Zero dependencies.
  */
-import { accessSync, constants as fsConstants } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
 export const CODEX_CAPABILITY = 'codex'
-export const CODEX_BIN_ENV = 'KOVO_DISPATCH_CODEX_BIN'
+const CODEX_BIN_ENV = 'KOVO_DISPATCH_CODEX_BIN'
 const CLAUDE_BIN_ENV = 'KOVO_DISPATCH_CLAUDE_BIN'
-export const CODEX_MISE_WRAPPER_REL = '.local/share/mise/command-wrappers/bin/codex'
-export const CODEX_MISE_SHIM_REL = '.local/share/mise/shims/codex'
+const CODEX_MISE_WRAPPER_REL = '.local/share/mise/command-wrappers/bin/codex'
+const CODEX_MISE_SHIM_REL = '.local/share/mise/shims/codex'
 
 /** Capability name -> the probed node-state flag that advertises it (CAPS column order). */
 const NODE_CAPABILITY_FLAGS = Object.freeze({
@@ -142,7 +142,21 @@ export function codexEligibleNodes<T extends CodexAttestable>(nodes: readonly T[
   return nodes.filter(isCodexAttested)
 }
 
-/** Local `hasCodex`: the same candidates dispatch-codex `resolveCodexBin` spawns. */
+/**
+ * codex binary to spawn: `$KOVO_DISPATCH_CODEX_BIN`, else the mise command wrapper, else the mise shim, else `codex`
+ * on PATH (the candidates `localCodexAvailable` probes). Here, not in dispatch-codex.mjs, so a caller that only needs
+ * the name (kovo-steer) never loads the dispatcher.
+ */
+export function resolveCodexBin(env: Readonly<Record<string, string | undefined>>): string {
+  const fromEnv = env[CODEX_BIN_ENV]?.trim()
+  if (fromEnv) return fromEnv
+  const found = [CODEX_MISE_WRAPPER_REL, CODEX_MISE_SHIM_REL]
+    .map(rel => join(homedir(), rel))
+    .find(p => existsSync(p))
+  return found ?? 'codex'
+}
+
+/** Local `hasCodex`: the same candidates `resolveCodexBin` spawns. */
 export function localCodexAvailable(
   env: NodeJS.ProcessEnv = process.env,
   { home = homedir(), exec = canExec }: { home?: string; exec?: (path: string) => boolean } = {},

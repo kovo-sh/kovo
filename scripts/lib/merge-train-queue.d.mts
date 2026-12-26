@@ -3,6 +3,7 @@ import type { TicketLanding } from './merge-batch-ticket-landing.mts'
 import type { MainRedFact } from './merge-batch-main-red.mts'
 import type { OperatorHold } from './merge-train-operator.mts'
 import type { ClaimRole, TicketPriority } from './merge-train-priority.mts'
+import type { RequeueRow } from './merge-train-first-enqueue.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { CoalesceOpts, CoalesceResult } from './merge-train-coalesce.mts'
 import type { DeclaredNodeTicket } from './merge-train-remerge-facts.mts'
@@ -61,6 +62,10 @@ export interface MergeTrainTicket {
   /** The claimant pid and claim time of an `in_flight` ticket (null once settled). */
   readonly claimedBy?: number | null
   readonly claimedAt?: string | null
+  /** The latest settlement's note, and the latest rejecting verdict kept across later settlements. */
+  readonly reason?: string | null
+  readonly failure?: { readonly status: string; readonly summary?: string | null } | null
+  readonly requeues?: readonly RequeueRow[]
 }
 export declare function queuePath(env?: Record<string, string | undefined>): string
 /** Exclusive `flock` on `lockPath` (released on `release()` / process death); null while another holder has it. */

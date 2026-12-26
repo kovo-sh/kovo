@@ -150,6 +150,24 @@ describe('prove sandbox binary / multipart globals', () => {
     assert.equal(blob.bodyBase64, Buffer.from('hi').toString('base64'))
   })
 
+  it('a script-set content type (any case) wins over the Blob type; an untyped Blob adds none', async () => {
+    const sent: Sent[] = []
+    await hostWith(sent).runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const hi = new Uint8Array([104, 105])
+        await kovo.http('alice', 'PUT /blob', { body: new Blob([hi], { type: 'text/plain' }), headers: { 'Content-Type': 'image/png' } })
+        await kovo.http('alice', 'PUT /blob', { body: new Blob([hi]) })
+      `,
+    })
+    assert.equal(sent.length, 2)
+    const [set, untyped] = sent as [Sent, Sent]
+    assert.equal(headerOf(set, 'content-type'), 'image/png')
+    assert.ok(!Object.values(set.headers ?? {}).includes('text/plain'))
+    assert.equal(untyped.bodyBase64, Buffer.from('hi').toString('base64'))
+    assert.notEqual(headerOf(untyped, 'content-type'), 'text/plain')
+  })
+
   it('non-UTF-8 File bytes ride as structured multipart parts', async () => {
     const sent: Sent[] = []
     await hostWith(sent).runProofScript({

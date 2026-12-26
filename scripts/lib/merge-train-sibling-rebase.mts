@@ -37,6 +37,11 @@
  */
 import { partitionKernelMembers } from './merge-batch-kernel-isolation.mts'
 import { identityEnv } from './merge-batch-landing.mts'
+import {
+  mainConflictMessage,
+  SIBLING_REBASE_TAG,
+  unresolvedConflictMessage,
+} from './merge-conflict-message.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { type FaultOutcome, faultOutcome } from './merge-infra-verdict.mts'
 import { carryFirstEnqueue } from './merge-train-first-enqueue.mts'
@@ -144,7 +149,7 @@ function composeOnMain(
   if (!/^[0-9a-f]{40,64}$/.test(tree))
     return { kind: 'kept', reason: `merge-tree printed no tree: ${mt.stderr.trim() || 'exit 1'}` }
   const files = [...new Set(rest.filter(Boolean))]
-  const conflict = `conflicts with main ${short(mainSha)}: ${files.join(' ')}`
+  const conflict = mainConflictMessage(short(mainSha), files)
   if (!isGeneratedJsonOnlyConflict(files)) return { kind: 'failed', reason: conflict }
   if (holder) return { kind: 'kept', reason: held }
   if (isKernelBranch(repo, mainSha, claim.sha))
@@ -163,13 +168,13 @@ function composeOnMain(
     case 'violation':
       return {
         kind: 'failed',
-        reason: `${conflict} (generated-JSON resolution failed: ${r.reason})`,
+        reason: unresolvedConflictMessage(conflict, 'failed', r.reason),
       }
     case 'infra_fault':
       return {
         kind: 'infra_fault',
         outcome: o,
-        reason: `${conflict} (generated-JSON resolution named no verdict: ${r.reason})`,
+        reason: unresolvedConflictMessage(conflict, 'named no verdict', r.reason),
       }
     default: {
       const never: never = o
@@ -339,7 +344,7 @@ export function rebaseConflictSiblings(
     const to = r.kind === 'rebased' ? ` to=${r.to}` : ''
     const why = r.kind === 'rebased' ? r.how : r.reason
     opts.log(
-      `TRAIN_SIBLING_REBASE branch=${c.branch} outcome=${r.kind} from=${c.sha}${to} reason=${why}`,
+      `${SIBLING_REBASE_TAG} branch=${c.branch} outcome=${r.kind} from=${c.sha}${to} reason=${why}`,
     )
   }
   const settled = settle(rewritten.size ? results.map(x => rewritten.get(x.branch) ?? x) : results)

@@ -26,6 +26,15 @@ export type SessionCustody =
     }
   | { readonly kind: 'unattested'; readonly reason: SessionCustodyGap }
 
+/**
+ * L9-05 K1: the session fields every custody-reading entry carries. Both are claims: `cleanSession: false` is the host
+ * taint, and clean credit is read only through `kernel/support/session-custody.ts` over the verified fact log.
+ */
+export interface SessionCustodyCarrier {
+  cleanSession?: boolean
+  sessionCustody?: Readonly<SessionCustody>
+}
+
 /** One framing header line the hop sent: its lower-cased name and the run-scoped HMAC of its value. */
 export interface WireFramingLine {
   readonly name: string

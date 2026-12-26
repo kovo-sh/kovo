@@ -80,19 +80,17 @@ export interface ComputeWorkerTaskRequest {
   payload: unknown
 }
 
-export interface ComputeWorkerTaskResponse {
-  id: string
-  ok: boolean
-  result?: unknown
-  error?: {
-    name: string
-    message: string
-    lineNumber?: number
-    code?: string
-  }
+export interface ComputeWorkerTaskError {
+  name: string
+  message: string
+  lineNumber?: number
+  code?: string
 }
 
-export type ComputeWorkerTaskError = NonNullable<ComputeWorkerTaskResponse['error']>
+/** One worker answer: `ok` decides whether it carries the task's result or its serialized error. */
+export type ComputeWorkerTaskResponse =
+  | { id: string; ok: true; result: unknown }
+  | { id: string; ok: false; error: ComputeWorkerTaskError }
 
 /** Default worker-side error serializer (name + message only; never stacks). */
 export function serializeComputeWorkerError(err: unknown): ComputeWorkerTaskError {

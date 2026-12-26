@@ -7,6 +7,9 @@
  * other entries are kept. The write is atomic (same-directory temp file + rename) and keeps the seed
  * schema `{ version: 1, files }` at 100ms granularity. Timings only steer scheduling, never pass/fail.
  *
+ * No branch edits the seed by hand: ci-heal-timings-refresh.mts runs the same merge (`refreshStaleSeedText`) over
+ * GitHub's own shard logs once the seed on main is stale and a Verify run is green, and lands it through the merge train.
+ *
  * `run-fast-tests.sh --update-timings-seed` reuses `mergeTimingsSeed` + `writeTimingsSeedAtomic`.
  *
  * Incremental backfill (`--backfill --log <path>...`): seeds only test files the seed does not yet hold, from
@@ -270,6 +273,32 @@ export function refreshTimingsSeed(opts: {
   const r = mergeTimingsSeed(existing, fresh, f => existsSync(join(opts.repoRoot, f)))
   writeTimingsSeedAtomic(opts.seedPath, r.files)
   return { logs: harvested.logs, measured: r.measured, kept: r.kept, pruned: r.pruned }
+}
+
+/**
+ * The refreshed bytes of a stale seed `text` over a tree's test files, from the fast-test logs `readLogs` returns (read
+ * only when the seed is stale; `null`: leave it for now). Null when the seed is fresh. Throws when a log is not from a
+ * passing run, or when the logs do not cover the tree well enough to make the seed fresh.
+ */
+export function refreshStaleSeedText(
+  text: string,
+  treeFiles: readonly string[],
+  readLogs: () => readonly string[] | null,
+): { readonly text: string; readonly summary: string } | null {
+  const existing = parseTimingsSeed(text, TIMINGS_SEED_REL)
+  const tree = new Set(treeFiles)
+  const tests = treeFiles.filter(f => f.endsWith('.test.ts'))
+  const inTree = (f: string) => tree.has(f)
+  const before = seedDrift(existing, tests, inTree)
+  if (!before.stale) return null
+  const logs = readLogs()
+  if (logs === null) return null
+  if (!logs.every(isPassingGateLog)) throw new Error('a fast-test log is not from a passing run')
+  const r = mergeTimingsSeed(existing, medianTimings(logs.map(harvestGateFileMs)), inTree)
+  const after = seedDrift(new Map(Object.entries(r.files)), tests, inTree)
+  if (after.stale) throw new Error(`the logs leave the seed stale: ${driftLine(after)}`)
+  const counts = `${r.measured} measured, ${r.kept} kept, ${r.pruned} pruned`
+  return { text: formatTimingsSeed(r.files), summary: `${counts}; was ${driftLine(before)}` }
 }
 
 function assertNever(x: never): never {

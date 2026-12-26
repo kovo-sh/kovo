@@ -216,7 +216,9 @@ export const NON_KERNEL_INFRA_BOUNDARY_FILES: ReadonlySet<string> = new Set([
  * `Kernel-move:` into it must not demote the moved declarations out of the R3-05 lane.
  */
 export const KERNEL_MEMBER_DIRS: readonly string[] = Object.freeze(
-  ['ir', 'evidence-view', 'fact-graph', 'support', 'invariants', 'oracles', 'receipts', 'causal'].map(d => `src/server/kernel/${d}/`),
+  ['authz', 'ir', 'evidence-view', 'fact-graph', 'support', 'invariants', 'oracles', 'receipts', 'causal'].map(
+    d => `src/server/kernel/${d}/`,
+  ),
 )
 
 const TEST_FILE_RE = /(?:\.test|\.spec)\.[^./\\]+$/i

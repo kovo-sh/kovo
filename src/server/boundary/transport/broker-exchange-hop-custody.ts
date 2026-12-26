@@ -27,6 +27,7 @@ import {
   type PublicObservation,
   type RawHttpResponse,
   type RouteScope,
+  type StagedOutboundHeaders,
   type WireCredentialProvenance,
 } from './broker-types.ts'
 import { addVaultSecretDigests } from './broker-ephemeral-tokens.ts'
@@ -83,7 +84,7 @@ export interface ExchangeHopState {
   jar: SessionJar | undefined
   includePersona: boolean
   addresses: PublicAddress[]
-  outboundHeaders: Record<string, string>
+  outboundHeaders: StagedOutboundHeaders
   vaultCookies: Map<string, string>
   /**
    * The persona companion headers the broker itself injected on the current hop (`missingCompanionHeaders`; lowercased
@@ -417,7 +418,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
                     hmac,
                   }),
             nonCookieContextHeaderDigest: computeNonCookieContextHeaderDigest({
-              headers: s.outboundHeaders,
+              headers: Object.entries(s.outboundHeaders),
               requestOrigin: s.url.origin,
               browserOriginated: req.browserInitiator !== undefined,
               injectedCsrfHeaderName,

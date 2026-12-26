@@ -20,6 +20,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4101'
 
@@ -79,10 +80,10 @@ async function recordWsConversation(log: HostFactLog, ex: RecordedProveExchange)
       pathAndQuery: sent.pathAndQuery,
       personaHandle: null,
       originHeader: ORIGIN,
-      requestHeaders: { origin: ORIGIN },
+      requestHeaders: recordedWsHeaders({ origin: ORIGIN }),
       connected: true,
       upgradeStatus: 101,
-      upgradeHeaders: {},
+      upgradeHeaders: recordedWsHeaders(),
       subprotocol: null,
       sentFrames: 1,
       receivedFrames: 1,

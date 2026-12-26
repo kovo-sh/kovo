@@ -4,6 +4,7 @@
  * its transport recorded) or states why none exists, and a terminal round under an `unbound` binding settles as the
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
+import { randomBytes } from 'node:crypto'
 import type { RoleWitnessAttempts } from './choreography/role-witness-attempts.ts'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
@@ -25,6 +26,7 @@ import type {
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type {
   ForkabilityResolver,
+  ForkServedFrom,
   StandingUnforkableReason,
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
@@ -77,10 +79,14 @@ export const createProveHostKernel = (): BoundKernel => createKernel()
 /**
  * A fresh recording fact log for a prove host whose root owns no run fact log (Gate-6 retest trial). Remediation roots
  * may not import `verify/compiler`, so they mint it here alongside the kernel. Stamped on the process's ONE shared host
- * order clock, the same clock the lab physical sensor journal stamps (P2-2A1).
+ * order clock, the same clock the lab physical sensor journal stamps (P2-2A1). L9-05 K1: it signs under a fresh key that
+ * never leaves it, as the live run log does, so a retest's custody facts attest exactly as the confirmed round's did.
  */
 export const createProveHostFactLog = (): HostFactLog =>
-  new HostFactLog({ orderClock: processHostOrderClock() })
+  new HostFactLog({
+    orderClock: processHostOrderClock(),
+    signingKey: randomBytes(32).toString('hex'),
+  })
 
 /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
 export type ProveSessionEnd = (session: string) => void
@@ -421,6 +427,8 @@ export type ProveForkVitality =
  */
 export interface ProveForkUniverse {
   readonly forkId: string
+  /** What the checkout that delivered THIS fork was served from (telemetry only). */
+  readonly servedFrom: ForkServedFrom
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
   /** Host dir bound at the lab's sentinel write path inside THIS fork only, or none (its primary mounts no sentinel). */
@@ -460,12 +468,16 @@ export type ProveForkRefusal =
   | StandingUnforkableReason
   | Exclude<TransientForkFaultReason, 'fork_dials_live_target'>
 
+/** The kind of round a checkout is for (telemetry only: the lab serves both alike). */
+export type ForkCheckoutPurpose = 'prove' | 'explore'
+
 /** A run's fork source (`LabRunner.forkPortFor`, structurally): every `fork` checks out one fresh fork of `S_0`. */
 interface ProveForkPort {
   /** The target's frozen `S_0` forkability; an `unsettled` reading proves nothing. */
   readonly forkability: ForkabilityResolver
   fork(
     signal: AbortSignal,
+    purpose: ForkCheckoutPurpose,
   ): Promise<
     | { readonly kind: 'forked'; readonly fork: FreshForkUniverse }
     | { readonly kind: 'unavailable'; readonly reason: ProveForkRefusal }
