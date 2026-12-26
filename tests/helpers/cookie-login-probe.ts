@@ -1,5 +1,7 @@
 /** Fixtures for a JSON login whose session is its cookie: the app must answer it differently from an anonymous visitor. */
 import { cookieCodec } from '../../src/server/boundary/auth/auth-credential-codec.ts'
+import { redirectTargetOf } from '../../src/server/boundary/auth/sign-in-write-surface.ts'
+import { toLosslessHeaderList } from '../../src/server/core/http/header-planes.ts'
 import type { JsonLoginReplayProbe } from '../../src/server/boundary/auth/persona-auth-json-bundle.ts'
 
 /** The verify page of a fake app: `200` to a request that carries a cookie, `401` to an anonymous one. */
@@ -22,5 +24,6 @@ export const fetchProbe =
       status: res.status,
       body: await res.text(),
       wwwAuthenticate: res.headers.get('www-authenticate'),
+      redirectTo: redirectTargetOf(res.status, toLosslessHeaderList(res.headers), url),
     }
   }
