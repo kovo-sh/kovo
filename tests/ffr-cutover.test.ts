@@ -294,7 +294,7 @@ describe('proof forks', () => {
               kind: 'forked',
               fork: {
                 ...{ forkId: id, origin: `http://127.0.0.1:${app.port}`, dbSnapshots: NO_FORK_DB },
-                ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_mounted' } },
+                ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
                 dispose: async () => {
                   state.ended = true
                   await removal.promise

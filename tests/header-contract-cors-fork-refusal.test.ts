@@ -56,7 +56,7 @@ async function proveCors(t: TestContext, twin: Twin) {
             dbSnapshots: { kind: 'unavailable', reason: 'test_no_fork_db' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             dispose: async () => void disposed.push(forkId),
           },
         }

@@ -118,7 +118,7 @@ function lab(t: TestContext) {
           fork: {
             forkId,
             origin,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             markReclaimable: evict => {

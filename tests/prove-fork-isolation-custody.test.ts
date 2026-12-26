@@ -246,7 +246,7 @@ const anonymous: ForkHopSession = { kind: 'anonymous', forkId: FORK }
 
 const freshFork: FreshForkUniverse = {
   ...{ forkId: FORK, origin: 'http://127.0.0.1:4101', dbSnapshots: NO_FORK_DB },
-  ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_mounted' } },
+  ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
   dispose: async () => undefined,
 }
 

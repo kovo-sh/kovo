@@ -135,7 +135,7 @@ async function exploreLab(t: TestContext) {
           fork: {
             forkId: `kovo_fork_${String(++checkouts).padStart(16, '0')}`,
             origin: fork.origin,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,

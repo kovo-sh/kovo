@@ -125,7 +125,7 @@ async function proveChain(t: TestContext, twin: Twin, lab: Lab, script: string) 
           fork: {
             ...{ forkId, origin: universe.origin, ...FRESH_FORK_POD, ...FORK_IDLE },
             dbSnapshots: { kind: 'unavailable', reason: 'no_fork_db' },
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             dispose: async () => void disposed.push(forkId),
           },
         }

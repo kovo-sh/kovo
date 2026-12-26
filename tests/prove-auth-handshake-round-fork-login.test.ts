@@ -84,7 +84,7 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
           const fork = {
             forkId: `kovo_fork_${String(++forks).padStart(16, '0')}`,
             ...{ origin: FORK_ORIGIN, dbSnapshots: NO_FORK_DB, ...FRESH_FORK_POD },
-            ...{ ...FORK_IDLE, fsSentinel: { kind: 'not_mounted' } as const },
+            ...{ ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } as const },
             dispose: async () => {},
           }
           return { kind: 'forked', fork }

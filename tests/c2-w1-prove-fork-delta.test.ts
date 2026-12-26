@@ -193,7 +193,7 @@ async function proveInFork(
         const fork: FreshForkUniverse = {
           forkId,
           origin,
-          fsSentinel: { kind: 'not_mounted' },
+          fsSentinel: { kind: 'not_armed' },
           ...FRESH_FORK_POD,
           ...FORK_IDLE,
           dbSnapshots,
@@ -389,7 +389,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
   const fork: FreshForkUniverse = {
     forkId: 'kovo_fork_1',
     origin: 'http://127.0.0.1:4202',
-    fsSentinel: { kind: 'not_mounted' },
+    fsSentinel: { kind: 'not_armed' },
     ...FRESH_FORK_POD,
     ...FORK_IDLE,
     dbSnapshots: NO_FORK_DB,
@@ -453,7 +453,7 @@ describe('warm pods serve explore rounds only', () => {
     const warm: ProveForkUniverse = {
       forkId: 'kovo_fork_warm',
       origin: 'http://127.0.0.1:4202',
-      fsSentinel: { kind: 'not_mounted' },
+      fsSentinel: { kind: 'not_armed' },
       ...FRESH_FORK_POD,
       heap,
       ...FORK_IDLE,

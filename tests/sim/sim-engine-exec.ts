@@ -122,7 +122,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
         universe: {
           ...{ forkId, backend: 'sqlite_s0', origin, containerName },
           connections: [{ engine: 'sqlite', container: 'sim-target', file: ':memory:' }],
-          fsSentinel: { kind: 'not_mounted' },
+          fsSentinel: { kind: 'not_armed' },
           ...FRESH_FORK_POD,
         },
         readmit: async () => ({ kind: 'admitted' }),

@@ -8,7 +8,7 @@
  *   - Owned: a taken fork belongs to the worker whose round drains it, never to the one that left it idle.
  *   - Alive: a fork that idled is asked whether its containers still run before a round gets it. One that died, or whose
  *     engine gives no answer, is disposed and the round asks the next idle one, else checks out a fresh one.
- *   - Fail closed: a fork whose container has a writable mount not its own serves one round (`ForkWriteSurface`): no
+ *   - Fail closed: a fork whose container has a writable mount a reset may leave dirty serves one round (`ForkWriteSurface`): no
  *     sensor attests what such a mount holds, and a `GET` writes a file as well as a `POST`, so no method is ever asked.
  *   - A round's fork is kept only when the round is proven read-only: it settled clean, every fork hop was answered, it drew no host mint (an FS sentinel, an OOB canary or an exec
  *     challenge can leave a side effect behind) and the fork's OWN database reads back byte-identical: the host reads

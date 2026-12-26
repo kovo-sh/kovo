@@ -31,6 +31,9 @@ const DENIED = 'BrokerDenied'
  */
 const CLOSED_MODULES = [
   KERNEL,
+  // A fork's mounts: who owns each, and whether it carries the FS sentinel.
+  'src/server/runtime/lab/lab-fork-shared-mounts.ts',
+  'src/server/runtime/lab/lab-fork-write-surface.ts',
   REPLAY,
   'src/server/verify/inline/live-dynamic-role-premises',
   'src/server/engine/live-role-denial-',

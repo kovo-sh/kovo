@@ -85,7 +85,7 @@ async function startLab(t: TestContext, twin: Twin) {
           kind: 'forked',
           fork: {
             ...{ forkId, origin: copy.origin, dbSnapshots: NO_FORK_DB, ...FORK_IDLE },
-            ...{ ...FRESH_FORK_POD, fsSentinel: { kind: 'not_mounted' } },
+            ...{ ...FRESH_FORK_POD, fsSentinel: { kind: 'not_armed' } },
             dispose: async () => void disposed.push(forkId),
           },
         }
