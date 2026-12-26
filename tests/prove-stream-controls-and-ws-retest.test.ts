@@ -351,7 +351,10 @@ test('an untilFirstNext conversation the client stopped still owns its canary, c
   const end: GraphqlWsEnd = { kind: 'client_stop', after: 'first_next' }
   const counts = { acked: true, nextCount: 1, truncatedFrames: 0, truncatedBytes: 0 }
   const h = harness({
-    result: () => ({ captureTruncated: true, graphqlWs: { dialect: 'graphql-ws', end, ...counts } }),
+    result: () => ({
+      captureTruncated: true,
+      graphqlWs: { dialect: 'graphql-ws', end, ...counts },
+    }),
   })
   const canary = String(h.mint('victimCanary'))
   const call = { url: '/graphql', messages: [{ note: canary }] }
