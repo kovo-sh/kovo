@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser.ts'
-import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import {
   callLongBinding,
   FakeCdpBrowserPage,

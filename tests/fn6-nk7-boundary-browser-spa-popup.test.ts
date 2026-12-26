@@ -13,7 +13,7 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import type { ScopedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -82,7 +82,7 @@ describe('an execution is named by the document that ran it (C-65)', () => {
     await callLongBinding(fake, 'main', NONCE)
     fake.navigate('main', `${APP}/next`, APP)
     release()
-    await attestor.settleInFlight(AbortSignal.timeout(2_000))
+    await attestor.settle(AbortSignal.timeout(2_000))
     assert.equal(attestor.snapshot().callbackCount, 0)
     assert.equal(attestor.snapshot().rejectedAttempts, 1)
   })

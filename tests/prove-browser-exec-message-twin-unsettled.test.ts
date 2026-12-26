@@ -39,7 +39,7 @@ const documentLoad = (url: string, frameId: string, at: number) => ({
 
 const attestorOf = (callbacks: readonly unknown[]) => ({
   nonce: NONCE,
-  frameBoundCallbacks: () => callbacks,
+  settle: async () => ({ kind: 'settled', callbacks: callbacks, armedNonceRefused: 0 }),
   snapshot: () => ({
     callbackCount: callbacks.length,
     rejectedAttempts: 0,

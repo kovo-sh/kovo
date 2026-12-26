@@ -109,7 +109,7 @@ export interface LiveExecWitnessSnapshot {
   readonly attestation: RuntimeBrowserAttestation
   /** Every armed window of the lease, the root page first. */
   readonly windows: readonly AttestedWindow[]
-  /** `null`: nothing attested, or the executing window is unknown (never judged on another window's document). */
+  /** `null`: nothing attested, a call never judged, or the executing window unknown (never judged on another's document). */
   readonly execution: LiveExecution | null
   /** Root navigations the script drove (`goto` / `reload`). */
   readonly scriptNavigations: number
@@ -358,9 +358,9 @@ export class LiveExecAttestation {
   }
 
   /**
-   * Seal the lease's witness once (memoized): settle the calls still in flight, then snapshot the attestor and every
-   * window. The lease signal or the seal deadline aborting first fails closed: unsettled callbacks never count and the
-   * markup reads `null` (a wedged page never stalls the lease teardown).
+   * Seal the lease's witness once (memoized): read every window, settle the calls still in flight, then snapshot the
+   * attestor. The lease signal or the seal deadline aborting first fails closed: a lease with an unjudged call names no
+   * execution and the markup reads `null` (a wedged page never stalls the lease teardown).
    */
   async #seal(attestor: ShortAliasHostExecutionAttestor): Promise<LiveExecWitnessSnapshot> {
     const deadline = new AbortController()
@@ -393,14 +393,18 @@ export class LiveExecAttestation {
     attestor: ShortAliasHostExecutionAttestor,
     signal: AbortSignal,
   ): Promise<LiveExecWitnessSnapshot> {
-    await attestor.settleInFlight(signal)
     const windows = await Promise.all(
       [...this.#windows.values()].map(w => this.#sealWindow(w, signal)),
     )
     if (signal.aborted)
       console.warn('C-8 live witness seal aborted before it settled: markup recorded as null')
+    // Settled last, so the snapshot right after it holds every call that arrived while the windows were read.
+    const calls = await attestor.settle(signal)
     const a = attestor.snapshot()
-    const [first] = attestor.frameBoundCallbacks()
+    if (calls.kind === 'unsettled')
+      console.warn(`C-8 live witness unsettled: ${calls.pendingReads} call(s) never judged`)
+    // An unjudged call may be the first execution: an unsettled lease names none (fail closed).
+    const [first] = calls.kind === 'settled' ? calls.callbacks : []
     const window = windows.find(w => w.windowId === first?.pageFrameId)
     return Object.freeze({
       nonce: a.nonce,

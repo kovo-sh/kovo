@@ -10,24 +10,29 @@
  * frame is named by the document Chromium committed in it (`frame-committed-url-tracker.ts`), never by the route page
  * script moved it to since.
  *
- * Settled-nonce ledger (C94 M1): a run's earlier armed nonces (stored payloads from prior rounds) never count as a
+ * Settled-nonce ledger (C94 M1, `scoped-browser-nonce-ledger.ts`): a run's earlier armed nonces (stored payloads from prior rounds) never count as a
  * rejected call. Each is relayed with its ledger standing so custody exempts it only when it settled strictly before
  * the navigation started; an unsettled (concurrent) nonce stays a quiesce breach.
  */
 import { randomBytes } from 'node:crypto'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
+import { assertNever } from '../../run-status.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../../core/budgets/run-safety-budgets-witness.ts'
 import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
 import {
   cdpFrameUrl,
   committedUrlOf,
   FrameCommittedUrlTracker,
-  type CommittedDocumentUrl,
 } from './frame-committed-url-tracker.ts'
 import { cdpObj } from './browser-witness-wire-ledger.ts'
 import type {
+  ArmedNonceRefusal,
+  JudgedBindingCall,
+  PriorNonceLookup,
+} from './scoped-browser-nonce-ledger.ts'
+import type {
+  AttestedCalls,
   BrowserAttestTarget,
-  BrowserBindingChannel,
   BrowserDomSinkTrace,
   BrowserExecutionAttestation,
   FrameBoundAttestedCallback,
@@ -48,105 +53,6 @@ const SHORT_BINDING_RE = /^[a-z$][a-z0-9]$/
 /** Shim channel tags on the raw binding payload (`[tag, args]`). */
 const LONG_TAG = 0
 const SHORT_TAG = 1
-
-// ---------------------------------------------------------------------------------------------
-// Settled-nonce ledger (run-scoped; owned by `ScopedBrowser`)
-// ---------------------------------------------------------------------------------------------
-
-/** Ledger standing of a run's other armed nonce when a call presented it. */
-export type PriorNonceStanding =
-  | { readonly kind: 'settled'; readonly settledAtMs: number }
-  | { readonly kind: 'unsettled' }
-
-/** Read side of the ledger handed to one attestor: `null` = not an armed nonce of this run. */
-export interface PriorNonceLookup {
-  standingOf(rawNonce: string): PriorNonceStanding | null
-}
-
-/** A ledger with no armed nonces (a run-less visit): every foreign nonce stays a rejected call (fail closed). */
-export const NO_PRIOR_NONCES: PriorNonceLookup = Object.freeze({ standingOf: () => null })
-
-interface LedgerEntry {
-  active: number
-  settledAtMs: number | null
-}
-
-/**
- * Run-keyed ledger of every armed attestation nonce: armed while any visit carrying it is in flight, settled at the
- * host clock its last visit ended. Bounded by the registered `maxLedgerNonces` ceiling: the oldest run is evicted
- * whole (its nonces then read unknown, i.e. rejected calls: fail closed) with truncation telemetry.
- */
-export class SettledNonceLedger {
-  private readonly runs = new Map<string, Map<string, LedgerEntry>>()
-  private size = 0
-
-  /** Arm `nonce` for `runId` now; the returned `settle` (idempotent) records the host clock the visit ended. */
-  arm(runId: string | undefined, nonce: string | undefined): { settle(): void } {
-    if (runId === undefined || nonce === undefined || nonce.length === 0)
-      return { settle: () => undefined }
-    let run = this.runs.get(runId)
-    let entry = run?.get(nonce)
-    if (entry === undefined) {
-      this.evictFor(runId)
-      run = this.runs.get(runId) ?? new Map<string, LedgerEntry>()
-      this.runs.set(runId, run)
-      entry = { active: 0, settledAtMs: null }
-      run.set(nonce, entry)
-      this.size += 1
-    }
-    const held = entry
-    held.active += 1
-    held.settledAtMs = null
-    let settled = false
-    return {
-      settle: () => {
-        if (settled) return
-        settled = true
-        held.active -= 1
-        if (held.active === 0) held.settledAtMs = Date.now()
-      },
-    }
-  }
-
-  /** The lookup of `runId`'s armed nonces other than `ownNonce` (constant-time compare per entry). */
-  lookupFor(runId: string | undefined): PriorNonceLookup {
-    if (runId === undefined) return NO_PRIOR_NONCES
-    return {
-      standingOf: rawNonce => {
-        const run = this.runs.get(runId)
-        if (run === undefined || rawNonce.length === 0) return null
-        for (const [nonce, entry] of run) {
-          if (!constantTimeStringEqual(rawNonce, nonce)) continue
-          return entry.active > 0 || entry.settledAtMs === null
-            ? { kind: 'unsettled' }
-            : { kind: 'settled', settledAtMs: entry.settledAtMs }
-        }
-        return null
-      },
-    }
-  }
-
-  /** Owner teardown: drop every run. */
-  clear(): void {
-    this.runs.clear()
-    this.size = 0
-  }
-
-  private evictFor(runId: string): void {
-    while (this.size >= HOST_EXECUTION_ATTESTATION_BUDGETS.maxLedgerNonces) {
-      const oldest = [...this.runs.keys()].find(id => id !== runId)
-      const victim = oldest ?? runId
-      const dropped = this.runs.get(victim)?.size ?? 0
-      this.runs.delete(victim)
-      this.size -= dropped
-      console.warn(
-        `C-8 settled-nonce ledger ceiling (${HOST_EXECUTION_ATTESTATION_BUDGETS.maxLedgerNonces}) evicted ` +
-          `${dropped} nonce(s) of one run; their later calls count as rejected (fail closed).`,
-      )
-      if (dropped === 0) return
-    }
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Host CDP session + callback-time execution-context -> frame binding
@@ -390,24 +296,7 @@ function decodeBindingPayload(payload: unknown): BindingChannel | null {
 // Attestor
 // ---------------------------------------------------------------------------------------------
 
-/** One binding call judged at arrival (host clock captured at callback time). */
-type JudgedBindingCall =
-  | { readonly kind: 'rejected' }
-  | { readonly kind: 'prior'; readonly standing: PriorNonceStanding }
-  | {
-      readonly kind: 'accepted'
-      readonly channel: BrowserBindingChannel
-      readonly origin: string
-      readonly frameUrl: CommittedDocumentUrl
-      readonly routeUrl: string
-      readonly frameId: string
-      readonly pageFrameId: string
-      readonly target: BrowserAttestTarget
-      readonly at: number
-      readonly sinkTag: string
-    }
-
-const REJECTED_CALL: JudgedBindingCall = { kind: 'rejected' }
+const FOREIGN_CALL: JudgedBindingCall = { kind: 'foreign_nonce' }
 
 /** Mint a cryptographically random per-probe nonce on the host (never deterministic). */
 export function mintExecutionAttestationNonce(): string {
@@ -453,6 +342,8 @@ export function createHostExecutionAttestor(options: {
   let verified = false
   let callbackCount = 0
   let rejectedAttempts = 0
+  let armedNonceRefused = 0
+  const warnedRefusals = new Set<ArmedNonceRefusal>()
   let frameOrigin: string | null = null
   let attestedAt: number | null = null
   const attestedSinks: string[] = []
@@ -470,59 +361,72 @@ export function createHostExecutionAttestor(options: {
     }
     read.then(untrack, untrack)
   }
-  /** Await every in-flight ancestry read (incl. ones arriving meanwhile) until the visit deadline `signal` aborts. */
-  const drainInFlightReads = async (signal: AbortSignal): Promise<void> => {
+  const frameBoundCallbacks = (): FrameBoundAttestedCallback[] => callbacks.map(c => ({ ...c }))
+  /** Await every in-flight ancestry read (incl. ones arriving meanwhile) until `signal` aborts. */
+  const settle = async (signal: AbortSignal): Promise<AttestedCalls> => {
     while (inFlightReads.size > 0 && !signal.aborted) {
-      const settled = Promise.allSettled([...inFlightReads])
+      const reads = Promise.allSettled([...inFlightReads])
       await new Promise<void>(resolve => {
         const done = (): void => {
           signal.removeEventListener('abort', done)
           resolve()
         }
         signal.addEventListener('abort', done, { once: true })
-        void settled.then(done)
+        void reads.then(done)
       })
     }
+    const pendingReads = inFlightReads.size
+    return pendingReads > 0
+      ? { kind: 'unsettled', pendingReads, callbacks: frameBoundCallbacks() }
+      : { kind: 'settled', callbacks: frameBoundCallbacks(), armedNonceRefused }
   }
 
   const nonceMatches = (rawNonce: string): boolean =>
     rawNonce.length > 0 && constantTimeStringEqual(rawNonce, nonce)
 
-  const commitBindingCall = (call: JudgedBindingCall): void => {
-    if (call.kind === 'rejected') {
-      rejectedAttempts += 1
-      return
-    }
-    if (call.kind === 'prior') {
-      if (call.standing.kind === 'unsettled') prior.unsettled += 1
-      else {
-        prior.settled += 1
-        prior.latestSettledAtMs = Math.max(prior.latestSettledAtMs ?? 0, call.standing.settledAtMs)
-      }
-      return
-    }
+  const acceptCall = (callback: FrameBoundAttestedCallback, sinkTag: string): void => {
     verified = true
     callbackCount += 1
     if (frameOrigin === null) {
-      frameOrigin = call.origin
-      attestedAt = call.at
+      frameOrigin = callback.runtimeOrigin
+      attestedAt = callback.attestedAt
     }
-    if (callbacks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples) {
-      callbacks.push({
-        frameUrl: call.frameUrl,
-        runtimeOrigin: call.origin,
-        attestedAt: call.at,
-        channel: call.channel,
-        frameId: call.frameId,
-        pageFrameId: call.pageFrameId,
-        routeUrl: call.routeUrl,
-        target: call.target,
-      })
-    }
-    if (!attestedSinks.includes(call.sinkTag)) {
+    if (callbacks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples)
+      callbacks.push(callback)
+    if (!attestedSinks.includes(sinkTag)) {
       if (attestedSinks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags)
-        attestedSinks.push(call.sinkTag)
+        attestedSinks.push(sinkTag)
       else sinkTagsOmitted += 1
+    }
+  }
+
+  const commitBindingCall = (call: JudgedBindingCall): void => {
+    switch (call.kind) {
+      case 'foreign_nonce':
+        rejectedAttempts += 1
+        return
+      case 'armed_nonce_refused':
+        rejectedAttempts += 1
+        armedNonceRefused += 1
+        // Once per cause: page script decides how often it calls.
+        if (!warnedRefusals.has(call.why)) console.warn(`C-8 armed-nonce call refused: ${call.why}`)
+        warnedRefusals.add(call.why)
+        return
+      case 'prior':
+        if (call.standing.kind === 'unsettled') prior.unsettled += 1
+        else {
+          prior.settled += 1
+          prior.latestSettledAtMs = Math.max(
+            prior.latestSettledAtMs ?? 0,
+            call.standing.settledAtMs,
+          )
+        }
+        return
+      case 'accepted':
+        acceptCall(call.callback, call.sinkTag)
+        return
+      default:
+        assertNever(call, 'JudgedBindingCall')
     }
   }
 
@@ -539,16 +443,16 @@ export function createHostExecutionAttestor(options: {
     const at = options.now()
     const call = decodeBindingPayload(cdpField(params, 'payload'))
     if (call === null || (call.kind === 'short_template' && shortBindingName === null)) {
-      commitBindingCall(REJECTED_CALL)
+      commitBindingCall(FOREIGN_CALL)
       return
     }
     if (!nonceMatches(call.nonce)) {
       const standing = options.priorNonces.standingOf(call.nonce)
-      commitBindingCall(standing === null ? REJECTED_CALL : { kind: 'prior', standing })
+      commitBindingCall(standing === null ? FOREIGN_CALL : { kind: 'prior', standing })
       return
     }
     if (ctx === null) {
-      commitBindingCall(REJECTED_CALL)
+      commitBindingCall({ kind: 'armed_nonce_refused', why: 'context_unbound' })
       return
     }
     const document = documents.recordOf(ctx.frameId)
@@ -560,16 +464,17 @@ export function createHostExecutionAttestor(options: {
       readFrameAncestry(session, ctx).then(ancestry => {
         const chain = ancestry.kind === 'attested' ? ancestry.chain : []
         const [pageFrame, frame] = [chain[0], chain.at(-1)]
-        const origin = attestedOrigin(chain, expectedOrigin)
         const frameUrl = frame === undefined ? null : committedUrlOf(document, frame)
-        commitBindingCall(
-          pageFrame === undefined || frame === undefined || origin === null || frameUrl === null
-            ? REJECTED_CALL
-            : {
-                ...{ kind: 'accepted', channel, origin, frameUrl, at, sinkTag, target },
-                ...{ frameId: ctx.frameId, pageFrameId: pageFrame.id, routeUrl: frame.url },
-              },
-        )
+        if (pageFrame === undefined || frame === undefined || frameUrl === null)
+          return commitBindingCall({ kind: 'armed_nonce_refused', why: 'ancestry_unreadable' })
+        const runtimeOrigin = attestedOrigin(chain, expectedOrigin)
+        if (runtimeOrigin === null)
+          return commitBindingCall({ kind: 'armed_nonce_refused', why: 'origin_not_admitted' })
+        const callback: FrameBoundAttestedCallback = {
+          ...{ frameUrl, runtimeOrigin, attestedAt: at, channel, target },
+          ...{ frameId: ctx.frameId, pageFrameId: pageFrame.id, routeUrl: frame.url },
+        }
+        commitBindingCall({ kind: 'accepted', callback, sinkTag })
       }),
     )
   }
@@ -590,6 +495,7 @@ export function createHostExecutionAttestor(options: {
     verified,
     callbackCount,
     rejectedAttempts,
+    armedNonceRefused,
     attestedSinks: [...attestedSinks],
     sinkTagsOmitted,
     frameOrigin,
@@ -646,9 +552,9 @@ export function createHostExecutionAttestor(options: {
       shortInstalled ||= shortBindingName !== null
       return receiptOf(target, { kind: 'attached' })
     },
-    settleInFlight: drainInFlightReads,
+    settle,
     snapshot,
-    frameBoundCallbacks: () => callbacks.map(c => ({ ...c })),
+    frameBoundCallbacks,
     verifySinks(input = {}): string[] {
       return buildVerifiedTraceSinks({
         attestation: snapshot(),

@@ -24,15 +24,8 @@ import type {
   BrowserVisitResult,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
-import {
-  KOVO_EXECUTION_ATTESTATION_BINDING,
-  NO_PRIOR_NONCES,
-  SettledNonceLedger,
-  buildVerifiedTraceSinks,
-  createHostExecutionAttestor,
-  mintExecutionAttestationNonce,
-  type PriorNonceLookup,
-} from './scoped-browser-attestor.ts'
+import { KOVO_EXECUTION_ATTESTATION_BINDING, buildVerifiedTraceSinks, createHostExecutionAttestor, mintExecutionAttestationNonce } from './scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES, SettledNonceLedger, type PriorNonceLookup } from './scoped-browser-nonce-ledger.ts'
 import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'

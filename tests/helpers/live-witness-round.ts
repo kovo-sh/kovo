@@ -165,6 +165,7 @@ function silentSweep(
           callbacks: fired,
           documentLoad: sealedLoad(served, `doc-${idPrefix}-${visits.length}`),
           rejectedAttempts: 0,
+          armedNonceRefused: 0,
           shortAlias: { status: 'intact' },
           binding: { kind: 'attached' },
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
@@ -204,6 +205,7 @@ export function attestorHelper(calls: number) {
           verified: fired > 0,
           callbackCount: fired,
           rejectedAttempts: 0,
+          armedNonceRefused: 0,
           attestedSinks: [],
           sinkTagsOmitted: 0,
           frameOrigin: fired > 0 ? ORIGIN : null,
@@ -219,21 +221,26 @@ export function attestorHelper(calls: number) {
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         }
       }
+      const frameBoundCallbacks = (): FrameBoundAttestedCallback[] =>
+        (snapshot().callbacks ?? []).map(c => ({
+          ...c,
+          frameUrl: c.frameUrl as FrameBoundAttestedCallback['frameUrl'],
+          ...{ frameId: ROOT_WINDOW, pageFrameId: ROOT_WINDOW, routeUrl: c.frameUrl },
+          target: 'page',
+        }))
       return {
         nonce: o.nonce ?? '',
         bindingName: '__kovoAttestExecution',
         shortBindingName: null,
         attachToPage: async () => ({ kind: 'attached' }),
         attachToCdp: async () => ({ kind: 'attached' }),
-        settleInFlight: async () => undefined,
+        settle: async () => ({
+          kind: 'settled',
+          callbacks: frameBoundCallbacks(),
+          armedNonceRefused: 0,
+        }),
         snapshot,
-        frameBoundCallbacks: () =>
-          (snapshot().callbacks ?? []).map(c => ({
-            ...c,
-            frameUrl: c.frameUrl as FrameBoundAttestedCallback['frameUrl'],
-            ...{ frameId: ROOT_WINDOW, pageFrameId: ROOT_WINDOW, routeUrl: c.frameUrl },
-            target: 'page',
-          })),
+        frameBoundCallbacks,
         verifySinks: () => [],
       } as ShortAliasHostExecutionAttestor
     },

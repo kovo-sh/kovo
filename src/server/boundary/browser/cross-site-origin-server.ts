@@ -64,9 +64,9 @@ import {
 import {
   attachPassiveDialogObserver,
   createHostExecutionAttestor,
-  NO_PRIOR_NONCES,
   type PassiveDialogObserver,
 } from './scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from './scoped-browser-nonce-ledger.ts'
 import type { BrowserAttestTarget, HostExecutionAttestor } from './scoped-browser-types.ts'
 import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
 import { scopedContextOptions } from './browser-session-hydration.ts'

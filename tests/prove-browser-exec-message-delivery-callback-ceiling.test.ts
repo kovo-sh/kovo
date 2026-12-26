@@ -42,7 +42,7 @@ function roundWith(
   const callbacks = Array.from({ length: kept }, (_, i) => callback(i))
   const attestor = {
     nonce: NONCE,
-    frameBoundCallbacks: () => callbacks,
+    settle: async () => ({ kind: 'settled', callbacks: callbacks, armedNonceRefused: 0 }),
     snapshot: () => ({
       callbackCount: counted,
       rejectedAttempts: 0,

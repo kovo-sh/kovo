@@ -1,7 +1,7 @@
 /**
  * Regression (post-merge review pmr-89bc5d855afe): the isolated visit must bound the C-8 callback settle by the
  * visit deadline. A wedged host frame-tree read leaves an origin read in flight forever; the settle drain only stops
- * when its signal aborts, so the visit has to hand `settleInFlight` its own deadline (caller signal + timeout).
+ * when its signal aborts, so the visit has to hand `settle` its own deadline (caller signal + timeout).
  *
  * Real `ScopedBrowser` host, real `RequestBroker` and the real C-8 attestor; only the Chromium outer edge is faked
  * (`launchBrowser` -> `FakeCdpBrowserPage`, whose host CDP `Page.getFrameTree` read is held open).

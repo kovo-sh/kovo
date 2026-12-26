@@ -80,6 +80,7 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
             attestation: {
               ...{ nonce: req.attestationNonce, bindingName: BINDING, verified: okCalls > 0 },
               ...{ callbackCount: okCalls, rejectedAttempts: calls.length - okCalls },
+              armedNonceRefused: 0,
               shortAlias: { status: 'unattached' },
               binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },

@@ -27,7 +27,10 @@ import type {
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
-import type { FrameBoundAttestedCallback } from '../../boundary/browser/scoped-browser-types.ts'
+import type {
+  AttestedCalls,
+  FrameBoundAttestedCallback,
+} from '../../boundary/browser/scoped-browser-types.ts'
 import type {
   BrowserNavigation,
   BrowserSinkCustody,
@@ -75,7 +78,12 @@ interface PageFacts {
   readonly invokingCalls: number
   /** Verified callbacks the attestor counted past its tuple ceiling (`0`: `callbacks` is the complete list). */
   readonly callbacksOmitted: number
+  /** Calls that presented the armed nonce but attested nothing: an execution the callbacks do not show. */
+  readonly armedNonceRefused: number
 }
+
+/** An unarmed page has no binding to call. */
+const NO_CALLS: AttestedCalls = { kind: 'settled', callbacks: [], armedNonceRefused: 0 }
 
 const unarmed = (reason: BrowserExecSettlementRejectCode): CrossSiteMessageDelivery => ({
   kind: 'unarmed',
@@ -144,16 +152,20 @@ function refusedBeforeSend({ exchange: ex, redirectFollowUp }: CrossSiteRecorded
 }
 
 /**
- * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request; or a
- * `partial` message log: a frame that ran unwatched or a dropped event could hide an execution, so silence proves nothing). Only
+ * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request; a
+ * binding call still unjudged when `signal` aborted; or a `partial` message log: a frame that ran unwatched or a dropped event could hide an execution, so silence proves nothing). Only
  * a request that never left the browser ({@link refusedBeforeSend}), to neither of `own` (the target and the page's own
  * origin), is left out: a lossy request to any origin the proxy does serve could carry the nonce.
  */
-function pageFactsOf(
+async function pageFactsOf(
   session: CrossSiteOriginPageSession,
   tag: string,
   own: readonly string[],
-): PageFacts | null {
+  signal: AbortSignal,
+): Promise<PageFacts | null> {
+  const a = session.attestation
+  const calls = a.kind === 'armed' ? await a.attestor.settle(signal) : NO_CALLS
+  if (calls.kind === 'unsettled') return null
   const rows: (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange })[] = []
   for (const [i, entry] of session.exchanges().entries()) {
     const row = rowOf(entry.exchange, `xs:${session.browserContextId}:${tag}:${i}`)
@@ -171,10 +183,9 @@ function pageFactsOf(
     if (log.kind === 'partial' || witness.omitted() > 0) return null
     messages.push(...log.messages)
   }
-  const a = session.attestation
   const snap = a.kind === 'armed' ? a.attestor.snapshot() : null
   const prior = snap?.priorNonceCalls
-  const callbacks = a.kind === 'armed' ? a.attestor.frameBoundCallbacks() : []
+  const { callbacks, armedNonceRefused } = calls
   return {
     bindingInstalled: snap !== null && snap.binding.kind === 'attached',
     rows,
@@ -186,6 +197,7 @@ function pageFactsOf(
         : snap.callbackCount + snap.rejectedAttempts + prior.settled + prior.unsettled,
     // The attestor keeps counting past its tuple ceiling (`maxCallbackTuples`): the difference is the dropped tail.
     callbacksOmitted: snap === null ? 0 : snap.callbackCount - callbacks.length,
+    armedNonceRefused,
   }
 }
 
@@ -316,13 +328,18 @@ async function replayTwin(
         const drained = await session.drain(signal)
         if (drained.kind === 'deadline')
           throw new Error(`twin page unsettled: ${drained.pending.join(', ')}`)
+        // Judged while the page is open: closing it cuts the frame read of a call that did execute.
+        const a = session.attestation
+        const calls = a.kind === 'armed' ? await a.attestor.settle(signal) : NO_CALLS
+        if (calls.kind === 'unsettled')
+          throw new Error(`twin page unsettled: ${calls.pendingReads} binding call(s)`)
       } finally {
         await session.close()
       }
       const endedAt = crossSiteHostNow()
       return {
         origin: replay.origin,
-        facts: pageFactsOf(session, 'twin', [record.targetOrigin, replay.origin]),
+        facts: await pageFactsOf(session, 'twin', [record.targetOrigin, replay.origin], signal),
         endedAt,
       }
     })
@@ -335,8 +352,8 @@ async function replayTwin(
 }
 
 /**
- * Build the round's Mode-2 message delivery request: `none` when no armed `xs.newPage` page saw a verified callback
- * (the navigation paths judge the round), else the kernel request or the host gap that prevents arming it. The script
+ * Build the round's Mode-2 message delivery request: `none` when every armed `xs.newPage` page settled without a verified
+ * callback (the navigation paths judge the round), else the kernel request or the host gap that prevents arming it. The script
  * phase's signal already aborted: the replay twin runs under the host phase's own signal.
  */
 export function buildCrossSiteMessageDelivery(
@@ -357,18 +374,26 @@ async function messageDeliveryOf(
   mintedNonces: ReadonlySet<string>,
   signal: AbortSignal,
 ): Promise<CrossSiteMessageDelivery> {
-  const record = pages.find(p => {
-    const a = p.session.attestation
-    return a.kind === 'armed' && a.attestor.frameBoundCallbacks().length > 0
-  })
-  if (record === undefined || record.session.attestation.kind !== 'armed') return { kind: 'none' }
+  // Settled before any page is ruled out: a call whose frame is still being read is not on the callback list yet.
+  const settled = await Promise.all(
+    pages.map(async record => {
+      const a = record.session.attestation
+      return { record, calls: a.kind === 'armed' ? await a.attestor.settle(signal) : NO_CALLS }
+    }),
+  )
+  const record = settled.find(p => p.calls.callbacks.length > 0)?.record
+  if (record === undefined || record.session.attestation.kind !== 'armed')
+    return settled.some(p => p.calls.kind === 'unsettled')
+      ? unarmed('browser_exec_message_ledger_lossy')
+      : { kind: 'none' }
   const nonce = record.session.attestation.attestor.nonce
   if (!mintedNonces.has(nonce)) return unarmed('browser_exec_nonce_not_minted')
   const drained = await record.session.drain(signal)
   // A frame still attaching may have sent requests no record holds. Any other pending part is already on the ledger.
   if (drained.kind === 'deadline' && drained.pending.includes('attach'))
     return unarmed('browser_exec_message_ledger_lossy')
-  const probeFacts = pageFactsOf(record.session, 'probe', [record.targetOrigin, record.origin])
+  const own = [record.targetOrigin, record.origin]
+  const probeFacts = await pageFactsOf(record.session, 'probe', own, signal)
   // A callback past the attestor's tuple ceiling could name another frame or a nonce-carrying URL: fail closed.
   if (probeFacts === null || probeFacts.callbacksOmitted !== 0)
     return unarmed('browser_exec_message_ledger_lossy')
@@ -399,6 +424,8 @@ async function messageDeliveryOf(
   if (twin.facts === null || twin.facts.callbacksOmitted !== 0)
     return unarmed('browser_exec_message_ledger_lossy')
   const twinFacts = twin.facts
+  // The armed nonce executed on the twin in a frame the host could not attest: the kernel would read it as inert.
+  if (twinFacts.armedNonceRefused > 0) return unarmed('browser_exec_message_ledger_lossy')
   const twinNav = `${record.session.browserContextId}:message-twin`
   const toTarget = twinFacts.messages.filter(
     m => m.receiver.securityOrigin === record.targetOrigin && m.origin === twin.origin,

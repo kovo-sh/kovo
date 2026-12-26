@@ -42,6 +42,7 @@ const attestation = (
   verified: channels.length > 0,
   callbackCount: channels.length,
   rejectedAttempts: o.rejected ?? 0,
+  armedNonceRefused: 0,
   shortAlias: { status: 'intact' },
   binding: { kind: 'attached' },
   priorNonceCalls: o.prior ?? NONE,

@@ -130,11 +130,6 @@ export interface VisitLoopbackProxyParams {
 export interface ShortAliasHostExecutionAttestor extends HostExecutionAttestor {
   /** The registered short alias, `null` when the attestor was created without one. */
   readonly shortBindingName: string | null
-  /**
-   * Wait until every call that arrived is judged (its frame read), before `HostExecutionAttestor.snapshot`. `signal` is
-   * the visit deadline: a call still unsettled when it aborts never counts.
-   */
-  settleInFlight(signal: AbortSignal): Promise<void>
 }
 
 /** Helpers that stay physically in the `scoped-browser.ts` facade (path-pinned) and are handed to the sub-modules. */
@@ -593,7 +588,8 @@ export async function runIsolatedVisit(
       dwellMs: req.waitAfterLoadMs ?? 0,
     })
     deadline.throwIfAborted()
-    await attestor.settleInFlight(deadline)
+    // Unsettled only once the deadline aborted: the visit ends there, never on a snapshot with unjudged calls.
+    if ((await attestor.settle(deadline)).kind === 'unsettled') deadline.throwIfAborted()
 
     const canaryToken = req.canaryToken ?? null
     const snapshot = await captureProbeSnapshot(page, {

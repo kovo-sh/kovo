@@ -62,8 +62,11 @@ export interface CausalAttestedNavigation {
   readonly bindingInstalled: boolean
   /** Host-computed: the navigation request itself (URL incl. fragment, body, headers) carried the sink nonce. */
   readonly carriesNonce: boolean
-  /** `HostExecutionAttestor.snapshot()` taken when the navigation settled. */
-  readonly attestation: BrowserExecutionAttestation
+  /**
+   * `HostExecutionAttestor.snapshot()` taken when the navigation settled, re-derived from its record: refused armed-nonce
+   * calls are not split out there, so every rejected call counts as an invocation ({@link invokingCalls}).
+   */
+  readonly attestation: Omit<BrowserExecutionAttestation, 'armedNonceRefused'>
   /** The sealed exchange id of the navigation's WireTap top-level document load (`null`: none recorded). */
   readonly frameLoad: string | null
 }

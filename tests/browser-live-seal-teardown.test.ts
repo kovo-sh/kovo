@@ -1,6 +1,6 @@
 /**
  * Live-page witness seal is bounded and the lease teardown always completes (`scoped-browser-live-attest.ts`,
- * `scoped-browser-attestor.ts` `settleInFlight`, `scoped-browser-live-page-teardown.ts`).
+ * `scoped-browser-attestor.ts` `settle`, `scoped-browser-live-page-teardown.ts`).
  *
  * Hermetic (no Chromium): the REAL host C-8 attestor armed on a structural page whose `page.evaluate` and
  * `page.content()` never settle. With a short injected seal deadline the seal resolves fail closed (short alias
@@ -12,10 +12,8 @@ import { getEventListeners } from 'node:events'
 import { describe, test } from 'node:test'
 
 import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
-import {
-  createHostExecutionAttestor,
-  NO_PRIOR_NONCES,
-} from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { tearDownLivePage } from '../src/server/boundary/browser/scoped-browser-live-page-teardown.ts'
 import { readBeforeAbort } from '../src/server/boundary/browser/page-read-deadline.ts'

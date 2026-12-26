@@ -14,7 +14,7 @@ import {
   createHostExecutionAttestor,
   KOVO_EXECUTION_ATTESTATION_BINDING,
 } from '../src/server/boundary/browser/scoped-browser.ts'
-import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import {
   KOVO_SHORT_EXECUTION_ATTESTATION_BINDING,
   mintShortExecutionBindingName,
@@ -74,7 +74,7 @@ describe('host-minted short alias name', () => {
     assert.equal(globalType(fake, LONG), 'function')
     assert.equal(globalType(fake, ALIAS), 'undefined')
     assert.equal(attestor.shortBindingName, null)
-    await attestor.settleInFlight(NO_DEADLINE)
+    await attestor.settle(NO_DEADLINE)
     assert.deepEqual(attestor.snapshot().shortAlias, { status: 'unattached' })
   })
 
@@ -124,7 +124,7 @@ describe('alias feeds the same nonce-gated attestor', () => {
     const attestor = attestorFor(ALIAS)
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
-    await attestor.settleInFlight(NO_DEADLINE)
+    await attestor.settle(NO_DEADLINE)
     assert.deepEqual(attestor.snapshot().shortAlias, { status: 'intact' })
     fake.run('main', `${ALIAS}(${JSON.stringify(attestor.nonce)})`)
     fake.run('main', `${ALIAS}\`${attestor.nonce}\${''}\``)
@@ -177,7 +177,7 @@ describe('the alias is judged at call time, on the argument alone', () => {
     fake.run('main', aliasCall(attestor.nonce))
     await flush()
     fake.navigate('main', `${APP}/next`, APP)
-    await attestor.settleInFlight(NO_DEADLINE)
+    await attestor.settle(NO_DEADLINE)
     assert.equal(attestor.snapshot().callbackCount, 1)
   })
 
@@ -217,7 +217,7 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     const release = fake.holdFrameTree()
     fake.run('main', aliasCall(attestor.nonce))
     fake.run('main', `${LONG}(${JSON.stringify(attestor.nonce)}, 'dom_xss:late')`)
-    const settling = attestor.settleInFlight(NO_DEADLINE)
+    const settling = attestor.settle(NO_DEADLINE)
     setTimeout(release, 5)
     await settling
     const snap = attestor.snapshot()
@@ -234,7 +234,7 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     const release = fake.holdFrameTree()
     fake.run('main', `${LONG}(${JSON.stringify(attestor.nonce)})`)
     setTimeout(release, 5)
-    await attestor.settleInFlight(NO_DEADLINE)
+    await attestor.settle(NO_DEADLINE)
     assert.equal(attestor.snapshot().callbackCount, 1)
   })
 
@@ -246,7 +246,7 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     fake.run('main', aliasCall(attestor.nonce))
     const controller = new AbortController()
     setTimeout(() => controller.abort(), 5)
-    await attestor.settleInFlight(controller.signal)
+    await attestor.settle(controller.signal)
     assert.equal(attestor.snapshot().callbackCount, 0)
     release()
   })
