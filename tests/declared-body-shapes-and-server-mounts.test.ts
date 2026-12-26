@@ -138,7 +138,11 @@ describe('declared server mounts', () => {
       'https://{host}/api/v2',
       'https://app-a.example:{port}/api/v2/',
     ])
-      assert.deepEqual(at(url), { mounts: [{ origin: null, basePrefix: '/api/v2' }], gaps }, url)
+      assert.deepEqual(
+        at(url),
+        { mounts: [{ kind: 'unknown_host', basePrefix: '/api/v2' }], gaps },
+        url,
+      )
     const doc = {
       openapi: '3.0.3',
       servers: [{ url: 'https://{region}.app-a.example/api/v2' }],
@@ -155,7 +159,7 @@ describe('declared server mounts', () => {
   })
 
   test('clean twin: a server with no readable prefix is reported, never guessed', () => {
-    const root = [{ origin: null, basePrefix: '' }]
+    const root = [{ kind: 'relative', basePrefix: '' }]
     for (const [url, gap] of [
       ['https://app-a.example/{base}/v2', 'variable_without_default'],
       ['https://app-a.example{base}', 'variable_without_default'],
@@ -170,9 +174,9 @@ describe('declared server mounts', () => {
 
   test('clean twin: no servers, or fully read ones, leave no gap', () => {
     assert.deepEqual(resolveOpenApiServerMounts({}).gaps, [])
-    assert.deepEqual(at('/api'), { mounts: [{ origin: null, basePrefix: '/api' }], gaps: [] })
+    assert.deepEqual(at('/api'), { mounts: [{ kind: 'relative', basePrefix: '/api' }], gaps: [] })
     assert.deepEqual(resolveOpenApiServerMounts({ basePath: '/v1' }), {
-      mounts: [{ origin: null, basePrefix: '/v1' }],
+      mounts: [{ kind: 'relative', basePrefix: '/v1' }],
       gaps: [],
     })
   })
