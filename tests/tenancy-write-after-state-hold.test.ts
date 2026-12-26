@@ -17,7 +17,11 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import {
+  corpusTenancyInput,
+  loadInlineTenancyCorpus,
+  type PinnedCorpusCase,
+} from './helpers/ep-corpus-tenancy-input.ts'
 
 const base = corpusTenancyInput(
   JSON.parse(
@@ -53,7 +57,8 @@ const edit = (seq: number, over: Partial<TenancyCanaryExchange> = {}) =>
     ...over,
   })
 
-function settle(...later: readonly TenancyCanaryExchange[]): string {
+const settle = (...later: readonly TenancyCanaryExchange[]): string => settleRound(base, later)
+function settleRound(base: TenancyCanaryInput, later: readonly TenancyCanaryExchange[]): string {
   const input: TenancyCanaryInput = { ...base, transcript: [...(base.transcript ?? []), ...later] }
   const probe = input.probeExchange
   const probeFact = buildOracleFactGraph([probe]).exchangesById.get(oracleFactId(probe))!
@@ -95,4 +100,39 @@ test('TP twin: a value that changes only after a recorded later write by another
 })
 test('TP twin: a later owner read of another object is no read of the target', () => {
   assert.equal(settle(at(reverted(9), 9, { path: '/api/items/item_a9' })), 'confirmed')
+})
+
+// Each credit leg (JSON record, server-rendered page, CSV export, form write) re-reads a later owner read its own way.
+const writeTps = loadInlineTenancyCorpus().filter(
+  c => c.side === 'tp' && (c.tenancyPin as { readonly mode?: string }).mode === 'write',
+)
+/** `x` read again by the owner after every exchange of the round. */
+const again = (x: TenancyCanaryExchange): TenancyCanaryExchange => ({
+  ...x,
+  exchangeId: 'again',
+  seq: 10_000,
+  ...(x.sentOrder === undefined ? {} : { sentOrder: 100_000, doneOrder: 100_001 }),
+})
+test('TP twin: every write case of the corpus still confirms when the owner repeats the credited read', () => {
+  assert.ok(
+    writeTps.some(c => c.id === 'tp-surv1-ct-lie-owner-anchor-write-tp'),
+    'a page round',
+  )
+  for (const c of writeTps) {
+    const input = corpusTenancyInput(c)
+    assert.equal(settleRound(input, [again(input.afterReadExchange!)]), 'confirmed', c.id)
+  }
+})
+test('FP: every write case of the corpus rejects once a later owner read shows the prior value', () => {
+  for (const c of writeTps) {
+    const input = corpusTenancyInput(c)
+    assert.equal(settleRound(input, [again(input.beforeReadExchange!)]), NOT_HELD, c.id)
+  }
+})
+test('FP: a later JSON body with a repeated key is two readings, never a page that shows the write', () => {
+  const page = writeTps.find(c => c.id === 'tp-surv1-ct-lie-owner-anchor-write-tp')!
+  const input = corpusTenancyInput(page)
+  const responseBody = `{"name":"old","name":"${input.mutationCanary!}"}`
+  const twice = { ...again(input.afterReadExchange!), responseBody }
+  assert.equal(settleRound(input, [twice]), NOT_HELD)
 })

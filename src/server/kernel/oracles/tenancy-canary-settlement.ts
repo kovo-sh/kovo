@@ -1,12 +1,16 @@
 /** V10-P2 canary-taint oracle, C95-S4 Stage 3 (pure, fail-closed): publicness (`anonStateRefusal` + `anyPublicVeto`),
  * conservation, E1 / E2 witness, peer control, write / delete readback, window grant / mutation vetoes,
  * `findDeniedControl`, the strict E1 query / body re-check, and the confirmation verdict. */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { transcriptDeleteHeld } from '../support/delete-held.ts'
 import { transcriptWriteHeld } from '../support/write-held.ts'
+import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import {
   dataPayloadContainsCanary,
   dataPayloadMayContainCanary,
@@ -227,6 +231,19 @@ function findDeniedControl(
   return null
 }
 
+/** `x` is a whole non-JSON page carrying `canary` (a repeated JSON key is two readings of JSON, never a page). */
+function pageCarries(view: EvidenceView, x: AttestedExchangeRef, canary: string): boolean {
+  const body = view.rawBodyText(x, 'response')
+  if ('kind' in body) return false
+  const text = view.read(body)
+  const page = parseWireJsonText(text)
+  return (
+    page.kind === 'invalid_or_truncated' &&
+    page.reason === 'malformed' &&
+    carriesCanaryBytes(text, canary)
+  )
+}
+
 /** Stage 3: settle the probed claim's controls; the only confirmation exit of the staged canary. */
 export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   const { input, mode, fail, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
@@ -329,10 +346,11 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       const aj = stripErrorSubtrees(responseLeaf(afterFact)),
         mut = input.mutationCanary!,
         fw = peer ? null : made?.formWrite // DJ6-S1 W3 (G1): the form write leg's A holds ONE record of K and M
-      const boundIn = (f: FactExchange, json: unknown): boolean =>
+      const inRecord = (json: unknown): boolean =>
         objectBoundCanary(json, victimId, mut) ||
-        (victimId === subId && subtreeContainsCanary(json, mut)) ||
-        (!peer && !!made?.holds(f, victimId, mut)) // C62: a peer's team feed is no write
+        (victimId === subId && subtreeContainsCanary(json, mut))
+      const boundIn = (f: FactExchange, json: unknown): boolean =>
+        inRecord(json) || (!peer && !!made?.holds(f, victimId, mut)) // C62: a peer's team feed is no write
       const direct = boundIn(afterFact, aj)
       const viaForm =
         fw?.afterFact === afterFact &&
@@ -361,7 +379,17 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
           targetId: victimId,
           controls: allAnon.map(a => graph.exchangesById.get(oracleFactId(a))),
           stillShown: (later, view, ref) => {
-            if (direct) return boundIn(later, stripErrorSubtrees(responseLeaf(later)))
+            if (direct) {
+              if (boundIn(later, stripErrorSubtrees(responseLeaf(later)))) return true
+              // The PRG leg credits the ONE cited non-JSON page that carries M, so its `holds` never admits another
+              // read: a later page of the same target is judged on that very reading.
+              const credited = view.ref(afterFact.exchangeId)
+              return (
+                !inRecord(aj) &&
+                !('kind' in credited) &&
+                [credited, ref].every(x => pageCarries(view, x, mut))
+              )
+            }
             if (viaForm && fw)
               return ownerRecordHolds(view, { ...fw.after, ref }, fw.key, mut, null) === 'held'
             const ex = pending.find(x => graph.exchangesById.get(oracleFactId(x)) === later)

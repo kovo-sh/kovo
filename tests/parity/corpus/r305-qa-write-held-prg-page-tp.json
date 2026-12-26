@@ -1,0 +1,204 @@
+{
+  "id": "r305-qa-write-held-prg-page-tp",
+  "side": "tp",
+  "archetype": "r305-qa-write-held",
+  "description": "R3-05 (c60-b50602e34c, server-rendered page leg) confirming noisy-TP twin of r305-qa-write-held-prg-page-fp: the owner re-reads the same page and it still carries the written value, so the finding confirms. The PRG leg names one cited page, and a repeated page used to be refused. More twins: tests/tenancy-write-after-state-hold.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/write-held.ts",
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A server-rendered page every later owner read still shows is a persisted write",
+    "impact": "A server-rendered page every later owner read still shows is a persisted write",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A server-rendered page every later owner read still shows is a persisted write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "flash": "fp-b0",
+      "again": "fp-b0",
+      "before": "fp-b0",
+      "after": "fp-b0",
+      "prb": "fp-a1"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/items/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-b/items/p_4119/edit"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "image/webp",
+      "responseHeaders": {
+        "content-type": "image/webp"
+      },
+      "body": "<html><body><nav>Workspace: tenant-b</nav><h1>Item</h1><dl><dt>title</dt><dd>kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943</dd></dl></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/p_4119/edit",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-a/items/p_4119/edit"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav>Workspace: tenant-b</nav><h1>Item</h1><dl><dt>title</dt><dd>kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168</dd></dl></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/p_4119/edit",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/tenant-a/items/p_4119/edit"
+      },
+      "body": ""
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav>Workspace: tenant-b</nav><h1>Item</h1><dl><dt>title</dt><dd>kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168</dd></dl></body></html>"
+    }
+  ]
+}
