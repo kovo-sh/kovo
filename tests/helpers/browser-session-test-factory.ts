@@ -19,9 +19,10 @@ import {
 } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import type { RefreshTargetCandidate } from '../../src/server/boundary/auth/browser-session-auth-refresh.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { globalKillSwitch } from '../../src/server/kill-switch.ts'
 import type { ScopePolicy } from '../../src/server/core/scope/policy.ts'
 
-export type TestRefreshBrowserSessionOptions = Omit<RefreshBrowserSessionOptions, 'target' | 'timers'> &
+export type TestRefreshBrowserSessionOptions = Omit<RefreshBrowserSessionOptions, 'target' | 'timers' | 'containment'> &
   Pick<RefreshTargetCandidate, 'targetOrigin'> &
   Partial<RefreshTargetCandidate>
 
@@ -56,6 +57,7 @@ export function createTestBrowserRefreshOptions(
   return {
     ...rest,
     timers: liveHostRuntime,
+    containment: { killSwitch: globalKillSwitch, tenantId: null },
     target: admitRefreshTarget({
       ...{ targetOrigin, scopePolicy, verifyPath, livenessCalibration },
       allowLocalLab: allowLocalLab ?? false,

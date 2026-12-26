@@ -261,6 +261,34 @@ test('graphql-ws conversation: forwards the init payload and captures the server
   }
 })
 
+test('graphql-ws conversation: a frame-protocol violation settles as an errored end with the events already read', async () => {
+  const lb = await startWs(conn => {
+    conn.onText(text => {
+      const { type } = JSON.parse(text) as { type: string }
+      if (type === 'connection_init') conn.send(serverFrame(0x1, '{"type":"connection_ack"}'))
+      if (type !== 'subscribe') return
+      conn.send(serverFrame(0x1, '{"id":"1","type":"next","payload":{"data":{"n":1}}}'))
+      conn.send(serverFrame(0x0, 'orphan continuation'))
+    })
+  })
+  try {
+    const out = await runGraphqlWsExchange(
+      lb.url('/graphql'),
+      LOOPBACK,
+      wireOptions(),
+      { dialect: 'graphql-ws', query: 'subscription { n }' },
+      AbortSignal.timeout(3_000),
+    )
+    assert.equal(out.connected, true)
+    assert.match(out.error ?? '', /continuation frame out of sequence/)
+    assert.deepEqual(out.graphqlWs?.end, { kind: 'server_error' })
+    assert.deepEqual([out.graphqlWs?.acked, out.graphqlWs?.nextCount], [true, 1])
+    assert.equal(out.frames.length, 4)
+  } finally {
+    await lb.close()
+  }
+})
+
 test('kovo.ws untilFirstNext: a script connection_init rides as the init payload (mint handles resolved)', () => {
   const scope = {
     targetOrigin: 'http://app.test',

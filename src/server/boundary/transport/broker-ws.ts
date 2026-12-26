@@ -324,6 +324,7 @@ async function runRawWsScript(
       return quietBound ? { kind: 'full_quiet_window' } : { kind: 'deadline' }
     }
     if (outcome.kind === 'budget_exhausted') return failed(budgetFailure(log, outcome.exhausted))
+    if (outcome.kind === 'session_failed') return failed(outcome.message)
     const message = outcome.message
     received += 1
     if (

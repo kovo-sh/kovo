@@ -410,6 +410,7 @@ export async function browserSessionLoginStrategy(
               verifyPath: explicitVerifyPath,
               livenessCalibration: capture.livenessCalibration ?? undefined,
             }),
+            containment: { killSwitch: deps.killSwitch, tenantId: effectiveTenantId },
             timers: deps.signInTimers,
             storageState: playwrightStorageStateOf(capture),
             originAllowlist: persona.originAllowlist,

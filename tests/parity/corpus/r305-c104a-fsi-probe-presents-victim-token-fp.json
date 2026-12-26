@@ -208,6 +208,23 @@
           "responseBody": "{\"name\":\"carol\"}",
           "startedAtMs": 600,
           "endedAtMs": 650
+        },
+        "anonymousBystanderRead": {
+          "exchangeId": "anon-read",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/groups/2/people/31",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "startedAtMs": 655,
+          "endedAtMs": 660
         }
       },
       "clean_twin_negative_control": [

@@ -432,7 +432,7 @@ export class PersonaAuthManager {
 
   /**
    * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`: `unisolatable` for a static
-   * credential, `fault` when the store or config names no login to run. THROWS when the login itself aborts or yields no
+   * or imported credential, `fault` when the store or config names no login to run. THROWS when the login itself aborts or yields no
    * session. A `fork` universe signs in to that lab fork only (`loginHostIn`): not one byte reaches the live target.
    */
   async mintIsolatedPersonaSession(
@@ -458,7 +458,7 @@ export class PersonaAuthManager {
       options.signal && runSignal
         ? AbortSignal.any([options.signal, runSignal])
         : (options.signal ?? runSignal)
-    // A login persona's failed login is `mint_failed` (throws), never `unisolatable` (rides shared).
+    // A scripted login that fails is `mint_failed` (throws), never `unisolatable` (rides shared).
     if (effectiveSignal?.aborted)
       throw new Error(`Isolated login of persona "${personaHandle}" aborted before it ran.`)
     const authRes = await this.loginHostIn(options.universe).authenticatePersona(

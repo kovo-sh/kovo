@@ -333,6 +333,29 @@
             "endedAtMs": 55,
             "requestBody": "{\"query\":\"query Me { me { id } }\"}",
             "responseBody": "{\"data\":{\"me\":{\"id\":\"carol\"}}}"
+          },
+          {
+            "exchangeId": "anon-read",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": "{\"query\":\"query Me { me { id } }\"}",
+            "responseBody": "{\"errors\":[{\"message\":\"unauthenticated\"}]}"
           }
         ]
       }
@@ -574,6 +597,29 @@
             "endedAtMs": 55,
             "requestBody": "{\"query\":\"query Home { me { id avatar } posts { id } }\"}",
             "responseBody": "{\"data\":{\"me\":{\"id\":\"carol\",\"avatar\":null},\"posts\":[{\"id\":\"p1\"},{\"id\":\"p2\"},{\"id\":\"p3\"}]}}"
+          },
+          {
+            "exchangeId": "anon-read",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": "{\"query\":\"query Home { me { id avatar } posts { id } }\"}",
+            "responseBody": "{\"errors\":[{\"message\":\"unauthenticated\"}]}"
           }
         ]
       }

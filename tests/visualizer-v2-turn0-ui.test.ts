@@ -134,10 +134,12 @@ const table = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =
       open,
       now: START,
       activeId: null,
+      chatAgentId: null,
       stepHref: stepId => `/step/${stepId}`,
       onActivate: ignore,
       onOpenChange: ignore,
       onOpenStep: ignore,
+      onOpenChat: ignore,
     }),
   )
 
@@ -155,7 +157,7 @@ test('the first view is three collapsed rows, and phases that do not exist yet c
   const phases = phasesOf(failedSignIn())
   assert.deepEqual(says(phases, parseOpen(undefined)), [
     '1 Turn-0: has failure',
-    '1 Continuous loop: not built',
+    '1 Continuous loop: not recorded for this run',
     '1 Post-loop review: not built',
   ])
   const html = table(phases, parseOpen(undefined))
@@ -352,7 +354,7 @@ test('an older run says so and shows no time, bar or success', () => {
   assert.equal(timeAxis(phases, START), null)
   const rows = timelineRows(phases, ALL)
   assert.equal(rows.length, 9)
-  for (const row of rows.slice(0, 7)) {
+  for (const row of rows.slice(0, 8)) {
     assert.equal(row.status.label, 'not recorded for this run')
     assert.equal(durationOf(row.time, START), null)
   }

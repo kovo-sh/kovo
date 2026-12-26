@@ -140,11 +140,21 @@ function assistantTurn(
   }
 }
 
+/** One transcript row: the agent session it belongs to (`data.branchId`) and its index there (`data.turn`). */
+export interface SessionTurnRef {
+  readonly branchId: string
+  readonly branchTurn: number
+}
+
 /**
- * Read one session DB in commit order. `absent` when the file does not exist; throws {@link SessionDbUnreadableError}
- * when SQLite fails mid-read (never a partial transcript).
+ * Read one session DB (or, with `only`, the rows of one turn) in commit order. `absent` when the file does not exist;
+ * throws {@link SessionDbUnreadableError} when SQLite fails mid-read (never a partial transcript).
  */
-export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRead {
+export function readSessionDb(
+  dataDir: string,
+  sessionId: SessionId,
+  only: SessionTurnRef | null = null,
+): SessionRead {
   const path = sessionDbPath(dataDir, sessionId)
   if (!existsSync(path)) return { kind: 'absent', path }
   const built: Array<ReturnType<typeof assistantTurn>> = []
@@ -154,9 +164,18 @@ export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRea
   let db: DatabaseSync | undefined
   try {
     db = openReadOnlySqlite(path)
-    for (const row of db
-      .prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC')
-      .iterate()) {
+    const rows =
+      only === null
+        ? db.prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC').iterate()
+        : db
+            .prepare(
+              `SELECT id, commit_seq, record FROM entries
+               WHERE CASE WHEN json_valid(record) THEN json_extract(record, '$.data.branchId') = ?
+                 AND json_extract(record, '$.data.turn') = ? END
+               ORDER BY commit_seq ASC`,
+            )
+            .iterate(only.branchId, only.branchTurn)
+    for (const row of rows) {
       const record =
         typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
       if (!isRec(record) || ('model' in record && !Array.isArray(record.model))) {

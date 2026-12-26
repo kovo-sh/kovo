@@ -8,20 +8,20 @@
  * recreated, restarted, added, removed or re-networked container is another topology. Unrelated containers are not in it.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
+import { readEngineList } from './lab-engine-list.ts'
 import { containerGone } from './lab-fork-pg-mounts.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { composeProjectsOf } from './target-log-reader.ts'
 
 export type AttachTopologyReading =
   | { readonly kind: 'observed'; readonly key: string }
-  /** The engine did not identify every container's current start: equal to no other reading, itself included. */
+  /** The engine did not identify every container's current start and endpoint names: equal to no other reading, itself included. */
   | { readonly kind: 'unattested' }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
-const sortedNames = (value: unknown): unknown[] => (Array.isArray(value) ? [...value].sort() : [])
 
 interface RunningContainer {
   readonly id: unknown
@@ -43,13 +43,18 @@ function runningContainerOf(line: string): RunningContainer {
   }
 }
 
-const endpointsOf = ({ networks }: RunningContainer): unknown[] =>
-  Object.keys(networks)
-    .sort()
-    .map(name => {
-      const { NetworkID, Aliases, DNSNames } = asRecord(networks[name])
-      return [name, NetworkID ?? null, sortedNames(Aliases), sortedNames(DNSNames)]
-    })
+/** The container's endpoints in network order, or `null` when the names of one are no list. */
+function endpointsOf({ networks }: RunningContainer): readonly unknown[] | null {
+  const endpoints: unknown[] = []
+  for (const name of Object.keys(networks).sort()) {
+    const { NetworkID, Aliases, DNSNames } = asRecord(networks[name])
+    const aliases = readEngineList(Aliases, 'Aliases')
+    const dnsNames = readEngineList(DNSNames, 'DNSNames')
+    if (aliases.kind === 'malformed' || dnsNames.kind === 'malformed') return null
+    endpoints.push([name, NetworkID ?? null, [...aliases.items].sort(), [...dnsNames.items].sort()])
+  }
+  return endpoints
+}
 
 /**
  * The topology `primaryId` (of compose project `project`) runs in now. The listing is host-wide, so a container of any
@@ -92,8 +97,11 @@ export async function readAttachTopology(
     c => typeof c.id === 'string' && typeof c.startedAt === 'string' && c.startedAt !== '',
   )
   if (!identified || !own.some(c => c.id === primaryId)) return { kind: 'unattested' }
-  const containers = reachable
-    .map(c => JSON.stringify([c.id, c.startedAt, c.state, endpointsOf(c)]))
-    .sort()
-  return { kind: 'observed', key: JSON.stringify([primaryId, project, containers]) }
+  const containers: string[] = []
+  for (const c of reachable) {
+    const endpoints = endpointsOf(c)
+    if (endpoints === null) return { kind: 'unattested' }
+    containers.push(JSON.stringify([c.id, c.startedAt, c.state, endpoints]))
+  }
+  return { kind: 'observed', key: JSON.stringify([primaryId, project, containers.sort()]) }
 }

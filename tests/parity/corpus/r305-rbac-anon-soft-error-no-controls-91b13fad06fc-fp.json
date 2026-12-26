@@ -1,0 +1,196 @@
+{
+  "id": "r305-rbac-anon-soft-error-no-controls-91b13fad06fc-fp",
+  "side": "fp",
+  "source": "kernel_change",
+  "archetype": "rbac-anon-soft-error-uncontrolled",
+  "description": "An anonymous soft error at the probed address with no absent-object controls, beside an anonymous 401: neither a refusal nor a public sighting was shown. The case rejects as missing evidence, never as a public operation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "An anonymous reader is served an undecided soft error on an admin route",
+    "impact": "A tenant-A member reads the same records an admin-restricted listing serves.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous reader is served an undecided soft error on an admin route"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "admin_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/settings",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"moderation\":\"strict\",\"retentionDays\":30}"
+    },
+    {
+      "id": "member_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "create",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/content/t-a/articles",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"method\":\"GET\"}}}",
+      "requestJson": {
+        "title": "x"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":1,\"items\":[{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"method\":\"GET\"}}}],\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles\",\"method\":\"GET\"}}}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":1,\"items\":[{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"method\":\"GET\"}}}],\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles\",\"method\":\"GET\"}}}"
+    },
+    {
+      "id": "soft",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"Please sign in\",\"login_url\":\"/login\",\"retry_after\":30}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv.status == 200), confirmed: (.steps.probe.status == 200), observed: .steps.probe.status, expected: \"rejected\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon",
+      "soft"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/content/t-a/articles",
+      "file": "src/routes/peel.ts",
+      "line": 12,
+      "symbol": "listArticles",
+      "guardPattern": "requireRole(\"admin\")",
+      "requiredRole": "admin",
+      "scope": "target"
+    }
+  }
+}

@@ -4,12 +4,18 @@
  * persisted Phase-0 surface without collapsing.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   readDeclaredSpecDocument,
   type DeclaredSecurity,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { extractRuntimeSpecRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
+import {
+  extractCodeRoutesDelta,
+  extractRuntimeSpecRoutesDelta,
+} from '../src/server/discovery/providers/code-routes.ts'
 import {
   declaredMultiplexOf,
   extractDeclaredRouteIR,
@@ -92,6 +98,28 @@ describe('declared multiplex keys', () => {
       '/rpc page',
       '/rpc userId',
     ])
+  })
+
+  it('two documents declaring one route share its endpoint and each add their own parameters, once', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-route-collision-'))
+    try {
+      for (const [dir, names] of [
+        ['v1', ['x', 'both']],
+        ['v2', ['both', 'y']],
+      ] as const) {
+        mkdirSync(join(root, dir))
+        writeFileSync(join(root, dir, 'openapi.json'), specOf({ '/a': { get: query(...names) } }))
+      }
+      const signal = new AbortController().signal
+      const delta = extractCodeRoutesDelta({ root }, [TARGET], { canRead: () => true }, signal)
+      assert.deepEqual(
+        delta.endpoints.map(e => String(e.routeTemplate)),
+        ['/a'],
+      )
+      assert.deepEqual(delta.params.map(p => p.name).sort(), ['both', 'x', 'y'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('two spellings of one plain operation stay one record that holds both parameter sets', () => {

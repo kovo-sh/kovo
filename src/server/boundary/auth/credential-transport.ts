@@ -306,16 +306,19 @@ export class CredentialTransport {
 
   /** The `form_login` loopback proxy: the shared auth proxy, dialing only the launch-validated DNS pins. */
   async createFormLoopbackProxy(params: {
+    tenantId: string | null
     policy: AuthOriginPolicy
     pinnedHosts: ReadonlyMap<string, readonly string[]>
     labVendorUpstreams: VirtualUpstreamMap
     onDenied: NonNullable<EgressPolicy['onDenied']>
   }): Promise<EgressLoopbackProxy> {
-    const { policy, pinnedHosts, labVendorUpstreams, onDenied } = params
+    const { tenantId, policy, pinnedHosts, labVendorUpstreams, onDenied } = params
     return await createAuthLoopbackProxy(
       { current: policy },
       {
         egress: this.egress,
+        killSwitch: this.killSwitch,
+        tenantId,
         timeoutMs: this.timeoutMs,
         resolveHost: pinnedHostResolver(pinnedHosts, this.resolveHost),
         labVendorUpstreams,

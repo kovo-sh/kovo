@@ -17,7 +17,9 @@
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
 #   5. per-commit `Parity-case:` / `Contract-change:` trailers (scripts/self-check-kernel-parity.sh -> the merge
 #      gate's own scripts/check-contract-change.ts against the same resolved base; always run, ~0.05s: the checker
-#      alone decides which commits need a trailer);
+#      alone decides which commits need a trailer), then the gate's TP-twin rule over the same range
+#      (scripts/check-kernel-review.ts --tp-twins-only, under 1s: a new rejecting FP case needs a confirming TP twin;
+#      a missing review stamp never fails it);
 #   5b. merge-enqueue hygiene guards (always run, ~1s): the pre-enqueue STALE_REVERT guard over the commits
 #      (scripts/lib/stale-revert-guard.mts --target <base>, exit 75 = INCONCLUSIVE) and the gate's zero-contention
 #      registries + generated-index ratchet (scripts/check-zero-contention-registries.ts --base <fork point>), run
@@ -64,7 +66,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -215,7 +217,7 @@ else
   echo "no kernel files touched"
 fi
 
-step "per-commit Parity-case / Contract-change trailers"
+step "per-commit Parity-case / Contract-change trailers + TP twins"
 run bash scripts/self-check-kernel-parity.sh --base "$BASE"
 
 step "merge-enqueue hygiene (stale-revert, zero-contention registries)"

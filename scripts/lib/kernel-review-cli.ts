@@ -11,6 +11,7 @@ Options:
   --widen <path>           Include an extra repo-relative file in the range check (repeatable)
   --json                   Emit structured JSON result
   --delta-session <json>   Also verify a proposed host pass=delta reviewer-session record's chain at HEAD
+  --tp-twins-only          Judge only the TP-twin parity rule over <base>..HEAD (no review trailer needed)
   -h, --help               Show this help
 
 Post-merge review backlog (Post-review: pending <review-id>; Expedited-kernel-fix: registers expedited-<sha12>):
@@ -37,6 +38,13 @@ type ReviewCliArgs =
       deltaSession: string | undefined
       widen: readonly string[]
     }
+  | {
+      kind: 'tp-twins'
+      rootDir: string
+      json: boolean
+      baseRef: string
+      widen: readonly string[]
+    }
 
 function usageError(message: string): ReviewCliArgs {
   process.stderr.write(`error: ${message}\n`)
@@ -48,6 +56,7 @@ export function parseKernelReviewCli(argv: readonly string[], repoRoot: string):
   let baseRef = 'HEAD~1'
   let explicitBase: string | null = null
   let rangeOnly = false
+  let tpTwinsOnly = false
   let json = false
   let pendingMode: 'fail' | 'list' | null = null
   let deltaSession: string | undefined
@@ -73,6 +82,10 @@ export function parseKernelReviewCli(argv: readonly string[], repoRoot: string):
     }
     if (arg === '--range-only') {
       rangeOnly = true
+      continue
+    }
+    if (arg === '--tp-twins-only') {
+      tpTwinsOnly = true
       continue
     }
     if (arg === '--base') {
@@ -110,6 +123,9 @@ export function parseKernelReviewCli(argv: readonly string[], repoRoot: string):
   if (pendingMode !== null && deltaSession !== undefined) {
     return usageError('--delta-session is a range (--base) check, not a post-review scan')
   }
+  if (tpTwinsOnly && (pendingMode !== null || deltaSession !== undefined)) {
+    return usageError('--tp-twins-only is a range (--base) check of its own')
+  }
   if (rangeOnly && (pendingMode === null || explicitBase === null)) {
     return usageError('--range-only requires --fail-on-pending/--list-pending AND --base <ref>')
   }
@@ -117,5 +133,6 @@ export function parseKernelReviewCli(argv: readonly string[], repoRoot: string):
     if (widen.length) return usageError('--widen requires a range check')
     return { kind: 'pending', rootDir, json, pendingMode, since: rangeOnly ? explicitBase : null }
   }
+  if (tpTwinsOnly) return { kind: 'tp-twins', rootDir, json, baseRef, widen }
   return { kind: 'range', rootDir, json, baseRef, deltaSession, widen }
 }

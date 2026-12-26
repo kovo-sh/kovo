@@ -46,6 +46,7 @@ import { redact, redactExactValues } from '../src/server/redact.ts'
 import { hasSecretLeak } from '../src/server/engine/cassette.ts'
 import { computeSubjectImpactRank } from '../src/server/core/dedup/root-violation-edge.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { attestedPersonas, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
@@ -537,7 +538,7 @@ test('redaction: onTurn receives the same sanitized turn record the durable writ
     close: async () => {},
   }
   const st = createTestSeamBridgeState('run-t', createTestExecutionSeam(seam))
-  const binding = createSeamTranscript(st, writer)
+  const binding = createSeamTranscript(st, writer, UNRECORDED_LOOP)
   binding.port.recordTurn({ sessionId: 'w1', turnIndex: 1, role: 'assistant', content: `using ${NAMED_SECRET}`, metadata: {
     thinking: `trace ${NAMED_SECRET}`,
     toolCalls: [{ id: 'c1', name: 'bash', arguments: JSON.stringify({ command: `echo ${NAMED_SECRET}` }) }],

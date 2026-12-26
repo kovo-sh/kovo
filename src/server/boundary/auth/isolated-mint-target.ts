@@ -1,16 +1,21 @@
 // @closed-union
 /**
- * Which persona an isolated login signs in, and the typed answer of the mint. Only a static credential is
- * `unisolatable` (there is no login to replay, so the shared session stays authoritative). A store or config fault is a
- * `fault`: the requested isolated session has no credential, and the shared one is never sent in its place.
+ * Which persona an isolated login signs in, and the typed answer of the mint. A persona with no login to replay is
+ * `unisolatable`, so the shared session stays authoritative: a static credential, or an `imported` session (its login
+ * re-reads the ONE session the operator pasted). A store or config fault is a `fault`: the requested isolated session
+ * has no credential, and the shared one is never sent in its place.
  */
+import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import type { IsolatedPersonaSession } from '../../broker-session-isolation.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
 import { resolveRunPersonas } from '../custody/vault.ts'
 
+/** Why a persona has no login to replay. */
+export type UnisolatableReason = 'static_credential' | 'imported_session'
+
 export type IsolatedMintResult =
   | { readonly kind: 'minted'; readonly session: IsolatedPersonaSession }
-  | { readonly kind: 'unisolatable'; readonly why: 'static_credential' }
+  | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
   | {
       readonly kind: 'fault'
       readonly why:
@@ -73,6 +78,8 @@ export function resolveIsolatedLogin(
         : [...personas.values()].find(p => p.id === personaId)
     if (persona === undefined) return notFound('is not an approved persona of the run')
     if (persona.authKind !== 'login') return { kind: 'unisolatable', why: 'static_credential' }
+    if (canonicalPersonaLoginAdapter(persona.loginConfig?.adapter) === 'imported')
+      return { kind: 'unisolatable', why: 'imported_session' }
     if (!persona.secretPath || !persona.loginConfig)
       return {
         ...{ kind: 'fault', why: 'login_config_missing' },

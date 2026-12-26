@@ -3,6 +3,7 @@
  * refresh options/results (split from `browser-session-auth.ts`).
  */
 import type { AuthBrowserDriver } from './auth-browser-driver.ts'
+import type { AuthContainment } from './auth-loopback-proxy.ts'
 import type { AdmittedRefreshTarget } from './browser-session-auth-refresh.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
@@ -90,6 +91,8 @@ export interface InteractiveLoginCaptureSession {
 export interface RefreshBrowserSessionOptions {
   /** The only way in: `admitRefreshTarget` judged its scope policy and its verify path against the active run. */
   target: AdmittedRefreshTarget
+  /** Halts the refresh proxy; the caller also binds the same switch to `signal`, which closes the browser. */
+  containment: AuthContainment
   /** Timer source of the settle's quiet window. */
   timers: SignInTimers
   storageState: PlaywrightStorageState

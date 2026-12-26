@@ -46,7 +46,7 @@ import { roundBrowserOf, type RoundBrowserPort } from '../prove-round-browser.ts
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 
-/** A round without a sealable variant (or judged on its script pages alone) sends nothing: its builder names the gap. */
+/** A round without a sealable variant (one with an over-filled slot, or judged on its script pages alone) sends nothing: its builder names the gap. */
 export const prepare: ArmPrepare<HeaderContractEvidence> = async ctx => ({
   kind: 'ready',
   evidence: await evidenceOf(ctx),
@@ -54,8 +54,10 @@ export const prepare: ArmPrepare<HeaderContractEvidence> = async ctx => ({
 
 async function evidenceOf(ctx: RouteSettlementContext): Promise<HeaderContractEvidence> {
   const { core, state } = ctx
-  const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
-  if (canary === undefined || variant === undefined || scripted) return { kind: 'unpaired' }
+  const { mode, canary, slots, scripted } = headerContractArmsOf(ctx)
+  if (canary === undefined || scripted || slots.kind === 'ambiguous') return { kind: 'unpaired' }
+  const { variant, control } = slots.arms
+  if (variant === undefined) return { kind: 'unpaired' }
   if (!control)
     await armPlannedNegControls(
       core,

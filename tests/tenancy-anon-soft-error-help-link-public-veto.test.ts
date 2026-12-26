@@ -193,7 +193,14 @@ test('@kernel rec53d FP: record data beside an anonymous error still vetoes', ()
   for (const body of SERVED) {
     const v = read(served(JSON.stringify(body)))
     assert.equal(v.confirmed, false, JSON.stringify(body))
-    assert.equal(v.rejectedBy, 'public_route_or_anon_canary_leak', JSON.stringify(body))
+    // A canary or a nested record is a public sighting on its own; a lone scalar is only a difference from absent items.
+    const text = JSON.stringify(body)
+    const nested = Object.values(body as object).some(x => typeof x === 'object')
+    const code =
+      text.includes(CANARY) || nested
+        ? 'public_route_or_anon_canary_leak'
+        : 'anon_refusal_differs_from_absent'
+    assert.equal(v.rejectedBy, code, text)
   }
 })
 

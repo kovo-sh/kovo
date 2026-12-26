@@ -74,6 +74,23 @@ export const carriesMutationCanary = (
   return canaries.some(c => c.kind === 'mutationCanary' && used.has(c.handle))
 }
 
+/** How the target answered a canary-carrying send: an HTTP status, or a WebSocket conversation that ran to its end. */
+export type OwnerSendSettlement =
+  | { readonly kind: 'http'; readonly status: number }
+  | { readonly kind: 'ws_conversation' }
+
+function landingOf(settled: OwnerSendSettlement): 'accepted' | 'redirect' | 'refused' {
+  switch (settled.kind) {
+    case 'ws_conversation':
+      return 'accepted'
+    case 'http':
+      if (isHttp2xx(settled.status)) return 'accepted'
+      return isRedirectStatus(settled.status) ? 'redirect' : 'refused'
+    default:
+      return assertNever(settled, 'OwnerSendSettlement')
+  }
+}
+
 /**
  * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx) or
  * settled by a redirect (a server-rendered Post-Redirect-Get create answers `302` / `303`): a rejected (4xx / 5xx)
@@ -92,14 +109,14 @@ export function attributeCanaryMints(
     readonly exchangeId: string
     readonly seq: number
     readonly roleTag?: string
-    /** The exchange's response status (the host transport always records it). */
-    readonly status?: number
+    readonly settled: OwnerSendSettlement
   },
 ): void {
   const owner = toAuthenticatedPersona(sender.persona)
   if (!sender.authenticated || owner === null || !isNamedTenant(sender.tenant)) return
-  const accepted = sender.status === undefined || isHttp2xx(sender.status)
-  if (!accepted && !isRedirectStatus(sender.status!)) return
+  const landing = landingOf(sender.settled)
+  if (landing === 'refused') return
+  const accepted = landing === 'accepted'
   const used = new Set(usedHandles)
   for (const canary of canaries) {
     const supersedes = accepted && canary.mintSettle === 'redirect'

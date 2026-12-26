@@ -56,7 +56,10 @@ const universalPrompt = (story: readonly string[]): string =>
 /** One `kovo.prove` slot a settlement reads. */
 type ProveSlot = 'probe' | 'control' | 'setup' | 'observe'
 
-/** One `kovo.prove({ ... })` call: its slot names and its witness kind (`none`, the literal, or `non-literal`). */
+/**
+ * One `kovo.prove({ ... })` call: its slot names and its witness kind (`none`, the literal, or `non-literal`). The SDK
+ * takes the kind bare (`witness: '<kind>'`) or wrapped (`witness: { kind }`), so both read as the same literal.
+ */
 interface ProveMark {
   readonly slots: ReadonlySet<string>
   readonly witness: string
@@ -100,7 +103,7 @@ function scriptFactsOf(code: string): {
           witness:
             witness === undefined
               ? 'none'
-              : (stringOf(propertiesOf(witness).get('kind')) ?? 'non-literal'),
+              : (stringOf(witness) ?? stringOf(propertiesOf(witness).get('kind')) ?? 'non-literal'),
         })
       }
     }

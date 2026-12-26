@@ -1,5 +1,6 @@
 import { createFileRoute, getRouteApi, Outlet, useChildMatches } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { AgentChat } from '../../../components/run-timeline/agent-chat.tsx'
 import { LiveContent, Notice, TimelineFrame } from '../../../components/run-timeline/page-frame.tsx'
 import { hasRunningRow, parseOpen, serializeOpen } from '../../../components/run-timeline/model.ts'
 import { TimelineTable } from '../../../components/run-timeline/timeline-table.tsx'
@@ -8,14 +9,24 @@ import { plural, runLabel } from '../../../components/run/format.ts'
 import type { RunTimeline } from '../../../actions/run-timeline.ts'
 import { NotFoundView } from '../../__root.tsx'
 
-type TimelineSearch = { open?: string }
+/** `open`: the open rows. `agent`: whose chat is open. `turn`: the 1-based place of the turn in view in that chat. */
+type TimelineSearch = { open?: string; agent?: string; turn?: number }
 
-/** Team-only. The step page is a child route, so it keeps `open` in its URL and Back restores the same rows. */
+/** Team-only. The step page is a child route, so it keeps these in its URL and Back restores the same view. */
 export const Route = createFileRoute('/runs/$runId/timeline')({
-  validateSearch: (search: Record<string, unknown>): TimelineSearch =>
-    typeof search.open === 'string' ? { open: search.open } : {},
+  validateSearch: ({ open, agent, turn }: Record<string, unknown>): TimelineSearch => ({
+    ...(typeof open === 'string' ? { open } : {}),
+    ...(typeof agent === 'string' ? { agent } : {}),
+    ...(typeof turn === 'number' && Number.isSafeInteger(turn) && turn > 0 ? { turn } : {}),
+  }),
   component: TimelineRoute,
 })
+
+function stepHrefOf(runId: string, stepId: string, search: TimelineSearch): string {
+  const given = Object.entries(search).filter(([, value]) => value !== undefined)
+  const query = new URLSearchParams(given.map(([name, value]) => [name, String(value)]))
+  return `/runs/${runId}/timeline/${stepId}${query.size ? `?${query}` : ''}`
+}
 
 const runRoute = getRouteApi('/runs/$runId')
 
@@ -57,6 +68,41 @@ function LoadedTimeline({
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const now = useTicker(hasRunningRow(timeline.phases))
+  const open = parseOpen(search.open)
+  const { open: openRows, agent } = search
+  const update = useCallback(
+    (change: TimelineSearch) =>
+      navigate({
+        search: previous => ({ ...previous, ...change }),
+        replace: true,
+        resetScroll: false,
+      }),
+    [navigate],
+  )
+  const openStep = useCallback(
+    (stepId: string, change: TimelineSearch) =>
+      navigate({
+        to: '/runs/$runId/timeline/$stepId',
+        params: { runId, stepId },
+        search: previous => ({ ...previous, ...change }),
+      }),
+    [navigate, runId],
+  )
+  const chatStepHref = useCallback(
+    (stepId: string, turn: number) => stepHrefOf(runId, stepId, { open: openRows, agent, turn }),
+    [runId, openRows, agent],
+  )
+  const openChatStep = useCallback(
+    async (stepId: string, turn: number) => {
+      onActivate(stepId) // Back puts the keyboard on this card
+      await update({ turn })
+      await openStep(stepId, { turn })
+    },
+    [onActivate, update, openStep],
+  )
+  const closeChat = useCallback(() => void update({ agent: undefined, turn: undefined }), [update])
+  const showTurn = useCallback((turn: number) => void update({ turn }), [update])
+  const agents = timeline.phases.flatMap(phase => (phase.kind === 'loop' ? phase.agents : []))
   const missing = timeline.lostWrites + timeline.unreadableRecords
   return (
     <>
@@ -65,28 +111,38 @@ function LoadedTimeline({
           {plural(missing, 'timeline record')} could not be saved or read, so rows may be missing.
         </Notice>
       )}
-      <TimelineTable
-        timeline={timeline}
-        open={parseOpen(search.open)}
-        now={now}
-        activeId={activeId}
-        onActivate={onActivate}
-        stepHref={stepId => {
-          const query =
-            search.open === undefined ? '' : `?${new URLSearchParams({ open: search.open })}`
-          return `/runs/${runId}/timeline/${stepId}${query}`
-        }}
-        onOpenChange={open =>
-          void navigate({
-            search: { open: serializeOpen(open) },
-            replace: true,
-            resetScroll: false,
-          })
-        }
-        onOpenStep={stepId =>
-          void navigate({ to: '/runs/$runId/timeline/$stepId', params: { runId, stepId }, search })
-        }
-      />
+      <div className="flex min-h-0 flex-1">
+        <TimelineTable
+          timeline={timeline}
+          open={open}
+          now={now}
+          activeId={activeId}
+          chatAgentId={agent ?? null}
+          onActivate={onActivate}
+          stepHref={stepId => stepHrefOf(runId, stepId, search)}
+          onOpenChange={next => void update({ open: serializeOpen(next) })}
+          onOpenStep={stepId => void openStep(stepId, {})}
+          onOpenChat={agentId => {
+            if (agentId !== agent) void update({ agent: agentId, turn: undefined })
+          }}
+        />
+        {agent !== undefined && (
+          <AgentChat
+            key={agent}
+            runId={runId}
+            agentId={agent}
+            title={agents.find(({ id }) => id === agent)?.name ?? agent}
+            timeline={timeline}
+            now={now}
+            turn={search.turn ?? null}
+            focusStepId={activeId}
+            stepHref={chatStepHref}
+            onOpenStep={openChatStep}
+            onTurnChange={showTurn}
+            onClose={closeChat}
+          />
+        )}
+      </div>
     </>
   )
 }

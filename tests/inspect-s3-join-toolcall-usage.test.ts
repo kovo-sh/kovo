@@ -37,7 +37,7 @@ import {
   turnUsageMetadata,
 } from '../src/server/engine/live-transcript-writer.ts'
 import { readTurnUsage } from '../src/server/core/usage/turn-usage.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { inertScanRuntimePorts, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -106,7 +106,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       visited: new Set(),
       bump: () => {},
     } as unknown as SeamBridgeState
-    const binding = createSeamTranscript(st, writer)
+    const binding = createSeamTranscript(st, writer, UNRECORDED_LOOP)
     const explores: ExploreScriptInput[] = []
     const llm = scriptedLlm()
     const rt: MinimalSwarmRuntime = {
