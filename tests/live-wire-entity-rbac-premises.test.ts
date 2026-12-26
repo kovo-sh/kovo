@@ -22,6 +22,7 @@ import {
   NO_WIRE_AUTH_CUSTODY,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:4388'
 const E = 'doc_7c41e9'
@@ -118,8 +119,7 @@ async function settle(twin: Twin) {
       responseHeaders: JSON_HDR,
       responseBody: JSON.stringify({ id: E, title: 'q3' }),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
-      factLogSeq: factSeq.size,
+      ...custodyStamps({ sessionGeneration: `gen-${who}`, factLogSeq: factSeq.size }),
       ...o,
     }
     ledger.recordExchange(ex)

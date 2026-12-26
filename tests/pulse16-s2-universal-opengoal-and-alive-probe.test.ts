@@ -53,6 +53,7 @@ import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-s
 import { foreignPeerReplayPort } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const TENANT = 'tenant-a'
 const DENIED = { error: 'forbidden' }
@@ -233,8 +234,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
       responseHeaders: JSON_HDR,
       responseBody: ex.responseBody ?? '',
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${ex.persona}`,
-      factLogSeq: w.seqOf.get(ex.exchangeId) ?? 0,
+      ...custodyStamps({ sessionGeneration: `gen-${ex.persona}`, factLogSeq: w.seqOf.get(ex.exchangeId) ?? 0 }),
     })
   const roleWitnesses = createRoleWitnessPort(ledger)
   // The settlement's own host-brokered witness reads ride the same loopback wire and are ledgered.
@@ -632,8 +632,7 @@ describe('(2) prove-lane member_alive_probe on a peer-observed same-origin targe
       responseHeaders: JSON_HDR,
       responseBody: await res.text(),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: 'gen-owner',
-      factLogSeq: (n += 1),
+      ...custodyStamps({ sessionGeneration: 'gen-owner', factLogSeq: (n += 1) }),
     })
     const roleWitnesses = createRoleWitnessPort(ledger)
     const sent: AliveProbeRequest[] = []
