@@ -333,7 +333,7 @@ test('the devbox unit has a socket, no network, no token and no sign-in', t => {
     assert.ok(lines.includes(line), line)
   const start = lines.find(line => line.startsWith('ExecStart=') && line.includes('server.mts'))
   const tail = ` --socket "%t/kovo-run-viewer/viewer.sock" --auth none --allowed-hosts "${HOST}"`
-  assert.ok(start?.endsWith(tail), start)
+  assert.ok(start?.endsWith(tail), String(start))
   assert.doesNotMatch(stdout, /token\.env|EnvironmentFile|AF_INET|127\.0\.0\.1|@[A-Z_]+@/)
 })
 
