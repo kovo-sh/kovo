@@ -253,6 +253,11 @@ const isSite = (v: unknown): boolean =>
 const isTarget = (v: unknown): boolean =>
   isRec(v) && isStr(v.privileged) && isStr(v.lowBefore) && isStr(v.exposure) && isStr(v.anonControl)
 
+const isViewerBaseline = (v: unknown): boolean =>
+  isRec(v) &&
+  ((v.kind === 'observed' && isStr(v.arm)) ||
+    (v.kind === 'created_by_plant' && isCodecPath(v.entityPath)))
+
 function isDisclosure(v: unknown): boolean {
   if (!isRec(v) || !isStrList(v.otherWrites)) return false
   const tag = closedTagOf(DISCLOSURES, v.kind)
@@ -261,7 +266,7 @@ function isDisclosure(v: unknown): boolean {
       return (
         isSecretMint(v.mint) &&
         isStr(v.plant) &&
-        isStr(v.lowBefore) &&
+        isViewerBaseline(v.viewerBaseline) &&
         isStr(v.exposure) &&
         isCodecPath(v.fieldPath) &&
         isStr(v.anonControl)
@@ -547,6 +552,7 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         Array.isArray(v.twins) &&
         v.twins.every(isStrList) &&
         isRec(v.race) &&
+        isKinded(v.race.stateCustody, 'forked_equal', 'in_place_chain') &&
         isKinded(v.race.invariant, 'single_winner', 'conserved_quantity')
       )
     case 'exported_artifact_read':

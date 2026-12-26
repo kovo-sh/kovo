@@ -347,6 +347,13 @@ function namedRef(
   return text === undefined ? null : { text, end: semi + 1 }
 }
 
+/**
+ * The ONE named reference a text-mode parse reads at `amp` (`null`: none, so the `&` stays literal, as in a browser).
+ * Every WHATWG name is longer than the text it decodes to, so a decode always shortens its input.
+ */
+export const namedCharRefAt = (input: string, amp: number): { text: string; end: number } | null =>
+  namedRef(input, amp, 'text')
+
 function decodeOnce(input: string, mode: 'text' | 'attribute'): string {
   let out = '',
     pos = 0,

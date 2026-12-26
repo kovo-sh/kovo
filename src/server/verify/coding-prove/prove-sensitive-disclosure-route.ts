@@ -131,7 +131,7 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
         spec: {
           mode: SECRET_MINT,
           plant: armsOf('plant')[0]!.exchangeId,
-          lowBefore: armsOf('lowBefore')[0]!.exchangeId,
+          viewerBaseline: { kind: 'observed', arm: armsOf('lowBefore')[0]!.exchangeId },
           exposure: exposure.exchangeId,
           fieldPath: pathParam(args, 'fieldPath'),
           withheldPair:

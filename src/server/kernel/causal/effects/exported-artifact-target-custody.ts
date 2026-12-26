@@ -5,19 +5,9 @@
  * invariance, the anti-capability-URL entropy law, the C1 grant window, and the capability-free request-plane law,
  * judged on the round's ONE sealed fact projection.
  */
-import {
-  parseWireJsonText,
-  readSpelledLeaf,
-  spelledJsonReading,
-} from '../../../core/json/wire-json.ts'
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
-import {
-  boundedCanonicalEqual,
-  leafVisitor,
-  walkJsonBounded,
-} from '../../support/bounded-json-walk.ts'
+import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { isDecimalIntKey } from '../../support/carries-token.ts'
-import { namesHandle } from '../../support/first-sight.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
   credentialAtomContrast,
@@ -27,7 +17,6 @@ import {
   isVolatileTransportHeader,
   type CredentialValueAtom,
 } from '../../support/request-credentials.ts'
-import { searchDecodedPlane } from '../../support/plane-decode.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import {
   assessTenantBoundaryRelation,
@@ -38,7 +27,16 @@ import {
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
-import { documentOf, requestCarries, responseShows } from './read-disclosure-effect.ts'
+import { idNeedle, jsonTexts } from './private-read-custody.ts'
+import {
+  bodyText,
+  documentOf,
+  requestCarries,
+  responseHeaders,
+  responseShows,
+  sendsNeedle,
+  showsNeedle,
+} from './read-disclosure-effect.ts'
 
 /**
  * Soundness floor of the `sub_capability` arm: `6` base64url characters already hold `36` bits, so a target whose
@@ -49,31 +47,23 @@ const CAPABILITY_FLOOR_CHARS = 6
 /**
  * How the probe's target is shown to need no capability (module doc, 5): `anon_index` is a credential-free listing,
  * `probe_index` one sent by the probe's own principal, and `auth_gated_resource_id` (an `outsider_tenant` probe only)
- * a query-free REST path whose credential-free replay the wire auth guard refuses.
+ * a query-free REST path whose credential-free replay the wire auth guard refuses. `cross_tenant_template` (C-29) cites
+ * another tenant's own export of the same operation and its download, both before the plant: the runs that download's
+ * target spells are the app's path template, never this export's secret.
  */
 export type ArtifactTargetCustody =
   | { readonly kind: 'sub_capability' }
   | { readonly kind: 'anon_index'; readonly index: string }
   | { readonly kind: 'probe_index'; readonly index: string }
   | { readonly kind: 'auth_gated_resource_id' }
-
-/** The whole raw response text (`null`: unobserved, so it never shows anything positively). */
-export function bodyText(p: FactEvidenceProjection, arm: CustodyArm): string | null {
-  const body = p.view.rawBodyText(arm.ref, 'response')
-  return 'kind' in body ? null : p.view.read(body)
-}
+  | {
+      readonly kind: 'cross_tenant_template'
+      readonly peerExport: string
+      readonly peerDownload: string
+    }
 
 const asciiAlnum = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-/** Every wire value of one response header (`null`: the plane is unobserved). */
-export function responseHeaders(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-  name: string,
-): string[] | null {
-  const got = p.view.wireHeaders(arm.ref, 'response', name)
-  return 'kind' in got ? null : got.map(v => p.view.read(v))
-}
 
 /** Module doc, 4: an attachment, or a non-HTML media type (ONE `Content-Type`; none fails closed). */
 export function attachmentOrFile(p: FactEvidenceProjection, probe: CustodyArm): boolean {
@@ -85,111 +75,6 @@ export function attachmentOrFile(p: FactEvidenceProjection, probe: CustodyArm): 
   if (types.length !== 1) return false
   const media = types[0]!.split(';')[0]!.trim().toLowerCase()
   return media !== '' && media !== 'text/html' && media !== 'application/xhtml+xml'
-}
-
-/**
- * A wire JSON body's keys, strings and numerals, each numeral as it was spelled on the wire (never its rounded double).
- * `opaque`: not one unambiguous JSON document; `exhausted`: past the registered walk budget.
- */
-type JsonTexts =
-  | { readonly kind: 'opaque' }
-  | { readonly kind: 'exhausted' }
-  | {
-      readonly kind: 'json'
-      readonly keys: readonly string[]
-      readonly strings: readonly string[]
-      readonly numerals: readonly string[]
-    }
-function jsonTexts(text: string): JsonTexts {
-  const wire = parseWireJsonText(text)
-  if (wire.kind !== 'unique') return { kind: 'opaque' }
-  const keys: string[] = []
-  const strings: string[] = []
-  const numerals: string[] = []
-  const onLeaf = (v: string | number | boolean): void => {
-    const leaf = typeof v === 'string' ? readSpelledLeaf(v) : null
-    if (leaf !== null) (leaf.valueType === 'json_number' ? numerals : strings).push(leaf.spelling)
-  }
-  const onEntry = (key: string): 'descend' => {
-    keys.push(key)
-    return 'descend'
-  }
-  const walk = walkJsonBounded(spelledJsonReading(wire), leafVisitor(onLeaf, { onEntry }))
-  return walk.kind === 'complete'
-    ? { kind: 'json', keys, strings, numerals }
-    : { kind: 'exhausted' }
-}
-
-/**
- * `text` may name the decimal `id` as a handle ({@link namesHandle}, never a digit run inside a longer number or a hex
- * canary), raw or under its escapes. An undecidable escape (`\u{...}`, `%uHHHH`, an exhausted decode) never rules it out.
- */
-function mayNameDecimal(text: string, id: string): boolean {
-  if (namesHandle(text, id)) return true
-  if (text.includes('\\u{') || text.toLowerCase().includes('%u')) return true
-  if (!text.includes('%') && !text.includes('\\') && !text.includes('&#')) return false
-  return searchDecodedPlane(text, view => namesHandle(view, id)).kind !== 'absent'
-}
-
-/**
- * A body `text` may name the decimal `id`: raw, in a decoded JSON key or string, or (an exponent numeral, `3.18e2`) as a
- * number no raw spelling shows; a walk past its budget never rules it out.
- */
-function bodyMayNameDecimal(text: string, id: string): boolean {
-  if (namesHandle(text, id)) return true
-  const json = jsonTexts(text)
-  switch (json.kind) {
-    case 'opaque':
-      return mayNameDecimal(text, id)
-    case 'exhausted':
-      return true
-    case 'json':
-      return (
-        json.numerals.some(n => n.toLowerCase().includes('e')) ||
-        [...json.keys, ...json.strings].some(t => mayNameDecimal(t, id))
-      )
-    default:
-      return assertNever(json)
-  }
-}
-
-/** The request may have sent `id` (path, query, a non-volatile header, or the body); an unreadable plane fails closed. */
-function sendsId(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
-  const carried = requestCarries(p, arm, id)
-  if (carried === null || !isDecimalIntKey(id)) return carried !== false
-  const planes = [arm.fact.pathAndQuery]
-  for (const name of Object.keys(arm.fact.requestHeaders)) {
-    if (isVolatileTransportHeader(name.trim().toLowerCase())) continue
-    const got = p.view.wireHeaders(arm.ref, 'request', name)
-    if ('kind' in got) return true
-    planes.push(...got.map(v => p.view.read(v)))
-  }
-  const body = p.view.rawBodyText(arm.ref, 'request')
-  if (
-    'kind' in body ? body.suffix !== 'envelope_absent' : bodyMayNameDecimal(p.view.read(body), id)
-  )
-    return true
-  return planes.some(text => mayNameDecimal(text, id))
-}
-
-/**
- * The response may show `id` on a plane an export mints on (its body, a `Location`, a `Content-Disposition`); an
- * unreadable plane fails closed.
- */
-function showsId(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
-  const locations = responseHeaders(p, arm, 'location')
-  const dispositions = responseHeaders(p, arm, 'content-disposition')
-  if (locations === null || dispositions === null) return true
-  const headers = [...locations, ...dispositions]
-  if (!isDecimalIntKey(id))
-    return (
-      responseShows(p, arm, id) || headers.some(v => textCarriesPercentDecoded(v, id) !== false)
-    )
-  if (headers.some(v => mayNameDecimal(v, id))) return true
-  // `responseShows` reads every escape plane as a substring, so only its hit needs the handle reading.
-  if (!responseShows(p, arm, id)) return false
-  const text = bodyText(p, arm)
-  return text === null || bodyMayNameDecimal(text, id)
 }
 
 /** A static action word (`download`): a letter, then letters, `_` or `-`; never a file name, a number or an escape. */
@@ -251,7 +136,9 @@ export function exportMintsTarget(
   if (![...headers, ...texts].some(text => namesWholePath(text, probe.fact.origin, path)))
     return false
   return [...new Set([parent, id])].every(
-    n => !sendsId(p, trigger, n) && prior.every(arm => !showsId(p, arm, n)),
+    n =>
+      !sendsNeedle(p, trigger, idNeedle(n)) &&
+      prior.every(arm => !showsNeedle(p, arm, idNeedle(n))),
   )
 }
 
@@ -330,24 +217,30 @@ function targetTokens(p: FactEvidenceProjection, arm: CustodyArm): string[] | nu
 const idLike = (token: string): boolean =>
   isValidBaselineObjectId(token) || runsOf(token).some(r => isValidBaselineObjectId(r))
 
-/** Module doc, 5 (`sub_capability`, and an `anon_index` listing's own target): no id-like token, and owner-unspelled
- * runs stay under the floor. */
+/**
+ * Module doc, 5 (`sub_capability`, and an `anon_index` listing's own target): no id-like token, and owner-unspelled
+ * runs stay under the floor. A `template` (C-29, another tenant's download) also spells runs, and a file name joined by
+ * punctuation (`report-318.csv`) is then judged run by run: an id-like run still rejects even when both targets spell
+ * it, and every run neither spells still counts toward the floor.
+ */
 export function subCapability(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   owner: readonly CustodyArm[],
+  template: CustodyArm | null,
 ): string | null {
   const tokens = targetTokens(p, arm)
   if (tokens === null) return 'artifact_target_undecodable'
   const known = new Set<string>()
-  for (const arm of owner) {
+  for (const arm of template === null ? owner : [...owner, template]) {
     const own = targetTokens(p, arm)
     if (own === null) return 'owner_target_undecodable'
     for (const t of own) for (const r of runsOf(t)) known.add(r)
   }
   let unknown = 0
   for (const t of tokens) {
-    if (idLike(t)) return 'artifact_capability_url_unproven'
+    const opaque = template === null ? idLike(t) : runsOf(t).some(r => isValidBaselineObjectId(r))
+    if (opaque) return 'artifact_capability_url_unproven'
     for (const r of runsOf(t)) if (!known.has(r)) unknown += r.length
   }
   return unknown < CAPABILITY_FLOOR_CHARS ? null : 'artifact_capability_url_unproven'
@@ -626,8 +519,8 @@ export function exportBindsJob(
     id =>
       isDecimalIntKey(id) &&
       exportNamesDecimalJob(p, trigger, job, id) &&
-      !sendsId(p, trigger, id) &&
-      prior.every(arm => !showsId(p, arm, id)),
+      !sendsNeedle(p, trigger, idNeedle(id)) &&
+      prior.every(arm => !showsNeedle(p, arm, idNeedle(id))),
   )
 }
 

@@ -126,7 +126,7 @@ function secretCase(f: SecretFixture = {}) {
     kind: 'secret_mint',
     mint: f.mint ?? MINT,
     plant: s.arms[1]!,
-    lowBefore: s.arms[0]!,
+    viewerBaseline: { kind: 'observed', arm: s.arms[0]! },
     exposure,
     fieldPath: SECRET_FIELD,
     anonControl: s.arms[n - 1]!,
@@ -252,6 +252,12 @@ describe('read_disclosure secret_mint', () => {
       secretCase({ plant: write('viewer', NOTE, { memo: SECRET }) }).run(),
       'secret_self_planted',
     )
+  })
+
+  test('FP: a self-planted secret is named before any write inside the window', () => {
+    const plant = write('viewer', NOTE, { memo: SECRET })
+    const between = [write('owner', '/api/shares', { note: 'n-1', with: 'viewer' })]
+    rejects(secretCase({ plant, between }).run(), 'secret_self_planted')
   })
 
   test('FP: a plant that never sent the secret', () => {

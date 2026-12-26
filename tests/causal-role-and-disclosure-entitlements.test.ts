@@ -216,7 +216,7 @@ const secretRequest = (
     kind: 'secret_mint',
     mint: MINT,
     plant: 'plant',
-    lowBefore: 'low',
+    viewerBaseline: { kind: 'observed', arm: 'low' },
     exposure: 'exposure',
     fieldPath: [{ kind: 'key', key: 'memo' }],
     anonControl: 'anon',
