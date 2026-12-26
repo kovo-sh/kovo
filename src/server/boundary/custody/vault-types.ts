@@ -6,7 +6,7 @@ import type {
   PersonaPlantedRow,
   PersonaPrivilege,
 } from '../../../domain.ts'
-import type { MintedPersonaSession } from './vault-bundle.ts'
+import type { CustodyHeaderMap, MintedPersonaSession } from './vault-bundle.ts'
 
 export interface LoginCredentialFilePayload {
   v: 1
@@ -103,7 +103,7 @@ export interface CaptureDocument {
   storageState: PlaywrightStorageState
   livenessCalibration?: BrowserLivenessCalibration
   /** Authorization / custom auth headers observed on target-origin requests. */
-  observedHeaders?: Readonly<Record<string, string>>
+  observedHeaders?: CustodyHeaderMap
   observedHeadersByOrigin?: Readonly<Record<string, Readonly<Record<string, string>>>>
   /** Login-capture custody manifest: unattended-refresh minter allowlist + JWT `exp` refresh point. */
   custodyManifest?: ObservedCustodyManifest
@@ -178,12 +178,12 @@ export interface ResolvedPersona {
    * Operator-supplied extra headers (0600 `.headers` sidecar): literal values beside a static persona's primary
    * credential; for a login persona, `$ref(capture:...)` templates resolved against the live session at frame time.
    */
-  extraHeaders?: Record<string, string>
+  extraHeaders?: CustodyHeaderMap
   /**
    * Operator-declared non-credential routing headers (0600 `.routing` sidecar, `persona-routing-headers.ts`): sent on
    * the persona's wire requests, never exact-secret needles, and attested for anonymous-control replay.
    */
-  routingHeaders?: Record<string, string>
+  routingHeaders?: CustodyHeaderMap
   /**
    * Operator-declared principal of a static cookie, bearer or header persona (0600 `.principal` sidecar,
    * `persona-principal-sidecar.ts`): attested as its prober identity only while the vault holds its credential. Absent =

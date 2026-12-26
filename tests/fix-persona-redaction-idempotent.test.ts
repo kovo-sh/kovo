@@ -1,3 +1,4 @@
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -31,7 +32,9 @@ function needlesFor(...personas: ResolvedPersona[]) {
 
 test('persona role labels stay readable while real credentials are scrubbed', () => {
   const secrets = needlesFor(
-    persona({ extraHeaders: { 'X-Role': 'admin', 'x-api-key': 'kovo-test-key-55d1e0' } }),
+    persona({
+      extraHeaders: custodyHeaderMap({ 'X-Role': 'admin', 'x-api-key': 'kovo-test-key-55d1e0' }),
+    }),
     persona({
       handle: 'principal_b',
       roleLabel: 'viewer',
@@ -97,10 +100,10 @@ test('a credential of any auth-scheme scrubs its bare token, never only Bearer',
       authKind: 'header',
       headerName: 'Authorization',
       secret: `Token ${token}`,
-      extraHeaders: {
+      extraHeaders: custodyHeaderMap({
         'X-Upstream-Auth': `ApiKey ${apiKey}`,
         'X-Proxy-Auth': `Token token="${param}"`,
-      },
+      }),
     }),
   )
   const echoed = JSON.stringify({ token, apiKey, param })
