@@ -76,8 +76,8 @@ export const SEAM_SEVERITY_CONTRACT_TEXT = `SEVERITY CONTRACT:
 /** R6 clause both surfaces state verbatim: a mocked shell never proves a command that runs inside a container. */
 const CONTAINER_SHELL_REAL_DOCKER_TEXT =
   'Any PR that authors or modifies shell commands executed inside Docker containers (wipe scripts, mount resets, IPC ' +
-  'relays) must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the worker image, never trusting ' +
-  'mocked shell sessions alone; a missing one is P0.'
+  'relays) must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the real image the command runs in, ' +
+  'never trusting mocked shell sessions alone; a missing one is P0.'
 
 /** Wrap width for rendered rule lines (R8: added lines stay <= 140 chars). */
 export const SEAM_RULE_WRAP_COLUMNS: number = 116
