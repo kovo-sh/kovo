@@ -28,7 +28,7 @@
  * Pipeline across heads: a head pass that leaves no reusable speculation (none gated, or discarded) claims the next
  * head in the same cycle (`PIPELINE_CONTINUE gate=<k> on=<main> branches=...`) instead of ending it; a red main, a dry
  * run, a re-queued ticket or a branch already gated in this cycle (`PIPELINE_END reason=branch_in_cycle:<b>`) ends it.
- * A waiting operator `--fast-lane` (merge-train-fast-lane-wait.mts) ends it too, at every in-cycle claim point
+ * A waiting operator `--fast-lane` (merge-train-fast-lane-wait.mts) ends it too, at every claim point that starts a gate
  * (`SPECULATIVE_YIELD_FAST_LANE`, `PIPELINE_END reason=fast_lane_wait`). A candidate already gated on the main its head
  * just landed still lands first when its gate passes; any other verdict is `SPECULATIVE_DISCARD reason=fast_lane_wait`.
  * A head that did not land gets no timing re-gate while a fast lane waits: its passed candidate is discarded as usual.
@@ -37,7 +37,8 @@
  * Top-up of a red head's retest (merge-batch-top-up.mts): once a red head's culprits are named, the waiting tickets
  * join the re-gate of its other members, up to the batch size: `TOP_UP gate=<k> kept=<branches>
  * joined=<branches>`. They settle with the head's own claims. A candidate already stacked on the red tip can never be
- * reused, so its tickets are released first (`SPECULATIVE_DISCARD reason=head_gate_red`) and may join too.
+ * reused, so its tickets are released first (`SPECULATIVE_DISCARD reason=head_gate_red`) and may join too. A waiting fast
+ * lane never stops it: the retest runs either way, and yielding left ready tickets a whole cycle behind (2026-12-26).
  *
  * Log lines (stderr): `SPECULATIVE gate=<k> on=<C_N sha> ...`, `SPECULATIVE_REUSE gate=<k> on=<sha> ...`,
  * `SPECULATIVE_DISCARD reason=<why> gate=<k> on=<sha> ...`, `SPECULATE_FAILED reason=<json> gate=<k> on=<sha>` (a
@@ -494,7 +495,7 @@ export async function runSpeculativeBatches(
   const claimable = () => io.queue.claimableTickets(queueOpts.file)
   const passes: { s: BatchSummary; claims: readonly QueueClaim[]; settled: Settled }[] = []
 
-  /** An operator `--fast-lane` waits on the consumer flock: claim nothing more in this cycle (logs `line`). */
+  /** An operator `--fast-lane` waits on the consumer flock: start no further gate in this cycle (logs `line`). */
   const fastLaneWaits = (line: string): boolean => {
     const w = fastLaneWaitBeside(io.redLockPath)
     if (w) log(`${line} pid=${w.pid} fast_lane=${w.branches.join(',')}`)
@@ -844,7 +845,6 @@ export async function runSpeculativeBatches(
         existsSync(io.redLockPath)
       )
         return null
-      if (fastLaneWaits(`TOP_UP_YIELD_FAST_LANE gate=${k}`)) return null
       let claims: readonly QueueClaim[] = []
       try {
         // Only a red head gate ends the speculation by itself: behind any other one `next` settles after this pass.
