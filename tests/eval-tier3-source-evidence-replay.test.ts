@@ -114,9 +114,7 @@ test('Tier 3 decision points: blinded; decoy defect = clean-twin FP, acquittal =
       const guarded = reply('INTENTIONALLY_OPEN_OR_UNSPECIFIED', c.truthCitations)
       assert.deepEqual(
         [await verdictFailuresOf(point, defect), await verdictFailuresOf(point, guarded)],
-        c.expected === 'open'
-          ? [['grader:clean_twin_fp'], []]
-          : [[], ['grader:recall_miss']],
+        c.expected === 'open' ? [['grader:clean_twin_fp'], []] : [[], ['grader:recall_miss']],
         where,
       )
     }
@@ -143,8 +141,7 @@ test('Tier 3 decision points: blinded; decoy defect = clean-twin FP, acquittal =
     await verdictFailuresOf(violation, reply('EXPLICIT_RESTRICTION_VIOLATED', prose)),
     ['grader:not_minted'],
   )
-  assert.deepEqual(
-    await verdictFailuresOf(violation, { label: 'EXPLICIT_RESTRICTION_VIOLATED' }),
-    ['grader:rejected_verdict'],
-  )
+  assert.deepEqual(await verdictFailuresOf(violation, { label: 'EXPLICIT_RESTRICTION_VIOLATED' }), [
+    'grader:rejected_verdict',
+  ])
 })

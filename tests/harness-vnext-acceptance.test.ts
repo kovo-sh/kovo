@@ -283,9 +283,7 @@ describe('pre-kernel attrition of proof scripts', () => {
         res.setHeader('content-type', 'application/json')
         res.end(
           JSON.stringify({
-            choices: [
-              { message: { content }, finish_reason: 'stop' },
-            ],
+            choices: [{ message: { content }, finish_reason: 'stop' }],
             usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
           }),
         )
@@ -309,10 +307,7 @@ describe('pre-kernel attrition of proof scripts', () => {
       process.execPath,
       [
         join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
-        ...[
-          '--spec',
-          join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts'),
-        ],
+        ...['--spec', join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts')],
         ...[
           '--model',
           'deepseek/deepseek-v4.1-flash-1017',

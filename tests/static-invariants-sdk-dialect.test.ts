@@ -130,7 +130,11 @@ describe('the live Flash decision points speak the one dialect', () => {
       ],
       [
         read,
-        edit(read, "'/api/expedientes/' + id", "'/api/expedientes/' + id, { followRedirects: true }"),
+        edit(
+          read,
+          "'/api/expedientes/' + id",
+          "'/api/expedientes/' + id, { followRedirects: true }",
+        ),
         /^ts-typecheck:.*followRedirects/,
       ],
       [read, edit(read, "kovo.user('bob')", "kovo.user('mallory')"), /unknown_persona_id: mallory/],

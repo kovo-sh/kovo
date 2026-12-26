@@ -47,9 +47,7 @@ export function liveLlmEvalWhy(argv: readonly string[]): string | null {
   const names = argv.map(baseName)
   if (names.includes(DX_EVAL))
     return `runs live-LLM scripts/${DX_EVAL} (Design Jam Gate A/B only, never a merge gate)`
-  const starts = names.flatMap((n, i) => 
-    n === STRATIFIED || GAUNTLETS.includes(n) ? [i] : [],
-  )
+  const starts = names.flatMap((n, i) => (n === STRATIFIED || GAUNTLETS.includes(n) ? [i] : []))
   for (const [k, at] of starts.entries()) {
     const why = liveInvocationWhy(names[at]!, argv.slice(at + 1, starts[k + 1]))
     if (why !== null) return why
