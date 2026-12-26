@@ -2,6 +2,9 @@
  * `Execution` lane helpers: run persona authentication, effective run-config telemetry (one floor-policy
  * resolution) and the phase request budget reader.
  */
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run, Store } from '../store.ts'
@@ -11,6 +14,7 @@ import {
   defaultEngineMaxRequests,
   deterministicWallMarginMs,
 } from '../discovery/detectors/deterministic-engine.ts'
+import { resolveAppRoot } from '../runtime/app-paths.ts'
 import { effectiveProofReceiptMode } from '../verify/inline/exec-verify.ts'
 import { loadRunPersonas } from '../boundary/auth/persona-auth-refresh.ts'
 import { StepAttempt } from '../observability/run-timeline-tracer.ts'
@@ -26,6 +30,57 @@ import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '
 
 /** Proof-contract version recorded in `run.effective_config` (bench-ledger provenance key `sdkVersion`). */
 export const VERIFY_RPC_SDK_VERSION = 'kovo_verify/v8'
+
+/** What Kovo's own git checkout or package says about the build; injectable for tests. */
+export interface KovoVersionSource {
+  readonly appRoot: string
+  /** Standard output of a git command run in `appRoot`; null when git fails or is missing. */
+  readonly git: (args: readonly string[]) => string | null
+}
+
+function ownKovoVersionSource(): KovoVersionSource {
+  const appRoot = resolveAppRoot(import.meta.url)
+  // A hook's `GIT_DIR` or `GIT_INDEX_FILE` must not point the read at another repository.
+  const env = Object.fromEntries(
+    Object.entries(defaultRuntimeEnv().env).filter(([name]) => !name.startsWith('GIT_')),
+  )
+  const git = (args: readonly string[]) => {
+    const { status, stdout } = spawnSync('git', ['--no-optional-locks', '-C', appRoot, ...args], {
+      ...{ encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] },
+    })
+    return status === 0 ? stdout : null
+  }
+  return { appRoot, git }
+}
+
+/**
+ * The Kovo that is running: its checkout's commit (`-dirty` with uncommitted changes), else the `version` in its
+ * `package.json`, else null. Only a checkout of Kovo itself counts, not a repository Kovo is installed inside.
+ */
+export function resolveKovoVersion(
+  { appRoot, git }: KovoVersionSource = ownKovoVersionSource(),
+): string | null {
+  if (existsSync(join(appRoot, '.git'))) {
+    const commit = git(['rev-parse', '--short=10', 'HEAD'])?.trim()
+    const changes = commit ? git(['status', '--porcelain']) : null
+    // A commit whose changes git could not list is not claimed to be clean.
+    if (commit && changes !== null) return changes.trim() === '' ? commit : `${commit}-dirty`
+  }
+  try {
+    const { version } = JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')) as {
+      version?: unknown
+    }
+    return typeof version === 'string' && version.trim() !== '' ? version.trim() : null
+  } catch {
+    return null // no readable package.json: the version is recorded as unknown
+  }
+}
+
+let processKovoVersion: { readonly version: string | null } | undefined
+
+/** {@link resolveKovoVersion}, asked once per process: the running code does not change under it. */
+const kovoVersionOfProcess = (): string | null =>
+  (processKovoVersion ??= { version: resolveKovoVersion() }).version
 
 /** The run's Phase-A floor lane policy: one resolution of its wall clock, request allowance and policy label. */
 interface FloorPolicy {
@@ -117,6 +172,7 @@ export function ensureEffectiveConfigRecorded(
       workerImageId,
       workerSourceHash,
       sdkVersion: VERIFY_RPC_SDK_VERSION,
+      kovoVersion: kovoVersionOfProcess(),
     },
   )
 }
