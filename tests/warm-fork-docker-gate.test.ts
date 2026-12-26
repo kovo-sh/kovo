@@ -71,6 +71,13 @@ put(join(repo, WARM_SUITE), tagged(PG_IMAGES))
 put(join(repo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
 put(join(repo, FIDELITY_SUITE), '// run only through the node shim\n')
 put(join(repo, 'worker/a.txt'), 'a\n')
+put(
+  join(repo, 'scripts/worker-source-hash.sh'),
+  `[[ "$1" == --print-hash ]] && exec git rev-parse HEAD:worker
+echo "build $*" >>"$CALLS"
+exit "\${BUILD_RC:-0}"
+`,
+)
 git('init', '-q')
 git('add', '-A')
 git('commit', '-qm', 'base')
@@ -96,7 +103,7 @@ for (const tool of ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk']) {
 put(
   join(tools, 'node'),
   `#!/usr/bin/env bash
-echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*" >>"$CALLS"
+echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}" >>"$CALLS"
 [[ "$*" == *"${WARM_SUITE}" ]] && exit "$WARM_RC"
 [[ "$*" == *"${MYSQL_SUITE}" ]] && exit "$MYSQL_RC"
 exit "$FIDELITY_RC"
@@ -200,20 +207,29 @@ test('one suite failing outranks the other giving no verdict; no verdict alone i
 })
 
 for (const docker of ['down', 'absent'] as const) {
-  test(`docker ${docker}: the suite runs on a pool node, whose exit is the verdict and never a skip`, () => {
+  test(`docker ${docker}: every suite runs on a pool node, whose exit is the verdict and never a skip`, () => {
+    const at = `${join(scriptDir, 'lib/merge-docker-suite.mts')} --root ${repo}`
+    const handed = (runs: readonly string[], suites: readonly (readonly [string, string])[]) => {
+      assert.equal(runs.length, suites.length, runs.join('\n'))
+      for (const [k, [images, suite]] of suites.entries())
+        assert.ok(runs[k]?.endsWith(` ${at} --images ${images} --test ${suite}`), runs[k])
+    }
+    const resets = [
+      [MYSQL_IMAGES, MYSQL_SUITE],
+      [PG_IMAGES, WARM_SUITE],
+    ] as const
+    const boundary = ['kovo-worker:tree', FIDELITY_SUITE] as const
     for (const warmRc of [0, 1, 75]) {
       const got = gate(WARM_FILES, { docker, warmRc })
       assert.equal(got.rc, warmRc, got.err)
-      const at = `${join(scriptDir, 'lib/merge-docker-suite.mts')} --root ${repo}`
-      const handed = [
-        [MYSQL_IMAGES, MYSQL_SUITE],
-        [PG_IMAGES, WARM_SUITE],
-      ] as const
-      const runs = got.suites.toSorted()
-      assert.equal(runs.length, handed.length)
-      for (const [k, [images, suite]] of handed.entries())
-        assert.ok(runs[k]?.endsWith(` ${at} --images ${images} --test ${suite}`), runs[k])
+      handed(got.suites.slice(0, 2).toSorted(), resets)
+      handed(got.suites.slice(2), warmRc === 0 ? [boundary] : [])
       for (const named of WARM_FILES) assert.ok(got.err.includes(named), got.err)
+    }
+    for (const fidelityRc of [0, 1, 75]) {
+      const got = gate([`${LAB}/other.ts`], { docker, fidelityRc })
+      assert.equal(got.rc, fidelityRc, got.err)
+      handed(got.suites, [boundary])
     }
   })
 }
@@ -271,6 +287,35 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
     assert.deepEqual(got.suites, [])
     assert.match(got.err, why)
   }
+})
+
+test("the tree's worker image is the node's own when fresh, else one built under its own tag; no image is 75", () => {
+  const own = `kovo-worker:src-${workerHash.slice(0, 12)}`
+  const run = (image: Host['image'], buildRc = 0) => {
+    writeFileSync(calls, '')
+    const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
+    const env = {
+      ...process.env,
+      PATH: `${dockerBin}${delimiter}${tools}`,
+      ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+      ...{ INFO_RC: '0', IMAGE: image, WARM_RC: '0', FIDELITY_RC: '0', BUILD_RC: String(buildRc) },
+    }
+    const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv], { encoding: 'utf8', env })
+    const log = readFileSync(calls, 'utf8').split('\n')
+    return { rc: r.status, err: r.stderr, log: log.filter(l => /^(?:build|node) /.test(l)) }
+  }
+  git('checkout', '-q', '--detach', base)
+  const suite = `node require=1 context=unset --test ${FIDELITY_SUITE} image=`
+  const fresh = run('fresh')
+  assert.equal(fresh.rc, 0, fresh.err)
+  assert.deepEqual(fresh.log, [`${suite}kovo-worker:v4`])
+  const stale = run('stale')
+  assert.equal(stale.rc, 0, stale.err)
+  assert.deepEqual(stale.log, [`build --tag ${own}`, `${suite}${own}`])
+  const broken = run('stale', 1)
+  assert.equal(broken.rc, 75, broken.err)
+  assert.deepEqual(broken.log, [`build --tag ${own}`])
+  assert.match(broken.err, /no worker image of this tree/)
 })
 
 test('a merged tree without the reset suite fails closed', () => {
@@ -332,12 +377,8 @@ test('an unrelated diff calls neither docker nor node', () => {
   assert.deepEqual(got.calls, [])
 })
 
-test('another lab runtime file keeps the boundary lane as it was: no reset suite, no Docker is a skip', () => {
-  const file = `${LAB}/other.ts`
-  const fresh = gate([file], { image: 'fresh' })
+test('another lab runtime file runs the boundary suite alone', () => {
+  const fresh = gate([`${LAB}/other.ts`], { image: 'fresh' })
   assert.equal(fresh.rc, 0, fresh.err)
   assert.deepEqual(fresh.suites, [FIDELITY_RUN])
-  const down = gate([file], { docker: 'down' })
-  assert.equal(down.rc, 0, down.err)
-  assert.deepEqual(down.calls, ['docker info'])
 })
