@@ -35,7 +35,10 @@ export async function assertNoContainerPublishes(
   if (!isHostProcessOrigin(env, origin)) return 'undeclared'
   const publishers = await originPublishers(exec, origin, signal)
   if (publishers.length > 0)
-    throw new HostProcessOriginContradicted(origin, publishers.map(p => p.id.slice(0, 12)))
+    throw new HostProcessOriginContradicted(
+      origin,
+      publishers.map(p => p.id),
+    )
   return 'uncontradicted'
 }
 

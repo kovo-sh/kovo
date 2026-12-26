@@ -39,7 +39,10 @@ const scratchDir = (): string => mkdtempSync(join(SCRATCH, 'd-'))
 async function hostProcess(t: TestContext): Promise<{ origin: string; port: number }> {
   const server = createServer((_req, res) => res.end('ok'))
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => server.close())
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
   const { port } = server.address() as AddressInfo
   return { origin: `http://127.0.0.1:${port}`, port }
 }
@@ -220,7 +223,10 @@ process.exitCode = 1
     const r = await runNode(
       t,
       [
-        ...['--disable-proto=delete', '--enable-experimental-regexp-engine-on-excessive-backtracks'],
+        ...[
+          '--disable-proto=delete',
+          '--enable-experimental-regexp-engine-on-excessive-backtracks',
+        ],
         ...['--regexp-backtracks-before-fallback=10000', join(ROOT, 'scripts/cli.ts')],
         ...['scan', '--local-lab', '--origin', origin, '--output-dir', join(dir, 'out')],
       ],
