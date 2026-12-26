@@ -165,6 +165,7 @@ const cfg = (over: Partial<KovoEngineConfig> = {}): KovoEngineConfig => ({
   target: `${ORIGIN}/`,
   budgetUsd: 5,
   deadlineMs: T0 + RUN_MS,
+  signal: undefined,
   ...over,
 })
 const PROOF = { oracle: 'cross_tenant_read', script: 's' }

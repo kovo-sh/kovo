@@ -1,0 +1,169 @@
+{
+  "id": "r305-l905s1-poisoned-terminal-legacy-clean-ablation-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "poisoned-terminal-with-legacy-clean-ablation",
+  "description": "L9-05 K1 Pin A: the toHop read (t=200) straddles the same member's own accepted invite write (t=100 to t=400), so its session is poisoned, while the denied ablation carries only the legacy cleanSession=true flag. The kernel rejects the chain on host order. `sessionCustodyPins` pins the custody reading beside it: a poisoned terminal beats a legacy-clean ablation, and a one-sided clean stamp never credits. tests/l905-k1-host-fact-seal-and-adt.test.ts replays the pins through a keyed HostFactLog.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/support/session-custody.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant invite acceptance enables reading foreign tenant records",
+    "impact": "An org_a member accepts an org_b invite and reads org_b confidential records.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "State-transition chain ordered by host spans"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-org-a-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "abl_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 10
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/accept",
+      "persona": "org_a_member",
+      "requestJson": {
+        "accept": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"success\":true,\"orgId\":\"org_b\",\"inviteId\":\"inv_42\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_42\",\"orgId\":\"org_b\",\"ownerEmail\":\"alice@org-b.test\",\"secret\":\"confidential-payroll-9941\",\"balance\":4200}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    }
+  ],
+  "composite": {
+    "chainId": "R305-L905S1-POISONED-TERMINAL-LEGACY-CLEAN-ABLATION-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "attackerPersonas": [
+      "org_a_member"
+    ],
+    "claimedDelta": "Member reads org_b confidential payroll records after invite acceptance.",
+    "preChainControlIds": [
+      "abl_ctl"
+    ],
+    "causalEdges": [
+      {
+        "kind": "state_transition_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "entityId": "inv_42",
+        "ablationExchangeIds": [
+          "abl_ctl"
+        ]
+      }
+    ],
+    "hostClocks": true
+  },
+  "sessionCustodyPins": [
+    {
+      "id": "terminal-poisoned-ablation-unstamped",
+      "stamps": {
+        "hop2_prb": {
+          "kind": "poisoned",
+          "cause": "own_commit",
+          "by": [
+            "hop1_ex"
+          ]
+        }
+      },
+      "expected": "poisoned"
+    },
+    {
+      "id": "terminal-clean-ablation-poisoned",
+      "stamps": {
+        "abl_ctl": {
+          "kind": "poisoned",
+          "cause": "own_commit",
+          "by": [
+            "hop1_ex"
+          ]
+        },
+        "hop2_prb": {
+          "kind": "clean"
+        }
+      },
+      "expected": "poisoned"
+    },
+    {
+      "id": "terminal-clean-ablation-unstamped",
+      "stamps": {
+        "hop2_prb": {
+          "kind": "clean"
+        }
+      },
+      "expected": "unattested"
+    }
+  ]
+}

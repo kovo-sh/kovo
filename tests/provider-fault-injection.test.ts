@@ -581,6 +581,8 @@ test('R2-13.7: Safety Judge retries transient provider failure once and surfaces
       JSON.stringify({ error: { message: 'Insufficient credits' } }),
       { status: 402, headers: { 'content-type': 'application/json' } },
     ),
+    runId: undefined,
+    signal: undefined,
   })
   await assert.rejects(
     () => judgeCall({ systemPrompt: 'judge', userPrompt: '{}' }),

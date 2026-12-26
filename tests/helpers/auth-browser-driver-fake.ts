@@ -6,6 +6,7 @@
 import type {
   AuthBrowserContext,
   AuthBrowserDriver,
+  AuthBrowserLocator,
   AuthBrowserPage,
 } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import type { CaptureCdpSession } from '../../src/server/boundary/auth/browser-session-auth-capture-input.ts'
@@ -26,3 +27,17 @@ export interface AuthBrowserDriverFake {
 
 export const asAuthBrowserDriver = (fake: AuthBrowserDriverFake): AuthBrowserDriver =>
   fake as unknown as AuthBrowserDriver
+
+/** `locator.evaluateAll` of a fake's one input: only its form owner is scripted. */
+export const evaluateFieldOf =
+  (form: object | null): AuthBrowserLocator['evaluateAll'] =>
+  async fn =>
+    fn([{ form }] as unknown as Element[])
+
+/** What a fake input inside a `<form>` answers besides its script; one that asks for a code types it itself. */
+export const inFormField: Pick<AuthBrowserLocator, 'evaluateAll' | 'pressSequentially'> = {
+  evaluateAll: evaluateFieldOf({}),
+  pressSequentially: async () => {
+    throw new Error('this page asks for no one-time code')
+  },
+}

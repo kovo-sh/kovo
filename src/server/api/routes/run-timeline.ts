@@ -14,6 +14,8 @@ import {
   type RunTimelineEvent,
 } from '../../observability/run-timeline-tracer.ts'
 
+export type { RunTimeline, TimelineStepPage } from '../../observability/run-timeline-tracer.ts'
+
 export interface RunTimelineStore {
   run(runId: string): { readonly status: string }
   /** Throws when the run belongs to another tenant. */

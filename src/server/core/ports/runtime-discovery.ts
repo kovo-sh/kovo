@@ -20,7 +20,7 @@ import { brandAcrossModuleCopies } from '../js/module-copy-brand.ts'
 
 export interface UntrustedTaskOptions {
   timeoutMs?: number
-  signal?: AbortSignal
+  signal: AbortSignal | undefined
   maxPayloadBytes?: number
 }
 

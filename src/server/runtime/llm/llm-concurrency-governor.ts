@@ -187,18 +187,18 @@ export interface LlmConcurrencyGovernorTotals {
 
 /** Summed counters across every profile governor plus per-profile snapshots (structured telemetry source). */
 export function llmConcurrencyGovernorTotals(): LlmConcurrencyGovernorTotals {
-  const profiles: Record<string, LlmConcurrencyGovernorSnapshot> = {}
+  const profiles = new Map<string, LlmConcurrencyGovernorSnapshot>()
   let permitsGranted = 0
   let decreases = 0
   let increases = 0
   let reclaimed = 0
   for (const [id, governor] of governorsByProfile) {
     const s = governor.snapshot()
-    profiles[id] = s
+    profiles.set(id, s)
     permitsGranted += s.permitsGranted
     decreases += s.decreases
     increases += s.increases
     reclaimed += s.reclaimed
   }
-  return { permitsGranted, decreases, increases, reclaimed, profiles }
+  return { permitsGranted, decreases, increases, reclaimed, profiles: Object.fromEntries(profiles) }
 }

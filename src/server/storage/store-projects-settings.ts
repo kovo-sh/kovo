@@ -36,19 +36,19 @@ function unmaskEnv(
   stored: Readonly<Record<string, string>> | undefined,
   owner: string,
 ): Record<string, string> {
-  const env: Record<string, string> = {}
+  const env = new Map<string, string>()
   for (const [key, value] of Object.entries(next)) {
     if (value !== LAB_ENV_VALUE_MASK) {
-      env[key] = value
+      env.set(key, value)
       continue
     }
-    const kept = stored?.[key]
+    const kept = stored && Object.hasOwn(stored, key) ? stored[key] : undefined
     if (kept === undefined) {
       throw new Error(`Environment variable "${key}"${owner} has no stored value; enter a value.`)
     }
-    env[key] = kept
+    env.set(key, kept)
   }
-  return env
+  return Object.fromEntries(env)
 }
 
 /** Inverse of `toClientProject` on save: top-level env and per-service env (matched by service name). */

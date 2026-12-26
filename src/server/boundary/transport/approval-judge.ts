@@ -597,7 +597,8 @@ export async function evaluateTier3Approval(
     input.llmCall ??
     (input.profiles && input.profiles.length > 0
       ? createSafetyJudgeLlmCall(input.profiles, {
-          ...(input.signal !== undefined ? { signal: input.signal } : {}),
+          runId: undefined, // this input carries no run id: the judge call stays outside run-scoped provider telemetry
+          signal: input.signal,
           ...(input.secrets !== undefined ? { secrets: input.secrets } : {}),
           ...(input.onUsage !== undefined ? { onUsage: input.onUsage } : {}),
         })

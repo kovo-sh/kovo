@@ -1,7 +1,8 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { mutationMayHaveCommitted, selectorValues } from '../fact-graph/builder.ts'
-import { isHttp2xx, isTransportHeaderKey, servedRecord } from '../fact-graph/predicates.ts'
+import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
+import { isTransportResponseHeaderKey } from '../fact-graph/transport-response-headers.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -649,7 +650,7 @@ function servedTexts(
   const fy = cv.fact(y),
     body = cv.response(y),
     kept = Object.entries(fy.responseHeaders).filter(
-      e => !isTransportHeaderKey(e[0]) && !common.has(headerPair(e)),
+      e => !isTransportResponseHeaderKey(e[0]) && !common.has(headerPair(e)),
     ),
     heads = headerTokens(Object.fromEntries(kept))
   return body === null || heads === null
@@ -695,9 +696,10 @@ const proberSideHop = (x: OracleExchangeLike, ctx: ScopeCtx): boolean =>
  * request fails closed; an unread request body of `g` (a part the host only hashed) shows no value to compare.
  * R3-05 review: the app may do the addressing itself and show it only in the RESPONSE of the owner write (or of an owner read in
  * the settling proof), so for a grant the owner side did not issue those count too, at the wire identity floor (a cut one fails closed).
- * P49: three coincidences name no one. A JSON member name on both sides is the app's schema, unless the prober side holds it
- * as a value (an id-keyed map). An owner response header the app also serves an anonymous caller verbatim is deployment
+ * P49: two coincidences name no one. An owner response header the app also serves an anonymous caller verbatim is deployment
  * boilerplate. And a plain read no prober-side actor sent hands nothing over: only a value `proberHolds` can be an address.
+ * A JSON member name both sides show always counts: it may key a map by id, and no spelling (`casey_morgan_whitfield`)
+ * tells an id from the app's schema.
  */
 function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const { cv } = ctx,
@@ -733,15 +735,10 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
     !v.startsWith(':') &&
     (ownerIssued ? mailbox(v) : idSeg(v) && !(allDigits(v) && v.length <= 3) && !mount.has(v))
   const texts = [g.path, f.pathAndQuery, req?.text ?? '', ...shown, ...leaves.vals]
-  const tokensOf = (ts: readonly string[]): string[] =>
-    ts.flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens)
-  const tokens = tokensOf([...texts, ...keys]),
-    valued = new Set(tokensOf(texts.map(withoutJsonKeys)).map(normStr)),
+  const tokens = [...texts, ...keys].flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens),
     named = [...new Set(tokens.map(normStr).filter(names))]
   let holds: ((v: string) => boolean) | undefined
   const held = (v: string): boolean => (holds ??= proberHolds(g, ctx))(v)
-  const carried = (scan: TextScan, v: string): boolean =>
-    scan(v, false) || (scan(v, true) && (valued.has(v) || held(v)))
   const plainRead =
     !proberSideHop(g, ctx) &&
     g.isShareOrGrantMutation !== true &&
@@ -762,13 +759,13 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
       const sent = sentTexts(y, cv)
       if (sent === null) return true
       const scan = scanOf(sent)
-      if (named.some(v => carried(scan, v))) return true
+      if (named.some(v => scan(v, true))) return true
     }
     if (issued.length === 0) return false
     const served = servedTexts(y, cv, common)
     if (served === null) return true
     const scan = scanOf(served)
-    return issued.some(v => carried(scan, v))
+    return issued.some(v => scan(v, true))
   })
 }
 

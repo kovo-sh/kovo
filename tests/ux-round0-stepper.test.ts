@@ -16,7 +16,12 @@ import {
 import type { Round0DerivationInput } from '../src/components/run/format.ts'
 import { CHECK_HEADERS, covCat } from '../src/components/run/meta.ts'
 import { responseCheckIds } from '../src/domain.ts'
-import { categoryToOwaspCoverageCategory } from '../src/server/coverage-category.ts'
+import {
+  appendCoverageEvidenceMetadata,
+  categoryToOwaspCoverageCategory,
+  extractCoverageEvidenceMetadata,
+  mergeRouteCoverageStatuses,
+} from '../src/server/coverage-category.ts'
 import { responseReview } from '../src/server/storage/store-session-check-rules.ts'
 import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
@@ -864,5 +869,27 @@ describe('run UI coverage buckets share the server projection', () => {
     assert.ok(live.size >= 7, 'response rules expose their category labels')
     for (const label of live) assert.ok(String(label) in BASELINE_LABELS, `unmapped baseline label "${label}"`)
     assert.deepEqual(Object.keys(CHECK_HEADERS).sort(), [...responseCheckIds].sort())
+  })
+})
+
+describe('per-route coverage statuses are keyed by the exact route label', () => {
+  it('keeps an open gap on a route label that collides with Object.prototype', () => {
+    const merged = mergeRouteCoverageStatuses({
+      existingStatus: 'needs_follow_up',
+      existingRoutes: ['constructor', '__proto__'],
+      incomingRoute: 'GET /a',
+      incomingStatus: 'no_issue_found',
+    })
+    assert.equal(merged.derivedStatus, 'needs_follow_up')
+    const entries = [['constructor', 'needs_follow_up'], ['__proto__', 'needs_follow_up'], ['GET /a', 'no_issue_found']]
+    assert.deepEqual(Object.entries(merged.routeStatuses), entries)
+    const summary = appendCoverageEvidenceMetadata('note', { routeStatuses: merged.routeStatuses })
+    assert.deepEqual(Object.entries(extractCoverageEvidenceMetadata({ summary }).routeStatuses), entries)
+  })
+
+  it('ignores a status-less route and an unknown status code', () => {
+    assert.equal(appendCoverageEvidenceMetadata('note', { route: 'constructor' }), 'note [route=constructor]')
+    const meta = extractCoverageEvidenceMetadata({ summary: '[route=GET /a] [route_status=GET /a=constructor]' })
+    assert.deepEqual(meta.routeStatuses, {})
   })
 })

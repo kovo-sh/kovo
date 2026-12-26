@@ -101,6 +101,7 @@ import {
   sendWithinBudget,
   type AliveProbeRequest,
   type AliveProbeSend,
+  type AliveProbeUnavailableReason,
   type MemberAliveOutcome,
   type RbacMemberAlivePort,
   type ReplayHop,
@@ -206,6 +207,20 @@ function aliveProbeFactOf(alive: Awaited<ReturnType<typeof probeMemberAlive>>): 
 /** The resolver's liveness sub-reasons (no post-denial alive read, or an alive read that anchors no actor subject). */
 const isLivenessMiss = (r: DynamicPremiseUnresolvedReason | null): boolean =>
   r === 'missing_member_active_exchange' || r === 'missing_actor_subject'
+
+/** The broker named no self read to lead the re-denial with (none recorded, or a cut transcript). */
+const lacksSelfRead = (r: AliveProbeUnavailableReason): boolean => {
+  switch (r) {
+    case 'no_alive_probe_target':
+    case 'alive_transcript_truncated':
+      return true
+    case 'no_live_role_denial_ledger':
+    case 'invalid_budget':
+      return false
+    default:
+      return assertNever(r, 'AliveProbeUnavailableReason')
+  }
+}
 
 /** A read premise that lacks only its re-denial after the probe: the completion of the alive read supplies it. */
 const isPostProbeDenialMiss = (r: DynamicPremiseUnresolvedReason | null): boolean =>
@@ -405,7 +420,7 @@ export async function completeRbacCausalArms(
     } else if (
       isPostProbeDenialMiss(resolved.unresolved) &&
       alive.kind === 'unavailable' &&
-      alive.reason === 'no_alive_probe_target' &&
+      lacksSelfRead(alive.reason) &&
       deps.memberAlive.kind === 'bound' &&
       deps.roleWitnesses.kind === 'bound'
     ) {
@@ -1728,9 +1743,11 @@ export async function ensureMemberAlive(input: {
   if (!Number.isFinite(budget.timeoutMs) || budget.timeoutMs <= 0)
     return { kind: 'unavailable', reason: 'invalid_budget' }
   const self = selfReadOf(port, credKey, origin)
-  if (self === null) return { kind: 'unavailable', reason: 'no_alive_probe_target' }
+  if (self.kind === 'transcript_truncated')
+    return { kind: 'unavailable', reason: 'alive_transcript_truncated' }
+  if (self.kind === 'none_recorded') return { kind: 'unavailable', reason: 'no_alive_probe_target' }
   const req: AliveProbeRequest = {
-    ...brokeredReadRequest({ ...self, origin, credKey, timeoutMs: budget.timeoutMs }),
+    ...brokeredReadRequest({ ...self.read, origin, credKey, timeoutMs: budget.timeoutMs }),
     completion: planDenialReplays(port, credKey, origin),
   }
   const sent = await sendWithinBudget(input.send, req)

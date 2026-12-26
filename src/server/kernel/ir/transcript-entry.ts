@@ -1,9 +1,11 @@
 import type {
   HostWireAuthCustody,
+  JarLineage,
   WireCredentialProvenance,
   WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import type { SessionCustody, WireFraming } from '../../core/ports/session-custody-port.ts'
 
 type TranscriptPrivilege = 'viewer' | 'member' | 'admin' | 'owner'
 
@@ -42,6 +44,9 @@ export interface HydratableEntry {
   armIdentity?: Readonly<HostArmIdentity>
   /** ABN R6: the broker CSRF binder's pre-redaction, names-only wire binding. */
   csrfWireBinding?: Readonly<WireCsrfBinding>
+  /** L9-05 K1: the hop's session-jar lineage and framing lines (raw fields are claims; the fact log verifies them). */
+  jarLineage?: Readonly<JarLineage>
+  wireFraming?: Readonly<WireFraming>
   step: {
     arm: string
     method: string
@@ -118,6 +123,8 @@ export type HostTranscriptEntry<ReceiptEntry, CryptoAttestation> = ReceiptEntry 
   > & {
     cryptoAttestations?: readonly CryptoAttestation[]
     cleanSession?: boolean
+    /** L9-05 K1: host-derived session custody. The raw field is a claim: credit it only through the verified fact log. */
+    sessionCustody?: Readonly<SessionCustody>
     replayAttempt?: 'mode_a' | 'ablation_control' | 'primary'
     raceTransport?: 'h2-single-packet' | 'http1-fallback'
   }

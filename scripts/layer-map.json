@@ -58,7 +58,7 @@
           "globs": [
             "src/server/kernel/{custody,evidence-view}/**",
             "src/server/kernel/{wire-archive-leaves,wire-body-dispatch,wire-event-leaves,wire-html-leaves,wire-leaves}.ts",
-            "src/server/{evidence-provenance,host-db-snapshot-log,host-fact-evidence-view,host-fact-log,nonce-ledger}.ts"
+            "src/server/{evidence-provenance,host-db-snapshot-log,host-fact-custody-seal,host-fact-evidence-view,host-fact-log,nonce-ledger}.ts"
           ]
         },
         "k2": {
@@ -369,6 +369,7 @@
     "src/server/execution.ts": "orchestration",
     "src/server/github-auth.ts": "remediation",
     "src/server/host-db-snapshot-log.ts": "kernel",
+    "src/server/host-fact-custody-seal.ts": "kernel",
     "src/server/host-fact-evidence-view.ts": "kernel",
     "src/server/host-fact-hmac.ts": "core",
     "src/server/host-fact-log.ts": "kernel",

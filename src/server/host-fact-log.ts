@@ -10,6 +10,17 @@
 import * as Ports from './core/ports/kernel-host-ports.ts'
 import { freezeHostArmIdentity, type HostArmIdentity } from './core/ports/arm-identity-port.ts'
 import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts'
+import type { SessionCustody, WireFraming } from './core/ports/session-custody-port.ts'
+import {
+  HOST_CUSTODY_SEAL_KEYS,
+  UNBOUND_SESSION_CUSTODY,
+  projectScopedEntry,
+  rebuiltCustodyFields,
+  sealCustodyFields,
+  sealSessionCustody,
+  type HostEntrySigner,
+  type ScopeEdits,
+} from './host-fact-custody-seal.ts'
 import { mintExchangeId, parseExchangeId } from './core/ids/custody-ids.ts'
 import type { ExchangeId } from '../shared/brands.ts'
 import type { ArmProvenance } from './evidence-provenance.ts'
@@ -73,7 +84,7 @@ import {
 /** CO-S1: the signed entry also carries the broker's `Set-Cookie` cut flag, so the HMAC covers it. */
 type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation> & {
   responseSetCookieHeaderTruncated?: true
-}
+} & Pick<HydratableEntry, 'jarLineage' | 'wireFraming'>
 
 const BEARER_RE = /^bearer\s+/i
 
@@ -169,23 +180,6 @@ export const sameSealedArmIdentity = (
   a: Readonly<HostArmIdentity> | undefined,
   b: Readonly<HostArmIdentity> | undefined,
 ): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-
-/**
- * A rebuilt transcript entry's arm identity: admitted only when the rebuild HOLDS a signing key and the entry's host
- * signature verifies under it (`verifyHostRecordSignature`), then re-decoded by the port codec. A keyless rebuild, an
- * unsigned entry, or a signature that does not verify replays a recorded identity `unattested` (`fact_log_unbound`),
- * never as an attestation; an absent one stays absent (the fact log's unprojected reading).
- */
-export function rebuiltArmIdentity(
-  entry: Parameters<typeof verifyHostRecordSignature>[0],
-  signingKey: string | undefined,
-): Readonly<HostArmIdentity> | undefined {
-  const raw: unknown = (entry as { readonly armIdentity?: unknown }).armIdentity
-  if (raw === undefined) return undefined
-  const verified =
-    signingKey !== undefined && signingKey !== '' && verifyHostRecordSignature(entry, signingKey)
-  return freezeHostArmIdentity(verified ? raw : { kind: 'unattested', reason: 'fact_log_unbound' })
-}
 
 const cloneList = (values: readonly string[] | undefined): string[] | undefined =>
   values ? [...values] : undefined
@@ -345,6 +339,10 @@ interface HostExchangeCommonFields {
   armIdentity?: Readonly<HostArmIdentity>
   /** DJ-RCP S0: the hop's session-jar lineage, sealed by `Ports.freezeJarLineage` on record; absent = none stamped. */
   jarLineage?: Readonly<Ports.JarLineage>
+  /** L9-05 K1: the host-derived session custody; credit it only through `HostFactLog.sessionCustodyOf`. */
+  sessionCustody?: Readonly<SessionCustody>
+  /** L9-05 K1: the pre-redaction framing lines of the hop (name + run-scoped HMAC); absent = not recorded. */
+  wireFraming?: Readonly<WireFraming>
   /** DJ-RCP S0 (CE-21): the broker cut a raw response `Set-Cookie` line; only `true` is recorded. */
   responseSetCookieHeaderTruncated?: true
 }
@@ -446,6 +444,14 @@ export interface HostFactLogOptions {
   /** P2-2A1: the process's ONE shared host order clock (also stamping lab sensor records); absent = `unclocked`. */
   orderClock?: Ports.HostOrderClock
 }
+
+/**
+ * L9-05 K1: rebuild options. `attestationKey` only VERIFIES source entries and is never kept on the rebuilt log, so an
+ * unsigned entry stays unsigned; `signingKey` re-signs every entry. The two exclude each other.
+ */
+export type HostFactLogRebuildOptions =
+  | (HostFactLogOptions & { attestationKey?: never })
+  | (Omit<HostFactLogOptions, 'signingKey'> & { signingKey?: never; attestationKey: string })
 
 /** P2-2A1: one exchange's shared host order stamp, or why it has none. */
 export type HostExchangeOrderStamp =
@@ -1255,6 +1261,11 @@ function assertSameExchangeContent(
       sameSealedArmIdentity(existing.armIdentity, sealArmIdentity(input.armIdentity)),
       true,
     ],
+    // L9-05 K1: a re-record never silently drops a differing custody stamp (a late `poisoned` over a kept `clean`).
+    sessionCustody: [
+      JSON.stringify(existing.sessionCustody ?? null),
+      JSON.stringify(sealSessionCustody(input.sessionCustody) ?? null),
+    ],
   }).filter(([, [was, now]]) => !Object.is(was, now))
   if (differs.length === 0) return existing
   const fields = differs.map(([k]) => k).join(',')
@@ -1287,6 +1298,8 @@ export class HostFactLog {
   private nextSeq = 0
   /** C60-S8a: `null` = in-process custody; else the source-signed entries of a rebuilt log. */
   private rebuiltSourceSigned: Map<ExchangeId, HostTranscriptEntry> | null = null
+  /** L9-05 K1: ids whose source entry verified under `attestationKey`; written by `fromTranscript` only, never exposed. */
+  private readonly rebuildVerifiedIds = new Set<ExchangeId>()
 
   constructor(options: HostFactLogOptions = {}) {
     this.sanitizer = options.sanitizer
@@ -1346,6 +1359,23 @@ export class HostFactLog {
   custody(): HostFactLogCustody {
     const sourceSigned = this.rebuiltSourceSigned
     return sourceSigned === null ? { kind: 'in_process' } : { kind: 'rebuilt', sourceSigned }
+  }
+
+  /**
+   * L9-05 K1: one exchange's verified session custody. A recorded stamp counts only on a keyed in-process log or for a
+   * rebuild-verified id; any other stamp reads `unattested`. `undefined` = no stamp recorded.
+   */
+  sessionCustodyOf(id: string): Readonly<SessionCustody> | undefined {
+    const key = parseExchangeId(id)
+    const stamp = key === null ? undefined : this.exchanges.get(key)?.sessionCustody
+    if (key === null || stamp === undefined) return undefined
+    const verified = this.inProcessKey() !== undefined || this.rebuildVerifiedIds.has(key)
+    return verified ? stamp : UNBOUND_SESSION_CUSTODY
+  }
+
+  /** The signing key, only while this log holds in-process custody (`custody()` alone is `in_process` for a keyless log). */
+  private inProcessKey(): string | undefined {
+    return this.custody().kind === 'in_process' && this.signingKey ? this.signingKey : undefined
   }
 
   /** C51: host-stamped exchange window; `undefined` for an unknown exchange id. */
@@ -1519,8 +1549,7 @@ export class HostFactLog {
       wireAuthCustody: Ports.freezeHostWireAuthCustody(input.wireAuthCustody),
       csrfWireBinding: Ports.freezeWireCsrfBinding(input.csrfWireBinding),
       armIdentity: sealArmIdentity(input.armIdentity),
-      jarLineage:
-        input.jarLineage === undefined ? undefined : Ports.freezeJarLineage(input.jarLineage),
+      ...sealCustodyFields(input),
       responseSetCookieHeaderTruncated:
         input.responseSetCookieHeaderTruncated === true || undefined,
     })
@@ -1863,6 +1892,7 @@ export class HostFactLog {
     return omitUndefined({
       ...this.projectBaseEntry(fact, overrides, true),
       ...pickKeys(fact, HOST_ENTRY_SCALAR_KEYS),
+      ...pickKeys(fact, HOST_CUSTODY_SEAL_KEYS),
       // C60-S8a: a real host clock stamp or none (omitted); `seq` is an order rank, never a timestamp.
       timestampMs: fact.timestampMs ?? fact.startedAt,
       actorPersona: fact.actor,
@@ -1922,13 +1952,38 @@ export class HostFactLog {
     })
   }
 
+  /**
+   * L9-05 K1: a scoped copy of this log under the closed `ScopeEdits`, built by the key holder. An entry is re-signed only
+   * if it verified BEFORE the edit; a rebuilt or keyless log signs and attests nothing. The copy verifies, never signs.
+   */
+  scopedProjection(edits: ScopeEdits, opts: { readonly runId: string }): HostFactLog {
+    const key = this.inProcessKey()
+    const transcript = this.toHostSignedTranscript()
+    const signer: HostEntrySigner<HostTranscriptEntry> | null =
+      key === undefined
+        ? null
+        : { verify: e => verifyHostRecordSignature(e, key), sign: e => signHostRecord(e, key) }
+    const entries = (transcript.entries ?? []).map(e =>
+      projectScopedEntry(e as HostTranscriptEntry, edits, signer),
+    )
+    return HostFactLog.fromTranscript(
+      { ...transcript, entries },
+      key === undefined ? { runId: opts.runId } : { runId: opts.runId, attestationKey: key },
+    )
+  }
+
   /** Construct an immutable `HostFactLog` from a `ReceiptTranscript` or `HostSignedTranscript`. */
   static fromTranscript(
     transcript: ReceiptTranscript | HostSignedTranscript,
-    options?: HostFactLogOptions,
+    options?: HostFactLogRebuildOptions,
   ): HostFactLog {
-    const runId = options?.runId ?? transcript.runId
-    const log = new HostFactLog(omitUndefined({ ...options, runId: runId || undefined }))
+    const { attestationKey, ...logOptions } = options ?? {}
+    if (attestationKey !== undefined && logOptions.signingKey !== undefined)
+      throw new Error(
+        'HostFactLog.fromTranscript: attestationKey and signingKey exclude each other',
+      )
+    const runId = logOptions.runId ?? transcript.runId
+    const log = new HostFactLog(omitUndefined({ ...logOptions, runId: runId || undefined }))
     log.rebuiltSourceSigned = new Map()
     const seen = new Set<string>()
     ;(transcript.entries ?? []).forEach((rawEntry, index) => {
@@ -1940,8 +1995,11 @@ export class HostFactLog {
       seen.add(entry.exchangeId)
       // A keyed rebuild verifies the SOURCE entry's signature itself (a forged one throws, never re-signed); the log then
       // signs its own projection, so a verified source never fails against a re-projection of the rebuilt fact.
-      const key = options?.signingKey
-      if (key && entry.hostSignature && !verifyHostRecordSignature(entry, key))
+      // An `attestationKey` verifies the same way but signs nothing: an unsigned entry stays unsigned and unattested.
+      const key = logOptions.signingKey
+      const verifyKey = key ?? attestationKey
+      const verified = Boolean(verifyKey && verifyHostRecordSignature(entry, verifyKey))
+      if (verifyKey && entry.hostSignature && !verified)
         throw new Error(`HostFactLog.fromTranscript: forged hostSignature on ${entry.exchangeId}`)
       const step = entry.step
       const rawResp = typeof step.body === 'string' ? step.body : stringifyJsonOrRaw(step.json)
@@ -1980,11 +2038,12 @@ export class HostFactLog {
           sessionId: resolveEntrySessionId(entry.sessionId, entry.wireCredentialProvenance),
           secretMatches: step.secretMatches,
           responseSetCookieHeaderTruncated: entry.responseSetCookieHeaderTruncated,
-          armIdentity: rebuiltArmIdentity(entry, key),
+          ...rebuiltCustodyFields(entry, verified),
           ...(key ? { hostSignature: undefined } : {}),
         }),
       )
       log.rememberSignedEntry(entry)
+      if (attestationKey && verified) log.rebuildVerifiedIds.add(mintExchangeId(entry.exchangeId))
     })
     log.recordSideChannels(transcript)
     return log

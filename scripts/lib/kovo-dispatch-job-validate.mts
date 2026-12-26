@@ -9,6 +9,8 @@
  *      audit line;
  *   3. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
  *      inherits the live run's single pair instead.
+ *   4. an `implement` job leasing a twice-bugfixed `src/server/**` file names an exemption
+ *      (`REPEAT_PATCH_TRIPWIRE_TRIGGERED`, repeat-patch-tripwire.mts).
  *
  * `scripts/static-invariants/dispatch-job-checks-single-validator.mts` flags these check functions called anywhere
  * else under `scripts/`.
@@ -25,6 +27,10 @@ import {
   syncKernelReviewOptInLines,
   syncKernelReviewReasonProblem,
 } from './kovo-dispatch-sync-kernel-review.mts'
+import {
+  assertRepeatPatchTripwire,
+  type RepeatPatchExemptionFields,
+} from './repeat-patch-tripwire.mts'
 
 type UsageErrorCtor = new (message: string) => Error
 
@@ -32,7 +38,7 @@ const { leaseGlobsOverlap } = (await import(
   new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
 )) as { leaseGlobsOverlap(a: string, b: string): boolean }
 
-export interface ValidatedJob {
+export interface ValidatedJob extends RepeatPatchExemptionFields {
   readonly stream: string
   readonly promptFile: string
   readonly mode: string
@@ -66,6 +72,9 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   nodes: { job?: J | null; lease?: readonly string[] }[],
   o: {
     readonly origin: DispatchJobOrigin
+    /** The checkout whose HEAD history the repeat-patch tripwire reads. */
+    readonly repoDir: string
+    readonly env: Readonly<Record<string, string | undefined>>
     readonly readFile: (path: string) => string
     readonly UsageError: UsageErrorCtor
     readonly notice: (line: string) => void
@@ -84,6 +93,7 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   if (problem)
     throw Object.assign(new UsageError(problem), { code: SYNC_KERNEL_REVIEW_REQUIRES_REASON })
   for (const line of syncKernelReviewOptInLines(sync)) o.notice(line)
+  assertRepeatPatchTripwire(leased, o)
   switch (origin.kind) {
     case 'launch':
       assertJamSignoffOrigin(jobs, { readFile, UsageError }) // SIGNOFF_ORIGIN_MISSING, pre-spawn

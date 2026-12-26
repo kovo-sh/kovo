@@ -13,7 +13,9 @@
  *    returned as the same object, so a current capsule replays byte-for-byte; an unknown bracket kind is left untouched
  *    and refused whole by the gate (never coerced).
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
+import { closedTagOf, DB_BRACKETS, STATE_MINTS } from './kis-closed-tags.ts'
 
 /** The `causal_authz` capsule version (the only causal one written; every other KIS family stays `1`). */
 export const KIS_CAUSAL_SCHEMA_VERSION = 3 as const
@@ -30,7 +32,8 @@ export const isCodecPath = (v: unknown): boolean => Array.isArray(v) && v.every(
 
 export function isMint(v: unknown): boolean {
   if (!isRec(v) || !isStr(v.mintId)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(STATE_MINTS, v.kind)
+  switch (tag) {
     case 'integer':
       return isStr(v.min) && isStr(v.max) && isStr(v.value)
     case 'date':
@@ -43,8 +46,10 @@ export function isMint(v: unknown): boolean {
       return typeof v.value === 'boolean'
     case 'enum':
       return isStrList(v.members) && isStr(v.value)
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag, 'HostStateMint')
   }
 }
 
@@ -77,7 +82,8 @@ const isOriginQuiesce = (v: unknown): boolean =>
 export function isDbBracket(v: unknown): boolean {
   if (!isRec(v) || !isStr(v.probeExchangeId) || !isStrList(v.controlsInPreWindow)) return false
   if (!isOriginQuiesce(v.originQuiesce) || !isRec(v.grantPremise)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(DB_BRACKETS, v.kind)
+  switch (tag) {
     case 'db_row_read':
       return isStr(v.canary) && isRec(v.sPre) && isRec(v.sPost)
     case 'db_row_diff':
@@ -86,8 +92,10 @@ export function isDbBracket(v: unknown): boolean {
         isStr(v.targetPk) &&
         [v.s0PreControl, v.s1PreProbe, v.s2PostProbe, v.s3Persist].every(isRec)
       )
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag, 'DbBracket')
   }
 }
 

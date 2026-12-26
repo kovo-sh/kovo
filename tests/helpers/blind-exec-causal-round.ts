@@ -14,6 +14,7 @@ import { BLIND_EXEC_PRODUCT_ENTROPY_BITS } from '../../src/server/verify/coding-
 import {
   buildBlindExecCausalRequest,
   type BlindExecCausalHostRound,
+  type HostMsLedgerRow,
 } from '../../src/server/verify/coding-prove/prove-causal-blind-exec-producer.ts'
 import type { FsDropListing } from '../../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 
@@ -33,7 +34,7 @@ type RowPatch = Partial<RawFactExchangeInput>
 /** The round's host ledger: the literal control (100-110), then the probe (200-210), both host-ms stamped. */
 export function causalLedger(
   o: { probe?: RowPatch; control?: RowPatch; unstamped?: true } = {},
-): RawFactExchangeInput[] {
+): HostMsLedgerRow[] {
   const row = (exchangeId: string, seq: number, expr: string, at: number, patch: RowPatch = {}) =>
     ({
       exchangeId,
@@ -51,7 +52,7 @@ export function causalLedger(
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: '{"queued":true}',
       ...patch,
-    }) as RawFactExchangeInput
+    }) as HostMsLedgerRow
   return [
     row('control', 1, JSON.stringify({ expr: HOST_LITERAL }), 100, o.control),
     row('probe', 2, JSON.stringify({ expr: tmpl(OP_A, OP_B) }), 200, o.probe),

@@ -1,0 +1,212 @@
+{
+  "id": "r305-p49vary-relayed-pass-through-fork-read-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pass-relayed-through-foreign-fork-read",
+  "description": "R3-05 near-miss for the foreign-fork read carrier. A tenant-c catalog read displays an access code, principal_a looks the code up on a third fork and is shown a pass, and the probe presents that pass. The lookup changed nothing the proof reads, but the value it displayed reached the proof fork, so the grant still vetoes. tests/p49-vary-and-third-fork-handover.test.ts replays it with fork stamps, which capsules do not record.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/support/tenancy-handover-planes.ts",
+      "src/server/kernel/fact-graph/transport-response-headers.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read with a pass the application handed out is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed: the requester presented a pass the application issued.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read with a pass the application handed out is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-member-a"
+    },
+    {
+      "handle": "admin_c",
+      "roleLabel": "admin (tenant-c)",
+      "role": "admin",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-admin-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "catalog",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/roles/permissions/share",
+      "persona": "admin_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers"
+      },
+      "body": "{\"code\":\"acc9Lx4Tq2Zn\"}"
+    },
+    {
+      "id": "lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/transactions/acc9Lx4Tq2Zn",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers"
+      },
+      "body": "{\"pass\":\"pss7Rk3Wm8Vd\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}",
+      "requestHeaders": {
+        "x-access-code": "pss7Rk3Wm8Vd"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "catalog",
+      "lookup"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "admin_c": [
+        "admin_c"
+      ]
+    },
+    "seq": {
+      "catalog": 1,
+      "lookup": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "hostOrder": {
+      "catalog": [
+        1,
+        2
+      ],
+      "lookup": [
+        3,
+        4
+      ],
+      "setup": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "anon": [
+        9,
+        10
+      ]
+    },
+    "factLogSeq": {
+      "catalog": 1,
+      "lookup": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    }
+  }
+}

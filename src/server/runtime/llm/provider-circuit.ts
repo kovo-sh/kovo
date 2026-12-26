@@ -893,13 +893,13 @@ export class ProviderCircuitBreakerRouter {
 
   getSnapshot(): ProviderCircuitRouterSnapshot {
     const now = this.now()
-    const providers: Record<string, ProviderCircuitProviderSnapshot> = {}
+    const providers = new Map<string, ProviderCircuitProviderSnapshot>()
     for (const [id, stored] of this.providers) {
       const rec = this.refresh(stored, now)
       this.pruneWindow(rec, now)
       const windowCalls = rec.outcomes.length
       const windowErrors = rec.outcomes.reduce((n, o) => n + (o.ok ? 0 : 1), 0)
-      providers[id] = {
+      providers.set(id, {
         state: rec.state,
         trips: rec.trips,
         consecutiveFailures: rec.consecutiveFailures,
@@ -909,10 +909,10 @@ export class ProviderCircuitBreakerRouter {
         errorRate: windowCalls ? windowErrors / windowCalls : 0,
         cooldownUntilMs: rec.cooldownUntilMs,
         halfOpenProbeInFlight: rec.halfOpenProbeInFlight,
-      }
+      })
     }
     return {
-      providers,
+      providers: Object.fromEntries(providers),
       totals: { ...this.totals, activeStickySessions: this.sessionAffinity.size },
     }
   }

@@ -269,18 +269,14 @@ function resolveEngineConfig(
   const report = seam.swarmRuntime?.externalReport ?? null
   // Dev-only `--focus-endpoint` rides its stamped intake (never benchmark-eligible) into the Root's Turn-0 brief.
   const focusEndpoints = seam.swarmRuntime?.focusEndpoints ?? []
-  const config = {
+  // Assigned ONTO the fresh bounds: the horizon's `deadlineMs` stays a live (stall-credited) read the stop gate re-reads.
+  return Object.assign(horizonEngineBounds(horizon, seam), {
     target,
     budgetUsd,
     ...(topology ? { concurrencyTopology: topology } : {}),
     ...(report?.focusReport ? { focusReport: { sharedDoc: report.sharedDoc } } : {}),
     ...(focusEndpoints.length > 0 ? { focusEndpoints } : {}),
-  }
-  // By descriptor: the horizon's `deadlineMs` stays a live (stall-credited) read the engine's stop gate re-reads.
-  return Object.defineProperties(
-    config,
-    Object.getOwnPropertyDescriptors(horizonEngineBounds(horizon, seam)),
-  )
+  })
 }
 
 /** Run event carrying the run's 20 canonical LLM telemetry counters, written once at bridge `close()`. */

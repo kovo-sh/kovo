@@ -55,8 +55,8 @@ export type LlmJudgeProfile = ProviderSettings & { readonly id: string }
 export type LlmJudgePurpose = 'approval-safety-judge'
 
 export interface LlmJudgeStreamOptions {
-  runId?: string
-  signal?: AbortSignal
+  runId: string | undefined
+  signal: AbortSignal | undefined
   secrets?: readonly NamedSecret[]
   onUsage?: UsageCallback
   fetch?: typeof fetch

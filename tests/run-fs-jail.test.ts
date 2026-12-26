@@ -449,6 +449,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
         target: 'http://app.test',
         budgetUsd: 1,
         signal: AbortSignal.timeout(RUN_DEADLINE_MS),
+        deadlineMs: undefined,
       }),
     )
     assert.ok(calls >= 2, 'the worker ran a spilling command')

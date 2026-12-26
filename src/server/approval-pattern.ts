@@ -171,11 +171,12 @@ export function canonicalizeApprovalHeaders(
     entries.push([key, value])
   }
   entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of entries) {
-    out[k] = k in out ? `${out[k]}, ${v}` : v
+    const prior = out.get(k)
+    out.set(k, prior === undefined ? v : `${prior}, ${v}`)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /**

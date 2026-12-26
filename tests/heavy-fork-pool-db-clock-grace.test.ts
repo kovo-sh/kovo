@@ -227,6 +227,7 @@ function gated(bootMs: number) {
     target: 'http://127.0.0.1:9',
     budgetUsd: 1,
     deadlineMs: T0 + RUN_MS,
+    signal: undefined,
   })
   const explore = () => gate.observe(rt).kernel.runExploreScript({ script: 's' })
   return { clock, gate, explore, release: (at: number) => rounds[at]!.resolve() }

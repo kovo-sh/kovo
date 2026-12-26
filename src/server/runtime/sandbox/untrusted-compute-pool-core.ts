@@ -203,7 +203,7 @@ export class UntrustedComputePool {
   run<TResult = unknown>(
     kind: UntrustedTaskKind | string,
     payload: unknown,
-    opts: UntrustedTaskOptions = {},
+    opts: UntrustedTaskOptions = { signal: undefined },
   ): Promise<TResult> {
     if (this.closed) {
       return Promise.reject(

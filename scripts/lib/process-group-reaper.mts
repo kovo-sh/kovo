@@ -4,8 +4,8 @@
  * so its pid is also its process-group id and `process.kill(-pid, ...)` reaches every grandchild
  * (ssh, docker CLI, nested node) — not just the direct child.
  *
- * Teardown is always SIGTERM -> bounded grace -> SIGKILL, and a vanished group (`ESRCH`) is a clean
- * no-op. Once a tracked leader exits, any same-group stragglers it left behind are reaped too, so a
+ * Teardown is always SIGTERM -> bounded grace -> SIGKILL, and a vanished group (`ESRCH`) or one owned by
+ * another user (`EPERM`) is a clean no-op. Once a tracked leader exits, any same-group stragglers it left behind are reaped too, so a
  * harness never orphans grandchildren on abort, timeout, or a normal exit.
  */
 import {
@@ -23,16 +23,25 @@ import type { Readable } from 'node:stream'
 export const PROCESS_GROUP_GRACE_MS = 5_000
 const GROUP_POLL_MS = 25
 
-/** Signal every member of process group `pid` (`0` probes liveness); false when the group is gone. */
-export function signalGroup(pid: number | undefined, signal: NodeJS.Signals | 0): boolean {
-  if (!pid) return false
+/** `sent`: at least one process got it; `gone`: no such process / group; `denied`: only other users' processes left. */
+export type SignalDelivery = 'sent' | 'gone' | 'denied'
+
+/** `process.kill(target, signal)` (`-pid` = a whole group) with its two expected refusals as outcomes. */
+export function deliverSignal(target: number, signal: NodeJS.Signals | 0): SignalDelivery {
   try {
-    process.kill(-pid, signal)
-    return true
+    process.kill(target, signal)
+    return 'sent'
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ESRCH') return false
+    const { code } = err as NodeJS.ErrnoException
+    if (code === 'ESRCH') return 'gone'
+    if (code === 'EPERM') return 'denied'
     throw err
   }
+}
+
+/** Signal every member of process group `pid` (`0` probes liveness); false when no member we may signal is left. */
+export function signalGroup(pid: number | undefined, signal: NodeJS.Signals | 0): boolean {
+  return pid ? deliverSignal(-pid, signal) === 'sent' : false
 }
 
 export interface GroupReapOutcome {

@@ -100,6 +100,8 @@ const VALUE_FLAGS: Readonly<Record<string, ValueKind>> = {
   '--title': 'text',
   '--why': 'text',
   '--wave-title': 'text',
+  '--emergency': 'ident',
+  '--emergency-ref': 'text',
   '--lease': 'leaseList',
   '--depends-on': 'idList',
   '--auto-repair': 'int',
@@ -132,6 +134,8 @@ const DAG_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'kernelReview',
   'syncKernelReview',
   'syncKernelReviewReason',
+  'emergency', // repeat-patch tripwire; systemicRedesign is a host path, never relayed
+  'emergencyRef',
   'allowKernel',
   'jobKind',
   'lane',

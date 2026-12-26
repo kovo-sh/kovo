@@ -122,6 +122,7 @@ import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
 import {
   SYNC_KERNEL_REVIEW_REASON_FLAG, SYNC_KERNEL_REVIEW_REASON_KEY, syncKernelReviewReasonTypeProblem,
 } from './lib/kovo-dispatch-sync-kernel-review.mts'
+import { REPEAT_PATCH_FLAG_KEYS, repeatPatchExemptionFields } from './lib/repeat-patch-tripwire.mts'
 import { validateDispatchJobs } from './lib/kovo-dispatch-job-validate.mts'
 import { parseJobDoneResultV1 } from './lib/harness-contracts.mts'
 import { branchStartTip, rescueWipSubject, SEAM_CONTRACT_PREAMBLE, withSeamContractPreamble } from './lib/kovo-dispatch-velocity.mjs'
@@ -247,6 +248,7 @@ JOB_KEYS.add('criticalReason') // p0|merge-infra|main-red: named, never defaulte
 JOB_KEYS.add('sniperVerify') // warm-farm pre-merge live check (kovo-dispatch-sniper-verify.mts)
 JOB_KEYS.add('attach') // read-only input files shipped to the worker (dispatch-attachments.mts)
 JOB_KEYS.add('originRoom').add('milestoneId') // design-jam sign-off ledger key (kovo-dispatch-signoff.mts)
+for (const key of Object.values(REPEAT_PATCH_FLAG_KEYS)) JOB_KEYS.add(key) // repeat-patch-tripwire.mts exemptions
 /** Fleet lane: `critical|high|normal|low` or a case-insensitive `p0..p3` alias, normalized to the canonical lane. */
 const parseLane = (raw, where) => parseMergePriority(normalizeTicketPriority(raw), where, KovoDispatchUsageError)
 const criticalReasonOf = (raw) => {
@@ -418,6 +420,11 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --sync-kernel-review-reason <text>  Required with --sync-kernel-review (>= 8 chars, e.g. the human approval or
                          release-cut gate); per job: "syncKernelReviewReason". Missing: SYNC_KERNEL_REVIEW_REQUIRES_REASON
                          exits ${USAGE_EXIT_CODE} (AGENTS.md R3-05 defaults to the async post-merge review: --kernel-review alone).
+  --systemic-redesign <report>  implement only (DAG "systemicRedesign"): an existing, non-empty audit / council report. Without
+                         an exemption, leasing a src/server/** file with >= 2 bugfix commits in the last 72 hours exits
+                         ${USAGE_EXIT_CODE} (REPEAT_PATCH_TRIPWIRE_TRIGGERED: file + SHAs). A present main-red.lock also exempts.
+  --emergency red-main|fp-p0  tripwire exemption (DAG "emergency"): a red-main fix, or a live clean-twin FP P0 soundness
+                         fix, which also needs --emergency-ref <audit-or-incident-ref> (DAG "emergencyRef").
   --allow-deep-dag <reason>  --dag / --append only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
                          src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars,
                          logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
@@ -591,6 +598,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
     ...normalizeProofGtJobFields(raw, `${where} (${stream})`, KovoDispatchUsageError),
     ...signoffOriginFields(raw, `${where} (${stream})`, KovoDispatchUsageError),
+    ...repeatPatchExemptionFields(raw, { mode, baseDir, where: `${where} (${stream})`, UsageError: KovoDispatchUsageError }),
   }
 }
 
@@ -632,6 +640,7 @@ const SINGLE_FLAGS = { '--stream': 'stream', '--prompt-file': 'promptFile', '--m
 Object.assign(SINGLE_FLAGS, { '--title': 'title', '--why': 'why' })
 SINGLE_FLAGS[AUDIT_BRANCH_FLAG] = 'auditBranch'
 Object.assign(SINGLE_FLAGS, { [ORIGIN_ROOM_FLAG]: 'originRoom', [MILESTONE_ID_FLAG]: 'milestoneId' })
+Object.assign(SINGLE_FLAGS, REPEAT_PATCH_FLAG_KEYS)
 SINGLE_FLAGS['--prove-flip'] = 'proveFlip' // <case-id-csv>: the Proof-GT replay gate before R3-05 / enqueue
 Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane', '--service-tier': 'serviceTier' })
 const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
@@ -753,10 +762,10 @@ export function parseDispatchArgs(
   const lanes = { mergePriority: opts.mergePriority, priority: opts.priority, waveTitle: opts.waveTitle || undefined }
   for (const line of applyDispatchDrumAutoTag(opts.jobs, { ...lanes, active: activeDrum })) notice?.(line)
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
-  // The one per-job validator --append also runs (agent-docs leases, sync-review reason + audit, sign-off origin).
+  // The one per-job validator --append also runs (agent-docs leases, sync-review reason + audit, repeat-patch tripwire, sign-off origin).
   validateDispatchJobs(opts.dag ?? opts.jobs.map((job) => ({ job })), {
     origin: { kind: 'launch', syncKernelReview: opts.syncKernelReview, syncKernelReviewReason: opts.syncKernelReviewReason },
-    readFile, UsageError: KovoDispatchUsageError, notice: (line) => notice?.(line),
+    readFile, UsageError: KovoDispatchUsageError, notice: (line) => notice?.(line), repoDir: opts.repo ?? cwd, env,
   })
   if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isLocalCliModel(j.model))) {
     throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex/agy)')

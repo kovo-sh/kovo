@@ -14,6 +14,7 @@
 import { isLocalCliModel } from './dispatch-agy.mts'
 import { LOCAL_POOL_DISABLED_FIX_HINT, localPoolDisabledMessage } from './dispatch-local-lock.mts'
 import { SIGNOFF_ORIGIN_FIX_HINT } from './kovo-dispatch-signoff.mts'
+import { REPEAT_PATCH_FIX_HINT } from './repeat-patch-tripwire.mts'
 import { dagLeaseOf } from './raw-facts-brief-gate.mts'
 
 export const PREFLIGHT_ERROR_CODES = [
@@ -28,6 +29,7 @@ export const PREFLIGHT_ERROR_CODES = [
   'LOCAL_POOL_DISABLED',
   'DAG_PARALLELISM_VIOLATION',
   'SIGNOFF_ORIGIN_MISSING',
+  'REPEAT_PATCH_TRIPWIRE_TRIGGERED',
 ] as const
 export type PreflightErrorCode = (typeof PREFLIGHT_ERROR_CODES)[number]
 
@@ -152,6 +154,7 @@ const FIX_HINTS = {
     '"syncKernelReviewReason" (>= 8 chars, e.g. the human approval or release-cut gate).',
   LOCAL_POOL_DISABLED: LOCAL_POOL_DISABLED_FIX_HINT,
   SIGNOFF_ORIGIN_MISSING: SIGNOFF_ORIGIN_FIX_HINT,
+  REPEAT_PATCH_TRIPWIRE_TRIGGERED: REPEAT_PATCH_FIX_HINT,
   DAG_PARALLELISM_VIOLATION:
     'Follow each "fix:" line in the message (drop unneeded dependsOn/afterBranches edges, split a Wave 0 contract ' +
     'job or an oversized blocker); for a genuinely unavoidable serial cutover pass --allow-deep-dag "<reason>" / ' +
@@ -290,7 +293,8 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
     if (
       tagged === 'SYNC_KERNEL_REVIEW_REQUIRES_REASON' ||
       tagged === 'DAG_PARALLELISM_VIOLATION' ||
-      tagged === 'SIGNOFF_ORIGIN_MISSING'
+      tagged === 'SIGNOFF_ORIGIN_MISSING' ||
+      tagged === 'REPEAT_PATCH_TRIPWIRE_TRIGGERED'
     ) {
       return { ok: false, errors: [{ code: tagged, field, message, fixHint: FIX_HINTS[tagged] }] }
     }

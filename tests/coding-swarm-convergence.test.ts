@@ -185,6 +185,8 @@ const runEngine = (rt: MinimalSwarmRuntime, maxLanes: number) =>
     target: `${TARGET}/`,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: maxLanes },
+    deadlineMs: undefined,
+    signal: undefined,
   })
 
 const sha256 = (v: unknown): string => createHash('sha256').update(JSON.stringify(v)).digest('hex')

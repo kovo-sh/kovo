@@ -75,7 +75,7 @@ async function runFailure(
   const f = swarmRuntime(throwingLlm(err))
   const signal = AbortSignal.timeout(10_000)
   const error = await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
-    codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal }),
+    codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal, deadlineMs: undefined }),
   ).then(
     () => null,
     (e: unknown) => e,

@@ -134,6 +134,8 @@ async function runEngine(script: Script) {
     target: `${ORIGIN}/`,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 4 },
+    deadlineMs: undefined,
+    signal: undefined,
   })
   return { opening, counters, proofScripts, rootText }
 }

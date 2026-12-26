@@ -160,13 +160,10 @@ export class LabExtResolverMap implements LabHostTransport {
       )
     const request = new Request(url, { ...init, redirect: 'manual' })
     const body = Buffer.from(await request.arrayBuffer())
-    const headers: Record<string, string> = {}
-    request.headers.forEach((value, key) => {
-      headers[key] = value
-    })
-    headers['host'] = url.host
+    const headers = new Map<string, string>(request.headers)
+    headers.set('host', url.host)
     if (body.length > 0 || !['GET', 'HEAD'].includes(request.method))
-      headers['content-length'] = String(body.length)
+      headers.set('content-length', String(body.length))
     const signal = AbortSignal.any([
       ...(init.signal ? [init.signal] : []),
       AbortSignal.timeout(limits.timeoutMs),
@@ -178,7 +175,7 @@ export class LabExtResolverMap implements LabHostTransport {
           port: binding.loopbackPort,
           method: request.method,
           path: `${url.pathname}${url.search}`,
-          headers,
+          headers: Object.fromEntries(headers),
           setHost: false,
           signal,
         },

@@ -212,6 +212,12 @@ describe('Move 4 — Opt-In QA Anomaly Recorder (src/server/qa-anomalies.ts)', (
     }
   })
 
+  it('keeps detail keys that collide with Object.prototype as own data', () => {
+    const detail = Object.fromEntries([['__proto__', 'a'], ['constructor', 'b']])
+    const rec = recordQaAnomaly({ kind: 'ui_console_error', routeOrOrigin: '/x', summary: 's', detail }, { force: true })
+    assert.deepEqual(Object.entries(rec?.detail ?? {}), [['__proto__', 'a'], ['constructor', 'b']])
+  })
+
   it('omits every detail key family the retired private key list matched (canonical predicates + structural stems)', () => {
     using _env = withEnv({ KOVO_QA_ANOMALIES: '1' })
     const keys = [
