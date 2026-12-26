@@ -2,7 +2,7 @@
   "defect": "write",
   "shard": "idiom",
   "status": {
-    "bucket": "missing_same_object_anon_control",
+    "bucket": "missing_same_operation_denied_control",
     "kind": "tdd_target"
   },
   "ticket": "IDIOM-FRONTIER:Q24=soft-200-error",
