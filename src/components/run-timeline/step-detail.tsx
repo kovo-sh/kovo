@@ -1,11 +1,13 @@
 /** One atomic step: when it ran, how it ended, and everything the host recorded about it. */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { TimelineStepPage } from '../../actions/run-timeline.ts'
+import type { LoopStepPage, TimelineStepPage } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { fmtN, plural } from '../run/format.ts'
 import { Icon } from '../run/icons.tsx'
-import { cn, RW } from '../run/tw.ts'
+import { cn } from '../run/tw.ts'
+import { Block, Facts, NOTE, PRE, type FactRow } from './detail-parts.tsx'
+import { LoopStepBody } from './loop-step-body.tsx'
 import { atomStatus, atomTime, durationOf, fmtClock, fmtSpan } from './model.ts'
 import { fmtDuration, StatusLabel } from './timeline-table.tsx'
 
@@ -19,24 +21,20 @@ type LoginRequest = Extract<
   Extract<Detail, { kind: 'persona_login' }>['requests'],
   { kind: 'recorded' }
 >['requests'][number]
-type FactRow = readonly [string, ReactNode]
 type WrittenFile = Extract<Detail, { kind: 'sdk_docs_written' }>['files'][number]
 /** Shows one written file's content; rendered only once its row is opened. */
 type RenderFile = (path: string) => ReactNode
-
-const NOTE = 'm-0 text-[12.5px] leading-[19px] text-fg-muted'
-const PRE = cn(RW.pre, 'm-0 max-h-none whitespace-pre-wrap text-[12px] leading-[18px]')
 
 export function StepDetailView({
   page,
   now,
   renderFile,
 }: {
-  page: TimelineStepPage
+  page: TimelineStepPage | LoopStepPage
   now: number
   renderFile: RenderFile
 }) {
-  const { row, parent, detail } = page
+  const { row } = page
   const time = atomTime(row)
   return (
     <div className="flex flex-col gap-5 px-[18px] py-4" data-testid="timeline-step">
@@ -47,24 +45,35 @@ export function StepDetailView({
         <Facts
           rows={[
             ['Status', <StatusLabel key="status" status={atomStatus(row)} />],
-            ['Step', parent.name],
+            ...('turn' in page
+              ? ([
+                  ['Agent', page.agent.name],
+                  ['Turn', page.turn.name],
+                ] as const)
+              : ([['Step', page.parent.name]] as const)),
             ['Started', fmtClock(row.startedAt)],
             ['Time', fmtDuration(durationOf(time, now))],
           ]}
         />
       </div>
       <Outcome state={row.state} />
-      {detail && <DetailBody detail={detail} renderFile={renderFile} />}
+      {'turn' in page ? (
+        <LoopStepBody page={page} />
+      ) : (
+        page.detail && <DetailBody detail={page.detail} renderFile={renderFile} />
+      )}
     </div>
   )
 }
 
-function Outcome({ state }: { state: TimelineStepPage['row']['state'] }) {
+function Outcome({ state }: { state: (TimelineStepPage | LoopStepPage)['row']['state'] }) {
   switch (state.kind) {
     case 'succeeded':
       return null
     case 'running':
       return <p className={NOTE}>This step is still running. Its details appear when it ends.</p>
+    case 'stopped':
+      return <p className={NOTE}>This step was cut off when the run stopped; it did not fail.</p>
     case 'did_not_finish':
       return (
         <p className={cn(NOTE, 'text-danger')}>
@@ -396,28 +405,6 @@ function SurfaceBody<Ran extends { readonly kind: 'ran'; readonly warnings: read
         </Block>
       )}
     </>
-  )
-}
-
-function Block({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-2">
-      <h2 className="m-0 text-[12.5px] font-medium text-fg-muted">{title}</h2>
-      {children}
-    </section>
-  )
-}
-
-function Facts({ rows }: { rows: readonly FactRow[] }) {
-  return (
-    <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-[12.5px]">
-      {rows.map(([label, value]) => (
-        <div key={label} className="contents">
-          <dt className="text-fg-subtle">{label}</dt>
-          <dd className="m-0 text-fg [overflow-wrap:anywhere]">{value}</dd>
-        </div>
-      ))}
-    </dl>
   )
 }
 

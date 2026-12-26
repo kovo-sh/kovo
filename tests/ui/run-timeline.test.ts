@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
+import { openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
@@ -128,6 +130,64 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
   }
 }
 
+const UPDATE = `Board update (#4..#5):\n${'- lead #5 GET /items/{id}\n'.repeat(60)}LAST LINE OF THE UPDATE`
+
+/** Records a Root loop of `turnCount` turns through the real recorder and transcript writer; turn 2 runs two calls at once. */
+async function recordLoop(store: Store, runId: string, turnCount: number) {
+  let now = Date.now()
+  const clock = { wallNow: () => now, monotonicNow: () => now }
+  const file = randomUUID()
+  const loop = openLoopTimeline(store, runId, file, clock)
+  const transcript = createV9DurableTranscriptWriter({
+    directory: store.directory,
+    sessionId: file,
+  })
+  const { signal } = new AbortController()
+  const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
+  for (let turn = 1; turn <= turnCount; turn += 1) {
+    root.beginTurn(turn)
+    if (turn > 1) loop.hostMessage({ sessionId: 'root', role: 'user', text: () => UPDATE })
+    now += 2
+    const calls = (turn === 2 ? ['slow', 'fast'] : ['only']).map(name => ({
+      ...{
+        id: `call_${turn}_${name}`,
+        function: { name: name === 'fast' ? 'spawn_worker' : 'bash' },
+      },
+      ms: name === 'slow' ? 1200 : 400,
+    }))
+    const usage = {
+      inputTokens: 41_250,
+      cachedInputTokens: 40_100,
+      outputTokens: 312,
+      costUsd: 0.0021,
+    }
+    const ask = root.ask(turn, async () => {
+      now += 2100
+      return { model: 'mock-model', finishReason: 'tool_calls', toolCalls: calls, usage }
+    })
+    await ask
+    const from = now
+    const running = calls.map(call => {
+      const { promise, resolve: finish } = Promise.withResolvers<void>()
+      return { ...call, finish, done: root.tool(call, () => promise) }
+    })
+    for (const call of running.toSorted((a, b) => a.ms - b.ms)) {
+      now = from + call.ms
+      call.finish()
+      await call.done
+    }
+    transcript.recordTurn({
+      ...{ assetId: 'root', branchId: 'root', turn, turnsExecuted: turn },
+      ...{ thinking: `Weighing turn ${turn}`, text: `The reply of turn ${turn}` },
+      entries: calls.map(({ id, function: { name } }) => ({
+        ...{ callId: id, tool: name, arguments: { command: `rg -n handler # ${id}` } },
+        result: `exit=0\noutput of ${id}`,
+      })),
+    })
+  }
+  await transcript.close()
+}
+
 /** Writes event rows beside the running server, which holds the store's lock. */
 const eventsTable = (dataDir: string) => ({
   event(runId: string, kind: string, message: string, detail: Record<string, unknown>) {
@@ -156,7 +216,9 @@ test('run timeline page', async t => {
   })
   const runId = createRun(store, projectId, 'Check app-a')
   const olderRunId = createRun(store, projectId, 'An older run')
+  const loopRunId = createRun(store, projectId, 'A run with a loop')
   tracer(store, runId).failedAttempt()
+  await recordLoop(store, loopRunId, 30)
   store.close() // the server takes the data directory's lock
   const shared = join(dataDir, 'scratch', runId, 'shared')
   mkdirSync(shared, { recursive: true })
@@ -266,9 +328,67 @@ test('run timeline page', async t => {
     await checkLayout('written-files')
   })
 
+  await t.test(
+    'the loop opens agent, turn and step, and fetches each level only when opened',
+    async () => {
+      const fetched: string[] = []
+      page.on('request', request => {
+        const { pathname } = new URL(request.url())
+        const [, rest] = pathname.split(`/api/runs/${loopRunId}/timeline`)
+        if (rest !== undefined && !fetched.includes(rest)) fetched.push(rest)
+      })
+      await page.goto(`${server.origin}/runs/${loopRunId}/timeline`)
+      await row('Continuous loop').click()
+      await row('Root (30 turns)').waitFor()
+      assert.deepEqual(fetched, [''])
+      await checkLayout('loop-agents')
+      await row('Root (30 turns)').click()
+      await row('Turn 30').waitFor()
+      assert.deepEqual(fetched, ['', '/agents/root'])
+      assert.equal(await page.locator('[data-row][aria-level="3"]').count(), 30)
+      await checkLayout('loop-root-open')
+      await row('Turn 2').first().press('ArrowRight')
+      await row('spawn_worker').waitFor()
+      assert.equal(fetched.length, 3)
+      assert.match(fetched[2]!, /^\/turns\/turn-/)
+      const names = await page
+        .locator('[data-row][aria-level="4"] [role=gridcell]:first-child')
+        .allTextContents()
+      assert.deepEqual(names, ['read updates from Kovo', 'ask the model', 'bash', 'spawn_worker'])
+      const barOf = async (name: string) =>
+        (await page
+          .locator('[data-row][aria-level="4"]')
+          .filter({ hasText: name })
+          .locator('[data-bar]')
+          .boundingBox())!
+      const [slow, fast] = [await barOf('bash'), await barOf('spawn_worker')]
+      assert.ok(Math.abs(slow.x - fast.x) < 1 && slow.width > fast.width, 'the two bars overlap')
+      await checkLayout('loop-turn-open')
+
+      await row('ask the model').click()
+      await page.getByText('The reply of turn 2').waitFor()
+      await page.getByText('Weighing turn 2').waitFor()
+      await checkLayout('loop-model-call')
+      await page.goBack()
+      await row('spawn_worker').click()
+      await page.getByText('output of call_2_fast').waitFor()
+      await checkLayout('loop-tool-call')
+      await page.goBack()
+      await row('read updates from Kovo').click()
+      const text = await page.locator('[data-testid=timeline-step] pre').textContent()
+      assert.equal(text, UPDATE)
+      await checkLayout('loop-updates')
+      await page.reload()
+      await page.getByText('LAST LINE OF THE UPDATE').waitFor()
+      await page.goBack()
+      await row('spawn_worker').waitFor()
+    },
+  )
+
   await t.test('an older run says it was not recorded', async () => {
     await page.goto(`${server.origin}/runs/${olderRunId}/timeline?open=turn0`)
     await page.getByRole('row', { name: /^Turn-0 not recorded for this run/ }).waitFor()
+    await page.getByRole('row', { name: /^Continuous loop not recorded for this run/ }).waitFor()
     assert.equal(await page.locator('[data-bar]').count(), 0)
     await checkLayout('older-run')
   })

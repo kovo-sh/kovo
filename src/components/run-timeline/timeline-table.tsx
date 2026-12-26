@@ -1,4 +1,7 @@
-/** The timeline as a network-panel-style tree: one row per phase, step and atomic step, over one shared time axis. */
+/**
+ * The timeline as a network-panel-style tree: one row per phase, step and atomic step (in the
+ * continuous loop: phase, agent, turn and atomic step), over one shared time axis.
+ */
 import { useEffect, useRef } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import type { RunTimeline } from '../../actions/run-timeline.ts'
@@ -15,7 +18,7 @@ import {
   timelineRows,
   withRowOpen,
 } from './model.ts'
-import type { RowStatus, TimeAxis, TimelineRow } from './model.ts'
+import type { LoopRows, RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
 const COLUMNS =
   'grid min-w-[880px] grid-cols-[minmax(290px,1.2fr)_216px_104px_92px_minmax(180px,2fr)]'
@@ -43,6 +46,7 @@ export function StatusLabel({ status }: { status: RowStatus }) {
 
 export function TimelineTable({
   timeline,
+  loopRows,
   open,
   now,
   activeId,
@@ -52,6 +56,7 @@ export function TimelineTable({
   onOpenStep,
 }: {
   timeline: Pick<RunTimeline, 'phases'>
+  loopRows: LoopRows
   open: ReadonlySet<string>
   now: number
   /** The row the keyboard is on; null, or a row that is no longer visible, means the first row. */
@@ -61,7 +66,7 @@ export function TimelineTable({
   onOpenChange: (open: ReadonlySet<string>) => void
   onOpenStep: (stepId: string) => void
 }) {
-  const rows = timelineRows(timeline.phases, open)
+  const rows = timelineRows(timeline.phases, open, loopRows)
   const axis = timeAxis(timeline.phases, now)
   const active = rows.find(row => row.id === activeId) ?? rows[0]
   const elements = useRef(new Map<string, HTMLElement>())
@@ -157,7 +162,7 @@ export function TimelineTable({
 
 export const fmtDuration = (ms: number | null): string => (ms === null ? '—' : fmtSpan(ms))
 
-const INDENT = { 1: 'pl-2.5', 2: 'pl-7', 3: 'pl-[46px]' } as const
+const INDENT = { 1: 'pl-2.5', 2: 'pl-7', 3: 'pl-[46px]', 4: 'pl-[64px]' } as const
 
 function NameCell({ row, stepHref }: { row: TimelineRow; stepHref: (stepId: string) => string }) {
   const { action, name } = row
@@ -199,7 +204,7 @@ function Bar({ row, axis, now }: { row: TimelineRow; axis: TimeAxis | null; now:
         className={cn(
           'absolute h-full min-w-[3px] rounded-[2px]',
           TONES[row.status.tone].bar,
-          row.level < 3 && 'opacity-55',
+          row.action.kind !== 'open_step' && 'opacity-55',
         )}
         // A bar that starts at the very end of the axis still shows its minimum width.
         style={{ left: `min(${left}%, 100% - 3px)`, width: `${width}%` }}
