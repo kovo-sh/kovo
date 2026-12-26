@@ -43,8 +43,9 @@ export function withRowOpen(open: ReadonlySet<string>, id: string, isOpen: boole
   return next
 }
 
+/** `failed`: the row itself failed. `has_failure`: only something under it did. */
 export interface RowStatus {
-  readonly tone: 'ok' | 'failed' | 'running' | 'partial' | 'none'
+  readonly tone: 'ok' | 'failed' | 'has_failure' | 'running' | 'partial' | 'none'
   readonly label: string
 }
 
@@ -78,7 +79,15 @@ export interface TimelineRow {
 
 type StepRow = Atom | ChatStep['row']
 
-export function atomStatus({ state }: Pick<StepRow, 'state'>): RowStatus {
+/** A command that ran and exited non-zero is neither ok nor failed: its exit code is its status. */
+export function atomStatus({
+  state,
+  result,
+}: Pick<StepRow, 'state'> & {
+  readonly result?: StepResult | LoopEndResult | null
+}): RowStatus {
+  if (state.kind === 'succeeded' && result?.kind === 'exit' && result.code !== 0)
+    return { tone: 'partial', label: resultLabel(result) }
   switch (state.kind) {
     case 'running':
       return { tone: 'running', label: 'running' }
@@ -237,7 +246,7 @@ export function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): 
     case 'succeeded':
       return { tone: 'ok', label: 'ok' }
     case 'failed':
-      return { tone: 'failed', label: 'has failure' }
+      return { tone: 'has_failure', label: 'has failure' }
     case 'partially_recorded':
       return { tone: 'partial', label: 'partly recorded' }
     case 'stopped':

@@ -298,7 +298,15 @@ function Relayed({ rows }: { rows: readonly RelayedRow[] }) {
             {row.name}
           </StepLink>,
           <StatusLabel key="status" status={atomStatus(row)} />,
-          row.result ? resultLabel(row.result) : '—',
+          row.result?.kind === 'exit' && row.result.code !== 0 ? (
+            <span key="result" className="text-warn-text">
+              {resultLabel(row.result)}
+            </span>
+          ) : row.result ? (
+            resultLabel(row.result)
+          ) : (
+            '—'
+          ),
           // Only a running row reads the clock, and it shows no duration here.
           ...stepTimeTexts(row, row.startedAt),
         ])}

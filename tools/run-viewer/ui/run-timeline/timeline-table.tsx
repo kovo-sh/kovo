@@ -29,6 +29,7 @@ const CELL = 'flex min-w-0 items-center px-2.5'
 const TONES: Record<RowStatus['tone'], { icon: IconName; text: string; bar: string }> = {
   ok: { icon: 'check', text: 'text-ok-text', bar: 'bg-ok' },
   failed: { icon: 'alert', text: 'text-danger', bar: 'bg-danger' },
+  has_failure: { icon: 'alert', text: 'text-danger', bar: 'bg-fg-subtle' },
   running: { icon: 'play', text: 'text-accent-text', bar: 'bg-accent' },
   partial: { icon: 'minus', text: 'text-warn-text', bar: 'bg-fg-subtle' },
   none: { icon: 'minus', text: 'text-fg-subtle', bar: 'bg-fg-subtle' },

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import type { Locator } from '@playwright/test'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import { writeSurfaceCheckpoint } from '../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
@@ -736,6 +737,29 @@ test('run timeline page', async t => {
 
   const row = (name: string) => page.locator('[data-row]').filter({ hasText: name })
   const focused = () => page.evaluate(() => document.activeElement?.textContent ?? '')
+  const colorOf = (el: Locator) => el.evaluate(node => getComputedStyle(node).color)
+  /** The computed text colour of a design token's class. */
+  const tokenColor = (className: string) =>
+    page.evaluate(name => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      probe.className = name
+      const { color } = getComputedStyle(probe)
+      probe.remove()
+      return color
+    }, className)
+  /** Only the label of a row that merely contains a failure is red. */
+  const assertOnlyLabelRed = async (container: Locator) => {
+    const [danger, normal] = [await tokenColor('text-danger'), await tokenColor('text-fg')]
+    assert.notEqual(danger, normal)
+    assert.equal(await colorOf(container.getByText('has failure')), danger)
+    assert.equal(await colorOf(container), normal)
+    for (const cell of [0, 2, 3, 4])
+      assert.equal(await colorOf(container.getByRole('gridcell').nth(cell)), normal)
+    const bar = container.locator('[data-bar]')
+    assert.equal(await bar.count(), 1)
+    const barColor = await bar.evaluate(el => getComputedStyle(el).backgroundColor)
+    assert.equal(barColor, await tokenColor('text-fg-subtle'))
+  }
   const checkLayout = async (name: string) => {
     for (const [width, height] of [
       [1280, 720],
@@ -927,7 +951,7 @@ test('run timeline page', async t => {
     await checkLayout('chat-reasoning')
   })
 
-  await t.test('overlapping calls are grouped, and failures are red up to the phase', async () => {
+  await t.test('overlapping calls are grouped, and only what failed is all red', async () => {
     const together = turns.getByTestId('ran-together')
     assert.equal(await together.count(), 1)
     const group = turn(2).getByRole('group', { name: 'Ran together (2 calls)' })
@@ -937,18 +961,11 @@ test('run timeline page', async t => {
       (await card.innerText()).replace(/\s+/g, ' '),
       /^start a finder ok rg -n handler # call_2_fast \d\d:\d\d:\d\d\.\d{3} · 400 ms$/,
     )
-    const danger = await page.evaluate(() => {
-      const probe = document.body.appendChild(document.createElement('i'))
-      probe.className = 'text-danger'
-      const { color } = getComputedStyle(probe)
-      probe.remove()
-      return color
-    })
     const failedCard = turn(3).locator('[data-step][data-failed]')
     await failedCard.getByText('The shell went away.').waitFor()
-    for (const failed of [failedCard, row('Root (30 turns)'), row('Continuous loop')])
-      assert.equal(await failed.evaluate(el => getComputedStyle(el).color), danger)
-    await row('Root (30 turns)').getByText('has failure').waitFor()
+    assert.equal(await colorOf(failedCard), await tokenColor('text-danger'))
+    for (const container of [row('Root (30 turns)'), row('Continuous loop')])
+      await assertOnlyLabelRed(container)
     await turn(5).getByText('HUNG_UP: The provider hung up.').waitFor()
     await failedCard.scrollIntoViewIfNeeded()
     await checkLayout('chat-failures')
@@ -1129,7 +1146,15 @@ test('run timeline page', async t => {
     assert.equal(await crashed.count(), 1)
     await crashed.getByText('script_error: TypeError: no such field').waitFor()
     await card('held back').getByText('active_children=2').waitFor()
-    await card('exit 1').waitFor()
+    const exited = card('exit 1')
+    const exitLabel = exited.getByText('exit 1', { exact: true })
+    assert.equal(await exitLabel.count(), 1, 'said once')
+    assert.equal(await colorOf(exitLabel), await tokenColor('text-warn-text'))
+    assert.equal(await exited.getByText('ok', { exact: true }).count(), 0)
+    assert.equal(await exited.getAttribute('data-failed'), null)
+    assert.equal(await colorOf(exited), await tokenColor('text-fg'))
+    const iconOf = (el: Locator) => el.locator('svg').first().innerHTML()
+    assert.notEqual(await iconOf(exited), await iconOf(rejected), 'no check icon')
     const relayed = turns.getByRole('list', { name: 'Kovo tools this command called' })
     assert.match(await relayed.innerText(), /use the leads board/)
 
@@ -1340,8 +1365,9 @@ test('run timeline page', async t => {
       ['POST /cleared/{id}', 'ok', 'no violation'],
       ['POST /refused/{id}', 'failed', 'budget spent'],
     ])
-    await row('Review the leads').getByText('has failure').waitFor()
-    await row('Post-loop review').getByText('has failure').waitFor()
+    for (const container of [row('Review the leads'), row('Post-loop review')])
+      await assertOnlyLabelRed(container)
+    assert.equal(await colorOf(row('POST /refused')), await tokenColor('text-danger'))
     await checkLayout('post-loop-leads')
 
     const chat = page.getByTestId('agent-chat')
