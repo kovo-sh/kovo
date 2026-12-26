@@ -605,7 +605,12 @@ export async function runDagDispatch(opts, host) {
     if (ownTarget) {
       // fail closed: a node-owned target is never planned against an unsynced / missing integration branch
       if (!host.nodeTarget) return { exit: 1, detail: 'node-target-unwired' }
-      if (!(await host.nodeTarget.ensure(nodeOpts)).ok) return { exit: 1, detail: 'target-branch' }
+      const target = await host.nodeTarget.ensure(nodeOpts)
+      if (!target.ok) {
+        const { stream, mode, model } = node.job
+        stdout.write(formatSummary([{ stream, mode, model, exit: 1, detail: target.detail }], 1))
+        return { exit: 1, detail: target.detail }
+      }
     }
     const logOf = r =>
       `${r.log && existsSync(r.log) ? readFileSync(r.log, 'utf8') : ''}\n${r.tail ?? ''}`

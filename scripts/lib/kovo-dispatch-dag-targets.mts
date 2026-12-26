@@ -122,8 +122,13 @@ export function dagNodeTargetProblem(
 
 /** The host's single-target primitives, applied per node (kovo-dispatch.mjs ensureTarget / promoteTargetToMain). */
 export interface NodeTargetPort<O> {
-  ensure(nodeOpts: O): Promise<{ readonly ok: boolean }>
+  /** `detail`: the job's result-line detail when its target cannot be used. */
+  ensure(
+    nodeOpts: O,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly detail: string }>
   promote(nodeOpts: O, exitCode: number): Promise<number>
+  /** After a landing on the target: sync it now when main changed the same files (kovo-dispatch-target-early-sync.mts). */
+  syncEarly(nodeOpts: O): Promise<void>
 }
 
 /**
@@ -150,5 +155,6 @@ export function serializedNodeTargets<O extends { readonly targetBranch: string 
   return {
     ensure: o => serial(o.targetBranch ?? '', () => port.ensure(o)),
     promote: (o, exitCode) => serial(o.targetBranch ?? '', () => port.promote(o, exitCode)),
+    syncEarly: o => serial(o.targetBranch ?? '', () => port.syncEarly(o)),
   }
 }
