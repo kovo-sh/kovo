@@ -17,7 +17,7 @@
 import { correlateJsonRpcBatch } from '../../protocol/operation-calls.ts'
 import { jsonRpcBatchVetoScopedOut } from '../../kernel/fact-graph/jsonrpc-batch-veto-scope.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../../kernel/support/shared-authz-bedrock.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 

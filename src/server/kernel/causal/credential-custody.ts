@@ -42,7 +42,7 @@ import { writeAck } from '../support/write-ack.ts'
 import { sealedBodyText } from '../wire-leaves.ts'
 import { matchAuthWireSink } from '../../core/http/auth-custody-facts.ts'
 import { authSinkPathKind } from '../../core/http/next-flight.ts'
-import { idTokens } from '../support/object-binding-id-plane.ts'
+import { idTokens } from '../support/shared-authz-bedrock.ts'
 import {
   hasConflictingAuthResponse,
   hasNonChallengeAuthSegment,

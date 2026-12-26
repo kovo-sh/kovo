@@ -665,7 +665,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/kernel/oracles/tenancy-context-swap.ts": 4,
     "src/server/kernel/oracles/tenancy-handle-veto.ts": 1,
     "src/server/kernel/oracles/tenancy-secondary-fk.ts": 2,
-    "src/server/kernel/oracles/tenancy-visibility.ts": 2,
     "src/server/kernel/support/capability-lattice.ts": 1,
     "src/server/kernel/support/conversion-guards.ts": 1,
     "src/server/kernel/support/econ-binding.ts": 3,

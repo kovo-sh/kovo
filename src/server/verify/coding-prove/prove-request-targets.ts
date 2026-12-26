@@ -6,7 +6,7 @@
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
-import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
+import { isSmallIntKey } from '../../kernel/support/shared-authz-bedrock.ts'
 import {
   decodeProtocolRequest,
   decodeRequestArgsMeta,

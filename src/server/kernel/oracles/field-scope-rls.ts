@@ -51,7 +51,8 @@ import {
   credPair,
   principalCredParity,
 } from '../support/request-credentials.ts'
-import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
+import { sealFactTranscript } from '../support/shared-authz-bedrock.ts'
+import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'

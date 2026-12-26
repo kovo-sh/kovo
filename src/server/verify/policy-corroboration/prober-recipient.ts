@@ -13,7 +13,7 @@
  * handle that spells a role (`{"role":"member"}` grants a role, it names nobody).
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { readOwnPrimaryId } from '../../kernel/support/rbac-wire-premise-kit.ts'
+import { readOwnPrimaryId } from '../../kernel/support/shared-authz-bedrock.ts'
 import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'

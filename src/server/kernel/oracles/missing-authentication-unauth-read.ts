@@ -12,10 +12,14 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { requestPlanesWitnessAbsence } from '../support/decoded-request-plane.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../support/tenancy-types.ts'
 import { innermostCanaryObjectId, responseLeaf } from './tenancy-context-swap.ts'
-import { sealFactTranscript, sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
+import {
+  buildOracleFactGraph,
+  sameConcreteObject,
+  sealFactTranscript,
+} from '../support/shared-authz-bedrock.ts'
+import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
 import { responseCanaryPresence, targetsExactObject } from './tenancy-secondary-fk.ts'
-import { buildOracleFactGraph, sameConcreteObject } from './tenancy-visibility.ts'
 import {
   CAPABILITY_FLOOR_CHARS,
   isDeniedOrNotFoundFact,
